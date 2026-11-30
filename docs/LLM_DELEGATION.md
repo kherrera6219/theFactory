@@ -12,6 +12,8 @@ This document was rewritten on 2026-07-03 — the previous version described `LL
 - Each provider call uses its provider timeout (`GEMINI_TIMEOUT_SECONDS`, `OPENAI_TIMEOUT_SECONDS`, `ANTHROPIC_TIMEOUT_SECONDS`, default 180 s), except code generation (`call_context` containing "codegen"), which uses `LLM_CODEGEN_TIMEOUT_SECONDS` (default 600 s) — whole files with high-effort thinking regularly exceed 180 s.
 - `_post_with_retry` retries 429/5xx responses and connect/pool errors up to `LLM_MAX_RETRIES` (3). A **read timeout is not retried**: re-sending the identical request takes just as long. Errors are logged with their exception type (an httpx timeout has an empty message).
 - Gemini codegen calls also send `maxOutputTokens` = `LLM_CODEGEN_MAX_OUTPUT_TOKENS` (65536) and use `LLM_CODEGEN_THINKING_LEVEL` (`medium`), because thinking tokens share the output budget. Unparseable replies log `finish`, output and thinking token counts.
+- Gemini caps one reply (32,768 tokens for `gemini-4-argon`) regardless of `maxOutputTokens`; a codegen reply that ends with `CONTINUATION`/`MAX_TOKENS` is continued up to twice and joined, and a still-truncated reply is not counted against the provider circuit breaker.
+- The codegen prompt scopes sliced work to `active_slice.files` ("Write ONLY these files"), includes files already written, and asks for each file once in `files`.
 - A multi-file slice whose reply yields no files is retried one file per reply (`phases_build._execute_sliced_specialist_codegen`), each call seeing the files already written.
 - When codegen returns nothing, Mission Flow v2 fails the mission (`MISSION_FAILED`, `metadata.failure_reason`) instead of continuing.
 

@@ -11,6 +11,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 #### Fixed
 - Specialist codegen uses `LLM_CODEGEN_TIMEOUT_SECONDS` (default 600 s) instead of the 180 s provider timeout; read timeouts are not retried and LLM network errors are logged with their exception type.
 - Gemini codegen requests `maxOutputTokens` (`LLM_CODEGEN_MAX_OUTPUT_TOKENS`, 65536) with `LLM_CODEGEN_THINKING_LEVEL` (`medium`); a 4-file slice had stopped at `MAX_TOKENS` mid-JSON. Multi-file slices that come back empty are retried one file per reply.
+- The codegen prompt honours the active slice (it asked every slice for the whole SOW tree, twice) and requests each file once; truncated codegen replies (`CONTINUATION`/`MAX_TOKENS`, the model caps one reply at 32,768 tokens) are continued and joined; truncation no longer opens the provider circuit breaker.
 - A slice whose codegen returns no files stops with `NO_OUTPUT` instead of being recorded as verified.
 - Empty codegen fails the mission immediately with `MISSION_FAILED` and `failure_reason`, instead of running audits on nothing and parking it behind a completion block.
 - The specialist planner receives the feature and mission contracts (it previously saw only the prompt).

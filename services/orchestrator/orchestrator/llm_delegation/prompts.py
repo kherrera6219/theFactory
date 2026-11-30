@@ -688,16 +688,56 @@ def _build_codegen_prompt(
     tree_instruction = (
         "If the mission imported a project or the SOW lists multiple deliverable files, "
         "return a files array covering the tree you are delivering. Rewrite imported "
-        "files in place. You may also put the same tree in generated_code as a "
-        "## FILE relative/path bundle.\n"
+        "files in place. Put each file in the files array ONCE; leave generated_code "
+        "empty when you use the files array (do not repeat the tree there).\n"
         if wants_tree
         else "Generate a complete source file that satisfies the mission contract.\n"
     )
+    # Sliced execution: the prompt used to ignore the active slice and asked for
+    # the whole SOW tree every time, so every slice -- and every per-file retry
+    # -- wrote the entire game (twice, files + generated_code) and hit the
+    # model's 32,768-token reply cap ("Dungeon Chomp" reruns, 2026-11-25/30).
+    slice_block = ""
+    active_slice = mission_context.get("active_slice")
+    if isinstance(active_slice, dict):
+        slice_files = [
+            _clean_text(str(item), max_length=160)
+            for item in (active_slice.get("files") or [])
+            if str(item).strip()
+        ]
+        if slice_files:
+            written = mission_context.get("slice_files_already_written")
+            written_block = ""
+            if isinstance(written, dict) and written:
+                written_block = (
+                    "Files already written for this slice (stay consistent with them; "
+                    "do NOT output them again):\n"
+                    + "\n".join(
+                        f"## FILE {_clean_text(str(path), max_length=160)}\n"
+                        f"{str(content)[:20000]}"
+                        for path, content in written.items()
+                    )
+                    + "\n\n"
+                )
+            slice_block = (
+                "THIS REPLY COVERS ONE SLICE OF A LARGER BUILD.\n"
+                f"Slice: {_clean_text(str(active_slice.get('title') or active_slice.get('id') or ''), max_length=200)}\n"
+                f"Write ONLY these files: {', '.join(slice_files)}.\n"
+                "Other SOW deliverables are written in other replies; do not output them, "
+                "but you may reference their names and interfaces.\n"
+                f"{_clean_text(str(active_slice.get('description') or ''), max_length=1200)}\n"
+                f"{written_block}"
+            )
+            tree_instruction = (
+                "Return the slice's files in the files array, each exactly once, and leave "
+                "generated_code empty.\n"
+            )
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         f"{tree_instruction}"
         "Return only JSON. No markdown, prose, or code fences.\n\n"
+        f"{slice_block}"
         f"Mission: {contract_summary}\n"
         f"Target language: {_clean_text(target_language, max_length=32)}\n"
         f"{_language_context(target_language)}"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import importlib
 import inspect
 import logging
@@ -139,6 +140,32 @@ async def _send_rho_traffic_control(
             "Rho traffic-control dispatch failed (non-blocking): target=%s",
             agent_target,
         )
+
+
+# Set when the last Gemini call in this context returned a reply that was cut
+# off at the model's output cap. A truncated codegen reply is a request-size
+# problem, not a provider outage, so it must not open the circuit breaker
+# (five truncated "Dungeon Chomp" replies did, 2026-11-30).
+_LAST_REPLY_TRUNCATED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "llm_last_reply_truncated", default=False
+)
+_TRUNCATED_FINISH_REASONS = frozenset({"MAX_TOKENS", "CONTINUATION"})
+_CODEGEN_MAX_CONTINUATIONS = 2
+
+
+def _gemini_raw_text(body: dict[str, Any]) -> tuple[str, str | None]:
+    """Concatenated text of the first candidate (unstripped) and its finish reason."""
+    candidates = body.get("candidates") if isinstance(body, dict) else None
+    if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+        return "", None
+    candidate = candidates[0]
+    parts = (candidate.get("content") or {}).get("parts") if isinstance(candidate.get("content"), dict) else None
+    text = "".join(
+        str(part.get("text") or "")
+        for part in (parts or [])
+        if isinstance(part, dict) and not part.get("thought")
+    )
+    return text, candidate.get("finishReason")
 
 
 def _timeout_for_call(call_context: str, provider_timeout: float) -> float:
@@ -572,6 +599,64 @@ async def _call_gemini(
         return None
     text = _extract_gemini_text(body)
     parsed = _extract_decision_payload(text)
+    _LAST_REPLY_TRUNCATED.set(False)
+    is_codegen = "codegen" in str(call_context or "").lower()
+    raw_text, finish_reason = _gemini_raw_text(body)
+    if is_codegen and not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
+        # The model caps one reply (32,768 tokens for gemini-4-argon) whatever
+        # maxOutputTokens says, and reports CONTINUATION / MAX_TOKENS. Ask it to
+        # continue from where it stopped and join the parts.
+        combined = raw_text
+        for round_index in range(1, _CODEGEN_MAX_CONTINUATIONS + 1):
+            continuation_payload = {
+                **payload,
+                "contents": [
+                    {"role": "user", "parts": gemini_parts},
+                    {"role": "model", "parts": [{"text": combined}]},
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "text": (
+                                    "Your previous reply was cut off. Continue EXACTLY where it "
+                                    "stopped: output only the remaining characters of the same "
+                                    "JSON, with no repetition, preamble, or code fences."
+                                )
+                            }
+                        ],
+                    },
+                ],
+            }
+            more = await _pkg()._post_with_retry(
+                f"{GEMINI_BASE_URL}/models/{model}:generateContent",
+                json_payload=continuation_payload,
+                headers={"content-type": "application/json", "x-goog-api-key": gemini_api_key},
+                timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
+                call_context=f"{call_context} gemini continuation {round_index}",
+            )
+            if more is None or more.status_code >= 400:
+                break
+            try:
+                more_body = more.json()
+            except ValueError:
+                break
+            more_text, finish_reason = _gemini_raw_text(more_body)
+            combined += more_text
+            parsed = _extract_decision_payload(combined)
+            LOGGER.info(
+                "%s gemini continuation %d added %d chars (finish=%s, parsed=%s)",
+                call_context,
+                round_index,
+                len(more_text),
+                finish_reason,
+                isinstance(parsed, dict),
+            )
+            if isinstance(parsed, dict) or finish_reason not in _TRUNCATED_FINISH_REASONS:
+                body = more_body
+                text = combined
+                break
+        if not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
+            _LAST_REPLY_TRUNCATED.set(True)
     if not isinstance(parsed, dict):
         # Callers fall back to deterministic output on None; without this line
         # a fallback left no trace of why.
@@ -768,6 +853,13 @@ async def _call_with_recommendation(
         )
         if isinstance(parsed, dict):
             record_success(provider)
+        elif _LAST_REPLY_TRUNCATED.get():
+            # The provider answered; the reply was too long for one response.
+            LOGGER.warning(
+                "%s reply was truncated at the provider's output cap; not counted as a "
+                "provider failure",
+                call_context,
+            )
         else:
             record_failure(provider)
 
