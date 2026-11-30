@@ -90,6 +90,26 @@ export function completionBlockReason(mission: MissionLike): BlockReason | null 
   return { gate: humanizeState(gate), reason };
 }
 
+/** Why a FAILED mission failed (metadata.failure_reason or its MISSION_FAILED event). */
+export function missionFailureReason(mission: MissionLike): string | null {
+  if (normalizeState(mission.state) !== "FAILED") return null;
+  const metadata = asRecord(mission.metadata) ?? {};
+  const stored = asText(metadata.failure_reason);
+  if (stored) return stored;
+  for (const key of ["chain_trace", "chain_events"]) {
+    const list = metadata[key];
+    if (!Array.isArray(list)) continue;
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const record = asRecord(list[index]);
+      if (record && asText(record.event_type) === "MISSION_FAILED") {
+        const reason = asText(asRecord(record.details)?.reason);
+        if (reason) return reason;
+      }
+    }
+  }
+  return null;
+}
+
 /** "Blocked" for parked missions, otherwise the humanized state. */
 export function missionDisplayState(mission: MissionLike): string {
   return isCompletionBlocked(mission) ? "Blocked" : humanizeState(mission.state);

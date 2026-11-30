@@ -2641,3 +2641,35 @@ def test_call_anthropic_respects_max_tokens_and_codegen_passes_16384(
 
 
 
+
+
+def test_gemini_codegen_requests_full_output_budget_and_lighter_thinking(monkeypatch) -> None:
+    """2026-11-25: a 4-file codegen reply stopped at MAX_TOKENS with high-effort
+    thinking and no explicit limit. Codegen calls set maxOutputTokens and use
+    the codegen thinking level; other calls are unchanged."""
+    from orchestrator.llm_delegation import config as llm_config
+
+    captured: list[dict] = []
+
+    async def _fake_post(url, *, json_payload, headers, timeout, call_context, params=None):
+        _ = url, headers, params
+        captured.append({"payload": json_payload, "timeout": timeout, "ctx": call_context})
+        request = httpx.Request("POST", url)
+        body = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+        return httpx.Response(200, request=request, json=body)
+
+    monkeypatch.setattr(llm_delegation, "_post_with_retry", _fake_post)
+    monkeypatch.setattr(llm_delegation, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_MAX_OUTPUT_TOKENS", 65536)
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_THINKING_LEVEL", "medium")
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_TIMEOUT_SECONDS", 600.0)
+
+    asyncio.run(llm_delegation._call_gemini("gemini-4-argon", "x", call_context="specialist codegen AGENT-15"))
+    asyncio.run(llm_delegation._call_gemini("gemini-4-argon", "x", call_context="pod manager delegation"))
+
+    codegen, other = captured
+    assert codegen["payload"]["generationConfig"]["maxOutputTokens"] == 65536
+    assert codegen["payload"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "medium"
+    assert codegen["timeout"] == 600.0
+    assert "maxOutputTokens" not in other["payload"]["generationConfig"]
+    assert other["timeout"] < 600.0

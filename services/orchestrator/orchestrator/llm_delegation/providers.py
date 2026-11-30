@@ -141,6 +141,15 @@ async def _send_rho_traffic_control(
         )
 
 
+def _timeout_for_call(call_context: str, provider_timeout: float) -> float:
+    """Provider timeout, or the longer codegen timeout for code-generation calls."""
+    if "codegen" in str(call_context or "").lower():
+        from .config import LLM_CODEGEN_TIMEOUT_SECONDS
+
+        return max(float(provider_timeout), float(LLM_CODEGEN_TIMEOUT_SECONDS))
+    return float(provider_timeout)
+
+
 async def _post_with_retry(
     url: str,
     *,
@@ -192,15 +201,33 @@ async def _post_with_retry(
                     continue
             return response
         except _RETRYABLE_HTTP_ERRORS as exc:
+            # str() of an httpx timeout is empty, which logged "network error ()"
+            # and hid that every attempt was a timeout. Always name the type.
+            error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            if isinstance(exc, pkg.httpx.ReadTimeout):
+                # The provider accepted the request but did not finish within
+                # the timeout. Re-sending the identical request takes just as
+                # long, so retrying only multiplies the wait (12 x 180 s on
+                # 2026-11-23). Connect/pool timeouts are still retried.
+                LOGGER.warning(
+                    "%s timed out after %.0fs waiting for the response (%s); not retrying "
+                    "an identical request",
+                    call_context,
+                    timeout,
+                    error_label,
+                )
+                return None
             if attempt < max_retries:
                 LOGGER.warning(
                     "%s attempt %d/%d network error (%s) — retrying in %.1fs",
-                    call_context, attempt, max_retries, exc, delay,
+                    call_context, attempt, max_retries, error_label, delay,
                 )
                 await pkg.asyncio.sleep(delay)
                 delay *= 2
             else:
-                LOGGER.warning("%s all %d attempts failed: %s", call_context, max_retries, exc)
+                LOGGER.warning(
+                    "%s all %d attempts failed: %s", call_context, max_retries, error_label
+                )
     return None
 
 
@@ -274,7 +301,7 @@ async def _call_openai(
         f"{OPENAI_BASE_URL}/responses",
         json_payload=payload,
         headers=headers,
-        timeout=OPENAI_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, OPENAI_TIMEOUT_SECONDS),
         call_context=f"{call_context} openai",
     )
     if response is None:
@@ -424,7 +451,7 @@ async def _call_anthropic(
         f"{ANTHROPIC_BASE_URL}/messages",
         json_payload=payload,
         headers=headers,
-        timeout=ANTHROPIC_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, ANTHROPIC_TIMEOUT_SECONDS),
         call_context=f"{call_context} anthropic",
     )
     if response is None:
@@ -500,6 +527,16 @@ async def _call_gemini(
     payload["generationConfig"] = {
         "thinkingConfig": {"thinkingLevel": _GEMINI_THINKING_LEVEL},
     }
+    if "codegen" in str(call_context or "").lower():
+        # Thinking tokens share the output budget. With high-effort thinking and
+        # no explicit limit, a 4-file slice stopped at MAX_TOKENS mid-JSON
+        # (2026-11-25). Codegen asks for the full budget and lighter thinking.
+        from .config import LLM_CODEGEN_MAX_OUTPUT_TOKENS, LLM_CODEGEN_THINKING_LEVEL
+
+        payload["generationConfig"] = {
+            "thinkingConfig": {"thinkingLevel": LLM_CODEGEN_THINKING_LEVEL},
+            "maxOutputTokens": LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+        }
     # Search grounding is a server-side tool: the model decides whether to
     # search, Google runs the query, and the answer comes back with
     # groundingMetadata naming the sources. No crawler and no new egress host —
@@ -514,7 +551,7 @@ async def _call_gemini(
         f"{GEMINI_BASE_URL}/models/{model}:generateContent",
         json_payload=payload,
         headers={"content-type": "application/json", "x-goog-api-key": gemini_api_key},
-        timeout=GEMINI_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
         call_context=f"{call_context} gemini",
     )
     if response is None:
@@ -539,12 +576,17 @@ async def _call_gemini(
         # Callers fall back to deterministic output on None; without this line
         # a fallback left no trace of why.
         candidate = (body.get("candidates") or [{}])[0] if isinstance(body, dict) else {}
+        usage = body.get("usageMetadata") if isinstance(body, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
         LOGGER.warning(
-            "%s gemini reply was not a JSON object (chars=%d finish=%s grounded=%s)",
+            "%s gemini reply was not a JSON object (chars=%d finish=%s grounded=%s "
+            "output_tokens=%s thinking_tokens=%s)",
             call_context,
             len(text or ""),
             candidate.get("finishReason") if isinstance(candidate, dict) else None,
             grounding_requested,
+            usage.get("candidatesTokenCount"),
+            usage.get("thoughtsTokenCount"),
         )
     if isinstance(parsed, dict):
         meta = body.get("usageMetadata") or {}

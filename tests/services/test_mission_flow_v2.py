@@ -1220,6 +1220,79 @@ async def test_prepare_specialist_plan_codegen_uses_port_knowledge_and_scaling()
 
 
 @pytest.mark.asyncio
+async def test_empty_codegen_fails_mission_and_planner_sees_the_sow() -> None:
+    """2026-11-23 "Dungeon Chomp": every codegen attempt timed out, the mission
+    carried on with 0 characters of code and ended parked in VERIFIED behind a
+    generic completion block. The planner also never saw the SOW."""
+    app = _make_app_state()
+    settings = _make_settings()
+    mission = _make_mission(state=MissionState.specialist_assigned)
+    mission.metadata = {
+        "mission_type": "BUILD_NEW",
+        "assigned_pod_manager_agent_id": "AGENT-12-PODA-MGR",
+        "assigned_specialist_agent_id": "AGENT-15-JAVASCRIPT",
+        "ceo_delegation": {"specialist_agent_id": "AGENT-15-JAVASCRIPT"},
+        "feature_contract": {"title": "Dungeon Chomp", "acceptance_criteria": ["Playable maze"]},
+        "mission_contract": {"contract_summary": "Arcade RPG", "acceptance_criteria": ["Playable"]},
+    }
+    planner_context: dict[str, Any] = {}
+    transitions: list[tuple[Any, Any, str]] = []
+
+    async def _plan(**kwargs):
+        planner_context.update(kwargs["mission_context"])
+        return {"source": "llm", "deliverables": ["index.html"], "risk_notes": []}
+
+    with patch("orchestrator.mission_flow_v2.storage") as mock_storage:
+        mock_storage.fetch_mission = lambda _settings, _mission_id: mission
+        mock_storage.update_mission_metadata = (
+            lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
+            or mission
+        )
+        mock_storage.insert_mission_event = MagicMock()
+        mock_storage.transition_mission_state = (
+            lambda _s, _m, expected, new, event, _t=transitions: _t.append((expected, new, event))
+            or mission
+        )
+        with patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_specialist_plan",
+            new=AsyncMock(side_effect=_plan),
+        ), patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_code_from_contract",
+            new=AsyncMock(
+                return_value={
+                    "source": "fallback",
+                    "filename": "generated.javascript",
+                    "language": "javascript",
+                    "generated_code": "",
+                    "code_length_chars": 0,
+                }
+            ),
+        ), patch(
+            "orchestrator.mission_flow_v2.phases_build.knowledge_lake.get_language_context",
+            return_value="",
+        ), patch("orchestrator.mission_flow_v2.record_audit_event", AsyncMock()):
+            prepared = await orchestrator_mission_flow_v2_build._prepare_specialist_plan(
+                app=app,
+                settings=settings,
+                validator=MagicMock(),
+                emit_state_event_fn=AsyncMock(),
+                mission_id=mission.mission_id,
+            )
+
+    assert planner_context["feature_contract"]["title"] == "Dungeon Chomp"
+    assert planner_context["mission_contract"]["contract_summary"] == "Arcade RPG"
+    assert prepared is False
+    assert transitions == [
+        (MissionState.specialist_assigned, MissionState.failed, "MISSION_FAILED")
+    ]
+    failed = [e for e in mission.metadata["chain_trace"] if e["event_type"] == "MISSION_FAILED"]
+    assert failed and "no code" in failed[-1]["details"]["reason"]
+    assert mission.metadata["failure_reason"] == "Code generation returned no code"
+
+
+@pytest.mark.asyncio
 async def test_prepare_specialist_plan_reuses_scaling_decision_on_re_entry() -> None:
     """Regression: _prepare_specialist_plan is re-entrant by design (the PORT
     two-phase flow explicitly re-enters it, and any retry while the mission
@@ -2904,7 +2977,34 @@ async def test_advance_verified_to_complete_records_deploy_readiness_and_deliver
     )
 
 
+_STUB_CODEGEN = {
+    "source": "llm",
+    "filename": "solution.py",
+    "language": "python",
+    "generated_code": "def read_csv(path):\n    return []\n",
+    "code_length_chars": 34,
+    "model_provider": "openai",
+    "model": "gpt-test",
+}
+
+
 class TestAdvanceMissionLifecycleV2:
+    @pytest.fixture(autouse=True)
+    def _stub_specialist_codegen(self, request):
+        # Empty codegen now fails the mission (2026-11-25), so these full-run
+        # lifecycle tests stub the specialist's code instead of relying on the
+        # empty no-LLM fallback. The source-bundle test keeps the empty
+        # fallback on purpose: imported source must still be packaged.
+        if request.node.name == "test_packages_source_bundle_before_completion":
+            yield
+            return
+        with patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_code_from_contract",
+            new=AsyncMock(return_value=dict(_STUB_CODEGEN)),
+        ):
+            yield
+
     @pytest.mark.asyncio
     async def test_full_11_phase_run(self) -> None:
         """Run through all 9 transitions with mocked storage."""
@@ -3531,7 +3631,11 @@ async def test_scaling_emits_partition_events_and_waits_for_results() -> None:
         mock_storage.update_mission_metadata = update_metadata
         mock_storage.insert_mission_event = insert_mission_event
 
-        with patch(
+        with patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_code_from_contract",
+            new=AsyncMock(return_value=dict(_STUB_CODEGEN)),
+        ), patch(
             "orchestrator.mission_flow_v2.generate_ceo_delegation",
             AsyncMock(
                 return_value={

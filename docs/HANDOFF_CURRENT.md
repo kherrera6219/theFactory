@@ -11,6 +11,7 @@ Audience: Maintainers, operators, and AI coding agents
 ## Start here (2026-11-25) — state for the next session
 
 **Where things stand**
+- 2026-11-25 (later): code-generation timeout fixes for the "Dungeon Chomp" failure — see the entry at the top of `docs/CURRENT_TODO.md`. Codegen now gets `LLM_CODEGEN_TIMEOUT_SECONDS` (600 s), the full output budget (`LLM_CODEGEN_MAX_OUTPUT_TOKENS`) with lighter thinking, per-file retry for multi-file slices, no retries on read timeouts; empty codegen fails the mission with a reason; the planner sees the SOW. Live rerun results are in `docs/CURRENT_TODO.md`.
 - `main` contains everything from the 2026-11-22..25 review sessions (PRs #693, #694, #705–#710). Work branch was `claude/thefactory-app-review-a83894`; every PR is merged, nothing is pending.
 - CI on `main` was red from #706 until #710: five Playwright e2e specs still expected the old UI ("View Live" links, "Windowed rows", the removed Settings preference inputs). Fixed in #710; the full e2e suite (25 tests) passes locally. Confirm the first `CI` run after #710 is green before starting new work.
 - Still red and **not** caused by code: the daily **Live Stack Gate** and weekly **Qualification** workflows need staging / `QUALIFICATION_*_API_KEY` provider secrets.

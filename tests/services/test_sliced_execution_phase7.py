@@ -221,6 +221,39 @@ async def test_execute_slices_self_repair_and_regression_stop(tmp_path):
     assert failed["failed_slice_id"] == "s1"
 
 
+@pytest.mark.asyncio
+async def test_slice_with_no_generated_files_stops_instead_of_verifying(tmp_path):
+    """2026-11-23: every empty "Dungeon Chomp" slice was recorded PRESERVED/verified."""
+    ws = _make_workspace(tmp_path)
+    events: list[tuple[str, str]] = []
+
+    async def _emit(event_type, slice_id, _details):
+        events.append((event_type, slice_id))
+
+    metadata: dict[str, object] = {
+        "slices": [
+            {"id": "s1", "title": "Shell", "files": ["index.html"]},
+            {"id": "s2", "title": "Game", "files": ["game.js"], "depends_on": ["s1"]},
+        ]
+    }
+    result = await execute_mission_slices(
+        mission_id="m-empty-codegen",
+        metadata=metadata,
+        ws=ws,
+        codegen_fn=lambda **_kw: {"files": {}},
+        preservation_fn=lambda **_kw: {"verdict": "PRESERVED"},
+        event_emitter=_emit,
+    )
+
+    assert result["no_output"] is True
+    assert result["failed_slice_id"] == "s1"
+    assert result["verdict"] == "NO_OUTPUT"
+    assert not metadata.get("slices_completed")
+    assert ("MISSION_SLICE_VERIFIED", "s1") not in events
+    assert ("MISSION_SLICE_REGRESSED", "s1") in events
+    assert ("MISSION_SLICE_STARTED", "s2") not in events
+
+
 def test_generate_migration_notes_and_github_pr_exporter_security_negative():
     meta: dict[str, object] = {
         "mission_type": "PORT",
@@ -577,3 +610,78 @@ def test_default_entry_filename_covers_every_routed_language():
         lang for lang in routed if phases_build._default_entry_filename(lang) == "main.txt"
     )
     assert missing == []
+
+
+@pytest.mark.asyncio
+async def test_multi_file_slice_retries_files_one_at_a_time_when_reply_is_empty(monkeypatch):
+    """2026-11-25 rerun: a 4-file slice hit the model's output limit mid-JSON and
+    came back empty. The slice is retried one file per reply, each seeing the
+    files already written."""
+    from datetime import UTC, datetime
+
+    import orchestrator.mission_flow_v2 as mf2
+    import orchestrator.sliced_execution as sliced_mod
+    import orchestrator.workspace as workspace_mod
+    from orchestrator.mission_flow_v2 import phases_build
+    from orchestrator.models import DataClassification, MissionRecord
+
+    calls: list[dict] = []
+
+    async def _fake_codegen(*, mission_context, **_kwargs):
+        slice_files = mission_context["active_slice"]["files"]
+        calls.append(
+            {
+                "files": list(slice_files),
+                "prior": sorted((mission_context.get("slice_files_already_written") or {}).keys()),
+            }
+        )
+        if len(slice_files) > 1:
+            return {"code": "", "source": "fallback"}  # truncated multi-file reply
+        name = slice_files[0]
+        return {"code": f"## FILE {name}\n// {name}\n", "source": "llm"}
+
+    captured: dict = {}
+
+    async def _fake_execute_mission_slices(*, codegen_fn, metadata, **_kwargs):
+        captured["result"] = await codegen_fn(
+            slice_spec={"id": "slice-1", "title": "Shell", "files": ["index.html", "js/a.js", "js/b.js"]},
+            context_pack={"files": []},
+            ws=None,
+            metadata=metadata,
+        )
+        return {"slices_completed": ["slice-1"]}
+
+    monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
+    monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_execute_mission_slices)
+    monkeypatch.setattr(workspace_mod, "workspace_from_mission_metadata", lambda *_a, **_k: None)
+    monkeypatch.setattr(phases_build.knowledge_lake, "get_language_context", lambda **_k: "")
+
+    mission = MissionRecord(
+        mission_id="m-per-file",
+        prompt="Build a game",
+        requested_target_language="javascript",
+        data_classification=DataClassification.tier_1_internal,
+        state=MissionState.specialist_assigned,
+        metadata={},
+        created_at=datetime.now(UTC),
+    )
+    await phases_build._execute_sliced_specialist_codegen(
+        mission=mission,
+        mission_id="m-per-file",
+        metadata={},
+        settings=SimpleNamespace(),
+        mission_contract={"title": "t"},
+        normalized_plan={},
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        target_lang="javascript",
+        port_source_logicnodes=None,
+    )
+
+    files = captured["result"]["files"]
+    assert sorted(files) == ["index.html", "js/a.js", "js/b.js"]
+    assert calls[0]["files"] == ["index.html", "js/a.js", "js/b.js"]
+    assert [c["files"] for c in calls[1:]] == [["index.html"], ["js/a.js"], ["js/b.js"]]
+    # Each per-file call sees the files written before it.
+    assert calls[2]["prior"] == ["index.html"]
+    assert calls[3]["prior"] == ["index.html", "js/a.js"]
+    assert captured["result"]["output"]["per_file_retry"] is True
