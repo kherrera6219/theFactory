@@ -37,8 +37,9 @@ def _cleanup_backup_artifacts(backup_path: Path, backups_dir: Path) -> None:
         Path(f"{backup_path}.sha256"),
     ):
         candidate.unlink(missing_ok=True)
-    if backups_dir.exists() and not any(backups_dir.iterdir()):
-        backups_dir.rmdir()
+    # Do not remove the shared (gitignored) backups/ directory: under
+    # `pytest -n auto` the other script test may be mid-run in it, and
+    # dr_drill.ps1 then fails "Get-ChildItem ... because it does not exist".
 
 
 def test_backup_script_dry_run_creates_sql_artifact() -> None:
