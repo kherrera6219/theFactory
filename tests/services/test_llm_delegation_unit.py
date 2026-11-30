@@ -2753,3 +2753,31 @@ def test_truncated_codegen_reply_does_not_trip_the_circuit_breaker(monkeypatch) 
         )
 
     assert failures == ["gemini"]  # only the genuine failure counted
+
+
+def test_generate_integration_tests_names_the_sandbox_runner_framework(monkeypatch) -> None:
+    """The node runner executes vitest; the Tester must be told so (Dungeon Chomp rerun 3)."""
+    from orchestrator.llm_delegation.generators_artifacts import _required_test_framework
+
+    assert "vitest" in (_required_test_framework("TypeScript") or "")
+    assert _required_test_framework("python") == "pytest"
+    assert _required_test_framework("zig") is None
+
+    prompts: list[str] = []
+
+    async def _capture(**kwargs):
+        prompts.append(kwargs["prompt"])
+        return (None, "gemini", "gemini-4-argon", "primary")
+
+    monkeypatch.setattr(llm_delegation.generators_artifacts, "_call_with_agent_system", _capture)
+    asyncio.run(
+        llm_delegation.generate_integration_tests(
+            mission_id="m-vitest",
+            mission_context={"requested_target_language": "javascript"},
+            generated_output={"filename": "game.js", "generated_code": "export const add = (a, b) => a + b;\n"},
+            mission_contract={"contract_summary": "Add numbers", "acceptance_criteria": ["add(2,2)==4"]},
+        )
+    )
+    assert prompts, "Tester prompt was not sent"
+    assert "write them for vitest" in prompts[0]
+    assert "never jest.*" in prompts[0]

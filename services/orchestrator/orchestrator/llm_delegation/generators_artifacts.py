@@ -772,6 +772,32 @@ def _has_meaningful_assertions(test_code: str, language: str = "python") -> bool
     return bool(_REAL_ASSERT_RE.search(scrubbed))
 
 
+# The framework each language's vendored sandbox runner executes
+# (rqca_agent._VENDORED_TEST_RUNTIMES). The Tester was offered
+# "pytest|jest|mocha|..." without being told which runner would run its tests;
+# Dungeon Chomp's Jest tests all failed under Vitest ("jest is not defined").
+_VITEST_GUIDANCE = (
+    "vitest — import { describe, it, expect, vi, beforeEach } from 'vitest'; use "
+    "vi.fn() / vi.spyOn() / vi.useFakeTimers(), never jest.*"
+)
+_RUNNER_TEST_FRAMEWORK: dict[str, str] = {
+    "python": "pytest",
+    "javascript": _VITEST_GUIDANCE,
+    "typescript": _VITEST_GUIDANCE,
+    "java": "JUnit 5",
+    "kotlin": "kotlin.test / JUnit 5",
+    "scala": "ScalaTest",
+    "php": "PHPUnit",
+    "r": "testthat",
+    "csharp": "xUnit",
+    "c#": "xUnit",
+}
+
+
+def _required_test_framework(language: str) -> str | None:
+    return _RUNNER_TEST_FRAMEWORK.get(str(language or "").strip().lower())
+
+
 async def generate_integration_tests(
     *,
     mission_id: str,
@@ -822,6 +848,14 @@ async def generate_integration_tests(
         max_length=1000,
     )
 
+    required_framework = _required_test_framework(language)
+    runner_line = (
+        f"The tests are executed by the sandbox's {language} runner: write them for "
+        f"{required_framework}. Set \"framework\" accordingly. Other frameworks are not "
+        "installed and their tests will fail.\n"
+        if required_framework
+        else ""
+    )
     prompt = (
         "You are AGENT-10-TESTER generating adversarial and contract-aligned integration tests.\n"
         f"Recommended model: {provider}/{model}\n"
@@ -831,6 +865,7 @@ async def generate_integration_tests(
         "If the artifact is an interactive game or a process that does not exit, "
         "write unit tests of extractable logic (collision, score, movement) — "
         "do not spawn the interactive process.\n"
+        f"{runner_line}"
         "Return only JSON. No markdown.\n\n"
         f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
         f"Language: {language}\n"

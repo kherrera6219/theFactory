@@ -16,6 +16,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - Empty codegen fails the mission immediately with `MISSION_FAILED` and `failure_reason`, instead of running audits on nothing and parking it behind a completion block.
 - The specialist planner receives the feature and mission contracts (it previously saw only the prompt).
 - Home shows the reason a mission failed.
+- The Tester is told which test framework the sandbox runner executes (Vitest for JavaScript/TypeScript, pytest, JUnit 5, xUnit, ...); it had written Jest tests that all failed under the Vitest runner. The fallback JS test framework is `vitest`.
 
 ### Mission Control Review Fixes & PM Chat Timeout (2026-11-23)
 
