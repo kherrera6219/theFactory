@@ -90,7 +90,9 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
     _provider_open_until[key] = timestamp + QUOTA_OPEN_SECONDS
     _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
     _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
-    LOGGER.warning("Circuit breaker OPEN for provider %s: account quota exhausted (%s)", key, detail)
+    # The provider's message is kept for the mission failure reason but never
+    # logged: a provider error body can echo request details.
+    LOGGER.warning("Circuit breaker OPEN for provider %s: account quota exhausted", key)
 
 
 def quota_exhausted_providers(now: float | None = None) -> dict[str, str]:

@@ -1525,7 +1525,11 @@ def test_node_sandbox_ships_the_browser_smoke_check() -> None:
     assert script.startswith("#!/usr/bin/env node")
     assert "runScripts: 'dangerously'" in script  # executes the page's own scripts
     assert "BROWSER_SMOKE_RESULT" in script
-    assert "sourceURL" in script  # stack traces name the real file for repair
+    # jsdom loads the scripts itself through a workspace-only interceptor:
+    # no HTML string splicing, and nothing outside the workspace is served.
+    assert "requestInterceptor" in script
+    assert "file.startsWith(root + path.sep)" in script
+    assert "sourceURL" not in script and "data-smoke-src" not in script
 
 
 class TestBrowserSmokeGate:

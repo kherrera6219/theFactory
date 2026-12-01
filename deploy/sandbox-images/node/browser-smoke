@@ -2,8 +2,8 @@
 // Usage: browser-smoke <page.html>
 //
 // Deterministic smoke check for a generated browser app. Loads the page in
-// jsdom with its local <script src> files inlined (so they run in document
-// order, exactly as a browser would run them), drives a few seconds of frames
+// jsdom with its local <script src> files loaded from disk (so they run in
+// document order, exactly as a browser would run them), drives a few seconds of frames
 // with simulated clicks and keys, and fails on any uncaught error, a missing
 // local script, or a canvas the app never draws on. No model writes this
 // check, so it cannot guess the app's API wrong -- the LLM-written tests that
@@ -15,7 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { JSDOM, VirtualConsole } = require('jsdom');
+const { JSDOM, VirtualConsole, requestInterceptor } = require('jsdom');
 
 const RUN_MS = 3500;
 const MAX_CLICKS = 20;
@@ -35,32 +35,54 @@ if (!pagePath.startsWith(root + path.sep) || !fs.existsSync(pagePath)) {
 const errors = [];
 const warnings = [];
 const consoleErrors = [];
-const pageDir = path.dirname(pagePath);
-let html = fs.readFileSync(pagePath, 'utf8');
+const html = fs.readFileSync(pagePath, 'utf8');
 
 if (/<script\b[^>]*\btype\s*=\s*["']?module/i.test(html)) {
   finish(3, { verdict: 'UNSUPPORTED', reason: 'ES module scripts are not executed by jsdom' });
 }
 
-// Inline local scripts. Remote ones cannot load (the sandbox has no network).
-html = html.replace(
-  /<script\b([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
-  (whole, before, src, after) => {
-    if (/^(?:[a-z]+:)?\/\//i.test(src) || /^data:/i.test(src)) {
-      warnings.push(`remote script not loaded: ${src}`);
-      return '';
-    }
-    const clean = src.split(/[?#]/)[0];
-    const file = path.resolve(pageDir, clean);
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) {
-      errors.push(`script referenced by the page does not exist: ${src}`);
-      return '';
-    }
-    const body = fs.readFileSync(file, 'utf8').replace(/<\/script/gi, '<\\/script');
-    // sourceURL makes stack traces name the real file and line for repair.
-    return `<script${before}${after} data-smoke-src="${clean}">${body}\n//# sourceURL=${clean}\n</script>`;
-  },
-);
+// jsdom loads the page's local scripts itself, in document order -- nothing is
+// spliced into the HTML as text, so no escaping is needed, and stack traces
+// name the real file and line for repair. The page is served from a synthetic
+// origin and every request is answered here from the workspace (file: URLs
+// would bypass interceptors and could read outside it). Remote resources
+// cannot load (the sandbox has no network), so they are refused with a warning.
+const ORIGIN = 'http://localhost';
+const rootUrl = `${ORIGIN}/`;
+const pageUrl = rootUrl + path.relative(root, pagePath).split(path.sep).map(encodeURIComponent).join('/');
+const shortUrl = (url) => String(url).split(rootUrl).join('');
+let scriptsLoaded = 0;
+const CONTENT_TYPES = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json' };
+const notFound = () => new Response('', { status: 404 });
+const localOnly = requestInterceptor((request, { element }) => {
+  const url = request.url;
+  // jsdom does not always pass the element; a .js request is a script either way.
+  const isScript = Boolean(element && element.localName === 'script') || /\.m?js(?:[?#]|$)/i.test(url);
+  let parsed = null;
+  try {
+    parsed = new URL(url);
+  } catch (_err) {
+    parsed = null;
+  }
+  if (!parsed || parsed.origin !== ORIGIN) {
+    warnings.push(`remote resource not loaded: ${url}`);
+    return notFound();
+  }
+  let file = '';
+  try {
+    file = path.resolve(root, `.${decodeURIComponent(parsed.pathname)}`);
+  } catch (_err) {
+    file = '';
+  }
+  if (!file || !file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    if (isScript) errors.push(`script referenced by the page does not exist: ${shortUrl(url)}`);
+    else warnings.push(`resource not found: ${shortUrl(url)}`);
+    return notFound();
+  }
+  if (isScript) scriptsLoaded += 1;
+  const type = CONTENT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  return new Response(fs.readFileSync(file), { status: 200, headers: { 'Content-Type': type } });
+});
 
 // A stand-in for APIs jsdom lacks. Any property is callable and chainable;
 // numeric use yields 0; promises-returning lifecycle calls resolve.
@@ -137,8 +159,8 @@ virtualConsole.on('jsdomError', (err) => {
   }
   // jsdom puts the thrown error in .cause (older releases used .detail).
   const thrown = (err && (err.cause || err.detail)) || null;
-  const stack = thrown && thrown.stack ? String(thrown.stack).split('\n').slice(1, 5).join('\n') : '';
-  const entry = `${message}${stack ? `\n${stack}` : ''}`.slice(0, 800);
+  const stack = thrown && thrown.stack ? shortUrl(String(thrown.stack).split('\n').slice(1, 5).join('\n')) : '';
+  const entry = `${shortUrl(message)}${stack ? `\n${stack}` : ''}`.slice(0, 800);
   // A per-frame crash repeats every frame; report each distinct error once.
   if (!errors.includes(entry)) errors.push(entry);
 });
@@ -148,8 +170,9 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const dom = new JSDOM(html, {
-  url: 'http://localhost/',
+  url: pageUrl,
   runScripts: 'dangerously',
+  resources: { interceptors: [localOnly] },
   pretendToBeVisual: true,
   virtualConsole,
   beforeParse(window) {
@@ -246,7 +269,7 @@ window.addEventListener('load', async () => {
     errors: errors.slice(0, 20),
     warnings: warnings.slice(0, 20),
     console_errors: consoleErrors.slice(0, 20),
-    stats: { frames, clicks, canvases, contexts, draw_calls: drawCalls, scripts_inlined: document.querySelectorAll('script[data-smoke-src]').length },
+    stats: { frames, clicks, canvases, contexts, draw_calls: drawCalls, scripts_loaded: scriptsLoaded },
   };
   for (const message of result.errors) process.stdout.write(`ERROR ${message}\n`);
   for (const message of result.console_errors) process.stdout.write(`console.error ${message}\n`);
