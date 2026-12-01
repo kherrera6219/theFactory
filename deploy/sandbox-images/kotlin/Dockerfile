@@ -12,7 +12,7 @@ ADD --checksum=sha256:59e9ca74c7904ef2c122b12114937673ccce68de820a663f0ed66ccf87
     https://github.com/JetBrains/kotlin/releases/download/v2.4.20/kotlin-compiler-2.4.20.zip \
     /tmp/kotlin-compiler.zip
 ADD --checksum=sha256:b016ef6b1c3454d6d7c2c88ce081dabf289699686af6622d6e4e2e1b54b4a2fc \
-    https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar \
+    https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-console-standalone/1.11.4/junit-platform-console-standalone-1.11.4.jar \
     /opt/factory/junit-console.jar
 RUN cd /opt && jar xf /tmp/kotlin-compiler.zip && rm /tmp/kotlin-compiler.zip \
     && chmod 0555 /opt/kotlinc/bin/* && chmod 0444 /opt/factory/junit-console.jar
