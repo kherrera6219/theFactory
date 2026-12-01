@@ -877,7 +877,205 @@ def _select_sandbox_command(
     )
 
 
+_BROWSER_SMOKE_IMAGE = "thefactory/sandbox-test-node:1"
+_BROWSER_SMOKE_COMMAND = "/opt/factory/browser-smoke {page}"
+_BROWSER_SMOKE_LANGUAGES = frozenset({"javascript", "typescript"})
+_BROWSER_SMOKE_UNSUPPORTED_EXIT = 3
+_BROWSER_SMOKE_RESULT_PREFIX = "BROWSER_SMOKE_RESULT "
+
+
+def _browser_page_in_bundle(code: str) -> str | None:
+    """The page a JS/TS bundle ships (``index.html`` first), as staged for the sandbox."""
+    pages = [
+        str(match.group(1)).strip().replace("\\", "/")
+        for match in _BUNDLE_FILE_PATTERN.finditer(str(code or ""))
+        if str(match.group(1)).strip().lower().endswith((".html", ".htm"))
+    ]
+    if not pages:
+        return None
+    pages.sort(key=lambda p: (Path(p).name.lower() != "index.html", p.count("/"), p))
+    page = pages[0]
+    # A subdirectory page is staged at its path; a root page at its name.
+    return page if page in _bundle_tree_files(code) else Path(page).name
+
+
+def _parse_browser_smoke_result(stdout: str) -> dict[str, Any]:
+    for line in reversed(str(stdout or "").splitlines()):
+        if line.startswith(_BROWSER_SMOKE_RESULT_PREFIX):
+            with suppress(ValueError):
+                parsed = json.loads(line[len(_BROWSER_SMOKE_RESULT_PREFIX):])
+                return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+async def _maybe_browser_smoke(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    language: str,
+    settings: Any,
+) -> dict[str, Any] | None:
+    """Run the deterministic jsdom smoke check for a browser-app bundle.
+
+    Returns ``None`` when it does not apply or could not run (no page, not
+    JS/TS, no Docker, sandbox infrastructure error, ES modules); otherwise a
+    runtime-QC report whose verdict is the smoke verdict.
+    """
+    normalized_language = str(language or generated_output.get("language") or "").lower()
+    if normalized_language not in _BROWSER_SMOKE_LANGUAGES:
+        return None
+    bundle = str(generated_output.get("generated_code") or "")
+    page = _browser_page_in_bundle(bundle)
+    if page is None:
+        return None
+    docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
+    if not await _check_docker_available(docker_bin):
+        return None
+    filename = str(generated_output.get("filename") or f"output.{normalized_language}")
+    code, bundle_siblings = _unbundle_source(bundle, filename)
+    raw = await _execute_in_sandbox(
+        docker_bin=docker_bin,
+        mission_id=mission_id,
+        filename=filename,
+        code=code,
+        test_code="",
+        testdata_manifest={
+            "base_image": _BROWSER_SMOKE_IMAGE,
+            "run_command": _BROWSER_SMOKE_COMMAND.format(page=shlex.quote(page)),
+            "verified_scope": "browser-smoke",
+        },
+        language=normalized_language,
+        settings=settings,
+        bundle_siblings=bundle_siblings,
+        bundle_tree=_bundle_tree_files(bundle),
+    )
+    if raw.get("execution_type") != "docker_live":
+        return None
+    exit_code = raw.get("exit_code")
+    if exit_code == _BROWSER_SMOKE_UNSUPPORTED_EXIT:
+        return None
+    # The generic verdict reads an argument-less launch as "not exercised"
+    # (DRY_RUN); the smoke script's own exit code is the verdict here.
+    verdict = "PASS" if exit_code == 0 and raw.get("verdict") != "TIMEOUT" else "FAIL"
+    return {
+        **raw,
+        "verdict": verdict,
+        "passed": verdict == "PASS",
+        "verified_scope": "browser-smoke",
+        "verified_scope_detail": "browser_smoke",
+        "not_exercised_note": None,
+        "browser_page": page,
+        "browser_smoke": _parse_browser_smoke_result(str(raw.get("stdout_preview") or "")),
+    }
+
+
+def _cross_file_consistency_report(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    language: str,
+) -> dict[str, Any] | None:
+    """FAIL report for a browser bundle with cross-file inconsistencies, else None.
+
+    Runs before anything executes: it needs no sandbox, and each finding names
+    the file and line, which is what the surgical repair needs.
+    """
+    from .cross_file_check import check_browser_bundle
+
+    normalized_language = str(language or generated_output.get("language") or "").lower()
+    if normalized_language not in _BROWSER_SMOKE_LANGUAGES:
+        return None
+    bundle = str(generated_output.get("generated_code") or "")
+    if _browser_page_in_bundle(bundle) is None:
+        return None
+    findings = check_browser_bundle(bundle)
+    if not findings:
+        return None
+    lines = "\n".join(f"{f['file']}:{f['line']}: {f['message']}" for f in findings[:30])
+    now = datetime.now(UTC).isoformat()
+    return {
+        "schema_version": RQCA_SCHEMA_VERSION,
+        "mission_id": mission_id,
+        "verdict": "FAIL",
+        "passed": False,
+        "execution_type": "static_check",
+        "exit_code": 1,
+        "expected_exit_code": 0,
+        "stdout_preview": f"Cross-file consistency check found {len(findings)} problem(s):\n{lines}"[:2000],
+        "stderr_preview": lines[:1000],
+        "verified_scope": "cross-file-consistency",
+        "verified_scope_detail": "static_check",
+        "cross_file_findings": findings[:30],
+        "language": normalized_language,
+        "filename": str(generated_output.get("filename") or ""),
+        "started_at": now,
+        "completed_at": now,
+        "source": "static_analysis",
+    }
+
+
+def _merge_browser_smoke_pass(smoke: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """A passing smoke check gates a browser app; generated tests are advisory.
+
+    Model-written tests of a multi-file browser app mostly failed on their own
+    guesses about its API and startup (Dungeon Chomp reruns 4-6), and repair
+    can only change the app, never a wrong test. Their outcome is kept, and
+    shown, but does not decide the verdict.
+    """
+    if report.get("verdict") == "PASS":
+        return {**report, "browser_smoke": smoke.get("browser_smoke"), "browser_smoke_verdict": "PASS"}
+    advisory_keys = (
+        "verdict", "exit_code", "stdout_preview", "stderr_preview", "verified_scope",
+        "verified_scope_detail", "tests_not_run_reason", "dry_run_reason", "not_exercised_note",
+    )
+    return {
+        **smoke,
+        "artifact_smoke": report.get("artifact_smoke"),
+        "browser_smoke_verdict": "PASS",
+        "advisory_tests": {key: report.get(key) for key in advisory_keys},
+        "qc_note": (
+            "Browser app: the deterministic browser smoke check is the gate; the generated "
+            f"tests are advisory (their verdict: {report.get('verdict')})."
+        ),
+    }
+
+
 async def run_runtime_qc(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    testdata_manifest: dict[str, Any],
+    integration_tests: dict[str, Any] | None,
+    language: str,
+    settings: Any,
+) -> dict[str, Any]:
+    consistency = _cross_file_consistency_report(
+        mission_id=mission_id, generated_output=generated_output, language=language
+    )
+    if consistency is not None:
+        return consistency
+    smoke = await _maybe_browser_smoke(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        language=language,
+        settings=settings,
+    )
+    if smoke is not None and smoke["verdict"] == "FAIL":
+        return smoke
+    report = await _run_runtime_qc_core(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        testdata_manifest=testdata_manifest,
+        integration_tests=integration_tests,
+        language=language,
+        settings=settings,
+    )
+    if smoke is not None:
+        return _merge_browser_smoke_pass(smoke, report)
+    return report
+
+
+async def _run_runtime_qc_core(
     *,
     mission_id: str,
     generated_output: dict[str, Any],

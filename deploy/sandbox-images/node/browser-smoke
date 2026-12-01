@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// Usage: browser-smoke <page.html>
+//
+// Deterministic smoke check for a generated browser app. Loads the page in
+// jsdom with its local <script src> files inlined (so they run in document
+// order, exactly as a browser would run them), drives a few seconds of frames
+// with simulated clicks and keys, and fails on any uncaught error, a missing
+// local script, or a canvas the app never draws on. No model writes this
+// check, so it cannot guess the app's API wrong -- the LLM-written tests that
+// failed Dungeon Chomp mostly did (2026-11-30).
+//
+// Exit codes: 0 PASS, 1 FAIL, 3 UNSUPPORTED (e.g. ES module scripts, which
+// jsdom does not execute). The last line is "BROWSER_SMOKE_RESULT <json>".
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { JSDOM, VirtualConsole } = require('jsdom');
+
+const RUN_MS = 3500;
+const MAX_CLICKS = 20;
+
+function finish(code, result) {
+  process.stdout.write(`BROWSER_SMOKE_RESULT ${JSON.stringify(result)}\n`);
+  process.exit(code);
+}
+
+const root = process.cwd();
+const pageArg = process.argv[2] || 'index.html';
+const pagePath = path.resolve(root, pageArg);
+if (!pagePath.startsWith(root + path.sep) || !fs.existsSync(pagePath)) {
+  finish(1, { verdict: 'FAIL', errors: [`page not found: ${pageArg}`] });
+}
+
+const errors = [];
+const warnings = [];
+const consoleErrors = [];
+const pageDir = path.dirname(pagePath);
+let html = fs.readFileSync(pagePath, 'utf8');
+
+if (/<script\b[^>]*\btype\s*=\s*["']?module/i.test(html)) {
+  finish(3, { verdict: 'UNSUPPORTED', reason: 'ES module scripts are not executed by jsdom' });
+}
+
+// Inline local scripts. Remote ones cannot load (the sandbox has no network).
+html = html.replace(
+  /<script\b([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+  (whole, before, src, after) => {
+    if (/^(?:[a-z]+:)?\/\//i.test(src) || /^data:/i.test(src)) {
+      warnings.push(`remote script not loaded: ${src}`);
+      return '';
+    }
+    const clean = src.split(/[?#]/)[0];
+    const file = path.resolve(pageDir, clean);
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) {
+      errors.push(`script referenced by the page does not exist: ${src}`);
+      return '';
+    }
+    const body = fs.readFileSync(file, 'utf8').replace(/<\/script/gi, '<\\/script');
+    // sourceURL makes stack traces name the real file and line for repair.
+    return `<script${before}${after} data-smoke-src="${clean}">${body}\n//# sourceURL=${clean}\n</script>`;
+  },
+);
+
+// A stand-in for APIs jsdom lacks. Any property is callable and chainable;
+// numeric use yields 0; promises-returning lifecycle calls resolve.
+function anything() {
+  const store = {};
+  const target = function () {};
+  return new Proxy(target, {
+    get(_t, key) {
+      if (key === Symbol.toPrimitive) return () => 0;
+      if (key === 'then') return undefined;
+      if (key in store) return store[key];
+      if (['resume', 'suspend', 'close', 'play'].includes(key)) return () => Promise.resolve();
+      if (key === 'state') return 'running';
+      return anything();
+    },
+    set(_t, key, value) {
+      store[key] = value;
+      return true;
+    },
+    apply() {
+      return anything();
+    },
+    construct() {
+      return anything();
+    },
+  });
+}
+
+let contexts = 0;
+let drawCalls = 0;
+let frames = 0;
+
+function fakeContext2d(canvas) {
+  const store = { canvas };
+  const special = {
+    measureText: (text) => ({ width: String(text || '').length * 7, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    createConicGradient: () => ({ addColorStop() {} }),
+    createPattern: () => ({ setTransform() {} }),
+    getImageData: (_x, _y, w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(Math.max(0, (w | 0) * (h | 0) * 4)) }),
+    createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(Math.max(0, (w | 0) * (h | 0) * 4)) }),
+    getLineDash: () => [],
+    isPointInPath: () => false,
+    isPointInStroke: () => false,
+    getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+  };
+  return new Proxy(store, {
+    get(t, key) {
+      if (key in t) return t[key];
+      if (key in special) return special[key];
+      if (typeof key !== 'string') return undefined;
+      return () => {
+        drawCalls += 1;
+      };
+    },
+    set(t, key, value) {
+      t[key] = value;
+      return true;
+    },
+  });
+}
+
+const virtualConsole = new VirtualConsole();
+virtualConsole.on('jsdomError', (err) => {
+  const message = String((err && err.message) || err);
+  if (/^Not implemented/i.test(message) || /Could not load/i.test(message)) {
+    warnings.push(message.slice(0, 300));
+    return;
+  }
+  // jsdom puts the thrown error in .cause (older releases used .detail).
+  const thrown = (err && (err.cause || err.detail)) || null;
+  const stack = thrown && thrown.stack ? String(thrown.stack).split('\n').slice(1, 5).join('\n') : '';
+  const entry = `${message}${stack ? `\n${stack}` : ''}`.slice(0, 800);
+  // A per-frame crash repeats every frame; report each distinct error once.
+  if (!errors.includes(entry)) errors.push(entry);
+});
+virtualConsole.on('error', (...args) => consoleErrors.push(args.map(String).join(' ').slice(0, 300)));
+process.on('unhandledRejection', (reason) => {
+  errors.push(`unhandled promise rejection: ${String((reason && reason.stack) || reason).slice(0, 600)}`);
+});
+
+const dom = new JSDOM(html, {
+  url: 'http://localhost/',
+  runScripts: 'dangerously',
+  pretendToBeVisual: true,
+  virtualConsole,
+  beforeParse(window) {
+    window.HTMLCanvasElement.prototype.getContext = function getContext(kind) {
+      contexts += 1;
+      return kind === '2d' ? fakeContext2d(this) : anything();
+    };
+    window.HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
+    window.AudioContext = function AudioContext() {
+      return anything();
+    };
+    window.webkitAudioContext = window.AudioContext;
+    window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+    window.HTMLMediaElement.prototype.pause = () => {};
+    if (!window.matchMedia) {
+      window.matchMedia = (query) => ({
+        matches: false, media: query, onchange: null,
+        addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+        dispatchEvent() { return false; },
+      });
+    }
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf((t) => {
+      frames += 1;
+      cb(t);
+    });
+  },
+});
+
+const { window } = dom;
+const { document } = window;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function press(key, code) {
+  const target = document.activeElement || document.body || document;
+  for (const type of ['keydown', 'keyup']) {
+    target.dispatchEvent(new window.KeyboardEvent(type, { key, code: code || key, bubbles: true, cancelable: true }));
+  }
+}
+
+function visible(el) {
+  if (el.hidden || el.disabled) return false;
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (node.hidden) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
+async function drive() {
+  await sleep(400);
+  const keys = [
+    ['Enter', 'Enter'], [' ', 'Space'], ['ArrowRight', 'ArrowRight'], ['ArrowDown', 'ArrowDown'],
+    ['ArrowLeft', 'ArrowLeft'], ['ArrowUp', 'ArrowUp'], ['e', 'KeyE'], ['q', 'KeyQ'], ['Shift', 'ShiftLeft'],
+  ];
+  const clickable = Array.from(
+    document.querySelectorAll('button, [data-action], [role="button"], [data-class], canvas'),
+  ).slice(0, MAX_CLICKS);
+  let clicks = 0;
+  for (const [index, el] of clickable.entries()) {
+    if (!el.isConnected || !visible(el)) continue;
+    el.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    clicks += 1;
+    const [key, code] = keys[index % keys.length];
+    press(key, code);
+    await sleep(120);
+  }
+  const deadline = Date.now() + RUN_MS;
+  let step = 0;
+  while (Date.now() < deadline) {
+    const [key, code] = keys[2 + (step % 4)];
+    press(key, code);
+    if (step % 7 === 0) press(' ', 'Space');
+    step += 1;
+    await sleep(150);
+  }
+  return clicks;
+}
+
+window.addEventListener('load', async () => {
+  let clicks = 0;
+  try {
+    clicks = await drive();
+  } catch (err) {
+    errors.push(`smoke driver error: ${String((err && err.stack) || err).slice(0, 600)}`);
+  }
+  const canvases = document.querySelectorAll('canvas').length;
+  if (canvases > 0 && drawCalls === 0) {
+    errors.push(`the page has ${canvases} canvas element(s) but nothing was ever drawn on them`);
+  }
+  const result = {
+    verdict: errors.length ? 'FAIL' : 'PASS',
+    errors: errors.slice(0, 20),
+    warnings: warnings.slice(0, 20),
+    console_errors: consoleErrors.slice(0, 20),
+    stats: { frames, clicks, canvases, contexts, draw_calls: drawCalls, scripts_inlined: document.querySelectorAll('script[data-smoke-src]').length },
+  };
+  for (const message of result.errors) process.stdout.write(`ERROR ${message}\n`);
+  for (const message of result.console_errors) process.stdout.write(`console.error ${message}\n`);
+  process.stdout.write(`frames=${frames} clicks=${clicks} draw_calls=${drawCalls}\n`);
+  window.close();
+  finish(errors.length ? 1 : 0, result);
+});
+
+setTimeout(() => finish(1, { verdict: 'FAIL', errors: [...errors, 'page never finished loading'] }), 20000).unref();

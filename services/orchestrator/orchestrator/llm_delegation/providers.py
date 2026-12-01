@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import importlib
 import inspect
@@ -37,6 +38,7 @@ from .health import (
     _record_provider_health,
     is_circuit_open,
     record_failure,
+    record_quota_exhausted,
     record_success,
 )
 from .text import (
@@ -150,6 +152,39 @@ _LAST_REPLY_TRUNCATED: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "llm_last_reply_truncated", default=False
 )
 _TRUNCATED_FINISH_REASONS = frozenset({"MAX_TOKENS", "CONTINUATION"})
+
+# Set when the last provider call in this context was refused because the
+# provider account itself is out of money -- a 429 that no retry can fix.
+_LAST_QUOTA_EXHAUSTED: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "llm_last_quota_exhausted", default=""
+)
+# Deliberately narrow: an ordinary per-minute rate limit is also a 429 (and
+# Gemini also calls it RESOURCE_EXHAUSTED); only account-level refusals match.
+_HARD_QUOTA_MARKERS = (
+    "spending cap",
+    "spend cap",
+    "insufficient_quota",
+    "credit balance is too low",
+    "billing hard limit",
+)
+
+
+def _hard_quota_reason(response: Any) -> str:
+    """The provider's message when a 429 means the account is out of quota, else ''."""
+    try:
+        text = str(response.text or "")
+    except Exception:  # noqa: BLE001 - a body we cannot read is not a quota signal
+        return ""
+    lowered = text.lower()
+    if not any(marker in lowered for marker in _HARD_QUOTA_MARKERS):
+        return ""
+    with contextlib.suppress(ValueError, AttributeError, TypeError):
+        body = response.json()
+        error = body.get("error") if isinstance(body, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        if message:
+            return str(message).strip()[:300]
+    return text.strip()[:300]
 _CODEGEN_MAX_CONTINUATIONS = 2
 
 
@@ -199,6 +234,15 @@ async def _post_with_retry(
         try:
             async with pkg.httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.post(url, json=json_payload, headers=headers, params=params)
+            if response.status_code == 429 and (quota_reason := _hard_quota_reason(response)):
+                # The account is out of money: no retry can succeed.
+                LOGGER.warning(
+                    "%s refused: provider account quota exhausted (%s); not retrying",
+                    call_context,
+                    quota_reason,
+                )
+                _LAST_QUOTA_EXHAUSTED.set(quota_reason)
+                return response
             # Retry on 429 and 5xx responses only.
             if response.status_code == 429 or response.status_code >= 500:
                 if response.status_code == 429:
@@ -846,6 +890,7 @@ async def _call_with_recommendation(
         )
         parsed = None
     else:
+        _LAST_QUOTA_EXHAUSTED.set("")
         parsed = await _provider_call(
             route_provider=provider,
             route_model=model,
@@ -853,6 +898,8 @@ async def _call_with_recommendation(
         )
         if isinstance(parsed, dict):
             record_success(provider)
+        elif _LAST_QUOTA_EXHAUSTED.get():
+            record_quota_exhausted(provider, _LAST_QUOTA_EXHAUSTED.get())
         elif _LAST_REPLY_TRUNCATED.get():
             # The provider answered; the reply was too long for one response.
             LOGGER.warning(
@@ -903,6 +950,7 @@ async def _call_with_recommendation(
         )
         return None, provider, model, "primary"
 
+    _LAST_QUOTA_EXHAUSTED.set("")
     fallback = await _provider_call(
         route_provider=fallback_provider,
         route_model=fallback_model,
@@ -920,7 +968,10 @@ async def _call_with_recommendation(
             True, "fallback",
         )
         return fallback, fallback_provider, fallback_model, "fallback"
-    record_failure(fallback_provider)
+    if _LAST_QUOTA_EXHAUSTED.get():
+        record_quota_exhausted(fallback_provider, _LAST_QUOTA_EXHAUSTED.get())
+    else:
+        record_failure(fallback_provider)
     return None, provider, model, "primary"
 
 

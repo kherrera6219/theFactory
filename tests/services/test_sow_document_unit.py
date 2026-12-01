@@ -92,6 +92,26 @@ def test_attach_cost_estimate_marks_change_order() -> None:
     assert check_mission_spend_cap(actual_usd=0.1, cap_usd=1.0) == "ok"
     assert check_mission_spend_cap(actual_usd=0.9, cap_usd=1.0) == "warn"
     assert check_mission_spend_cap(actual_usd=1.2, cap_usd=1.0) == "pause"
+    assert check_mission_spend_cap(actual_usd=1.2, cap_usd=1.0, policy="continue") == "over_cap_continue"
+    assert check_mission_spend_cap(actual_usd=0.9, cap_usd=1.0, policy="continue") == "warn"
+
+
+def test_spend_policy_from_contract_defaults_to_pause() -> None:
+    from orchestrator.sow_store import spend_policy_from_contract
+
+    assert spend_policy_from_contract({"on_spend_cap": "continue"}) == "continue"
+    assert spend_policy_from_contract({"on_spend_cap": "KEEP GOING"}) == "pause"
+    assert spend_policy_from_contract({}) == "pause"
+    assert spend_policy_from_contract(None) == "pause"
+
+
+def test_attach_cost_estimate_counts_deliverables() -> None:
+    from orchestrator.sow_store import attach_cost_estimate
+
+    contract = attach_cost_estimate(
+        {"deliverables": ["index.html", "a.js", "b.js"]}, mission_type="BUILD_NEW"
+    )
+    assert contract["cost_estimate"]["deliverable_count"] == 3
 
 
 def test_load_approved_sow_rejects_unsafe_id_and_bad_json(tmp_path: Path) -> None:

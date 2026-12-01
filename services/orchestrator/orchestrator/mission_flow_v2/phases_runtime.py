@@ -16,6 +16,7 @@ from ..dependency_absorption import (
 from ..llm_delegation import (
     generate_integration_tests,
     generate_rqca_assessment,
+    triage_test_failure,
 )
 from ..mission_flow import (
     CEO_AGENT_ID,
@@ -450,6 +451,93 @@ async def _evaluate_workspace_preservation(
     return report
 
 
+async def _retry_with_corrected_tests(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: Any,
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    target_language: str,
+    settings: Any,
+) -> dict[str, Any]:
+    """When generated tests fail, ask whether the tests or the artifact are wrong.
+
+    Self-repair can only change the artifact, so a wrong test used to consume
+    every repair attempt and still fail the mission (Dungeon Chomp reruns 3-6).
+    A triage that blames the tests gets the Tester one corrected attempt, with
+    the failure as feedback, before any repair; otherwise nothing changes.
+    Runs at most once per mission.
+    """
+    tests = metadata.get("integration_tests")
+    if (
+        execution.get("verdict") != "FAIL"
+        or execution.get("verified_scope_detail") != "tests"
+        or metadata.get("runtime_qc_triage")
+        or not isinstance(generated_output, dict)
+        or not isinstance(tests, dict)
+        or tests.get("source") != "llm"
+    ):
+        return execution
+    failure = (
+        f"{execution.get('stderr_preview') or ''}\n{execution.get('stdout_preview') or ''}"
+    ).strip()
+    triage = await triage_test_failure(
+        mission_id=mission.mission_id,
+        language=target_language,
+        test_code=str(tests.get("test_code") or ""),
+        failure_output=failure,
+        generated_code=str(generated_output.get("generated_code") or ""),
+        filename=str(generated_output.get("filename") or ""),
+    )
+    metadata["runtime_qc_triage"] = triage
+    append_chain_event(
+        metadata,
+        event_type="MISSION_RUNTIME_QC_TRIAGED",
+        agent_id="AGENT-10-TESTER",
+        details={"fault": triage.get("fault"), "reason": triage.get("reason")},
+    )
+    if triage.get("fault") != "test":
+        return execution
+    corrected = await generate_integration_tests(
+        mission_id=mission.mission_id,
+        mission_context=_mission_context(mission, metadata),
+        generated_output=generated_output,
+        mission_contract=metadata.get("mission_contract")
+        if isinstance(metadata.get("mission_contract"), dict)
+        else {},
+        previous_attempt={
+            "test_code": tests.get("test_code"),
+            "failure": failure,
+            "reason": triage.get("reason"),
+        },
+    )
+    if corrected.get("source") != "llm" or not str(corrected.get("test_code") or "").strip():
+        return execution
+    metadata["integration_tests_superseded"] = tests
+    metadata["integration_tests"] = corrected
+    append_chain_event(
+        metadata,
+        event_type="MISSION_INTEGRATION_TESTS_GENERATED",
+        agent_id="AGENT-10-TESTER",
+        details={
+            "test_filename": corrected.get("test_filename"),
+            "test_case_count": len(corrected.get("test_cases") or []),
+            "framework": corrected.get("framework"),
+            "source": corrected.get("source"),
+            "when": "after_triage_blamed_tests",
+        },
+    )
+    return await run_runtime_qc(
+        mission_id=mission.mission_id,
+        generated_output=generated_output,
+        testdata_manifest=manifest,
+        integration_tests=corrected,
+        language=target_language,
+        settings=settings,
+    )
+
+
 async def _prepare_runtime_qc(
     *,
     app: Any,
@@ -663,6 +751,15 @@ async def _prepare_runtime_qc(
                 + str(preservation_report.get("stderr_preview") or preservation_report.get("stdout_preview") or "")
             )[:4000],
         }
+    execution = await _retry_with_corrected_tests(
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        target_language=target_language,
+        settings=settings,
+    )
     if (
         execution.get("verdict") == "FAIL"
         and not metadata.get("runtime_qc_repair_attempted")
@@ -939,16 +1036,19 @@ async def _prepare_runtime_qc(
     cap_usd = estimate.get("cap_usd")
     try:
         from ..llm_cost_ledger import get_mission_token_usage
-        from ..sow_store import check_mission_spend_cap
+        from ..sow_store import check_mission_spend_cap, spend_policy_from_contract
 
         usage = await get_mission_token_usage(settings=settings, mission_id=mission.mission_id)
         actual = usage.get("estimated_cost_usd")
+        policy = spend_policy_from_contract(feature)
         spend_state = check_mission_spend_cap(
             actual_usd=float(actual) if actual is not None else None,
             cap_usd=float(cap_usd) if cap_usd is not None else None,
+            policy=policy,
         )
         metadata["spend_cap"] = {
             "state": spend_state,
+            "policy": policy,
             "quoted_usd": estimate.get("likely_usd"),
             "actual_usd": actual,
             "cap_usd": cap_usd,

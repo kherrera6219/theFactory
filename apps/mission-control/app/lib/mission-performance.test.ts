@@ -68,6 +68,20 @@ describe("mission performance", () => {
     expect(perf.overCap).toBe(1);
   });
 
+  it("counts a keep-going overrun as over cap without it being blocked", () => {
+    const perf = computeMissionPerformance(
+      [
+        mission({
+          mission_id: "mission-c",
+          state: "DELIVERED",
+          metadata: { spend_cap: { state: "over_cap_continue", policy: "continue" } },
+        }),
+      ],
+      NOW,
+    );
+    expect(perf.overCap).toBe(1);
+  });
+
   it("formats durations and percentiles", () => {
     expect(percentile([5, 1, 3], 0.5)).toBe(3);
     expect(percentile([], 0.5)).toBeNull();

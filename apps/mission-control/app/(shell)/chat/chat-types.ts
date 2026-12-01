@@ -11,6 +11,9 @@ export type ChatMessage = {
 
 export type BaselinePolicy = "preserve_existing_behaviour" | "update_behaviour" | "greenfield";
 
+/** Sent as feature_contract.on_spend_cap; enforced by sow_store.check_mission_spend_cap. */
+export type SpendPolicy = "pause" | "continue";
+
 export type SowSlice = {
   id: string;
   title: string;
@@ -46,6 +49,8 @@ export type DisplayFeatureContract = {
   likelyUsd?: number | null;
   highUsd?: number | null;
   capUsd?: number | null;
+  /** What the factory does if model spend passes the cap: stop and ask, or keep going. */
+  spendPolicy?: SpendPolicy;
   pricingKnown?: boolean;
   minutesLow?: number;
   minutesHigh?: number;

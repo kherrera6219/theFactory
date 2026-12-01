@@ -795,7 +795,7 @@ export default function ChatPage() {
       let sowId: string | undefined;
       if (launchContract.rawContract) {
         const approved = await createApprovedSow({
-          feature_contract: launchContract.rawContract,
+          feature_contract: { ...launchContract.rawContract, on_spend_cap: launchContract.spendPolicy ?? "pause" },
           approved_by: "operator",
           unpriced_ack: launchContract.pricingKnown === false,
         });

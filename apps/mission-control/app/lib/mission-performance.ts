@@ -139,7 +139,8 @@ export function computeMissionPerformance(
       costedMissions += 1;
     }
     const spendCap = asRecord(asRecord(mission.metadata)?.spend_cap);
-    if (spendCap?.state === "pause") overCap += 1;
+    // A "keep going" SOW still went over its cap; count it, it just did not stop.
+    if (spendCap?.state === "pause" || spendCap?.state === "over_cap_continue") overCap += 1;
   }
   return {
     missionCount: real.length,

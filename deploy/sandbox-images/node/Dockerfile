@@ -11,7 +11,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
     && ln -s /opt/factory/node/node_modules /node_modules
 COPY run-tests /opt/factory/run-tests
-RUN chmod 0555 /opt/factory/run-tests
+# Deterministic jsdom smoke check for generated browser apps (runtime QC gate).
+COPY browser-smoke /opt/factory/browser-smoke
+RUN chmod 0555 /opt/factory/run-tests /opt/factory/browser-smoke
 WORKDIR /
 
 LABEL org.opencontainers.image.title="thefactory sandbox-test-node" \

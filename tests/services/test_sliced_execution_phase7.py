@@ -560,7 +560,7 @@ async def test_sliced_codegen_unbundled_output_uses_language_entry_file_and_grou
 
     monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
     monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_execute_mission_slices)
-    monkeypatch.setattr(workspace_mod, "workspace_from_mission_metadata", lambda *_a, **_k: None)
+    monkeypatch.setattr(workspace_mod, "ensure_mission_workspace", lambda *_a, **_k: None)
     monkeypatch.setattr(phases_build.knowledge_lake, "get_language_context", _fake_language_context)
 
     metadata = {
@@ -641,7 +641,7 @@ async def test_sliced_codegen_without_workspace_keeps_every_slices_files(monkeyp
 
     monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
     monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_execute_mission_slices)
-    monkeypatch.setattr(workspace_mod, "workspace_from_mission_metadata", lambda *_a, **_k: None)
+    monkeypatch.setattr(workspace_mod, "ensure_mission_workspace", lambda *_a, **_k: None)
 
     async def _no_knowledge(**_kwargs):
         return None
@@ -754,7 +754,7 @@ async def test_multi_file_slice_retries_files_one_at_a_time_when_reply_is_empty(
 
     monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
     monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_execute_mission_slices)
-    monkeypatch.setattr(workspace_mod, "workspace_from_mission_metadata", lambda *_a, **_k: None)
+    monkeypatch.setattr(workspace_mod, "ensure_mission_workspace", lambda *_a, **_k: None)
     monkeypatch.setattr(phases_build.knowledge_lake, "get_language_context", lambda **_k: "")
 
     mission = MissionRecord(
@@ -786,3 +786,95 @@ async def test_multi_file_slice_retries_files_one_at_a_time_when_reply_is_empty(
     assert calls[2]["prior"] == ["index.html"]
     assert calls[3]["prior"] == ["index.html", "js/a.js"]
     assert captured["result"]["output"]["per_file_retry"] is True
+
+
+def test_ensure_mission_workspace_creates_an_empty_greenfield_workspace(tmp_path):
+    from orchestrator.workspace import ensure_mission_workspace
+
+    settings = SimpleNamespace(workspace_root=str(tmp_path))
+    metadata: dict = {"project_name": "Greenfield"}
+    ws = ensure_mission_workspace("mission-green-1", metadata, settings=settings)
+    assert ws is not None
+    assert ws.list_files() == []
+    assert metadata["workspace"]["workspace_id"] == ws.workspace_id
+    assert metadata["workspace"]["branch"]
+    # Idempotent: the second call re-opens the same workspace.
+    again = ensure_mission_workspace("mission-green-1", {}, settings=settings)
+    assert again is not None and again.workspace_id == ws.workspace_id
+
+
+def test_ensure_mission_workspace_without_root_returns_none(monkeypatch):
+    from orchestrator.workspace import ensure_mission_workspace
+
+    monkeypatch.delenv("WORKSPACE_ROOT", raising=False)
+    assert ensure_mission_workspace("mission-none", {}, settings=SimpleNamespace()) is None
+
+
+@pytest.mark.asyncio
+async def test_greenfield_sliced_build_commits_every_slice_to_a_workspace(tmp_path, monkeypatch):
+    """Each slice commits; the export is the whole tree; diff_stat is real."""
+    from datetime import UTC, datetime
+
+    import orchestrator.mission_flow_v2 as mf2
+    from orchestrator.mission_flow_v2 import phases_build
+    from orchestrator.models import DataClassification, MissionRecord
+    from orchestrator.workspace import workspace_from_mission_metadata
+
+    replies = iter(
+        [
+            {"code": "## FILE index.html\n<html></html>\n## FILE js/config.js\nconst C = 1;\n",
+             "filename": "index.html", "source": "llm"},
+            {"code": "## FILE js/game.js\nconst G = C + 1;\n", "filename": "js_game.js",
+             "source": "llm"},
+        ]
+    )
+
+    async def _fake_codegen(**_kwargs):
+        return next(replies)
+
+    async def _no_knowledge(**_kwargs):
+        return None
+
+    monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
+    monkeypatch.setattr(phases_build, "_knowledge_context_for", _no_knowledge)
+    monkeypatch.setattr(mf2.storage, "update_mission_metadata", lambda *_a, **_k: None)
+
+    settings = SimpleNamespace(workspace_root=str(tmp_path))
+    metadata: dict = {
+        "slices": [
+            {"id": "s1", "title": "Shell", "files": ["index.html", "js/config.js"]},
+            {"id": "s2", "title": "Game", "files": ["js/game.js"], "depends_on": ["s1"]},
+        ]
+    }
+    mission = MissionRecord(
+        mission_id="m-green-ws",
+        prompt="Build a game",
+        requested_target_language="javascript",
+        data_classification=DataClassification.tier_1_internal,
+        state=MissionState.specialist_assigned,
+        metadata={},
+        created_at=datetime.now(UTC),
+    )
+    generated, paused = await phases_build._execute_sliced_specialist_codegen(
+        mission=mission,
+        mission_id="m-green-ws",
+        metadata=metadata,
+        settings=settings,
+        mission_contract={"title": "t"},
+        normalized_plan={},
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        target_lang="javascript",
+        port_source_logicnodes=None,
+    )
+    assert paused is False and generated is not None
+    ws = workspace_from_mission_metadata(metadata, settings=settings)
+    assert ws is not None
+    assert sorted(item["path"] for item in ws.list_files()) == [
+        "index.html", "js/config.js", "js/game.js",
+    ]
+    completed = metadata["slices_completed"]
+    assert [s["id"] for s in completed] == ["s1", "s2"]
+    assert all(s["commit_sha"] for s in completed)
+    assert completed[0]["diff_stat"]["files_changed"] == 2
+    assert [f["path"] for f in generated["files"]] == ["index.html", "js/config.js", "js/game.js"]
+    assert "const C = 1;" in generated["generated_code"]

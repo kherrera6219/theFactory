@@ -996,6 +996,36 @@ def bind_mission_workspace(
     return ws
 
 
+def ensure_mission_workspace(
+    mission_id: str,
+    metadata: dict[str, Any],
+    *,
+    settings: Any = None,
+) -> MissionWorkspace | None:
+    """Bind the mission's workspace, creating an empty one for a greenfield build.
+
+    Sliced execution needs somewhere to commit each slice and read the earlier
+    ones from. ``bind_mission_workspace`` only materialises imported source, so
+    a greenfield mission sliced with no workspace at all: only the last slice's
+    files survived, later slices guessed earlier interfaces, and every slice
+    recorded ``files_changed: 0`` (Dungeon Chomp, 2026-11-30).
+
+    Returns ``None`` only when no workspace root is configured.
+    """
+    ws = bind_mission_workspace(mission_id, metadata, settings=settings)
+    if ws is not None or not _has_configured_workspace_root(settings):
+        return ws
+    safe_mission = re.sub(r"[^A-Za-z0-9._-]+", "-", str(mission_id or "").strip()).strip("-")
+    MissionWorkspace.create_from_files(
+        {},
+        workspace_id=f"ws-{safe_mission}"[:120] if safe_mission else None,
+        display_name=str(metadata.get("project_name") or mission_id),
+        settings=settings,
+    )
+    # Re-bind so the branch and workspace metadata are recorded the usual way.
+    return bind_mission_workspace(mission_id, metadata, settings=settings)
+
+
 def sync_generated_output_to_workspace(
     mission_id: str,
     metadata: dict[str, Any],

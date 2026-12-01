@@ -869,14 +869,85 @@ def _tester_code_view(generated_code: str, filename: str) -> tuple[str, list[str
     return "\n".join(blocks), staged
 
 
+def _previous_attempt_block(previous_attempt: dict[str, Any] | None) -> str:
+    if not isinstance(previous_attempt, dict) or not previous_attempt:
+        return ""
+    return (
+        "YOUR PREVIOUS TESTS FAILED BECAUSE OF THE TESTS, NOT THE ARTIFACT.\n"
+        f"Reviewer's reason: {_clean_text(previous_attempt.get('reason', ''), max_length=600)}\n"
+        "Failure output:\n```\n"
+        f"{_clean_code(previous_attempt.get('failure', ''), max_length=4000)}\n```\n"
+        "Previous test code:\n```\n"
+        f"{_clean_code(previous_attempt.get('test_code', ''), max_length=20000)}\n```\n"
+        "Write corrected tests against the artifact exactly as it is.\n\n"
+    )
+
+
+_TRIAGE_FAULTS = frozenset({"test", "code", "both"})
+
+
+async def triage_test_failure(
+    *,
+    mission_id: str,
+    language: str,
+    test_code: str,
+    failure_output: str,
+    generated_code: str,
+    filename: str,
+) -> dict[str, Any]:
+    """Decide whether failing generated tests point at the tests or the artifact.
+
+    Repair can only change the artifact, so a wrong test used to burn every
+    repair attempt and still fail the mission. Returns ``{"fault": "test" |
+    "code" | "both" | "unknown", "reason": str, "source": ...}``; "unknown"
+    (no model answer) keeps the old behaviour of repairing the artifact.
+    """
+    code_view, _staged = _tester_code_view(generated_code, filename)
+    prompt = (
+        "You are a senior reviewer triaging a failed automated test run.\n"
+        "Decide whether the failures are caused by mistakes in the TEST code (wrong API "
+        "names, wrong assumptions about startup, file layout or behaviour the contract does "
+        "not require) or by defects in the ARTIFACT under test.\n"
+        'Return only JSON: {"fault": "test" | "code" | "both", '
+        '"reason": "one or two sentences naming the decisive failure"}.\n\n'
+        f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
+        f"Language: {_clean_text(language, max_length=32)}\n"
+        f"Failure output:\n```\n{_clean_code(failure_output, max_length=6000)}\n```\n"
+        f"Test code:\n```\n{_clean_code(test_code, max_length=24000)}\n```\n"
+        f"Artifact:\n```\n{code_view[:60000]}\n```\n"
+    )
+    parsed, provider, model, _route = await _call_with_agent_system(
+        recommendation=_pkg()._agent_recommendation("AGENT-10-TESTER"),
+        prompt=prompt,
+        call_context="runtime QC failure triage",
+        agent_id="AGENT-10-TESTER",
+    )
+    answer = parsed if isinstance(parsed, dict) else {}
+    fault = str(answer.get("fault") or "").strip().lower()
+    if fault not in _TRIAGE_FAULTS:
+        return {"fault": "unknown", "reason": "no triage answer", "source": "unavailable"}
+    return {
+        "fault": fault,
+        "reason": _clean_text(answer.get("reason", ""), max_length=600),
+        "source": "llm",
+        "model_provider": provider,
+        "model": model,
+    }
+
+
 async def generate_integration_tests(
     *,
     mission_id: str,
     mission_context: dict[str, Any],
     generated_output: dict[str, Any] | None,
     mission_contract: dict[str, Any] | None,
+    previous_attempt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Ask AGENT-10-TESTER to generate integration tests for the generated artifact.
+
+    ``previous_attempt`` (``test_code``, ``failure``, ``reason``) is set when a
+    triage judged the previous tests, not the artifact, to be at fault; the
+    Tester is shown them and asked to correct the tests.
 
     Returns an ``integration_tests.v1`` document containing test code and a
     manifest of test cases.  Falls back to a stub test when LLM is unavailable.
@@ -957,6 +1028,7 @@ async def generate_integration_tests(
         f"Functional requirements: {json.dumps(functional_requirements)}\n"
         f"Acceptance criteria: {json.dumps(acceptance_criteria)}\n"
         f"Code artifact:\n```\n{code_snippet}\n```\n\n"
+        f"{_previous_attempt_block(previous_attempt)}"
         "Required JSON keys:\n"
         "{\n"
         '  "schema_version": "integration_tests.v1",\n'

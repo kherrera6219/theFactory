@@ -52,6 +52,11 @@ plan statement — rule 1 below is not a formality here.
   `deploy/sandbox-images` (built by `make sandbox-images`). Pin every base by
   digest and every download by checksum; `test_factory_sandbox_images_pin_every_input`
   fails otherwise.
+- **Browser apps (JS/TS bundles with a page) are gated by
+  `deploy/sandbox-images/node/browser-smoke` plus `cross_file_check.py`**, not by
+  the model-written tests, which are advisory once the smoke passes
+  (`rqca_agent.run_runtime_qc`). Sliced builds always commit into a mission
+  workspace (`workspace.ensure_mission_workspace`, empty for greenfield).
 
 Work item IDs are `UPG-<phase><item>` — `UPG-2x` is Phase 2, `UPG-3x` is
 Phase 3, and so on. Phase 6 uses the `EDCP-*` IDs from
