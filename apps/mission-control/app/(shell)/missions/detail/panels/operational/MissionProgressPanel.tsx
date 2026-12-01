@@ -263,7 +263,7 @@ export function MissionProgressPanel({
             {slices.length > 0 && (
               <div>
                 <dt>Build slices</dt>
-                <dd>{completedSlices} of {slices.length} committed{activeSlice ? ` � ${activeSlice.title}` : ""}</dd>
+                <dd>{completedSlices} of {slices.length} committed{activeSlice ? ` · ${activeSlice.title}` : ""}</dd>
               </div>
             )}
             {!settled && (

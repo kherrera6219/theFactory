@@ -98,7 +98,7 @@ def test_parsers_junit_tap_go_node_phpunit_and_policy() -> None:
     node_check_res = parse_test_results(
         command="node --test",
         exit_code=1,
-        stdout="  ? renders html (2ms)\n  ? crashes on null (1ms)\n",
+        stdout="  ✔ renders html (2ms)\n  ✖ crashes on null (1ms)\n",
         stderr="",
     )
     assert node_check_res["passed"] == ["renders html"]

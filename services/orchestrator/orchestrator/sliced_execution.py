@@ -576,7 +576,7 @@ def generate_migration_notes(mission_id: str, metadata: dict[str, Any]) -> str:
     )
 
     lines = [
-        f"# Migration Notes - {title}",
+        f"# Migration Notes — {title}",
         "",
         f"- **Mission ID**: `{mission_id}`",
         f"- **Mission Type**: `{mission_type}`",

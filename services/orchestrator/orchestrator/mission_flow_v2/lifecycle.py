@@ -558,7 +558,7 @@ async def advance_mission_lifecycle_v2(
         # tasks for every in-flight mission on every orchestrator restart)
         # would unconditionally re-run the queued->pm_intake preparer before
         # the atomic transition_mission_state compare-and-swap catches the
-        # state mismatch and exits - silently regenerating and overwriting
+        # state mismatch and exits — silently regenerating and overwriting
         # the mission's LLM-derived feature_contract/mission_charter with a
         # fresh, non-deterministic result on every restart.
         try:

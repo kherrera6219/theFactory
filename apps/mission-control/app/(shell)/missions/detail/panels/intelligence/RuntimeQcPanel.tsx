@@ -115,8 +115,8 @@ export function RuntimeQcPanel({ runtimeQcReport, testdataManifest, deltaAuditGa
                 <dt>Existing behavior</dt>
                 <dd>
                   {runtimeQcReport.preservation_report.verdict}
-                  {runtimeQcReport.preservation_report.blocking ? ' � Blocks delivery' : ''}
-                  {runtimeQcReport.preservation_report.reason ? ` � ${runtimeQcReport.preservation_report.reason}` : ''}
+                  {runtimeQcReport.preservation_report.blocking ? ' · Blocks delivery' : ''}
+                  {runtimeQcReport.preservation_report.reason ? ` · ${runtimeQcReport.preservation_report.reason}` : ''}
                 </dd>
               </div>
             )}
@@ -132,7 +132,7 @@ export function RuntimeQcPanel({ runtimeQcReport, testdataManifest, deltaAuditGa
                 <dd>
                   {runtimeQcReport.repair_succeeded
                     ? 'specialist repaired the failure (1 attempt)'
-                    : 'attempted once - still failing'}
+                    : 'attempted once — still failing'}
                 </dd>
               </div>
             )}

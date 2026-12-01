@@ -127,13 +127,13 @@ function MissionDetailPageContent() {
   const [pollFallbackTicks, setPollFallbackTicks] = useState(0);
   const [tokenUsage, setTokenUsage] = useState<LlmUsageSummary | null>(null);
   const [activeTab, setActiveTab] = useState<"execution" | "agents" | "artifacts" | "contracts" | "events">("execution");
-  // 6E - Inline name edit state.
+  // 6E — Inline name edit state.
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState("");
   const [nameSaving, setNameSaving] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const lastStreamRefreshRef = useRef(0);
-  // Monotonic request id - loadDetails also runs on a polling interval, so
+  // Monotonic request id — loadDetails also runs on a polling interval, so
   // multiple requests can be in flight at once. A response for a superseded
   // missionId (or a stale poll tick after navigating away) must never
   // overwrite state for the mission actually being viewed.
@@ -400,7 +400,7 @@ function MissionDetailPageContent() {
     }
   }
 
-  /** 6E - Begin editing the mission name. */
+  /** 6E — Begin editing the mission name. */
   function startEditName() {
     const currentName = String(
       (mission?.metadata as Record<string, unknown> | undefined)?.name ?? "",
@@ -410,7 +410,7 @@ function MissionDetailPageContent() {
     requestAnimationFrame(() => nameInputRef.current?.focus());
   }
 
-  /** 6E - Commit the edited name to the backend. */
+  /** 6E — Commit the edited name to the backend. */
   async function saveName() {
     if (!mission) return;
     const trimmed = nameInput.trim();
@@ -716,7 +716,7 @@ function MissionDetailPageContent() {
         </ol>
       </Panel>
 
-      {/* Phase 2B - Tabbed progressive disclosure replacing the flat 22-panel grid */}
+      {/* Phase 2B — Tabbed progressive disclosure replacing the flat 22-panel grid */}
       <div className="mission-tabs" role="tablist" aria-label="Mission detail sections">
         {(["execution", "agents", "artifacts", "contracts", "events"] as const).map((tab) => (
           <button
@@ -733,7 +733,7 @@ function MissionDetailPageContent() {
         ))}
       </div>
 
-      {/* Execution tab - live signals, node progress, active agents */}
+      {/* Execution tab — live signals, node progress, active agents */}
       <div
         id="tab-panel-execution"
         role="tabpanel"
@@ -762,7 +762,7 @@ function MissionDetailPageContent() {
         </ErrorBoundary>
       </div>
 
-      {/* Agents tab - per-mission agent activation timeline and live LLM invocations */}
+      {/* Agents tab — per-mission agent activation timeline and live LLM invocations */}
       <div
         id="tab-panel-agents"
         role="tabpanel"
@@ -871,7 +871,7 @@ function MissionDetailPageContent() {
         </section>
       </div>
 
-      {/* Artifacts tab - generated output, build artifacts, quality gates, and optional/brownfield stages */}
+      {/* Artifacts tab — generated output, build artifacts, quality gates, and optional/brownfield stages */}
       <div
         id="tab-panel-artifacts"
         role="tabpanel"
@@ -936,7 +936,7 @@ function MissionDetailPageContent() {
         )}
       </div>
 
-      {/* Contracts tab - planning artifacts and specifications */}
+      {/* Contracts tab — planning artifacts and specifications */}
       <div
         id="tab-panel-contracts"
         role="tabpanel"
@@ -952,7 +952,7 @@ function MissionDetailPageContent() {
         <ErrorBoundary><RouteProvenancePanel chainTrace={chainTrace} /></ErrorBoundary>
       </div>
 
-      {/* Events tab - mission event log */}
+      {/* Events tab — mission event log */}
       <div
         id="tab-panel-events"
         role="tabpanel"

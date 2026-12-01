@@ -325,7 +325,7 @@ export default function ChatPage() {
     setSessions(fresh);
     try {
       window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(fresh));
-    } catch { /* storage quota exceeded - silently ignore */ }
+    } catch { /* storage quota exceeded — silently ignore */ }
   }
 
   function saveCurrentSession() {
@@ -667,7 +667,7 @@ export default function ChatPage() {
         pmPreviewError = contractError;
         throw new Error(
           `the PM Agent could not draft a Statement of Work (${errorMessage(pmPreviewError)}). ` +
-            "Your message is still in the box - press Send to try again.",
+            "Your message is still in the box — press Send to try again.",
         );
       }
 
@@ -783,7 +783,7 @@ export default function ChatPage() {
       );
       // The gateway rejects the whole request with 422 when serialized metadata
       // exceeds 4096 bytes. Per-field caps above allow far more than that, so
-      // budget the assembled object and shed context until it actually fits -
+      // budget the assembled object and shed context until it actually fits —
       // otherwise a thorough PM clarification makes the mission unlaunchable.
       let sowId: string | undefined;
       if (launchContract.rawContract) {
