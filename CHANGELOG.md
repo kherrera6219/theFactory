@@ -6,6 +6,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Sandbox DOM for Browser-Code Tests (2026-11-30)
+
+#### Fixed
+- The JavaScript/TypeScript sandbox image (`thefactory/sandbox-test-node:1`) now vendors **jsdom 29.1.1** (the newest release supporting the image's Node 20) from the committed lockfile; new transitive packages were resolved with `npm install --package-lock-only --before=2026-11-15` so none is under two weeks old.
+- `run-tests` runs a test in vitest's `jsdom` environment when it touches `document`, `window`, `localStorage`, `sessionStorage`, `HTMLElement` or `requestAnimationFrame`; other tests stay in `node`. A per-file `@vitest-environment` docblock still wins.
+- The Tester is told the DOM is real and not to hand-write `document`/`window` stubs (only `getContext` for canvas, which jsdom lacks). Dungeon Chomp's 8 tests had all failed inside an incomplete stub (`card.style.setProperty is not a function`).
+
 ### Code Generation Timeouts (2026-11-25)
 
 #### Fixed

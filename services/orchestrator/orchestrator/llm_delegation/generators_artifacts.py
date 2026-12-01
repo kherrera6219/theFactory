@@ -778,7 +778,12 @@ def _has_meaningful_assertions(test_code: str, language: str = "python") -> bool
 # Dungeon Chomp's Jest tests all failed under Vitest ("jest is not defined").
 _VITEST_GUIDANCE = (
     "vitest — import { describe, it, expect, vi, beforeEach } from 'vitest'; use "
-    "vi.fn() / vi.spyOn() / vi.useFakeTimers(), never jest.*"
+    "vi.fn() / vi.spyOn() / vi.useFakeTimers(), never jest.*. Tests that touch the "
+    "browser run in a real jsdom DOM (document, window, localStorage, CSSStyleDeclaration "
+    "all work): build the page with document.body.innerHTML and use the real DOM — do NOT "
+    "hand-write document/window/element stubs. jsdom has no canvas: stub only "
+    "HTMLCanvasElement.prototype.getContext with vi.fn() returning the 2D methods your code "
+    "calls, and drive requestAnimationFrame with vi.useFakeTimers()"
 )
 _RUNNER_TEST_FRAMEWORK: dict[str, str] = {
     "python": "pytest",

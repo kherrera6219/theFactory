@@ -1410,6 +1410,26 @@ def test_factory_sandbox_images_pin_every_input() -> None:
         assert (directory / "run-tests").exists(), image
 
 
+def test_node_sandbox_gives_dom_tests_a_real_jsdom() -> None:
+    """Browser-code tests run in jsdom, not a hand-made stub (Dungeon Chomp, 2026-11-30).
+
+    jsdom must be pinned in the committed lockfile (installed by ``npm ci``) and
+    the runner must switch vitest to the jsdom environment for DOM-touching tests.
+    """
+    import json
+
+    node = SANDBOX_IMAGES / "node"
+    package = json.loads((node / "package.json").read_text(encoding="utf-8"))
+    version = package["dependencies"]["jsdom"]
+    assert version[0].isdigit(), f"jsdom must be an exact pin, got {version!r}"
+    lock = json.loads((node / "package-lock.json").read_text(encoding="utf-8"))
+    locked = lock["packages"]["node_modules/jsdom"]
+    assert locked["version"] == version and locked["integrity"].startswith("sha512-")
+    runner = (node / "run-tests").read_text(encoding="utf-8")
+    assert 'environment: browser ? "jsdom" : "node"' in runner
+    assert "document|window|localStorage" in runner
+
+
 def test_factory_run_tests_scripts_are_lf() -> None:
     """A CRLF shebang fails as 'run-tests: not found' (exit 127)."""
     scripts = [*SANDBOX_IMAGES.glob("*/run-tests"), *SANDBOX_IMAGES.glob("*/run-program")]

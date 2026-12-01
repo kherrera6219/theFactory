@@ -2781,3 +2781,5 @@ def test_generate_integration_tests_names_the_sandbox_runner_framework(monkeypat
     assert prompts, "Tester prompt was not sent"
     assert "write them for vitest" in prompts[0]
     assert "never jest.*" in prompts[0]
+    assert "real jsdom DOM" in prompts[0]
+    assert "do NOT hand-write document/window/element stubs" in prompts[0]
