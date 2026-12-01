@@ -81,6 +81,12 @@ def record_success(provider: str) -> None:
 # failures, only hid the cause: the mission said "no files" (2026-11-30).
 QUOTA_OPEN_SECONDS = 900.0
 _provider_quota_detail: dict[str, str] = {}
+_QUOTA_LOG_LABELS = {
+    "gemini": "gemini",
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "claude": "claude",
+}
 
 
 def record_quota_exhausted(provider: str, detail: str, now: float | None = None) -> None:
@@ -91,8 +97,12 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
     _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
     _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
     # The provider's message is kept for the mission failure reason but never
-    # logged: a provider error body can echo request details.
-    LOGGER.warning("Circuit breaker OPEN for provider %s: account quota exhausted", key)
+    # logged: a provider error body can echo request details. The provider is
+    # logged as a fixed label, not the caller's string, for the same reason.
+    LOGGER.warning(
+        "Circuit breaker OPEN for provider %s: account quota exhausted",
+        _QUOTA_LOG_LABELS.get(key, "other"),
+    )
 
 
 def quota_exhausted_providers(now: float | None = None) -> dict[str, str]:
