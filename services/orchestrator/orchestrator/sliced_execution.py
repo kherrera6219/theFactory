@@ -257,6 +257,8 @@ async def execute_mission_slices(
         if event_emitter is not None:
             await _maybe_await(event_emitter("MISSION_SLICE_STARTED", slice_id, start_details))
 
+        await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+
         aim = metadata.get("application_intelligence_map")
         context_pack = await asyncio.to_thread(
             build_specialist_context_pack,
@@ -574,7 +576,7 @@ def generate_migration_notes(mission_id: str, metadata: dict[str, Any]) -> str:
     )
 
     lines = [
-        f"# Migration Notes — {title}",
+        f"# Migration Notes - {title}",
         "",
         f"- **Mission ID**: `{mission_id}`",
         f"- **Mission Type**: `{mission_type}`",

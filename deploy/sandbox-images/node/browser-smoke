@@ -92,6 +92,10 @@ function anything() {
 let contexts = 0;
 let drawCalls = 0;
 let frames = 0;
+const pixelOperations = new Set([
+  'drawImage', 'fill', 'fillRect', 'fillText', 'putImageData',
+  'stroke', 'strokeRect', 'strokeText',
+]);
 
 function fakeContext2d(canvas) {
   const store = { canvas };
@@ -114,7 +118,7 @@ function fakeContext2d(canvas) {
       if (key in special) return special[key];
       if (typeof key !== 'string') return undefined;
       return () => {
-        drawCalls += 1;
+        if (pixelOperations.has(key)) drawCalls += 1;
       };
     },
     set(t, key, value) {

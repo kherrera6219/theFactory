@@ -98,7 +98,7 @@ def test_parsers_junit_tap_go_node_phpunit_and_policy() -> None:
     node_check_res = parse_test_results(
         command="node --test",
         exit_code=1,
-        stdout="  ✔ renders html (2ms)\n  ✖ crashes on null (1ms)\n",
+        stdout="  ? renders html (2ms)\n  ? crashes on null (1ms)\n",
         stderr="",
     )
     assert node_check_res["passed"] == ["renders html"]
@@ -386,6 +386,25 @@ async def test_port_dual_run_equivalence_pass_and_mismatch() -> None:
         sandbox_runner=_call_runner,
     )
     assert call_ok["status"] == "passed"
+
+
+@pytest.mark.asyncio
+async def test_greenfield_workspace_has_no_preservation_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orchestrator import workspace
+    from orchestrator.mission_flow_v2.phases_runtime import _evaluate_workspace_preservation
+
+    def unexpected_workspace_lookup(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Greenfield runtime QC should not look up or capture a baseline")
+
+    monkeypatch.setattr(workspace, "workspace_from_mission_metadata", unexpected_workspace_lookup)
+    report = await _evaluate_workspace_preservation(
+        metadata={"feature_contract": {"baseline_policy": "greenfield"}, "workspace_id": "ws-new"},
+        settings=SimpleNamespace(),
+        enforcement_enabled=True,
+    )
+    assert report is None
 
 
 @pytest.mark.asyncio

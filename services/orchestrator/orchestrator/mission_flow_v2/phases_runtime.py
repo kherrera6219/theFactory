@@ -375,13 +375,34 @@ def _requalify_runtime_qc(metadata: dict[str, Any], stale: dict[str, Any]) -> No
         metadata.pop("integration_tests", None)
 
 
+def _baseline_policy(metadata: dict[str, Any]) -> str:
+    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
+    charter = metadata.get("mission_charter") if isinstance(metadata.get("mission_charter"), dict) else {}
+    return str(
+        feature.get("baseline_policy")
+        or charter.get("baseline_policy")
+        or metadata.get("baseline_policy")
+        or ""
+    ).strip().lower()
+
+
+def _preservation_blocks(report: Any) -> bool:
+    return isinstance(report, dict) and str(report.get("verdict") or "").upper() in {
+        "REGRESSED", "UNVERIFIABLE",
+    }
+
+
 async def _evaluate_workspace_preservation(
     *,
     metadata: dict[str, Any],
     settings: Any,
     enforcement_enabled: bool,
 ) -> dict[str, Any] | None:
-    """Capture baseline if needed and evaluate the Phase 6 preservation gate for brownfield workspaces."""
+    """Evaluate preservation for workspaces with existing behavior to preserve."""
+    baseline_policy = _baseline_policy(metadata)
+    if baseline_policy == "greenfield":
+        return None
+
     from ..baseline_verification import (
         capture_workspace_baseline,
         evaluate_preservation_gate,
@@ -394,14 +415,9 @@ async def _evaluate_workspace_preservation(
     if ws is None:
         return None
 
-    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    charter = metadata.get("mission_charter") if isinstance(metadata.get("mission_charter"), dict) else {}
-    baseline_policy = str(
-        feature.get("baseline_policy")
-        or charter.get("baseline_policy")
-        or metadata.get("baseline_policy")
-        or ""
-    ).strip()
+    feature = metadata.get("feature_contract")
+    if not isinstance(feature, dict):
+        feature = {}
     allowed_list = feature.get("behaviour_change_allowed") or metadata.get("behaviour_change_allowed")
     deps_info = metadata.get("dependency_provisioning")
     deps_dir = deps_info.get("dep_cache_dir") if isinstance(deps_info, dict) else None
@@ -562,7 +578,22 @@ async def _prepare_runtime_qc(
                 _setting_bool(settings, "rqca_enforcement_enabled", False)
                 and cached_qc_assessment.get("qc_verdict") == "FAIL"
             )
-            return mission, not blocked, cached_report
+            preservation = cached_report.get("preservation_report")
+            if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
+                # Older desktop builds attached an inapplicable baseline to greenfield runs.
+                cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
+                metadata["runtime_qc_report"] = cached_report
+                mission = await asyncio.to_thread(
+                    _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+                ) or mission
+                preservation = None
+            blocked = blocked or (
+                _setting_bool(settings, "rqca_enforcement_enabled", False)
+                and _preservation_blocks(preservation)
+            )
+            spend_cap = metadata.get("spend_cap")
+            paused = isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+            return mission, not (blocked or paused), cached_report
 
     generated_output = metadata.get("generated_output")
     if not isinstance(generated_output, dict):
@@ -1024,8 +1055,7 @@ async def _prepare_runtime_qc(
     )
     preservation_blocked = bool(
         enforcement_enabled
-        and isinstance(preservation_report, dict)
-        and str(preservation_report.get("verdict") or "").upper() in {"REGRESSED", "UNVERIFIABLE"}
+        and _preservation_blocks(preservation_report)
     )
     blocked = (
         enforcement_enabled
@@ -1053,14 +1083,14 @@ async def _prepare_runtime_qc(
             "actual_usd": actual,
             "cap_usd": cap_usd,
         }
+        metadata["spend_cap_hit"] = spend_state == "pause"
+        updated = await asyncio.to_thread(
+            _pkg().storage.update_mission_metadata,
+            settings,
+            mission.mission_id,
+            metadata,
+        )
         if spend_state == "pause":
-            metadata["spend_cap_hit"] = True
-            updated = await asyncio.to_thread(
-                _pkg().storage.update_mission_metadata,
-                settings,
-                mission.mission_id,
-                metadata,
-            )
             return updated or mission, False, runtime_qc_report
     except Exception as exc:
         LOGGER.warning("spend-cap check failed for %s: %s", mission.mission_id, exc)
@@ -1071,7 +1101,7 @@ def _verify_rir_module_signatures(mission_id: str) -> None:
     """Best-effort ECDSA signature check on persisted RIR modules for *mission_id*.
 
     No-op unless REFINED_IR_STORE_PATH is configured. Never raises and never
-    blocks fusion — an invalid or missing signature is logged as a warning so
+    blocks fusion - an invalid or missing signature is logged as a warning so
     operators can investigate while the mission proceeds.
     """
     import os
@@ -1154,7 +1184,7 @@ async def _prepare_fusion(
     emit_state_event_fn: Any,
     mission: Any,
 ) -> Any:
-    """Phase 9: CEO Logic Folding — fuse pod Group Standards into Master Logic Stream.
+    """Phase 9: CEO Logic Folding - fuse pod Group Standards into Master Logic Stream.
 
     Runs after transitioning into FUSION. If pod_group_standards is empty the
     mission still proceeds; the master_logic_stream will be empty and
@@ -1166,12 +1196,12 @@ async def _prepare_fusion(
     mission_contract = metadata.get("mission_contract") or {}
 
     # Verify ECDSA signatures on any persisted RIR modules before fusing them.
-    # Warn-only by design — a missing/invalid signature must not block the
+    # Warn-only by design - a missing/invalid signature must not block the
     # mission (signing is best-effort on the pod-worker side and the feature is
     # opt-in via REFINED_IR_STORE_PATH).
     _verify_rir_module_signatures(mission.mission_id)
 
-    # ── Neo4j dependency-depth sort (S4-04) ──────────────────────────────────
+    # �� Neo4j dependency-depth sort (S4-04) ����������������������������������
     # When Neo4j is enabled, reorder pod_group_standards keys so that nodes
     # with deeper dependency chains (i.e. more things depend on them) are
     # processed first by generate_master_logic_stream. This avoids producing
@@ -1186,7 +1216,7 @@ async def _prepare_fusion(
                 2000,
             )
             if graph_nodes:
-                # Build an ordered node_id list from deepest → shallowest
+                # Build an ordered node_id list from deepest  shallowest
                 depth_order = [n["node_id"] for n in graph_nodes]
                 ordered: dict[str, Any] = {}
                 # First insert nodes in depth order (they exist in pod_group_standards)
@@ -1258,7 +1288,7 @@ async def _prepare_fusion(
             # PBLA-03: emit the specialist result on the Beta lane (fire-and-forget).
             # Only runs on a successful codegen (inside the try, after the output is
             # stored). logicnode_id is synthesized. confidence_score is 0.0
-            # until a real score exists — a hardcoded 0.85 used to look like a
+            # until a real score exists - a hardcoded 0.85 used to look like a
             # specialist self-check.
             _beta_pod_manager = _validate_agent_id(
                 metadata.get("assigned_pod_manager_agent_id"),

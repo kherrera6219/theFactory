@@ -60,7 +60,7 @@ export function EquivalenceReportPanel({ equivalenceReport }: EquivalenceReportP
       </p>
       <dl>
         <div>
-          <dt>Status</dt>
+          <dt>Contract checks</dt>
           <dd>{equivalenceReport.status}</dd>
         </div>
         <div>
@@ -118,7 +118,7 @@ export function EquivalenceReportPanel({ equivalenceReport }: EquivalenceReportP
       )}
       {equivalenceReport.behavioural ? (
         <BehaviouralSection behavioural={equivalenceReport.behavioural} />
-      ) : null}
+      ) : <p className="muted">No behavioral execution result was recorded.</p>}
     </Panel>
   );
 }
@@ -136,14 +136,14 @@ function BehaviouralSection({ behavioural }: { behavioural: BehaviouralReport })
       <p className="muted">
         A separate scope from the correctness checks above. Behavioural
         verification executes the artifact against generated input vectors in a
-        sandbox and reports what actually happened. It is advisory — a
+        sandbox and reports what actually happened. It is advisory - a
         behavioural failure does not block delivery while pass rates are still
         being measured.
       </p>
       {behavioural.status === 'skipped' ? (
         <p className="muted">
           Not executed{behavioural.reason ? `: ${behavioural.reason}` : '.'} This is
-          not a pass — nothing was verified.
+          not a pass - nothing was verified.
         </p>
       ) : (
         <>
@@ -174,7 +174,7 @@ function BehaviouralSection({ behavioural }: { behavioural: BehaviouralReport })
           <p className="muted">
             &ldquo;Passed&rdquo; counts only vectors with a recorded expected output that
             the artifact matched. &ldquo;Ran without error&rdquo; means the function
-            executed on those inputs — evidence it runs, not evidence it is correct.
+            executed on those inputs - evidence it runs, not evidence it is correct.
           </p>
           {behavioural.vector_results && behavioural.vector_results.length > 0 && (
             <ul className="summary-list">
