@@ -1675,6 +1675,52 @@ def test_codegen_prompt_includes_hw_context_for_systems_language() -> None:
     assert "Intel i7-14700F" in prompt
 
 
+def _game_codegen_prompt(mission_context: dict) -> str:
+    return llm_delegation._build_codegen_prompt(
+        mission_context={"mission_id": "mission-g", "mission_type": "BUILD_NEW", **mission_context},
+        mission_contract={"contract_summary": "Browser game", "acceptance_criteria": ["Plays"]},
+        logicnodes=[],
+        target_language="javascript",
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-argon",
+    )
+
+
+def test_slice_prompt_shows_files_from_earlier_slices() -> None:
+    """Slice 3 must see slice 2's Hero.gainXp, not guess gainXP (Dungeon Chomp)."""
+    prompt = _game_codegen_prompt(
+        {
+            "active_slice": {"id": "slice-3", "title": "Game loop", "files": ["js/game.js"]},
+            "files_from_earlier_slices": {"js/entities.js": "class Hero { gainXp(n) {} }"},
+        }
+    )
+    assert "Files written by earlier slices" in prompt
+    assert "## FILE js/entities.js\nclass Hero { gainXp(n) {} }" in prompt
+    assert "Write ONLY these files: js/game.js" in prompt
+
+
+def test_multi_file_repair_prompt_asks_only_for_changed_files() -> None:
+    """A whole-tree repair reply hit the 32,768-token cap (Dungeon Chomp rerun 6)."""
+    repair = {
+        "attempt": 1,
+        "max_attempts": 2,
+        "exit_code": 1,
+        "stderr_preview": "TypeError: this.hero.gainXP is not a function",
+        "previous_code": "## FILE js/game.js\nhero.gainXP(1);\n" + ("x" * 50_000) + "\nTAIL_OK\n",
+        "file_tree_manifest": ["index.html", "js/entities.js", "js/game.js"],
+    }
+    prompt = _game_codegen_prompt({"runtime_qc_repair_context": repair})
+    assert "Return ONLY the files you change" in prompt
+    assert "covering the tree you are delivering" not in prompt
+    assert "TAIL_OK" in prompt  # beyond the old 32,000-char cut
+
+    single = _game_codegen_prompt(
+        {"runtime_qc_repair_context": {**repair, "file_tree_manifest": ["main.js"]}}
+    )
+    assert "Return ONLY the files you change" not in single
+
+
 def test_pm_ambiguity_score_tracks_questions_and_short_prompt() -> None:
     score = llm_delegation._pm_ambiguity_score(
         {
@@ -2783,3 +2829,84 @@ def test_generate_integration_tests_names_the_sandbox_runner_framework(monkeypat
     assert "never jest.*" in prompts[0]
     assert "real jsdom DOM" in prompts[0]
     assert "do NOT hand-write document/window/element stubs" in prompts[0]
+    assert "new Event('DOMContentLoaded', { bubbles: true })" in prompts[0]
+    # A single-file artifact gets no staged-files line.
+    assert "in the test's working directory" not in prompts[0]
+
+
+def test_generate_integration_tests_sees_whole_bundle_and_staged_names(monkeypatch) -> None:
+    """Dungeon Chomp (2026-11-30): the Tester saw 8,000 chars of one file and
+    re-typed index.html by hand; it must see every file under its staged name."""
+    prompts: list[str] = []
+
+    async def _capture(**kwargs):
+        prompts.append(kwargs["prompt"])
+        return (None, "gemini", "gemini-4-argon", "primary")
+
+    monkeypatch.setattr(llm_delegation.generators_artifacts, "_call_with_agent_system", _capture)
+    big_game = "const G = 1;\n" + ("// filler line for size\n" * 600) + "const TAIL_MARKER = 2;\n"
+    bundle = (
+        "## FILE index.html\n<canvas id='game-canvas'></canvas>\n"
+        "## FILE js/config.js\nconst C = 1;\n"
+        f"## FILE js/game.js\n{big_game}"
+    )
+    asyncio.run(
+        llm_delegation.generate_integration_tests(
+            mission_id="m-bundle",
+            mission_context={"requested_target_language": "javascript"},
+            generated_output={"filename": "js_game.js", "generated_code": bundle},
+            mission_contract={"contract_summary": "Game"},
+        )
+    )
+    prompt = prompts[0]
+    assert '["index.html", "config.js", "js_game.js", "js/config.js", "js/game.js"]' in prompt
+    assert "## FILE js_game.js (from js/game.js)" in prompt
+    assert "TAIL_MARKER" in prompt  # past the old 8,000-char cut
+    assert "<canvas id='game-canvas'>" in prompt
+    assert "Keep test_code under 40,000 characters" in prompt
+
+
+def test_generate_integration_tests_keeps_long_test_code_and_flags_truncation(monkeypatch) -> None:
+    """A 10,000-char cap cut Dungeon Chomp's tests mid-statement (unparseable)."""
+    from orchestrator.llm_delegation.generators_artifacts import _TEST_CODE_MAX_CHARS
+
+    def _reply(test_code: str):
+        async def _call(**_kwargs):
+            return (
+                {"test_code": test_code, "test_cases": [], "framework": "vitest"},
+                "gemini",
+                "gemini-4-argon",
+                "primary",
+            )
+
+        return _call
+
+    long_ok = "expect(add(1, 1)).toBe(2);\n" * 900  # ~24k chars
+    monkeypatch.setattr(
+        llm_delegation.generators_artifacts, "_call_with_agent_system", _reply(long_ok)
+    )
+    kept = asyncio.run(
+        llm_delegation.generate_integration_tests(
+            mission_id="m-long",
+            mission_context={"requested_target_language": "javascript"},
+            generated_output={"filename": "a.js", "generated_code": "const add=(a,b)=>a+b;"},
+            mission_contract={},
+        )
+    )
+    assert kept["test_code"] == long_ok.strip("\n")
+    assert "quality_warning" not in kept
+
+    too_long = "expect(add(1, 1)).toBe(2);\n" * (_TEST_CODE_MAX_CHARS // 20)
+    monkeypatch.setattr(
+        llm_delegation.generators_artifacts, "_call_with_agent_system", _reply(too_long)
+    )
+    cut = asyncio.run(
+        llm_delegation.generate_integration_tests(
+            mission_id="m-too-long",
+            mission_context={"requested_target_language": "javascript"},
+            generated_output={"filename": "a.js", "generated_code": "const add=(a,b)=>a+b;"},
+            mission_contract={},
+        )
+    )
+    assert len(cut["test_code"]) <= _TEST_CODE_MAX_CHARS
+    assert cut["quality_warning"] == "test_code_truncated"

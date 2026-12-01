@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from ..mission_flow import CEO_AGENT_ID
@@ -783,7 +784,10 @@ _VITEST_GUIDANCE = (
     "all work): build the page with document.body.innerHTML and use the real DOM — do NOT "
     "hand-write document/window/element stubs. jsdom has no canvas: stub only "
     "HTMLCanvasElement.prototype.getContext with vi.fn() returning the 2D methods your code "
-    "calls, and drive requestAnimationFrame with vi.useFakeTimers()"
+    "calls, and drive requestAnimationFrame with vi.useFakeTimers(). jsdom has already fired "
+    "DOMContentLoaded and load before your test evaluates a script, so after evaluating "
+    "page scripts dispatch document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: "
+    "true })) and window.dispatchEvent(new Event('load')) to start code that waits for them"
 )
 _RUNNER_TEST_FRAMEWORK: dict[str, str] = {
     "python": "pytest",
@@ -801,6 +805,68 @@ _RUNNER_TEST_FRAMEWORK: dict[str, str] = {
 
 def _required_test_framework(language: str) -> str | None:
     return _RUNNER_TEST_FRAMEWORK.get(str(language or "").strip().lower())
+
+
+# Tester output cap. It was 10,000 chars, which cut Dungeon Chomp's test file
+# mid-statement (2026-11-30): vite could not parse it and no test ran. The cap
+# stays under text._MAX_CLEAN_INPUT_CHARS, and the prompt asks for less.
+_TEST_CODE_MAX_CHARS = 48_000
+_TEST_CODE_PROMPT_LIMIT = "40,000"
+# How much of the artifact the Tester sees. 8,000 chars showed it the first
+# fraction of one file of a multi-file game, so it guessed at the rest.
+_TESTER_FILE_MAX_CHARS = 40_000
+_TESTER_CODE_BUDGET_CHARS = 120_000
+_BUNDLE_HEADER_RE = re.compile(r"^## FILE (.+)$", re.MULTILINE)
+
+
+def _tester_code_view(generated_code: str, filename: str) -> tuple[str, list[str]]:
+    """Render the artifact for the Tester and list the files the sandbox stages.
+
+    Runtime QC stages a ``## FILE`` bundle flat in the test's working directory:
+    the primary section under ``filename``, every other one under its basename
+    (rqca_agent._unbundle_source / _execute_in_sandbox), and files in a
+    subdirectory also at their bundle path (rqca_agent._bundle_tree_files). The
+    Tester is shown the same names so its tests load the files that will
+    actually be there.
+    """
+    text = str(generated_code or "")
+    matches = list(_BUNDLE_HEADER_RE.finditer(text))
+    if not matches:
+        return _clean_code(text, max_length=_TESTER_FILE_MAX_CHARS), [filename]
+    sections: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        sections.append((match.group(1).strip(), text[match.end():end].lstrip("\r\n")))
+    wanted = Path(filename).name
+    primary = next(
+        (
+            i
+            for i, (path, _) in enumerate(sections)
+            if wanted in {Path(path).name, path.replace("\\", "_").replace("/", "_")}
+        ),
+        0,
+    )
+    staged: list[str] = []
+    blocks: list[str] = []
+    budget = _TESTER_CODE_BUDGET_CHARS
+    for index, (path, body) in enumerate(sections):
+        name = filename if index == primary else Path(path).name
+        if not name or (index != primary and not body.strip()):
+            continue
+        staged.append(name)
+        if budget <= 0:
+            blocks.append(f"## FILE {name} (from {path}) -- omitted, prompt budget spent\n")
+            continue
+        cleaned = _clean_code(body, max_length=min(_TESTER_FILE_MAX_CHARS, budget))
+        budget -= len(cleaned)
+        blocks.append(f"## FILE {name} (from {path})\n{cleaned}\n")
+    # Subdirectory files are also staged at their bundle path.
+    staged.extend(
+        path.replace("\\", "/")
+        for path, body in sections
+        if "/" in path.replace("\\", "/") and body.strip()
+    )
+    return "\n".join(blocks), staged
 
 
 async def generate_integration_tests(
@@ -830,8 +896,8 @@ async def generate_integration_tests(
     filename = _clean_text(
         str((generated_output or {}).get("filename") or "output"), max_length=128
     )
-    code_snippet = _clean_code(
-        str((generated_output or {}).get("generated_code") or ""), max_length=8000
+    code_snippet, staged_files = _tester_code_view(
+        str((generated_output or {}).get("generated_code") or ""), filename
     )
     contract_summary = _clean_text(
         str((mission_contract or {}).get("contract_summary") or ""), max_length=500
@@ -861,6 +927,16 @@ async def generate_integration_tests(
         if required_framework
         else ""
     )
+    files_line = (
+        "The sandbox puts these files in the test's working directory "
+        f"(process.cwd()): {json.dumps(staged_files)} -- each file flat next to the test, and "
+        "subdirectory files also at their own path. Load the real "
+        "files with fs.readFileSync(path.join(process.cwd(), name)) instead of re-typing "
+        "their contents (evaluate browser scripts that have no exports with window.eval "
+        "after building the DOM).\n"
+        if len(staged_files) > 1
+        else ""
+    )
     prompt = (
         "You are AGENT-10-TESTER generating adversarial and contract-aligned integration tests.\n"
         f"Recommended model: {provider}/{model}\n"
@@ -871,6 +947,8 @@ async def generate_integration_tests(
         "write unit tests of extractable logic (collision, score, movement) — "
         "do not spawn the interactive process.\n"
         f"{runner_line}"
+        f"{files_line}"
+        f"Keep test_code under {_TEST_CODE_PROMPT_LIMIT} characters.\n"
         "Return only JSON. No markdown.\n\n"
         f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
         f"Language: {language}\n"
@@ -916,7 +994,9 @@ async def generate_integration_tests(
                 "expected_outcome": _clean_text(item.get("expected_outcome", ""), max_length=240),
             })
 
-    cleaned_test_code = _clean_code(parsed.get("test_code", ""), max_length=10000)
+    raw_test_code = str(parsed.get("test_code", "") or "")
+    cleaned_test_code = _clean_code(raw_test_code, max_length=_TEST_CODE_MAX_CHARS)
+    test_code_truncated = len(raw_test_code.strip()) > _TEST_CODE_MAX_CHARS
     non_vacuous = _has_meaningful_assertions(cleaned_test_code, language)
     result: dict[str, Any] = {
         "schema_version": "integration_tests.v1",
@@ -939,6 +1019,10 @@ async def generate_integration_tests(
     }
     if not non_vacuous:
         result["quality_warning"] = "vacuous_or_missing_assertions"
+    if test_code_truncated:
+        # A cut-off file cannot parse; say so instead of leaving runtime QC to
+        # report a bare syntax error at 1:0.
+        result["quality_warning"] = "test_code_truncated"
     return result
 
 

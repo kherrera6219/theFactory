@@ -11,7 +11,9 @@ from .file_tree import parse_file_tree, sanitize_rel_path, serialize_file_tree
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _TEMP_PATH_RE = re.compile(r"/(?:tmp|var/folders)/[A-Za-z0-9_./-]+")
-_MAX_SURGICAL_CODE_CHARS = 32_000
+# Was 32,000: a 148k-char 7-file game showed the repair only index.html and
+# styles.css, never the scripts under test (Dungeon Chomp, 2026-11-30).
+_MAX_SURGICAL_CODE_CHARS = 120_000
 
 
 def extract_failing_files(

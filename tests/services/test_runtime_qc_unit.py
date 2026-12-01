@@ -1234,6 +1234,79 @@ def test_bundle_primary_selected_by_filename_not_position() -> None:
     assert set(extras) == {"helper.py"}
 
 
+def test_bundle_primary_matches_codegens_flattened_filename() -> None:
+    """Codegen names js/game.js "js_game.js"; that must not promote index.html."""
+    bundle = (
+        "## FILE index.html\n<html></html>\n\n"
+        "## FILE js/config.js\nconst C = 1;\n\n"
+        "## FILE js/game.js\nconst G = C + 1;\n"
+    )
+    body, extras = rqca_agent._unbundle_source(bundle, "js_game.js")
+    assert body.strip() == "const G = C + 1;"
+    assert set(extras) == {"index.html", "config.js"}
+
+
+def test_bundle_tree_files_keeps_safe_subdirectory_paths_only() -> None:
+    """index.html loads js/config.js; the sandbox must have it at that path."""
+    bundle = (
+        "## FILE index.html\n<html></html>\n"
+        "## FILE js/config.js\nconst C = 1;\n"
+        "## FILE assets\\img/logo.svg\n<svg/>\n"
+        "## FILE ../escape/x.js\nbad\n"
+        "## FILE /etc/passwd.js\nbad\n"
+        "## FILE js/../../up.js\nbad\n"
+        "## FILE js/we ird.js\nbad\n"
+        "## FILE js/empty.js\n\n"
+    )
+    tree = rqca_agent._bundle_tree_files(bundle)
+    assert tree == {"js/config.js": "const C = 1;\n", "assets/img/logo.svg": "<svg/>\n"}
+
+
+def test_sandbox_workspace_stages_bundle_tree_at_relative_paths(monkeypatch, tmp_path) -> None:
+    staged: dict[str, str] = {}
+
+    async def _run(**kwargs):
+        root = Path(kwargs["workspace_dir"])
+        for path in root.rglob("*"):
+            if path.is_file():
+                staged[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
+        return sandbox_exec.SandboxResult(
+            exit_code=0,
+            stdout="ok\n",
+            stderr="",
+            timed_out=False,
+            timeout_seconds=30,
+            memory_limit_mb=256,
+            base_image="node:20-slim",
+        )
+
+    monkeypatch.setattr(rqca_agent, "workspace_root", lambda: str(tmp_path))
+    monkeypatch.setattr(rqca_agent, "run_in_sandbox", _run)
+    bundle = (
+        "## FILE index.html\n<script src='js/config.js'></script>\n"
+        "## FILE js/config.js\nconst C = 1;\n"
+        "## FILE js/game.js\nconst G = C + 1;\n"
+    )
+    code, siblings = rqca_agent._unbundle_source(bundle, "js_game.js")
+    asyncio.run(
+        rqca_agent._execute_in_sandbox(
+            docker_bin="docker",
+            mission_id="mission-tree",
+            filename="js_game.js",
+            code=code,
+            test_code="test('x', () => {});\n",
+            testdata_manifest={"base_image": "node:20-slim", "run_command": "node js_game.js"},
+            language="javascript",
+            bundle_siblings=siblings,
+            bundle_tree=rqca_agent._bundle_tree_files(bundle),
+        )
+    )
+    assert staged["js/config.js"] == "const C = 1;\n"
+    assert staged["js/game.js"] == "const G = C + 1;\n"
+    assert staged["config.js"] == "const C = 1;\n"  # flat copy kept for sibling imports
+    assert staged["js_game.js"].strip() == "const G = C + 1;"
+
+
 def test_library_usage_examples_derive_no_invocation() -> None:
     """Source-code examples must not be shell-split into argv.
 

@@ -347,16 +347,57 @@ def _unbundle_source(code: str, filename: str) -> tuple[str, dict[str, str]]:
         sections.append((path, text[start:end].lstrip("\r\n")))
 
     wanted = Path(filename).name
+    # Codegen's filename is the bundle path flattened ("js/game.js" ->
+    # "js_game.js", llm_delegation.text._safe_filename), so match that too --
+    # otherwise a multi-file bundle silently promotes its first file
+    # (index.html) to the artifact under test.
     primary_index = next(
-        (i for i, (path, _) in enumerate(sections) if Path(path).name == wanted), 0
+        (
+            i
+            for i, (path, _) in enumerate(sections)
+            if wanted in {Path(path).name, path.replace("\\", "_").replace("/", "_")}
+        ),
+        0,
     )
     primary = sections[primary_index][1]
-    extras = {
+    extras: dict[str, str] = {
         Path(path).name: body
         for i, (path, body) in enumerate(sections)
         if i != primary_index and Path(path).name and body.strip()
     }
     return primary, extras
+
+
+_SAFE_TREE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _bundle_tree_files(code: str) -> dict[str, str]:
+    """Bundle sections that live in a subdirectory, keyed by safe relative path.
+
+    The flat basename copies (``_unbundle_source``) keep sibling imports
+    working, but a page that loads ``js/config.js`` -- and a test that checks
+    it -- needs the file at that path too: Dungeon Chomp's contract test failed
+    "Script referenced in index.html (js/config.js) must exist" (2026-11-30).
+    Paths are untrusted model output: only plain relative segments are kept
+    (no absolute paths, drive letters, ``..`` or odd characters).
+    """
+    tree: dict[str, str] = {}
+    matches = list(_BUNDLE_FILE_PATTERN.finditer(str(code or "")))
+    text = str(code or "")
+    for index, match in enumerate(matches):
+        raw = str(match.group(1)).strip().replace("\\", "/")
+        if raw.startswith("/") or ":" in raw:
+            continue
+        parts = [part for part in raw.split("/") if part not in ("", ".")]
+        if len(parts) < 2 or len(parts) > 8:
+            continue
+        if any(part == ".." or not _SAFE_TREE_SEGMENT_RE.match(part) for part in parts):
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        body = text[match.end():end].lstrip("\r\n")
+        if body.strip():
+            tree["/".join(parts)] = body
+    return tree
 
 
 #: Tokens that begin a genuine shell invocation. Anything else is read as source
@@ -854,6 +895,7 @@ async def run_runtime_qc(
     code, bundle_siblings = _unbundle_source(
         str(generated_output.get("generated_code") or ""), filename
     )
+    bundle_tree = _bundle_tree_files(str(generated_output.get("generated_code") or ""))
     if not code.strip():
         return _skipped_report(
             mission_id=mission_id,
@@ -1047,6 +1089,7 @@ async def run_runtime_qc(
         language=normalized_language,
         settings=settings,
         bundle_siblings=bundle_siblings,
+        bundle_tree=bundle_tree,
     )
     result["artifact_smoke"] = artifact_smoke
     return result
@@ -1219,6 +1262,7 @@ async def _execute_in_sandbox(
     language: str,
     settings: Any = None,
     bundle_siblings: dict[str, str] | None = None,
+    bundle_tree: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     base_image = str(testdata_manifest.get("base_image") or "python:3.11-slim")
     test_filename = f"test_{filename}" if test_code.strip() else ""
@@ -1264,6 +1308,16 @@ async def _execute_in_sandbox(
             if not safe_name or safe_name in {filename, f"test_{filename}"}:
                 continue
             (workspace / safe_name).write_text(sibling_body, encoding="utf-8")
+        # Subdirectory files also at their bundle path (js/config.js), so pages
+        # and tests that reference real paths find them. _bundle_tree_files
+        # only yields plain relative segments; re-check containment anyway.
+        root = workspace.resolve()
+        for rel_path, body in (bundle_tree or {}).items():
+            target = (workspace / rel_path).resolve()
+            if root not in target.parents:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(body, encoding="utf-8")
         if test_code.strip():
             (workspace / f"test_{filename}").write_text(test_code, encoding="utf-8")
 
