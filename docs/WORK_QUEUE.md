@@ -1,7 +1,7 @@
 # Combined Work Queue
 
-Document version: 2026.11.13
-Last updated: 2026-11-13
+Document version: 2026.12.01
+Last updated: 2026-12-01
 Status: Canonical execution order
 Audience: Maintainers and AI coding agents
 
@@ -167,7 +167,7 @@ Cheap self-contained hardening follows, then evidence, then features.
 2. First public release: tag `v*`, make GHCR packages public, consider code signing
    (`docs/ELECTRON_INSTALLER.md` → Releasing).
 3. #13 measure behavioural equivalence (≥20 missions), #10 polish, #14 release.
-4. Spend cap at 4x the quote, plus an SOW choice to stop or keep going when it is exceeded (details in `docs/CURRENT_TODO.md` → Active Work Queue).
+4. ~~Spend cap at 4x the quote, plus an SOW choice to stop or keep going~~ (PR #737, 2026-12-01); next: resume a mission paused at the cap (`docs/CURRENT_TODO.md` → Active Work Queue).
 5. Next Mission Control update: live "still working" indicator on the Missions pages, like Chat's PM indicator (details in `docs/CURRENT_TODO.md` → Active Work Queue → "Next update — live 'still working' indicator on the Missions pages").
 6. Next Mission Control update: add an app-wide footer so short pages stop ending in empty black space (details in `docs/CURRENT_TODO.md` → Active Work Queue → "Next update — Mission Control footer").
 
