@@ -8,14 +8,21 @@ import type { LlmUsageSummary } from '../../../../../lib/types';
 interface CostPanelProps {
   tokenUsage: LlmUsageSummary | null;
   quoted?: QuotedFactoryCost | null;
+  onContinueSpend?: () => Promise<void>;
+  continuingSpend?: boolean;
 }
 
-export function CostPanel({ tokenUsage, quoted }: CostPanelProps) {
+export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend }: CostPanelProps) {
   const comparison = compareQuotedActual(quoted, tokenUsage?.estimated_cost_usd ?? null);
-  if ((!tokenUsage || tokenUsage.call_count === 0) && !comparison.pricingKnown) return null;
+  if (!onContinueSpend && (!tokenUsage || tokenUsage.call_count === 0) && !comparison.pricingKnown) return null;
 
   return (
     <Panel title="Token Usage & Cost Analysis" className="cost-analysis-panel">
+      {onContinueSpend && (
+        <p><button type="button" className="secondary-button" disabled={continuingSpend} onClick={() => void onContinueSpend()}>
+          {continuingSpend ? "Continuing…" : "Continue mission"}
+        </button></p>
+      )}
       {comparison.pricingKnown && (
         <div
           style={{

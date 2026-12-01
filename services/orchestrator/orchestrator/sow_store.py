@@ -79,6 +79,8 @@ def attach_cost_estimate(
     complexity = str(contract.get("estimated_complexity") or "medium")
     resolved_provider = str(provider or contract.get("model_provider") or "gemini")
     resolved_model = str(model or contract.get("model") or "gemini-4-argon")
+    deliverables = contract.get("deliverables")
+    deliverable_count = len(deliverables) if isinstance(deliverables, list) and deliverables else 1
     if change_order:
         estimate = estimate_change_order(
             prior=prior_cost,
@@ -86,6 +88,7 @@ def attach_cost_estimate(
             complexity=complexity,
             provider=resolved_provider,
             model=resolved_model,
+            deliverable_count=deliverable_count,
         )
     else:
         estimate = estimate_mission_cost(
@@ -93,6 +96,7 @@ def attach_cost_estimate(
             complexity=complexity,
             provider=resolved_provider,
             model=resolved_model,
+            deliverable_count=deliverable_count,
         )
     contract["engagement_type"] = str(resolved_type)
     contract["cost_estimate"] = estimate
@@ -129,17 +133,36 @@ def save_approved_sow(
     return document
 
 
+SPEND_POLICY_PAUSE = "pause"
+SPEND_POLICY_CONTINUE = "continue"
+SPEND_POLICIES = frozenset({SPEND_POLICY_PAUSE, SPEND_POLICY_CONTINUE})
+
+
+def spend_policy_from_contract(feature_contract: Any) -> str:
+    """The SOW's "if spend passes the cap" choice: stop and ask (default) or keep going."""
+    if isinstance(feature_contract, dict):
+        policy = str(feature_contract.get("on_spend_cap") or "").strip().lower()
+        if policy in SPEND_POLICIES:
+            return policy
+    return SPEND_POLICY_PAUSE
+
+
 def check_mission_spend_cap(
     *,
     actual_usd: float | None,
     cap_usd: float | None,
     warn_ratio: float = 0.8,
+    policy: str = SPEND_POLICY_PAUSE,
 ) -> str:
-    """Return ``ok``, ``warn``, or ``pause``. Pure."""
+    """Return ``ok``, ``warn``, ``pause`` or ``over_cap_continue``. Pure.
+
+    ``over_cap_continue`` is a passed cap on a SOW whose operator chose "keep
+    going": recorded and shown, but it does not stop the mission.
+    """
     if cap_usd is None or actual_usd is None:
         return "ok"
     if actual_usd >= cap_usd:
-        return "pause"
+        return "over_cap_continue" if policy == SPEND_POLICY_CONTINUE else "pause"
     if actual_usd >= cap_usd * warn_ratio:
         return "warn"
     return "ok"

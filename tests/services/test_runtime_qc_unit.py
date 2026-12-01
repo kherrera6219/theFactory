@@ -1505,11 +1505,114 @@ def test_node_sandbox_gives_dom_tests_a_real_jsdom() -> None:
 
 def test_factory_run_tests_scripts_are_lf() -> None:
     """A CRLF shebang fails as 'run-tests: not found' (exit 127)."""
-    scripts = [*SANDBOX_IMAGES.glob("*/run-tests"), *SANDBOX_IMAGES.glob("*/run-program")]
+    scripts = [
+        *SANDBOX_IMAGES.glob("*/run-tests"),
+        *SANDBOX_IMAGES.glob("*/run-program"),
+        *SANDBOX_IMAGES.glob("*/browser-smoke"),
+    ]
     for script in scripts:
         assert b"\r\n" not in script.read_bytes(), script
     attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert "run-tests text eol=lf" in attributes and "run-program text eol=lf" in attributes
+    assert "browser-smoke text eol=lf" in attributes
+
+
+def test_node_sandbox_ships_the_browser_smoke_check() -> None:
+    node = SANDBOX_IMAGES / "node"
+    dockerfile = (node / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY browser-smoke /opt/factory/browser-smoke" in dockerfile
+    script = (node / "browser-smoke").read_text(encoding="utf-8")
+    assert script.startswith("#!/usr/bin/env node")
+    assert "runScripts: 'dangerously'" in script  # executes the page's own scripts
+    assert "BROWSER_SMOKE_RESULT" in script
+    # jsdom loads the scripts itself through a workspace-only interceptor:
+    # no HTML string splicing, and nothing outside the workspace is served.
+    assert "requestInterceptor" in script
+    assert "file.startsWith(root + path.sep)" in script
+    assert "sourceURL" not in script and "data-smoke-src" not in script
+
+
+class TestBrowserSmokeGate:
+    BUNDLE = (
+        "## FILE index.html\n<script src='js/game.js'></script>\n"
+        "## FILE js/game.js\nconst G = 1;\n"
+    )
+    OUTPUT = {"filename": "js_game.js", "generated_code": BUNDLE, "language": "javascript"}
+
+    def _patch(self, monkeypatch, *, smoke_exit: int, core_verdict: str, calls: list):
+        async def _docker_ok(_bin="docker"):
+            return True
+
+        async def _sandbox(**kwargs):
+            calls.append(("smoke", kwargs["testdata_manifest"]["run_command"], kwargs["bundle_tree"]))
+            stdout = (
+                "ERROR Uncaught [TypeError: x is undefined]\n    at f (js/game.js:3:1)\n"
+                if smoke_exit
+                else "frames=200\n"
+            )
+            stdout += 'BROWSER_SMOKE_RESULT {"verdict": "%s"}\n' % ("FAIL" if smoke_exit else "PASS")
+            return {
+                "execution_type": "docker_live", "verdict": "DRY_RUN", "passed": False,
+                "exit_code": smoke_exit, "stdout_preview": stdout, "stderr_preview": "",
+            }
+
+        async def _core(**_kwargs):
+            calls.append(("core",))
+            return {"verdict": core_verdict, "passed": core_verdict == "PASS", "exit_code": 1,
+                    "stdout_preview": "6 failed | 2 passed", "artifact_smoke": {"verdict": "DRY_RUN"}}
+
+        monkeypatch.setattr(rqca_agent, "_check_docker_available", _docker_ok)
+        monkeypatch.setattr(rqca_agent, "_execute_in_sandbox", _sandbox)
+        monkeypatch.setattr(rqca_agent, "_run_runtime_qc_core", _core)
+
+    def _run(self, output=None):
+        return asyncio.run(
+            rqca_agent.run_runtime_qc(
+                mission_id="mission-smoke", generated_output=output or self.OUTPUT,
+                testdata_manifest={}, integration_tests=None, language="javascript",
+                settings=SimpleNamespace(),
+            )
+        )
+
+    def test_page_detection_prefers_index_and_staged_path(self) -> None:
+        assert rqca_agent._browser_page_in_bundle(self.BUNDLE) == "index.html"
+        nested = "## FILE public/index.html\n<html/>\n## FILE about.html\n<html/>\n"
+        assert rqca_agent._browser_page_in_bundle(nested) == "public/index.html"
+        assert rqca_agent._browser_page_in_bundle("## FILE a.js\nx\n") is None
+
+    def test_smoke_failure_gates_without_running_tests(self, monkeypatch) -> None:
+        calls: list = []
+        self._patch(monkeypatch, smoke_exit=1, core_verdict="PASS", calls=calls)
+        report = self._run()
+        assert report["verdict"] == "FAIL" and report["passed"] is False
+        assert report["verified_scope"] == "browser-smoke"
+        assert "js/game.js:3" in report["stdout_preview"]  # repair gets the location
+        assert [c[0] for c in calls] == ["smoke"]
+        assert calls[0][1] == "/opt/factory/browser-smoke index.html"
+        assert calls[0][2] == {"js/game.js": "const G = 1;\n"}
+
+    def test_smoke_pass_makes_failing_generated_tests_advisory(self, monkeypatch) -> None:
+        calls: list = []
+        self._patch(monkeypatch, smoke_exit=0, core_verdict="FAIL", calls=calls)
+        report = self._run()
+        assert report["verdict"] == "PASS" and report["passed"] is True
+        assert report["browser_smoke"] == {"verdict": "PASS"}
+        assert report["advisory_tests"]["verdict"] == "FAIL"
+        assert "advisory" in report["qc_note"]
+        assert [c[0] for c in calls] == ["smoke", "core"]
+
+    def test_unsupported_page_falls_back_to_the_tests(self, monkeypatch) -> None:
+        calls: list = []
+        self._patch(monkeypatch, smoke_exit=3, core_verdict="FAIL", calls=calls)
+        assert self._run()["verdict"] == "FAIL"
+        assert [c[0] for c in calls] == ["smoke", "core"]
+
+    def test_bundle_without_a_page_skips_the_smoke(self, monkeypatch) -> None:
+        calls: list = []
+        self._patch(monkeypatch, smoke_exit=1, core_verdict="FAIL", calls=calls)
+        output = {**self.OUTPUT, "generated_code": "## FILE js/game.js\nconst G = 1;\n"}
+        assert self._run(output)["verdict"] == "FAIL"
+        assert [c[0] for c in calls] == ["core"]
 
 
 class TestVendoredTestRuntimes:

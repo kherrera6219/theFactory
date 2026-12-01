@@ -58,7 +58,6 @@ import {
   continuationPromptText,
   deriveTitle,
   detectLanguages,
-  detectUserIntent,
   errorMessage,
   extractDecisionMemory,
   formatFactoryTime,
@@ -551,12 +550,6 @@ export default function ChatPage() {
     setMessages((current) => [...current, nextUserMessage]);
 
     try {
-      if (contract && detectUserIntent(normalized) === "finalize_plan") {
-        setInput("");
-        await confirmAndLaunch(contract);
-        return;
-      }
-
       const sourceCode =
         repoImportRef.current?.source_code || (await readFilesAsText(files));
       const detected = detectLanguages(files);
@@ -763,8 +756,8 @@ export default function ChatPage() {
     return parts.join("\n\n");
   }
 
-  async function confirmAndLaunch(contractOverride?: DisplayFeatureContract) {
-    const launchContract = contractOverride ?? contract;
+  async function confirmAndLaunch() {
+    const launchContract = contract;
     if (!launchContract) {
       return;
     }
@@ -795,7 +788,7 @@ export default function ChatPage() {
       let sowId: string | undefined;
       if (launchContract.rawContract) {
         const approved = await createApprovedSow({
-          feature_contract: launchContract.rawContract,
+          feature_contract: { ...launchContract.rawContract, on_spend_cap: launchContract.spendPolicy ?? "pause" },
           approved_by: "operator",
           unpriced_ack: launchContract.pricingKnown === false,
         });

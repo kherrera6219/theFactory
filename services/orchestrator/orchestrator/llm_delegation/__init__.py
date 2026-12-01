@@ -126,6 +126,7 @@ from .generators_artifacts import (
     generate_rqca_assessment,
     generate_security_analysis,
     generate_vc_commit_strategy,
+    triage_test_failure,
 )
 from .health import (
     CIRCUIT_OPEN_SECONDS,
@@ -236,6 +237,7 @@ __all__ = [
     "generate_compliance_assessment",
     "generate_contract_vectors",
     "generate_integration_tests",
+    "triage_test_failure",
     "generate_logic_clusters",
     "generate_master_logic_stream",
     "generate_mission_contract",

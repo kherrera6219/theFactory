@@ -16,6 +16,7 @@ from ..dependency_absorption import (
 from ..llm_delegation import (
     generate_integration_tests,
     generate_rqca_assessment,
+    triage_test_failure,
 )
 from ..mission_flow import (
     CEO_AGENT_ID,
@@ -374,13 +375,34 @@ def _requalify_runtime_qc(metadata: dict[str, Any], stale: dict[str, Any]) -> No
         metadata.pop("integration_tests", None)
 
 
+def _baseline_policy(metadata: dict[str, Any]) -> str:
+    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
+    charter = metadata.get("mission_charter") if isinstance(metadata.get("mission_charter"), dict) else {}
+    return str(
+        feature.get("baseline_policy")
+        or charter.get("baseline_policy")
+        or metadata.get("baseline_policy")
+        or ""
+    ).strip().lower()
+
+
+def _preservation_blocks(report: Any) -> bool:
+    return isinstance(report, dict) and str(report.get("verdict") or "").upper() in {
+        "REGRESSED", "UNVERIFIABLE",
+    }
+
+
 async def _evaluate_workspace_preservation(
     *,
     metadata: dict[str, Any],
     settings: Any,
     enforcement_enabled: bool,
 ) -> dict[str, Any] | None:
-    """Capture baseline if needed and evaluate the Phase 6 preservation gate for brownfield workspaces."""
+    """Evaluate preservation for workspaces with existing behavior to preserve."""
+    baseline_policy = _baseline_policy(metadata)
+    if baseline_policy == "greenfield":
+        return None
+
     from ..baseline_verification import (
         capture_workspace_baseline,
         evaluate_preservation_gate,
@@ -393,14 +415,9 @@ async def _evaluate_workspace_preservation(
     if ws is None:
         return None
 
-    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    charter = metadata.get("mission_charter") if isinstance(metadata.get("mission_charter"), dict) else {}
-    baseline_policy = str(
-        feature.get("baseline_policy")
-        or charter.get("baseline_policy")
-        or metadata.get("baseline_policy")
-        or ""
-    ).strip()
+    feature = metadata.get("feature_contract")
+    if not isinstance(feature, dict):
+        feature = {}
     allowed_list = feature.get("behaviour_change_allowed") or metadata.get("behaviour_change_allowed")
     deps_info = metadata.get("dependency_provisioning")
     deps_dir = deps_info.get("dep_cache_dir") if isinstance(deps_info, dict) else None
@@ -450,6 +467,93 @@ async def _evaluate_workspace_preservation(
     return report
 
 
+async def _retry_with_corrected_tests(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: Any,
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    target_language: str,
+    settings: Any,
+) -> dict[str, Any]:
+    """When generated tests fail, ask whether the tests or the artifact are wrong.
+
+    Self-repair can only change the artifact, so a wrong test used to consume
+    every repair attempt and still fail the mission (Dungeon Chomp reruns 3-6).
+    A triage that blames the tests gets the Tester one corrected attempt, with
+    the failure as feedback, before any repair; otherwise nothing changes.
+    Runs at most once per mission.
+    """
+    tests = metadata.get("integration_tests")
+    if (
+        execution.get("verdict") != "FAIL"
+        or execution.get("verified_scope_detail") != "tests"
+        or metadata.get("runtime_qc_triage")
+        or not isinstance(generated_output, dict)
+        or not isinstance(tests, dict)
+        or tests.get("source") != "llm"
+    ):
+        return execution
+    failure = (
+        f"{execution.get('stderr_preview') or ''}\n{execution.get('stdout_preview') or ''}"
+    ).strip()
+    triage = await triage_test_failure(
+        mission_id=mission.mission_id,
+        language=target_language,
+        test_code=str(tests.get("test_code") or ""),
+        failure_output=failure,
+        generated_code=str(generated_output.get("generated_code") or ""),
+        filename=str(generated_output.get("filename") or ""),
+    )
+    metadata["runtime_qc_triage"] = triage
+    append_chain_event(
+        metadata,
+        event_type="MISSION_RUNTIME_QC_TRIAGED",
+        agent_id="AGENT-10-TESTER",
+        details={"fault": triage.get("fault"), "reason": triage.get("reason")},
+    )
+    if triage.get("fault") != "test":
+        return execution
+    corrected = await generate_integration_tests(
+        mission_id=mission.mission_id,
+        mission_context=_mission_context(mission, metadata),
+        generated_output=generated_output,
+        mission_contract=metadata.get("mission_contract")
+        if isinstance(metadata.get("mission_contract"), dict)
+        else {},
+        previous_attempt={
+            "test_code": tests.get("test_code"),
+            "failure": failure,
+            "reason": triage.get("reason"),
+        },
+    )
+    if corrected.get("source") != "llm" or not str(corrected.get("test_code") or "").strip():
+        return execution
+    metadata["integration_tests_superseded"] = tests
+    metadata["integration_tests"] = corrected
+    append_chain_event(
+        metadata,
+        event_type="MISSION_INTEGRATION_TESTS_GENERATED",
+        agent_id="AGENT-10-TESTER",
+        details={
+            "test_filename": corrected.get("test_filename"),
+            "test_case_count": len(corrected.get("test_cases") or []),
+            "framework": corrected.get("framework"),
+            "source": corrected.get("source"),
+            "when": "after_triage_blamed_tests",
+        },
+    )
+    return await run_runtime_qc(
+        mission_id=mission.mission_id,
+        generated_output=generated_output,
+        testdata_manifest=manifest,
+        integration_tests=corrected,
+        language=target_language,
+        settings=settings,
+    )
+
+
 async def _prepare_runtime_qc(
     *,
     app: Any,
@@ -474,7 +578,24 @@ async def _prepare_runtime_qc(
                 _setting_bool(settings, "rqca_enforcement_enabled", False)
                 and cached_qc_assessment.get("qc_verdict") == "FAIL"
             )
-            return mission, not blocked, cached_report
+            preservation = cached_report.get("preservation_report")
+            if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
+                # Older desktop builds attached an inapplicable baseline to greenfield runs.
+                cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
+                metadata["runtime_qc_report"] = cached_report
+                mission = await asyncio.to_thread(
+                    _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+                ) or mission
+                preservation = None
+            blocked = blocked or (
+                _setting_bool(settings, "rqca_enforcement_enabled", False)
+                and _preservation_blocks(preservation)
+            )
+            spend_cap = metadata.get("spend_cap")
+            paused = metadata.get("spend_cap_hit") is True or (
+                isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+            )
+            return mission, not (blocked or paused), cached_report
 
     generated_output = metadata.get("generated_output")
     if not isinstance(generated_output, dict):
@@ -663,6 +784,15 @@ async def _prepare_runtime_qc(
                 + str(preservation_report.get("stderr_preview") or preservation_report.get("stdout_preview") or "")
             )[:4000],
         }
+    execution = await _retry_with_corrected_tests(
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        target_language=target_language,
+        settings=settings,
+    )
     if (
         execution.get("verdict") == "FAIL"
         and not metadata.get("runtime_qc_repair_attempted")
@@ -927,8 +1057,7 @@ async def _prepare_runtime_qc(
     )
     preservation_blocked = bool(
         enforcement_enabled
-        and isinstance(preservation_report, dict)
-        and str(preservation_report.get("verdict") or "").upper() in {"REGRESSED", "UNVERIFIABLE"}
+        and _preservation_blocks(preservation_report)
     )
     blocked = (
         enforcement_enabled
@@ -939,28 +1068,36 @@ async def _prepare_runtime_qc(
     cap_usd = estimate.get("cap_usd")
     try:
         from ..llm_cost_ledger import get_mission_token_usage
-        from ..sow_store import check_mission_spend_cap
+        from ..sow_store import check_mission_spend_cap, spend_policy_from_contract
 
         usage = await get_mission_token_usage(settings=settings, mission_id=mission.mission_id)
         actual = usage.get("estimated_cost_usd")
+        saved_spend = metadata.get("spend_cap")
+        operator_override = (
+            isinstance(saved_spend, dict) and saved_spend.get("operator_override") is True
+        )
+        policy = "continue" if operator_override else spend_policy_from_contract(feature)
         spend_state = check_mission_spend_cap(
             actual_usd=float(actual) if actual is not None else None,
             cap_usd=float(cap_usd) if cap_usd is not None else None,
+            policy=policy,
         )
         metadata["spend_cap"] = {
             "state": spend_state,
+            "policy": policy,
+            "operator_override": operator_override,
             "quoted_usd": estimate.get("likely_usd"),
             "actual_usd": actual,
             "cap_usd": cap_usd,
         }
+        metadata["spend_cap_hit"] = spend_state == "pause"
+        updated = await asyncio.to_thread(
+            _pkg().storage.update_mission_metadata,
+            settings,
+            mission.mission_id,
+            metadata,
+        )
         if spend_state == "pause":
-            metadata["spend_cap_hit"] = True
-            updated = await asyncio.to_thread(
-                _pkg().storage.update_mission_metadata,
-                settings,
-                mission.mission_id,
-                metadata,
-            )
             return updated or mission, False, runtime_qc_report
     except Exception as exc:
         LOGGER.warning("spend-cap check failed for %s: %s", mission.mission_id, exc)

@@ -232,6 +232,39 @@ export function ChatSowSection({
                   <div className="muted">This is model spend for this run, not a human project quote.</div>
                 </dd>
               </div>
+              {contract.pricingKnown && contract.capUsd != null && (
+                <div>
+                  <dt>If spend passes the cap</dt>
+                  <dd>
+                    <div className="inline-actions" role="radiogroup" aria-label="If spend passes the cap">
+                      {(
+                        [
+                          ["pause", "Stop and ask me"],
+                          ["continue", "Keep going"],
+                        ] as const
+                      ).map(([value, label]) => (
+                        <label key={value}>
+                          <input
+                            type="radio"
+                            name="spend-policy"
+                            value={value}
+                            checked={(contract.spendPolicy ?? "pause") === value}
+                            onChange={() =>
+                              setContract((current) => (current ? { ...current, spendPolicy: value } : current))
+                            }
+                          />{" "}
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="muted">
+                      {(contract.spendPolicy ?? "pause") === "continue"
+                        ? "The run finishes even if it costs more than the cap; the overrun is shown on the mission."
+                        : "The mission stops before completion if it costs more than the cap."}
+                    </div>
+                  </dd>
+                </div>
+              )}
             </dl>
             <div className="inline-actions">
               <button

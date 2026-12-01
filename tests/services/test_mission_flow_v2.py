@@ -1293,6 +1293,62 @@ async def test_empty_codegen_fails_mission_and_planner_sees_the_sow() -> None:
 
 
 @pytest.mark.asyncio
+async def test_empty_codegen_failure_names_an_exhausted_provider_quota() -> None:
+    """Rerun 7 (2026-11-30) failed "no files" when Gemini's monthly spend cap refused every call."""
+    app = _make_app_state()
+    settings = _make_settings()
+    mission = _make_mission(state=MissionState.specialist_assigned)
+    mission.metadata = {
+        "mission_type": "BUILD_NEW",
+        "assigned_pod_manager_agent_id": "AGENT-12-PODA-MGR",
+        "assigned_specialist_agent_id": "AGENT-15-JAVASCRIPT",
+        "ceo_delegation": {"specialist_agent_id": "AGENT-15-JAVASCRIPT"},
+        "feature_contract": {"title": "Dungeon Chomp"},
+        "mission_contract": {"contract_summary": "Arcade RPG"},
+    }
+
+    with patch("orchestrator.mission_flow_v2.storage") as mock_storage:
+        mock_storage.fetch_mission = lambda _settings, _mission_id: mission
+        mock_storage.update_mission_metadata = (
+            lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
+            or mission
+        )
+        mock_storage.insert_mission_event = MagicMock()
+        mock_storage.transition_mission_state = lambda *_a, **_k: mission
+        with patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_specialist_plan",
+            new=AsyncMock(return_value={"source": "llm", "deliverables": ["index.html"]}),
+        ), patch.object(
+            orchestrator_mission_flow_v2,
+            "generate_code_from_contract",
+            new=AsyncMock(return_value={"source": "fallback", "generated_code": ""}),
+        ), patch(
+            "orchestrator.mission_flow_v2.phases_build.knowledge_lake.get_language_context",
+            return_value="",
+        ), patch(
+            "orchestrator.llm_delegation.health.quota_exhausted_providers",
+            return_value={"gemini": "Your project has exceeded its monthly spending cap."},
+        ), patch("orchestrator.mission_flow_v2.record_audit_event", AsyncMock()):
+            prepared = await orchestrator_mission_flow_v2_build._prepare_specialist_plan(
+                app=app,
+                settings=settings,
+                validator=MagicMock(),
+                emit_state_event_fn=AsyncMock(),
+                mission_id=mission.mission_id,
+            )
+
+    assert prepared is False
+    reason = mission.metadata["failure_reason"]
+    assert "out of quota" in reason and "monthly spending cap" in reason
+    failed = [e for e in mission.metadata["chain_trace"] if e["event_type"] == "MISSION_FAILED"]
+    assert "spend cap" in failed[-1]["details"]["hint"]
+    assert failed[-1]["details"]["provider_quota_exhausted"] == {
+        "gemini": "Your project has exceeded its monthly spending cap."
+    }
+
+
+@pytest.mark.asyncio
 async def test_prepare_specialist_plan_reuses_scaling_decision_on_re_entry() -> None:
     """Regression: _prepare_specialist_plan is re-entrant by design (the PORT
     two-phase flow explicitly re-enters it, and any retry while the mission
@@ -2365,6 +2421,36 @@ async def test_prepare_runtime_qc_records_complete_report_and_blocks_on_enforced
         event["event_type"] == "MISSION_RUNTIME_QC_COMPLETE"
         for event in mission.metadata["chain_trace"]
     )
+
+
+def test_spend_cap_approval_reuses_existing_build_and_is_idempotent(monkeypatch):
+    from orchestrator import storage_missions
+
+    mission = _make_mission(state=MissionState.verified)
+    mission.metadata = {
+        "generated_output": {"filename": "game.js"},
+        "spend_cap": {"state": "pause", "actual_usd": 1.25, "cap_usd": 1.0},
+        "spend_cap_hit": True,
+    }
+
+    def update(_settings, _mission_id, mutate):
+        mission.metadata = mutate(mission.metadata, mission)
+        return mission
+
+    monkeypatch.setattr(storage_missions, "_locked_mission_metadata_update", update)
+    storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
+    storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
+
+    assert mission.metadata["spend_cap"]["state"] == "over_cap_continue"
+    assert mission.metadata["spend_cap"]["cap_usd"] == 1.0
+    assert mission.metadata["spend_cap_hit"] is False
+    assert mission.metadata["generated_output"] == {"filename": "game.js"}
+    assert mission.metadata["last_chain_event_type"] == "MISSION_SPEND_CAP_APPROVED"
+    assert len(mission.metadata["chain_trace"]) == 1
+
+    with pytest.raises(ValueError, match="not paused"):
+        mission.metadata = {}
+        storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
 
 
 @pytest.mark.asyncio

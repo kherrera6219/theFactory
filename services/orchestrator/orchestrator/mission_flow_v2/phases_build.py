@@ -575,18 +575,25 @@ async def _execute_sliced_specialist_codegen(
     """Run topological sliced execution; returns ``(generated_output, paused_or_regressed)``."""
     from ..context_pack import parse_file_bundle
     from ..sliced_execution import execute_mission_slices
-    from ..workspace import workspace_from_mission_metadata
+    from ..workspace import ensure_mission_workspace
 
+    # A greenfield build delivers exactly what its slices wrote; a brownfield
+    # one delivers the edited repository.
+    greenfield = not (
+        str(metadata.get("source_code") or "").strip() or metadata.get("repo_import")
+    )
+    # Every slice commits into this workspace -- an empty one for a greenfield
+    # build -- so the slices are recorded and the tree is exported whole.
     bound_ws = await asyncio.to_thread(
-        workspace_from_mission_metadata,
+        ensure_mission_workspace,
+        mission_id,
         metadata,
         settings=settings,
     )
     last_slice_output: dict[str, Any] = {}
-    # Every file every slice produced, in slice order. Without a bound workspace
-    # (greenfield) nothing else accumulates them, and the mission used to ship
-    # only the last slice's files: Dungeon Chomp (2026-11-30) delivered
-    # js/game.js + README.md and lost index.html, styles.css and three scripts.
+    # Every file every slice produced, in slice order. Dungeon Chomp
+    # (2026-11-30) once shipped only the last slice's files (js/game.js +
+    # README.md) and lost index.html, styles.css and three scripts.
     all_slice_files: dict[str, str] = {}
     # Grounding shared with single-shot codegen. Looked up once, not per slice.
     # The whole imported source bundle is deliberately *not* added here: each
@@ -621,9 +628,10 @@ async def _execute_sliced_specialist_codegen(
             _slice_ctx["slice_files_already_written"] = {
                 path: content[:20000] for path, content in prior_files.items()
             }
-        if bound_ws is None and all_slice_files:
-            # No workspace means the context pack cannot show earlier slices'
-            # files, so hand them over directly (bounded).
+        if all_slice_files:
+            # The context pack shows a slice its own target files and import
+            # neighbours; plain browser scripts have no imports, so hand later
+            # slices the earlier slices' files directly (bounded).
             _slice_ctx["files_from_earlier_slices"] = _earlier_slice_files_for_prompt(
                 all_slice_files, exclude=set(slice_spec.get("files") or [])
             )
@@ -746,9 +754,7 @@ async def _execute_sliced_specialist_codegen(
     if slice_outcome.get("paused") or slice_outcome.get("regressed"):
         return None, True
     merged_fields: dict[str, Any] = {}
-    if bound_ws is not None:
-        bundle_code = await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
-    elif all_slice_files:
+    if all_slice_files and (greenfield or bound_ws is None):
         from ..file_tree import serialize_file_tree
 
         bundle_code = serialize_file_tree(
@@ -761,6 +767,8 @@ async def _execute_sliced_specialist_codegen(
             "files": [{"path": path} for path in all_slice_files],
             "file_count": len(all_slice_files),
         }
+    elif bound_ws is not None:
+        bundle_code = await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
     else:
         bundle_code = str(last_slice_output.get("code") or "")
     generated_output = {
@@ -1100,18 +1108,36 @@ async def _fail_mission_without_code(
         if failed_slice
         else "Code generation returned no code"
     )
+    hint = (
+        "Usually the model did not finish within LLM_CODEGEN_TIMEOUT_SECONDS; the "
+        "orchestrator log names the timeout. Relaunch, or split the SOW into "
+        "smaller slices."
+    )
+    from ..llm_delegation.health import quota_exhausted_providers
+
+    exhausted = quota_exhausted_providers()
+    if exhausted:
+        # Name the real cause: the provider account refused every call.
+        reason = (
+            f"{reason}: the LLM provider account is out of quota ("
+            + "; ".join(f"{name}: {detail}" for name, detail in sorted(exhausted.items()))
+            + ")"
+        )
+        hint = (
+            "Raise the provider account's spend cap or add credit (for Gemini, the "
+            "project spend cap in Google AI Studio), or configure another provider, "
+            "then relaunch."
+        )
     details = {
         "stage": "specialist_codegen",
         "reason": reason,
         "source": generated_output.get("source"),
         "model": generated_output.get("model"),
         "failed_slice_id": failed_slice,
-        "hint": (
-            "Usually the model did not finish within LLM_CODEGEN_TIMEOUT_SECONDS; the "
-            "orchestrator log names the timeout. Relaunch, or split the SOW into "
-            "smaller slices."
-        ),
+        "hint": hint,
     }
+    if exhausted:
+        details["provider_quota_exhausted"] = exhausted
     append_chain_event(
         metadata,
         event_type="MISSION_FAILED",

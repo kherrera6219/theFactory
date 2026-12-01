@@ -40,7 +40,7 @@ def test_high_band_applies_2x_overhead() -> None:
     raw_from_high = estimate["high_usd"] / sow_estimator.HIGH_OVERHEAD
     raw_from_likely = estimate["likely_usd"] / sow_estimator.LIKELY_OVERHEAD
     assert abs(raw_from_high - raw_from_likely) < 1e-6
-    assert abs(estimate["cap_usd"] - estimate["high_usd"] * sow_estimator.CAP_FACTOR) < 1e-6
+    assert abs(estimate["cap_usd"] - estimate["likely_usd"] * sow_estimator.CAP_MULTIPLE_OF_LIKELY) < 1e-6
 
 
 def test_likely_band_applies_1_7x_overhead() -> None:
@@ -94,3 +94,21 @@ def test_change_order_quotes_new_run_and_delta_vs_prior() -> None:
     assert change["prior_likely_usd"] == prior["likely_usd"]
     assert change["delta_likely_usd"] == round(change["likely_usd"] - prior["likely_usd"], 6)
     assert "change_order" in change["basis"]
+
+
+def test_cap_is_four_times_the_likely_quote() -> None:
+    assert sow_estimator.CAP_MULTIPLE_OF_LIKELY == 4.0
+    estimate = sow_estimator.estimate_mission_cost()
+    assert estimate["cap_multiple_of_likely"] == 4.0
+
+
+def test_estimate_scales_with_deliverable_files() -> None:
+    """Dungeon Chomp (7 files) cost $0.29-$0.44 against a $0.056 one-file quote."""
+    one = sow_estimator.estimate_mission_cost(deliverable_count=1)
+    seven = sow_estimator.estimate_mission_cost(deliverable_count=7)
+    assert one == {**one, "deliverable_count": 1}
+    assert seven["deliverable_count"] == 7 and "7 file(s)" in seven["basis"]
+    assert 0.25 <= seven["likely_usd"] <= 0.45
+    assert seven["cap_usd"] >= 0.44  # the observed spend fits under the cap
+    capped = sow_estimator.estimate_mission_cost(deliverable_count=10_000)
+    assert capped["deliverable_count"] == sow_estimator._MAX_COSTED_FILES

@@ -21,6 +21,10 @@ interface RuntimeQcReport {
   skipped?: boolean;
   reason?: string | null;
   deployment_safe?: boolean | null;
+  browser_smoke_verdict?: string | null;
+  verified_scope_detail?: string | null;
+  advisory_tests?: { verdict?: string | null } | null;
+  preservation_report?: { verdict?: string; reason?: string; blocking?: boolean } | null;
 }
 
 interface TestDataManifest {
@@ -88,6 +92,34 @@ export function RuntimeQcPanel({ runtimeQcReport, testdataManifest, deltaAuditGa
               <dt>Deployment safe</dt>
               <dd>{deploymentSafe === null || deploymentSafe === undefined ? 'not assessed' : deploymentSafe ? 'yes' : 'no'}</dd>
             </div>
+            {runtimeQcReport.browser_smoke_verdict && (
+              <div>
+                <dt>Browser smoke</dt>
+                <dd>{runtimeQcReport.browser_smoke_verdict}</dd>
+              </div>
+            )}
+            {runtimeQcReport.verified_scope_detail === 'tests' && (
+              <div>
+                <dt>Executed tests</dt>
+                <dd>{runtimeQcReport.verdict ?? 'Unknown'}</dd>
+              </div>
+            )}
+            {runtimeQcReport.advisory_tests && (
+              <div>
+                <dt>Advisory tests</dt>
+                <dd>{runtimeQcReport.advisory_tests.verdict ?? 'Unknown'}</dd>
+              </div>
+            )}
+            {runtimeQcReport.preservation_report && (
+              <div>
+                <dt>Existing behavior</dt>
+                <dd>
+                  {runtimeQcReport.preservation_report.verdict}
+                  {runtimeQcReport.preservation_report.blocking ? ' · Blocks delivery' : ''}
+                  {runtimeQcReport.preservation_report.reason ? ` · ${runtimeQcReport.preservation_report.reason}` : ''}
+                </dd>
+              </div>
+            )}
             {typeof runtimeQcReport.exit_code === 'number' && (
               <div>
                 <dt>Exit code</dt>

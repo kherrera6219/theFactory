@@ -15,7 +15,19 @@ from .llm_cost_ledger import _estimate_cost
 
 LIKELY_OVERHEAD = 1.7
 HIGH_OVERHEAD = 2.0
-CAP_FACTOR = 1.5
+# The spend cap is a multiple of the *likely* quote. It was high x 1.5 (about
+# 1.76x likely), and 6 of 10 blocked missions on 2026-11-23 were spend-cap
+# stops after passing QC; Dungeon Chomp ran 5-8x its quote.
+CAP_MULTIPLE_OF_LIKELY = 4.0
+
+# Each deliverable file beyond the first costs another codegen pass (its slice
+# prompt carries the earlier files) and grows the Tester's prompt. Calibrated on
+# Dungeon Chomp: 7 files cost $0.29-$0.44 on gemini-4-argon (2026-11-30).
+_PER_EXTRA_FILE_CALLS: tuple[tuple[str, int, int], ...] = (
+    ("AGENT-SPECIALIST", 10_000, 5_000),
+    ("AGENT-10-TESTER", 3_000, 0),
+)
+_MAX_COSTED_FILES = 40
 
 _COMPLEXITY_SCALE = {
     "low": 0.7,
@@ -84,12 +96,15 @@ def estimate_mission_cost(
     complexity: str = "medium",
     provider: str = "gemini",
     model: str = "gemini-4-argon",
+    deliverable_count: int = 1,
 ) -> dict[str, Any]:
     """Return a range estimate. No I/O. Does not invent labor dollars."""
     scale = _COMPLEXITY_SCALE.get(str(complexity or "medium").strip().lower(), 1.0)
     raw = 0.0
     pricing_known = True
-    for _agent, inp, out in _call_graph_for(mission_type):
+    files = max(1, min(int(deliverable_count or 1), _MAX_COSTED_FILES))
+    calls = _call_graph_for(mission_type) + list(_PER_EXTRA_FILE_CALLS) * (files - 1)
+    for _agent, inp, out in calls:
         cost, known = _estimate_cost(
             provider,
             model,
@@ -102,7 +117,7 @@ def estimate_mission_cost(
             raw += cost
     likely = round(raw * LIKELY_OVERHEAD, 6) if pricing_known else None
     high = round(raw * HIGH_OVERHEAD, 6) if pricing_known else None
-    cap = round(high * CAP_FACTOR, 6) if high is not None else None
+    cap = round(likely * CAP_MULTIPLE_OF_LIKELY, 6) if likely is not None else None
     low_m, high_m = _MINUTES.get(str(mission_type or "BUILD_NEW").upper(), (8, 20))
     return {
         "likely_usd": likely,
@@ -114,10 +129,12 @@ def estimate_mission_cost(
         "estimated_minutes_low": int(round(low_m * scale)),
         "estimated_minutes_high": int(round(high_m * scale)),
         "basis": (
-            f"{mission_type} / {complexity} / {len(_call_graph_for(mission_type))} calls / "
+            f"{mission_type} / {complexity} / {files} file(s) / {len(calls)} calls / "
             f"{provider}:{model} / overhead {LIKELY_OVERHEAD}×–{HIGH_OVERHEAD}×"
         ),
         "pricing_as_of": datetime.now(UTC).date().isoformat(),
+        "deliverable_count": files,
+        "cap_multiple_of_likely": CAP_MULTIPLE_OF_LIKELY,
     }
 
 
@@ -128,6 +145,7 @@ def estimate_change_order(
     complexity: str = "medium",
     provider: str = "gemini",
     model: str = "gemini-4-argon",
+    deliverable_count: int = 1,
 ) -> dict[str, Any]:
     """Quote the new factory run and the delta versus the prior accepted bid.
 
@@ -139,6 +157,7 @@ def estimate_change_order(
         complexity=complexity,
         provider=provider,
         model=model,
+        deliverable_count=deliverable_count,
     )
     prior = prior if isinstance(prior, dict) else {}
     prior_likely = prior.get("likely_usd")

@@ -389,6 +389,25 @@ async def test_port_dual_run_equivalence_pass_and_mismatch() -> None:
 
 
 @pytest.mark.asyncio
+async def test_greenfield_workspace_has_no_preservation_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orchestrator import workspace
+    from orchestrator.mission_flow_v2.phases_runtime import _evaluate_workspace_preservation
+
+    def unexpected_workspace_lookup(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Greenfield runtime QC should not look up or capture a baseline")
+
+    monkeypatch.setattr(workspace, "workspace_from_mission_metadata", unexpected_workspace_lookup)
+    report = await _evaluate_workspace_preservation(
+        metadata={"feature_contract": {"baseline_policy": "greenfield"}, "workspace_id": "ws-new"},
+        settings=SimpleNamespace(),
+        enforcement_enabled=True,
+    )
+    assert report is None
+
+
+@pytest.mark.asyncio
 async def test_runtime_qc_and_delivery_wire_preservation_gate_and_port_dual_run(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

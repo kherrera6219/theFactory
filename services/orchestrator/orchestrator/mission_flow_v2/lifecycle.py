@@ -340,9 +340,19 @@ async def _advance_verified_to_complete(
         spend_cap_paused = bool(qc_metadata.get("spend_cap_hit")) or (
             isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
         )
-        if spend_cap_paused:
-            cap = spend_cap if isinstance(spend_cap, dict) else {}
+        preservation = runtime_qc_report.get("preservation_report")
+        if isinstance(preservation, dict) and preservation.get("verdict") in {
+            "REGRESSED", "UNVERIFIABLE",
+        }:
             block_details: dict[str, Any] = {
+                "gate": "preservation",
+                "reason": preservation.get("reason") or "Existing behaviour could not be verified",
+                "verdict": preservation.get("verdict"),
+                "qc_verdict": runtime_qc_report.get("verdict"),
+            }
+        elif spend_cap_paused:
+            cap = spend_cap if isinstance(spend_cap, dict) else {}
+            block_details = {
                 "gate": "spend_cap",
                 "reason": (
                     "LLM spend passed the approved cap, so the mission is paused "

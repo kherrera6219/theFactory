@@ -73,6 +73,45 @@ def record_success(provider: str) -> None:
     key = _normalize_provider(provider)
     _provider_failures[key] = 0
     _provider_open_until.pop(key, None)
+    _provider_quota_detail.pop(key, None)
+
+
+# A provider account out of money (a monthly spend cap, no credit) refuses every
+# call until a person acts. Retrying it, and counting it as five ordinary
+# failures, only hid the cause: the mission said "no files" (2026-11-30).
+QUOTA_OPEN_SECONDS = 900.0
+_provider_quota_detail: dict[str, str] = {}
+_QUOTA_LOG_LABELS = {
+    "gemini": "gemini",
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "claude": "claude",
+}
+
+
+def record_quota_exhausted(provider: str, detail: str, now: float | None = None) -> None:
+    """Open *provider*'s circuit at once, for longer, and remember why."""
+    key = _normalize_provider(provider)
+    timestamp = time.time() if now is None else now
+    _provider_open_until[key] = timestamp + QUOTA_OPEN_SECONDS
+    _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
+    _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
+    # The provider's message is kept for the mission failure reason but never
+    # logged: a provider error body can echo request details. The provider is
+    # logged as a fixed label, not the caller's string, for the same reason.
+    LOGGER.warning(
+        "Circuit breaker OPEN for provider %s: account quota exhausted",
+        _QUOTA_LOG_LABELS.get(key, "other"),
+    )
+
+
+def quota_exhausted_providers(now: float | None = None) -> dict[str, str]:
+    """Providers currently refused for an exhausted account quota, with the reason."""
+    return {
+        key: detail
+        for key, detail in list(_provider_quota_detail.items())
+        if is_circuit_open(key, now=now)
+    }
 
 
 def get_circuit_state(provider: str, now: float | None = None) -> str:

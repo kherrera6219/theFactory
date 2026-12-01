@@ -19,6 +19,7 @@ import {
   parseLiveStateStreamMessage,
   listOperationsLogicNodes,
   missionApiUrl,
+  continueMissionSpend,
   updateMissionStateWithVault,
   updateMissionMetadata,
   getMissionTokenUsage,
@@ -367,6 +368,37 @@ function MissionDetailPageContent() {
   const masterLogicStream = chainTrace?.master_logic_stream ?? null;
   const deliverySummary = chainTrace?.delivery_summary ?? null;
 
+  const [continuingSpend, setContinuingSpend] = useState(false);
+  const spendCap = mission?.metadata?.spend_cap;
+  const spendPaused = mission?.state?.toUpperCase() === "VERIFIED" && (
+    mission.metadata?.spend_cap_hit === true ||
+    (typeof spendCap === "object" && spendCap !== null && "state" in spendCap && spendCap.state === "pause")
+  );
+
+  async function continueSpend() {
+    if (!mission || !spendPaused || continuingSpend) return;
+    setContinuingSpend(true);
+    setActionError(null);
+    try {
+      const approved = await confirm({
+        title: "Continue past the spend cap?",
+        message: "The Factory will reuse this build and check the remaining delivery gates. Additional model calls may incur charges.",
+        confirmText: "Continue mission",
+        cancelText: "Keep paused",
+      });
+      if (approved) {
+        await continueMissionSpend(mission.mission_id);
+        await loadDetails();
+      }
+    } catch (error) {
+      setActionError(operatorRecoveryMessage(
+        error instanceof Error ? error.message : "Could not continue this mission.",
+      ));
+    } finally {
+      setContinuingSpend(false);
+    }
+  }
+
   async function cancelMission() {
     if (!mission) {
       return;
@@ -670,6 +702,7 @@ function MissionDetailPageContent() {
           pollFallbackTicks={pollFallbackTicks}
           activeAgentCount={activeAgents.length}
           buildArtifactCount={buildArtifacts.length}
+          plannedSlices={missionCharter?.slices ?? featureContract?.slices}
         />
       </ErrorBoundary>
 
@@ -747,6 +780,8 @@ function MissionDetailPageContent() {
         <ErrorBoundary>
           <CostPanel
             tokenUsage={tokenUsage}
+            onContinueSpend={spendPaused ? continueSpend : undefined}
+            continuingSpend={continuingSpend}
             quoted={
               featureContract?.cost_estimate ??
               (typeof mission?.metadata?.feature_contract === "object" &&

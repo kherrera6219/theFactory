@@ -171,3 +171,69 @@ def test_codegen_calls_get_the_longer_timeout(monkeypatch) -> None:
     assert providers._timeout_for_call("pm feature contract", 180.0) == 180.0
     # Never shorter than the provider's own timeout.
     assert providers._timeout_for_call("specialist codegen X", 900.0) == 900.0
+
+
+def _quota_response(message: str) -> httpx.Response:
+    request = httpx.Request("POST", "https://example.test/llm")
+    return httpx.Response(
+        429,
+        request=request,
+        json={"error": {"code": 429, "message": message, "status": "RESOURCE_EXHAUSTED"}},
+    )
+
+
+def test_post_with_retry_does_not_retry_an_exhausted_account_quota(monkeypatch) -> None:
+    """A monthly spend cap refuses every call; retrying only hid it (2026-11-30)."""
+    from services.orchestrator.orchestrator.llm_delegation import providers
+
+    message = "Your project has exceeded its monthly spending cap. Please go to AI Studio."
+    responses = [_quota_response(message)]
+    monkeypatch.setattr(llm_delegation.httpx, "AsyncClient", lambda timeout: _ResponseContext(responses))
+
+    async def _no_sleep(_delay: float) -> None:
+        raise AssertionError("a quota refusal must not be retried")
+
+    monkeypatch.setattr(llm_delegation.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr(llm_delegation, "_LLM_MAX_RETRIES", 3)
+
+    async def _run():
+        providers._LAST_QUOTA_EXHAUSTED.set("")
+        response = await llm_delegation._post_with_retry(
+            "https://example.test/llm",
+            json_payload={"prompt": "test"},
+            headers={},
+            timeout=5.0,
+            call_context="unit-test",
+        )
+        return response, providers._LAST_QUOTA_EXHAUSTED.get()
+
+    response, reason = asyncio.run(_run())
+    assert response is not None and response.status_code == 429
+    assert reason == message
+
+
+def test_ordinary_rate_limit_is_not_a_quota_refusal() -> None:
+    from services.orchestrator.orchestrator.llm_delegation import providers
+
+    per_minute = _quota_response("Resource has been exhausted (e.g. check quota).")
+    assert providers._hard_quota_reason(per_minute) == ""
+    assert providers._hard_quota_reason(_make_response(429)) == ""
+    openai_style = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://example.test"),
+        json={"error": {"code": "insufficient_quota", "message": "You exceeded your current quota."}},
+    )
+    assert providers._hard_quota_reason(openai_style) == "You exceeded your current quota."
+
+
+def test_quota_exhausted_opens_the_circuit_at_once_and_names_the_cause() -> None:
+    from services.orchestrator.orchestrator.llm_delegation import health
+
+    health.record_success("gemini")
+    health.record_quota_exhausted("gemini", "monthly spending cap", now=1000.0)
+    assert health.is_circuit_open("gemini", now=1001.0)
+    assert health.quota_exhausted_providers(now=1001.0) == {"gemini": "monthly spending cap"}
+    later = 1000.0 + health.QUOTA_OPEN_SECONDS + 1
+    assert health.quota_exhausted_providers(now=later) == {}
+    health.record_success("gemini")
+    assert health.quota_exhausted_providers() == {}

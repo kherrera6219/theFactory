@@ -6,6 +6,16 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Runtime QC Foundations: Workspaces, Browser Smoke Gate, Spend Policy (2026-11-30)
+
+#### Changed
+- **Sliced builds always run in a mission workspace.** `workspace.ensure_mission_workspace` creates an empty git workspace for a greenfield mission; every slice commits into it (real `commit_sha` / `diff_stat`), and the delivered bundle is every slice's files. Later slices are still handed the earlier slices' files, since plain browser scripts have no imports for the context pack to follow.
+- **Browser apps are gated by a deterministic smoke check, not model-written tests.** The node sandbox image ships `/opt/factory/browser-smoke`: it loads the bundle's page in jsdom with its local scripts inlined in document order, drives ~4 s of frames with clicks and keys, and fails on any uncaught error (with `file:line` stack traces), a missing local script, or a canvas never drawn on. For a JS/TS bundle with a page, a smoke failure fails runtime QC; when it passes, the generated tests still run but are recorded as `advisory_tests` and do not decide the verdict.
+- **Cross-file consistency check** (`cross_file_check.py`) runs before anything executes on a browser bundle: missing `<script src>` files, calls whose name differs only in case from a definition (`gainXP` vs `gainXp`), and element ids looked up but defined nowhere. A finding fails runtime QC with the file and line, which goes to repair.
+- **Failing generated tests are triaged before repair.** `triage_test_failure` asks whether the tests or the artifact are at fault; when the tests are, the Tester gets one corrected attempt with the failure as feedback and QC reruns, instead of repairing correct code against wrong tests.
+- **Spend cap is 4x the likely quote**, and the quote scales with the number of deliverable files (calibrated on Dungeon Chomp: 7 files, $0.29-$0.44 actual, was quoted $0.056). The SOW has a choice **"If spend passes the cap: Stop and ask me / Keep going"** (`feature_contract.on_spend_cap`); "keep going" records `over_cap_continue` and does not stop the mission.
+- **An exhausted provider account is named, not retried.** A 429 whose body says the account is out of money (a spend cap, `insufficient_quota`, no credit) is not retried, opens that provider's circuit for 15 minutes at once, and a mission whose codegen then fails says so in its failure reason and hint. Ordinary rate-limit 429s are unchanged.
+
 ### Sandbox DOM for Browser-Code Tests (2026-11-30)
 
 #### Fixed

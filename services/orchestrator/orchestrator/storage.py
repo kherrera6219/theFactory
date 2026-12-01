@@ -64,6 +64,7 @@ from .storage_logicnodes import (
     upsert_logicnodes_batch,
 )
 from .storage_missions import (
+    approve_mission_spend_cap,
     count_missions,
     fetch_mission,
     insert_mission_event,
@@ -127,6 +128,7 @@ __all__ = [
     "list_mission_events",
     "list_recent_mission_events",
     "transition_mission_state",
+    "approve_mission_spend_cap",
     "count_missions",
     "list_completion_blocked_mission_ids",
     "mission_state_counts",

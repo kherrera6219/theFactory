@@ -694,6 +694,38 @@ def _locked_mission_metadata_update(
         conn.close()
 
 
+def approve_mission_spend_cap(
+    settings: Settings, mission_id: str
+) -> MissionRecord | None:
+    """Atomically approve a recorded completion pause for an existing build."""
+    from .mission_flow import append_chain_event
+
+    def approve(metadata: dict[str, Any], mission: MissionRecord) -> dict[str, Any]:
+        spend = metadata.get("spend_cap")
+        spend = spend if isinstance(spend, dict) else {}
+        if spend.get("operator_override") is True and mission.state in {
+            MissionState.verified, MissionState.complete,
+        }:
+            return metadata
+        if mission.state != MissionState.verified:
+            raise ValueError("Mission is no longer waiting at completion")
+        if spend.get("state") != "pause" and metadata.get("spend_cap_hit") is not True:
+            raise ValueError("Mission is not paused at the spend cap")
+        metadata["spend_cap"] = {
+            **spend, "state": "over_cap_continue", "policy": "continue", "operator_override": True,
+        }
+        metadata["spend_cap_hit"] = False
+        append_chain_event(
+            metadata,
+            event_type="MISSION_SPEND_CAP_APPROVED",
+            agent_id="OPERATOR",
+            details={"actual_usd": spend.get("actual_usd"), "cap_usd": spend.get("cap_usd")},
+        )
+        return metadata
+
+    return _locked_mission_metadata_update(settings, mission_id, approve)
+
+
 def record_partition_result(
     settings: Settings,
     mission_id: str,

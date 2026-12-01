@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Panel } from '../../../../../components/panel';
 import {
   ETA_BY_STATE,
@@ -11,7 +11,8 @@ import {
   normalizeState,
 } from '../../../../../lib/format';
 import { completionBlockReason, missionDisplayState } from '../../../../../lib/mission-status';
-import type { MissionChainEvent, MissionChainTrace, MissionEvent, MissionRecord } from '../../../../../lib/types';
+import { buildSliceTimelineItems } from '../../../../../lib/slice-delivery';
+import type { MissionSlicePlanItem, MissionChainEvent, MissionChainTrace, MissionEvent, MissionRecord } from '../../../../../lib/types';
 
 type MissionProgressPanelProps = {
   mission: MissionRecord | null;
@@ -25,6 +26,7 @@ type MissionProgressPanelProps = {
   pollFallbackTicks: number;
   activeAgentCount: number;
   buildArtifactCount: number;
+  plannedSlices?: MissionSlicePlanItem[] | null;
 };
 
 function latestChainEvent(chainTrace: MissionChainTrace | null): MissionChainEvent | null {
@@ -36,7 +38,7 @@ function latestMissionEvent(events: MissionEvent[]): MissionEvent | null {
   return events.length > 0 ? events[0] : null;
 }
 
-function secondsSince(value: string | null | undefined): number | null {
+function secondsSince(value: string | null | undefined, now = Date.now()): number | null {
   if (!value) {
     return null;
   }
@@ -44,7 +46,7 @@ function secondsSince(value: string | null | undefined): number | null {
   if (Number.isNaN(parsed)) {
     return null;
   }
-  return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  return Math.max(0, Math.floor((now - parsed) / 1000));
 }
 
 function formatDuration(seconds: number | null): string {
@@ -174,6 +176,7 @@ export function MissionProgressPanel({
   pollFallbackTicks,
   activeAgentCount,
   buildArtifactCount,
+  plannedSlices,
 }: MissionProgressPanelProps) {
   const missionState = normalizeState(mission?.state);
   const progress = PROGRESS_BY_STATE[missionState] ?? 10;
@@ -204,11 +207,20 @@ export function MissionProgressPanel({
         detail: blockReason.reason,
         nextAction:
           blockReason.gate === "Spend cap"
-            ? "Approve more budget with the PM, or relaunch with a higher cap."
+            ? "Open Token Usage & Cost Analysis to continue this build past its cap."
             : "Open the Events tab, fix the gate's finding, then relaunch or continue with PM.",
       }
     : baseActivity;
   const settled = isTerminalState(missionState) || blockReason !== null;
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (settled || !mission) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [mission, settled]);
+  const slices = buildSliceTimelineItems(mission?.metadata, plannedSlices);
+  const activeSlice = settled ? undefined : slices.find((slice) => slice.status === "active");
+  const completedSlices = slices.filter((slice) => slice.status === "verified").length;
   const transportLabel =
     transportMode === "stream"
       ? `${streamEventsSeen} stream event${streamEventsSeen === 1 ? "" : "s"}`
@@ -248,6 +260,18 @@ export function MissionProgressPanel({
               <dt>{phaseLabel}</dt>
               <dd>{phaseName}</dd>
             </div>
+            {slices.length > 0 && (
+              <div>
+                <dt>Build slices</dt>
+                <dd>{completedSlices} of {slices.length} committed{activeSlice ? ` · ${activeSlice.title}` : ""}</dd>
+              </div>
+            )}
+            {!settled && (
+              <div>
+                <dt>Elapsed</dt>
+                <dd>{formatDuration(secondsSince(mission.created_at, clock))}</dd>
+              </div>
+            )}
             <div>
               <dt>Last event</dt>
               <dd>{eventLabel(lastEventType)}</dd>
@@ -255,7 +279,7 @@ export function MissionProgressPanel({
             {!settled ? (
               <div>
                 <dt>Quiet time</dt>
-                <dd>{formatDuration(secondsSinceEvent)}</dd>
+                <dd>{formatDuration(secondsSince(lastEventAt, clock))}</dd>
               </div>
             ) : null}
             <div>

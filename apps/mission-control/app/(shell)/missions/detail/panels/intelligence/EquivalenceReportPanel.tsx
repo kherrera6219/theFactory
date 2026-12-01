@@ -60,7 +60,7 @@ export function EquivalenceReportPanel({ equivalenceReport }: EquivalenceReportP
       </p>
       <dl>
         <div>
-          <dt>Status</dt>
+          <dt>Contract checks</dt>
           <dd>{equivalenceReport.status}</dd>
         </div>
         <div>
@@ -118,7 +118,7 @@ export function EquivalenceReportPanel({ equivalenceReport }: EquivalenceReportP
       )}
       {equivalenceReport.behavioural ? (
         <BehaviouralSection behavioural={equivalenceReport.behavioural} />
-      ) : null}
+      ) : <p className="muted">No behavioral execution result was recorded.</p>}
     </Panel>
   );
 }

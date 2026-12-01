@@ -1,17 +1,67 @@
 # Current Handoff
 
-Document version: 2026.11.25
-Last updated: 2026.11.25
+Document version: 2026.12.01
+Last updated: 2026.12.01
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
 
 
-## Start here (2026-11-25) — state for the next session
+## December 1 mission completion follow-up
+
+Dungeon Chomp rerun `mission-2daef7f9-06ac-49b4-925a-9052e6cbffb4` committed all three slices, passed browser smoke and eight Vitest tests after one repair, and spent $0.3712 against its $1.3872 cap. The completion gate blocked the run because its new Git workspace had no preservation baseline. The SOW specified greenfield. The generic runtime QC message contradicted the successful runtime verdict.
+
+The update follows this order:
+
+1. Use the baseline policy to scope preservation. Keep the gate for existing behavior and reuse valid cached runtime QC on recovery. Record preservation by name when it blocks.
+2. Persist slice starts and show the active and committed slices in Live Progress. Display smoke, tests, preservation, and behavioral evidence separately.
+3. Return from PM clarification to the SOW for an explicit launch.
+4. Let operators continue a spend-paused build from Token Usage & Cost Analysis. The approval applies to the current build and leaves its other delivery gates in force.
+5. Verify the build and the existing preservation tests, integrate the prerequisite stacked changes, and build the desktop installer and service images. Confirm startup and retry delivery of the saved mission without paying to generate it again.
+
+## Start here (2026-12-01) — state for the next session
+
+**Open PRs — merge in this order**
+1. **#736** `claude/sandbox-jsdom` → `main`: jsdom 29.1.1 in the node sandbox image, every slice's files delivered, the Tester sees the whole bundle (48k-char test code), subdirectory staging in runtime QC, DOMContentLoaded re-dispatch, repair returns changed files only (commits `b9c0b70`, `fc8edd4`).
+2. **#737** `claude/complete-qc-fix` → `claude/sandbox-jsdom` (stacked; retarget to `main` once #736 merges): the five root-cause fixes below (commit `7726027`). Auto-fix is on for it. No CI checks had reported when the session ended — the workflows may only trigger on PRs into `main`, so expect them after the retarget.
+
+The user merges with "It's green, merge". Never enable auto-merge unless asked.
+
+**What #737 changes (root-cause fixes from the "Dungeon Chomp" reruns 5–8)**
+- **Workspace for every sliced build:** `workspace.ensure_mission_workspace` creates an empty git workspace for greenfield missions; every slice commits into it; later slices see earlier slices' files (`_earlier_slice_files_for_prompt`, 20k chars/file, 90k total).
+- **Browser smoke gate:** `deploy/sandbox-images/node/browser-smoke` (LF, `chmod 0555`) loads `index.html` in jsdom, runs local scripts in order, drives clicks/keys for ~3.5 s, and fails on an uncaught error (file:line), a missing local script, or a canvas never drawn to. Exit 0 PASS / 1 FAIL / 3 UNSUPPORTED (module scripts). `rqca_agent.run_runtime_qc` runs cross-file check → smoke (a FAIL returns) → `_run_runtime_qc_core` → merge (generated tests become `advisory_tests` when the smoke passed).
+- **Cross-file check:** `orchestrator/cross_file_check.py` — `missing_script`, `case_mismatched_call`, `missing_element_id`.
+- **Test-vs-code triage:** `llm_delegation.triage_test_failure`; `phases_runtime._retry_with_corrected_tests` regenerates wrong tests once (`MISSION_RUNTIME_QC_TRIAGED`, `metadata.runtime_qc_triage`) before code repair.
+- **Spend and quota:** cap = 4x the likely quote (`CAP_MULTIPLE_OF_LIKELY`); the quote scales with deliverable count (7 files ≈ $0.35 likely / $1.39 cap); SOW field `on_spend_cap` = `pause` | `continue` (Chat SOW panel radio "If spend passes the cap"); `check_mission_spend_cap` returns `over_cap_continue` for continue. A hard-quota 429 ("spending cap", `insufficient_quota`, …) is not retried, opens the breaker for 15 min (`health.record_quota_exhausted`), and the mission failure reason names it.
+- **Evidence:** on rerun 6's bundle the smoke found `js/game.js:365 loadFloor: floorDef undefined` and the cross-file check found exactly `gainXP` vs `gainXp`. Backend 2,567 passed / 0 failed / 6 skipped; Vitest 263; e2e 25; `tsc` clean.
+
+**Blocked on the operator**
+- The Gemini project hit its **monthly spending cap** (HTTP 429 `RESOURCE_EXHAUSTED`). Reruns 7 and 8 failed on it; rerun 8 (`mission-5875a911`) showed the new quota message live. Nothing in #737 has been validated end to end until the cap is raised in Google AI Studio. Then rerun Dungeon Chomp (re-POST the fields of `mission-5b7ba2b4-30e0-4d16-9daf-e057bf0b7560` to `/api/gateway/v1/missions` with a fresh `Idempotency-Key`) and choose "Keep going" for the spend cap.
+
+**Next work (after the live rerun)**
+1. **Spend-cap continuation implemented in the December 1 follow-up.** Use Token Usage & Cost Analysis to approve the current build and retry completion. Desktop verification is still pending.
+2. RQCA surgical repair returned `DRY_RUN` in the desktop stack (reruns 4 and 6) — find out why repair runs dry there.
+3. The SOW panel's new spend-cap radio group has not been looked at on screen (the PM needs a live LLM to draft a SOW); check it with the first live mission.
+4. Still queued from 2026-11-23: live "still working" indicator on `/missions` and `/missions/detail`; app-wide footer (`docs/CURRENT_TODO.md` → Active Work Queue).
+
+**Installed desktop app** runs #737's code: orchestrator `e14378de86ad`, mission-control `1a16a71c07f2`, node sandbox `3296374542fc` (retagged to `ghcr.io/kherrera6219/thefactory-*:{latest,v0.1.0}`), port 47631.
+
+**Gotchas (new this session)**
+- Every desktop launch retags `ghcr.io/kherrera6219/thefactory-sandbox-*:v0.1.0` onto `thefactory/sandbox-*:1` — after rebuilding a sandbox image, retag it to the ghcr name too, or the stale image returns.
+- When the backend is already healthy the app skips `compose up`, so a reinstall does not recreate containers. From `%LOCALAPPDATA%\Programs\theFactory Mission Control\resources\deploy` run `docker compose -p thefactory-app --env-file "%APPDATA%\theFactory Mission Control\backend.env" -f docker-compose.yaml -f docker-compose.installer.yaml up -d --no-deps --no-build orchestrator mission-control`.
+- The vendored node runner lives at `/opt/factory/run-tests` (use `--entrypoint` for offline runs); jsdom error stacks are in `err.cause`.
+- After `npm run test:e2e`, restore `apps/mission-control/next-env.d.ts` (`git checkout -- ...`). Leave the untracked `apps/mission-control/AGENTS.md` uncommitted.
+- Run the backend suite with `LIVE_GATEWAY_URL=http://127.0.0.1:1 LIVE_ORCHESTRATOR_URL=http://127.0.0.1:1` or it launches paid missions on the desktop stack.
+
+The desktop rebuild + reinstall procedure is unchanged — see the 2026-11-25 block below.
+
+---
+
+## Previous start-here (2026-11-25) — superseded by 2026-12-01
 
 **Where things stand**
-- 2026-11-25 (later): code-generation timeout fixes for the "Dungeon Chomp" failure — see the entry at the top of `docs/CURRENT_TODO.md`. Codegen now gets `LLM_CODEGEN_TIMEOUT_SECONDS` (600 s), the full output budget (`LLM_CODEGEN_MAX_OUTPUT_TOKENS`) with lighter thinking, per-file retry for multi-file slices, a slice-scoped codegen prompt, continuation of replies cut off at the model's 32,768-token cap, no retries on read timeouts; empty codegen fails the mission with a reason; the planner sees the SOW; the Tester writes tests for the runner's framework (Vitest for JS/TS). The third rerun generated all slices; it was blocked by Jest-vs-Vitest tests and the spend cap. The fourth rerun (`mission-80e4b48e`) ran Vitest tests as intended but they failed on an incomplete hand-made DOM stub (the node sandbox has no jsdom), and the spend cap blocked again. The DOM part is fixed (jsdom in the node sandbox image, 2026-11-30). The fifth rerun (`mission-bb6e5bcc`) showed three more defects, fixed the same day: sliced greenfield missions delivered only the last slice's files, the Tester's test code was cut at 10,000 chars (unparseable), and the Tester saw only 8,000 chars of the artifact. The sixth rerun (`mission-56043869`) ran the tests for the first time (2/8 passed) and led to four more fixes: later slices see earlier slices' files, runtime QC stages subdirectory files at their paths, the Tester re-dispatches DOMContentLoaded, and self-repair returns only changed files. The spend cap still needs a decision (see CURRENT_TODO). After pulling, rebuild the node sandbox image (`make sandbox-images`); for the desktop app also retag it to `ghcr.io/kherrera6219/thefactory-sandbox-test-node:v0.1.0`, because every launch retags that name onto `thefactory/sandbox-test-node:1`. Live rerun results are in `docs/CURRENT_TODO.md`.
+- 2026-11-25 (later): code-generation timeout fixes for the "Dungeon Chomp" failure — see the entry at the top of `docs/CURRENT_TODO.md`. Codegen now gets `LLM_CODEGEN_TIMEOUT_SECONDS` (600 s), the full output budget (`LLM_CODEGEN_MAX_OUTPUT_TOKENS`) with lighter thinking, per-file retry for multi-file slices, a slice-scoped codegen prompt, continuation of replies cut off at the model's 32,768-token cap, no retries on read timeouts; empty codegen fails the mission with a reason; the planner sees the SOW; the Tester writes tests for the runner's framework (Vitest for JS/TS). The third rerun generated all slices; it was blocked by Jest-vs-Vitest tests and the spend cap. The fourth rerun (`mission-80e4b48e`) ran Vitest tests as intended but they failed on an incomplete hand-made DOM stub (the node sandbox has no jsdom), and the spend cap blocked again. The DOM part is fixed (jsdom in the node sandbox image, 2026-11-30). The fifth rerun (`mission-bb6e5bcc`) showed three more defects, fixed the same day: sliced greenfield missions delivered only the last slice's files, the Tester's test code was cut at 10,000 chars (unparseable), and the Tester saw only 8,000 chars of the artifact. The sixth rerun (`mission-56043869`) ran the tests for the first time (2/8 passed) and led to four more fixes: later slices see earlier slices' files, runtime QC stages subdirectory files at their paths, the Tester re-dispatches DOMContentLoaded, and self-repair returns only changed files. Then the root causes were fixed (branch `claude/complete-qc-fix`): sliced builds always commit into a workspace, browser apps are gated by the `browser-smoke` jsdom check plus a static cross-file check (generated tests advisory), failing tests are triaged before repair, the spend cap is 4x a file-count-aware quote with a SOW "stop and ask me / keep going" choice, and an exhausted provider account is named instead of retried. A spend-cap pause still has no resume path. After pulling, rebuild the node sandbox image (`make sandbox-images`); for the desktop app also retag it to `ghcr.io/kherrera6219/thefactory-sandbox-test-node:v0.1.0`, because every launch retags that name onto `thefactory/sandbox-test-node:1`. Live rerun results are in `docs/CURRENT_TODO.md`.
 - `main` contains everything from the 2026-11-22..25 review sessions (PRs #693, #694, #705–#710). Work branch was `claude/thefactory-app-review-a83894`; every PR is merged, nothing is pending.
 - CI on `main` was red from #706 until #710: five Playwright e2e specs still expected the old UI ("View Live" links, "Windowed rows", the removed Settings preference inputs). Fixed in #710; the full e2e suite (25 tests) passes locally. Confirm the first `CI` run after #710 is green before starting new work.
 - Still red and **not** caused by code: the daily **Live Stack Gate** and weekly **Qualification** workflows need staging / `QUALIFICATION_*_API_KEY` provider secrets.
