@@ -592,7 +592,9 @@ async def _prepare_runtime_qc(
                 and _preservation_blocks(preservation)
             )
             spend_cap = metadata.get("spend_cap")
-            paused = isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+            paused = metadata.get("spend_cap_hit") is True or (
+                isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+            )
             return mission, not (blocked or paused), cached_report
 
     generated_output = metadata.get("generated_output")
@@ -1070,7 +1072,11 @@ async def _prepare_runtime_qc(
 
         usage = await get_mission_token_usage(settings=settings, mission_id=mission.mission_id)
         actual = usage.get("estimated_cost_usd")
-        policy = spend_policy_from_contract(feature)
+        saved_spend = metadata.get("spend_cap")
+        operator_override = (
+            isinstance(saved_spend, dict) and saved_spend.get("operator_override") is True
+        )
+        policy = "continue" if operator_override else spend_policy_from_contract(feature)
         spend_state = check_mission_spend_cap(
             actual_usd=float(actual) if actual is not None else None,
             cap_usd=float(cap_usd) if cap_usd is not None else None,
@@ -1079,6 +1085,7 @@ async def _prepare_runtime_qc(
         metadata["spend_cap"] = {
             "state": spend_state,
             "policy": policy,
+            "operator_override": operator_override,
             "quoted_usd": estimate.get("likely_usd"),
             "actual_usd": actual,
             "cap_usd": cap_usd,

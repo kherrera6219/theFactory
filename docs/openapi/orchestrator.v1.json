@@ -4535,6 +4535,62 @@
         "summary": "Clarify Mission"
       }
     },
+    "/missions/{mission_id}/continue-spend": {
+      "post": {
+        "description": "Approve model spend for a paused build and retry its completion gates.",
+        "operationId": "continue_mission_spend_missions__mission_id__continue_spend_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Mission Spend"
+      }
+    },
     "/missions/{mission_id}/events": {
       "get": {
         "operationId": "get_mission_events_missions__mission_id__events_get",

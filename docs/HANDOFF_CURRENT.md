@@ -17,7 +17,8 @@ The update follows this order:
 1. Use the baseline policy to scope preservation. Keep the gate for existing behavior and reuse valid cached runtime QC on recovery. Record preservation by name when it blocks.
 2. Persist slice starts and show the active and committed slices in Live Progress. Display smoke, tests, preservation, and behavioral evidence separately.
 3. Return from PM clarification to the SOW for an explicit launch.
-4. Verify the build and the existing preservation tests, integrate the prerequisite stacked changes, and build the desktop installer and service images. Confirm startup and retry delivery of the saved mission without paying to generate it again.
+4. Let operators continue a spend-paused build from Token Usage & Cost Analysis. The approval applies to the current build and leaves its other delivery gates in force.
+5. Verify the build and the existing preservation tests, integrate the prerequisite stacked changes, and build the desktop installer and service images. Confirm startup and retry delivery of the saved mission without paying to generate it again.
 
 ## Start here (2026-12-01) — state for the next session
 
@@ -39,7 +40,7 @@ The user merges with "It's green, merge". Never enable auto-merge unless asked.
 - The Gemini project hit its **monthly spending cap** (HTTP 429 `RESOURCE_EXHAUSTED`). Reruns 7 and 8 failed on it; rerun 8 (`mission-5875a911`) showed the new quota message live. Nothing in #737 has been validated end to end until the cap is raised in Google AI Studio. Then rerun Dungeon Chomp (re-POST the fields of `mission-5b7ba2b4-30e0-4d16-9daf-e057bf0b7560` to `/api/gateway/v1/missions` with a fresh `Idempotency-Key`) and choose "Keep going" for the spend cap.
 
 **Next work (after the live rerun)**
-1. **Resume path for a spend-cap pause** — "Stop and ask me" leaves the mission COMPLETION_BLOCKED with no way to continue; add an operator "continue" action (API + Mission Control button) that re-runs the completion gate as `over_cap_continue`.
+1. **Spend-cap continuation implemented in the December 1 follow-up.** Use Token Usage & Cost Analysis to approve the current build and retry completion. Desktop verification is still pending.
 2. RQCA surgical repair returned `DRY_RUN` in the desktop stack (reruns 4 and 6) — find out why repair runs dry there.
 3. The SOW panel's new spend-cap radio group has not been looked at on screen (the PM needs a live LLM to draft a SOW); check it with the first live mission.
 4. Still queued from 2026-11-23: live "still working" indicator on `/missions` and `/missions/detail`; app-wide footer (`docs/CURRENT_TODO.md` → Active Work Queue).

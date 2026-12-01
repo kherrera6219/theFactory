@@ -2423,6 +2423,36 @@ async def test_prepare_runtime_qc_records_complete_report_and_blocks_on_enforced
     )
 
 
+def test_spend_cap_approval_reuses_existing_build_and_is_idempotent(monkeypatch):
+    from orchestrator import storage_missions
+
+    mission = _make_mission(state=MissionState.verified)
+    mission.metadata = {
+        "generated_output": {"filename": "game.js"},
+        "spend_cap": {"state": "pause", "actual_usd": 1.25, "cap_usd": 1.0},
+        "spend_cap_hit": True,
+    }
+
+    def update(_settings, _mission_id, mutate):
+        mission.metadata = mutate(mission.metadata, mission)
+        return mission
+
+    monkeypatch.setattr(storage_missions, "_locked_mission_metadata_update", update)
+    storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
+    storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
+
+    assert mission.metadata["spend_cap"]["state"] == "over_cap_continue"
+    assert mission.metadata["spend_cap"]["cap_usd"] == 1.0
+    assert mission.metadata["spend_cap_hit"] is False
+    assert mission.metadata["generated_output"] == {"filename": "game.js"}
+    assert mission.metadata["last_chain_event_type"] == "MISSION_SPEND_CAP_APPROVED"
+    assert len(mission.metadata["chain_trace"]) == 1
+
+    with pytest.raises(ValueError, match="not paused"):
+        mission.metadata = {}
+        storage_missions.approve_mission_spend_cap(_make_settings(), mission.mission_id)
+
+
 @pytest.mark.asyncio
 async def test_prepare_runtime_qc_reuses_cached_report_without_re_executing() -> None:
     """Regression: the completion gate re-invokes this function on every

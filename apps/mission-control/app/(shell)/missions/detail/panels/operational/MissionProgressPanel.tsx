@@ -207,7 +207,7 @@ export function MissionProgressPanel({
         detail: blockReason.reason,
         nextAction:
           blockReason.gate === "Spend cap"
-            ? "Approve more budget with the PM, or relaunch with a higher cap."
+            ? "Open Token Usage & Cost Analysis to continue this build past its cap."
             : "Open the Events tab, fix the gate's finding, then relaunch or continue with PM.",
       }
     : baseActivity;

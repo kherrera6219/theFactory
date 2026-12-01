@@ -519,6 +519,13 @@ export async function updateMissionMetadata(
   });
 }
 
+export async function continueMissionSpend(missionId: string): Promise<MissionRecord> {
+  return fetchJson<MissionRecord>(
+    missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/continue-spend`),
+    { method: "POST" },
+  );
+}
+
 export async function updateMissionStateWithVault(
   payload: MissionStateVaultUpdate,
 ): Promise<MissionRecord> {

@@ -267,6 +267,32 @@ async def update_mission_state(
     return record
 
 
+@router.post("/missions/{mission_id}/continue-spend")
+async def continue_mission_spend(
+    request: Request,
+    mission_id: str,
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> MissionRecord:
+    """Approve model spend for a paused build and retry its completion gates."""
+    import orchestrator.main as _main
+
+    app = request.app
+    if not app.state.settings.auto_transition_enabled:
+        raise HTTPException(status_code=409, detail="Automatic mission transitions are disabled")
+    await _main._ensure_db_ready(app)
+    try:
+        record = await asyncio.to_thread(
+            storage.approve_mission_spend_cap, app.state.settings, mission_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    if record.state == MissionState.verified:
+        _main.start_lifecycle_task(app, mission_id)
+    return record
+
+
 @router.post("/missions/{mission_id}/clarify")
 async def clarify_mission(
     request: Request,

@@ -49,6 +49,16 @@ def build_missions_router() -> APIRouter:
         gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
         return await gateway_main._proxy_get_internal("/missions", params={"limit": limit})
 
+    @router.post("/v1/missions/{mission_id}/continue-spend")
+    async def continue_mission_spend(
+        mission_id: str,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+        return await gateway_main._proxy_post_internal(f"/missions/{safe_mission_id}/continue-spend")
+
     @router.get("/v1/missions/{mission_id}/events")
     async def get_mission_events(
         mission_id: str,
