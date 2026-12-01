@@ -126,7 +126,7 @@ async def test_execute_mission_slices_sequential_commits_and_empty_noop(tmp_path
     assert isinstance(completed, list)
     assert [item["id"] for item in completed] == ["slice-1", "slice-2"]
     assert all(item["commit_sha"] for item in completed)
-    assert persisted == [1, 2, 2]
+    assert persisted == [0, 1, 1, 2, 2]
     assert events == [
         ("MISSION_SLICE_STARTED", "slice-1"),
         ("MISSION_SLICE_VERIFIED", "slice-1"),
