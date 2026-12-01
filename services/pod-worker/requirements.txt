@@ -2,7 +2,7 @@ fastapi==0.141.1
 jsonschema==4.26.0
 uvicorn==0.52.1
 redis==8.1.0
-httpx==0.28.1
+httpx==0.29.0
 prometheus-client==0.26.0
 javalang==0.13.0
 esprima==4.0.1
