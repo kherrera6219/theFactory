@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import importlib
 import inspect
 import logging
@@ -141,6 +142,41 @@ async def _send_rho_traffic_control(
         )
 
 
+# Set when the last Gemini call in this context returned a reply that was cut
+# off at the model's output cap. A truncated codegen reply is a request-size
+# problem, not a provider outage, so it must not open the circuit breaker
+# (five truncated "Dungeon Chomp" replies did, 2026-11-30).
+_LAST_REPLY_TRUNCATED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "llm_last_reply_truncated", default=False
+)
+_TRUNCATED_FINISH_REASONS = frozenset({"MAX_TOKENS", "CONTINUATION"})
+_CODEGEN_MAX_CONTINUATIONS = 2
+
+
+def _gemini_raw_text(body: dict[str, Any]) -> tuple[str, str | None]:
+    """Concatenated text of the first candidate (unstripped) and its finish reason."""
+    candidates = body.get("candidates") if isinstance(body, dict) else None
+    if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+        return "", None
+    candidate = candidates[0]
+    parts = (candidate.get("content") or {}).get("parts") if isinstance(candidate.get("content"), dict) else None
+    text = "".join(
+        str(part.get("text") or "")
+        for part in (parts or [])
+        if isinstance(part, dict) and not part.get("thought")
+    )
+    return text, candidate.get("finishReason")
+
+
+def _timeout_for_call(call_context: str, provider_timeout: float) -> float:
+    """Provider timeout, or the longer codegen timeout for code-generation calls."""
+    if "codegen" in str(call_context or "").lower():
+        from .config import LLM_CODEGEN_TIMEOUT_SECONDS
+
+        return max(float(provider_timeout), float(LLM_CODEGEN_TIMEOUT_SECONDS))
+    return float(provider_timeout)
+
+
 async def _post_with_retry(
     url: str,
     *,
@@ -192,15 +228,33 @@ async def _post_with_retry(
                     continue
             return response
         except _RETRYABLE_HTTP_ERRORS as exc:
+            # str() of an httpx timeout is empty, which logged "network error ()"
+            # and hid that every attempt was a timeout. Always name the type.
+            error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            if isinstance(exc, pkg.httpx.ReadTimeout):
+                # The provider accepted the request but did not finish within
+                # the timeout. Re-sending the identical request takes just as
+                # long, so retrying only multiplies the wait (12 x 180 s on
+                # 2026-11-23). Connect/pool timeouts are still retried.
+                LOGGER.warning(
+                    "%s timed out after %.0fs waiting for the response (%s); not retrying "
+                    "an identical request",
+                    call_context,
+                    timeout,
+                    error_label,
+                )
+                return None
             if attempt < max_retries:
                 LOGGER.warning(
                     "%s attempt %d/%d network error (%s) — retrying in %.1fs",
-                    call_context, attempt, max_retries, exc, delay,
+                    call_context, attempt, max_retries, error_label, delay,
                 )
                 await pkg.asyncio.sleep(delay)
                 delay *= 2
             else:
-                LOGGER.warning("%s all %d attempts failed: %s", call_context, max_retries, exc)
+                LOGGER.warning(
+                    "%s all %d attempts failed: %s", call_context, max_retries, error_label
+                )
     return None
 
 
@@ -274,7 +328,7 @@ async def _call_openai(
         f"{OPENAI_BASE_URL}/responses",
         json_payload=payload,
         headers=headers,
-        timeout=OPENAI_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, OPENAI_TIMEOUT_SECONDS),
         call_context=f"{call_context} openai",
     )
     if response is None:
@@ -424,7 +478,7 @@ async def _call_anthropic(
         f"{ANTHROPIC_BASE_URL}/messages",
         json_payload=payload,
         headers=headers,
-        timeout=ANTHROPIC_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, ANTHROPIC_TIMEOUT_SECONDS),
         call_context=f"{call_context} anthropic",
     )
     if response is None:
@@ -500,6 +554,16 @@ async def _call_gemini(
     payload["generationConfig"] = {
         "thinkingConfig": {"thinkingLevel": _GEMINI_THINKING_LEVEL},
     }
+    if "codegen" in str(call_context or "").lower():
+        # Thinking tokens share the output budget. With high-effort thinking and
+        # no explicit limit, a 4-file slice stopped at MAX_TOKENS mid-JSON
+        # (2026-11-25). Codegen asks for the full budget and lighter thinking.
+        from .config import LLM_CODEGEN_MAX_OUTPUT_TOKENS, LLM_CODEGEN_THINKING_LEVEL
+
+        payload["generationConfig"] = {
+            "thinkingConfig": {"thinkingLevel": LLM_CODEGEN_THINKING_LEVEL},
+            "maxOutputTokens": LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+        }
     # Search grounding is a server-side tool: the model decides whether to
     # search, Google runs the query, and the answer comes back with
     # groundingMetadata naming the sources. No crawler and no new egress host —
@@ -514,7 +578,7 @@ async def _call_gemini(
         f"{GEMINI_BASE_URL}/models/{model}:generateContent",
         json_payload=payload,
         headers={"content-type": "application/json", "x-goog-api-key": gemini_api_key},
-        timeout=GEMINI_TIMEOUT_SECONDS,
+        timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
         call_context=f"{call_context} gemini",
     )
     if response is None:
@@ -535,16 +599,79 @@ async def _call_gemini(
         return None
     text = _extract_gemini_text(body)
     parsed = _extract_decision_payload(text)
+    _LAST_REPLY_TRUNCATED.set(False)
+    is_codegen = "codegen" in str(call_context or "").lower()
+    raw_text, finish_reason = _gemini_raw_text(body)
+    if is_codegen and not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
+        # The model caps one reply (32,768 tokens for gemini-4-argon) whatever
+        # maxOutputTokens says, and reports CONTINUATION / MAX_TOKENS. Ask it to
+        # continue from where it stopped and join the parts.
+        combined = raw_text
+        for round_index in range(1, _CODEGEN_MAX_CONTINUATIONS + 1):
+            continuation_payload = {
+                **payload,
+                "contents": [
+                    {"role": "user", "parts": gemini_parts},
+                    {"role": "model", "parts": [{"text": combined}]},
+                    {
+                        "role": "user",
+                        "parts": [
+                            {
+                                "text": (
+                                    "Your previous reply was cut off. Continue EXACTLY where it "
+                                    "stopped: output only the remaining characters of the same "
+                                    "JSON, with no repetition, preamble, or code fences."
+                                )
+                            }
+                        ],
+                    },
+                ],
+            }
+            more = await _pkg()._post_with_retry(
+                f"{GEMINI_BASE_URL}/models/{model}:generateContent",
+                json_payload=continuation_payload,
+                headers={"content-type": "application/json", "x-goog-api-key": gemini_api_key},
+                timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
+                call_context=f"{call_context} gemini continuation {round_index}",
+            )
+            if more is None or more.status_code >= 400:
+                break
+            try:
+                more_body = more.json()
+            except ValueError:
+                break
+            more_text, finish_reason = _gemini_raw_text(more_body)
+            combined += more_text
+            parsed = _extract_decision_payload(combined)
+            LOGGER.info(
+                "%s gemini continuation %d added %d chars (finish=%s, parsed=%s)",
+                call_context,
+                round_index,
+                len(more_text),
+                finish_reason,
+                isinstance(parsed, dict),
+            )
+            if isinstance(parsed, dict) or finish_reason not in _TRUNCATED_FINISH_REASONS:
+                body = more_body
+                text = combined
+                break
+        if not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
+            _LAST_REPLY_TRUNCATED.set(True)
     if not isinstance(parsed, dict):
         # Callers fall back to deterministic output on None; without this line
         # a fallback left no trace of why.
         candidate = (body.get("candidates") or [{}])[0] if isinstance(body, dict) else {}
+        usage = body.get("usageMetadata") if isinstance(body, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
         LOGGER.warning(
-            "%s gemini reply was not a JSON object (chars=%d finish=%s grounded=%s)",
+            "%s gemini reply was not a JSON object (chars=%d finish=%s grounded=%s "
+            "output_tokens=%s thinking_tokens=%s)",
             call_context,
             len(text or ""),
             candidate.get("finishReason") if isinstance(candidate, dict) else None,
             grounding_requested,
+            usage.get("candidatesTokenCount"),
+            usage.get("thoughtsTokenCount"),
         )
     if isinstance(parsed, dict):
         meta = body.get("usageMetadata") or {}
@@ -726,6 +853,13 @@ async def _call_with_recommendation(
         )
         if isinstance(parsed, dict):
             record_success(provider)
+        elif _LAST_REPLY_TRUNCATED.get():
+            # The provider answered; the reply was too long for one response.
+            LOGGER.warning(
+                "%s reply was truncated at the provider's output cap; not counted as a "
+                "provider failure",
+                call_context,
+            )
         else:
             record_failure(provider)
 

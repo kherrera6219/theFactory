@@ -294,6 +294,38 @@ async def execute_mission_slices(
             generated_files.update(h_files)
             total_cost += h_cost
 
+        if codegen_fn is not None and not generated_files:
+            # Nothing was written, so the preservation gate would compare an
+            # unchanged workspace and report PRESERVED -- every empty slice of
+            # "Dungeon Chomp" (2026-11-23) was recorded as verified. Stop here.
+            no_output_details = {
+                "title": slice_title,
+                "verdict": "NO_OUTPUT",
+                "reason": "code generation returned no files for this slice",
+                "expected_files": list(slice_spec.get("files") or []),
+            }
+            _append_slice_event(
+                metadata,
+                event_type="MISSION_SLICE_REGRESSED",
+                agent_id=agent_id,
+                slice_id=slice_id,
+                details=no_output_details,
+            )
+            if event_emitter is not None:
+                await _maybe_await(
+                    event_emitter("MISSION_SLICE_REGRESSED", slice_id, no_output_details)
+                )
+            await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+            return {
+                "sliced": True,
+                "slices_completed": list(completed_list),
+                "paused": False,
+                "regressed": False,
+                "no_output": True,
+                "failed_slice_id": slice_id,
+                "verdict": "NO_OUTPUT",
+            }
+
         commit_sha = ""
         committed_files = list(generated_files.keys()) or list(slice_spec.get("files") or [])
         if ws is not None and generated_files:

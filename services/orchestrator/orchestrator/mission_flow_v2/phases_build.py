@@ -577,14 +577,12 @@ async def _execute_sliced_specialist_codegen(
         target_lang=target_lang,
     )
 
-    async def _slice_codegen(
-        *,
+    async def _generate_slice_files(
         slice_spec: dict[str, Any],
         context_pack: dict[str, Any],
-        ws: Any,
         metadata: dict[str, Any],
-    ) -> dict[str, Any]:
-        nonlocal last_slice_output
+        prior_files: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], dict[str, Any]]:
         _slice_ctx: dict[str, Any] = {
             **_mission_context(mission, metadata),
             "feature_contract": metadata.get("feature_contract"),
@@ -593,6 +591,12 @@ async def _execute_sliced_specialist_codegen(
             "active_slice": slice_spec,
             "context_pack": context_pack,
         }
+        if prior_files:
+            # Files already written for this slice, so a per-file retry stays
+            # consistent with them (names, globals, load order).
+            _slice_ctx["slice_files_already_written"] = {
+                path: content[:20000] for path, content in prior_files.items()
+            }
         if aim_summary:
             _slice_ctx["application_intelligence_map"] = aim_summary
         if knowledge_context:
@@ -608,10 +612,8 @@ async def _execute_sliced_specialist_codegen(
             logicnodes=list(port_source_logicnodes) if port_source_logicnodes else [],
             target_language=target_lang,
         )
-        last_slice_output = dict(out) if isinstance(out, dict) else {}
-        code_text = str(
-            last_slice_output.get("code") or last_slice_output.get("generated_code") or ""
-        )
+        output = dict(out) if isinstance(out, dict) else {}
+        code_text = str(output.get("code") or output.get("generated_code") or "")
         parsed_entries = parse_file_bundle(code_text) if code_text else []
         parsed: dict[str, str] = {}
         if isinstance(parsed_entries, dict):
@@ -627,10 +629,64 @@ async def _execute_sliced_specialist_codegen(
             parsed = {}
         if not parsed and code_text:
             fallback_name = str(
-                last_slice_output.get("filename")
+                output.get("filename")
                 or (slice_spec.get("files") or [_default_entry_filename(target_lang)])[0]
             )
             parsed = {fallback_name: code_text}
+        return parsed, output
+
+    async def _slice_codegen(
+        *,
+        slice_spec: dict[str, Any],
+        context_pack: dict[str, Any],
+        ws: Any,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        nonlocal last_slice_output
+        parsed, last_slice_output = await _generate_slice_files(
+            slice_spec, context_pack, metadata
+        )
+        slice_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
+        if not parsed and len(slice_files) > 1:
+            # A multi-file slice can exceed the model's output limit in one
+            # reply ("Dungeon Chomp" rerun 2026-11-25: 4 files, 96k chars,
+            # finish=MAX_TOKENS, unparseable). Generate its files one at a time.
+            LOGGER.warning(
+                "mission %s slice %s returned no files; retrying its %d files one at a time",
+                mission_id,
+                slice_spec.get("id"),
+                len(slice_files),
+            )
+            for file_path in slice_files:
+                others = [f for f in slice_files if f != file_path]
+                file_spec = {
+                    **slice_spec,
+                    "id": f"{slice_spec.get('id')}:{file_path}",
+                    "files": [file_path],
+                    "title": f"{slice_spec.get('title') or slice_spec.get('id')} — {file_path}",
+                    "description": (
+                        f"{slice_spec.get('description') or ''}\n"
+                        f"Generate ONLY {file_path} in this reply. The other files of this "
+                        f"slice ({', '.join(others)}) are generated separately; keep names, "
+                        "globals and load order consistent with any already written."
+                    ).strip(),
+                }
+                file_parsed, file_output = await _generate_slice_files(
+                    file_spec, context_pack, metadata, prior_files=parsed
+                )
+                if file_output:
+                    last_slice_output = file_output
+                for path, content in file_parsed.items():
+                    # A per-file reply may still name a placeholder; keep the
+                    # requested path when it returned a single file.
+                    key = file_path if len(file_parsed) == 1 else path
+                    parsed[key] = content
+            if parsed:
+                last_slice_output = {
+                    **last_slice_output,
+                    "per_file_retry": True,
+                    "file_count": len(parsed),
+                }
         return {"files": parsed, "output": last_slice_output}
 
     slice_outcome = await execute_mission_slices(
@@ -642,6 +698,20 @@ async def _execute_sliced_specialist_codegen(
         codegen_fn=_slice_codegen,
         agent_id=specialist_agent_id,
     )
+    if slice_outcome.get("no_output"):
+        # Report an empty result; _prepare_specialist_plan fails the mission.
+        empty_output = {
+            **last_slice_output,
+            "source": last_slice_output.get("source") or "fallback",
+            "code": "",
+            "generated_code": "",
+            "code_length_chars": 0,
+            "language": target_lang,
+            "specialist_agent_id": specialist_agent_id,
+            "failed_slice_id": slice_outcome.get("failed_slice_id"),
+        }
+        metadata["generated_output"] = empty_output
+        return empty_output, False
     if slice_outcome.get("paused") or slice_outcome.get("regressed"):
         return None, True
     bundle_code = (
@@ -954,6 +1024,85 @@ async def _maybe_compute_specialist_scaling(
     )
 
 
+def _generated_code_text(generated_output: dict[str, Any]) -> str:
+    return str(
+        generated_output.get("code") or generated_output.get("generated_code") or ""
+    ).strip()
+
+
+async def _fail_mission_without_code(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    specialist_agent_id: str,
+) -> bool:
+    """Fail a mission whose code generation produced nothing.
+
+    It used to continue -- pod audit, logic fold and a second "fusion" codegen
+    all ran on empty output -- and ended parked in VERIFIED behind a generic
+    completion block ("build artifact FAILED"), 37 minutes later, with nothing
+    saying code generation had failed.
+    """
+    failed_slice = generated_output.get("failed_slice_id")
+    reason = (
+        f"Code generation returned no files for slice {failed_slice}"
+        if failed_slice
+        else "Code generation returned no code"
+    )
+    details = {
+        "stage": "specialist_codegen",
+        "reason": reason,
+        "source": generated_output.get("source"),
+        "model": generated_output.get("model"),
+        "failed_slice_id": failed_slice,
+        "hint": (
+            "Usually the model did not finish within LLM_CODEGEN_TIMEOUT_SECONDS; the "
+            "orchestrator log names the timeout. Relaunch, or split the SOW into "
+            "smaller slices."
+        ),
+    }
+    append_chain_event(
+        metadata,
+        event_type="MISSION_FAILED",
+        agent_id=specialist_agent_id,
+        details=details,
+    )
+    metadata["failure_reason"] = reason
+    await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata, settings, mission_id, metadata
+    )
+    record = await asyncio.to_thread(
+        _pkg().storage.transition_mission_state,
+        settings,
+        mission_id,
+        MissionState.specialist_assigned,
+        MissionState.failed,
+        "MISSION_FAILED",
+    )
+    LOGGER.error("v2: mission %s failed: %s", mission_id, reason)
+    redis_client = getattr(app.state, "redis", None)
+    if record is not None and bool(getattr(app.state, "redis_ready", False)) and redis_client:
+        try:
+            await emit_state_event_fn(
+                settings=settings,
+                validator=validator,
+                redis_client=redis_client,
+                mission=record,
+                event_type="MISSION_FAILED",
+            )
+        except Exception as exc:  # noqa: BLE001 - state already persisted
+            LOGGER.warning(
+                "v2: failed to emit MISSION_FAILED for %s: %s", mission_id, type(exc).__name__
+            )
+    return False
+
+
 async def _prepare_specialist_plan(
     *,
     app: Any,
@@ -1014,6 +1163,11 @@ async def _prepare_specialist_plan(
     specialist_plan = await _pkg().generate_specialist_plan(
         mission_context={
             **_mission_context(mission, metadata),
+            # The planner used to see only the prompt and ids, so it reported
+            # "payload lacks title, summary, and acceptance criteria" and planned
+            # a two-file stub while codegen worked from the full SOW.
+            "feature_contract": metadata.get("feature_contract"),
+            "mission_contract": metadata.get("mission_contract"),
             "ceo_delegation": metadata.get("ceo_delegation"),
             "pod_manager_delegation": metadata.get("pod_manager_delegation"),
         },
@@ -1088,6 +1242,21 @@ async def _prepare_specialist_plan(
             target_lang=_target_lang,
             port_source_logicnodes=port_source_logicnodes,
         )
+        # Imported source (brownfield) can still be packaged and delivered, so
+        # only a mission with neither generated nor imported code is failed.
+        imported_source = str(metadata.get("source_code") or "").strip()
+        if not _generated_code_text(generated_output) and not imported_source:
+            return await _fail_mission_without_code(
+                app=app,
+                settings=settings,
+                validator=validator,
+                emit_state_event_fn=emit_state_event_fn,
+                mission=mission,
+                mission_id=mission_id,
+                metadata=metadata,
+                generated_output=generated_output,
+                specialist_agent_id=specialist_agent_id,
+            )
 
     should_emit = not _chain_event_exists(metadata, "MISSION_SPECIALIST_PLANNED")
     if should_emit:

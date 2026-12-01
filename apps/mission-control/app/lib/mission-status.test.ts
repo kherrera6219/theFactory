@@ -5,6 +5,7 @@ import {
   isCompletionBlocked,
   isSystemMission,
   missionDisplayState,
+  missionFailureReason,
   missionSearchText,
   missionTitle,
   shortMissionId,
@@ -65,6 +66,21 @@ describe("mission status helpers", () => {
       },
     });
     expect(reason).toEqual({ gate: "Runtime Qc", reason: "runtime QC did not pass" });
+  });
+
+  it("explains why a mission failed", () => {
+    expect(
+      missionFailureReason({
+        mission_id: "m",
+        state: "FAILED",
+        metadata: {
+          chain_trace: [
+            { event_type: "MISSION_FAILED", details: { reason: "Code generation returned no code" } },
+          ],
+        },
+      }),
+    ).toBe("Code generation returned no code");
+    expect(missionFailureReason({ mission_id: "m", state: "COMPLETE" })).toBeNull();
   });
 
   it("builds a readable title and a distinguishing short id", () => {

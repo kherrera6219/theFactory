@@ -2641,3 +2641,143 @@ def test_call_anthropic_respects_max_tokens_and_codegen_passes_16384(
 
 
 
+
+
+def test_gemini_codegen_requests_full_output_budget_and_lighter_thinking(monkeypatch) -> None:
+    """2026-11-25: a 4-file codegen reply stopped at MAX_TOKENS with high-effort
+    thinking and no explicit limit. Codegen calls set maxOutputTokens and use
+    the codegen thinking level; other calls are unchanged."""
+    from orchestrator.llm_delegation import config as llm_config
+
+    captured: list[dict] = []
+
+    async def _fake_post(url, *, json_payload, headers, timeout, call_context, params=None):
+        _ = url, headers, params
+        captured.append({"payload": json_payload, "timeout": timeout, "ctx": call_context})
+        request = httpx.Request("POST", url)
+        body = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+        return httpx.Response(200, request=request, json=body)
+
+    monkeypatch.setattr(llm_delegation, "_post_with_retry", _fake_post)
+    monkeypatch.setattr(llm_delegation, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_MAX_OUTPUT_TOKENS", 65536)
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_THINKING_LEVEL", "medium")
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_TIMEOUT_SECONDS", 600.0)
+
+    asyncio.run(llm_delegation._call_gemini("gemini-4-argon", "x", call_context="specialist codegen AGENT-15"))
+    asyncio.run(llm_delegation._call_gemini("gemini-4-argon", "x", call_context="pod manager delegation"))
+
+    codegen, other = captured
+    assert codegen["payload"]["generationConfig"]["maxOutputTokens"] == 65536
+    assert codegen["payload"]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "medium"
+    assert codegen["timeout"] == 600.0
+    assert "maxOutputTokens" not in other["payload"]["generationConfig"]
+    assert other["timeout"] < 600.0
+
+
+def test_codegen_prompt_limits_a_slice_to_its_own_files() -> None:
+    """2026-11-30: the prompt ignored active_slice and asked every slice for the
+    whole SOW tree (twice), so each reply hit the model's 32,768-token cap."""
+    prompts = importlib.import_module("orchestrator.llm_delegation.prompts")
+    contract = {
+        "contract_summary": "Arcade RPG",
+        "deliverables": [{"name": n} for n in ("index.html", "js/a.js", "js/b.js", "js/c.js")],
+    }
+    prompt = prompts._build_codegen_prompt(
+        mission_context={
+            "active_slice": {"id": "slice-2", "title": "Entities", "files": ["js/entities.js"]},
+            "slice_files_already_written": {"index.html": "<html></html>"},
+        },
+        mission_contract=contract,
+        logicnodes=[],
+        target_language="javascript",
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-argon",
+    )
+    assert "Write ONLY these files: js/entities.js." in prompt
+    assert "## FILE index.html" in prompt  # already-written context
+    assert "leave generated_code empty" in prompt
+    assert "You may also put the same tree in generated_code" not in prompt
+
+
+def test_truncated_gemini_codegen_reply_is_continued_and_joined(monkeypatch) -> None:
+    payloads: list[dict] = []
+    full = '{"generated_code": "", "files": [{"path": "a.js", "content": "const a = 1;"}]}'
+    replies = [(full[:30], "CONTINUATION"), (full[30:], "STOP")]
+
+    async def _fake_post(url, *, json_payload, headers, timeout, call_context, params=None):
+        _ = headers, timeout, call_context, params
+        payloads.append(json_payload)
+        text, finish = replies.pop(0)
+        body = {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": finish}]}
+        return httpx.Response(200, request=httpx.Request("POST", url), json=body)
+
+    monkeypatch.setattr(llm_delegation, "_post_with_retry", _fake_post)
+    monkeypatch.setattr(llm_delegation, "GEMINI_API_KEY", "test-key")
+
+    parsed = asyncio.run(
+        llm_delegation._call_gemini("gemini-4-argon", "write a.js", call_context="specialist codegen X")
+    )
+
+    assert isinstance(parsed, dict)
+    assert parsed["files"][0]["path"] == "a.js"
+    assert len(payloads) == 2
+    continuation = payloads[1]["contents"]
+    assert continuation[1]["role"] == "model" and continuation[1]["parts"][0]["text"] == full[:30]
+    assert "Continue EXACTLY" in continuation[2]["parts"][0]["text"]
+
+
+def test_truncated_codegen_reply_does_not_trip_the_circuit_breaker(monkeypatch) -> None:
+    providers = importlib.import_module("orchestrator.llm_delegation.providers")
+    failures: list[str] = []
+    monkeypatch.setattr(providers, "record_failure", lambda name: failures.append(name))
+    monkeypatch.setattr(providers, "is_circuit_open", lambda _name: False)
+
+    async def _truncated_provider(**_kwargs):
+        providers._LAST_REPLY_TRUNCATED.set(True)
+        return None
+
+    async def _failing_provider(**_kwargs):
+        providers._LAST_REPLY_TRUNCATED.set(False)
+        return None
+
+    for fake in (_truncated_provider, _failing_provider):
+        monkeypatch.setattr(llm_delegation, "_call_provider", fake)
+        asyncio.run(
+            providers._call_with_recommendation(
+                recommendation={"provider": "gemini", "model": "gemini-4-argon"},
+                prompt="x",
+                call_context="specialist codegen X",
+            )
+        )
+
+    assert failures == ["gemini"]  # only the genuine failure counted
+
+
+def test_generate_integration_tests_names_the_sandbox_runner_framework(monkeypatch) -> None:
+    """The node runner executes vitest; the Tester must be told so (Dungeon Chomp rerun 3)."""
+    from orchestrator.llm_delegation.generators_artifacts import _required_test_framework
+
+    assert "vitest" in (_required_test_framework("TypeScript") or "")
+    assert _required_test_framework("python") == "pytest"
+    assert _required_test_framework("zig") is None
+
+    prompts: list[str] = []
+
+    async def _capture(**kwargs):
+        prompts.append(kwargs["prompt"])
+        return (None, "gemini", "gemini-4-argon", "primary")
+
+    monkeypatch.setattr(llm_delegation.generators_artifacts, "_call_with_agent_system", _capture)
+    asyncio.run(
+        llm_delegation.generate_integration_tests(
+            mission_id="m-vitest",
+            mission_context={"requested_target_language": "javascript"},
+            generated_output={"filename": "game.js", "generated_code": "export const add = (a, b) => a + b;\n"},
+            mission_contract={"contract_summary": "Add numbers", "acceptance_criteria": ["add(2,2)==4"]},
+        )
+    )
+    assert prompts, "Tester prompt was not sent"
+    assert "write them for vitest" in prompts[0]
+    assert "never jest.*" in prompts[0]

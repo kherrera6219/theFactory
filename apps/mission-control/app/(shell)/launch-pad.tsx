@@ -10,6 +10,7 @@ import { humanizeState, normalizeState } from "../lib/format";
 import {
   completionBlockReason,
   isCompletionBlocked,
+  missionFailureReason,
   missionTitle,
   shortMissionId,
   withoutSystemMissions,
@@ -238,7 +239,9 @@ export default function LaunchPad() {
                     <StatusBadge tone={failed ? "critical" : "warning"}>
                       {failed ? "Failed" : reason?.gate ?? "Blocked"}
                     </StatusBadge>
-                    <span>{failed ? "The mission failed." : reason?.reason}</span>
+                    <span>
+                      {failed ? missionFailureReason(mission) ?? "The mission failed." : reason?.reason}
+                    </span>
                   </p>
                 </li>
               );

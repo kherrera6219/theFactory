@@ -117,12 +117,24 @@ GEMINI_BASE_URL = os.getenv(
     "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
 ).rstrip("/")
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "180"))
+# Code generation writes whole files (often several) with high-effort thinking;
+# one substantial file routinely takes longer than the 180 s used for planning
+# and review calls. "Dungeon Chomp" (2026-11-23) timed out on every attempt at
+# exactly 180 s, including a single-file slice. Codegen calls get their own,
+# longer read timeout; every other call keeps its provider timeout.
+LLM_CODEGEN_TIMEOUT_SECONDS = float(os.getenv("LLM_CODEGEN_TIMEOUT_SECONDS", "600"))
 # Gemini 3.5+ thinking level: minimal | low | medium | high (default: high).
 # Replaces the old integer thinking_budget used in Gemini 2.x/3.0.
 _GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "high").strip().lower()
 _GEMINI_VALID_THINKING_LEVELS = {"minimal", "low", "medium", "high"}
 if _GEMINI_THINKING_LEVEL not in _GEMINI_VALID_THINKING_LEVELS:
     _GEMINI_THINKING_LEVEL = "high"
+# Codegen output budget and thinking level. Thinking tokens count against the
+# output limit, so code generation uses lighter thinking than planning calls.
+LLM_CODEGEN_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_CODEGEN_MAX_OUTPUT_TOKENS", "65536"))
+LLM_CODEGEN_THINKING_LEVEL = os.getenv("LLM_CODEGEN_THINKING_LEVEL", "medium").strip().lower()
+if LLM_CODEGEN_THINKING_LEVEL not in _GEMINI_VALID_THINKING_LEVELS:
+    LLM_CODEGEN_THINKING_LEVEL = "medium"
 
 
 _VALID_AGENT_IDS = {agent.agent_id for agent in AGENT_REGISTRY}

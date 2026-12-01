@@ -600,7 +600,7 @@ def _fallback_integration_tests(
             f"  }});\n"
             f"}});\n"
         )
-        framework = "jest"
+        framework = "vitest"  # the vendored node runner executes vitest
         test_filename = f"{filename.rsplit('.', 1)[0]}.test.{filename.rsplit('.', 1)[-1]}"
     else:
         test_code = f"// Stub test for mission {mission_id[:8]} ({language})\n"
