@@ -4,6 +4,7 @@
   "description": "Test runners vendored into the offline JS/TS sandbox image",
   "dependencies": {
     "vitest": "4.1.12",
+    "jsdom": "29.1.1",
     "typescript": "5.9.3"
   },
   "overrides": {

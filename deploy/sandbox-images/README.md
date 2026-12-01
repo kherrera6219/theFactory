@@ -14,7 +14,7 @@ at a pinned version, verified by checksum at build time.
 | `thefactory/sandbox-test-php:1` | `php:8.3-cli` | PHPUnit 11.5.39 phar |
 | `thefactory/sandbox-test-r:1` | `r-base:4.4.1` | testthat, from a dated Posit Package Manager CRAN snapshot |
 | `thefactory/sandbox-csharp:1` | `mcr.microsoft.com/dotnet/sdk:10.0` | .NET 10 LTS console host + xUnit 2.9.3, restored at build time; also C#'s *runtime* (`run-program`) |
-| `thefactory/sandbox-test-node:1` | `node:20-slim` | vitest 4.1.11 + typescript 5.9.3, from a committed lockfile |
+| `thefactory/sandbox-test-node:1` | `node:20-slim` | vitest 4.1.12 + jsdom 29.1.1 (DOM tests) + typescript 5.9.3, from a committed lockfile resolved with `npm install --package-lock-only --before=<date>` |
 
 Each image carries `/opt/factory/run-tests <artifact> <test-file>`, which copies
 the read-only `/workspace` into the container's tmpfs, applies the language's

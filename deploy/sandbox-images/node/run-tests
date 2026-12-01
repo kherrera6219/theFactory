@@ -2,8 +2,8 @@
 # Usage: run-tests <artifact.(js|ts|...)> <test_artifact.(js|ts|...)>
 # Runs generated JavaScript/TypeScript tests. Tests written against node:test
 # run on Node's built-in runner; everything else (vitest, or the jest-style
-# describe/it/expect globals vitest implements) runs on vitest. Exit code is
-# the verdict.
+# describe/it/expect globals vitest implements) runs on vitest, in jsdom when
+# the test touches the DOM. Exit code is the verdict.
 set -eu
 export HOME=/tmp
 export NO_COLOR=1
@@ -31,9 +31,16 @@ fi
 # tests test_<artifact>. An explicit config, passed with --config so an
 # artifact's own vitest config is never consulted, names exactly the one
 # generated test file. Node does the quoting, so no filename can break out.
+# Browser code gets a real DOM: a test that touches document / window /
+# localStorage runs in vitest's jsdom environment (a hand-made DOM stub
+# missing style.setProperty failed every Dungeon Chomp test, 2026-11-30).
+# A per-file "@vitest-environment" docblock still takes precedence.
 node -e '
 const [file] = process.argv.slice(1);
-const config = { test: { root: "/tmp/w", include: [file], globals: true, passWithNoTests: false } };
+const source = require("fs").readFileSync(file, "utf8");
+const browser = /\b(document|window|localStorage|sessionStorage|HTMLElement|requestAnimationFrame)\b/.test(source);
+const config = { test: { root: "/tmp/w", include: [file], globals: true, passWithNoTests: false,
+  environment: browser ? "jsdom" : "node" } };
 require("fs").writeFileSync("/tmp/w/.factory.vitest.config.mjs", "export default " + JSON.stringify(config) + ";\n");
 ' "$tests"
 exec /node_modules/.bin/vitest run --config /tmp/w/.factory.vitest.config.mjs --reporter=verbose

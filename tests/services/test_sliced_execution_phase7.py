@@ -601,6 +601,107 @@ async def test_sliced_codegen_unbundled_output_uses_language_entry_file_and_grou
     assert "imported_source_code" not in ctx  # slices scope source via context_pack
 
 
+@pytest.mark.asyncio
+async def test_sliced_codegen_without_workspace_keeps_every_slices_files(monkeypatch):
+    """Greenfield (no workspace) must deliver all slices, not just the last one.
+
+    Dungeon Chomp (2026-11-30) shipped js/game.js + README.md only: index.html,
+    styles.css and the slice-1/2 scripts were dropped from generated_output.
+    """
+    import orchestrator.mission_flow_v2 as mf2
+    import orchestrator.sliced_execution as sliced_mod
+    import orchestrator.workspace as workspace_mod
+    from orchestrator.file_tree import parse_file_tree
+    from orchestrator.mission_flow_v2 import phases_build
+
+    replies = iter(
+        [
+            {"code": "## FILE index.html\n<html></html>\n## FILE js/config.js\nconst C = 1;\n",
+             "filename": "index.html", "source": "llm"},
+            {"code": "## FILE js/game.js\nconst G = C + 1;\n## FILE README.md\n# Game\n",
+             "filename": "js_game.js", "source": "llm"},
+        ]
+    )
+
+    seen_contexts: list[dict] = []
+
+    async def _fake_codegen(*, mission_context, **_kwargs):
+        seen_contexts.append(mission_context)
+        return next(replies)
+
+    async def _fake_execute_mission_slices(*, codegen_fn, metadata, **_kwargs):
+        for slice_id in ("s1", "s2"):
+            await codegen_fn(
+                slice_spec={"id": slice_id, "title": slice_id},
+                context_pack={"files": []},
+                ws=None,
+                metadata=metadata,
+            )
+        return {"slices_completed": ["s1", "s2"]}
+
+    monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
+    monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_execute_mission_slices)
+    monkeypatch.setattr(workspace_mod, "workspace_from_mission_metadata", lambda *_a, **_k: None)
+
+    async def _no_knowledge(**_kwargs):
+        return None
+
+    monkeypatch.setattr(phases_build, "_knowledge_context_for", _no_knowledge)
+
+    from datetime import UTC, datetime
+
+    from orchestrator.models import DataClassification, MissionRecord
+
+    mission = MissionRecord(
+        mission_id="m-slice-merge",
+        prompt="Build a game",
+        requested_target_language="javascript",
+        data_classification=DataClassification.tier_1_internal,
+        state=MissionState.specialist_assigned,
+        metadata={},
+        created_at=datetime.now(UTC),
+    )
+    metadata: dict = {}
+    generated, paused = await phases_build._execute_sliced_specialist_codegen(
+        mission=mission,
+        mission_id="m-slice-merge",
+        metadata=metadata,
+        settings=SimpleNamespace(),
+        mission_contract={"title": "t"},
+        normalized_plan={},
+        specialist_agent_id="AGENT-X",
+        target_lang="javascript",
+        port_source_logicnodes=None,
+    )
+
+    assert paused is False and generated is not None
+    expected = ["index.html", "js/config.js", "js/game.js", "README.md"]
+    assert [f["path"] for f in generated["files"]] == expected
+    assert generated["file_count"] == 4
+    assert generated["generated_code"] == generated["code"]
+    assert [f["path"] for f in parse_file_tree(generated["generated_code"])] == expected
+    assert "const C = 1;" in generated["generated_code"]
+    assert generated["filename"] == "js_game.js"  # the last slice's primary
+    assert metadata["generated_output"] is generated
+    # Slice 2 is shown slice 1's files (no workspace to read them from).
+    assert "files_from_earlier_slices" not in seen_contexts[0]
+    assert seen_contexts[1]["files_from_earlier_slices"] == {
+        "index.html": "<html></html>\n",
+        "js/config.js": "const C = 1;\n",
+    }
+
+
+def test_earlier_slice_files_for_prompt_is_bounded():
+    from orchestrator.mission_flow_v2 import phases_build
+
+    files = {f"f{i}.js": "x" * 30_000 for i in range(6)}
+    files["current.js"] = "y"
+    picked = phases_build._earlier_slice_files_for_prompt(files, exclude={"current.js"})
+    assert "current.js" not in picked
+    assert all(len(v) <= 20_000 for v in picked.values())
+    assert sum(len(v) for v in picked.values()) <= 90_000
+
+
 def test_default_entry_filename_covers_every_routed_language():
     from orchestrator.mission_flow import POD_MANAGER_BY_LANGUAGE
     from orchestrator.mission_flow_v2 import phases_build

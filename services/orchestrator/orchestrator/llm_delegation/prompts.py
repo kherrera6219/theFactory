@@ -643,16 +643,20 @@ def _build_codegen_prompt(
     imported_excerpt = ""
     repair_ctx = mission_context.get("runtime_qc_repair_context")
     repair_block = ""
+    tree_manifest_for_repair: list[Any] = []
     if isinstance(repair_ctx, dict) and repair_ctx:
         repair_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
         repair_stdout = str(repair_ctx.get("stdout_preview") or "")[:2000]
         repair_cmd = str(repair_ctx.get("command") or "")
         repair_exit = repair_ctx.get("exit_code")
-        repair_prev = str(repair_ctx.get("previous_code") or "")[:32000]
+        # Bounded upstream by rqca_repair._MAX_SURGICAL_CODE_CHARS.
+        repair_prev = str(repair_ctx.get("previous_code") or "")[:120_000]
         repair_attempt = repair_ctx.get("attempt", 1)
         repair_max = repair_ctx.get("max_attempts", 2)
         failing_files = repair_ctx.get("failing_files") or []
         tree_manifest = repair_ctx.get("file_tree_manifest") or []
+        if isinstance(tree_manifest, list):
+            tree_manifest_for_repair = tree_manifest
         prev_errors = repair_ctx.get("previous_errors") or []
         extra_meta = ""
         if failing_files:
@@ -719,6 +723,20 @@ def _build_codegen_prompt(
                     )
                     + "\n\n"
                 )
+            earlier = mission_context.get("files_from_earlier_slices")
+            if isinstance(earlier, dict) and earlier:
+                # Without them a later slice guesses at the earlier ones'
+                # interfaces: Dungeon Chomp's game.js called hero.gainXP() while
+                # entities.js defined gainXp() (2026-11-30).
+                written_block += (
+                    "Files written by earlier slices (use their exact names, globals, "
+                    "method names and DOM ids; do NOT output them again):\n"
+                    + "\n".join(
+                        f"## FILE {_clean_text(str(path), max_length=160)}\n{str(content)}"
+                        for path, content in earlier.items()
+                    )
+                    + "\n\n"
+                )
             slice_block = (
                 "THIS REPLY COVERS ONE SLICE OF A LARGER BUILD.\n"
                 f"Slice: {_clean_text(str(active_slice.get('title') or active_slice.get('id') or ''), max_length=200)}\n"
@@ -732,6 +750,16 @@ def _build_codegen_prompt(
                 "Return the slice's files in the files array, each exactly once, and leave "
                 "generated_code empty.\n"
             )
+    if repair_block and len(tree_manifest_for_repair) > 1:
+        # A repair is merged file-by-file (rqca_repair.merge_repaired_files).
+        # Asking for "the tree you are delivering" made the model rewrite a
+        # 7-file game, hit the 32,768-token reply cap and return nothing usable
+        # (Dungeon Chomp rerun 6, 2026-11-30).
+        tree_instruction = (
+            "This is a repair. Return ONLY the files you change, each one complete, in the "
+            "files array, and leave generated_code empty. Files you do not return are kept "
+            "exactly as they are. Do not return the whole tree.\n"
+        )
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"

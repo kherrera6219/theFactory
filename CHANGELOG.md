@@ -6,6 +6,20 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Sandbox DOM for Browser-Code Tests (2026-11-30)
+
+#### Fixed
+- The JavaScript/TypeScript sandbox image (`thefactory/sandbox-test-node:1`) now vendors **jsdom 29.1.1** (the newest release supporting the image's Node 20) from the committed lockfile; new transitive packages were resolved with `npm install --package-lock-only --before=2026-11-15` so none is under two weeks old.
+- `run-tests` runs a test in vitest's `jsdom` environment when it touches `document`, `window`, `localStorage`, `sessionStorage`, `HTMLElement` or `requestAnimationFrame`; other tests stay in `node`. A per-file `@vitest-environment` docblock still wins.
+- The Tester is told the DOM is real and not to hand-write `document`/`window` stubs (only `getContext` for canvas, which jsdom lacks). Dungeon Chomp's 8 tests had all failed inside an incomplete stub (`card.style.setProperty is not a function`).
+- **Sliced greenfield missions keep every slice's files.** Without a bound workspace, `generated_output` was the last slice's reply only, so Dungeon Chomp delivered `js/game.js` + `README.md` and lost `index.html`, `styles.css` and three scripts. All slice files are now merged into `generated_code` / `files`.
+- Runtime QC picks the bundle's primary file by codegen's flattened filename too (`js/game.js` → `js_game.js`), so a multi-file bundle no longer promotes its first file to the artifact under test.
+- The Tester sees the whole bundle (up to 40,000 chars per file, 120,000 total; was the first 8,000 chars) under the names the sandbox stages, is told to load those real files, and its test code is kept up to 48,000 chars (was 10,000, which cut Dungeon Chomp's tests mid-statement so vite could not parse them). Over-long test code is flagged `test_code_truncated`.
+- Later slices of a greenfield mission are shown the files earlier slices wrote (bounded: 20,000 chars per file, 90,000 total). Without them slice 3 guessed slice 2's interface (`game.js` called `hero.gainXP()`, `entities.js` defined `gainXp()`).
+- Runtime QC also stages bundle files that live in a subdirectory at their real relative path (`js/config.js`), alongside the existing flat copies; only plain relative segments are accepted.
+- The Tester is told jsdom has already fired `DOMContentLoaded`/`load`, and to re-dispatch them (`bubbles: true`) after evaluating page scripts — the game's `window` listener never ran, so every game-object test saw `undefined`.
+- Runtime QC self-repair of a multi-file artifact asks for only the files it changes (they are merged file by file) and sees up to 120,000 chars of the bundle (was 32,000). A whole-tree repair reply hit the 32,768-token cap and the repair produced nothing.
+
 ### Code Generation Timeouts (2026-11-25)
 
 #### Fixed

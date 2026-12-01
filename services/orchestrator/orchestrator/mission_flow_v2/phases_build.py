@@ -541,6 +541,25 @@ async def _knowledge_context_for(
     return knowledge_context or None
 
 
+_EARLIER_SLICE_FILE_MAX_CHARS = 20_000
+_EARLIER_SLICE_BUDGET_CHARS = 90_000
+
+
+def _earlier_slice_files_for_prompt(
+    files: dict[str, str], *, exclude: set[str]
+) -> dict[str, str]:
+    """Earlier slices' files for a later slice's prompt, per-file and total bounded."""
+    selected: dict[str, str] = {}
+    budget = _EARLIER_SLICE_BUDGET_CHARS
+    for path, content in files.items():
+        if path in exclude or budget <= 0:
+            continue
+        excerpt = content[: min(_EARLIER_SLICE_FILE_MAX_CHARS, budget)]
+        selected[path] = excerpt
+        budget -= len(excerpt)
+    return selected
+
+
 async def _execute_sliced_specialist_codegen(
     *,
     mission: Any,
@@ -564,6 +583,11 @@ async def _execute_sliced_specialist_codegen(
         settings=settings,
     )
     last_slice_output: dict[str, Any] = {}
+    # Every file every slice produced, in slice order. Without a bound workspace
+    # (greenfield) nothing else accumulates them, and the mission used to ship
+    # only the last slice's files: Dungeon Chomp (2026-11-30) delivered
+    # js/game.js + README.md and lost index.html, styles.css and three scripts.
+    all_slice_files: dict[str, str] = {}
     # Grounding shared with single-shot codegen. Looked up once, not per slice.
     # The whole imported source bundle is deliberately *not* added here: each
     # slice's context_pack already carries its target files untruncated plus
@@ -597,6 +621,12 @@ async def _execute_sliced_specialist_codegen(
             _slice_ctx["slice_files_already_written"] = {
                 path: content[:20000] for path, content in prior_files.items()
             }
+        if bound_ws is None and all_slice_files:
+            # No workspace means the context pack cannot show earlier slices'
+            # files, so hand them over directly (bounded).
+            _slice_ctx["files_from_earlier_slices"] = _earlier_slice_files_for_prompt(
+                all_slice_files, exclude=set(slice_spec.get("files") or [])
+            )
         if aim_summary:
             _slice_ctx["application_intelligence_map"] = aim_summary
         if knowledge_context:
@@ -687,6 +717,7 @@ async def _execute_sliced_specialist_codegen(
                     "per_file_retry": True,
                     "file_count": len(parsed),
                 }
+        all_slice_files.update(parsed)
         return {"files": parsed, "output": last_slice_output}
 
     slice_outcome = await execute_mission_slices(
@@ -714,13 +745,27 @@ async def _execute_sliced_specialist_codegen(
         return empty_output, False
     if slice_outcome.get("paused") or slice_outcome.get("regressed"):
         return None, True
-    bundle_code = (
-        await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
-        if bound_ws is not None
-        else str(last_slice_output.get("code") or "")
-    )
+    merged_fields: dict[str, Any] = {}
+    if bound_ws is not None:
+        bundle_code = await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
+    elif all_slice_files:
+        from ..file_tree import serialize_file_tree
+
+        bundle_code = serialize_file_tree(
+            [{"path": path, "content": content} for path, content in all_slice_files.items()]
+        )
+        # generated_code is what runtime QC, the Tester and the workspace sync
+        # read, so it must carry every slice too, not just the last reply.
+        merged_fields = {
+            "generated_code": bundle_code,
+            "files": [{"path": path} for path in all_slice_files],
+            "file_count": len(all_slice_files),
+        }
+    else:
+        bundle_code = str(last_slice_output.get("code") or "")
     generated_output = {
         **last_slice_output,
+        **merged_fields,
         "code": bundle_code,
         "code_length_chars": len(bundle_code),
         "language": target_lang,
