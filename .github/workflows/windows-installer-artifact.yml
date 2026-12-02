@@ -1,0 +1,38 @@
+name: Windows installer artifact
+on:
+  pull_request:
+    paths:
+      - .github/workflows/windows-installer-artifact.yml
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/mission-control
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - run: npm run electron:package
+      - name: Verify installer and produce checksum
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist/installers -Filter 'theFactory-MissionControl-Setup-*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected exactly one Windows installer' }
+          $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $files[0].FullName
+          "$($hash.Hash)  $($files[0].Name)" | Set-Content dist/installers/SHA256SUMS.txt
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: theFactory-Windows-Installer
+          path: |
+            apps/mission-control/dist/installers/theFactory-MissionControl-Setup-*.exe
+            apps/mission-control/dist/installers/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
