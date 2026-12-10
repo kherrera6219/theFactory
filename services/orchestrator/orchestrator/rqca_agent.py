@@ -113,10 +113,11 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         # Deno, not node: node cannot parse type annotations, so every genuinely
         # typed artifact FAILED and only TypeScript that happened to be valid
         # JavaScript passed. Deno also type-checks, which is a stronger check
-        # than stripping types would give.
+        # than stripping types would give; --sloppy-imports allows extensionless
+        # relative imports emitted in multi-file Node/TS slices (`./sum_integers`).
         "base_image": "denoland/deno:latest@sha256:b429777c3dcff34a6488f365a1537db1640b2d48379b60f5e6206be034472463",
         "run_command": (
-            "env HOME=/tmp DENO_DIR=/tmp/deno deno run --quiet /workspace/{filename}"
+            "env HOME=/tmp DENO_DIR=/tmp/deno deno run --quiet --sloppy-imports /workspace/{filename}"
         ),
     },
     "ruby": {

@@ -1,0 +1,49 @@
+{
+  "batch": "tier1-spec-rerun4-2026-12-09",
+  "captured_at": "2026-12-10T06:52:54.917854+00:00",
+  "task": "Build a small command-line program named sum_integers. It reads whitespace-separated integers from standard input and prints their sum on a single line to standard output, then exits with code 0.\nAcceptance criteria:\n1. Empty input prints 0.\n2. The input `1 2 3` prints 6.\n3. Negative numbers are supported: `-5 10` prints 5.\n4. Numbers may be separated by spaces, tabs or newlines.\n5. A token that is not an integer (for example `abc`) prints an error message to standard error and exits with code 1.\nKeep the summing logic in its own function and include unit tests for it. Use only the language's standard library.",
+  "missions": [
+    {
+      "mission_id": "mission-d58179b7-b6b5-4fdf-845e-dc3b1470f138",
+      "language": "typescript",
+      "specialist_agent_id": "AGENT-15-JAVASCRIPT",
+      "state": "COMPLETE",
+      "last_event": "MISSION_DELIVERED",
+      "failure_reason": null,
+      "blocked_gate": null,
+      "blocked_reason": null,
+      "generation_source": "llm",
+      "qc_verdict": "PASS",
+      "qc_scope": "tests",
+      "qc_execution": "docker_live",
+      "qc_image": "thefactory/sandbox-test-node:1",
+      "qc_reason": null,
+      "behavioural_status": "failed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 0,
+      "vectors_failed": 12,
+      "vectors_total": 12
+    },
+    {
+      "mission_id": "mission-2b179bb2-a60d-44b5-beb8-5bd3c3d3ffd6",
+      "language": "kotlin",
+      "specialist_agent_id": "AGENT-29-KOTLIN",
+      "state": "COMPLETE",
+      "last_event": "MISSION_DELIVERED",
+      "failure_reason": null,
+      "blocked_gate": null,
+      "blocked_reason": null,
+      "generation_source": "llm",
+      "qc_verdict": "PASS",
+      "qc_scope": "tests",
+      "qc_execution": "docker_live",
+      "qc_image": "thefactory/sandbox-test-kotlin:1",
+      "qc_reason": null,
+      "behavioural_status": "passed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 7,
+      "vectors_failed": 0,
+      "vectors_total": 7
+    }
+  ]
+}

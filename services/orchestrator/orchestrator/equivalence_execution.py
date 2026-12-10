@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -462,6 +463,34 @@ def _contract_base(
     }
 
 
+def _resolve_scala_main_class(source: str, default_stem: str) -> str:
+    """Resolve the Scala entrypoint class/object name (with optional package)."""
+    text = str(source or "")
+    pkg_match = re.search(r"(?m)^\s*package\s+([A-Za-z_][\w.]*)", text)
+    pkg = pkg_match.group(1).strip() if pkg_match else ""
+
+    main_match = re.search(r"@main\s+def\s+([A-Za-z_]\w*)", text)
+    entry = main_match.group(1) if main_match else ""
+
+    if not entry:
+        objects = list(re.finditer(r"(?m)^\s*(?:case\s+)?object\s+([A-Za-z_]\w*)", text))
+        if objects:
+            for idx, match in enumerate(objects):
+                end = objects[idx + 1].start() if idx + 1 < len(objects) else len(text)
+                body = text[match.start() : end]
+                if re.search(r"\bdef\s+main\s*\(|\bextends\s+App\b", body):
+                    entry = match.group(1)
+                    break
+            if not entry:
+                entry = objects[0].group(1)
+
+    if not entry:
+        return default_stem
+    if pkg and not entry.startswith(f"{pkg}."):
+        return f"{pkg}.{entry}"
+    return entry
+
+
 def _classify_contract_call(vector: dict[str, Any], verdict: dict[str, Any]) -> tuple[str, str]:
     from .contract_oracle import values_equal
 
@@ -532,15 +561,26 @@ async def _run_one_contract_vector(
     ) as tmpdir:
         workspace = Path(tmpdir)
         (workspace / artifact_filename).write_text(primary, encoding="utf-8")
+        reserved_names = {
+            artifact_filename,
+            _DRIVER_FILENAME,
+            driver_filename,
+            _STDIN_FILENAME,
+        }
         for name, body in siblings.items():
             safe = Path(name).name
-            if safe and safe not in {
-                artifact_filename,
-                _DRIVER_FILENAME,
-                driver_filename,
-                _STDIN_FILENAME,
-            }:
+            if safe and safe not in reserved_names:
                 (workspace / safe).write_text(body, encoding="utf-8")
+            rel = str(name or "").replace("\\", "/").lstrip("/")
+            rel = re.sub(r"^[A-Za-z]:", "", rel)
+            parts = [p for p in rel.split("/") if p and p not in {".", ".."}]
+            if len(parts) > 1:
+                rel_path = "/".join(parts)
+                if rel_path not in reserved_names:
+                    dest = workspace / rel_path
+                    if dest.resolve().is_relative_to(workspace.resolve()):
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_text(body, encoding="utf-8")
         if kind == "call":
             (workspace / driver_filename).write_text(
                 _build_driver(
@@ -598,6 +638,7 @@ async def run_contract_equivalence(
     """
     from .contract_oracle import CALL_LANGUAGES
     from .rqca_agent import _LANGUAGE_RUNTIMES, _unbundle_source, _unmet_dependencies
+    from .rqca_classification import _split_test_dependencies
 
     normalized = _normalise_language(language)
     vectors = [v for v in (contract_vectors.get("vectors") or []) if isinstance(v, dict)][
@@ -616,7 +657,9 @@ async def run_contract_equivalence(
     if not vectors:
         reason = contract_vectors.get("reason") or "the contract oracle produced no executable vectors"
         return {**base, "status": "skipped", "reason": str(reason)}
-    unmet = _unmet_dependencies(normalized, dependencies)
+    primary, siblings = _unbundle_source(artifact_code, artifact_filename)
+    raw_unmet = _unmet_dependencies(normalized, dependencies)
+    unmet, _ = _split_test_dependencies(normalized, raw_unmet, primary)
     if unmet:
         return {
             **base,
@@ -632,10 +675,13 @@ async def run_contract_equivalence(
     if not await check_docker_available(docker_bin):
         return {**base, "status": "skipped", "reason": "sandbox unavailable"}
 
-    primary, siblings = _unbundle_source(artifact_code, artifact_filename)
-    run_command = runtime["run_command"].format(
-        filename=artifact_filename, stem=Path(artifact_filename).stem
+    default_stem = Path(artifact_filename).stem
+    stem = (
+        _resolve_scala_main_class(primary, default_stem)
+        if normalized == "scala"
+        else default_stem
     )
+    run_command = runtime["run_command"].format(filename=artifact_filename, stem=stem)
     if normalized == "zig":
         # `zig run file -- args`: without the separator zig parses them itself.
         run_command = f"{run_command} --"
@@ -719,7 +765,9 @@ async def _execute_vector_against_artifact(
 
     kind = str(vector.get("kind") or "cli").strip().lower()
     driver_filename, driver_image, driver_command = _driver_spec_for_language(language)
-    base_cmd = str(runtime["run_command"]).format(filename=filename, stem=Path(filename).stem)
+    default_stem = Path(filename).stem
+    stem = _resolve_scala_main_class(primary_code, default_stem) if language == "scala" else default_stem
+    base_cmd = str(runtime["run_command"]).format(filename=filename, stem=stem)
     if language == "zig":
         base_cmd = f"{base_cmd} --"
 

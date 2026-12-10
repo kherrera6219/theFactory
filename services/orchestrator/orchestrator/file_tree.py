@@ -153,6 +153,26 @@ def is_test_or_config_path(rel_path: str) -> bool:
     )
 
 
+_ENTRYPOINT_CONTENT_RE = re.compile(
+    r"process\.argv|process\.stdin|readFileSync\(\s*0|readSync\(\s*0|import\.meta\.url"
+    r"|if\s+__name__\s*==|\bfn\s+main\s*\(|\bfunc\s+main\s*\(|\bfun\s+main\s*\("
+    r"|\bdef\s+main\s*\(|\bstatic\s+(?:async\s+)?(?:void|int|Task)\s+Main\s*\("
+)
+_ENTRYPOINT_STEMS = frozenset({"main", "cli", "index", "app", "program"})
+
+
+def _entrypoint_score(item: dict[str, str]) -> int:
+    """Rank likely executable entrypoint modules above pure helper libraries."""
+    score = 0
+    content = str(item.get("content") or "")
+    if content and _ENTRYPOINT_CONTENT_RE.search(content):
+        score += 2
+    stem = os.path.splitext(os.path.basename(str(item.get("path") or "")))[0].lower()
+    if stem in _ENTRYPOINT_STEMS or stem.endswith("_cli") or stem.startswith("cli_"):
+        score += 1
+    return score
+
+
 def primary_source_filename(
     files: list[dict[str, str]],
     language: str,
@@ -164,11 +184,13 @@ def primary_source_filename(
     expected_exts = _SOURCE_EXTS_BY_LANGUAGE.get(str(language or "").strip().lower(), ())
     non_test = [f for f in files if not is_test_or_config_path(f["path"])]
     if expected_exts:
-        for item in non_test:
-            if item["path"].lower().endswith(expected_exts):
-                return os.path.basename(item["path"])
+        candidates = [item for item in non_test if item["path"].lower().endswith(expected_exts)]
+        if len(candidates) > 1:
+            return os.path.basename(max(candidates, key=_entrypoint_score)["path"])
+        if candidates:
+            return os.path.basename(candidates[0]["path"])
     if non_test:
-        return os.path.basename(non_test[0]["path"])
+        return os.path.basename(max(non_test, key=_entrypoint_score)["path"])
     return first_filename(files, fallback)
 
 

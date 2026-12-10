@@ -412,3 +412,22 @@ def test_sliced_codegen_preserves_primary_source_filename(monkeypatch) -> None:
     assert [f["path"] for f in out["files"]] == ["sum_integers.ts", "sum_integers.test.ts"]
 
 
+def test_primary_source_filename_prefers_cli_entrypoint_over_helper() -> None:
+    file_tree = importlib.import_module("orchestrator.file_tree")
+    files = [
+        {"path": "package.json", "content": '{"type": "module"}'},
+        {"path": "src/sum.ts", "content": "export function sum(s: string) { return 0; }\n"},
+        {
+            "path": "src/sum_integers.ts",
+            "content": (
+                "import { fileURLToPath } from 'node:url';\n"
+                "import * as fs from 'node:fs';\n"
+                "const text = fs.readFileSync(0, 'utf8');\n"
+                "if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) console.log(0);\n"
+            ),
+        },
+        {"path": "test/sum.test.ts", "content": "import { expect, it } from 'vitest';\n"},
+    ]
+    assert file_tree.primary_source_filename(files, "typescript", "sum.test.ts") == "sum_integers.ts"
+
+

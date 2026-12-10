@@ -2910,3 +2910,19 @@ def test_generate_integration_tests_keeps_long_test_code_and_flags_truncation(mo
     )
     assert len(cut["test_code"]) <= _TEST_CODE_MAX_CHARS
     assert cut["quality_warning"] == "test_code_truncated"
+
+
+def test_typescript_codegen_prompt_enforces_esm_over_commonjs() -> None:
+    prompt = llm_delegation.prompts._build_codegen_prompt(
+        mission_context={"mission_id": "m-ts-esm", "prompt": "cli"},
+        mission_contract={"contract_summary": "CLI tool", "acceptance_criteria": ["Prints 0"]},
+        logicnodes=[],
+        target_language="typescript",
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-argon",
+    )
+    assert "NEVER use CommonJS require()" in prompt
+    assert "process.exitCode" in prompt
+    assert "NEVER call vi.spyOn on node:fs" in llm_delegation.generators_artifacts._VITEST_GUIDANCE
+    assert "fs.readFileSync(0)" in llm_delegation.generators_artifacts._VITEST_GUIDANCE

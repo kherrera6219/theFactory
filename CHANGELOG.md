@@ -6,6 +6,17 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Tier 1 Specialist Equivalence Runners & Prompts (2026-12-09 — 11/11 Complete & Equivalence Passed)
+
+#### Added
+- **Live Tier 1 equivalence re-verification (`docs/evidence/tier1_specialist_rerun3_20261209.json`, `tier1_specialist_rerun4_20261209.json`, `tier1_specialist_rerun5_20261209.json`, `tier1_specialist_rerun6_20261209.json`):** Closed the final Scala, Kotlin, and TypeScript equivalence edge cases, bringing all 11 Tier 1 specialist languages (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`) to `COMPLETE` and `behavioural_status: passed` (`9/11` also passing Runtime QC unit tests; `rust` and `go` passing compiled build + contract-oracle equivalence).
+
+#### Fixed
+- **Scala 3 entrypoint detection, Kotlin test-dep filtering & TypeScript sibling staging (`services/orchestrator/orchestrator/equivalence_execution.py`):** Added `_resolve_scala_main_class` to resolve `package` + `object` / `@main def` names instead of assuming filename stem == main class (`scala` `7/7`), filtered `_unmet_dependencies` via `_split_test_dependencies` in `run_contract_equivalence` so test-only frameworks (`kotlin-test`) do not skip program equivalence, and staged safe relative sibling subdirectories with path-containment validation (`is_relative_to`).
+- **Bare Kotlin/Scala stdlib names (`services/orchestrator/orchestrator/rqca_classification.py`):** Treated bare hyphenated `kotlin-stdlib*`, `scala-library*`, and `scala3-library*` alongside Maven coordinates as offline stdlib (`kotlin` `7/7`).
+- **Entrypoint scoring over helper modules (`services/orchestrator/orchestrator/file_tree.py`, `mission_flow_v2/phases_build.py`):** Added `_entrypoint_score` in `primary_source_filename` so multi-file bundles pick executable CLI entrypoints (`sum_integers.ts`) over helper library modules (`sum.ts`).
+- **TypeScript ESM & Deno/Vitest alignment (`services/orchestrator/orchestrator/rqca_agent.py`, `llm_delegation/prompts.py`, `llm_delegation/generators_artifacts.py`):** Added `--sloppy-imports` to TypeScript's Deno equivalence command, instructed TypeScript codegen to emit standard ESM with default imports and `process.exit(...)` (avoiding `TypeError: Cannot assign to property 'exitCode' of [object Module]`), and instructed Vitest generation never to `vi.spyOn` `node:fs` or call synchronous `fs.readFileSync(0)` without explicit input/reader injection (`typescript` `11/11`).
+
 ### Tier 1 Specialist Validation & Language Fixes (2026-12-09)
 
 #### Added

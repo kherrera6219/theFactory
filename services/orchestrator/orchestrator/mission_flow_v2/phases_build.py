@@ -762,12 +762,11 @@ async def _execute_sliced_specialist_codegen(
             serialize_file_tree,
         )
 
-        bundle_code = serialize_file_tree(
-            [{"path": path, "content": content} for path, content in all_slice_files.items()]
-        )
+        bundle_items = [{"path": path, "content": content} for path, content in all_slice_files.items()]
+        bundle_code = serialize_file_tree(bundle_items)
         file_entries = [{"path": path} for path in all_slice_files]
         primary = (
-            primary_source_filename(file_entries, target_lang, fallback_filename)
+            primary_source_filename(bundle_items, target_lang, fallback_filename)
             if (not fallback_filename or is_test_or_config_path(fallback_filename))
             else ""
         )

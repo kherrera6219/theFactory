@@ -14,25 +14,24 @@ Audience: Maintainers, operators, and AI coding agents
 - **#756** (`013953c`): RQCA surgical repair `filename`/metadata preservation + `GENERATED_OUTPUT_CREATED` length fix, Missions live progress indicator (`mission-progress.ts`, `MissionProgressPanel.tsx`), app-wide `ShellFooter`, per-launch desktop secret (`MISSION_CONTROL_DESKTOP_TOKEN` / `X-Desktop-Auth`), and NSIS `route-cache` uninstall cleanup.
 - **#757** (`50c533b`) & **#758** (`6cee875`): Remediated all 14 npm Dependabot alerts (`cross-spawn`, `minimatch`, `tar`, `ws`, `@electron/asar`, `glob`, `@lhci/cli`), removed `apps/mission-control/patches/@lhci+utils+0.15.1.patch`, cleaned up unneeded local/remote branches (`0` open Dependabot alerts on GitHub).
 
-**Completed after `6cee875` (2026-12-09 Tier 1 Specialist Validation + Rebuild/Reinstall + Screenshots):**
-- **Live 11-language Tier 1 validation (`scripts/language_coverage_batch.py`, `docs/evidence/tier1_specialist_{validation,rerun,rerun2}_20261209.json`):** Executed `sum_integers` CLI + unit test missions across all 11 Tier 1 specialists, fixed two rounds of root causes, rebuilt `orchestrator` + `mission-control` Docker images (`:latest`, `:v0.1.0`) and `theFactory-MissionControl-Setup-0.1.0.exe`, cleanly uninstalled & reinstalled locally, and verified **11/11 `COMPLETE`** (`MISSION_DELIVERED`, `generation_source: llm`):
-  - Full pass (Runtime QC `PASS (tests)` + Contract Equivalence `passed`): `python` (`12/12`), `javascript` (`2/2`), `java` (`6/6`), `csharp` (`7/7`, Rerun 1), `ruby` (`1/1`, Rerun 1), `php` (`9/9`, Rerun 2).
-  - Build + Contract Equivalence `passed` (QC `DRY_RUN` `started_only`): `rust` (`9/9`, Rerun 1) and `go` (`12/12`, Rerun 2).
-  - Runtime QC `PASS (tests)` with 3 remaining equivalence-runner quirks (all reached `COMPLETE`): `kotlin` (`0/6`, equivalence skipped on test-only `kotlin-test` dep), `typescript` (`3/10`, extensionless `./sum_integers` import in Deno on flattened `src_cli.ts`), `scala` (`0/7`, `dotty.tools.MainGenericRunner` `Ignoring spurious arguments: sum_integers`).
-- **Fixes shipped in this pass:**
-  - `services/orchestrator/orchestrator/security_compliance.py`: prevented long numeric string literals (e.g., `let huge_token = "99999999999999999999999999999";`) from triggering `secret_pattern_scan`.
-  - `services/orchestrator/orchestrator/file_tree.py`, `llm_delegation/normalizers.py`, `mission_flow_v2/phases_build.py`: added `is_test_or_config_path` / `primary_source_filename` so single-shot and sliced multi-file codegen preserve the deliverable source `filename` when later slices emit tests/configs.
-  - `services/orchestrator/orchestrator/rqca_classification.py`: recognized `org.jetbrains.kotlin:kotlin-stdlib*` and `org.scala-lang:scala{,3}-library*` as stdlib offline dependencies.
-  - `services/orchestrator/orchestrator/llm_delegation/generators_artifacts.py`, `rqca_agent.py`: added Vitest ESM/`process.exit` guidance, Go/Ruby framework hints, no build-metadata disk assertions, and removed `go test` from `_DEFAULT_TEST_COMMAND_TEMPLATES` (compiling `testing` + stdlib exceeds the hardened 64MB `/tmp` tmpfs).
-  - `apps/mission-control/Dockerfile`: removed obsolete `COPY patches ./patches`.
-  - Refreshed all 16 live README screenshots (`docs/screenshots/01-home.png`–`16-mission-detail.png`) via `apps/mission-control/scripts/capture_readme_screenshots.mjs`.
+**Completed after `068c2a1` (2026-12-09 — 11/11 Tier 1 Specialist Validation & Equivalence):**
+- **Live 11-language Tier 1 validation (`scripts/language_coverage_batch.py`, `docs/evidence/tier1_specialist_{validation,rerun,rerun2,rerun3,rerun4,rerun5,rerun6}_20261209.json`):** Closed the final `scala`, `kotlin`, and `typescript` equivalence-runner edge cases, rebuilt `orchestrator` (`3c07ecef331c`) and `theFactory-MissionControl-Setup-0.1.0.exe`, cleanly uninstalled & reinstalled locally, and verified **11/11 `COMPLETE`** (`MISSION_DELIVERED`, `generation_source: llm`) with **11/11 contract-oracle behavioural equivalence `passed`**:
+  - Full pass (Runtime QC `PASS (tests)` + Contract Equivalence `passed`): `python` (`12/12`), `javascript` (`2/2`), `java` (`6/6`), `csharp` (`7/7`, Rerun 1), `ruby` (`1/1`, Rerun 1), `php` (`9/9`, Rerun 2), `scala` (`7/7`, Rerun 3), `kotlin` (`7/7`, Rerun 4), and `typescript` (`11/11`, Rerun 6).
+  - Build + Contract Equivalence `passed` (QC `DRY_RUN` `started_only` under the 64MB `/tmp` sandbox): `rust` (`9/9`, Rerun 1) and `go` (`12/12`, Rerun 2).
+- **Fixes shipped in this follow-up pass:**
+  - `services/orchestrator/orchestrator/equivalence_execution.py`: filtered `_unmet_dependencies` through `_split_test_dependencies` in `run_contract_equivalence` (so test-only `kotlin-test` does not skip program equivalence), added `_resolve_scala_main_class` for Scala 3 `object`/`@main def` entrypoints, and staged safe relative sibling paths alongside flat basenames.
+  - `services/orchestrator/orchestrator/rqca_classification.py`: recognized bare `kotlin-stdlib*`, `scala-library*`, and `scala3-library*` alongside Maven coordinates as offline stdlib.
+  - `services/orchestrator/orchestrator/file_tree.py`, `mission_flow_v2/phases_build.py`: added `_entrypoint_score` in `primary_source_filename` and passed slice file contents so executable CLI entrypoints (`sum_integers.ts`) beat helper libraries (`sum.ts`).
+  - `services/orchestrator/orchestrator/rqca_agent.py`, `llm_delegation/prompts.py`, `llm_delegation/generators_artifacts.py`: added Deno `--sloppy-imports`, TypeScript ESM default-import/`process.exit` guidance (avoiding frozen namespace `process.exitCode` `TypeError`), and explicit `fs.readFileSync(0)` / `vi.spyOn(node:fs)` Vitest guidance.
+
+**Merged earlier on `main` (`068c2a1`, synced with `backup/main`):**
+- **#736** (`384f92c`) and **#737** (`07e7bea`), **#756** (`013953c`), **#757** (`50c533b`), **#758** (`6cee875`), and **#759** (`068c2a1`: Round 1 & 2 Tier 1 fixes, initial evidence JSONs, refreshed `docs/screenshots/*.png`, and `README.md` / docs sync).
 
 **Remaining owner-gated / next items:**
-1. **Fix the 3 remaining equivalence-runner quirks (optional follow-up):** Exclude test-only dependencies in `equivalence_execution.py` (`kotlin` `kotlin-test`), preserve subdirectories / `.ts` resolution for multi-file TypeScript equivalence (`typescript`), and extract the Scala 3 main class/object name before invoking `scala -cp /tmp ...` (`scala`).
-2. **Validate Tier 2/3 languages (9 remaining):** `c`, `cpp`, `zig`, `r`, `matlab`, `julia`, `mathematica`, `haskell`, `ocaml` (via `scripts/language_coverage_batch.py`).
-3. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED`.
-4. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
-5. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
+1. **Validate Tier 2/3 languages (9 remaining):** `c`, `cpp`, `zig`, `r`, `matlab`, `julia`, `mathematica`, `haskell`, `ocaml` (via `scripts/language_coverage_batch.py`).
+2. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED`.
+3. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
+4. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
 
 ---
 
