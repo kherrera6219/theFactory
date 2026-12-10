@@ -257,6 +257,11 @@ FunctionEnd
       Delete "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk"
     ${EndIf}
 
+    ; Remove Next.js standalone runtime cache left outside the static asar payload.
+    ${If} ${FileExists} "$INSTDIR\resources\app.asar.unpacked\.next\standalone\.next\server\route-cache\*.*"
+      RMDir /r "$INSTDIR\resources\app.asar.unpacked\.next\standalone\.next\server\route-cache"
+    ${EndIf}
+
     ${If} $R9 == "purge"
       DetailPrint "Removing application data in $R8"
       RMDir /r "$R8"

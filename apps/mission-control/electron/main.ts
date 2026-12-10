@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from "child_process";
+import { randomBytes } from "crypto";
 import fs from "fs";
 import { createServer } from "net";
 import path from "path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, session, shell } from "electron";
 import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater";  // version IPC only — auto-update disabled
 import { installCrashHandlers, generateDiagnostics } from "./diagnostics";
@@ -198,11 +199,25 @@ async function startEmbeddedServer(): Promise<string> {
   }
 
   const port = await stableEmbeddedPort();
+  const desktopAuthToken = randomBytes(32).toString("hex");
+  const url = `http://localhost:${port}`;
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: [`${url}/*`] },
+    (details, callback) => {
+      callback({
+        requestHeaders: {
+          ...details.requestHeaders,
+          "X-Desktop-Auth": desktopAuthToken,
+        },
+      });
+    },
+  );
   embeddedServerProcess = spawn(process.execPath, [serverPath], {
     cwd: path.dirname(serverPath),
     env: {
       ...process.env,
-      ...embeddedServerConfig(),
+      ...embeddedServerConfig(desktopAuthToken),
+      MISSION_CONTROL_DESKTOP_TOKEN: desktopAuthToken,
       PORT: String(port),
       // "localhost", not "127.0.0.1" -- matches the setWindowOpenHandler /
       // will-navigate origin checks below, which only trust http://localhost.
@@ -232,7 +247,6 @@ async function startEmbeddedServer(): Promise<string> {
     embeddedServerProcess = null;
   });
 
-  const url = `http://localhost:${port}`;
   const outcome = await Promise.race([
     waitForServerReady(url),
     spawnFailure,
@@ -247,12 +261,16 @@ async function startEmbeddedServer(): Promise<string> {
 }
 
 /** The installed stack's settings for the embedded server; {} when not configured. */
-function embeddedServerConfig(): Record<string, string> {
+function embeddedServerConfig(desktopToken?: string): Record<string, string> {
   const envPath = path.join(app.getPath("userData"), "backend.env");
   if (!fs.existsSync(envPath)) return {};
   const vaultDir = path.join(app.getPath("userData"), "vault");
   fs.mkdirSync(vaultDir, { recursive: true });
-  return embeddedServerEnv(parseEnvText(fs.readFileSync(envPath, "utf-8")), path.join(vaultDir, "vault.json"));
+  return embeddedServerEnv(
+    parseEnvText(fs.readFileSync(envPath, "utf-8")),
+    path.join(vaultDir, "vault.json"),
+    desktopToken,
+  );
 }
 
 function stopEmbeddedServer(): void {

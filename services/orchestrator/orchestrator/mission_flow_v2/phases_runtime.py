@@ -874,9 +874,38 @@ async def _prepare_runtime_qc(
                 current_code,
                 str(repaired_output.get("generated_code") or ""),
             )
-            repaired_output = dict(repaired_output)
-            repaired_output["generated_code"] = merged_code
             parsed_tree = parse_file_tree(merged_code)
+            preserved_filename = str(
+                original_generated_output.get("filename") or ""
+            ).strip()
+            if not preserved_filename:
+                for item in parsed_tree:
+                    candidate = str(item.get("path") or "").strip()
+                    if candidate and not candidate.lower().endswith((".html", ".htm")):
+                        preserved_filename = candidate
+                        break
+            repair_reply = dict(repaired_output)
+            repaired_output = dict(original_generated_output)
+            for field in (
+                "source",
+                "model_provider",
+                "model",
+                "llm_route",
+                "generated_at",
+                "encoding_trace",
+            ):
+                if repair_reply.get(field) is not None:
+                    repaired_output[field] = repair_reply[field]
+            for field in ("dependencies", "usage_example", "provisioning_manifest"):
+                if repair_reply.get(field):
+                    repaired_output[field] = repair_reply[field]
+            if preserved_filename:
+                repaired_output["filename"] = preserved_filename
+            elif repair_reply.get("filename"):
+                repaired_output["filename"] = repair_reply["filename"]
+            repaired_output["generated_code"] = merged_code
+            repaired_output["code"] = merged_code
+            repaired_output["code_length_chars"] = len(merged_code)
             if parsed_tree:
                 repaired_output["files"] = [
                     {"path": item["path"], "content": item["content"]}

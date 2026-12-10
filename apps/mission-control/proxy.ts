@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isOperatorSessionBypassed } from "./app/lib/server/operator-session";
+import { getDesktopAuthToken, isOperatorSessionBypassed } from "./app/lib/server/operator-session";
 import { evaluateRequest, parseAllowedHosts } from "./app/lib/server/request-origin-guard";
 
 /**
@@ -17,7 +17,7 @@ export function proxy(request: NextRequest) {
       headers: request.headers,
     },
     {
-      bypassActive: isOperatorSessionBypassed(),
+      bypassActive: isOperatorSessionBypassed() || getDesktopAuthToken().length > 0,
       allowedHosts: parseAllowedHosts(process.env.MISSION_CONTROL_ALLOWED_HOSTS),
     },
   );

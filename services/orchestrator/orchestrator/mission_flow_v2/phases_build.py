@@ -983,11 +983,15 @@ async def _record_specialist_generation_outcome(
         confidence_score=0.0,
         source_language=str(generated_output.get("language") or target_lang),
     )
+    code_length_chars = int(
+        generated_output.get("code_length_chars")
+        or len(str(generated_output.get("generated_code") or generated_output.get("code") or ""))
+    )
     generated_output_details = {
         "source": generated_output.get("source"),
         "filename": generated_output.get("filename"),
         "language": generated_output.get("language"),
-        "code_length_chars": generated_output.get("code_length_chars", 0),
+        "code_length_chars": code_length_chars,
         "model_provider": generated_output.get("model_provider"),
         "model": generated_output.get("model"),
     }
@@ -1378,6 +1382,16 @@ async def _prepare_specialist_plan(
     )
     generated_output_for_audit = metadata.get("generated_output")
     if isinstance(generated_output_for_audit, dict):
+        audit_code_len = int(
+            generated_output_for_audit.get("code_length_chars")
+            or len(
+                str(
+                    generated_output_for_audit.get("generated_code")
+                    or generated_output_for_audit.get("code")
+                    or ""
+                )
+            )
+        )
         await _pkg().record_audit_event(
             app,
             mission_id=mission_id,
@@ -1392,7 +1406,7 @@ async def _prepare_specialist_plan(
                 "source": generated_output_for_audit.get("source"),
                 "filename": generated_output_for_audit.get("filename"),
                 "language": generated_output_for_audit.get("language"),
-                "code_length_chars": generated_output_for_audit.get("code_length_chars", 0),
+                "code_length_chars": audit_code_len,
             },
             content_hash_source=generated_output_for_audit,
         )

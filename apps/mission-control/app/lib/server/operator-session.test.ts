@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  DESKTOP_AUTH_HEADER,
   createOperatorSessionToken,
+  getDesktopAuthToken,
   getOperatorSessionFromCookieValue,
   hasOperatorSession,
+  hasValidDesktopAuthHeader,
   getMissionControlAdminKey,
   getOperatorSessionSecret,
   isOperatorSessionBypassed,
@@ -14,6 +17,7 @@ describe("operator session helpers", () => {
   afterEach(() => {
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
+    delete process.env.MISSION_CONTROL_DESKTOP_TOKEN;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
     delete process.env.MISSION_CONTROL_SESSION_TTL_SECONDS;
     delete process.env.OPERATOR_SESSION_BYPASS;
@@ -70,5 +74,27 @@ describe("operator session helpers", () => {
 
     expect(isOperatorSessionBypassed()).toBe(true);
     expect(hasOperatorSession(new Request("http://localhost/settings"))).toBe(true);
+  });
+
+  it("authenticates the desktop shell via per-launch X-Desktop-Auth header without global bypass", () => {
+    process.env.MISSION_CONTROL_DESKTOP_TOKEN = "per-launch-secret-token";
+
+    expect(getDesktopAuthToken()).toBe("per-launch-secret-token");
+    expect(isOperatorSessionBypassed()).toBe(false);
+    expect(hasOperatorSession(new Request("http://localhost/api/vault"))).toBe(false);
+    expect(
+      hasValidDesktopAuthHeader(
+        new Request("http://localhost/api/vault", {
+          headers: { [DESKTOP_AUTH_HEADER]: "wrong-token" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      hasOperatorSession(
+        new Request("http://localhost/api/vault", {
+          headers: { [DESKTOP_AUTH_HEADER]: "per-launch-secret-token" },
+        }),
+      ),
+    ).toBe(true);
   });
 });

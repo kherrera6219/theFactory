@@ -1,7 +1,7 @@
 # Combined Work Queue
 
-Document version: 2026.12.01
-Last updated: 2026-12-01
+Document version: 2026.12.09
+Last updated: 2026-12-09
 Status: Canonical execution order
 Audience: Maintainers and AI coding agents
 
@@ -167,9 +167,10 @@ Cheap self-contained hardening follows, then evidence, then features.
 2. First public release: tag `v*`, make GHCR packages public, consider code signing
    (`docs/ELECTRON_INSTALLER.md` → Releasing).
 3. #13 measure behavioural equivalence (≥20 missions), #10 polish, #14 release.
-4. ~~Spend cap at 4x the quote, plus an SOW choice to stop or keep going~~ (PR #737, 2026-12-01); next: resume a mission paused at the cap (`docs/CURRENT_TODO.md` → Active Work Queue).
-5. Next Mission Control update: live "still working" indicator on the Missions pages, like Chat's PM indicator (details in `docs/CURRENT_TODO.md` → Active Work Queue → "Next update — live 'still working' indicator on the Missions pages").
-6. Next Mission Control update: add an app-wide footer so short pages stop ending in empty black space (details in `docs/CURRENT_TODO.md` → Active Work Queue → "Next update — Mission Control footer").
+4. ~~Spend cap at 4x the quote, plus an SOW choice to stop or keep going~~ (PR #737, 2026-12-01); ~~resume a mission paused at the cap~~ (merged `07e7bea`, pending live desktop confirmation).
+5. ~~Live "still working" indicator on the Missions pages~~ (done 2026-12-09).
+6. ~~App-wide Mission Control footer~~ (done 2026-12-09).
+7. Live-stack verification: retry saved Dungeon Chomp delivery (`mission-2daef7f9`), check live SOW spend-cap UI, and rerun Dungeon Chomp live once Gemini quota allows (`docs/HANDOFF_CURRENT.md` → "Start here (2026-12-09)").
 
 Compose default is `RQCA_ENFORCEMENT_ENABLED=true`. A local `.env` may still
 set `false` — that override is not the product default.

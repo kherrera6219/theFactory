@@ -3,6 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 
 export const OPERATOR_SESSION_COOKIE_NAME = "mission-control-operator-session";
+export const DESKTOP_AUTH_HEADER = "x-desktop-auth";
 
 type OperatorSessionPayload = {
   v: 1;
@@ -197,8 +198,22 @@ export function getOperatorSessionFromRequest(request: Request): OperatorSession
   return getOperatorSessionFromCookieValue(cookies[OPERATOR_SESSION_COOKIE_NAME]);
 }
 
+export function getDesktopAuthToken(): string {
+  return process.env.MISSION_CONTROL_DESKTOP_TOKEN?.trim() || "";
+}
+
+export function hasValidDesktopAuthHeader(request: Request): boolean {
+  const configured = getDesktopAuthToken();
+  const provided = request.headers.get(DESKTOP_AUTH_HEADER)?.trim() || "";
+  if (!configured || !provided) {
+    return false;
+  }
+  return safeEqual(configured, provided);
+}
+
 export function hasOperatorSession(request: Request): boolean {
   if (isOperatorSessionBypassed()) return true;
+  if (hasValidDesktopAuthHeader(request)) return true;
   return getOperatorSessionFromRequest(request) !== null;
 }
 
