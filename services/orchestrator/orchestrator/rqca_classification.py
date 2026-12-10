@@ -424,6 +424,13 @@ def _unmet_dependencies(
     if prefixes is not None:
         unmet: list[str] = []
         for name in names:
+            raw_lower = name.strip().lower()
+            if normalized == "kotlin" and raw_lower.startswith("org.jetbrains.kotlin:kotlin-stdlib"):
+                continue
+            if normalized == "scala" and raw_lower.startswith(
+                ("org.scala-lang:scala-library", "org.scala-lang:scala3-library")
+            ):
+                continue
             first = name.split(".")[0].split("/")[0].split("::")[0].lower()
             if first not in prefixes:
                 unmet.append(name)

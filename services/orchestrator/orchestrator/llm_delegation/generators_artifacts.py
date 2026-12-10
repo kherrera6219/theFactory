@@ -779,7 +779,10 @@ def _has_meaningful_assertions(test_code: str, language: str = "python") -> bool
 # Dungeon Chomp's Jest tests all failed under Vitest ("jest is not defined").
 _VITEST_GUIDANCE = (
     "vitest — import { describe, it, expect, vi, beforeEach } from 'vitest'; use "
-    "vi.fn() / vi.spyOn() / vi.useFakeTimers(), never jest.*. Tests that touch the "
+    "vi.fn() / vi.spyOn() / vi.useFakeTimers(), never jest.*. Never let process.exit() "
+    "execute unmocked inside a Vitest worker (that crashes the worker fork): import and test "
+    "pure functions directly, mock process.exit, or spawn a child process for CLI exit-code "
+    "checks. Do NOT spyOn ESM namespace exports like `import * as fs` directly. Tests that touch the "
     "browser run in a real jsdom DOM (document, window, localStorage, CSSStyleDeclaration "
     "all work): build the page with document.body.innerHTML and use the real DOM — do NOT "
     "hand-write document/window/element stubs. jsdom has no canvas: stub only "
@@ -793,6 +796,8 @@ _RUNNER_TEST_FRAMEWORK: dict[str, str] = {
     "python": "pytest",
     "javascript": _VITEST_GUIDANCE,
     "typescript": _VITEST_GUIDANCE,
+    "go": "go test (standard testing package, file ends in _test.go)",
+    "ruby": "Minitest (minitest/autorun)",
     "java": "JUnit 5",
     "kotlin": "kotlin.test / JUnit 5",
     "scala": "ScalaTest",
@@ -1014,6 +1019,7 @@ async def generate_integration_tests(
         "Write tests that verify the SOW functional requirements and acceptance criteria of the generated artifact.\n"
         "Include nominal happy-path tests, boundary-value tests, empty/null input tests, and malformed/adversarial input tests.\n"
         "Every test MUST contain real, non-vacuous assertions (never write `assert True` or `expect(true).toBe(true)`).\n"
+        "Never assert on build/project metadata files on disk (`.csproj`, `Cargo.toml`, `build.gradle.kts`, `package.json`, `go.mod`) because the offline sandbox compiles and runs source/test files in an isolated temp directory.\n"
         "If the artifact is an interactive game or a process that does not exit, "
         "write unit tests of extractable logic (collision, score, movement) — "
         "do not spawn the interactive process.\n"

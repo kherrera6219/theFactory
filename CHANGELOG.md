@@ -6,6 +6,19 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Tier 1 Specialist Validation & Language Fixes (2026-12-09)
+
+#### Added
+- **Live Tier 1 specialist validation evidence (`docs/evidence/tier1_specialist_validation_20261209.json`, `tier1_specialist_rerun_20261209.json`, `tier1_specialist_rerun2_20261209.json`, `scripts/language_coverage_batch.py`):** Ran live `sum_integers` CLI + unit test missions across all 11 Tier 1 specialist languages (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`), adding `--languages`, structured block/failure reporting, `limit=200`, and `MISSION_COMPLETION_BLOCKED` settling to `language_coverage_batch.py`. Verified **11/11 `COMPLETE`** after two rounds of fixes and rebuilt/reinstalled desktop + container verification.
+- **Refreshed Mission Control README screenshots (`docs/screenshots/01-home.png`–`16-mission-detail.png`):** Re-captured all 16 operator console views against the live desktop-managed stack showing delivered `sum_integers` missions, `ShellFooter`, and updated status badges.
+
+#### Fixed
+- **Primary source filename selection across single-shot and sliced codegen (`services/orchestrator/orchestrator/file_tree.py`, `llm_delegation/normalizers.py`, `mission_flow_v2/phases_build.py`):** Added `is_test_or_config_path` and `primary_source_filename` so multi-file bundles and multi-slice builds (where later slices write tests/configs) preserve the primary deliverable entrypoint rather than overwriting `filename` with a test or manifest path (fixed TypeScript, PHP, Ruby, and C# execution targets).
+- **Security scan false positive (`services/orchestrator/orchestrator/security_compliance.py`):** Tightened `_SECRET_PATTERNS` so long numeric literals (e.g. `let huge_token = "99999999999999999999999999999";` in Rust) do not trigger `secret_pattern_scan` delivery blocks.
+- **Kotlin & Scala Maven stdlib recognition (`services/orchestrator/orchestrator/rqca_classification.py`):** Recognized `org.jetbrains.kotlin:kotlin-stdlib*` and `org.scala-lang:scala{,3}-library*` as offline stdlib dependencies so Kotlin unit tests execute inside `thefactory/sandbox-test-kotlin:1`.
+- **Test prompt & Go sandbox alignment (`services/orchestrator/orchestrator/llm_delegation/generators_artifacts.py`, `rqca_agent.py`):** Added Vitest ESM/`process.exit` guidance, Go/Ruby framework hints, no build-metadata disk assertions, and removed `go test` from `_DEFAULT_TEST_COMMAND_TEMPLATES` (exceeds hardened 64MB `/tmp` tmpfs without a pre-warmed `GOCACHE`) so Go validates via `go build` + contract-oracle equivalence (`12/12` passed).
+- **Docker build fix (`apps/mission-control/Dockerfile`):** Removed the obsolete `COPY patches ./patches` step after `@lhci/cli` upgrade deleted `apps/mission-control/patches/`.
+
 ### Missions Live Progress, Shell Footer, RQCA Repair & Desktop Hardening (2026-12-09)
 
 #### Added
