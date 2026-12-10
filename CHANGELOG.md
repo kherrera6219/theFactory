@@ -18,7 +18,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - **NSIS uninstaller `route-cache` cleanup (`apps/mission-control/build/installer.nsh`):** Removes `resources\app.asar.unpacked\.next\standalone\.next\server\route-cache` on uninstall.
 
 #### Security
-- **Mission Control npm dependency remediation (`apps/mission-control/package.json`, `package-lock.json`):** Updated `overrides` for `cross-spawn` (`^7.1.2`), `minimatch` (`^11.0.8`), `tar` (`^8.0.0`), and `ws` (`^8.23.2`), resolving all 13 open Dependabot security alerts (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, `GHSA-cf2h-pxjq-68xw`, `GHSA-c859-jr93-m5j4`, `tar` #271–#280, and `ws` `GHSA-37g9-w4hg-h9qr`).
+- **Mission Control npm dependency remediation (`apps/mission-control/package.json`, `package-lock.json`):** Updated `overrides` for `cross-spawn` (`^7.1.2`), `minimatch` (`^11.0.8`), `tar` (`^8.0.0`), `ws` (`^8.23.2`), `@electron/asar` (`^4.3.4`), and `glob` (`^14.0.9`), upgraded `@lhci/cli` to `^0.17.0` (removing the obsolete `@lhci+utils+0.15.1.patch`), and brought `npm audit` and open Dependabot alerts to `0`.
 - **Per-launch desktop auth secret (`apps/mission-control/electron/main.ts`, `electron/factory-stack.ts`, `app/lib/server/operator-session.ts`, `proxy.ts`):** Replaced the embedded server's blanket `OPERATOR_SESSION_BYPASS` with a per-launch random `MISSION_CONTROL_DESKTOP_TOKEN` attached by Electron's `webRequest` hook as `X-Desktop-Auth`, keeping the DNS-rebinding and CSRF origin guard in `proxy.ts` active.
 
 ### Runtime QC Foundations: Workspaces, Browser Smoke Gate, Spend Policy (2026-11-30)
