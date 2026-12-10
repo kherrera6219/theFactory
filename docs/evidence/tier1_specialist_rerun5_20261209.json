@@ -1,0 +1,28 @@
+{
+  "batch": "tier1-spec-rerun5-2026-12-09",
+  "captured_at": "2026-12-10T07:03:11.673141+00:00",
+  "task": "Build a small command-line program named sum_integers. It reads whitespace-separated integers from standard input and prints their sum on a single line to standard output, then exits with code 0.\nAcceptance criteria:\n1. Empty input prints 0.\n2. The input `1 2 3` prints 6.\n3. Negative numbers are supported: `-5 10` prints 5.\n4. Numbers may be separated by spaces, tabs or newlines.\n5. A token that is not an integer (for example `abc`) prints an error message to standard error and exits with code 1.\nKeep the summing logic in its own function and include unit tests for it. Use only the language's standard library.",
+  "missions": [
+    {
+      "mission_id": "mission-16e916ab-1354-45c5-9634-fbc4c7633b02",
+      "language": "typescript",
+      "specialist_agent_id": "AGENT-15-JAVASCRIPT",
+      "state": "VERIFIED",
+      "last_event": "MISSION_COMPLETION_BLOCKED",
+      "failure_reason": null,
+      "blocked_gate": "runtime_qc",
+      "blocked_reason": "runtime QC did not pass, so the mission may not complete",
+      "generation_source": "llm",
+      "qc_verdict": "TIMEOUT",
+      "qc_scope": null,
+      "qc_execution": "docker_live",
+      "qc_image": null,
+      "qc_reason": null,
+      "behavioural_status": "failed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 3,
+      "vectors_failed": 8,
+      "vectors_total": 11
+    }
+  ]
+}

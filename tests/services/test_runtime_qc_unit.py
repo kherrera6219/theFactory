@@ -743,7 +743,9 @@ class TestOfflineSandboxDependencyHandling:
         assert rqca_agent._unmet_dependencies("rust", ["std"]) == []
         assert rqca_agent._unmet_dependencies("java", ["java.util"]) == []
         assert rqca_agent._unmet_dependencies("kotlin", ["org.jetbrains.kotlin:kotlin-stdlib"]) == []
+        assert rqca_agent._unmet_dependencies("kotlin", ["kotlin-stdlib"]) == []
         assert rqca_agent._unmet_dependencies("scala", ["org.scala-lang:scala3-library"]) == []
+        assert rqca_agent._unmet_dependencies("scala", ["scala3-library"]) == []
         assert rqca_agent._unmet_dependencies("zig", ["some-dep"]) == ["some-dep"]
 
     def test_gui_artifacts_are_recognised_from_deps_or_imports(self) -> None:

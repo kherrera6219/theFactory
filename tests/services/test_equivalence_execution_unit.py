@@ -506,3 +506,176 @@ def test_workspace_outside_the_shared_root_is_not_rewritten(monkeypatch) -> None
     monkeypatch.setattr(sandbox_exec, "_WORKSPACE_ROOT", "/sandbox-workspace")
     monkeypatch.setattr(sandbox_exec, "_WORKSPACE_HOST_ROOT", "/host/shared")
     assert sandbox_exec.daemon_workspace_path("/tmp/elsewhere") == "/tmp/elsewhere"
+
+
+# --- Contract-oracle equivalence edge cases (Kotlin/Scala/TypeScript) -------
+
+
+def test_resolve_scala_main_class_detects_object_package_and_at_main() -> None:
+    from orchestrator.equivalence_execution import _resolve_scala_main_class
+
+    assert (
+        _resolve_scala_main_class("object SumIntegers {\n  def main(args: Array[String]): Unit = ()\n}\n", "sum_integers")
+        == "SumIntegers"
+    )
+    assert (
+        _resolve_scala_main_class("package demo.cli\n\nobject SumIntegers extends App {\n}\n", "sum_integers")
+        == "demo.cli.SumIntegers"
+    )
+    assert (
+        _resolve_scala_main_class("@main def runSum(): Unit = println(0)\n", "sum_integers")
+        == "runSum"
+    )
+    assert _resolve_scala_main_class("def helper(): Int = 0\n", "sum_integers") == "sum_integers"
+
+
+def test_contract_equivalence_filters_kotlin_test_only_deps_and_keeps_missing_runtime(
+    monkeypatch,
+) -> None:
+    from orchestrator import equivalence_execution as ee
+    from orchestrator import rqca_agent
+
+    commands: list[str] = []
+
+    async def _docker_ok(_bin="docker"):
+        return True
+
+    async def _fake_sandbox(**kwargs):
+        commands.append(str(kwargs.get("command") or ""))
+        return sandbox_exec.SandboxResult(
+            exit_code=0,
+            stdout="0\n",
+            stderr="",
+            timed_out=False,
+            timeout_seconds=15,
+            memory_limit_mb=256,
+            base_image="img",
+        )
+
+    monkeypatch.setattr(ee, "check_docker_available", _docker_ok)
+    monkeypatch.setattr(ee, "run_in_sandbox", _fake_sandbox)
+    assert "--sloppy-imports" in rqca_agent._LANGUAGE_RUNTIMES["typescript"]["run_command"]
+
+    bundle = (
+        "## FILE src/main/kotlin/SumIntegers.kt\n"
+        "fun main() { println(0) }\n"
+        "## FILE src/test/kotlin/SumIntegersTest.kt\n"
+        "import kotlin.test.assertEquals\n"
+    )
+    vectors = {
+        "source": "llm",
+        "criteria_total": 1,
+        "vectors": [
+            {
+                "vector_id": "cv-1",
+                "kind": "cli",
+                "criterion_index": 0,
+                "argv": [],
+                "stdin": "",
+                "expected_exit_code": 0,
+                "expected_stdout": "0\n",
+            }
+        ],
+    }
+
+    report = asyncio.run(
+        ee.run_contract_equivalence(
+            mission_id="mission-kt-eq",
+            language="kotlin",
+            artifact_filename="SumIntegers.kt",
+            artifact_code=bundle,
+            contract_vectors=vectors,
+            dependencies=["kotlin-test"],
+        )
+    )
+    assert report["status"] == "passed"
+    assert report["equivalence_vectors_passed"] == 1
+    assert len(commands) == 1
+
+    blocked = asyncio.run(
+        ee.run_contract_equivalence(
+            mission_id="mission-kt-missing",
+            language="kotlin",
+            artifact_filename="SumIntegers.kt",
+            artifact_code="import io.ktor.server.*\nfun main() {}\n",
+            contract_vectors=vectors,
+            dependencies=["kotlin-test", "io.ktor:ktor-server-core"],
+        )
+    )
+    assert blocked["status"] == "skipped"
+    assert "io.ktor:ktor-server-core" in blocked["reason"]
+
+
+def test_contract_vector_stages_sibling_and_nested_paths(monkeypatch) -> None:
+    from orchestrator import equivalence_execution as ee
+
+    staged: list[str] = []
+    seen_commands: list[str] = []
+
+    async def _docker_ok(_bin="docker"):
+        return True
+
+    async def _fake_sandbox(**kwargs):
+        seen_commands.append(str(kwargs.get("command") or ""))
+        ws = Path(kwargs["workspace_dir"])
+        staged.extend(sorted(p.relative_to(ws).as_posix() for p in ws.rglob("*") if p.is_file()))
+        return sandbox_exec.SandboxResult(
+            exit_code=0,
+            stdout="0\n",
+            stderr="",
+            timed_out=False,
+            timeout_seconds=15,
+            memory_limit_mb=256,
+            base_image="img",
+        )
+
+    monkeypatch.setattr(ee, "check_docker_available", _docker_ok)
+    monkeypatch.setattr(ee, "run_in_sandbox", _fake_sandbox)
+
+    bundle = (
+        "## FILE src/cli.ts\nimport { sum } from './sum_integers';\nconsole.log(sum(''));\n"
+        "## FILE src/sum_integers.ts\nexport function sum(s: string) { return 0; }\n"
+    )
+    vector = {
+        "vector_id": "cv-1",
+        "kind": "cli",
+        "criterion_index": 0,
+        "argv": [],
+        "expected_exit_code": 0,
+        "expected_stdout": "0\n",
+    }
+    report = asyncio.run(
+        ee.run_contract_equivalence(
+            mission_id="mission-ts-nested",
+            language="typescript",
+            artifact_filename="src_cli.ts",
+            artifact_code=bundle,
+            contract_vectors={
+                "source": "llm",
+                "criteria_total": 1,
+                "vectors": [vector],
+            },
+        )
+    )
+    assert report["status"] == "passed"
+    assert "src_cli.ts" in staged
+    assert "sum_integers.ts" in staged
+    assert "--sloppy-imports" in seen_commands[0]
+
+    staged.clear()
+    outcome, _msg = asyncio.run(
+        ee._run_one_contract_vector(
+            vector=vector,
+            mission_id="mission-ts-sub",
+            artifact_filename="cli.ts",
+            primary="console.log(0)\n",
+            siblings={"utils/helper.ts": "export const x = 1;\n"},
+            run_command="env HOME=/tmp DENO_DIR=/tmp/deno deno run --quiet --sloppy-imports /workspace/cli.ts",
+            runtime_image="denoland/deno:latest",
+            docker_bin="docker",
+            language="typescript",
+        )
+    )
+    assert outcome == "passed"
+    assert "helper.ts" in staged
+    assert "utils/helper.ts" in staged

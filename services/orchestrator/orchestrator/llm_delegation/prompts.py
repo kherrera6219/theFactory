@@ -760,6 +760,19 @@ def _build_codegen_prompt(
             "files array, and leave generated_code empty. Files you do not return are kept "
             "exactly as they are. Do not return the whole tree.\n"
         )
+    ts_rule = (
+        "For TypeScript, write standard ES modules using default imports (import process from "
+        "'node:process', import fs from 'node:fs') — NEVER use CommonJS require() or "
+        "require.main === module (which throws ReferenceError in ESM/Deno runtimes), and NEVER "
+        "assign process.exitCode on an `import * as process` namespace (which throws TypeError: "
+        "Cannot assign to property 'exitCode' of [object Module]); call process.exit(0) / "
+        "process.exit(1) instead. Make any CLI entrypoint accept an optional input string or "
+        "reader callback so tests never block on fs.readFileSync(0), guard CLI execution with "
+        "ESM (e.g., comparing process.argv[1] against import.meta.url via fileURLToPath), and "
+        'set "type": "module" if emitting package.json.\n'
+        if str(target_language or "").strip().lower() == "typescript"
+        else ""
+    )
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
@@ -769,6 +782,7 @@ def _build_codegen_prompt(
         f"Mission: {contract_summary}\n"
         f"Target language: {_clean_text(target_language, max_length=32)}\n"
         f"{_language_context(target_language)}"
+        f"{ts_rule}"
         f"{knowledge_context}"
         f"{risk_context}"
         f"{hw_context}"
