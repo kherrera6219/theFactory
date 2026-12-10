@@ -151,3 +151,16 @@ def test_blocking_equivalence_failure_still_blocks_delivery() -> None:
     assert check["status"] == "fail"
     assert check["required"] is True
     assert report["blocking"] is True
+
+
+def test_secret_scan_ignores_numeric_parser_token_variables() -> None:
+    rust_code = 'let huge_token = "99999999999999999999999999999";\nfn main() {}\n'
+    report = security_compliance.build_security_compliance_report(
+        mission_id="mission-rust",
+        metadata=_metadata(rust_code),
+        enforcement_enabled=True,
+    )
+    assert report["passed"] is True
+    assert report["blocking"] is False
+    assert report["status"] == "passed"
+

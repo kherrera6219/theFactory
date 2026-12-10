@@ -754,21 +754,45 @@ async def _execute_sliced_specialist_codegen(
     if slice_outcome.get("paused") or slice_outcome.get("regressed"):
         return None, True
     merged_fields: dict[str, Any] = {}
+    fallback_filename = str(last_slice_output.get("filename") or "")
     if all_slice_files and (greenfield or bound_ws is None):
-        from ..file_tree import serialize_file_tree
+        from ..file_tree import (
+            is_test_or_config_path,
+            primary_source_filename,
+            serialize_file_tree,
+        )
 
         bundle_code = serialize_file_tree(
             [{"path": path, "content": content} for path, content in all_slice_files.items()]
+        )
+        file_entries = [{"path": path} for path in all_slice_files]
+        primary = (
+            primary_source_filename(file_entries, target_lang, fallback_filename)
+            if (not fallback_filename or is_test_or_config_path(fallback_filename))
+            else ""
         )
         # generated_code is what runtime QC, the Tester and the workspace sync
         # read, so it must carry every slice too, not just the last reply.
         merged_fields = {
             "generated_code": bundle_code,
-            "files": [{"path": path} for path in all_slice_files],
+            "files": file_entries,
             "file_count": len(all_slice_files),
+            **({"filename": primary} if primary else {}),
         }
     elif bound_ws is not None:
+        from ..file_tree import (
+            is_test_or_config_path,
+            parse_file_tree,
+            primary_source_filename,
+        )
+
         bundle_code = await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
+        if not fallback_filename or is_test_or_config_path(fallback_filename):
+            primary = primary_source_filename(
+                parse_file_tree(bundle_code), target_lang, fallback_filename
+            )
+            if primary:
+                merged_fields["filename"] = primary
     else:
         bundle_code = str(last_slice_output.get("code") or "")
     generated_output = {

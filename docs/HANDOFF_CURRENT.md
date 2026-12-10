@@ -9,22 +9,30 @@ Audience: Maintainers, operators, and AI coding agents
 
 ## Start here (2026-12-09) — state for the next session
 
-**Merged on `main`:**
-- **#736** (`384f92c`) and **#737** (`07e7bea`) are both merged on `main`, including the December 1 follow-up (greenfield preservation-gate scoping, cached runtime QC reuse on recovery, persisted slice starts/completions in Live Progress, PM clarification return-to-SOW, and the **"Continue mission"** spend-cap continuation action in `CostPanel.tsx`).
+**Merged on `main` (`6cee875`, synced with `backup/main`):**
+- **#736** (`384f92c`) and **#737** (`07e7bea`), including the December 1 follow-up.
+- **#756** (`013953c`): RQCA surgical repair `filename`/metadata preservation + `GENERATED_OUTPUT_CREATED` length fix, Missions live progress indicator (`mission-progress.ts`, `MissionProgressPanel.tsx`), app-wide `ShellFooter`, per-launch desktop secret (`MISSION_CONTROL_DESKTOP_TOKEN` / `X-Desktop-Auth`), and NSIS `route-cache` uninstall cleanup.
+- **#757** (`50c533b`) & **#758** (`6cee875`): Remediated all 14 npm Dependabot alerts (`cross-spawn`, `minimatch`, `tar`, `ws`, `@electron/asar`, `glob`, `@lhci/cli`), removed `apps/mission-control/patches/@lhci+utils+0.15.1.patch`, cleaned up unneeded local/remote branches (`0` open Dependabot alerts on GitHub).
 
-**Completed in the 2026-12-09 pass:**
-- **RQCA surgical repair `DRY_RUN` fix & `GENERATED_OUTPUT_CREATED` length (`phases_runtime.py`, `phases_build.py`):** Partial repair bundles (e.g. returning only `index.html`) now preserve `original_generated_output`'s primary `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` and update `code_length_chars` so repair re-verification does not fall back to HTML `DRY_RUN`. `GENERATED_OUTPUT_CREATED` also computes `code_length_chars` from `generated_code`/`code` when missing.
-- **Missions live "still working" indicator (`app/lib/mission-progress.ts`, `MissionProgressPanel.tsx`, `missions/page.tsx`, `missions/history/page.tsx`, `globals.css`):** Active missions now show a pulsing live indicator, total elapsed time, time in phase, an intra-phase estimated progress bar capped below the next milestone, a "Taking longer than usual" notice when a phase runs past its typical duration, and live elapsed badges on in-progress rows in Recent Missions and Mission History (terminal and completion-blocked missions stay static).
-- **App-wide footer (`app/components/shell-footer.tsx`, `app/(shell)/layout.tsx`, `globals.css`):** Added a viewport-pinned shell footer showing app version, live gateway connectivity status, and quick links to Settings, Mission History, and Audit & Compliance.
-- **Desktop security & uninstaller cleanup (`electron/main.ts`, `electron/factory-stack.ts`, `app/lib/server/operator-session.ts`, `proxy.ts`, `build/installer.nsh`):** Replaced the embedded server's blanket `OPERATOR_SESSION_BYPASS` with a per-launch random `MISSION_CONTROL_DESKTOP_TOKEN` injected via `X-Desktop-Auth` from Electron's `webRequest` hook (preserving the DNS-rebinding/CSRF origin guard in `proxy.ts`), and updated the NSIS uninstaller to remove `resources\app.asar.unpacked\.next\standalone\.next\server\route-cache`.
-- **Worktree cleanup:** Removed the clean merged `.claude/worktrees/uninstall-thefactory-app-e5feef` git worktree entry (its directory remains on disk due to Windows path length; `.claude/worktrees/thefactory-app-review-a83894` on `fix/mission-completion-and-visibility` was left untouched because it has untracked validation files and its commits were squash-merged in `#737`).
+**Completed after `6cee875` (2026-12-09 Tier 1 Specialist Validation + Rebuild/Reinstall + Screenshots):**
+- **Live 11-language Tier 1 validation (`scripts/language_coverage_batch.py`, `docs/evidence/tier1_specialist_{validation,rerun,rerun2}_20261209.json`):** Executed `sum_integers` CLI + unit test missions across all 11 Tier 1 specialists, fixed two rounds of root causes, rebuilt `orchestrator` + `mission-control` Docker images (`:latest`, `:v0.1.0`) and `theFactory-MissionControl-Setup-0.1.0.exe`, cleanly uninstalled & reinstalled locally, and verified **11/11 `COMPLETE`** (`MISSION_DELIVERED`, `generation_source: llm`):
+  - Full pass (Runtime QC `PASS (tests)` + Contract Equivalence `passed`): `python` (`12/12`), `javascript` (`2/2`), `java` (`6/6`), `csharp` (`7/7`, Rerun 1), `ruby` (`1/1`, Rerun 1), `php` (`9/9`, Rerun 2).
+  - Build + Contract Equivalence `passed` (QC `DRY_RUN` `started_only`): `rust` (`9/9`, Rerun 1) and `go` (`12/12`, Rerun 2).
+  - Runtime QC `PASS (tests)` with 3 remaining equivalence-runner quirks (all reached `COMPLETE`): `kotlin` (`0/6`, equivalence skipped on test-only `kotlin-test` dep), `typescript` (`3/10`, extensionless `./sum_integers` import in Deno on flattened `src_cli.ts`), `scala` (`0/7`, `dotty.tools.MainGenericRunner` `Ignoring spurious arguments: sum_integers`).
+- **Fixes shipped in this pass:**
+  - `services/orchestrator/orchestrator/security_compliance.py`: prevented long numeric string literals (e.g., `let huge_token = "99999999999999999999999999999";`) from triggering `secret_pattern_scan`.
+  - `services/orchestrator/orchestrator/file_tree.py`, `llm_delegation/normalizers.py`, `mission_flow_v2/phases_build.py`: added `is_test_or_config_path` / `primary_source_filename` so single-shot and sliced multi-file codegen preserve the deliverable source `filename` when later slices emit tests/configs.
+  - `services/orchestrator/orchestrator/rqca_classification.py`: recognized `org.jetbrains.kotlin:kotlin-stdlib*` and `org.scala-lang:scala{,3}-library*` as stdlib offline dependencies.
+  - `services/orchestrator/orchestrator/llm_delegation/generators_artifacts.py`, `rqca_agent.py`: added Vitest ESM/`process.exit` guidance, Go/Ruby framework hints, no build-metadata disk assertions, and removed `go test` from `_DEFAULT_TEST_COMMAND_TEMPLATES` (compiling `testing` + stdlib exceeds the hardened 64MB `/tmp` tmpfs).
+  - `apps/mission-control/Dockerfile`: removed obsolete `COPY patches ./patches`.
+  - Refreshed all 16 live README screenshots (`docs/screenshots/01-home.png`–`16-mission-detail.png`) via `apps/mission-control/scripts/capture_readme_screenshots.mjs`.
 
-**Remaining owner-gated / live-stack items:**
-1. **Verify the saved Dungeon Chomp mission & new UI paths live:** Retry delivery of `mission-2daef7f9-06ac-49b4-925a-9052e6cbffb4` via **Continue mission** in Token Usage & Cost Analysis, inspect the SOW spend-cap radio group on a live PM draft, and rerun Dungeon Chomp live once the Gemini monthly spending cap is raised/reset.
-2. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED`.
-3. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
-4. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
-5. **Dependabot PRs:** Review/merge pending `origin/dependabot/*` dependency branches when ready.
+**Remaining owner-gated / next items:**
+1. **Fix the 3 remaining equivalence-runner quirks (optional follow-up):** Exclude test-only dependencies in `equivalence_execution.py` (`kotlin` `kotlin-test`), preserve subdirectories / `.ts` resolution for multi-file TypeScript equivalence (`typescript`), and extract the Scala 3 main class/object name before invoking `scala -cp /tmp ...` (`scala`).
+2. **Validate Tier 2/3 languages (9 remaining):** `c`, `cpp`, `zig`, `r`, `matlab`, `julia`, `mathematica`, `haskell`, `ocaml` (via `scripts/language_coverage_batch.py`).
+3. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED`.
+4. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
+5. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
 
 ---
 

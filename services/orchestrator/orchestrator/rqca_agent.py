@@ -774,6 +774,9 @@ _DEFAULT_TEST_COMMAND_TEMPLATES: dict[str, str] = {
     "python": "python -m unittest discover -s /workspace -p {test_filename}",
     "javascript": "node --test /workspace/{test_filename}",
     "typescript": "node --test /workspace/{test_filename}",
+    # Go `go test` requires GOCACHE and compiling `testing` + stdlib exceeds
+    # the hardened 64MB /tmp tmpfs without a pre-warmed vendored GOCACHE image;
+    # Go therefore uses _LANGUAGE_RUNTIMES["go"] build+run and contract equivalence.
     # Both frameworks ship inside the pinned images (verified offline
     # 2026-09-27): minitest is a Ruby bundled gem, Test is a Julia stdlib.
     "ruby": "ruby -I/workspace /workspace/{test_filename}",

@@ -283,3 +283,132 @@ def test_record_specialist_generation_outcome_computes_code_length_chars(
     assert len(events) == 1
     assert events[0]["details"]["code_length_chars"] == len(generated_output["generated_code"])
 
+
+def test_normalizer_skips_test_and_config_filenames_for_primary_source() -> None:
+    normalizers = importlib.import_module("orchestrator.llm_delegation.normalizers")
+    ts_res = normalizers._normalize_codegen_result(
+        {
+            "filename": "test_sum_integers.test.ts",
+            "language": "typescript",
+            "files": [
+                {"path": "package.json", "content": '{"name": "sum"}'},
+                {"path": "src/sum_integers.ts", "content": "export function sum(s: string) { return 0; }\n"},
+                {"path": "test/sum_integers.test.ts", "content": "import { sum } from '../src/sum_integers';\n"},
+            ],
+        },
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        target_language="typescript",
+        provider="gemini",
+        model="gemini-4-argon",
+        route="primary",
+    )
+    assert ts_res is not None
+    assert ts_res["filename"] == "sum_integers.ts"
+
+    kt_res = normalizers._normalize_codegen_result(
+        {
+            "filename": "src/test/kotlin/SumIntegersTest.kt",
+            "language": "kotlin",
+            "files": [
+                {"path": "build.gradle.kts", "content": "plugins { kotlin(\"jvm\") }\n"},
+                {"path": "src/main/kotlin/SumIntegers.kt", "content": "fun sum(s: String): Long = 0L\n"},
+                {"path": "src/test/kotlin/SumIntegersTest.kt", "content": "class SumIntegersTest {}\n"},
+            ],
+        },
+        specialist_agent_id="AGENT-29-KOTLIN",
+        target_language="kotlin",
+        provider="gemini",
+        model="gemini-4-argon",
+        route="primary",
+    )
+    assert kt_res is not None
+    assert kt_res["filename"] == "SumIntegers.kt"
+
+
+def test_go_resolve_test_command_uses_build_not_go_test() -> None:
+    rqca_agent = importlib.import_module("orchestrator.rqca_agent")
+    cmd = rqca_agent._resolve_test_command(
+        filename="main.go",
+        test_filename="test_main.go",
+        language="go",
+        settings=SimpleNamespace(rqca_test_command_template="", sandbox_vendored_test_images_enabled=True),
+    )
+    assert cmd is None
+
+
+def test_sliced_codegen_preserves_primary_source_filename(monkeypatch) -> None:
+    phases_build = importlib.import_module("orchestrator.mission_flow_v2.phases_build")
+    workspace = importlib.import_module("orchestrator.workspace")
+    sliced_exec = importlib.import_module("orchestrator.sliced_execution")
+
+    monkeypatch.setattr(workspace, "ensure_mission_workspace", lambda *a, **kw: None)
+
+    async def _no_kc(**_kw):
+        return ""
+
+    monkeypatch.setattr(phases_build, "_knowledge_context_for", _no_kc)
+    monkeypatch.setattr(phases_build, "_aim_prompt_summary", lambda _m: {})
+
+    calls = {"n": 0}
+
+    async def _fake_codegen(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "filename": "sum_integers.ts",
+                "code": "## FILE sum_integers.ts\nexport function sum(s: string) { return 0; }\n",
+                "source": "llm",
+            }
+        return {
+            "filename": "sum_integers.test.ts",
+            "code": "## FILE sum_integers.test.ts\nimport { sum } from './sum_integers';\n",
+            "source": "llm",
+        }
+
+    pkg = phases_build._pkg()
+    monkeypatch.setattr(pkg, "generate_code_from_contract", _fake_codegen)
+
+    async def _fake_execute_slices(*, codegen_fn, metadata, **_kw):
+        await codegen_fn(
+            slice_spec={"id": "s1", "files": ["sum_integers.ts"]},
+            context_pack={},
+            ws=None,
+            metadata=metadata,
+        )
+        await codegen_fn(
+            slice_spec={"id": "s2", "files": ["sum_integers.test.ts"]},
+            context_pack={},
+            ws=None,
+            metadata=metadata,
+        )
+        return {"slices_completed": ["s1", "s2"]}
+
+    monkeypatch.setattr(sliced_exec, "execute_mission_slices", _fake_execute_slices)
+
+    metadata: dict = {}
+    mission = SimpleNamespace(
+        mission_id="mission-slice-ts",
+        title="sum_integers",
+        prompt="sum integers",
+        requested_target_language="typescript",
+        state="RUNNING",
+    )
+    out, paused = asyncio.run(
+        phases_build._execute_sliced_specialist_codegen(
+            mission=mission,
+            mission_id="mission-slice-ts",
+            metadata=metadata,
+            settings=SimpleNamespace(environment="development"),
+            mission_contract={},
+            normalized_plan={},
+            specialist_agent_id="AGENT-15-JAVASCRIPT",
+            target_lang="typescript",
+            port_source_logicnodes=[],
+        )
+    )
+    assert paused is False
+    assert out is not None
+    assert out["filename"] == "sum_integers.ts"
+    assert [f["path"] for f in out["files"]] == ["sum_integers.ts", "sum_integers.test.ts"]
+
+

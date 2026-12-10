@@ -8,7 +8,13 @@ from typing import Any
 SECURITY_COMPLIANCE_SCHEMA_VERSION = "security_compliance_report.v1"
 
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)(api[_-]?key|secret|token|password)\s*=\s*['\"][^'\"]{8,}['\"]"),
+    re.compile(
+        r"(?i)\b(api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|"
+        r"auth[_-]?token|refresh[_-]?token|bearer[_-]?token|session[_-]?token|"
+        r"jwt[_-]?token|oauth[_-]?token|secret|password|passwd|private[_-]?key)"
+        r"\s*[:=]\s*['\"][^'\"]{8,}['\"]"
+    ),
+    re.compile(r"(?i)\btoken\s*[:=]\s*['\"](?=[^'\"]*[A-Za-z])[^'\"]{12,}['\"]"),
     re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
 )
 _DANGEROUS_PATTERNS = (

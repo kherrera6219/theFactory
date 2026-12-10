@@ -89,6 +89,89 @@ def codegen_bundle_from_result(raw: dict[str, Any], generated_code: str) -> tupl
     return generated_code, []
 
 
+_SOURCE_EXTS_BY_LANGUAGE: dict[str, tuple[str, ...]] = {
+    "python": (".py",),
+    "javascript": (".js", ".mjs", ".cjs"),
+    "typescript": (".ts", ".tsx", ".mts"),
+    "go": (".go",),
+    "rust": (".rs",),
+    "java": (".java",),
+    "kotlin": (".kt", ".kts"),
+    "scala": (".scala",),
+    "csharp": (".cs",),
+    "c#": (".cs",),
+    "php": (".php",),
+    "ruby": (".rb",),
+    "c": (".c",),
+    "cpp": (".cpp", ".cc", ".cxx"),
+    "c++": (".cpp", ".cc", ".cxx"),
+    "r": (".r",),
+    "julia": (".jl",),
+    "haskell": (".hs",),
+    "ocaml": (".ml",),
+    "zig": (".zig",),
+}
+
+_CONFIG_FILENAMES = frozenset({
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "go.sum",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "pom.xml",
+    "composer.json",
+    "gemfile",
+    "build.sbt",
+})
+
+_CONFIG_EXTS = frozenset({".json", ".toml", ".yaml", ".yml", ".md", ".txt", ".xml", ".csproj", ".fsproj", ".lock"})
+
+
+def is_test_or_config_path(rel_path: str) -> bool:
+    """Return True when a bundle path is a test file or build/config/doc file."""
+    normalized = str(rel_path or "").replace("\\", "/").strip("/")
+    if not normalized:
+        return True
+    parts = [part.lower() for part in normalized.split("/") if part]
+    if any(part in {"test", "tests", "__tests__"} for part in parts[:-1]):
+        return True
+    name = parts[-1]
+    if name in _CONFIG_FILENAMES or name.startswith("readme"):
+        return True
+    stem, ext = os.path.splitext(name)
+    if ext in _CONFIG_EXTS:
+        return True
+    return (
+        stem.startswith("test_")
+        or stem.endswith(("_test", ".test", ".spec", "test", "tests", "suite"))
+    )
+
+
+def primary_source_filename(
+    files: list[dict[str, str]],
+    language: str,
+    fallback: str,
+) -> str:
+    """Pick the primary deliverable source filename, skipping test and config files."""
+    if not files:
+        return os.path.basename(fallback) or "generated.txt"
+    expected_exts = _SOURCE_EXTS_BY_LANGUAGE.get(str(language or "").strip().lower(), ())
+    non_test = [f for f in files if not is_test_or_config_path(f["path"])]
+    if expected_exts:
+        for item in non_test:
+            if item["path"].lower().endswith(expected_exts):
+                return os.path.basename(item["path"])
+    if non_test:
+        return os.path.basename(non_test[0]["path"])
+    return first_filename(files, fallback)
+
+
 def first_filename(files: list[dict[str, str]], fallback: str) -> str:
     if not files:
         return os.path.basename(fallback) or "generated.txt"

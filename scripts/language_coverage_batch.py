@@ -57,7 +57,17 @@ TASK = (
     "Use only the language's standard library."
 )
 
-TERMINAL = {"COMPLETE", "FAILED", "CANCELLED", "VERIFIED", "CLARIFYING"}
+TERMINAL = {"COMPLETE", "FAILED", "CANCELLED", "CLARIFYING"}
+
+
+def _is_settled(mission: dict[str, Any]) -> bool:
+    state = str(mission.get("state", "")).upper()
+    if state in TERMINAL:
+        return True
+    if state == "VERIFIED":
+        last_event = str((mission.get("metadata") or {}).get("last_chain_event_type") or "")
+        return last_event == "MISSION_COMPLETION_BLOCKED"
+    return False
 
 
 def _client() -> httpx.Client:
@@ -68,9 +78,20 @@ def _client() -> httpx.Client:
     )
 
 
-def submit(batch: str) -> int:
+def _parse_languages(raw: str | None) -> list[str]:
+    if not raw or not raw.strip():
+        return list(LANGUAGES)
+    selected = [item.strip().lower() for item in raw.split(",") if item.strip()]
+    unknown = [lang for lang in selected if lang not in LANGUAGES]
+    if unknown:
+        raise ValueError(f"Unsupported language(s): {', '.join(unknown)}")
+    return selected
+
+
+def submit(batch: str, languages: list[str] | None = None) -> int:
+    targets = languages if languages is not None else LANGUAGES
     with _client() as client:
-        for language in LANGUAGES:
+        for language in targets:
             response = client.post(
                 "/v1/missions",
                 json={
@@ -87,7 +108,7 @@ def submit(batch: str) -> int:
 
 
 def _missions(client: httpx.Client, batch: str) -> list[dict[str, Any]]:
-    response = client.get("/v1/missions", params={"limit": 500})
+    response = client.get("/v1/missions", params={"limit": 200})
     response.raise_for_status()
     body = response.json()
     records = body.get("missions", body) if isinstance(body, dict) else body
@@ -102,10 +123,21 @@ def _summarise(mission: dict[str, Any]) -> dict[str, Any]:
     qc = meta.get("runtime_qc_report") or {}
     eq = (meta.get("equivalence_report") or {}).get("behavioural") or {}
     generated = meta.get("generated_output") or {}
+    blocked_events = [
+        e.get("details") or {}
+        for e in (meta.get("chain_trace") or [])
+        if isinstance(e, dict) and e.get("event_type") == "MISSION_COMPLETION_BLOCKED"
+    ]
+    blocked = blocked_events[-1] if blocked_events else {}
     return {
         "mission_id": mission.get("mission_id"),
         "language": mission.get("requested_target_language"),
+        "specialist_agent_id": meta.get("assigned_specialist_agent_id"),
         "state": mission.get("state"),
+        "last_event": meta.get("last_chain_event_type"),
+        "failure_reason": meta.get("failure_reason"),
+        "blocked_gate": blocked.get("gate"),
+        "blocked_reason": blocked.get("reason"),
         "generation_source": generated.get("source"),
         "qc_verdict": qc.get("verdict"),
         "qc_scope": qc.get("verified_scope_detail"),
@@ -125,7 +157,7 @@ def report(batch: str, wait_minutes: float, out: str | None) -> int:
     with _client() as client:
         while True:
             missions = _missions(client, batch)
-            done = [m for m in missions if str(m.get("state", "")).upper() in TERMINAL]
+            done = [m for m in missions if _is_settled(m)]
             print(f"{datetime.now(UTC):%H:%M:%S} {len(done)}/{len(missions)} settled")
             if missions and len(done) == len(missions) or time.monotonic() > deadline:
                 break
@@ -136,13 +168,20 @@ def report(batch: str, wait_minutes: float, out: str | None) -> int:
             detailed.append(_summarise(full if isinstance(full, dict) else mission))
 
     detailed.sort(key=lambda row: LANGUAGES.index(row["language"]) if row["language"] in LANGUAGES else 99)
-    header = f"{'language':12} {'state':10} {'gen':8} {'qc':8} {'scope':12} {'behavioural':12} vectors"
+    header = (
+        f"{'language':12} {'specialist':18} {'state':10} {'gen':8} "
+        f"{'qc':8} {'scope':16} {'behavioural':12} vectors"
+    )
     print(header)
     for row in detailed:
         vectors = f"{row['vectors_passed']}/{row['vectors_total']}" if row["vectors_total"] else "-"
-        print(f"{row['language'] or '?':12} {row['state'] or '?':10} {row['generation_source'] or '-':8} "
-              f"{row['qc_verdict'] or '-':8} {row['qc_scope'] or '-':12} "
-              f"{row['behavioural_status'] or '-':12} {vectors}")
+        print(
+            f"{row['language'] or '?':12} "
+            f"{(row['specialist_agent_id'] or '-'):18} "
+            f"{row['state'] or '?':10} {row['generation_source'] or '-':8} "
+            f"{row['qc_verdict'] or '-':8} {row['qc_scope'] or '-':16} "
+            f"{row['behavioural_status'] or '-':12} {vectors}"
+        )
     if out:
         Path(out).write_text(json.dumps({
             "batch": batch,
@@ -159,13 +198,14 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     s = sub.add_parser("submit")
     s.add_argument("--batch", required=True)
+    s.add_argument("--languages", help="Comma-separated subset of languages to submit")
     r = sub.add_parser("report")
     r.add_argument("--batch", required=True)
     r.add_argument("--wait-minutes", type=float, default=0)
     r.add_argument("--out")
     args = parser.parse_args()
     if args.command == "submit":
-        return submit(args.batch)
+        return submit(args.batch, _parse_languages(args.languages))
     return report(args.batch, args.wait_minutes, args.out)
 
 

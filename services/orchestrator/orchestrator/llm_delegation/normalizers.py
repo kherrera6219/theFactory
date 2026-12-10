@@ -475,15 +475,28 @@ def _normalize_codegen_result(
 ) -> dict[str, Any] | None:
     raw_generated_code = str(raw.get("generated_code", ""))
     generated_code = _strip_code_fences(raw_generated_code)
-    from ..file_tree import codegen_bundle_from_result, first_filename
+    from ..file_tree import (
+        codegen_bundle_from_result,
+        is_test_or_config_path,
+        primary_source_filename,
+    )
 
     generated_code, tree_files = codegen_bundle_from_result(raw, generated_code)
     if len(generated_code.strip()) < 10:
         return None
     language = _clean_text(raw.get("language", target_language), max_length=32).lower()
+    raw_filename = str(raw.get("filename") or "").strip()
+    preferred_fallback = f"generated.{language or 'txt'}"
+    chosen_filename = raw_filename
+    if tree_files and (not chosen_filename or is_test_or_config_path(chosen_filename)):
+        chosen_filename = primary_source_filename(
+            tree_files,
+            language or target_language,
+            preferred_fallback,
+        )
     filename = _safe_filename(
-        raw.get("filename") or (first_filename(tree_files, "") if tree_files else ""),
-        f"generated.{language or 'txt'}",
+        chosen_filename or preferred_fallback,
+        preferred_fallback,
     )
     return {
         "schema_version": "generated_output.v1",

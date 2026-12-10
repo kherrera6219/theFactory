@@ -16,7 +16,7 @@
 
 <br/>
 
-<img src="docs/screenshots/16-mission-detail.png" alt="Mission Control detail view showing a delivered Rust mission at 100% with its full phase stepper" width="900">
+<img src="docs/screenshots/16-mission-detail.png" alt="Mission Control detail view showing a delivered Scala mission at 100% with its Live Progress card and full phase stepper" width="900">
 
 <sub><a href="#mission-control-views--operator-console">Explore all 16 Mission Control views →</a></sub>
 
@@ -25,7 +25,7 @@
 ---
 
 > **Key Architecture & Operational Highlights:**
-> - **20 Language Toolchains**: Automated syntax parsing, comment-stripped structural & AST extraction (`ast`, `esprima`, `javalang`, `go`, `haskell`, `ocaml`, `julia`, `treesitter_extractor`), and isolated test execution across 20 languages ([`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md)).
+> - **20 Language Toolchains & Validated Specialists**: Automated syntax parsing, comment-stripped structural & AST extraction (`ast`, `esprima`, `javalang`, `go`, `haskell`, `ocaml`, `julia`, `treesitter_extractor`), and isolated test execution across 20 languages ([`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md)). Live 11-language Tier 1 specialist validation (2026-12-09) achieved **11/11 `COMPLETE`** with Runtime QC `PASS` across Python, JavaScript, TypeScript, Ruby, PHP, Java, C#, Scala, and Kotlin, plus compiled sandbox + contract-oracle equivalence `PASS` across Python, JavaScript, Ruby, PHP, Rust, Go, Java, and C# ([`docs/evidence/tier1_specialist_rerun2_20261209.json`](docs/evidence/tier1_specialist_rerun2_20261209.json)).
 > - **41 Specialist Agents & Role-Scoped Harness**: Multi-agent architecture spanning conversational PM Studio (`AGENT-01-PM`), fast-path SOW routing, paradigm pods, language specialists, and bounded multi-turn `AgentHarness` tool execution.
 > - **Brownfield Workspaces, Sliced Execution & Preservation Gates**: Git-backed mission workspaces (`baseline` -> `thefactory/mission-<id>`), AST symbol/call indexing, baseline characterisation tests, enforced `PRESERVED`/`REGRESSED` gates, PORT dual-run equivalence, topological slice commits with `MIGRATION_NOTES.md`, and opt-in vaulted GitHub PR delivery.
 > - **Hardened Container Sandbox & Offline Dependency Provisioner**: Untrusted code executes in unprivileged, `--network=none`, `--read-only` Docker containers (with hardened RQCA compose isolation via `run_compose_in_sandbox`, `pids_limit: 64`, and non-root UID `65534:65534`), deterministic jsdom `browser-smoke` + `cross_file_check.py` browser app gates, test-vs-code failure triage, `/deps:ro` offline dependency caches, surgical file-level self-repair (`rqca_repair.py`), and polyglot behavioral equivalence.
@@ -573,7 +573,10 @@ Once approved, the **Audit Worker (`AGENT-13` through `AGENT-41-RQCA`)** finaliz
 ## Documentation Index & License
 
 ### Latest Release & Status
-- **Latest Application Capabilities**: Git-backed brownfield workspaces, role-scoped `AgentHarness`, offline dependency provisioning, AST repo indexing ([`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md)), baseline preservation gates & PORT dual-run equivalence, sliced execution with `MIGRATION_NOTES.md`, opt-in vaulted GitHub PR export, Next-Gen model fleet (`gemini-4-argon`, `gpt-6.1-terrea`, `claude-opus-5-5`), and full-stack security hardening (`2026-11-16`: header-only API keys, gateway SSRF/path guards, RQCA compose isolation, `xautoclaim` crash recovery, cross-process file locks, Electron IPC containment, and `0o600` local vault permissions; `2026-11-23`: Mission Control DNS-rebinding/CSRF guard and DNS-pinned HTTPS `research.fetch`).
+- **Latest Validation & Hardening (2026-12-09)**:
+  - **11-Language Tier 1 Specialist Validation**: Executed live LLM builds (`sum_integers` CLI + unit tests) across all 11 Tier 1 languages (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`), resolved two rounds of specialist/RQCA/security/codegen issues (false-positive numeric literal secret match in Rust, primary-source vs test/config filename selection across single-shot and multi-slice codegen, Kotlin/Scala Maven stdlib offline resolution, Vitest/framework test-prompt guidance, Go 64MB tmpfs handling), rebuilt and reinstalled the Windows desktop app, and verified **11/11 `COMPLETE`** ([`docs/evidence/tier1_specialist_validation_20261209.json`](docs/evidence/tier1_specialist_validation_20261209.json), [`docs/evidence/tier1_specialist_rerun_20261209.json`](docs/evidence/tier1_specialist_rerun_20261209.json), [`docs/evidence/tier1_specialist_rerun2_20261209.json`](docs/evidence/tier1_specialist_rerun2_20261209.json)).
+  - **Zero Open Security/Dependency Alerts & Refreshed UI Screenshots**: Remediated all 14 Mission Control npm Dependabot alerts (`0` open alerts across `main`, PRs `#756`–`#758`), tightened per-launch desktop auth (`MISSION_CONTROL_DESKTOP_TOKEN` / `X-Desktop-Auth`), added live intra-phase progress indicators and `ShellFooter`, and refreshed all 16 live operator screenshots (`docs/screenshots/01-home.png`–`16-mission-detail.png`).
+  - **Latest Application Capabilities**: Git-backed brownfield workspaces, role-scoped `AgentHarness`, offline dependency provisioning, AST repo indexing ([`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md)), baseline preservation gates & PORT dual-run equivalence, sliced execution with `MIGRATION_NOTES.md`, opt-in vaulted GitHub PR export, Next-Gen model fleet (`gemini-4-argon`, `gpt-6.1-terrea`, `claude-opus-5-5`), and full-stack security hardening.
 - **Release History & Engineering Status**: See [`CHANGELOG.md`](CHANGELOG.md), [`docs/CURRENT_TODO.md`](docs/CURRENT_TODO.md), [`docs/HANDOFF_CURRENT.md`](docs/HANDOFF_CURRENT.md), and [`docs/SECURITY_ALERT_REMEDIATION.md`](docs/SECURITY_ALERT_REMEDIATION.md).
 
 ### Documentation & Specifications
