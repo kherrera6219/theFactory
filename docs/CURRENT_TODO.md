@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.01
-Last updated: 2026-12-01
+Document version: 2026.12.09
+Last updated: 2026-12-09
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -25,10 +25,10 @@ as current work.
 - **Seventh rerun (2026-11-30, `mission-a6d53232`, orchestrator `ac7660f649d7` with all of the above): not a test of the fixes.** Every Gemini call returned HTTP 429 `RESOURCE_EXHAUSTED` — "Your project has exceeded its monthly spending cap" (Google AI Studio project spend cap, not a rate limit). The circuit breaker opened after 5 failures and the mission FAILED at slice 1 with "Code generation returned no files". **Blocked on the operator:** raise the Gemini project's spend cap at AI Studio (or wait for the monthly reset), then rerun to validate the sixth-rerun fixes live. Note: a spend-cap 429 is permanent for the month; retrying it 3x per call and then reporting "no files" hides the cause — worth surfacing as a provider-quota failure (follow-up).
 - **Root-cause fixes (2026-11-30, branch `claude/complete-qc-fix`, PR #737 stacked on #736 — both open 2026-12-01), replacing the rerun-by-rerun patches:** (1) sliced builds always commit into a mission workspace (empty for greenfield); (2) browser apps are gated by a deterministic jsdom smoke check (`browser-smoke`) — on rerun 6's bundle it finds the real crash `js/game.js:365 loadFloor: floorDef undefined` after Start — with model-written tests advisory once it passes; (3) a static cross-file check catches seams like `gainXP` vs `gainXp` (found exactly that, nothing else, on rerun 6's bundle); (4) failing generated tests are triaged, and wrong tests get one corrected attempt before any code repair; (5) spend cap 4x the likely quote, quote scales with file count, SOW choice "stop and ask me / keep going"; an exhausted provider account is not retried and is named in the failure. **Still open:** a "stop and ask me" pause has no resume path yet (the mission stays blocked; relaunch with "keep going"); live validation needs the Gemini project spend cap raised.
 - **Eighth rerun (2026-11-30, `mission-5875a911`, reinstalled app, orchestrator `e14378de86ad`, node sandbox `3296374542fc`):** Gemini still refused (monthly spend cap). The new quota handling worked live: one call, no retries, circuit opened at once, mission FAILED in ~4 s with "the LLM provider account is out of quota (gemini: Your project has exceeded its monthly spending cap...)". The QC fixes still await a live run once the cap is raised.
-- **Open follow-ups:** RQCA's surgical repair stopped with `dry_run` (its re-run returned `DRY_RUN`), so it never attempted to fix the failing tests — investigate why repair runs dry in the desktop stack. Cosmetic: `GENERATED_OUTPUT_CREATED` reports `code_length_chars: 0` for a files-array bundle.
+- **Open follow-ups (resolved 2026-12-09):** RQCA surgical repair now preserves the original `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` across partial repair bundles so re-QC does not degrade to HTML `DRY_RUN`; `GENERATED_OUTPUT_CREATED` now falls back to `len(generated_code or code)` for `code_length_chars`.
 - **Tests:** slice-scoped prompt, continuation joining, breaker not tripped by truncation, retry/timeout, codegen request budget, empty-slice, per-file retry, empty-codegen + planner-context, imported-source (brownfield), and Tester-framework cases; backend suite, Vitest and e2e pass. The fourth rerun's result is recorded below.
 
-**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-01)" has the open PRs (#736, then stacked #737), the Gemini spend-cap blocker, next work, and gotchas; the desktop rebuild procedure is in its 2026-11-25 block.
+**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-09)" has the current state (PRs #736/#737 merged, 2026-12-09 engineering/UI/desktop hardening pass complete, and remaining owner-gated live/release items).
 
 **COMPLETE — 2026-11-23 (later): Mission Control page-by-page review fixes and PM chat timeout.**
 - **PM chat "fallback" was a browser timeout:** `createPmFeatureContract` aborted after 30 s while a grounded, high-effort SOW takes 30–60 s (Gemini is allowed 180 s). The chat then silently substituted a Builder preview labelled "local fallback" while the real contract finished server-side seconds later. Timeouts are now aligned (gateway 220 s → Next route 230 s → browser 240 s), Chat reports a real PM failure and keeps the message instead of substituting a Builder result, and `_call_gemini` logs unparseable replies. Verified: "build me a RPG version of pac man" returned a real contract in ~35 s.
@@ -1223,11 +1223,10 @@ Mission Control file previews, and refreshed Python service base-image digests.
 
 ## Active Work Queue
 
-### Next update — resume a mission paused at the spend cap (added 2026-12-01, not started)
+### Done in `07e7bea` (Dec 1 follow-up) — resume a mission paused at the spend cap
 
-- **Problem:** with the SOW's "Stop and ask me" (`on_spend_cap: pause`, the default) a mission over its cap is parked COMPLETION_BLOCKED with `gate: spend_cap`, and there is no way to continue it — the operator has to relaunch with "Keep going".
-- **Do:** add an operator action (orchestrator route + gateway proxy + a "Continue past cap" button on the blocked mission) that records the decision and re-runs the completion gate as `over_cap_continue`.
-- **Check:** unit tests for the route and gate, and a live mission paused at the cap that completes after Continue.
+- **Problem:** with the SOW's "Stop and ask me" (`on_spend_cap: pause`, the default) a mission over its cap was parked COMPLETION_BLOCKED with `gate: spend_cap`, and there was no way to continue it without relaunching.
+- **Done:** added operator continuation route (`POST /missions/{mission_id}/spend-cap/continue`), gateway proxy, and **"Continue mission"** action in `CostPanel.tsx` that records `operator_override` and retries completion. Desktop live verification on `mission-2daef7f9-06ac-49b4-925a-9052e6cbffb4` remains pending operator launch.
 
 ### Done in PR #737 — spend cap at 4x the quote, with an operator choice to stop or continue (requested 2026-11-23)
 
@@ -1235,17 +1234,13 @@ Mission Control file previews, and refreshed Python service base-image digests.
 - **Do:** set the cap to 4x the quoted (likely) cost, and add an SOW option, "If the cap is exceeded: stop and ask me / keep going", stored on the approved SOW and honoured in `phases_runtime._prepare_runtime_qc`. "Keep going" records an over-cap warning (chain trace, alert, UI badge) instead of blocking completion. Show the cap and the chosen behaviour in the Chat SOW panel and mission detail cost panel.
 - **Check:** estimator and spend-cap unit tests for both choices, the cap shown in the SOW, and a mission that exceeds the quote completing with a warning when "keep going" is chosen.
 
-### Next update — live "still working" indicator on the Missions pages (requested 2026-11-23, not started)
+### Done (2026-12-09) — live "still working" indicator on the Missions pages
 
-- **Problem:** Chat now shows a live PM indicator (elapsed timer, current stage, estimated progress — `chat/components/PmThinkingIndicator.tsx`, `lib/pm-progress.ts`), but while a mission runs the Missions page "Mission Status" panel and the mission detail "Live Progress" panel only show a bar that jumps between fixed per-state values (`PROGRESS_BY_STATE`, e.g. RUNNING 62% → GATING 74%) and a "quiet time" counter. Nothing visibly moves during a long phase, and the recent-missions rows show no in-progress signal, so an operator can think a mission has hung.
-- **Do:** reuse the Chat pattern on `/missions` and `/missions/detail`: a pulsing live indicator, total elapsed time since the mission started, time in the current phase, the current phase/agent from the live stream, and a progress estimate that advances within a phase (capped below the next state's value, labelled as an estimate). Show a small in-progress badge with elapsed time on in-progress rows in Recent Missions and Mission History. Flag a phase that runs well past its typical duration ("taking longer than usual") instead of looking frozen.
-- **Check:** a real mission end to end (stream and poll fallback), a completion-blocked mission (must show Blocked, not a moving bar), and a finished mission (no timer).
+- **Done:** added `apps/mission-control/app/lib/mission-progress.ts` + tests and updated `MissionProgressPanel.tsx`, `missions/page.tsx`, `missions/history/page.tsx`, and `globals.css` with a pulsing live indicator, total elapsed time, time in phase, intra-phase estimated progress capped below the next milestone, slow-phase warning, and live elapsed badges on in-progress rows in Recent Missions and Mission History (terminal and completion-blocked missions stay static). Live end-to-end verification pending next live mission.
 
-### Next update — Mission Control footer (requested 2026-11-23, not started)
+### Done (2026-12-09) — Mission Control footer
 
-- **Problem:** short pages (e.g. Alerts, Performance, LogicNodes, an empty Chat) end mid-window and the rest of the screen is empty black space, so the page looks unfinished.
-- **Do:** add an app-wide footer to the shell layout (`app/(shell)/layout.tsx`) and make the main column fill the viewport (min-height so the footer sits at the bottom on short pages and after the content on long ones). Suggested content: app version, runtime status (gateway/orchestrator), and links to Settings and docs.
-- **Check:** every sidebar page at 1366 px and the 1024 px window minimum, and that the footer does not cover content or add a second scrollbar.
+- **Done:** added `apps/mission-control/app/components/shell-footer.tsx` inside `app/(shell)/layout.tsx` with `flex: 1 0 auto` on `.shell-main`, displaying app version, runtime connection status, and Settings/History/Audit links.
 
 ### Design Reconciliation & Semantic Engine Upgrade (Phases 1, 3, 4, 5, 7 done; Phase 2 partial; Phase 6 blocked)
 

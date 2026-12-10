@@ -6,6 +6,20 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Missions Live Progress, Shell Footer, RQCA Repair & Desktop Hardening (2026-12-09)
+
+#### Added
+- **Missions live "still working" indicator (`apps/mission-control/app/lib/mission-progress.ts`, `MissionProgressPanel.tsx`, `missions/page.tsx`, `missions/history/page.tsx`):** Added intra-phase estimated progress capped below the next milestone, pulsing live indicators, total elapsed time, time in phase, slow-phase warnings, and compact live elapsed badges on in-progress rows in Recent Missions and Mission History (static when terminal or completion-blocked).
+- **App-wide shell footer (`apps/mission-control/app/components/shell-footer.tsx`, `app/(shell)/layout.tsx`):** Added a viewport-pinned footer displaying Mission Control version, runtime connection status, and quick links to Settings, Mission History, and Audit & Compliance.
+
+#### Fixed
+- **RQCA surgical repair no longer degrades partial browser repairs to `DRY_RUN` (`services/orchestrator/orchestrator/mission_flow_v2/phases_runtime.py`):** Partial repair replies (e.g., returning only `index.html`) now preserve `original_generated_output`'s primary `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` and recompute `code_length_chars` before re-running runtime QC.
+- **`GENERATED_OUTPUT_CREATED` length reporting (`services/orchestrator/orchestrator/mission_flow_v2/phases_build.py`):** Falls back to `len(generated_code or code)` when `code_length_chars` is unset.
+- **NSIS uninstaller `route-cache` cleanup (`apps/mission-control/build/installer.nsh`):** Removes `resources\app.asar.unpacked\.next\standalone\.next\server\route-cache` on uninstall.
+
+#### Security
+- **Per-launch desktop auth secret (`apps/mission-control/electron/main.ts`, `electron/factory-stack.ts`, `app/lib/server/operator-session.ts`, `proxy.ts`):** Replaced the embedded server's blanket `OPERATOR_SESSION_BYPASS` with a per-launch random `MISSION_CONTROL_DESKTOP_TOKEN` attached by Electron's `webRequest` hook as `X-Desktop-Auth`, keeping the DNS-rebinding and CSRF origin guard in `proxy.ts` active.
+
 ### Runtime QC Foundations: Workspaces, Browser Smoke Gate, Spend Policy (2026-11-30)
 
 #### Changed

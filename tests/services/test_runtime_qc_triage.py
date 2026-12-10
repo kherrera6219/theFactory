@@ -129,3 +129,157 @@ def test_corrected_tests_prompt_carries_the_previous_attempt(monkeypatch) -> Non
     )
     assert "FAILED BECAUSE OF THE TESTS" in prompts[0]
     assert "OLD_TEST" in prompts[0] and "BOOM" in prompts[0] and "wrong name" in prompts[0]
+
+
+def test_surgical_repair_partial_html_preserves_original_filename_and_metadata(
+    monkeypatch,
+) -> None:
+    phases_build = importlib.import_module("orchestrator.mission_flow_v2.phases_build")
+    bundle = (
+        "## FILE index.html\n<canvas id='game'></canvas>\n"
+        "## FILE js/game.js\nexport function start() { return 1; }\n"
+    )
+    repaired_partial = "## FILE index.html\n<canvas id='game' width='320'></canvas>\n"
+    seen_qc_outputs: list[dict] = []
+
+    async def _fake_run_qc(**kwargs):
+        seen_qc_outputs.append(dict(kwargs["generated_output"]))
+        if len(seen_qc_outputs) == 1:
+            return {
+                "verdict": "FAIL",
+                "verified_scope_detail": "browser_smoke",
+                "stderr_preview": "missing width",
+                "stdout_preview": "",
+                "exit_code": 1,
+            }
+        return {"verdict": "PASS", "verified_scope_detail": "browser_smoke"}
+
+    async def _fake_codegen(**_kwargs):
+        return {
+            "source": "llm",
+            "filename": "index.html",
+            "generated_code": repaired_partial,
+            "model_provider": "gemini",
+            "model": "gemini-4-argon",
+        }
+
+    async def _fake_assess(**_kwargs):
+        return {"summary": "passed", "verdict": "PASS"}
+
+    async def _fake_pres(**_kwargs):
+        return None
+
+    fake_pkg = SimpleNamespace(
+        generate_code_from_contract=_fake_codegen,
+        storage=SimpleNamespace(
+            insert_testdata_manifest=lambda *_a, **_k: None,
+            insert_runtime_qc_report=lambda *_a, **_k: None,
+            update_mission_metadata=lambda _s, mid, meta: SimpleNamespace(
+                mission_id=mid, metadata=meta
+            ),
+        ),
+        record_audit_event=lambda *_a, **_k: asyncio.sleep(0),
+    )
+    monkeypatch.setattr(phases_runtime, "_pkg", lambda: fake_pkg)
+    monkeypatch.setattr(phases_runtime, "run_runtime_qc", _fake_run_qc)
+    monkeypatch.setattr(phases_runtime, "generate_rqca_assessment", _fake_assess)
+    monkeypatch.setattr(phases_runtime, "_evaluate_workspace_preservation", _fake_pres)
+    monkeypatch.setattr(
+        phases_runtime,
+        "_retry_with_corrected_tests",
+        lambda **kw: asyncio.sleep(0, result=kw["execution"]),
+    )
+    monkeypatch.setattr(phases_runtime, "_mission_context", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        "orchestrator.workspace.sync_generated_output_to_workspace",
+        lambda *_a, **_k: None,
+    )
+
+    metadata = {
+        "generated_output": {
+            "source": "llm",
+            "filename": "js/game.js",
+            "language": "javascript",
+            "generated_code": bundle,
+            "dependencies": ["vitest"],
+            "usage_example": "open index.html",
+            "provisioning_manifest": {"schema_version": "provisioning_manifest.v1"},
+        },
+        "integration_tests": {"source": "llm", "test_code": "expect(true).toBe(true);"},
+        "testdata_manifest": {"schema_version": "testdata_manifest.v1"},
+        "mission_contract": {"contract_summary": "Game"},
+    }
+    mission = SimpleNamespace(
+        mission_id="mission-repair",
+        prompt="build",
+        title="Game",
+        requested_target_language="javascript",
+        metadata=metadata,
+    )
+    settings = SimpleNamespace(
+        rqca_agent_enabled=True,
+        rqca_enforcement_enabled=True,
+        runtime_qc_max_repair_attempts=2,
+    )
+
+    _, allowed, report = asyncio.run(
+        phases_runtime._prepare_runtime_qc(
+            app=None,
+            settings=settings,
+            mission=mission,
+        )
+    )
+    assert allowed is True
+    assert report["verdict"] == "PASS"
+    assert len(seen_qc_outputs) == 2
+    repaired_qc_input = seen_qc_outputs[1]
+    assert repaired_qc_input["filename"] == "js/game.js"
+    assert repaired_qc_input["dependencies"] == ["vitest"]
+    assert repaired_qc_input["usage_example"] == "open index.html"
+    assert repaired_qc_input["provisioning_manifest"] == {
+        "schema_version": "provisioning_manifest.v1"
+    }
+    assert repaired_qc_input["code_length_chars"] == len(repaired_qc_input["generated_code"])
+    assert "width='320'" in repaired_qc_input["generated_code"]
+    assert "export function start()" in repaired_qc_input["generated_code"]
+    assert callable(phases_build._record_specialist_generation_outcome)
+
+
+def test_record_specialist_generation_outcome_computes_code_length_chars(
+    monkeypatch,
+) -> None:
+    phases_build = importlib.import_module("orchestrator.mission_flow_v2.phases_build")
+    monkeypatch.setattr(
+        phases_runtime,
+        "_send_beta_production_result",
+        lambda **_k: asyncio.sleep(0),
+    )
+    metadata: dict = {}
+    mission = SimpleNamespace(mission_id="mission-len", state="RUNNING")
+    generated_output = {
+        "source": "llm",
+        "filename": "index.html",
+        "language": "javascript",
+        "generated_code": "## FILE index.html\n<h1>Hi</h1>\n",
+        "files": [{"path": "index.html"}],
+    }
+    asyncio.run(
+        phases_build._record_specialist_generation_outcome(
+            mission=mission,
+            mission_id="mission-len",
+            metadata=metadata,
+            settings=SimpleNamespace(environment="development", mission_fallback_policy="auto"),
+            generated_output=generated_output,
+            specialist_agent_id="AGENT-12-JS",
+            pod_manager_agent_id="AGENT-01-PODA",
+            target_lang="javascript",
+            port_source_logicnodes=[],
+        )
+    )
+    events = [
+        e for e in metadata.get("chain_trace", [])
+        if e.get("event_type") == "GENERATED_OUTPUT_CREATED"
+    ]
+    assert len(events) == 1
+    assert events[0]["details"]["code_length_chars"] == len(generated_output["generated_code"])
+

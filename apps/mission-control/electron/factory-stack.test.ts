@@ -203,6 +203,12 @@ describe("embedded server environment", () => {
   it("forwards only what Mission Control needs", () => {
     expect(embeddedServerEnv(backend, "v").POSTGRES_PASSWORD).toBeUndefined();
   });
+
+  it("uses a per-launch desktop token instead of OPERATOR_SESSION_BYPASS when provided", () => {
+    const env = embeddedServerEnv(backend, "v", "launch-secret-123");
+    expect(env.MISSION_CONTROL_DESKTOP_TOKEN).toBe("launch-secret-123");
+    expect(env.OPERATOR_SESSION_BYPASS).toBeUndefined();
+  });
 });
 
 

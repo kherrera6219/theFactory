@@ -21,6 +21,13 @@ import {
 } from "../../lib/format";
 import { SUPPORTED_TARGET_LANGUAGES } from "../../lib/language";
 import {
+  estimatedMissionProgress,
+  formatCompactElapsed,
+  isMissionInProgress,
+  isPhaseSlow,
+} from "../../lib/mission-progress";
+import {
+  completionBlockReason,
   missionDisplayState,
   missionStateTone,
   missionTitle,
@@ -141,7 +148,32 @@ export default function MissionsPage() {
     document.querySelector(".form-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   const normalizedState = normalizeState(mission?.state);
-  const progress = PROGRESS_BY_STATE[normalizedState] ?? 0;
+  const blockReason = mission ? completionBlockReason(mission) : null;
+  const settled = !mission || isTerminalState(mission.state) || blockReason !== null;
+  const hasVisibleInProgress = recentMissions
+    .slice(0, RECENT_VISIBLE)
+    .some((item) => isMissionInProgress(item));
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (settled && !hasVisibleInProgress) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [settled, hasVisibleInProgress]);
+  const lastEventAt = events[0]?.ts ?? mission?.created_at ?? null;
+  const secondsSincePhaseStart =
+    !settled && lastEventAt
+      ? Math.max(0, Math.floor((clock - new Date(lastEventAt).getTime()) / 1000))
+      : null;
+  const secondsTotalElapsed =
+    !settled && mission?.created_at
+      ? Math.max(0, Math.floor((clock - new Date(mission.created_at).getTime()) / 1000))
+      : null;
+  const progress = mission
+    ? estimatedMissionProgress(normalizedState, secondsSincePhaseStart, settled)
+    : 0;
+  const baseProgress = PROGRESS_BY_STATE[normalizedState] ?? 0;
+  const isEstimated = !settled && progress > baseProgress;
+  const slowPhase = !settled && isPhaseSlow(normalizedState, secondsSincePhaseStart);
   const etaText = ETA_BY_STATE[normalizedState] ?? "calculating";
   const selectedMissionId = mission?.mission_id ?? null;
   const canPoll = mission !== null && !isTerminalState(mission.state);
@@ -546,6 +578,17 @@ export default function MissionsPage() {
                         <span className={`state-pill ${missionStateTone(item)}`}>
                           {missionDisplayState(item)}
                         </span>
+                        {isMissionInProgress(item) && (
+                          <span className="mission-live-badge">
+                            <span className="mission-live-pulse" aria-hidden="true" />
+                            {formatCompactElapsed(
+                              Math.max(
+                                0,
+                                Math.floor((clock - new Date(item.created_at).getTime()) / 1000),
+                              ),
+                            )}
+                          </span>
+                        )}
                         {formatDateTime(item.created_at)}
                       </span>
                     </button>
@@ -644,21 +687,44 @@ export default function MissionsPage() {
         )}
         {mission && (
           <>
-            <div className="progress-block" aria-label={`Progress ${progress}%`}>
+            <div
+              className="progress-block"
+              aria-label={`Progress ${isEstimated ? `about ${progress} percent (estimated)` : `${progress}%`}`}
+            >
               <div className="progress-meta">
-                <span>Progress</span>
-                <strong>{progress}%</strong>
+                <span className="mission-live-meta-label">
+                  {!settled && (
+                    <span className="mission-live-pulse" aria-hidden="true" />
+                  )}
+                  {blockReason
+                    ? `Blocked: ${blockReason.gate}`
+                    : slowPhase
+                      ? "Taking longer than usual"
+                      : !settled
+                        ? "Working"
+                        : "Progress"}
+                </span>
+                <strong>{isEstimated ? `~${progress}%` : `${progress}%`}</strong>
               </div>
               <div
-                className="progress-track"
+                className={`progress-track${slowPhase ? " slow" : ""}`}
                 role="progressbar"
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progress}
+                aria-valuetext={isEstimated ? `About ${progress}% (estimated)` : `${progress}%`}
               >
                 <div className="progress-fill" style={{ width: `${progress}%` }} />
               </div>
-              <p className="help-text">Estimated completion: {etaText}</p>
+              <p className="help-text">
+                {blockReason
+                  ? blockReason.reason
+                  : !settled
+                    ? `Elapsed ${formatCompactElapsed(secondsTotalElapsed)} · ${
+                        isEstimated ? `~${progress}% (estimated) · ` : ""
+                      }typical step: ${etaText}`
+                    : `Estimated completion: ${etaText}`}
+              </p>
             </div>
 
             <dl>
@@ -668,7 +734,7 @@ export default function MissionsPage() {
               </div>
               <div>
                 <dt>State</dt>
-                <dd>{humanizeState(mission.state)}</dd>
+                <dd>{missionDisplayState(mission)}</dd>
               </div>
               <div>
                 <dt>Target</dt>

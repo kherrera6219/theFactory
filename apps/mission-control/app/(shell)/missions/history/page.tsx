@@ -11,6 +11,7 @@ import { useLastRefreshed } from "../../../lib/use-last-refreshed";
 import { listMissions } from "../../../lib/api-client";
 import { downloadCsv, downloadJson, missionsToCsvRows } from "../../../lib/export";
 import { formatDateTime, isTerminalState, normalizeState } from "../../../lib/format";
+import { formatCompactElapsed, isMissionInProgress } from "../../../lib/mission-progress";
 import {
   isCompletionBlocked,
   missionDisplayState,
@@ -90,6 +91,13 @@ export default function MissionHistoryPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
   const visibleMissions = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+  const hasVisibleInProgress = visibleMissions.some((m) => isMissionInProgress(m));
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasVisibleInProgress) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasVisibleInProgress]);
 
   function handleGroupChange(group: StateGroupValue) {
     setStateGroup(group);
@@ -255,6 +263,17 @@ export default function MissionHistoryPage() {
                           <span className={`state-pill ${missionStateTone(m)}`}>
                             {missionDisplayState(m)}
                           </span>
+                          {isMissionInProgress(m) && (
+                            <span className="mission-live-badge" style={{ marginLeft: "6px" }}>
+                              <span className="mission-live-pulse" aria-hidden="true" />
+                              {formatCompactElapsed(
+                                Math.max(
+                                  0,
+                                  Math.floor((clock - new Date(m.created_at).getTime()) / 1000),
+                                ),
+                              )}
+                            </span>
+                          )}
                         </td>
                         <td className="muted">{m.mission_type ?? "—"}</td>
                         <td className="muted">{m.depth_mode ?? "—"}</td>

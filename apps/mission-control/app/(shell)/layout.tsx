@@ -7,6 +7,7 @@ import { GuidedTour } from "../components/guided-tour";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts";
 import { NotificationBell } from "../components/notification-bell";
 import { ReconnectBanner } from "../components/reconnect-banner";
+import { ShellFooter } from "../components/shell-footer";
 import { ShellHeaderMeta } from "../components/shell-header-meta";
 import { ShellNav } from "../components/shell-nav";
 
@@ -60,6 +61,8 @@ export default function ShellLayout({ children }: ShellLayoutProps) {
         <main id="main-content" className="shell-main" tabIndex={-1}>
           {children}
         </main>
+
+        <ShellFooter />
 
       </div>
 

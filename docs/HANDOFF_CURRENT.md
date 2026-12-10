@@ -1,14 +1,34 @@
 # Current Handoff
 
-Document version: 2026.12.01
-Last updated: 2026.12.01
+Document version: 2026.12.09
+Last updated: 2026.12.09
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
 
+## Start here (2026-12-09) — state for the next session
 
-## December 1 mission completion follow-up
+**Merged on `main`:**
+- **#736** (`384f92c`) and **#737** (`07e7bea`) are both merged on `main`, including the December 1 follow-up (greenfield preservation-gate scoping, cached runtime QC reuse on recovery, persisted slice starts/completions in Live Progress, PM clarification return-to-SOW, and the **"Continue mission"** spend-cap continuation action in `CostPanel.tsx`).
+
+**Completed in the 2026-12-09 pass:**
+- **RQCA surgical repair `DRY_RUN` fix & `GENERATED_OUTPUT_CREATED` length (`phases_runtime.py`, `phases_build.py`):** Partial repair bundles (e.g. returning only `index.html`) now preserve `original_generated_output`'s primary `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` and update `code_length_chars` so repair re-verification does not fall back to HTML `DRY_RUN`. `GENERATED_OUTPUT_CREATED` also computes `code_length_chars` from `generated_code`/`code` when missing.
+- **Missions live "still working" indicator (`app/lib/mission-progress.ts`, `MissionProgressPanel.tsx`, `missions/page.tsx`, `missions/history/page.tsx`, `globals.css`):** Active missions now show a pulsing live indicator, total elapsed time, time in phase, an intra-phase estimated progress bar capped below the next milestone, a "Taking longer than usual" notice when a phase runs past its typical duration, and live elapsed badges on in-progress rows in Recent Missions and Mission History (terminal and completion-blocked missions stay static).
+- **App-wide footer (`app/components/shell-footer.tsx`, `app/(shell)/layout.tsx`, `globals.css`):** Added a viewport-pinned shell footer showing app version, live gateway connectivity status, and quick links to Settings, Mission History, and Audit & Compliance.
+- **Desktop security & uninstaller cleanup (`electron/main.ts`, `electron/factory-stack.ts`, `app/lib/server/operator-session.ts`, `proxy.ts`, `build/installer.nsh`):** Replaced the embedded server's blanket `OPERATOR_SESSION_BYPASS` with a per-launch random `MISSION_CONTROL_DESKTOP_TOKEN` injected via `X-Desktop-Auth` from Electron's `webRequest` hook (preserving the DNS-rebinding/CSRF origin guard in `proxy.ts`), and updated the NSIS uninstaller to remove `resources\app.asar.unpacked\.next\standalone\.next\server\route-cache`.
+- **Worktree cleanup:** Removed the clean merged `.claude/worktrees/uninstall-thefactory-app-e5feef` git worktree entry (its directory remains on disk due to Windows path length; `.claude/worktrees/thefactory-app-review-a83894` on `fix/mission-completion-and-visibility` was left untouched because it has untracked validation files and its commits were squash-merged in `#737`).
+
+**Remaining owner-gated / live-stack items:**
+1. **Verify the saved Dungeon Chomp mission & new UI paths live:** Retry delivery of `mission-2daef7f9-06ac-49b4-925a-9052e6cbffb4` via **Continue mission** in Token Usage & Cost Analysis, inspect the SOW spend-cap radio group on a live PM draft, and rerun Dungeon Chomp live once the Gemini monthly spending cap is raised/reset.
+2. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED`.
+3. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
+4. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
+5. **Dependabot PRs:** Review/merge pending `origin/dependabot/*` dependency branches when ready.
+
+---
+
+## December 1 mission completion follow-up (merged in `07e7bea`)
 
 Dungeon Chomp rerun `mission-2daef7f9-06ac-49b4-925a-9052e6cbffb4` committed all three slices, passed browser smoke and eight Vitest tests after one repair, and spent $0.3712 against its $1.3872 cap. The completion gate blocked the run because its new Git workspace had no preservation baseline. The SOW specified greenfield. The generic runtime QC message contradicted the successful runtime verdict.
 

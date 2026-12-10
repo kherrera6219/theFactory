@@ -321,14 +321,19 @@ export function gatewayBaseUrl(backend: Record<string, string>): string {
 export function embeddedServerEnv(
   backend: Record<string, string>,
   vaultDataPath: string,
+  desktopToken?: string,
 ): Record<string, string> {
+  const trimmedToken = desktopToken?.trim() ?? "";
   const env: Record<string, string> = {
     MISSION_API_BASE_URL: gatewayBaseUrl(backend),
     NEXT_PUBLIC_API_BASE_URL: gatewayBaseUrl(backend),
     ORCHESTRATOR_INTERNAL_BASE_URL: `http://localhost:${backend.ORCHESTRATOR_HOST_PORT || "8101"}`,
-    // A single local operator on their own desktop, served over localhost:
-    // the same settings the bundled container runs with.
-    OPERATOR_SESSION_BYPASS: "true",
+    ...(trimmedToken
+      ? { MISSION_CONTROL_DESKTOP_TOKEN: trimmedToken }
+      : {
+          // Fallback for standalone invocations/tests without a desktop launch secret.
+          OPERATOR_SESSION_BYPASS: "true",
+        }),
     MISSION_CONTROL_SESSION_SECURE: "false",
     VAULT_DATA_PATH: vaultDataPath,
   };

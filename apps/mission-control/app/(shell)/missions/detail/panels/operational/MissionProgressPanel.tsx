@@ -10,6 +10,11 @@ import {
   isTerminalState,
   normalizeState,
 } from '../../../../../lib/format';
+import {
+  estimatedMissionProgress,
+  formatCompactElapsed,
+  isPhaseSlow,
+} from '../../../../../lib/mission-progress';
 import { completionBlockReason, missionDisplayState } from '../../../../../lib/mission-status';
 import { buildSliceTimelineItems } from '../../../../../lib/slice-delivery';
 import type { MissionSlicePlanItem, MissionChainEvent, MissionChainTrace, MissionEvent, MissionRecord } from '../../../../../lib/types';
@@ -179,7 +184,6 @@ export function MissionProgressPanel({
   plannedSlices,
 }: MissionProgressPanelProps) {
   const missionState = normalizeState(mission?.state);
-  const progress = PROGRESS_BY_STATE[missionState] ?? 10;
   const eta = ETA_BY_STATE[missionState] ?? "varies by mission size";
   const chainEvent = latestChainEvent(chainTrace);
   const missionEvent = latestMissionEvent(events);
@@ -218,6 +222,20 @@ export function MissionProgressPanel({
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [mission, settled]);
+  const liveSecondsInPhase = settled ? null : secondsSince(lastEventAt ?? mission?.created_at, clock);
+  const progress = estimatedMissionProgress(missionState, liveSecondsInPhase, settled);
+  const baseProgress = PROGRESS_BY_STATE[missionState] ?? 10;
+  const isEstimated = !settled && progress > baseProgress;
+  const slowPhase = !settled && isPhaseSlow(missionState, liveSecondsInPhase);
+  const effectiveActivity =
+    slowPhase && activity.tone === "live"
+      ? {
+          tone: "retrying" as const,
+          label: "Taking longer than usual",
+          detail: `${phaseName} is still running (${formatCompactElapsed(liveSecondsInPhase)} in this phase).`,
+          nextAction: "Keep monitoring; large codegen or QC steps can take several minutes.",
+        }
+      : activity;
   const slices = buildSliceTimelineItems(mission?.metadata, plannedSlices);
   const activeSlice = settled ? undefined : slices.find((slice) => slice.status === "active");
   const completedSlices = slices.filter((slice) => slice.status === "verified").length;
@@ -235,25 +253,39 @@ export function MissionProgressPanel({
         <>
           <div className="mission-progress-header">
             <div>
-              <span className={`connection-chip ${activity.tone}`}>{activity.label}</span>
+              <span className={`connection-chip ${effectiveActivity.tone}`}>
+                {!settled && effectiveActivity.tone !== "stale" && (
+                  <span className="mission-live-pulse" aria-hidden="true" />
+                )}
+                {effectiveActivity.label}
+              </span>
               <h2>{missionDisplayState(mission)}</h2>
-              <p className="muted">{activity.detail}</p>
+              <p className="muted">{effectiveActivity.detail}</p>
             </div>
-            <div className="mission-progress-percent" aria-label={`Progress ${progress}%`}>
-              {progress}%
+            <div
+              className="mission-progress-percent"
+              aria-label={`Progress ${isEstimated ? `about ${progress} percent (estimated)` : `${progress}%`}`}
+            >
+              {isEstimated ? `~${progress}%` : `${progress}%`}
             </div>
           </div>
 
           <div
-            className="mission-progress-meter"
+            className={`mission-progress-meter${slowPhase ? " slow" : ""}`}
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress}
+            aria-valuetext={isEstimated ? `About ${progress}% (estimated)` : `${progress}%`}
             aria-label="Mission progress"
           >
             <span style={{ width: `${progress}%` }} />
           </div>
+          {isEstimated && (
+            <p className="help-text" style={{ marginTop: "6px" }}>
+              ~{progress}% (estimated from {formatCompactElapsed(liveSecondsInPhase)} in {phaseName})
+            </p>
+          )}
 
           <dl className="mission-progress-facts">
             <div>
@@ -267,10 +299,16 @@ export function MissionProgressPanel({
               </div>
             )}
             {!settled && (
-              <div>
-                <dt>Elapsed</dt>
-                <dd>{formatDuration(secondsSince(mission.created_at, clock))}</dd>
-              </div>
+              <>
+                <div>
+                  <dt>Elapsed</dt>
+                  <dd>{formatDuration(secondsSince(mission.created_at, clock))}</dd>
+                </div>
+                <div>
+                  <dt>Time in phase</dt>
+                  <dd>{formatDuration(liveSecondsInPhase)}</dd>
+                </div>
+              </>
             )}
             <div>
               <dt>Last event</dt>
@@ -300,7 +338,7 @@ export function MissionProgressPanel({
             ) : null}
             <div>
               <dt>Next action</dt>
-              <dd>{activity.nextAction}</dd>
+              <dd>{effectiveActivity.nextAction}</dd>
             </div>
           </dl>
         </>

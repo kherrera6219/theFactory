@@ -231,7 +231,7 @@ a {
 }
 
 .shell-main {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 0;
   overflow-x: clip;
   padding-bottom: 24px;
@@ -3797,6 +3797,102 @@ dl.signal-grid {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pm-thinking-pulse { animation: none; }
-  .pm-thinking-meter > span { transition: none; }
+  .pm-thinking-pulse,
+  .mission-live-pulse { animation: none; }
+  .pm-thinking-meter > span,
+  .mission-progress-meter > span,
+  .progress-fill { transition: none; }
+}
+
+/* Live "still working" indicator for running missions (Missions & Detail). */
+.mission-live-pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: pm-pulse 1.2s ease-in-out infinite;
+}
+
+.connection-chip .mission-live-pulse {
+  margin-right: 6px;
+}
+
+.mission-live-meta-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mission-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #ede9fe;
+  border: 1px solid rgba(196, 181, 253, 0.55);
+  background: rgba(91, 33, 182, 0.45);
+  white-space: nowrap;
+}
+
+.mission-progress-meter.slow > span,
+.progress-track.slow .progress-fill {
+  background: var(--warning);
+}
+
+/* App-wide shell footer pinned to bottom of viewport on short pages. */
+.shell-footer {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
+.shell-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shell-footer-dot {
+  opacity: 0.5;
+}
+
+.shell-footer-status.online {
+  color: var(--success, #34d399);
+}
+
+.shell-footer-status.offline {
+  color: var(--ink-muted);
+}
+
+.shell-footer-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.shell-footer-links a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.shell-footer-links a:hover,
+.shell-footer-links a:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
 }
