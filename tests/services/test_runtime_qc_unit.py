@@ -1921,3 +1921,59 @@ def test_sandbox_exec_run_compose_in_sandbox_success_and_timeout(monkeypatch, tm
     )
     assert to_res.timed_out is True
     assert to_res.exit_code == -1
+
+
+def test_tier23_multifile_run_commands_format_and_prompt_rules() -> None:
+    """Multi-file C/C++/Haskell/OCaml runtime commands format safely, and Zig/Mathics prompts guide codegen."""
+    prompts = importlib.import_module("orchestrator.llm_delegation.prompts")
+
+    for lang, fname, stem in (
+        ("c", "main.c", "main"),
+        ("cpp", "main.cpp", "main"),
+        ("c++", "main.cpp", "main"),
+        ("haskell", "sum_integers.hs", "sum_integers"),
+        ("ocaml", "sum_integers.ml", "sum_integers"),
+        ("zig", "main.zig", "main"),
+        ("mathematica", "sum_integers.wls", "sum_integers"),
+    ):
+        cmd = rqca_agent._LANGUAGE_RUNTIMES[lang]["run_command"].format(filename=fname, stem=stem)
+        assert fname in cmd
+
+    assert "-I/workspace" in rqca_agent._LANGUAGE_RUNTIMES["c"]["run_command"]
+    assert "-I/workspace" in rqca_agent._LANGUAGE_RUNTIMES["cpp"]["run_command"]
+    assert "-i/workspace" in rqca_agent._LANGUAGE_RUNTIMES["haskell"]["run_command"]
+    assert "-v0" in rqca_agent._LANGUAGE_RUNTIMES["haskell"]["run_command"]
+    assert "ocamlc -I /tmp/oc" in rqca_agent._LANGUAGE_RUNTIMES["ocaml"]["run_command"]
+
+    zig_prompt = prompts._build_codegen_prompt(
+        mission_context={},
+        mission_contract={"contract_summary": "Sum ints"},
+        logicnodes=[],
+        target_language="zig",
+        specialist_agent_id="AGENT-23-ZIG",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-argon",
+    )
+    assert "Zig 0.13.0" in zig_prompt
+
+    math_prompt = prompts._build_codegen_prompt(
+        mission_context={},
+        mission_contract={"contract_summary": "Sum ints"},
+        logicnodes=[],
+        target_language="mathematica",
+        specialist_agent_id="AGENT-35-MATHEMATICA",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-argon",
+    )
+    assert 'ReadList["/dev/stdin", String]' in math_prompt
+    assert rqca_agent._unmet_dependencies("c", ["libc", "stdc", "stdint"]) == []
+
+    cabal_bundle = (
+        "## FILE sum-integers.cabal\nname: sum-integers\nversion: 0.1.0\n"
+        "## FILE app/Main.hs\nmodule Main where\nmain = pure ()\n"
+    )
+    filtered = rqca_agent.strip_local_bundle_dependencies(
+        ["base", "sum-integers"], cabal_bundle
+    )
+    assert filtered == ["base"]
+    assert rqca_agent._unmet_dependencies("haskell", filtered) == []

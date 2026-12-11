@@ -477,8 +477,7 @@ def _normalize_codegen_result(
     generated_code = _strip_code_fences(raw_generated_code)
     from ..file_tree import (
         codegen_bundle_from_result,
-        is_test_or_config_path,
-        primary_source_filename,
+        resolve_primary_filename,
     )
 
     generated_code, tree_files = codegen_bundle_from_result(raw, generated_code)
@@ -487,13 +486,12 @@ def _normalize_codegen_result(
     language = _clean_text(raw.get("language", target_language), max_length=32).lower()
     raw_filename = str(raw.get("filename") or "").strip()
     preferred_fallback = f"generated.{language or 'txt'}"
-    chosen_filename = raw_filename
-    if tree_files and (not chosen_filename or is_test_or_config_path(chosen_filename)):
-        chosen_filename = primary_source_filename(
-            tree_files,
-            language or target_language,
-            preferred_fallback,
-        )
+    chosen_filename = resolve_primary_filename(
+        tree_files,
+        language or target_language,
+        raw_filename,
+        preferred_fallback,
+    )
     filename = _safe_filename(
         chosen_filename or preferred_fallback,
         preferred_fallback,

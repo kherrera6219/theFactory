@@ -358,6 +358,20 @@ services:
       context: ./sandbox-images/node
     entrypoint: ["true"]
 
+  sandbox-zig:
+    profiles: ["sandbox-images"]
+    image: thefactory/sandbox-zig:1
+    build:
+      context: ./sandbox-images/zig
+    entrypoint: ["true"]
+
+  sandbox-mathematica:
+    profiles: ["sandbox-images"]
+    image: thefactory/sandbox-mathematica:1
+    build:
+      context: ./sandbox-images/mathematica
+    entrypoint: ["true"]
+
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.1.1
     environment:

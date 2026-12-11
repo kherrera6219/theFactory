@@ -47,6 +47,8 @@ export const SANDBOX_IMAGES: ReadonlyArray<{ published: string; local: string }>
   { published: "sandbox-test-r", local: "thefactory/sandbox-test-r:1" },
   { published: "sandbox-test-node", local: "thefactory/sandbox-test-node:1" },
   { published: "sandbox-csharp", local: "thefactory/sandbox-csharp:1" },
+  { published: "sandbox-zig", local: "thefactory/sandbox-zig:1" },
+  { published: "sandbox-mathematica", local: "thefactory/sandbox-mathematica:1" },
 ];
 
 export type StackPaths = {

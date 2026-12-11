@@ -157,6 +157,30 @@ CASES: dict[str, Case] = {
         ),
         bug=("return a + b;", "return a + b + 1;"),
     ),
+    "zig": Case(
+        image="thefactory/sandbox-zig:1",
+        artifact=(
+            "calc.zig",
+            "pub fn add(a: i64, b: i64) i64 { return a + b; }\n",
+        ),
+        tests=(
+            "test_calc.zig",
+            'const std = @import("std");\nconst calc = @import("calc.zig");\n\n'
+            'test "adds" { try std.testing.expectEqual(@as(i64, 5), calc.add(2, 3)); }\n',
+        ),
+        bug=("return a + b;", "return a + b + 1;"),
+    ),
+    "mathematica": Case(
+        image="thefactory/sandbox-mathematica:1",
+        artifact=("calc.wl", "addNums[a_, b_] := a + b\n"),
+        tests=(
+            "test_calc.wls",
+            'Get["/workspace/calc.wl"];\n'
+            'If[addNums[2, 3] =!= 5, WriteString["stderr", "FAIL\\n"]; Exit[1]];\n'
+            'Exit[0];\n',
+        ),
+        bug=("a + b", "a + b + 1"),
+    ),
 }
 
 

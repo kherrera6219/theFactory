@@ -38,8 +38,8 @@ are not listed as current implementation truth unless called out explicitly.
 | [ADR_DESIGN_RECONCILIATION_2026-08-01.md](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | **Governing verdict document.** Implemented / Superseded / Deferred for every design area. Outranks the numbered design corpus | All |
 | [DESIGN_TRACEABILITY.md](DESIGN_TRACEABILITY.md) | Per-design-document (01–64) status → implementing module → evidence | Maintainers, Architects, Auditors |
 | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Current implementation status, test coverage, and known gaps (refreshed 2026-12-10) | All |
-| [CURRENT_TODO.md](CURRENT_TODO.md) | Active TODO list (refreshed 2026-12-09) | Maintainers, Operators |
-| [HANDOFF_CURRENT.md](HANDOFF_CURRENT.md) | Current handoff (refreshed 2026-12-09) | Maintainers, AI coding agents |
+| [CURRENT_TODO.md](CURRENT_TODO.md) | Active TODO list (refreshed 2026-12-10) | Maintainers, Operators |
+| [HANDOFF_CURRENT.md](HANDOFF_CURRENT.md) | Current handoff (refreshed 2026-12-10) | Maintainers, AI coding agents |
 | [reviews/theFactory_Deep_Code_Review_2026-08-18.md](reviews/theFactory_Deep_Code_Review_2026-08-18.md) | Pass-2 deep review at `c1b044f`. N1–N4 actioned in `af88a79`. Electron deferred. | Maintainers, AI coding agents |
 | [WORK_QUEUE.md](WORK_QUEUE.md) | Single ordered execution queue — what is actually next | Maintainers, AI coding agents |
 | [LANGUAGE_MATURITY.md](LANGUAGE_MATURITY.md) | **Generated** per-language maturity matrix (extraction, test runner, dependency cache, equivalence). Regenerate with `scripts/generate_language_maturity.py`, which also writes the Mission Control badge source `apps/mission-control/app/lib/language-maturity.generated.json` | All |

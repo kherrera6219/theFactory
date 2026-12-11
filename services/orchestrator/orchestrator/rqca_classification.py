@@ -197,9 +197,23 @@ _STDLIB_PREFIXES: dict[str, frozenset[str]] = {
     "scala": frozenset({"scala", "java", "javax"}),
     "csharp": frozenset({"system"}),
     "c#": frozenset({"system"}),
-    "c": frozenset({"stdio", "stdlib", "string", "math", "time", "ctype", "assert"}),
-    "cpp": frozenset({"iostream", "string", "vector", "map", "stdio", "cstdlib", "cstdio"}),
-    "c++": frozenset({"iostream", "string", "vector", "map", "stdio", "cstdlib", "cstdio"}),
+    "c": frozenset({
+        "stdio", "stdlib", "string", "math", "time", "ctype", "assert",
+        "libc", "stdc", "c99", "c11", "c17", "errno", "limits", "stdbool",
+        "stdint", "stddef", "inttypes", "float",
+    }),
+    "cpp": frozenset({
+        "iostream", "string", "vector", "map", "stdio", "cstdlib", "cstdio",
+        "libstdc++", "libc++", "std", "libc", "cmath", "sstream", "fstream",
+        "iomanip", "cstdint", "climits", "cctype", "cerrno", "cstring",
+        "stdexcept", "charconv", "algorithm", "limits",
+    }),
+    "c++": frozenset({
+        "iostream", "string", "vector", "map", "stdio", "cstdlib", "cstdio",
+        "libstdc++", "libc++", "std", "libc", "cmath", "sstream", "fstream",
+        "iomanip", "cstdint", "climits", "cctype", "cerrno", "cstring",
+        "stdexcept", "charconv", "algorithm", "limits",
+    }),
     # The three below were each verified inside the pinned sandbox image with
     # --network=none on 2026-09-27. Before they existed, a Julia artifact whose
     # tests did `using Test`, a Haskell one importing `base`, and a Ruby one
@@ -258,6 +272,60 @@ _TEST_FRAMEWORK_TOKENS: dict[str, tuple[str, ...]] = {
     "haskell": ("hspec", "hunit", "quickcheck", "tasty"),
     "go": ("testify",),
 }
+
+
+_FILE_SECTION_RE = re.compile(r"^## FILE (.+)$", re.MULTILINE)
+
+
+def _normalize_pkg_token(raw_name: Any) -> set[str]:
+    text = str(raw_name or "").strip().lower()
+    if not text:
+        return set()
+    base = re.split(r"[<>=!~\[\s]+", text, maxsplit=1)[0].strip().strip("\"'")
+    if not base:
+        return set()
+    return {base, base.replace("_", "-"), base.replace("-", "_")}
+
+
+def local_bundle_package_names(bundle_text: str) -> set[str]:
+    """Extract self-declared package names from manifests inside a source bundle."""
+    text = str(bundle_text or "")
+    matches = list(_FILE_SECTION_RE.finditer(text))
+    if not matches:
+        return set()
+    names: set[str] = set()
+    for idx, match in enumerate(matches):
+        path = str(match.group(1)).strip().replace("\\", "/")
+        fname = path.rsplit("/", 1)[-1].lower()
+        start = match.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        body = text[start:end]
+        if fname.endswith(".cabal"):
+            stem = fname[: -len(".cabal")]
+            names.update(_normalize_pkg_token(stem))
+            if name_match := re.search(r"(?im)^\s*name\s*:\s*([A-Za-z0-9_.-]+)", body):
+                names.update(_normalize_pkg_token(name_match.group(1)))
+        elif fname == "package.yaml":
+            if name_match := re.search(r"(?im)^\s*name\s*:\s*[\"']?([A-Za-z0-9_.-]+)", body):
+                names.update(_normalize_pkg_token(name_match.group(1)))
+        elif fname in {"cargo.toml", "pyproject.toml"}:
+            if name_match := re.search(r'(?im)^\s*name\s*=\s*["\']([A-Za-z0-9_.-]+)["\']', body):
+                names.update(_normalize_pkg_token(name_match.group(1)))
+        elif fname == "package.json":
+            if name_match := re.search(r'"name"\s*:\s*"([^"]+)"', body):
+                names.update(_normalize_pkg_token(name_match.group(1)))
+    return names
+
+
+def strip_local_bundle_dependencies(dependencies: Any, bundle_text: str) -> list[str]:
+    """Filter dependencies that only name the bundle's own internal package."""
+    names = [str(d).strip() for d in dependencies or [] if str(d).strip()]
+    if not names:
+        return []
+    local_names = local_bundle_package_names(bundle_text)
+    if not local_names:
+        return names
+    return [dep for dep in names if not (_normalize_pkg_token(dep) & local_names)]
 
 
 def _split_test_dependencies(

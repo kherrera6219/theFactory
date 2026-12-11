@@ -2616,6 +2616,38 @@ def test_security_compliance_checks_sow_deliverable_completeness_and_dangerous_a
     assert "src/cli.py" in comp_checks["sow_deliverable_completeness"]["evidence"]["missing_files"]
 
 
+def test_security_compliance_secret_scan_ignores_multiline_token_error_messages() -> None:
+    from orchestrator.security_compliance import build_security_compliance_report
+
+    harmless = build_security_compliance_report(
+        mission_id="m-harmless",
+        metadata={
+            "generated_output": {
+                "filename": "Main.hs",
+                "generated_code": (
+                    '## FILE SumIntegers.hs\nerr = Left ("Invalid integer token: " ++ token\n'
+                    '## FILE Main.hs\nmain = putStrLn "ok"\n'
+                ),
+            }
+        },
+        enforcement_enabled=True,
+    )
+    assert harmless["security"]["checks"][0]["status"] == "pass"
+
+    real_secret = build_security_compliance_report(
+        mission_id="m-secret",
+        metadata={
+            "generated_output": {
+                "filename": "cfg.py",
+                "generated_code": 'token = "ghp_abcdef1234567890"\n',
+            }
+        },
+        enforcement_enabled=True,
+    )
+    assert real_secret["security"]["checks"][0]["status"] == "fail"
+    assert real_secret["status"] == "blocked"
+
+
 def test_call_anthropic_respects_max_tokens_and_codegen_passes_16384(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

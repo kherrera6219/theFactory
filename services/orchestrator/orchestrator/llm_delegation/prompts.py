@@ -760,19 +760,42 @@ def _build_codegen_prompt(
             "files array, and leave generated_code empty. Files you do not return are kept "
             "exactly as they are. Do not return the whole tree.\n"
         )
-    ts_rule = (
-        "For TypeScript, write standard ES modules using default imports (import process from "
-        "'node:process', import fs from 'node:fs') — NEVER use CommonJS require() or "
-        "require.main === module (which throws ReferenceError in ESM/Deno runtimes), and NEVER "
-        "assign process.exitCode on an `import * as process` namespace (which throws TypeError: "
-        "Cannot assign to property 'exitCode' of [object Module]); call process.exit(0) / "
-        "process.exit(1) instead. Make any CLI entrypoint accept an optional input string or "
-        "reader callback so tests never block on fs.readFileSync(0), guard CLI execution with "
-        "ESM (e.g., comparing process.argv[1] against import.meta.url via fileURLToPath), and "
-        'set "type": "module" if emitting package.json.\n'
-        if str(target_language or "").strip().lower() == "typescript"
-        else ""
-    )
+    norm_lang = str(target_language or "").strip().lower()
+    lang_runtime_rule = ""
+    if norm_lang == "typescript":
+        lang_runtime_rule = (
+            "For TypeScript, write standard ES modules using default imports (import process from "
+            "'node:process', import fs from 'node:fs') — NEVER use CommonJS require() or "
+            "require.main === module (which throws ReferenceError in ESM/Deno runtimes), and NEVER "
+            "assign process.exitCode on an `import * as process` namespace (which throws TypeError: "
+            "Cannot assign to property 'exitCode' of [object Module]); call process.exit(0) / "
+            "process.exit(1) instead. Make any CLI entrypoint accept an optional input string or "
+            "reader callback so tests never block on fs.readFileSync(0), guard CLI execution with "
+            "ESM (e.g., comparing process.argv[1] against import.meta.url via fileURLToPath), and "
+            'set "type": "module" if emitting package.json.\n'
+        )
+    elif norm_lang == "zig":
+        lang_runtime_rule = (
+            "For Zig, target Zig 0.13.0 stdlib APIs (`std.mem.tokenizeAny`, "
+            "`std.io.getStdIn().reader().readAllAlloc`, `std.io.getStdOut().writer()`). "
+            "Ensure the primary `.zig` file compiles and runs directly with "
+            "`zig run /workspace/<filename>` and imports any sibling helper `.zig` modules "
+            'via relative `@import("...")` in the same directory.\n'
+        )
+    elif norm_lang == "mathematica":
+        lang_runtime_rule = (
+            "For Mathematica, target Mathics3 (open-source Wolfram Language subset). For CLI "
+            'scripts reading stdin, ALWAYS use `ReadList["/dev/stdin", String]` (NEVER '
+            '`ReadString["stdin"]`, which Mathics3 leaves unevaluated, and NEVER '
+            '`ReadList["stdin", ...]`, which fails with `Read::noopen`). Note that '
+            '`ReadList["/dev/stdin", String]` returns `{}` on empty stdin (handle `{}` as 0) '
+            'and joins lines as a list of strings. Use `WriteString["stdout", ...]` / '
+            '`WriteString["stderr", ...]` or `Print[...]` and `Exit[0]` / `Exit[1]`. Prefer a '
+            "self-contained `.wls` script (or load sibling `.wl` packages from "
+            '`DirectoryName[$InputFileName]` with fallback `"/workspace"`) and stick to core '
+            "Wolfram functions (`StringSplit`, `StringTrim`, `StringMatchQ`, `ToExpression`, "
+            "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or `TestReport`.\n"
+        )
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
@@ -782,7 +805,7 @@ def _build_codegen_prompt(
         f"Mission: {contract_summary}\n"
         f"Target language: {_clean_text(target_language, max_length=32)}\n"
         f"{_language_context(target_language)}"
-        f"{ts_rule}"
+        f"{lang_runtime_rule}"
         f"{knowledge_context}"
         f"{risk_context}"
         f"{hw_context}"

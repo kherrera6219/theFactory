@@ -107,6 +107,12 @@ jobs:
           - service: sandbox-csharp
             context: deploy/sandbox-images/csharp
             dockerfile: deploy/sandbox-images/csharp/Dockerfile
+          - service: sandbox-zig
+            context: deploy/sandbox-images/zig
+            dockerfile: deploy/sandbox-images/zig/Dockerfile
+          - service: sandbox-mathematica
+            context: deploy/sandbox-images/mathematica
+            dockerfile: deploy/sandbox-images/mathematica/Dockerfile
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

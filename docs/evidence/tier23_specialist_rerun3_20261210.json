@@ -1,0 +1,28 @@
+{
+  "batch": "tier23-spec-rerun3-2026-12-10",
+  "captured_at": "2026-12-11T07:05:40.174468+00:00",
+  "task": "Build a small command-line program named sum_integers. It reads whitespace-separated integers from standard input and prints their sum on a single line to standard output, then exits with code 0.\nAcceptance criteria:\n1. Empty input prints 0.\n2. The input `1 2 3` prints 6.\n3. Negative numbers are supported: `-5 10` prints 5.\n4. Numbers may be separated by spaces, tabs or newlines.\n5. A token that is not an integer (for example `abc`) prints an error message to standard error and exits with code 1.\nKeep the summing logic in its own function and include unit tests for it. Use only the language's standard library.",
+  "missions": [
+    {
+      "mission_id": "mission-366cb18a-3d15-424e-957b-69f5e4067206",
+      "language": "haskell",
+      "specialist_agent_id": "AGENT-37-HASKELL",
+      "state": "COMPLETE",
+      "last_event": "MISSION_DELIVERED",
+      "failure_reason": null,
+      "blocked_gate": null,
+      "blocked_reason": null,
+      "generation_source": "llm",
+      "qc_verdict": "DRY_RUN",
+      "qc_scope": "started_only",
+      "qc_execution": "docker_live",
+      "qc_image": "haskell:9.6-slim",
+      "qc_reason": null,
+      "behavioural_status": "passed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 12,
+      "vectors_failed": 0,
+      "vectors_total": 12
+    }
+  ]
+}

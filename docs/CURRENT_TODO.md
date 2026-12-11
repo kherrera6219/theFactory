@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.09
-Last updated: 2026-12-09
+Document version: 2026.12.10
+Last updated: 2026-12-10
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -12,6 +12,10 @@ as current work.
 ---
 
 ## Current Status
+
+**COMPLETE — 2026-12-10: Tier 2/3 Specialist Validation (20/20 All-Language Equivalence Passed) & Blocked-Mission Cleanup.**
+- **Live 9-Language Tier 2/3 Validation (`tier23-spec-validation-2026-12-10` through `tier23-spec-rerun3-2026-12-10`):** Completed end-to-end live `sum_integers` validation across all 9 Tier 2/3 languages (`r` `12/12`, `julia` `8/8`, `matlab` `7/7`, `cpp` `7/7`, `zig` `8/8`, `mathematica` `11/11`, `ocaml` `8/8`, `c` `7/7`, `haskell` `12/12`), achieving **20/20** all-language specialist coverage (`COMPLETE` + `contract_oracle` behavioural equivalence `passed`) alongside **0** completion-blocked missions (`missions-completion-blocked` alert cleared).
+- **Fixes shipped:** Native build-file filtering (`Makefile`, `CMakeLists.txt`, `build.zig`, `dune-project`, `.cabal`) and PascalCase/folder `Test*` filtering (`file_tree.py`, `normalizers.py`, `phases_build.py`), multi-file C/C++/Haskell(`-v0`)/OCaml compilation (`rqca_agent.py`), `libc`/stdlib and `.cabal` local package filtering (`rqca_classification.py`, `equivalence_execution.py`), single-line `_SECRET_PATTERNS` (`security_compliance.py`), and pinned `thefactory/sandbox-zig:1` (`0.13.0`) & `thefactory/sandbox-mathematica:1` (Mathics3) images + codegen hints (`prompts.py`, `factory-stack.ts`, `ci.yml`, `release.yml`, `verify_sandbox_images.py`).
 
 **COMPLETE — 2026-12-09: Tier 1 Specialist Validation, Dependency Remediation & Screenshots.**
 - **Security & Dependabot (`#756`–`#758`, `6cee875`):** Remediated all 14 Mission Control npm Dependabot alerts (`cross-spawn`, `minimatch`, `tar`, `ws`, `@electron/asar`, `glob`, `@lhci/cli`), removed obsolete `@lhci/utils` patch, removed stale `COPY patches ./patches` in `apps/mission-control/Dockerfile`, pruned stale branches, and synced `main` & `backup/main` (`0` open Dependabot alerts).
@@ -32,7 +36,7 @@ as current work.
 - **Open follow-ups (resolved 2026-12-09):** RQCA surgical repair now preserves the original `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` across partial repair bundles so re-QC does not degrade to HTML `DRY_RUN`; `GENERATED_OUTPUT_CREATED` now falls back to `len(generated_code or code)` for `code_length_chars`.
 - **Tests:** slice-scoped prompt, continuation joining, breaker not tripped by truncation, retry/timeout, codegen request budget, empty-slice, per-file retry, empty-codegen + planner-context, imported-source (brownfield), and Tester-framework cases; backend suite, Vitest and e2e pass. The fourth rerun's result is recorded below.
 
-**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-09)" has the current state (PRs #736/#737 merged, 2026-12-09 engineering/UI/desktop hardening pass complete, and remaining owner-gated live/release items).
+**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-10)" has the current state (all 20/20 languages live-validated, blocked-missions alert cleared, PRs #736/#737/#756–#762 merged, and remaining owner-gated benchmark/release items).
 
 **COMPLETE — 2026-11-23 (later): Mission Control page-by-page review fixes and PM chat timeout.**
 - **PM chat "fallback" was a browser timeout:** `createPmFeatureContract` aborted after 30 s while a grounded, high-effort SOW takes 30–60 s (Gemini is allowed 180 s). The chat then silently substituted a Builder preview labelled "local fallback" while the real contract finished server-side seconds later. Timeouts are now aligned (gateway 220 s → Next route 230 s → browser 240 s), Chat reports a real PM failure and keeps the message instead of substituting a Builder result, and `_call_gemini` logs unparseable replies. Verified: "build me a RPG version of pac man" returned a real contract in ~35 s.

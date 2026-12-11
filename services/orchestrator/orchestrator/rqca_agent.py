@@ -32,6 +32,7 @@ from .rqca_classification import (  # noqa: F401
     _split_test_dependencies,
     _unmet_dependencies,
     classify_unmet_dependencies,
+    strip_local_bundle_dependencies,
 )
 from .sandbox_exec import (
     MAX_MEMORY_MB as _SHARED_MAX_MEMORY_MB,
@@ -148,29 +149,57 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
     },
     "ocaml": {
         # The opam switch is not on PATH once the image entrypoint is bypassed.
+        # Stage all non-test .ml/.mli modules into /tmp/oc and compile them in
+        # dependency-friendly order with the primary entrypoint last.
         "base_image": "ocaml/opam:debian-12-ocaml-5.1@sha256:441d5fcf1d8d9d1ffab06b651f6bf9f87c4562c3b9d7adf774dbb876d503acc5",
         "run_command": (
             "export HOME=/tmp; export PATH=/home/opam/.opam/5.1/bin:$PATH; "
-            "ocaml /workspace/{filename}"
+            "mkdir -p /tmp/oc; cp /workspace/*.ml /workspace/*.mli /tmp/oc/ 2>/dev/null || true; "
+            'srcs=""; for f in /tmp/oc/*.ml; do [ -f "$f" ] || continue; '
+            'b=$(basename "$f"); [ "$b" = "{filename}" ] && continue; '
+            'case "$b" in test_*|*_test.ml|*_tests.ml|*Test.ml) continue;; esac; '
+            'iface="$(dirname "$f")/$(basename "$f" .ml).mli"; '
+            '[ -f "$iface" ] && srcs="$srcs $iface"; srcs="$srcs $f"; done; '
+            "ocamlc -I /tmp/oc -o /tmp/a.out $srcs /tmp/oc/{filename} && /tmp/a.out"
         ),
     },
     # -- compiled ------------------------------------------------------------
     "c": {
         "base_image": "gcc:13-bookworm",
         "run_command": (
-            "gcc -Wall -Wextra -o /tmp/a.out /workspace/{filename} && /tmp/a.out"
+            'srcs="/workspace/{filename}"; '
+            'for f in /workspace/*.c; do [ -f "$f" ] || continue; '
+            'b=$(basename "$f"); [ "$b" = "{filename}" ] && continue; '
+            'case "$b" in test_*|*_test.c|*_tests.c|*Test.c) continue;; esac; '
+            "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+            'srcs="$srcs $f"; done; '
+            "gcc -Wall -Wextra -I/workspace -o /tmp/a.out $srcs && /tmp/a.out"
         ),
     },
     "cpp": {
         "base_image": "gcc:13-bookworm",
         "run_command": (
-            "g++ -std=c++20 -Wall -Wextra -o /tmp/a.out /workspace/{filename} && /tmp/a.out"
+            'srcs="/workspace/{filename}"; '
+            'for f in /workspace/*.cpp /workspace/*.cc /workspace/*.cxx; do '
+            '[ -f "$f" ] || continue; '
+            'b=$(basename "$f"); [ "$b" = "{filename}" ] && continue; '
+            'case "$b" in test_*|*_test.*|*_tests.*|*Test.*) continue;; esac; '
+            "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+            'srcs="$srcs $f"; done; '
+            "g++ -std=c++20 -Wall -Wextra -I/workspace -o /tmp/a.out $srcs && /tmp/a.out"
         ),
     },
     "c++": {
         "base_image": "gcc:13-bookworm",
         "run_command": (
-            "g++ -std=c++20 -Wall -Wextra -o /tmp/a.out /workspace/{filename} && /tmp/a.out"
+            'srcs="/workspace/{filename}"; '
+            'for f in /workspace/*.cpp /workspace/*.cc /workspace/*.cxx; do '
+            '[ -f "$f" ] || continue; '
+            'b=$(basename "$f"); [ "$b" = "{filename}" ] && continue; '
+            'case "$b" in test_*|*_test.*|*_tests.*|*Test.*) continue;; esac; '
+            "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+            'srcs="$srcs $f"; done; '
+            "g++ -std=c++20 -Wall -Wextra -I/workspace -o /tmp/a.out $srcs && /tmp/a.out"
         ),
     },
     "rust": {
@@ -185,7 +214,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "zig": {
-        "base_image": "euantorano/zig:master@sha256:fc57f6939ebd938b0219b78f3f4dbd8bdb3ebb52ee3d756d2abbbfae0057f3bb",
+        "base_image": "thefactory/sandbox-zig:1",
         "run_command": (
             "env HOME=/tmp zig run /workspace/{filename} "
             "--cache-dir /tmp/zig-cache --global-cache-dir /tmp/zig-global"
@@ -194,7 +223,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
     "haskell": {
         "base_image": "haskell:9.6-slim",
         "run_command": (
-            "env HOME=/tmp ghc -outputdir /tmp -o /tmp/a.out /workspace/{filename} "
+            "env HOME=/tmp ghc -v0 -i/workspace -outputdir /tmp -o /tmp/a.out /workspace/{filename} "
             "&& /tmp/a.out"
         ),
     },
@@ -235,7 +264,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         # exited 0. An exit-code-only verdict would therefore return a FALSE
         # PASS -- strictly worse than the DRY_RUN it replaces, because it would
         # assert a verification that never happened.
-        "base_image": "mathicsorg/mathics:latest@sha256:4c6b5cbe02f38ed8980fd4acbac91bb5ac8f3538cafb8c43150d30ca3090fb4e",
+        "base_image": "thefactory/sandbox-mathematica:1",
         "run_command": "env HOME=/tmp mathics --quiet --file /workspace/{filename}",
         "runtime_substitute": "mathics",
         "verified_scope": "wolfram-language-subset",
@@ -1156,8 +1185,12 @@ async def _run_runtime_qc_core(
 
     # GUI/library/server/interactive cannot be judged by run-to-exit. Prefer
     # unit tests when present; otherwise parse-or-compile, or DRY_RUN.
+    bundle_raw = str(generated_output.get("generated_code") or "")
+    filtered_deps = strip_local_bundle_dependencies(
+        generated_output.get("dependencies"), bundle_raw
+    )
     declared_dependencies, test_only_dependencies = _split_test_dependencies(
-        normalized_language, generated_output.get("dependencies"), code
+        normalized_language, filtered_deps, code
     )
     artifact_class = _classify_artifact(
         dependencies=declared_dependencies,
