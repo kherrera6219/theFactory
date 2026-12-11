@@ -9,7 +9,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $backupDir = Join-Path $root "backups"
-New-Item -ItemType Directory -Path $backupDir -Force > $null
+[System.IO.Directory]::CreateDirectory($backupDir) | Out-Null
 
 $timestamp = if ($Timestamp) { $Timestamp } else { Get-Date -Format "yyyyMMdd_HHmmss" }
 $backupPath = Join-Path $backupDir "ulr_$timestamp.sql"

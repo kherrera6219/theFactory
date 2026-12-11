@@ -45,6 +45,7 @@ def _cleanup_backup_artifacts(backup_path: Path, backups_dir: Path) -> None:
 def test_backup_script_dry_run_creates_sql_artifact() -> None:
     timestamp = f"20990101_{uuid.uuid4().hex[:8]}"
     backups_dir = ROOT / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
     backup_path = backups_dir / f"ulr_{timestamp}.sql"
     _cleanup_backup_artifacts(backup_path, backups_dir)
 
@@ -63,7 +64,10 @@ def test_backup_script_dry_run_creates_sql_artifact() -> None:
 def test_dr_drill_dry_run_executes_without_runtime_dependencies() -> None:
     timestamp = f"20990101_{uuid.uuid4().hex[:8]}"
     backups_dir = ROOT / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
     backup_path = backups_dir / f"ulr_{timestamp}.sql"
+    reports_dir = ROOT / "reports"
+    reports_existed = reports_dir.exists()
     _cleanup_backup_artifacts(backup_path, backups_dir)
 
     try:
@@ -77,3 +81,9 @@ def test_dr_drill_dry_run_executes_without_runtime_dependencies() -> None:
         assert backup_path.exists()
     finally:
         _cleanup_backup_artifacts(backup_path, backups_dir)
+        (reports_dir / "dr-drill-latest.json").unlink(missing_ok=True)
+        if not reports_existed and reports_dir.exists():
+            try:
+                reports_dir.rmdir()
+            except OSError:
+                pass

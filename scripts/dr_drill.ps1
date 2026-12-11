@@ -1,4 +1,4 @@
-# SUPERSEDED: This script validates readiness/backup/mission-table checks and now
+﻿# SUPERSEDED: This script validates readiness/backup/mission-table checks and now
 # throws (rather than silently continuing) on a real failure in any of them, but it
 # still does not exercise an actual disaster/restore cycle. It is retained only for
 # Windows operators who specifically need the PowerShell path (`make dr-ps1`). The
@@ -64,7 +64,7 @@ else {
 $ended = Get-Date
 $duration = [math]::Round(($ended - $started).TotalSeconds, 2)
 $reportDir = Join-Path $root "reports"
-New-Item -ItemType Directory -Path $reportDir -Force > $null
+[System.IO.Directory]::CreateDirectory($reportDir) | Out-Null
 $reportPath = Join-Path $reportDir "dr-drill-latest.json"
 $manifestPath = "$($latestBackup.FullName).json"
 $report = @{
