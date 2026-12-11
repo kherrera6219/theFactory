@@ -431,3 +431,86 @@ def test_primary_source_filename_prefers_cli_entrypoint_over_helper() -> None:
     assert file_tree.primary_source_filename(files, "typescript", "sum.test.ts") == "sum_integers.ts"
 
 
+def test_file_tree_skips_native_build_configs_and_ranks_tier23_entrypoints() -> None:
+    file_tree = importlib.import_module("orchestrator.file_tree")
+
+    for cfg in ("Makefile", "CMakeLists.txt", "build.zig", "dune-project", "sum.cabal"):
+        assert file_tree.is_test_or_config_path(cfg) is True
+
+    # C / C++: Makefile skipped and `int main` beats library file
+    c_files = [
+        {"path": "Makefile", "content": "all:\n\tgcc main.c sum.c\n"},
+        {"path": "sum.c", "content": "int add(int a, int b) { return a + b; }\n"},
+        {"path": "main.c", "content": "#include <stdio.h>\nint main(void) { return 0; }\n"},
+        {"path": "test_sum.c", "content": "int main(void) { return 0; }\n"},
+    ]
+    assert file_tree.resolve_primary_filename(c_files, "c", "Makefile", "generated.c") == "main.c"
+
+    cpp_files = [
+        {"path": "Makefile", "content": "all:\n\tg++ main.cpp sum.cpp\n"},
+        {"path": "sum.cpp", "content": "int add(int a, int b) { return a + b; }\n"},
+        {"path": "main.cpp", "content": "#include <iostream>\nint main() { return 0; }\n"},
+        {"path": "test_sum.cpp", "content": "int main() { return 0; }\n"},
+    ]
+    assert file_tree.resolve_primary_filename(cpp_files, "cpp", "Makefile", "generated.cpp") == "main.cpp"
+
+    # Haskell: Main module replaces SumIntegers library even if LLM chose SumIntegers.hs
+    hs_files = [
+        {"path": "SumIntegers.hs", "content": "module SumIntegers where\nf x = x\n"},
+        {
+            "path": "sum_integers.hs",
+            "content": "module Main (main) where\nmain :: IO ()\nmain = getContents >>= print\n",
+        },
+        {"path": "sum_integers_test.hs", "content": "module Main (main) where\nmain = pure ()\n"},
+    ]
+    assert (
+        file_tree.resolve_primary_filename(hs_files, "haskell", "SumIntegers.hs", "generated.hs")
+        == "sum_integers.hs"
+    )
+
+    # OCaml: CLI `let () =` + `input stdin` replaces helper `sum_lib.ml`
+    ml_files = [
+        {"path": "sum_lib.ml", "content": "let add a b = a + b\n"},
+        {
+            "path": "sum_integers.ml",
+            "content": "let () = let _ = input stdin in print_newline ()\n",
+        },
+        {"path": "test_sum_integers.ml", "content": "let () = assert true\n"},
+    ]
+    assert (
+        file_tree.resolve_primary_filename(ml_files, "ocaml", "sum_lib.ml", "generated.ml")
+        == "sum_integers.ml"
+    )
+
+    # Mathematica: executable .wls script replaces .wl package
+    wl_files = [
+        {"path": "SumIntegers.wl", "content": 'BeginPackage["SumIntegers`"];\nEndPackage[];\n'},
+        {
+            "path": "sum_integers.wls",
+            "content": 'lines = ReadList["/dev/stdin", String];\nWriteString["stdout", "0\\n"];\nExit[0];\n',
+        },
+        {"path": "test_sum_integers.wls", "content": 'Exit[0];\n'},
+    ]
+    assert (
+        file_tree.resolve_primary_filename(
+            wl_files, "mathematica", "SumIntegers.wl", "generated.mathematica"
+        )
+        == "sum_integers.wls"
+    )
+
+    assert file_tree.is_test_or_config_path("TestMain.hs") is True
+    assert file_tree.is_test_or_config_path("testimonial.py") is False
+    cabal_hs_files = [
+        {"path": "sum-integers.cabal", "content": "name: sum-integers\n"},
+        {"path": "src/SumIntegers.hs", "content": "module SumIntegers where\nf x = x\n"},
+        {"path": "app/Main.hs", "content": "module Main (main) where\nmain :: IO ()\nmain = pure ()\n"},
+        {"path": "test/TestMain.hs", "content": "module Main (main) where\nmain :: IO ()\nmain = pure ()\n"},
+    ]
+    assert (
+        file_tree.resolve_primary_filename(
+            cabal_hs_files, "haskell", "TestMain.hs", "generated.haskell"
+        )
+        == "Main.hs"
+    )
+
+

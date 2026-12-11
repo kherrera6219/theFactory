@@ -1,0 +1,49 @@
+{
+  "batch": "tier23-spec-rerun2-2026-12-10",
+  "captured_at": "2026-12-11T07:00:59.707430+00:00",
+  "task": "Build a small command-line program named sum_integers. It reads whitespace-separated integers from standard input and prints their sum on a single line to standard output, then exits with code 0.\nAcceptance criteria:\n1. Empty input prints 0.\n2. The input `1 2 3` prints 6.\n3. Negative numbers are supported: `-5 10` prints 5.\n4. Numbers may be separated by spaces, tabs or newlines.\n5. A token that is not an integer (for example `abc`) prints an error message to standard error and exits with code 1.\nKeep the summing logic in its own function and include unit tests for it. Use only the language's standard library.",
+  "missions": [
+    {
+      "mission_id": "mission-07233662-b08c-495c-9e01-a8bfb6d5f721",
+      "language": "c",
+      "specialist_agent_id": "AGENT-20-C",
+      "state": "COMPLETE",
+      "last_event": "MISSION_DELIVERED",
+      "failure_reason": null,
+      "blocked_gate": null,
+      "blocked_reason": null,
+      "generation_source": "llm",
+      "qc_verdict": "DRY_RUN",
+      "qc_scope": "started_only",
+      "qc_execution": "docker_live",
+      "qc_image": "gcc:13-bookworm",
+      "qc_reason": null,
+      "behavioural_status": "passed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 7,
+      "vectors_failed": 0,
+      "vectors_total": 7
+    },
+    {
+      "mission_id": "mission-3c7a5260-cd94-4dd1-a8ce-c5f9de6b2bde",
+      "language": "haskell",
+      "specialist_agent_id": "AGENT-37-HASKELL",
+      "state": "FAILED",
+      "last_event": "MISSION_SECURITY_COMPLIANCE_BLOCKED",
+      "failure_reason": null,
+      "blocked_gate": null,
+      "blocked_reason": null,
+      "generation_source": "llm",
+      "qc_verdict": null,
+      "qc_scope": null,
+      "qc_execution": null,
+      "qc_image": null,
+      "qc_reason": null,
+      "behavioural_status": "failed",
+      "behavioural_basis": "contract_oracle",
+      "vectors_passed": 0,
+      "vectors_failed": 7,
+      "vectors_total": 7
+    }
+  ]
+}

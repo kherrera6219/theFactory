@@ -6,6 +6,18 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Tier 2/3 Specialist Validation & 20/20 All-Language Equivalence (2026-12-10)
+
+#### Added
+- **Pinned Zig 0.13.0 & Mathics3 sandbox images (`deploy/sandbox-images/zig/`, `deploy/sandbox-images/mathematica/`, `deploy/docker-compose.yaml`, `Makefile`, `apps/mission-control/electron/factory-stack.ts`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/verify_sandbox_images.py`):** Replaced floating `euantorano/zig:master` (whose stdlib drifted) with SHA-256-pinned `thefactory/sandbox-zig:1` (Zig `0.13.0`), and wrapped `mathicsorg/mathics:latest` in `thefactory/sandbox-mathematica:1` with `chmod a+rX /home/ubuntu` so `mathics` imports cleanly under the hardened `--user=65534:65534` sandbox. Added Zig `0.13.0` and Mathics3 (`ReadList["/dev/stdin", String]`) codegen rules in `services/orchestrator/orchestrator/llm_delegation/prompts.py`.
+- **Live Tier 2/3 specialist validation evidence (`docs/evidence/tier23_specialist_validation_20261210.json`, `tier23_specialist_rerun_20261210.json`, `tier23_specialist_rerun2_20261210.json`, `tier23_specialist_rerun3_20261210.json`):** Validated all 9 remaining languages (`r` `12/12`, `julia` `8/8`, `matlab` `7/7`, `cpp` `7/7`, `zig` `8/8`, `mathematica` `11/11`, `ocaml` `8/8`, `c` `7/7`, `haskell` `12/12`), completing **20/20** live specialist languages (`COMPLETE` + `contract_oracle` behavioural equivalence `passed`) and clearing all historical completion-blocked missions (`0` open `missions-completion-blocked` alerts).
+
+#### Fixed
+- **Native build-file & PascalCase test filtering + Tier 2/3 entrypoint scoring (`services/orchestrator/orchestrator/file_tree.py`, `llm_delegation/normalizers.py`, `mission_flow_v2/phases_build.py`):** Added `Makefile`, `CMakeLists.txt`, `meson.build`, `build.zig`, `build.zig.zon`, `dune`, `dune-project`, `package.yaml`, `stack.yaml`, `cabal.project`, `.cabal`, `.mk`, `.cmake`, and PascalCase `Test*` / `test/` bundle-item checks (`resolve_primary_filename`) plus C/C++, Haskell, OCaml, and `.wls` entrypoint scoring.
+- **Multi-file C/C++/Haskell/OCaml runtime execution (`services/orchestrator/orchestrator/rqca_agent.py`):** Compiled and linked non-test sibling `.c` / `.cpp` files (`-I/workspace`), added `ghc -v0 -i/workspace` so Haskell compiler progress banners do not pollute CLI stdout, and compiled staged non-test `.ml`/`.mli` OCaml modules via `ocamlc -I /tmp/oc`.
+- **C/C++ stdlib & self-declared local package filtering (`services/orchestrator/orchestrator/rqca_classification.py`, `equivalence_execution.py`):** Added `libc`, `stdc`, etc. to `_STDLIB_PREFIXES["c"]`/`"cpp"` and filtered local bundle package names declared in `.cabal`, `package.yaml`, `Cargo.toml`, `pyproject.toml`, and `package.json` (`strip_local_bundle_dependencies`).
+- **Cross-file `_SECRET_PATTERNS` false positive (`services/orchestrator/orchestrator/security_compliance.py`):** Restricted secret pattern matches to single lines (`[^\r\n]`) and matching quotes so strings like `"Invalid integer token: " ++ token` never match across multi-file bundles.
+
 ### Tier 1 Specialist Equivalence Runners & Prompts (2026-12-09 — 11/11 Complete & Equivalence Passed)
 
 #### Added

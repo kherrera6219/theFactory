@@ -15,6 +15,8 @@ at a pinned version, verified by checksum at build time.
 | `thefactory/sandbox-test-r:1` | `r-base:4.4.1` | testthat, from a dated Posit Package Manager CRAN snapshot |
 | `thefactory/sandbox-csharp:1` | `mcr.microsoft.com/dotnet/sdk:10.0` | .NET 10 LTS console host + xUnit 2.9.3, restored at build time; also C#'s *runtime* (`run-program`) |
 | `thefactory/sandbox-test-node:1` | `node:20-slim` | vitest 4.1.12 + jsdom 29.1.1 (DOM tests) + typescript 5.9.3, from a committed lockfile resolved with `npm install --package-lock-only --before=<date>`; also `/opt/factory/browser-smoke <page.html>`, the jsdom smoke check that gates generated browser apps |
+| `thefactory/sandbox-zig:1` | `python:3.11-slim` + Zig `0.13.0` tarball | Pinned Zig 0.13.0 toolchain and offline `zig test` runner |
+| `thefactory/sandbox-mathematica:1` | `mathicsorg/mathics:latest` (digest-pinned) | Mathics3 Wolfram-subset runtime with non-root permissions on `/home/ubuntu` |
 
 Each image carries `/opt/factory/run-tests <artifact> <test-file>`, which copies
 the read-only `/workspace` into the container's tmpfs, applies the language's

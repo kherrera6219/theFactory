@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+out=$(env HOME=/tmp mathics --quiet --file "/workspace/$2" 2>&1) || {
+  printf '%s
+' "$out" >&2
+  exit 1
+}
+printf '%s
+' "$out"
+case "$out" in
+  *Syntax::*|*FAIL*)
+    exit 1
+    ;;
+esac

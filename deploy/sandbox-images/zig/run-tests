@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+mkdir -p /tmp/zig-work
+cp -R /workspace/. /tmp/zig-work/ 2>/dev/null || cp /workspace/* /tmp/zig-work/
+exec env HOME=/tmp zig test --cache-dir /tmp/zig-cache --global-cache-dir /tmp/zig-global "/tmp/zig-work/$2"

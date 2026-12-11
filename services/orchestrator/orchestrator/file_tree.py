@@ -110,6 +110,8 @@ _SOURCE_EXTS_BY_LANGUAGE: dict[str, tuple[str, ...]] = {
     "haskell": (".hs",),
     "ocaml": (".ml",),
     "zig": (".zig",),
+    "matlab": (".m",),
+    "mathematica": (".wls", ".wl", ".m"),
 }
 
 _CONFIG_FILENAMES = frozenset({
@@ -128,9 +130,23 @@ _CONFIG_FILENAMES = frozenset({
     "composer.json",
     "gemfile",
     "build.sbt",
+    "makefile",
+    "gnumakefile",
+    "cmakelists.txt",
+    "meson.build",
+    "build.zig",
+    "build.zig.zon",
+    "dune",
+    "dune-project",
+    "package.yaml",
+    "stack.yaml",
+    "cabal.project",
 })
 
-_CONFIG_EXTS = frozenset({".json", ".toml", ".yaml", ".yml", ".md", ".txt", ".xml", ".csproj", ".fsproj", ".lock"})
+_CONFIG_EXTS = frozenset({
+    ".json", ".toml", ".yaml", ".yml", ".md", ".txt", ".xml", ".csproj", ".fsproj", ".lock",
+    ".cabal", ".mk", ".cmake",
+})
 
 
 def is_test_or_config_path(rel_path: str) -> bool:
@@ -141,14 +157,17 @@ def is_test_or_config_path(rel_path: str) -> bool:
     parts = [part.lower() for part in normalized.split("/") if part]
     if any(part in {"test", "tests", "__tests__"} for part in parts[:-1]):
         return True
-    name = parts[-1]
+    raw_name = normalized.split("/")[-1]
+    raw_stem = os.path.splitext(raw_name)[0]
+    name = raw_name.lower()
     if name in _CONFIG_FILENAMES or name.startswith("readme"):
         return True
     stem, ext = os.path.splitext(name)
     if ext in _CONFIG_EXTS:
         return True
-    return (
-        stem.startswith("test_")
+    return bool(
+        re.match(r"^[Tt]est(?:[A-Z0-9_-]|$)", raw_stem)
+        or stem.startswith("test_")
         or stem.endswith(("_test", ".test", ".spec", "test", "tests", "suite"))
     )
 
@@ -157,6 +176,11 @@ _ENTRYPOINT_CONTENT_RE = re.compile(
     r"process\.argv|process\.stdin|readFileSync\(\s*0|readSync\(\s*0|import\.meta\.url"
     r"|if\s+__name__\s*==|\bfn\s+main\s*\(|\bfunc\s+main\s*\(|\bfun\s+main\s*\("
     r"|\bdef\s+main\s*\(|\bstatic\s+(?:async\s+)?(?:void|int|Task)\s+Main\s*\("
+    r"|\bint\s+main\s*\("
+    r"|\bmodule\s+Main\b|\bmain\s*::\s*IO\b"
+    r"|\blet\s*\(\s*\)\s*=|\bSys\.argv\b|\bIn_channel\b|\binput_line\s+stdin\b|\binput\s+stdin\b"
+    r'|\bReadList\s*\[\s*"/dev/stdin"|\bReadString\s*\[\s*"stdin"|\bWriteString\s*\[\s*"stdout"'
+    r"|\bExit\s*\[\s*0\s*\]|\$ScriptCommandLine"
 )
 _ENTRYPOINT_STEMS = frozenset({"main", "cli", "index", "app", "program"})
 
@@ -164,13 +188,26 @@ _ENTRYPOINT_STEMS = frozenset({"main", "cli", "index", "app", "program"})
 def _entrypoint_score(item: dict[str, str]) -> int:
     """Rank likely executable entrypoint modules above pure helper libraries."""
     score = 0
+    path = str(item.get("path") or "")
     content = str(item.get("content") or "")
     if content and _ENTRYPOINT_CONTENT_RE.search(content):
         score += 2
-    stem = os.path.splitext(os.path.basename(str(item.get("path") or "")))[0].lower()
+    if path.lower().endswith(".wls"):
+        score += 1
+    stem = os.path.splitext(os.path.basename(path))[0].lower()
     if stem in _ENTRYPOINT_STEMS or stem.endswith("_cli") or stem.startswith("cli_"):
         score += 1
     return score
+
+
+def _language_candidates(files: list[dict[str, str]], language: str) -> list[dict[str, str]]:
+    expected_exts = _SOURCE_EXTS_BY_LANGUAGE.get(str(language or "").strip().lower(), ())
+    non_test = [f for f in files if not is_test_or_config_path(f["path"])]
+    if expected_exts:
+        candidates = [item for item in non_test if item["path"].lower().endswith(expected_exts)]
+        if candidates:
+            return candidates
+    return non_test
 
 
 def primary_source_filename(
@@ -181,17 +218,48 @@ def primary_source_filename(
     """Pick the primary deliverable source filename, skipping test and config files."""
     if not files:
         return os.path.basename(fallback) or "generated.txt"
-    expected_exts = _SOURCE_EXTS_BY_LANGUAGE.get(str(language or "").strip().lower(), ())
-    non_test = [f for f in files if not is_test_or_config_path(f["path"])]
-    if expected_exts:
-        candidates = [item for item in non_test if item["path"].lower().endswith(expected_exts)]
-        if len(candidates) > 1:
-            return os.path.basename(max(candidates, key=_entrypoint_score)["path"])
-        if candidates:
-            return os.path.basename(candidates[0]["path"])
-    if non_test:
-        return os.path.basename(max(non_test, key=_entrypoint_score)["path"])
+    candidates = _language_candidates(files, language)
+    if candidates:
+        return os.path.basename(max(candidates, key=_entrypoint_score)["path"])
     return first_filename(files, fallback)
+
+
+def resolve_primary_filename(
+    files: list[dict[str, str]],
+    language: str,
+    chosen: str,
+    fallback: str,
+) -> str:
+    """Keep a valid chosen filename unless another bundle file is a stronger entrypoint."""
+    chosen_clean = str(chosen or "").strip()
+    if not files:
+        return chosen_clean or fallback
+    chosen_item = next(
+        (
+            item
+            for item in files
+            if chosen_clean
+            in {
+                str(item.get("path") or ""),
+                os.path.basename(str(item.get("path") or "")),
+                str(item.get("path") or "").replace("\\", "_").replace("/", "_"),
+            }
+        ),
+        None,
+    )
+    if (
+        not chosen_clean
+        or is_test_or_config_path(chosen_clean)
+        or (chosen_item is not None and is_test_or_config_path(str(chosen_item.get("path") or "")))
+    ):
+        return primary_source_filename(files, language, fallback)
+    chosen_score = _entrypoint_score(chosen_item) if chosen_item is not None else 0
+    candidates = _language_candidates(files, language)
+    if candidates:
+        best_item = max(candidates, key=_entrypoint_score)
+        if chosen_score == 0 and _entrypoint_score(best_item) > 0:
+            return os.path.basename(best_item["path"])
+    return chosen_clean
 
 
 def first_filename(files: list[dict[str, str]], fallback: str) -> str:

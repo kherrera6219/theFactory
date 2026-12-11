@@ -638,7 +638,7 @@ async def run_contract_equivalence(
     """
     from .contract_oracle import CALL_LANGUAGES
     from .rqca_agent import _LANGUAGE_RUNTIMES, _unbundle_source, _unmet_dependencies
-    from .rqca_classification import _split_test_dependencies
+    from .rqca_classification import _split_test_dependencies, strip_local_bundle_dependencies
 
     normalized = _normalise_language(language)
     vectors = [v for v in (contract_vectors.get("vectors") or []) if isinstance(v, dict)][
@@ -658,7 +658,8 @@ async def run_contract_equivalence(
         reason = contract_vectors.get("reason") or "the contract oracle produced no executable vectors"
         return {**base, "status": "skipped", "reason": str(reason)}
     primary, siblings = _unbundle_source(artifact_code, artifact_filename)
-    raw_unmet = _unmet_dependencies(normalized, dependencies)
+    filtered_deps = strip_local_bundle_dependencies(dependencies, artifact_code)
+    raw_unmet = _unmet_dependencies(normalized, filtered_deps)
     unmet, _ = _split_test_dependencies(normalized, raw_unmet, primary)
     if unmet:
         return {

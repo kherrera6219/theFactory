@@ -1,15 +1,30 @@
 # Current Handoff
 
-Document version: 2026.12.09
-Last updated: 2026.12.09
+Document version: 2026.12.10
+Last updated: 2026-12-10
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-09) — state for the next session
+## Start here (2026-12-10) — state for the next session
 
-**Merged on `main` (`6cee875`, synced with `backup/main`):**
+**Completed on `2026-12-10` — 20/20 All-Language Specialist Validation & Equivalence:**
+- **Live 9-language Tier 2/3 validation (`docs/evidence/tier23_specialist_{validation,rerun,rerun2,rerun3}_20261210.json`):** Validated the 9 remaining languages alongside the 11 Tier 1 languages so **all 20/20 supported languages** now reach `COMPLETE` (`MISSION_DELIVERED`) and `contract_oracle` behavioural equivalence `passed`:
+  - Passing out of the box (`3/9`): `r` (`12/12`, QC `PASS`), `julia` (`8/8`, QC `PASS`), `matlab` (`7/7`, Octave `DRY_RUN started_only`).
+  - Passing after fixes (`6/9`): `cpp` (`7/7`), `zig` (`8/8`), `mathematica` (`11/11`), `ocaml` (`8/8`), `c` (`7/7`), and `haskell` (`12/12`).
+- **Blocked-missions alert cleared:** Transitioned all historical completion-blocked missions to `FAILED` (`0` open `missions-completion-blocked` alerts in `/v1/operations/alerts`).
+- **Fixes shipped in this pass:**
+  - `services/orchestrator/orchestrator/file_tree.py`, `llm_delegation/normalizers.py`, `mission_flow_v2/phases_build.py`: filtered native build configs (`Makefile`, `CMakeLists.txt`, `build.zig`, `dune-project`, `.cabal`, etc.) and PascalCase/folder test files (`TestMain.hs`, `test/`), scored C/C++/Haskell/OCaml/Mathics `.wls` entrypoints, and added `resolve_primary_filename`.
+  - `services/orchestrator/orchestrator/rqca_agent.py`, `rqca_classification.py`, `equivalence_execution.py`: linked multi-file C/C++ non-test sources (`-I/workspace`), added `ghc -v0 -i/workspace` for clean Haskell CLI stdout, compiled staged OCaml modules via `ocamlc -I /tmp/oc`, recognized `libc`/`stdc`/etc. as C/C++ stdlib, and filtered self-declared local package names (`strip_local_bundle_dependencies` for `.cabal` etc.).
+  - `services/orchestrator/orchestrator/security_compliance.py`: restricted `_SECRET_PATTERNS` to single lines + unspaced quoted tokens, eliminating cross-file matches on `"Invalid integer token: " ++ token`.
+  - `deploy/sandbox-images/{zig,mathematica}/`, `services/orchestrator/orchestrator/llm_delegation/prompts.py`, `deploy/docker-compose.yaml`, `Makefile`, `apps/mission-control/electron/factory-stack.ts`, `.github/workflows/{ci,release}.yml`, `scripts/verify_sandbox_images.py`: added pinned `thefactory/sandbox-zig:1` (Zig `0.13.0`) and `thefactory/sandbox-mathematica:1` (Mathics3 with readable `/home/ubuntu`) plus Zig/Mathics3 codegen guidance.
+- **Remaining owner-gated / next items:**
+  1. **#13 — Measure behavioural equivalence across ≥20 real missions** before enabling `MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED`.
+  2. **CI / Live Brownfield Benchmark:** Attach staging/qualification provider keys for `.github/workflows/live-stack-gate.yml` and Weekly Qualification, and run `scripts/run_brownfield_benchmark.py --mode live`.
+  3. **#10 & #14 — First public release:** Operator polish, tag `v*`, make GHCR packages public, and optional code signing (`docs/ELECTRON_INSTALLER.md`).
+
+**Merged on `main` earlier (`6cee875`..`f4ec9f92`, synced with `backup/main`):**
 - **#736** (`384f92c`) and **#737** (`07e7bea`), including the December 1 follow-up.
 - **#756** (`013953c`): RQCA surgical repair `filename`/metadata preservation + `GENERATED_OUTPUT_CREATED` length fix, Missions live progress indicator (`mission-progress.ts`, `MissionProgressPanel.tsx`), app-wide `ShellFooter`, per-launch desktop secret (`MISSION_CONTROL_DESKTOP_TOKEN` / `X-Desktop-Auth`), and NSIS `route-cache` uninstall cleanup.
 - **#757** (`50c533b`) & **#758** (`6cee875`): Remediated all 14 npm Dependabot alerts (`cross-spawn`, `minimatch`, `tar`, `ws`, `@electron/asar`, `glob`, `@lhci/cli`), removed `apps/mission-control/patches/@lhci+utils+0.15.1.patch`, cleaned up unneeded local/remote branches (`0` open Dependabot alerts on GitHub).
