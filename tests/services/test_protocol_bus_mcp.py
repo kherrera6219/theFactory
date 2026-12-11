@@ -470,10 +470,15 @@ def test_lane_stats_endpoint_xlen_exception_yields_none_dlq_depth() -> None:
 
 
 def test_counter_value_by_protocol_skips_samples_without_protocol_label() -> None:
-    """_counter_value_by_protocol must silently skip samples that carry no
-    'protocol' label, covering the ``if protocol:`` false branch."""
-    # Build a fake Counter whose collect() yields one sample without a protocol
-    # label and one with a valid protocol label.
+    """_counter_value_by_protocol must silently skip non-total samples and
+    samples that carry no 'protocol' label."""
+    # Build a fake Counter whose collect() yields one non-_total sample, one
+    # sample without a protocol label, and one with a valid protocol label.
+    fake_sample_created = MagicMock()
+    fake_sample_created.name = "messages_queued_created"
+    fake_sample_created.labels = {"protocol": "alpha"}
+    fake_sample_created.value = 1234.0
+
     fake_sample_no_protocol = MagicMock()
     fake_sample_no_protocol.name = "messages_queued_total"
     fake_sample_no_protocol.labels = {}  # no "protocol" key → get() returns None
@@ -485,7 +490,11 @@ def test_counter_value_by_protocol_skips_samples_without_protocol_label() -> Non
     fake_sample_with_protocol.value = 7.0
 
     fake_metric_family = MagicMock()
-    fake_metric_family.samples = [fake_sample_no_protocol, fake_sample_with_protocol]
+    fake_metric_family.samples = [
+        fake_sample_created,
+        fake_sample_no_protocol,
+        fake_sample_with_protocol,
+    ]
 
     fake_counter = MagicMock()
     fake_counter.collect.return_value = [fake_metric_family]
