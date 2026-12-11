@@ -1,7 +1,7 @@
 # theFactory Docs
 
-Document version: 2026.10.26
-Last updated: 2026-10-26
+Document version: 2026.12.10
+Last updated: 2026-12-10
 Status: Canonical
 Audience: Operators, developers, maintainers, and auditors
 
@@ -44,7 +44,10 @@ Current validated proof points:
 - Live BUILD_NEW: Go S1-01 `mission-f8a5accf`, chat-driven PyQt6
   `mission-e42fd7e2`, stdlib Snake `mission-911a6b3f`.
 - Every routed language (including C# via .NET 10) executes in the hardened sandbox with vendored offline test-runner images (`deploy/sandbox-images`), and BUILD_NEW missions run implementation-blind contract-oracle behavioural equivalence (`contract_oracle.py`).
-- Windows NSIS desktop installer (`theFactory-MissionControl-Setup-0.1.0.exe`) is built, installed, and validated ([ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md)).
+- Windows NSIS desktop installer (`theFactory-MissionControl-Setup-0.1.0.exe`) is built, installed, and validated end to end ([ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md)), with per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`), `ShellFooter`, live intra-phase mission progress indicators, and NSIS `route-cache` uninstall cleanup (`#756`).
+- All 7 brownfield modernization phases are shipped (Git-backed `MissionWorkspace`, role-scoped `AgentHarness`, offline `dependency-provisioner`, AST `workspace_indexer.py` + `LANGUAGE_MATURITY.md`, baseline `PRESERVED`/`REGRESSED` gates + PORT dual-run equivalence, and topological `sliced_execution.py` + `MIGRATION_NOTES.md` + opt-in vaulted GitHub PR exporter).
+- All 14 Mission Control npm Dependabot alerts are remediated (`0` open alerts across `main`, `#757`–`#758`), and **11/11 Tier 1 live specialist languages** (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`) passed end-to-end live validation (`11/11 COMPLETE` + `11/11` contract-oracle equivalence `passed`, `9/11` also passing Runtime QC unit tests; `#759`–`#760`). Evidence: [tier1_specialist_rerun6_20261209.json](evidence/tier1_specialist_rerun6_20261209.json).
+- Remaining validation queue: 9 Tier 2/3 languages (`c`, `cpp`, `zig`, `r`, `matlab`, `julia`, `mathematica`, `haskell`, `ocaml`), then ≥20-mission behavioural equivalence measurement (WQ13) and first `v*` public release.
 - Coverage gates: line ≥80%, branch ≥70%, mixed ≥80%. Every critical
   file is floored at **at least 80%** (`rqca_agent`, `sow_estimator`,
   `file_tree`, `port_coordinator`, `contract_oracle`, `equivalence_execution`, `storage_projects`, sandbox/SOW). Latest CI sweep (2026-10-26): line

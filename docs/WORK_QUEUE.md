@@ -1,7 +1,7 @@
 # Combined Work Queue
 
-Document version: 2026.12.09
-Last updated: 2026-12-09
+Document version: 2026.12.10
+Last updated: 2026-12-10
 Status: Canonical execution order
 Audience: Maintainers and AI coding agents
 
@@ -238,3 +238,11 @@ the usage example did not yield invocation args and tests did not run.
 - [x] **Phase 5:** AST/tree-sitter/structural `workspace_indexer.py`, import-time AIM, auto-generated `docs/LANGUAGE_MATURITY.md`, sliced SOW schema/UI, and untruncated slice `context_pack.py`.
 - [x] **Phase 6:** Multi-ecosystem `baseline_verification.py` capture, `thefactory/baseline-tests` characterisation curation, enforced `PRESERVED`/`REGRESSED`/`UNVERIFIABLE` gate with surgical repair, and `run_port_dual_equivalence`.
 - [x] **Phase 7:** Topological `sliced_execution.py` with crash-safe checkpoints and PM pause/change-order controls, `MIGRATION_NOTES.md`, opt-in vaulted `github_pr_exporter.py`, and Mission Control slice timeline UI.
+
+---
+
+## Tier 1 Specialist Validation & Security Hardening (2026-12-09..10, #756–#760)
+
+- [x] **Desktop Auth, Live Progress & Repair Integrity (`#756`):** Missions live intra-phase progress indicators (`mission-progress.ts`), viewport-pinned `ShellFooter`, RQCA surgical repair metadata preservation, per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`), and NSIS `route-cache` cleanup.
+- [x] **Dependabot & Branch Hygiene (`#757`–`#758`):** Remediated all 14 Mission Control npm Dependabot alerts (`0` open alerts across `main`), removed obsolete `@lhci/utils` patch + stale Dockerfile step, and pruned temporary branches (`main` + `backup/main` synced).
+- [x] **11-Language Tier 1 Specialist Live Validation (`#759`–`#760`):** Verified all 11 Tier 1 specialists (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`) reach `COMPLETE` (`generation_source: llm`) with `11/11` contract-oracle behavioural equivalence `passed` (`9/11` also passing Runtime QC unit tests; `rust` and `go` passing compiled build + equivalence), rebuilt container/installer, reinstalled locally, and refreshed all 16 `docs/screenshots/*.png` views. Evidence: `docs/evidence/tier1_specialist_{validation,rerun,rerun2,rerun3,rerun4,rerun5,rerun6}_20261209.json`.

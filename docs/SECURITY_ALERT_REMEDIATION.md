@@ -1,7 +1,7 @@
 # Security alert remediation (2026-08-21)
 
-Document version: 2026.11.16
-Last updated: 2026-11-16
+Document version: 2026.12.10
+Last updated: 2026-12-10
 Status: Implemented
 Audience: Maintainers and security reviewers
 
@@ -55,4 +55,10 @@ open GitHub code-scanning findings that were still live after that merge.
 - **Sandbox Compose Isolation & Process Launch Hardening:** Routed RQCA compose runs through `sandbox_exec.run_compose_in_sandbox` (refusing execution when `SANDBOX_EXECUTOR_URL` is set), added non-root UID/PID/memory/network isolation in `_build_rqca_compose_yml`, validated temp filenames and timeouts in `toolchains.py`, replaced `cmd.exe /c code` shell interpolation with direct `Code.exe` spawn (`shell: false`) in `open-vscode`, and enforced existing-directory containment in Electron `SHELL_OPEN_ARTIFACT_DIR`.
 - **Client/Server Defense-in-Depth:** Enforced SSRF/traversal/origin guards in `/api/gateway/[...path]`, standardized `parseJsonObject` input validation across API routes, restricted local encrypted vault permissions (`0o600` file, `0o700` dir), tightened CSP and security response headers (`layout.tsx`, `next.config.mjs`), and sanitized error-boundary output.
 - **Next.js Security Upgrade (`apps/mission-control/package.json`, `package-lock.json`):** Upgraded `next` from `16.4.3` to `16.4.6` to resolve `GHSA-mfr8-8qww-v76h` (`npm audit --audit-level=moderate`: `0 vulnerabilities`).
+
+## 2026-12-09 Dependabot, Desktop Auth & Sandbox Hardening Pass (#756–#760)
+
+- **Mission Control npm Dependabot Remediation (`#757`–`#758`, `apps/mission-control/package.json`, `package-lock.json`, `apps/mission-control/Dockerfile`):** Remediated all 14 open npm Dependabot alerts (`cross-spawn`, `minimatch`, `tar`, `ws`, `@electron/asar`, `glob`, `@lhci/cli`), removed the obsolete `@lhci+utils+0.15.1.patch` and stale `COPY patches ./patches` step from `apps/mission-control/Dockerfile`, bringing open Dependabot alerts to `0` across `main`.
+- **Per-Launch Desktop Auth Secret & Uninstaller Hygiene (`#756`, `apps/mission-control/electron/main.ts`, `electron/factory-stack.ts`, `app/lib/server/operator-session.ts`, `proxy.ts`, `build/installer.nsh`):** Replaced the embedded server's blanket `OPERATOR_SESSION_BYPASS` with a per-launch random `MISSION_CONTROL_DESKTOP_TOKEN` injected via `X-Desktop-Auth` from Electron's `webRequest` hook while keeping `proxy.ts` DNS-rebinding/CSRF origin guards active; updated NSIS uninstall to clean `resources\app.asar.unpacked\.next\standalone\.next\server\route-cache`.
+- **Security Scan Accuracy & Sandbox Path Containment (`#759`–`#760`, `services/orchestrator/orchestrator/security_compliance.py`, `equivalence_execution.py`):** Tightened `_SECRET_PATTERNS` so long numeric string literals no longer trigger false-positive `secret_pattern_scan` delivery blocks, and added `is_relative_to` workspace path-containment guards when staging nested relative sibling files in `_run_one_contract_vector`.
 
