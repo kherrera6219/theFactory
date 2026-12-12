@@ -43,18 +43,37 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("IP_ADDRESS", re.compile(r"\b(?:25[0-5]|2[0-4]\d|1\d{2}|\d{1,2})(?:\.(?:25[0-5]|2[0-4]\d|1\d{2}|\d{1,2})){3}\b"), "[REDACTED-IP]"),  # noqa: E501
 ]
 
+_DATA_URI_RE = re.compile(
+    r"data:(?:image|application|text|audio|video)/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+",
+    re.IGNORECASE,
+)
+_DATA_URI_EXEMPT_PII_TYPES = frozenset(
+    {"API_KEY_B64", "API_KEY_HEX", "IP_ADDRESS", "PHONE_US", "PHONE_INTL", "CREDIT_CARD"}
+)
+
 # Fields that should NEVER be forwarded to LLM calls regardless of content
 _FORBIDDEN_FORWARD_FIELDS = frozenset({"prompt", "source_code", "chain_trace"})
 _MAX_CONTEXT_REDACTION_DEPTH = 12
+
+
+def _inside_any_span(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(span_start <= start and end <= span_end for span_start, span_end in spans)
 
 
 def detect_pii(text: str) -> list[PiiMatch]:
     """Return all PII matches found in *text*, ordered by position."""
     if not text:
         return []
+    data_uri_spans = [(m.start(), m.end()) for m in _DATA_URI_RE.finditer(text)]
     matches: list[PiiMatch] = []
     for pii_type, pattern, placeholder in _PATTERNS:
         for m in pattern.finditer(text):
+            if (
+                data_uri_spans
+                and pii_type in _DATA_URI_EXEMPT_PII_TYPES
+                and _inside_any_span(m.start(), m.end(), data_uri_spans)
+            ):
+                continue
             matches.append(PiiMatch(
                 pii_type=pii_type,
                 start=m.start(),
@@ -98,12 +117,7 @@ def redact_pii(text: str) -> tuple[str, list[PiiMatch]]:
 
 def has_pii(text: str) -> bool:
     """Quick check — True if any PII pattern matches in *text*."""
-    if not text:
-        return False
-    for _, pattern, _ in _PATTERNS:
-        if pattern.search(text):
-            return True
-    return False
+    return bool(detect_pii(text))
 
 
 def scan_dict_for_pii(data: dict[str, Any], *, max_depth: int = 3) -> list[tuple[str, str]]:

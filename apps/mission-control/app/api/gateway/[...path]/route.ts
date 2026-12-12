@@ -74,9 +74,13 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   if (!headers.has("x-api-key")) {
     // /internal/* routes are orchestrator-internal and require INTERNAL_SERVICE_API_KEY.
     const isInternalRoute = Array.isArray(path) && path[0] === "internal";
+    const isAdminRoute = Array.isArray(path) && path[0] === "v1" && path[1] === "maintenance";
+    const adminApiKey = (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim();
     const operatorKey = await getVaultSecret("OPERATOR-API-KEY");
 
-    if (isInternalRoute && INTERNAL_SERVICE_API_KEY) {
+    if (isAdminRoute && adminApiKey) {
+      headers.set("x-api-key", adminApiKey);
+    } else if (isInternalRoute && INTERNAL_SERVICE_API_KEY) {
       // Hard requirement: orchestrator-internal routes MUST use the internal key.
       headers.set("x-api-key", INTERNAL_SERVICE_API_KEY);
     } else if (operatorKey) {
@@ -155,16 +159,22 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     if (
       injectedStaleableOperatorKey &&
       (upstream.status === 401 || upstream.status === 403) &&
-      INTERNAL_SERVICE_API_KEY
+      (INTERNAL_SERVICE_API_KEY || (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim())
     ) {
       const retryHeaders = new Headers(headers);
-      retryHeaders.set("x-api-key", INTERNAL_SERVICE_API_KEY);
-      upstream = await fetch(resolvedUrl, {
-        method,
-        headers: retryHeaders,
-        body: requestBody,
-        cache: "no-store",
-      });
+      const isAdminRoute = Array.isArray(path) && path[0] === "v1" && path[1] === "maintenance";
+      const adminApiKey = (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim();
+      const fallbackKey =
+        isAdminRoute && adminApiKey ? adminApiKey : INTERNAL_SERVICE_API_KEY;
+      if (fallbackKey) {
+        retryHeaders.set("x-api-key", fallbackKey);
+        upstream = await fetch(resolvedUrl, {
+          method,
+          headers: retryHeaders,
+          body: requestBody,
+          cache: "no-store",
+        });
+      }
     }
 
     // Forward the upstream response verbatim, preserving its HTTP status code

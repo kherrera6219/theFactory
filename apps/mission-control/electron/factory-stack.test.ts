@@ -186,8 +186,12 @@ describe("embedded server environment", () => {
   });
 
   it("gives the embedded server the container's keys and host-side URLs", () => {
-    const env = embeddedServerEnv(backend, "C:/data/vault/vault.json");
+    const env = embeddedServerEnv(
+      { ...backend, ORCHESTRATOR_ADMIN_API_KEY: "admin-key-999" },
+      "C:/data/vault/vault.json",
+    );
     expect(env.INTERNAL_SERVICE_API_KEY).toBe("aaa");
+    expect(env.ORCHESTRATOR_ADMIN_API_KEY).toBe("admin-key-999");
     expect(env.MISSION_CONTROL_ADMIN_KEY).toBe("bbb");
     expect(env.MISSION_API_BASE_URL).toBe("http://localhost:8200");
     expect(env.ORCHESTRATOR_INTERNAL_BASE_URL).toBe("http://localhost:8101");

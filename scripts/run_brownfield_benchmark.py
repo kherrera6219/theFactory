@@ -266,6 +266,9 @@ def _execute_live_project(
             "id": project.project_id,
             "corpus_valid": project.corpus_valid,
             "mode": "live",
+            "language": project.manifest.get("language"),
+            "target_language": project.manifest.get("target_language"),
+            "mission_type": project.manifest.get("mission_type"),
             "status": "ERROR",
             "source": "live",
             "runtime_qc_passed": False,
@@ -321,8 +324,27 @@ def _execute_live_project(
         else:
             qc = {}
 
-    qc_verdict = str(qc.get("qc_verdict") or qc.get("execution_verdict") or qc.get("status") or "").upper()
-    qc_passed = bool(qc.get("passed", False)) or qc_verdict == "PASS"
+    qc_verdict = str(
+        qc.get("verdict")
+        or qc.get("qc_verdict")
+        or qc.get("execution_verdict")
+        or qc.get("status")
+        or ""
+    ).upper()
+    exec_type = str(qc.get("execution_type") or "").strip().lower()
+    dry_run_reason = str(qc.get("dry_run_reason") or "").strip()
+    is_dry_or_blocked = (
+        exec_type == "dry_run"
+        or bool(dry_run_reason)
+        or qc_verdict in DISALLOWED_STATUSES
+    )
+    qc_passed = (
+        not is_dry_or_blocked
+        and (bool(qc.get("passed", False)) or qc_verdict == "PASS")
+    )
+    raw_qc_status = str(qc.get("status") or qc_verdict or "").upper()
+    if is_dry_or_blocked and raw_qc_status not in DISALLOWED_STATUSES:
+        raw_qc_status = qc_verdict if qc_verdict in DISALLOWED_STATUSES else "DRY_RUN"
 
     result: dict[str, Any] = {
         "id": project.project_id,
@@ -337,7 +359,7 @@ def _execute_live_project(
         "fallback_used": gen_source == "fallback" or bool(metadata.get("generation_degraded")),
         "degraded": bool(metadata.get("generation_degraded")),
         "runtime_qc_passed": qc_passed,
-        "runtime_qc_status": str(qc.get("status") or qc_verdict),
+        "runtime_qc_status": raw_qc_status,
     }
     result["honest_pass"] = compute_honest_pass(result)
     return result
@@ -559,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--poll-timeout-s",
         type=float,
-        default=180.0,
+        default=420.0,
         help="Per-mission live polling timeout in seconds.",
     )
     args = parser.parse_args(argv)

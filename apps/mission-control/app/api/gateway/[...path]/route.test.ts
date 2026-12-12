@@ -200,5 +200,37 @@ describe("gateway proxy route", () => {
       expect(response.status).toBe(400);
       expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it("injects ORCHESTRATOR_ADMIN_API_KEY for /v1/maintenance admin endpoints", async () => {
+      const prevAdminKey = process.env.ORCHESTRATOR_ADMIN_API_KEY;
+      process.env.ORCHESTRATOR_ADMIN_API_KEY = "admin-secret-xyz";
+      await upsertVaultSlot("OPERATOR-API-KEY", "operator", "operator-only-key");
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+      try {
+        const response = await POST(
+          new Request("http://localhost/api/gateway/v1/maintenance/diagnostics", {
+            method: "POST",
+          }),
+          context(["v1", "maintenance", "diagnostics"]),
+        );
+        expect(response.status).toBe(200);
+        const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        const forwardedHeaders = new Headers(init.headers);
+        expect(forwardedHeaders.get("x-api-key")).toBe("admin-secret-xyz");
+      } finally {
+        await deleteVaultSlot("OPERATOR-API-KEY");
+        if (prevAdminKey === undefined) {
+          delete process.env.ORCHESTRATOR_ADMIN_API_KEY;
+        } else {
+          process.env.ORCHESTRATOR_ADMIN_API_KEY = prevAdminKey;
+        }
+      }
+    });
   });
 });

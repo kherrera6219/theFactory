@@ -301,6 +301,7 @@ export function parseEnvText(text: string): Record<string, string> {
 /** Secrets the Mission Control container receives, mirrored for the embedded server. */
 export const EMBEDDED_SERVER_SECRETS = [
   "INTERNAL_SERVICE_API_KEY",
+  "ORCHESTRATOR_ADMIN_API_KEY",
   "MISSION_CONTROL_ADMIN_KEY",
   "MISSION_CONTROL_SESSION_SECRET",
   "VAULT_ADMIN_KEY",
