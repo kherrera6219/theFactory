@@ -134,9 +134,13 @@ export function shortMissionId(missionId: string): string {
 /** A readable mission name: contract title, operator name, or the prompt's first line. */
 export function missionTitle(mission: MissionLike): string {
   const metadata = asRecord(mission.metadata) ?? {};
-  const contract = asRecord(metadata.feature_contract);
+  const featureContract = asRecord(metadata.feature_contract);
+  const contract = asRecord(metadata.contract);
+  const missionContract = asRecord(metadata.mission_contract);
   const candidates = [
+    asText(featureContract?.title),
     asText(contract?.title),
+    asText(missionContract?.title),
     asText(metadata.mission_name),
     asText(metadata.name),
     asText(mission.prompt).split(/\r?\n/)[0] ?? "",

@@ -3,7 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { missionApiUrl } from '../../../../lib/api-client';
-import { humanizeState } from '../../../../lib/format';
+import {
+  isCompletionBlocked,
+  missionDisplayState,
+  missionStateTone,
+  missionTitle,
+} from '../../../../lib/mission-status';
 import type { MissionRecord, MissionBuildArtifactRecord } from '../../../../lib/types';
 
 interface OutputHeaderProps {
@@ -31,16 +36,17 @@ export function OutputHeader({
   accepting,
   onAccept,
 }: OutputHeaderProps) {
-  const missionName = String(
-    (mission?.metadata as Record<string, unknown> | undefined)?.name ?? '',
-  );
-  const displayName = missionName
-    ? missionName
-    : mission
-    ? `Mission ${mission.mission_id.slice(0, 12)}…`
-    : 'Mission Output';
+  const displayName = mission ? missionTitle(mission) : 'Mission Output';
 
-  const stateLabel = mission ? humanizeState(mission.state) : null;
+  const stateLabel = mission ? missionDisplayState(mission) : null;
+  const blocked = mission ? isCompletionBlocked(mission) : false;
+  const tone = mission ? missionStateTone(mission) : 'info';
+  const badgeClass =
+    tone === 'healthy' && !blocked && mission?.state === 'COMPLETE'
+      ? 'success'
+      : tone === 'warning' || tone === 'critical'
+        ? tone
+        : '';
 
   return (
     <header
@@ -76,7 +82,7 @@ export function OutputHeader({
         </h1>
         {stateLabel && (
           <span
-            className={`status-badge ${mission?.state === 'COMPLETE' ? 'success' : ''}`}
+            className={`status-badge ${badgeClass}`.trim()}
             aria-label={`Mission state: ${stateLabel}`}
           >
             {stateLabel}
@@ -108,7 +114,8 @@ export function OutputHeader({
             type="button"
             className="primary-button"
             onClick={onAccept}
-            disabled={accepting}
+            disabled={accepting || blocked}
+            title={blocked ? 'Delivery is blocked by a completion gate' : undefined}
             style={{
               minHeight: '38px',
               display: 'inline-flex',
@@ -117,7 +124,8 @@ export function OutputHeader({
               gap: '8px',
               padding: '10px 14px',
               fontWeight: 600,
-              cursor: 'pointer',
+              cursor: accepting || blocked ? 'not-allowed' : 'pointer',
+              opacity: blocked ? 0.55 : 1,
               border: 'none',
               borderRadius: 'var(--radius-control)',
               background: 'linear-gradient(120deg, var(--accent), var(--accent-dim))',

@@ -1,9 +1,32 @@
 # Current Handoff
 
-Document version: 2026.12.10
-Last updated: 2026-12-10
+Document version: 2026.12.11
+Last updated: 2026-12-11
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
+
+---
+
+## Start here (2026-12-11) — state for the next session
+
+1. **Live human-user desktop & `/repo` validation completed (`2026-12-11`):**
+   Four live missions launched through Mission Control UI (browser operator driving `/repo`, `/chat`, `/missions/detail`, and `/missions/output`) verified the desktop & brownfield pipeline end-to-end:
+   - **Dungeon Chomp (`BUILD_NEW`, 3 slices HTML5/CSS/JS):** `mission-7f75d04d-054a-4a55-a2da-7cf5cba6c534` → **`COMPLETE`** (`$0.3121` vs `$0.2499` quote / `$0.9996` cap, `Keep going`); `browser-smoke PASS` (`291` frames, `7` clicks, `793,311` draw calls) after 1-attempt surgical repair succeeded (`MISSION_RUNTIME_QC_REPAIRED`); all 5 files + `.patch` saved on disk.
+   - **`c_buffer_lib` (`IMPORT_MODERNIZE` / C99 `DEBUG_REPAIR`):** `mission-fcaa17f0-664d-4d4c-a770-8e3ce282dbef` (`ws-f08072de12b7`) → **`COMPLETE`** (`$0.0419` vs `$0.0439` / `$0.1756` cap); fixed off-by-one `needed + 1 > sb->cap` in `src/strbuf.c`; baseline preservation `PRESERVED`, Runtime QC `ADVISORY`/`DRY_RUN` due to single-file compile missing `strbuf.h`.
+   - **`flask_legacy_py` (`IMPORT_MODERNIZE` / Python `FEATURE_ADD`):** `mission-46132fb2-14a6-4480-b7ef-b257b7a5ec0b` (`ws-9dca76e1b5e9`) → **`VERIFIED` (`Blocked: Preservation`)** (`$0.1122` vs `$0.0778` / `$0.3112` cap); triage caught `app.py` missing `create_app`, 2 repair attempts rolled back, and the preservation gate cleanly blocked broken delivery (`10` baseline tests regressed).
+   - **`port_cli_py_to_go` (`PORT` Python → Go CLI):** `mission-9eb751fd-9aba-4932-b718-87eb8978c402` (`ws-b41c87df1a69`) → **`COMPLETE`** (`$0.0693` vs `$0.1250` / `$0.5001` cap); Behavioural Verification **`passed` (`10/10` vectors)** and generated working Go code.
+2. **All UI, workspace, PORT, and benchmark defects found during live human testing are fixed & verified:**
+   - Normalized `approved_at` UTC timestamps (`...Z` vs `...+00:00`) in `review-approvals.ts` HMAC digests so signed `/repo` → `/chat` approvals match Postgres timestamps.
+   - Added editable-target shortcut guard in `keyboard-shortcuts.tsx` so `Ctrl+A` / single-key shortcuts never hijack text inputs.
+   - Merged `bound_ws.build_source_bundle_excerpt()` into sliced `generated_output` (`phases_build.py`) and excluded `__pycache__`/`.pyc`/`.pyo` in `workspace.py` and `/api/repo/archive.ts`.
+   - Filtered filename tokens (`app.py`) in `_pm_product_clarifying_questions` (`llm_delegation/text.py`) so headless backend/CLI/library requests skip irrelevant web UI questions.
+   - Fixed `generate_migration_notes` (`sliced_execution.py`) `target_language` & `preservation` resolution, added `#repo-target-language` selector (`repo/page.tsx` + `/api/repo/review`), and updated `_check_language_content_signature` (`equivalence_verifier.py`) to inspect non-`.py` target files in multi-file `PORT` bundles.
+   - Guarded `Accept Code` in `OutputHeader.tsx` on `isCompletionBlocked(mission)`, improved `missionTitle()` fallbacks, fixed `DeliveryPanel`/`MissionProgressPanel` slice delivery status + `.phase-step` pill wrap, and aligned `run_brownfield_benchmark.py --mode live` with `api-gateway` intake/poll schemas.
+   - Updated `orchestrator` container in `thefactory-app`, rebuilt/reinstalled the Windows Mission Control NSIS desktop app, and verified the live stack + local repo state are clean.
+3. **Remaining next actions (unchanged priorities):**
+   - **Equivalence measurement (`docs/WORK_QUEUE.md` #13):** Run at least 20 live missions across diverse workloads (Greenfield web/CLI/API + Brownfield repair/feature/port) and review equivalence coverage before enabling `EQUIVALENCE_VERIFICATION_ENFORCED=true`.
+   - **Live-stack brownfield benchmark:** Execute `scripts/run_brownfield_benchmark.py --mode live` against a staging stack with funded API keys to record an automated baseline benchmark report under `docs/evidence/`.
+   - **Public release (`docs/WORK_QUEUE.md` #14):** Cut the first `v*` tag when ready to publish signed release installers/artifacts via `.github/workflows/release.yml`.
 
 ---
 

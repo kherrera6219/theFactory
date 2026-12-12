@@ -223,22 +223,34 @@ def _execute_live_project(
     api_key: str,
     poll_timeout_s: float = 180.0,
 ) -> dict[str, Any]:
-    headers = {"X-API-Key": api_key} if api_key else {}
+    headers = {
+        **({"X-API-Key": api_key} if api_key else {}),
+        "Idempotency-Key": f"brownfield-{project.project_id}-{int(time.time())}",
+    }
     entrypoint = str(project.manifest.get("entrypoint") or "")
     entry_path = project.path / entrypoint
-    source_code = (
-        entry_path.read_text(encoding="utf-8", errors="replace") if entry_path.is_file() else ""
-    )
     bundle = _load_project_source_bundle(project)
+    if len(bundle) > 1:
+        source_chunks = [
+            f"## FILE {rel_path}\n{content.rstrip()}\n"
+            for rel_path, content in bundle.items()
+        ]
+        source_code = "\n".join(source_chunks)
+    else:
+        source_code = (
+            entry_path.read_text(encoding="utf-8", errors="replace") if entry_path.is_file() else ""
+        )
+    # Keep gateway metadata strictly under its 4096-byte JSON schema limit.
     payload = {
-        "mission_intent": str(project.manifest["intent"]),
+        "prompt": str(project.manifest["intent"]),
         "requested_target_language": str(project.manifest["target_language"]),
+        "mission_type": str(project.manifest["mission_type"]),
         "source_code": source_code,
         "metadata": {
+            "source": "brownfield-benchmark",
             "mission_type": str(project.manifest["mission_type"]),
             "source_language": str(project.manifest["language"]),
             "benchmark_id": project.project_id,
-            "source_files": bundle,
         },
     }
 
@@ -257,32 +269,60 @@ def _execute_live_project(
             "status": "ERROR",
             "source": "live",
             "runtime_qc_passed": False,
-            "error": created.get("error") or f"create returned HTTP {code}",
+            "error": created.get("detail") or created.get("error") or f"create returned HTTP {code}",
         }
 
     mission_id = str(created["mission_id"])
     deadline = time.monotonic() + poll_timeout_s
     last_state: dict[str, Any] = created
+    poll_headers = {"X-API-Key": api_key} if api_key else {}
     while time.monotonic() < deadline:
         st_code, state_body = _http_json(
             "GET",
             f"{gateway_url.rstrip('/')}/v1/missions/{mission_id}",
-            headers=headers,
+            headers=poll_headers,
             timeout=15.0,
         )
         if st_code == 200 and state_body:
             last_state = state_body
-            cur = str(state_body.get("current_state") or state_body.get("status") or "").upper()
-            if cur in {"VERIFIED", "COMPLETE", "FAILED", "CANCELLED", "BLOCKED", "ERROR"}:
+            cur = str(
+                state_body.get("state")
+                or state_body.get("current_state")
+                or state_body.get("status")
+                or ""
+            ).upper()
+            meta = state_body.get("metadata") or {}
+            last_event = str(meta.get("last_chain_event_type") or "").upper()
+            if cur in {"COMPLETE", "FAILED", "CANCELLED", "BLOCKED", "ERROR"} or (
+                cur == "VERIFIED" and last_event == "MISSION_COMPLETION_BLOCKED"
+            ):
                 break
         time.sleep(2.0)
 
     metadata = last_state.get("metadata") or {}
     generated_output = metadata.get("generated_output") or {}
     gen_source = str(generated_output.get("source") or "live").lower()
-    qc = metadata.get("runtime_qc") or {}
-    qc_passed = bool(qc.get("passed", False))
-    cur_state = str(last_state.get("current_state") or last_state.get("status") or "ERROR").upper()
+    cur_state = str(
+        last_state.get("state") or last_state.get("current_state") or last_state.get("status") or "ERROR"
+    ).upper()
+    if cur_state == "VERIFIED" and str(metadata.get("last_chain_event_type") or "").upper() == "MISSION_COMPLETION_BLOCKED":
+        cur_state = "BLOCKED"
+
+    qc = metadata.get("runtime_qc")
+    if not isinstance(qc, dict) or not qc:
+        ct_code, chain_trace = _http_json(
+            "GET",
+            f"{gateway_url.rstrip('/')}/v1/missions/{mission_id}/chain-trace",
+            headers=poll_headers,
+            timeout=15.0,
+        )
+        if ct_code == 200 and isinstance(chain_trace, dict):
+            qc = chain_trace.get("runtime_qc_report") or {}
+        else:
+            qc = {}
+
+    qc_verdict = str(qc.get("qc_verdict") or qc.get("execution_verdict") or qc.get("status") or "").upper()
+    qc_passed = bool(qc.get("passed", False)) or qc_verdict == "PASS"
 
     result: dict[str, Any] = {
         "id": project.project_id,
@@ -297,7 +337,7 @@ def _execute_live_project(
         "fallback_used": gen_source == "fallback" or bool(metadata.get("generation_degraded")),
         "degraded": bool(metadata.get("generation_degraded")),
         "runtime_qc_passed": qc_passed,
-        "runtime_qc_status": str(qc.get("status") or ""),
+        "runtime_qc_status": str(qc.get("status") or qc_verdict),
     }
     result["honest_pass"] = compute_honest_pass(result)
     return result
@@ -318,6 +358,18 @@ def run_benchmark(
 
     resolved_url = gateway_url or os.getenv("API_GATEWAY_URL", "http://127.0.0.1:8100")
     resolved_key = api_key if api_key is not None else os.getenv("FACTORY_API_KEY", "")
+    if not resolved_key and live_runner is None:
+        try:
+            import sys as _sys  # noqa: PLC0415
+
+            tests_services = str(ROOT / "tests" / "services")
+            if tests_services not in _sys.path:
+                _sys.path.insert(0, tests_services)
+            from live_stack_auth import resolve_internal_service_api_key  # noqa: PLC0415
+
+            resolved_key = resolve_internal_service_api_key()
+        except Exception:  # noqa: BLE001
+            resolved_key = ""
 
     use_live = False
     if mode == "live":

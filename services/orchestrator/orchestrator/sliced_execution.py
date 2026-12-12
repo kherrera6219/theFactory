@@ -568,11 +568,38 @@ def generate_migration_notes(mission_id: str, metadata: dict[str, Any]) -> str:
         or "Automated software modification delivered by theFactory."
     )
     mission_type = str(metadata.get("mission_type") or charter_dict.get("mission_type") or "BUILD_NEW")
-    target_language = str(
-        metadata.get("port_target_language")
-        or metadata.get("requested_target_language")
-        or contract.get("target_language")
-        or "python"
+    generated_output = metadata.get("generated_output")
+    generated_lang = (
+        str(generated_output.get("language") or "").strip()
+        if isinstance(generated_output, dict)
+        else ""
+    )
+    feature_contract = (
+        metadata.get("feature_contract")
+        if isinstance(metadata.get("feature_contract"), dict)
+        else {}
+    )
+    fc_languages = feature_contract.get("target_languages")
+    first_fc_lang = (
+        next((str(item).strip() for item in fc_languages if str(item or "").strip()), "")
+        if isinstance(fc_languages, list)
+        else ""
+    )
+    target_language = next(
+        (
+            candidate
+            for candidate in (
+                str(metadata.get("port_target_language") or "").strip(),
+                generated_lang,
+                str(metadata.get("requested_target_language") or "").strip(),
+                str(metadata.get("inferred_requested_target_language") or "").strip(),
+                str(contract.get("target_language") or "").strip(),
+                str(feature_contract.get("recommended_target_language") or "").strip(),
+                first_fc_lang,
+            )
+            if candidate
+        ),
+        "python",
     )
 
     lines = [
@@ -613,7 +640,15 @@ def generate_migration_notes(mission_id: str, metadata: dict[str, Any]) -> str:
     lines.append("")
 
     runtime_qc = metadata.get("runtime_qc_report")
-    preservation = runtime_qc.get("preservation_gate") if isinstance(runtime_qc, dict) else None
+    preservation = None
+    for candidate_pres in (
+        metadata.get("preservation_report"),
+        runtime_qc.get("preservation_gate") if isinstance(runtime_qc, dict) else None,
+        runtime_qc.get("preservation") if isinstance(runtime_qc, dict) else None,
+    ):
+        if isinstance(candidate_pres, dict) and candidate_pres:
+            preservation = candidate_pres
+            break
     lines.append("## Behaviour Preservation & Verification")
     lines.append("")
     if isinstance(preservation, dict) and preservation:

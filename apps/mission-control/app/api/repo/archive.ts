@@ -79,8 +79,13 @@ export function safeRepoPath(entryName: string): string | null {
   const segments = normalized.split("/");
   if (
     segments.some(
-      (segment) => segment.length === 0 || segment === "." || segment === "..",
-    )
+      (segment) =>
+        segment.length === 0 ||
+        segment === "." ||
+        segment === ".." ||
+        segment === "__pycache__",
+    ) ||
+    /\.(?:pyc|pyo)$/i.test(normalized)
   ) {
     return null;
   }

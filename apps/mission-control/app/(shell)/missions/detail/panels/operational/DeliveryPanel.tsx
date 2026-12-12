@@ -25,6 +25,7 @@ interface DeliveryPanelProps {
   buildArtifacts: MissionBuildArtifactRecord[];
   missionMetadata?: Record<string, unknown> | null;
   plannedSlices?: MissionSlicePlanItem[] | null;
+  missionState?: string | null;
 }
 
 export function DeliveryPanel({
@@ -32,13 +33,14 @@ export function DeliveryPanel({
   buildArtifacts,
   missionMetadata = null,
   plannedSlices = null,
+  missionState = null,
 }: DeliveryPanelProps) {
   const [openFolderStatus, setOpenFolderStatus] = useState<string | null>(null);
   const [outputFolder, setOutputFolder] = useState<MissionOutputFolderStatus | null>(null);
   const [outputFolderError, setOutputFolderError] = useState<string | null>(null);
   const [expandedSliceId, setExpandedSliceId] = useState<string | null>(null);
 
-  const sliceTimeline = buildSliceTimelineItems(missionMetadata, plannedSlices);
+  const sliceTimeline = buildSliceTimelineItems(missionMetadata, plannedSlices, missionState);
   const migrationNotes = extractMigrationNotes(missionMetadata);
   const githubPr = extractGithubPrResult(missionMetadata);
 

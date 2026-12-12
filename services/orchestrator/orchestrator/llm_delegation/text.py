@@ -455,19 +455,57 @@ def _pm_product_clarifying_questions(
     def has_token(*tokens: str) -> bool:
         return any(re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", text) for token in tokens)
 
+    # Strip file paths/extensions so filenames like `app.py` do not misclassify headless
+    # backend services as interactive GUI apps.
+    non_file_text = re.sub(
+        r"\b[\w./-]+\.(?:py|js|ts|tsx|jsx|go|rs|c|h|hpp|cpp|java|cs|php|rb|yaml|yml|json|toml|md|txt|sh)\b",
+        " ",
+        text,
+    )
+
+    def has_non_file_token(*tokens: str) -> bool:
+        return any(
+            re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", non_file_text)
+            for token in tokens
+        )
+
     is_game = has_token("game", "snake", "pong", "tetris", "rpg", "platformer")
-    is_interactive_app = is_game or has_token(
-        "app",
-        "application",
+    has_explicit_ui = is_game or has_token(
         "dashboard",
         "frontend",
         "ui",
         "user interface",
-        "angular",
+        "html5",
+        "canvas",
+        "browser",
         "react",
-        "next.js",
         "vue",
+        "angular",
+        "next.js",
     )
+    is_headless_backend_or_cli = has_token(
+        "cli",
+        "command-line",
+        "command line",
+        "rest api",
+        "json api",
+        "endpoint",
+        "endpoints",
+        "flask",
+        "fastapi",
+        "express",
+        "library",
+        "buffer",
+        "makefile",
+        "stdin",
+        "stdout",
+        "jsonl",
+        "port",
+    )
+    if is_headless_backend_or_cli and not has_explicit_ui:
+        return []
+
+    is_interactive_app = has_explicit_ui or has_non_file_token("app", "application")
     if not is_interactive_app:
         return []
 

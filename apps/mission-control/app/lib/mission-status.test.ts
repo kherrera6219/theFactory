@@ -92,6 +92,14 @@ describe("mission status helpers", () => {
       }),
     ).toBe("Word Frequency CLI");
     expect(
+      missionTitle({
+        mission_id: "mission-contract-only",
+        state: "COMPLETE",
+        prompt: "Proceed with recommended defaults",
+        metadata: { contract: { title: "Legacy Flask Orders Service" } },
+      }),
+    ).toBe("Legacy Flask Orders Service");
+    expect(
       missionTitle({ mission_id: "mission-1", state: "QUEUED", prompt: "Build a tool\nmore" }),
     ).toBe("Build a tool");
     expect(shortMissionId("mission-5b6e6a8e-7de9-4bc5-874e-cc72bf4720d2")).toBe("mission-5b6e6a8e");

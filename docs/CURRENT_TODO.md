@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.10
-Last updated: 2026-12-10
+Document version: 2026.12.11
+Last updated: 2026-12-11
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -12,6 +12,11 @@ as current work.
 ---
 
 ## Current Status
+
+**COMPLETE — 2026-12-11: Live Human-User Browser & Brownfield UI Validation + Full Remediation Pass.**
+
+- Driven live Mission Control desktop/UI flows as a human operator for both multi-slice HTML5 **Dungeon Chomp** (`mission-7f75d04d` → `COMPLETE`, `browser-smoke PASS` after 1-attempt surgical repair, all 5 files + `.patch` verified) and three `/repo` ZIP brownfield missions (`c_buffer_lib` `DEBUG_REPAIR` `COMPLETE`/`PRESERVED`, `flask_legacy_py` `FEATURE_ADD` cleanly blocked at preservation gate with rollback, and `port_cli_py_to_go` `PORT` `COMPLETE` with `10/10` vectors `passed`).
+- Fixed all uncovered issues across Mission Control & Orchestrator (`review-approvals.ts` HMAC normalization, `keyboard-shortcuts.tsx` input guard, `phases_build.py`/`workspace.py`/`archive.ts` `__pycache__` filtering + sliced `generated_code`, `llm_delegation/text.py` filename-safe clarifying questions, `sliced_execution.py` `MIGRATION_NOTES.md` target/preservation resolution, `repo/page.tsx` + `equivalence_verifier.py` 20-language `PORT` flow, `OutputHeader.tsx` blocked-delivery guard, `slice-delivery.ts` + `MissionProgressPanel` + `.phase-step` CSS, and `run_brownfield_benchmark.py` live mode), updated orchestrator container + reinstalled desktop app.
 
 **COMPLETE — 2026-12-10: Tier 2/3 Specialist Validation (20/20 All-Language Equivalence Passed) & Blocked-Mission Cleanup.**
 - **Live 9-Language Tier 2/3 Validation (`tier23-spec-validation-2026-12-10` through `tier23-spec-rerun3-2026-12-10`):** Completed end-to-end live `sum_integers` validation across all 9 Tier 2/3 languages (`r` `12/12`, `julia` `8/8`, `matlab` `7/7`, `cpp` `7/7`, `zig` `8/8`, `mathematica` `11/11`, `ocaml` `8/8`, `c` `7/7`, `haskell` `12/12`), achieving **20/20** all-language specialist coverage (`COMPLETE` + `contract_oracle` behavioural equivalence `passed`) alongside **0** completion-blocked missions (`missions-completion-blocked` alert cleared).

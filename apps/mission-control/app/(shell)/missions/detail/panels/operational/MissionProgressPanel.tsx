@@ -236,9 +236,12 @@ export function MissionProgressPanel({
           nextAction: "Keep monitoring; large codegen or QC steps can take several minutes.",
         }
       : activity;
-  const slices = buildSliceTimelineItems(mission?.metadata, plannedSlices);
+  const slices = buildSliceTimelineItems(mission?.metadata, plannedSlices, mission?.state);
   const activeSlice = settled ? undefined : slices.find((slice) => slice.status === "active");
   const completedSlices = slices.filter((slice) => slice.status === "verified").length;
+  const hasCommittedSlices =
+    Array.isArray(mission?.metadata?.slices_completed) &&
+    mission.metadata.slices_completed.length > 0;
   const transportLabel =
     transportMode === "stream"
       ? `${streamEventsSeen} stream event${streamEventsSeen === 1 ? "" : "s"}`
@@ -295,7 +298,11 @@ export function MissionProgressPanel({
             {slices.length > 0 && (
               <div>
                 <dt>Build slices</dt>
-                <dd>{completedSlices} of {slices.length} committed{activeSlice ? ` · ${activeSlice.title}` : ""}</dd>
+                <dd>
+                  {completedSlices} of {slices.length}{' '}
+                  {hasCommittedSlices || !settled ? 'committed' : 'delivered'}
+                  {activeSlice ? ` · ${activeSlice.title}` : ''}
+                </dd>
               </div>
             )}
             {!settled && (

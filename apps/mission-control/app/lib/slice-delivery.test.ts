@@ -47,6 +47,22 @@ describe("slice-delivery helpers", () => {
     });
   });
 
+  it("marks single-shot COMPLETE mission planned slices as delivered rather than pending", () => {
+    const items = buildSliceTimelineItems(
+      {},
+      [{ id: "slice-1", title: "Port CLI to Go", files: ["reference_go/main.go"] }],
+      "COMPLETE",
+    );
+
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "slice-1",
+        status: "verified",
+        verdict: "DELIVERED",
+      }),
+    ]);
+  });
+
   it("extracts migration notes and GitHub PR delivery metadata safely", () => {
     expect(extractMigrationNotes(null)).toBeNull();
     expect(extractMigrationNotes({ migration_notes_md: "  " })).toBeNull();

@@ -36,6 +36,29 @@ type RepoFile = {
 
 type MissionType = "analyze" | "update" | "add_feature" | "refactor" | "port";
 
+const PORT_TARGET_LANGUAGES = [
+  "python",
+  "javascript",
+  "typescript",
+  "ruby",
+  "php",
+  "c",
+  "cpp",
+  "rust",
+  "go",
+  "zig",
+  "java",
+  "csharp",
+  "scala",
+  "kotlin",
+  "r",
+  "matlab",
+  "julia",
+  "mathematica",
+  "haskell",
+  "ocaml",
+] as const;
+
 function formatBytes(value: number): string {
   if (value >= 1_000_000) {
     return `${(value / 1_000_000).toFixed(1)} MB`;
@@ -71,6 +94,7 @@ export default function RepoImportPage() {
   const [files, setFiles] = useState<RepoFile[]>([]);
   const [importSnapshot, setImportSnapshot] = useState<RepoImportResponse | null>(null);
   const [missionType, setMissionType] = useState<MissionType | null>(null);
+  const [portTargetLanguage, setPortTargetLanguage] = useState("");
   const [description, setDescription] = useState("");
   const [reviewPreview, setReviewPreview] = useState<RepoReviewResponse | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -117,6 +141,7 @@ export default function RepoImportPage() {
     setImportLogs([]);
     setImportComplete(false);
     setMissionType(null);
+    setPortTargetLanguage("");
     setDescription("");
     resetReviewGate();
   }
@@ -126,6 +151,9 @@ export default function RepoImportPage() {
       resetReviewGate();
     }
     setMissionType(nextMissionType);
+    if (nextMissionType !== "port") {
+      setPortTargetLanguage("");
+    }
     setError(null);
   }
 
@@ -319,6 +347,9 @@ export default function RepoImportPage() {
         formData.set("subdirectory", importSnapshot.stats.selected_subdirectory || sanitizeUserText(subdirectory) || "/");
         formData.set("archive_sha256", importSnapshot.repository.archive_sha256);
         formData.set("mission_type", missionType);
+        if (missionType === "port" && portTargetLanguage) {
+          formData.set("target_language", portTargetLanguage);
+        }
         formData.set("description", sanitizeUserText(description));
         formData.set("selected_files", JSON.stringify(reviewSelection));
         if (importSnapshot.repository.workspace_id) {
@@ -334,6 +365,7 @@ export default function RepoImportPage() {
           subdirectory:
             importSnapshot.stats.selected_subdirectory || sanitizeUserText(subdirectory) || "/",
           missionType,
+          targetLanguage: missionType === "port" && portTargetLanguage ? portTargetLanguage : undefined,
           description: sanitizeUserText(description),
           selectedFiles: reviewSelection.map((file) => ({
             path: file.path,
@@ -779,6 +811,27 @@ export default function RepoImportPage() {
                 Refactor
               </button>
             </div>
+            {missionType === "port" && (
+              <label htmlFor="repo-target-language">
+                Port target language
+                <select
+                  id="repo-target-language"
+                  value={portTargetLanguage}
+                  onChange={(event) => {
+                    setPortTargetLanguage(event.target.value);
+                    resetReviewGate();
+                    setError(null);
+                  }}
+                >
+                  <option value="">Auto-detect</option>
+                  {PORT_TARGET_LANGUAGES.map((lang) => (
+                    <option key={lang} value={lang}>
+                      {lang}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label htmlFor="repo-mission-description">Mission description</label>
             <textarea
               id="repo-mission-description"

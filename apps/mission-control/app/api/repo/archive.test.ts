@@ -172,6 +172,17 @@ describe("repo ZIP archive helpers", () => {
       ),
     ).rejects.toThrow("appears to be binary");
   });
+
+  it("ignores __pycache__ and .pyc/.pyo bytecode entries when indexing", async () => {
+    const zipBuffer = createStoredZip([
+      { name: "app.py", content: "def main():\n    return 0\n" },
+      { name: "__pycache__/app.cpython-313.pyc", content: Buffer.from([1, 2, 3, 4]) },
+      { name: "pkg/mod.pyo", content: Buffer.from([5, 6, 7]) },
+    ]);
+
+    const result = await indexZipArchive({ kind: "buffer", buffer: zipBuffer });
+    expect(result.files.map((f) => f.path)).toEqual(["app.py"]);
+  });
 });
 
 function createStoredZip(entries: ZipFixtureEntry[]): Buffer {

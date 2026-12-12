@@ -783,8 +783,14 @@ async def _execute_sliced_specialist_codegen(
         )
 
         bundle_code = await asyncio.to_thread(bound_ws.build_source_bundle_excerpt)
+        bundle_items = parse_file_tree(bundle_code)
+        if bundle_code.strip():
+            merged_fields["generated_code"] = bundle_code
+        if bundle_items:
+            merged_fields["files"] = [{"path": item["path"]} for item in bundle_items]
+            merged_fields["file_count"] = len(bundle_items)
         resolved = resolve_primary_filename(
-            parse_file_tree(bundle_code), target_lang, fallback_filename, fallback_filename
+            bundle_items, target_lang, fallback_filename, fallback_filename
         )
         if resolved and resolved != fallback_filename:
             merged_fields["filename"] = resolved

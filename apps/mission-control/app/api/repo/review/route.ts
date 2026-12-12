@@ -35,6 +35,37 @@ function internalServiceApiKey(): string {
 type RepoFileOverlayAction = "include" | "reference" | "exclude";
 type MissionType = "analyze" | "update" | "add_feature" | "refactor" | "port";
 
+const EXPLICIT_TARGET_LANGUAGES = new Set([
+  "python",
+  "javascript",
+  "typescript",
+  "ruby",
+  "php",
+  "c",
+  "cpp",
+  "rust",
+  "go",
+  "zig",
+  "java",
+  "csharp",
+  "scala",
+  "kotlin",
+  "r",
+  "matlab",
+  "julia",
+  "mathematica",
+  "haskell",
+  "ocaml",
+]);
+
+function normalizeExplicitTargetLanguage(raw: unknown): string | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return EXPLICIT_TARGET_LANGUAGES.has(normalized) ? normalized : null;
+}
+
 type RepoReviewRequest = {
   display_name?: string;
   source_ref?: string;
@@ -337,6 +368,7 @@ function canonicalReviewFingerprint(params: {
   subdirectory: string;
   archiveSha256: string;
   missionType: MissionType;
+  targetLanguage?: string | null;
   description: string;
   files: FetchedReviewFile[];
 }): string {
@@ -346,6 +378,7 @@ function canonicalReviewFingerprint(params: {
     subdirectory: params.subdirectory,
     archive_sha256: params.archiveSha256,
     mission_type: params.missionType,
+    ...(params.targetLanguage ? { target_language: params.targetLanguage } : {}),
     description: params.description,
     files: params.files.map((file) => ({
       path: file.path,
@@ -661,10 +694,17 @@ export async function POST(request: Request) {
       }
       selectedFiles = validated;
     }
+    const explicitTargetLanguage = normalizeExplicitTargetLanguage(body.target_language);
     return reviewBackendWorkspace(workspaceId, {
       subdirectory: normalizedSubdirectory,
       mission_type: body.mission_type || "analyze",
       description: body.description || "",
+      ...(explicitTargetLanguage
+        ? {
+            requested_target_language: explicitTargetLanguage,
+            target_language: explicitTargetLanguage,
+          }
+        : {}),
       ...(selectedFiles ? { selected_files: selectedFiles } : {}),
       source_ref:
         typeof body.source_ref === "string"
@@ -703,10 +743,19 @@ export async function POST(request: Request) {
         }
         selectedFiles = validated;
       }
+      const explicitTargetLanguage = normalizeExplicitTargetLanguage(
+        formString(formData, "target_language"),
+      );
       return reviewBackendWorkspace(workspaceIdField, {
         subdirectory: normalizedSubdirectory,
         mission_type: formString(formData, "mission_type") || "analyze",
         description: formString(formData, "description"),
+        ...(explicitTargetLanguage
+          ? {
+              requested_target_language: explicitTargetLanguage,
+              target_language: explicitTargetLanguage,
+            }
+          : {}),
         ...(selectedFiles ? { selected_files: selectedFiles } : {}),
         source_ref: formString(formData, "source_ref") || formString(formData, "branch") || undefined,
         display_name: formString(formData, "display_name") || undefined,
@@ -852,7 +901,11 @@ export async function POST(request: Request) {
     const resolvedBranch = sourceRef || "zip-upload";
     const owner = "local";
     const repo = displayName;
-    const requestedTargetLanguage = inferRequestedTargetLanguage(fetchedFiles);
+    const explicitTargetLanguage = normalizeExplicitTargetLanguage(
+      formString(formData, "target_language"),
+    );
+    const requestedTargetLanguage =
+      explicitTargetLanguage ?? inferRequestedTargetLanguage(fetchedFiles);
     const reviewFingerprint = canonicalReviewFingerprint({
       owner,
       repo,
@@ -860,6 +913,7 @@ export async function POST(request: Request) {
       subdirectory: normalizedSubdirectory,
       archiveSha256: indexed.stats.archive_sha256,
       missionType,
+      targetLanguage: explicitTargetLanguage,
       description,
       files: fetchedFiles,
     });

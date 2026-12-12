@@ -712,7 +712,25 @@ def _check_language_content_signature(
             evidence={"target_language": target},
         )
 
-    python_matches = sum(1 for pattern in _PYTHON_SIGNAL_PATTERNS if pattern.search(code))
+    code_to_inspect = code
+    if "## FILE " in code:
+        from .file_tree import parse_file_tree  # noqa: PLC0415
+
+        parsed_files = parse_file_tree(code)
+        if len(parsed_files) > 1:
+            ignored_doc_names = {"LICENSE", "MIGRATION_NOTES.md"}
+            ignored_exts = (".md", ".yaml", ".yml", ".json", ".txt")
+            non_py_sources = [
+                item["content"]
+                for item in parsed_files
+                if not item["path"].endswith(".py")
+                and item["path"].split("/")[-1] not in ignored_doc_names
+                and not item["path"].endswith(ignored_exts)
+            ]
+            if non_py_sources:
+                code_to_inspect = "\n\n".join(non_py_sources)
+
+    python_matches = sum(1 for pattern in _PYTHON_SIGNAL_PATTERNS if pattern.search(code_to_inspect))
 
     if python_matches >= _PYTHON_SIGNAL_MIN_MATCHES:
         return _check(

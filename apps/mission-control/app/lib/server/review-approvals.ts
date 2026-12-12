@@ -29,12 +29,18 @@ export function getApprovalTtlSeconds(): number {
   return Math.min(parsed, 2_592_000);
 }
 
+function normalizeApprovedAt(approvedAt: string): string {
+  const trimmed = approvedAt.trim();
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : trimmed;
+}
+
 export function computeApprovalHmacDigest(payload: ApprovalHmacPayload): string | null {
   const secret = getApprovalHmacSecret();
   if (!secret) {
     return null;
   }
-  const canonical = `${payload.scope}:${payload.fingerprint}:${payload.summary}:${payload.approvedAt}`;
+  const canonical = `${payload.scope}:${payload.fingerprint}:${payload.summary}:${normalizeApprovedAt(payload.approvedAt)}`;
   return createHmac("sha256", secret).update(canonical).digest("hex");
 }
 

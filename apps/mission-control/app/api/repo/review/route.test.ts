@@ -268,6 +268,29 @@ describe("repo ZIP review route", () => {
       detail: expect.stringContaining("operator session"),
     });
   });
+
+  it("honors explicit target_language override for port reviews", async () => {
+    const zipBuffer = createStoredZip([{ name: "app.py", content: "print('hi')\n" }]);
+    const archiveSha256 = createHash("sha256").update(zipBuffer).digest("hex");
+
+    const response = await POST(
+      createFormDataRequest([
+        { name: "archive", fileName: "port.zip", contentType: "application/zip", content: zipBuffer },
+        { name: "archive_sha256", value: archiveSha256 },
+        { name: "mission_type", value: "port" },
+        { name: "target_language", value: "go" },
+        { name: "description", value: "Port Python CLI to idiomatic Go." },
+        {
+          name: "selected_files",
+          value: JSON.stringify([{ path: "app.py", overlay_action: "include" }]),
+        },
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.requested_target_language).toBe("go");
+  });
 });
 
 function restoreEnv(key: string, value: string | undefined): void {

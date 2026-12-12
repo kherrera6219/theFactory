@@ -740,6 +740,7 @@ export async function createWorkspaceReview(payload: {
   workspaceId: string;
   subdirectory?: string;
   missionType?: "analyze" | "update" | "add_feature" | "refactor" | "port";
+  targetLanguage?: string;
   description?: string;
   selectedFiles?: Array<{ path: string; overlay_action: "include" | "reference" }>;
   sourceRef?: string;
@@ -753,6 +754,7 @@ export async function createWorkspaceReview(payload: {
       subdirectory: payload.subdirectory ?? "/",
       mission_type: payload.missionType ?? "analyze",
       description: payload.description ?? "",
+      ...(payload.targetLanguage ? { target_language: payload.targetLanguage } : {}),
       ...(payload.selectedFiles ? { selected_files: payload.selectedFiles } : {}),
       ...(payload.sourceRef ? { source_ref: payload.sourceRef } : {}),
       ...(payload.displayName ? { display_name: payload.displayName } : {}),

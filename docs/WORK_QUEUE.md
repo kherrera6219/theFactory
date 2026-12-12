@@ -1,7 +1,7 @@
 # Combined Work Queue
 
-Document version: 2026.12.10
-Last updated: 2026-12-10
+Document version: 2026.12.11
+Last updated: 2026-12-11
 Status: Canonical execution order
 Audience: Maintainers and AI coding agents
 
@@ -170,7 +170,7 @@ Cheap self-contained hardening follows, then evidence, then features.
 4. ~~Spend cap at 4x the quote, plus an SOW choice to stop or keep going~~ (PR #737, 2026-12-01); ~~resume a mission paused at the cap~~ (merged `07e7bea`, pending live desktop confirmation).
 5. ~~Live "still working" indicator on the Missions pages~~ (done 2026-12-09).
 6. ~~App-wide Mission Control footer~~ (done 2026-12-09).
-7. Live-stack verification: retry saved Dungeon Chomp delivery (`mission-2daef7f9`), check live SOW spend-cap UI, and rerun Dungeon Chomp live once Gemini quota allows (`docs/HANDOFF_CURRENT.md` → "Start here (2026-12-09)").
+7. ~~Live-stack verification: retry saved Dungeon Chomp delivery (`mission-2daef7f9`), check live SOW spend-cap UI, and rerun Dungeon Chomp live once Gemini quota allows (`docs/HANDOFF_CURRENT.md` → "Start here (2026-12-09)").~~ Verified 2026-12-11 (`docs/HANDOFF_CURRENT.md` → "Start here (2026-12-11)"): live multi-slice Dungeon Chomp (`mission-7f75d04d`) reached `COMPLETE` (`browser-smoke PASS` after 1 surgical repair, SOW `Keep going` spend-cap selector verified), plus 3 live `/repo` ZIP brownfield flows (`c_buffer_lib`, `flask_legacy_py`, `port_cli_py_to_go`). (In-run `CostPanel` Continue pause button still awaits a natural cap pause during live execution.)
 
 Compose default is `RQCA_ENFORCEMENT_ENABLED=true`. A local `.env` may still
 set `false` — that override is not the product default.

@@ -22,6 +22,17 @@ const SHORTCUTS: ShortcutEntry[] = [
   { combo: "Space", action: "Toggle Protocol Bus live stream (on /protocol-bus)" },
 ];
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.isContentEditable ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) ||
+    target.closest('[contenteditable="true"]') !== null
+  );
+}
+
 export function KeyboardShortcuts() {
   const router = useRouter();
   const pathname = usePathname();
@@ -34,6 +45,9 @@ export function KeyboardShortcuts() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const key = event.key.toLowerCase();
+      if (isEditableTarget(event.target) && key !== "escape") {
+        return;
+      }
       const ctrl = event.ctrlKey || event.metaKey;
 
       if (ctrl && key === "?") {

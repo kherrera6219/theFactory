@@ -99,3 +99,43 @@ def test_run_benchmark_live_mode_scores_mock_outcomes() -> None:
     by_id = {item["id"]: item for item in scorecard["projects"]}
     assert by_id["c_buffer_lib"]["honest_pass"] is False
     assert by_id["flask_legacy_py"]["honest_pass"] is True
+
+
+def test_execute_live_project_sends_valid_mission_create_and_polls_state(monkeypatch) -> None:
+    projects = {p.project_id: p for p in benchmark_mod.discover_benchmark_projects()}
+    project = projects["flask_legacy_py"]
+    calls: list[tuple[str, str, dict | None, dict | None]] = []
+
+    def fake_http_json(method, url, *, payload=None, headers=None, timeout=15.0):
+        _ = timeout
+        calls.append((method, url, payload, headers))
+        if method == "POST" and url.endswith("/v1/missions"):
+            return 201, {"mission_id": "m-live-1", "state": "QUEUED"}
+        if method == "GET" and url.endswith("/v1/missions/m-live-1"):
+            return 200, {
+                "mission_id": "m-live-1",
+                "state": "COMPLETE",
+                "metadata": {"generated_output": {"source": "llm"}},
+            }
+        if method == "GET" and url.endswith("/v1/missions/m-live-1/chain-trace"):
+            return 200, {"runtime_qc_report": {"qc_verdict": "PASS", "execution_verdict": "PASS"}}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    monkeypatch.setattr(benchmark_mod, "_http_json", fake_http_json)
+    outcome = benchmark_mod._execute_live_project(
+        project,
+        gateway_url="http://127.0.0.1:8100",
+        api_key="test-key",
+        poll_timeout_s=5.0,
+    )
+
+    post_method, post_url, post_payload, post_headers = calls[0]
+    assert post_method == "POST"
+    assert post_url == "http://127.0.0.1:8100/v1/missions"
+    assert post_headers is not None and post_headers.get("Idempotency-Key")
+    assert post_payload is not None
+    assert "prompt" in post_payload and "mission_intent" not in post_payload
+    assert len(json.dumps(post_payload["metadata"], separators=(",", ":")).encode("utf-8")) <= 4096
+    assert outcome["status"] == "COMPLETE"
+    assert outcome["runtime_qc_passed"] is True
+    assert outcome["honest_pass"] is True

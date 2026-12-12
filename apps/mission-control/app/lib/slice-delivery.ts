@@ -17,6 +17,7 @@ export type SliceTimelineItem = {
 export function buildSliceTimelineItems(
   metadata: Record<string, unknown> | null | undefined,
   plannedSlices?: MissionSlicePlanItem[] | null,
+  missionState?: string | null,
 ): SliceTimelineItem[] {
   const completedRaw = Array.isArray(metadata?.slices_completed)
     ? (metadata.slices_completed as SliceCompletedRecord[])
@@ -33,6 +34,10 @@ export function buildSliceTimelineItems(
     : [];
   const basePlan =
     plannedSlices && plannedSlices.length > 0 ? plannedSlices : metaSlices;
+  const singleShotComplete =
+    String(missionState ?? "").trim().toUpperCase() === "COMPLETE" &&
+    completedRaw.length === 0 &&
+    basePlan.length > 0;
 
   const activeSliceRaw = metadata?.active_slice as Record<string, unknown> | undefined;
   const activeSliceId =
@@ -57,6 +62,16 @@ export function buildSliceTimelineItems(
         commitSha: done.commit_sha ? String(done.commit_sha) : null,
         files: Array.isArray(done.files) && done.files.length > 0 ? done.files : planned.files ?? [],
         verifiedAt: done.verified_at ? String(done.verified_at) : null,
+      });
+    } else if (singleShotComplete) {
+      items.push({
+        id: planned.id,
+        title: planned.title ?? planned.id,
+        status: "verified",
+        verdict: "DELIVERED",
+        commitSha: null,
+        files: planned.files ?? [],
+        verifiedAt: null,
       });
     } else if (activeSliceId === planned.id) {
       items.push({

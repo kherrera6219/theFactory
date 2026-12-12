@@ -887,6 +887,8 @@ class MissionWorkspace:
             rel_path = entry["path"]
             if allowed is not None and rel_path not in allowed:
                 continue
+            if "__pycache__" in Path(rel_path).parts or rel_path.endswith((".pyc", ".pyo")):
+                continue
             try:
                 content = self.read_file(rel_path)
             except (OSError, WorkspaceError):

@@ -6,6 +6,22 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Live Human-User Browser & Brownfield UI Validation + Remediation (2026-12-11)
+
+#### Added
+- **Live human-operator desktop & `/repo` validation evidence:** Verified multi-slice HTML5 **Dungeon Chomp** (`mission-7f75d04d-054a-4a55-a2da-7cf5cba6c534` → `COMPLETE`, `browser-smoke PASS` with 291 frames / 7 clicks / 793,311 draw calls after 1-attempt surgical repair, `$0.3121` vs `$0.2499` quote / `$0.9996` cap with `Keep going`) plus three live `/repo` ZIP brownfield flows: `c_buffer_lib` (`mission-fcaa17f0` → `COMPLETE`, `PRESERVED`, off-by-one `needed + 1 > sb->cap` fixed in `src/strbuf.c`), `flask_legacy_py` (`mission-46132fb2` → `VERIFIED` / `Blocked: Preservation`, 2 repair attempts rolled back safely), and `port_cli_py_to_go` (`mission-9eb751fd` → `COMPLETE`, Python → Go `10/10` behavioural equivalence `passed`).
+- **`PORT` target-language selector in Mission Control `/repo` (`apps/mission-control/app/(shell)/repo/page.tsx`, `apps/mission-control/app/api/repo/review/route.ts`, `apps/mission-control/app/lib/api-client.ts`):** Added `#repo-target-language` selector across all 20 supported languages for `port` mode, forwarded `targetLanguage` / `target_language` through `reviewRepo`, and honored explicit `target_language` in `/api/repo/review`.
+
+#### Fixed
+- **Signed approval HMAC timestamp normalization (`apps/mission-control/app/lib/server/review-approvals.ts`):** Added `normalizeApprovedAt()` inside `computeApprovalHmacDigest` so JS ISO timestamps (`...Z`) match orchestrator/Postgres `+00:00` / microsecond serialization without signature mismatch.
+- **Global keyboard shortcuts capturing form inputs (`apps/mission-control/app/components/keyboard-shortcuts.tsx`):** Added `isEditableTarget()` guard so shortcuts (`Ctrl+A`, `c`, `r`, etc.) do not fire inside `INPUT`, `TEXTAREA`, `SELECT`, or `contentEditable` elements.
+- **Brownfield sliced codegen bundle assembly & `__pycache__` filtering (`services/orchestrator/orchestrator/mission_flow_v2/phases_build.py`, `services/orchestrator/orchestrator/workspace.py`, `apps/mission-control/app/api/repo/archive.ts`):** Populated `merged_fields["generated_code"]`, `files`, and `file_count` from `bound_ws.build_source_bundle_excerpt()` when `generated_output` omits files, and excluded `__pycache__` / `.pyc` / `.pyo` artifacts from both workspace excerpts and `.zip` ingestion.
+- **Headless PM clarifying questions on backend/CLI filenames (`services/orchestrator/orchestrator/llm_delegation/text.py`):** Stripped source filenames (such as `app.py`) before checking UI tokens and skipped web UI questions on headless backend/CLI/library requests without explicit UI keywords.
+- **`MIGRATION_NOTES.md` language & preservation resolution (`services/orchestrator/orchestrator/sliced_execution.py`):** Resolved `target_language` across `port_target_language`, `generated_output.language`, `requested_target_language`, `inferred_requested_target_language`, contract/feature fields, and `preservation` across `preservation_report`, `runtime_qc_report.preservation_gate`, and `runtime_qc_report.preservation`.
+- **Multi-file non-Python `PORT` signature verification (`services/orchestrator/orchestrator/equivalence_verifier.py`):** Parsed multi-file `## FILE ` bundles via `parse_file_tree` in `_check_language_content_signature` and inspected non-`.py` source files (when present) for non-Python target languages instead of matching leftover Python files in the bundle.
+- **Mission Output & Slice UI polish (`apps/mission-control/app/lib/mission-status.ts`, `OutputHeader.tsx`, `lib/slice-delivery.ts`, `DeliveryPanel.tsx`, `MissionProgressPanel.tsx`, `missions/detail/page.tsx`, `app/globals.css`):** Improved `missionTitle()` fallbacks, wired `OutputHeader` `Accept Code` disabled state to `isCompletionBlocked(mission)`, marked single-shot `COMPLETE` planned slices as `DELIVERED`, distinguished `delivered` vs `committed` slice counts, and allowed `.phase-step` pill text wrapping on narrow cards.
+- **Live brownfield benchmark script schema & polling alignment (`scripts/run_brownfield_benchmark.py`):** Sent `prompt`, `mission_type`, `source_code`, compact `<4096B` `metadata`, and `Idempotency-Key`, polled `state` (recognizing `VERIFIED` + `MISSION_COMPLETION_BLOCKED`), read `runtime_qc_report` from `chain-trace`, and fell back to `resolve_internal_service_api_key()`.
+
 ### Tier 2/3 Specialist Validation & 20/20 All-Language Equivalence (2026-12-10)
 
 #### Added

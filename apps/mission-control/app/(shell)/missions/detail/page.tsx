@@ -920,6 +920,7 @@ function MissionDetailPageContent() {
             buildArtifacts={buildArtifacts}
             missionMetadata={(mission?.metadata as Record<string, unknown> | undefined) ?? null}
             plannedSlices={missionCharter?.slices ?? featureContract?.slices ?? null}
+            missionState={mission?.state ?? null}
           />
         </ErrorBoundary>
         <ErrorBoundary>
