@@ -18,10 +18,28 @@ type StatusBadgeProps = {
   label?: string;
 };
 
+export function extractStatusLabel(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return String(node).trim();
+  }
+  if (Array.isArray(node)) {
+    return node
+      .map((child) => extractStatusLabel(child))
+      .filter((part) => part.length > 0)
+      .join(" ")
+      .trim();
+  }
+  return "";
+}
+
 export function StatusBadge({ tone, children, label }: StatusBadgeProps) {
   const text = children ?? TONE_LABELS[tone];
+  const computedLabel = label ?? (extractStatusLabel(text) || TONE_LABELS[tone]);
   return (
-    <span className={`status-badge ${tone}`} role="status" aria-label={label ?? String(text)}>
+    <span className={`status-badge ${tone}`} role="status" aria-label={computedLabel}>
       <span className="status-badge-dot" aria-hidden="true" />
       <span className="status-badge-text">{text}</span>
     </span>

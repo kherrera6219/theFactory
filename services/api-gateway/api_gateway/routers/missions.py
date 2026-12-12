@@ -40,6 +40,25 @@ def build_missions_router() -> APIRouter:
         safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
         return await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}")
 
+    @router.patch("/v1/missions/{mission_id}")
+    async def patch_mission_metadata(
+        mission_id: str,
+        payload: dict[str, Any],
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+        if not isinstance(payload, dict) or "vault" in payload:
+            raise HTTPException(status_code=400, detail="invalid mission metadata patch payload")
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, dict) or "vault" in metadata:
+            raise HTTPException(status_code=400, detail="metadata object is required without vault")
+        return await gateway_main._proxy_patch_internal(
+            f"/missions/{safe_mission_id}",
+            json_body={"metadata": metadata},
+        )
+
     @router.get("/v1/missions")
     async def list_missions(
         limit: int = Query(default=20, ge=1, le=200),

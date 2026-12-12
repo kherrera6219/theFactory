@@ -2355,6 +2355,51 @@ async def _proxy_post_internal(
     return response.json()
 
 
+async def _proxy_patch_internal(
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    timeout: float = 4.0,
+) -> Any:
+    internal_key = _require_internal_service_api_key()
+    try:
+        async with _create_internal_client(timeout=timeout) as client:
+            response = await client.patch(
+                f"{ORCHESTRATOR_URL}{path}",
+                json=json_body,
+                params=params,
+                headers={"x-api-key": internal_key},
+            )
+    except httpx.RequestError as exc:
+        LOGGER.warning("orchestrator internal patch failed for %s: %s", path, exc)
+        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
+    if response.status_code in {401, 403}:
+        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
+    if 400 <= response.status_code < 500:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        detail = payload.get("detail") if isinstance(payload, dict) else None
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=str(detail or "orchestrator rejected request"),
+        )
+    if response.status_code >= 400:
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            LOGGER.warning("orchestrator returned non-json error body: %s", exc)
+            payload = {}
+        detail = payload.get("detail") if isinstance(payload, dict) else None
+        raise HTTPException(
+            status_code=502,
+            detail=str(detail or "orchestrator internal write failed"),
+        )
+    return response.json()
+
+
 app.include_router(build_missions_router())
 app.include_router(build_operations_router())
 async def _dispatch_llm_preview(

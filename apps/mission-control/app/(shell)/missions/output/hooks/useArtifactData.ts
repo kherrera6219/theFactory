@@ -38,6 +38,15 @@ export interface ArtifactDataState {
   error: string | null;
 }
 
+function isBytecodeNoisePath(filePath: string): boolean {
+  const parts = filePath.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (parts.some((part) => part.toLowerCase() === '__pycache__')) {
+    return true;
+  }
+  const lower = filePath.toLowerCase();
+  return lower.endsWith('.pyc') || lower.endsWith('.pyo');
+}
+
 /**
  * Fetches mission + chain-trace data + Git workspace tree/diff for the Output page,
  * hydrating full artifact_text and per-file workspace contents + baseline revisions.
@@ -91,8 +100,11 @@ export function useArtifactData(missionId: string): ArtifactDataState {
       setWorkspaceTree(treeData);
       setWorkspaceDiff(diffData);
 
-      const initialPath =
-        treeData?.modified_files?.[0] ?? treeData?.files?.[0]?.path ?? null;
+      const visibleFiles = (treeData?.files ?? []).filter((f) => !isBytecodeNoisePath(f.path));
+      const visibleModified = (treeData?.modified_files ?? []).filter(
+        (p) => !isBytecodeNoisePath(p),
+      );
+      const initialPath = visibleModified[0] ?? visibleFiles[0]?.path ?? null;
       if (initialPath) {
         void getMissionWorkspaceFile(missionId, initialPath).then((fileData) => {
           if (requestIdRef.current === requestId && fileData) {
@@ -166,30 +178,35 @@ export function useArtifactData(missionId: string): ArtifactDataState {
 
   const virtualFiles = useMemo(() => {
     if (!workspaceTree?.files?.length) {
-      return bundleFiles;
+      return bundleFiles.filter((f) => !isBytecodeNoisePath(f.path));
     }
     const bundleByPath = new Map(bundleFiles.map((f) => [f.path, f]));
-    return workspaceTree.files.map((entry): VirtualFileEntry => {
-      const loaded = workspaceFilesByPath[entry.path];
-      const bundled = bundleByPath.get(entry.path);
-      const content = loaded?.content ?? bundled?.content ?? '';
-      const slashIdx = entry.path.lastIndexOf('/');
-      const name = slashIdx >= 0 ? entry.path.slice(slashIdx + 1) : entry.path;
-      const directory = slashIdx >= 0 ? entry.path.slice(0, slashIdx) : '';
-      return {
-        path: entry.path,
-        name,
-        directory,
-        content,
-        sizeBytes: loaded?.size_bytes ?? entry.size_bytes ?? entry.bytes ?? content.length,
-        lineCount: content ? content.split('\n').length : entry.estimated_lines,
-        language: requestedLanguageFromPath(entry.path) ?? entry.language ?? 'text',
-      };
-    });
+    return workspaceTree.files
+      .filter((entry) => !isBytecodeNoisePath(entry.path))
+      .map((entry): VirtualFileEntry => {
+        const loaded = workspaceFilesByPath[entry.path];
+        const bundled = bundleByPath.get(entry.path);
+        const content = loaded?.content ?? bundled?.content ?? '';
+        const slashIdx = entry.path.lastIndexOf('/');
+        const name = slashIdx >= 0 ? entry.path.slice(slashIdx + 1) : entry.path;
+        const directory = slashIdx >= 0 ? entry.path.slice(0, slashIdx) : '';
+        return {
+          path: entry.path,
+          name,
+          directory,
+          content,
+          sizeBytes: loaded?.size_bytes ?? entry.size_bytes ?? entry.bytes ?? content.length,
+          lineCount: content ? content.split('\n').length : entry.estimated_lines,
+          language: requestedLanguageFromPath(entry.path) ?? entry.language ?? 'text',
+        };
+      });
   }, [workspaceTree, bundleFiles, workspaceFilesByPath]);
 
   const modifiedPaths = useMemo(
-    () => workspaceDiff?.modified_files ?? workspaceTree?.modified_files ?? [],
+    () =>
+      (workspaceDiff?.modified_files ?? workspaceTree?.modified_files ?? []).filter(
+        (p) => !isBytecodeNoisePath(p),
+      ),
     [workspaceDiff, workspaceTree],
   );
 

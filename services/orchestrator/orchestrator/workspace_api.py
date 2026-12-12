@@ -433,10 +433,20 @@ def review_workspace_from_payload(
     }
 
 
+def _is_bytecode_noise(rel_path: str) -> bool:
+    parts = [part.lower() for part in str(rel_path or "").replace("\\", "/").split("/") if part]
+    if "__pycache__" in parts:
+        return True
+    suffix = Path(rel_path).suffix.lower()
+    return suffix in {".pyc", ".pyo"}
+
+
 def _fallback_artifact_files(artifact_text: str) -> list[dict[str, Any]]:
     parsed = parse_file_tree(artifact_text or "")
     entries: list[dict[str, Any]] = []
     for item in parsed:
+        if _is_bytecode_noise(item["path"]):
+            continue
         content = item.get("content") or ""
         raw = content.encode("utf-8", errors="replace")
         entries.append(
@@ -466,9 +476,11 @@ def build_mission_workspace_tree(
     mission_id = str(getattr(mission, "mission_id", "") or "")
     ws = workspace_from_mission_metadata(metadata, settings=settings)
     if ws is not None:
-        changed = set(ws.modified_files("baseline"))
+        changed = {path for path in ws.modified_files("baseline") if not _is_bytecode_noise(path)}
         files = []
         for entry in ws.list_files():
+            if _is_bytecode_noise(entry["path"]):
+                continue
             files.append({**entry, "modified": entry["path"] in changed})
         return {
             "mission_id": mission_id,

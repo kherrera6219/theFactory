@@ -236,7 +236,9 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                 {tokenUsage.by_agent.map((agent, i) => (
                   <tr key={i}>
                     <td>
-                      <span style={{ fontWeight: '500' }}>{agent.agent_id}</span>
+                      <span style={{ fontWeight: '500' }}>
+                        {agent.agent_id?.trim() || 'Orchestrator / Unassigned'}
+                      </span>
                       <span className="muted" style={{ display: 'block', fontSize: '0.8rem', textTransform: 'capitalize' }}>
                         {agent.provider} ({agent.model})
                       </span>

@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { missionApiUrl } from '../../../../lib/api-client';
 import {
+  completionBlockReason,
   isCompletionBlocked,
   missionDisplayState,
   missionStateTone,
@@ -38,8 +39,13 @@ export function OutputHeader({
 }: OutputHeaderProps) {
   const displayName = mission ? missionTitle(mission) : 'Mission Output';
 
-  const stateLabel = mission ? missionDisplayState(mission) : null;
   const blocked = mission ? isCompletionBlocked(mission) : false;
+  const blockReason = mission ? completionBlockReason(mission) : null;
+  const stateLabel = mission
+    ? blocked && blockReason?.gate && blockReason.gate.toLowerCase() !== 'completion gate'
+      ? `Blocked: ${blockReason.gate}`
+      : missionDisplayState(mission)
+    : null;
   const tone = mission ? missionStateTone(mission) : 'info';
   const badgeClass =
     tone === 'healthy' && !blocked && mission?.state === 'COMPLETE'
@@ -65,6 +71,7 @@ export function OutputHeader({
           href={`/missions/detail?id=${encodeURIComponent(missionId)}`}
           className="secondary-button shell-link-button"
           aria-label="Back to mission detail"
+          style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
         >
           ← Back
         </Link>
@@ -84,6 +91,7 @@ export function OutputHeader({
           <span
             className={`status-badge ${badgeClass}`.trim()}
             aria-label={`Mission state: ${stateLabel}`}
+            title={blockReason?.reason ?? undefined}
           >
             {stateLabel}
           </span>
@@ -154,6 +162,24 @@ export function OutputHeader({
               aria-label="Download generated code"
             >
               Download
+            </a>
+            <a
+              className="secondary-button shell-link-button"
+              href={missionApiUrl(
+                `/v1/missions/${encodeURIComponent(missionId)}/export/patch?format=raw`,
+              )}
+              aria-label="Download unified git patch"
+            >
+              Download .patch
+            </a>
+            <a
+              className="secondary-button shell-link-button"
+              href={missionApiUrl(
+                `/v1/missions/${encodeURIComponent(missionId)}/export/sbom`,
+              )}
+              aria-label="Download signed CycloneDX SBOM"
+            >
+              Download SBOM
             </a>
           </>
         )}

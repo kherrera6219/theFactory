@@ -126,7 +126,7 @@ export default function ProjectsPage() {
             {error} Project signals are derived from mission metadata and will populate when the runtime is live.
           </SystemMessage>
         )}
-        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project audit table">
+        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project portfolio table">
           <table className="data-table">
             <caption className="sr-only">
               Project catalog with source, status, mission counts, and last update timestamp.
@@ -192,7 +192,7 @@ export default function ProjectsPage() {
             Showing the latest {auditEvents.length} recorded agent actions for <strong>{selectedProject.project_id}</strong>.
           </p>
         )}
-        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project portfolio table">
+        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project audit table">
           <table className="data-table">
             <caption className="sr-only">
               Project audit log with event type, mission, agent, service, tool, and timing details.

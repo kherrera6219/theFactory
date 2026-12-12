@@ -716,6 +716,17 @@
         "title": "MissionCreate",
         "type": "object"
       },
+      "MissionMetadataPatchRequest": {
+        "properties": {
+          "metadata": {
+            "additionalProperties": true,
+            "title": "Metadata",
+            "type": "object"
+          }
+        },
+        "title": "MissionMetadataPatchRequest",
+        "type": "object"
+      },
       "MissionRecord": {
         "properties": {
           "attachments": {
@@ -4369,6 +4380,70 @@
           }
         },
         "summary": "Get Mission"
+      },
+      "patch": {
+        "description": "Update whitelisted operator-editable metadata fields (such as mission rename).",
+        "operationId": "patch_mission_metadata_missions__mission_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionMetadataPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Mission Metadata"
       }
     },
     "/missions/{mission_id}/artifact": {

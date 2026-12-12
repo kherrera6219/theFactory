@@ -86,6 +86,16 @@ describe("mission status helpers", () => {
   it("builds a readable title and a distinguishing short id", () => {
     expect(
       missionTitle({
+        mission_id: "mission-op-rename",
+        state: "COMPLETE",
+        metadata: {
+          operator_name: "Renamed Dungeon Chomp",
+          feature_contract: { title: "Original Contract Title" },
+        },
+      }),
+    ).toBe("Renamed Dungeon Chomp");
+    expect(
+      missionTitle({
         mission_id: "mission-5b6e6a8e-7de9",
         state: "COMPLETE",
         metadata: { feature_contract: { title: "Word Frequency CLI" } },

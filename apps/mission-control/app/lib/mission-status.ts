@@ -138,6 +138,7 @@ export function missionTitle(mission: MissionLike): string {
   const contract = asRecord(metadata.contract);
   const missionContract = asRecord(metadata.mission_contract);
   const candidates = [
+    asText(metadata.operator_name),
     asText(featureContract?.title),
     asText(contract?.title),
     asText(missionContract?.title),

@@ -706,9 +706,13 @@ dd {
 
 .mission-item {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   margin-top: 0;
   padding: 10px 12px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
@@ -743,7 +747,9 @@ dd {
   text-align: left;
   display: grid;
   gap: 4px;
-  width: 100%;
+  flex: 1 1 200px;
+  min-width: 0;
+  width: auto;
   cursor: pointer;
 }
 

@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from .. import storage
 from ..audit_events import record_audit_event
@@ -33,6 +34,70 @@ from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, READ_AUTH_DEP
 LOGGER = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+class MissionMetadataPatchRequest(BaseModel):
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+def _extract_operator_metadata_updates(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate and extract only operator-editable mission metadata keys."""
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=400, detail="metadata must be a JSON object")
+    if "vault" in raw:
+        raise HTTPException(status_code=400, detail="vault cannot be updated via metadata patch")
+
+    updates: dict[str, Any] = {}
+    for key in ("name", "operator_name", "mission_name"):
+        if key in raw:
+            value = raw.get(key)
+            if not isinstance(value, str):
+                raise HTTPException(status_code=400, detail=f"{key} must be a string")
+            trimmed = value.strip()
+            if not trimmed:
+                raise HTTPException(status_code=400, detail=f"{key} cannot be empty")
+            if len(trimmed) > 160:
+                raise HTTPException(status_code=400, detail=f"{key} exceeds 160 characters")
+            updates[key] = trimmed
+
+    if "name" in updates and "operator_name" not in updates:
+        updates["operator_name"] = updates["name"]
+    elif "operator_name" in updates and "name" not in updates:
+        updates["name"] = updates["operator_name"]
+
+    if "notes" in raw:
+        notes = raw.get("notes")
+        if not isinstance(notes, str):
+            raise HTTPException(status_code=400, detail="notes must be a string")
+        if len(notes) > 2000:
+            raise HTTPException(status_code=400, detail="notes exceeds 2000 characters")
+        updates["notes"] = notes.strip()
+
+    if "tags" in raw:
+        tags = raw.get("tags")
+        if not isinstance(tags, list) or len(tags) > 20:
+            raise HTTPException(status_code=400, detail="tags must be a list of at most 20 items")
+        cleaned_tags: list[str] = []
+        for item in tags:
+            if not isinstance(item, str):
+                raise HTTPException(status_code=400, detail="each tag must be a string")
+            cleaned = item.strip()
+            if not cleaned:
+                continue
+            if len(cleaned) > 64:
+                raise HTTPException(status_code=400, detail="each tag must be <= 64 characters")
+            cleaned_tags.append(cleaned)
+        updates["tags"] = cleaned_tags
+
+    if "archived" in raw:
+        archived = raw.get("archived")
+        if not isinstance(archived, bool):
+            raise HTTPException(status_code=400, detail="archived must be a boolean")
+        updates["archived"] = archived
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No editable metadata fields provided.")
+    return updates
 
 
 @router.post("/missions")
@@ -136,6 +201,29 @@ async def get_mission(request: Request, mission_id: str) -> MissionRecord:
     app = request.app
     await _main._ensure_db_ready(app)
     return await _main._fetch_existing_mission(app, mission_id)
+
+
+@router.patch("/missions/{mission_id}", response_model=MissionRecord, dependencies=[INTERNAL_AUTH_DEP])
+async def patch_mission_metadata(
+    request: Request,
+    mission_id: str,
+    payload: MissionMetadataPatchRequest,
+) -> MissionRecord:
+    """Update whitelisted operator-editable metadata fields (such as mission rename)."""
+    import orchestrator.main as _main
+
+    app = request.app
+    await _main._ensure_db_ready(app)
+    existing = await _main._fetch_existing_mission(app, mission_id)
+    updates = _extract_operator_metadata_updates(payload.metadata)
+    merged = dict(existing.metadata) if isinstance(existing.metadata, dict) else {}
+    merged.update(updates)
+    updated = await asyncio.to_thread(
+        storage.update_mission_metadata, app.state.settings, mission_id, merged
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="mission not found")
+    return updated
 
 
 @router.get("/missions", dependencies=[READ_AUTH_DEP])

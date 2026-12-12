@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ShellFooter } from "./components/shell-footer";
 import { ShellHeaderMeta } from "./components/shell-header-meta";
 import { ShellNav } from "./components/shell-nav";
 
@@ -48,6 +49,7 @@ export default function NotFound() {
             </section>
           </div>
         </main>
+        <ShellFooter />
       </div>
     </div>
   );

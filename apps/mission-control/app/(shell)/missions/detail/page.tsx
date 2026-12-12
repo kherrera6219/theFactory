@@ -434,9 +434,10 @@ function MissionDetailPageContent() {
 
   /** 6E — Begin editing the mission name. */
   function startEditName() {
-    const currentName = String(
-      (mission?.metadata as Record<string, unknown> | undefined)?.name ?? "",
-    );
+    const meta = (mission?.metadata as Record<string, unknown> | undefined) ?? {};
+    const currentName =
+      String(meta.operator_name ?? meta.name ?? "").trim() ||
+      (mission ? missionTitle(mission) : "");
     setNameInput(currentName);
     setEditingName(true);
     requestAnimationFrame(() => nameInputRef.current?.focus());
@@ -447,13 +448,17 @@ function MissionDetailPageContent() {
     if (!mission) return;
     const trimmed = nameInput.trim();
     setEditingName(false);
-    if (!trimmed || trimmed === String((mission.metadata as Record<string, unknown> | undefined)?.name ?? "")) {
+    const meta = (mission.metadata as Record<string, unknown> | undefined) ?? {};
+    const currentDisplayed =
+      String(meta.operator_name ?? meta.name ?? "").trim() || missionTitle(mission);
+    if (!trimmed || trimmed === currentDisplayed) {
       return;
     }
     setNameSaving(true);
+    setActionError(null);
     try {
       const updated = await updateMissionMetadata(mission.mission_id, {
-        ...(mission.metadata as Record<string, unknown> | undefined),
+        operator_name: trimmed,
         name: trimmed,
       });
       setMission(updated);
@@ -503,8 +508,9 @@ function MissionDetailPageContent() {
           mission ? (() => {
             // Operator-set name first, then the contract title / prompt, so the
             // heading is never just a truncated id.
+            const meta = (mission.metadata as Record<string, unknown> | undefined) ?? {};
             const missionName =
-              String((mission.metadata as Record<string, unknown> | undefined)?.name ?? "") ||
+              String(meta.operator_name ?? meta.name ?? "").trim() ||
               missionTitle(mission);
             return (
               <span className="mission-name-edit-wrap">
@@ -529,6 +535,10 @@ function MissionDetailPageContent() {
                       type="button"
                       className="mission-name-edit-btn"
                       aria-label="Cancel editing"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setEditingName(false);
+                      }}
                       onClick={() => setEditingName(false)}
                     >
                       {"\u2715"}

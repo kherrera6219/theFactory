@@ -626,25 +626,35 @@ export default function MissionsPage() {
       <Panel
         title="Mission Status"
         actions={
-          <StatusBadge
-            tone={
-              connectionState === "live"
-                ? "healthy"
-                : runtimeUnavailable
-                  ? "critical"
-                  : connectionState === "retrying"
-                  ? "warning"
+          (() => {
+            const connectionLabel = runtimeUnavailable
+              ? "Offline"
+              : connectionState === "live"
+                ? "Live"
+                : connectionState === "retrying"
+                  ? "Retrying"
                   : connectionState === "stale"
-                    ? "critical"
-                    : "neutral"
-            }
-          >
-            {runtimeUnavailable && "Offline"}
-            {!runtimeUnavailable && connectionState === "idle" && "Idle"}
-            {connectionState === "live" && "Live"}
-            {!runtimeUnavailable && connectionState === "retrying" && "Retrying"}
-            {!runtimeUnavailable && connectionState === "stale" && "Stale"}
-          </StatusBadge>
+                    ? "Stale"
+                    : "Idle";
+            return (
+              <StatusBadge
+                tone={
+                  connectionState === "live"
+                    ? "healthy"
+                    : runtimeUnavailable
+                      ? "critical"
+                      : connectionState === "retrying"
+                        ? "warning"
+                        : connectionState === "stale"
+                          ? "critical"
+                          : "neutral"
+                }
+                label={`Connection: ${connectionLabel}`}
+              >
+                {connectionLabel}
+              </StatusBadge>
+            );
+          })()
         }
       >
         {successNotice && (
