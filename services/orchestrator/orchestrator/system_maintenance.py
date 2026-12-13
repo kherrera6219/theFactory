@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import tarfile
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,22 +35,48 @@ _URL_USERINFO_PATTERN = re.compile(r"(://[^:/@\s]*:)[^@/\s]+(@)")
 def _sanitize_env_value(value: str) -> str:
     return _URL_USERINFO_PATTERN.sub(r"\1***\2", value)
 
+
+def _fallback_maintenance_root() -> Path:
+    fallback = Path(tempfile.gettempdir()) / "thefactory-maintenance"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def _resolve_writable_root(raw_root: str | None = None) -> Path:
+    candidate = Path(raw_root or os.getenv("FACTORY_DATA_ROOT", "/data"))
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        if os.access(candidate, os.W_OK):
+            return candidate
+        LOGGER.warning("Maintenance data root %s is not writable; falling back to temp dir", candidate)
+    except OSError as exc:
+        LOGGER.warning("Maintenance data root %s unavailable (%s); falling back to temp dir", candidate, exc)
+    return _fallback_maintenance_root()
+
+
 class MaintenanceManager:
     def __init__(self, settings: Any):
         self.settings = settings
-        self.base_dir = Path(os.getenv("FACTORY_DATA_ROOT", "/data"))
+        self.base_dir = _resolve_writable_root()
         self.backup_dir = self.base_dir / "backups"
         self.diag_dir = self.base_dir / "diagnostics"
-        
-        self.backup_dir.mkdir(parents=True, exist_ok=True)
-        self.diag_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            self.diag_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            LOGGER.warning("Failed to prepare maintenance subdirs under %s (%s); using fallback", self.base_dir, exc)
+            self.base_dir = _fallback_maintenance_root()
+            self.backup_dir = self.base_dir / "backups"
+            self.diag_dir = self.base_dir / "diagnostics"
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            self.diag_dir.mkdir(parents=True, exist_ok=True)
 
     async def create_diagnostic_bundle(self, mission_id: str | None = None) -> str:
         """Generate a sanitized tarball of logs, health, and metadata."""
         bundle_id = f"diag-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
         bundle_path = self.diag_dir / f"{bundle_id}.tar.gz"
         tmp_work_dir = self.diag_dir / bundle_id
-        tmp_work_dir.mkdir()
+        tmp_work_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # 1. Collect System Health
@@ -77,7 +104,7 @@ class MaintenanceManager:
 
             return str(bundle_path)
         finally:
-            shutil.rmtree(tmp_work_dir)
+            shutil.rmtree(tmp_work_dir, ignore_errors=True)
 
     async def run_full_backup(self) -> str:
         """Trigger a compressed backup of all stateful volumes."""

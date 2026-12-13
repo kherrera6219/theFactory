@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -81,3 +83,42 @@ def test_brownfield_live_runner_rejects_dry_run_even_if_passed_flag_set(
     assert scorecard["honest_pass_count"] == 0
     assert all(p["runtime_qc_status"] == "DRY_RUN" for p in scorecard["projects"])
     assert all(p["honest_pass"] is False for p in scorecard["projects"])
+
+
+def test_maintenance_manager_falls_back_when_data_root_read_only(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import orchestrator.system_maintenance as sys_maint
+
+    ro_root = tmp_path / "ro-data"
+    fallback_tmp = tmp_path / "writable-tmp"
+    fallback_tmp.mkdir()
+    monkeypatch.setenv("FACTORY_DATA_ROOT", str(ro_root))
+    monkeypatch.setattr(sys_maint.tempfile, "gettempdir", lambda: str(fallback_tmp))
+
+    orig_access = os.access
+    monkeypatch.setattr(
+        sys_maint.os,
+        "access",
+        lambda path, mode: False if Path(path) == ro_root else orig_access(path, mode),
+    )
+
+    mgr = sys_maint.MaintenanceManager(settings=None)
+    assert mgr.base_dir == fallback_tmp / "thefactory-maintenance"
+    bundle_path = Path(asyncio.run(mgr.create_diagnostic_bundle(mission_id="m-diag-1")))
+    assert bundle_path.exists()
+    assert bundle_path.name.endswith(".tar.gz")
+    assert bundle_path.stat().st_size > 0
+
+
+def test_clean_text_preserves_task_hyphenated_identifiers_and_redacts_real_sk_tokens() -> None:
+    from orchestrator.llm_delegation.text import _clean_text
+
+    cleaned = _clean_text(
+        "Render task-input-row and desktop-shell with key sk-abcdef123456",
+        max_length=160,
+    )
+    assert "task-input-row" in cleaned
+    assert "desktop-shell" in cleaned
+    assert "sk-abcdef123456" not in cleaned
+    assert "[redacted-secret]" in cleaned

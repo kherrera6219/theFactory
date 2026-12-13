@@ -1,11 +1,17 @@
 # Current Handoff
 
-Document version: 2026.12.11
-Last updated: 2026-12-11
+Document version: 2026.12.12
+Last updated: 2026-12-12
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
+
+## Start here (2026-12-12) - Gemini audit review
+
+After reviewing the audit, read the [phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) and [feature roadmap](FUTURE_FEATURES_2026-12-12.md). Begin planning with item 0.1. The phases are proposed and no implementation work is marked complete.
+
+Gemini, read the [December 12 audit](theFactory_Audit_2026-12-12.md) before continuing the earlier work below. The audit covers commit `9a3a5cb4` and saved desktop missions. Java mission `c01d44a1` showed Complete, but the production file changed only by a trailing blank line. Review finding 01 and the reproduced filename collision first. Use the report's remediation order and record confirmed results in [Current TODO](CURRENT_TODO.md). The audit did not implement fixes.
 
 ## Start here (2026-12-11) — state for the next session
 
@@ -23,9 +29,11 @@ Audience: Maintainers, operators, and AI coding agents
    - Fixed `generate_migration_notes` (`sliced_execution.py`) `target_language` & `preservation` resolution, added `#repo-target-language` selector (`repo/page.tsx` + `/api/repo/review`), and updated `_check_language_content_signature` (`equivalence_verifier.py`) to inspect non-`.py` target files in multi-file `PORT` bundles.
    - Guarded `Accept Code` in `OutputHeader.tsx` on `isCompletionBlocked(mission)`, improved `missionTitle()` fallbacks, fixed `DeliveryPanel`/`MissionProgressPanel` slice delivery status + `.phase-step` pill wrap, and aligned `run_brownfield_benchmark.py --mode live` with `api-gateway` intake/poll schemas.
    - Completed a full 22-route + global chrome QC review and fixed all 7 discovered bugs: whitelisted `PATCH /v1/missions/{id}` inline rename, `StatusBadge` boolean-child label extraction + `/missions` card overflow wrap, `/settings` duplicate `<h1>`, `/projects` swapped table `aria-label`s, `/missions/output` `Blocked: <gate>` + `Download .patch` + `Download SBOM` + `__pycache__`/`.pyc`/`.pyo` workspace tree filtering, `CostPanel` blank Agent ID fallback, and `ShellFooter` on 404 routes.
-   - Completed a live UI mutation, export, LogicNodes, multimodal PNG chat, and 7-repo live brownfield benchmark sweep (`maven_legacy_java8` first live `REFACTOR` reached `COMPLETE` + `honest_pass: true`; `c_buffer_lib` reached `COMPLETE` in `46s` with single-file `DRY_RUN`), and fixed the 4 discovered bugs: multimodal `data:*;base64,...` URI preservation in `pii_guard.py`, `ORCHESTRATOR_ADMIN_API_KEY` routing for `/api/gateway/v1/maintenance/*` (`Export diagnostic bundle` HTTP `200`), `BUG_FIX`/`FEATURE_ADD`/`MODERNIZATION` aliases in `mission_types.py` + stricter `DRY_RUN` rejection & `420s` poll timeout in `run_brownfield_benchmark.py`, and `.contract-edit-field--grow` modal flex layout in `globals.css`.
-   - Updated `api-gateway`, `orchestrator`, and `mission-control` containers in `thefactory-app`, rebuilt/reinstalled the Windows Mission Control NSIS desktop app, and live-verified all fixes.
-3. **Remaining next actions (unchanged priorities):**
+   - Completed a live UI mutation, export, LogicNodes, multimodal PNG chat, and 7-repo live brownfield benchmark sweep (`maven_legacy_java8` first live `REFACTOR` reached `COMPLETE` + `honest_pass: true`; `c_buffer_lib` reached `COMPLETE` with single-file `DRY_RUN`), and fixed all discovered issues: multimodal `data:*;base64,...` URI preservation (`pii_guard.py`) + `_SECRET_LIKE_PATTERN` lookbehind (`llm_delegation/text.py`), `ORCHESTRATOR_ADMIN_API_KEY` maintenance routing + writable temp fallback (`system_maintenance.py`), `BUG_FIX`/`FEATURE_ADD`/`MODERNIZATION` aliases (`mission_types.py`) + stricter `DRY_RUN` scoring & `420s` poll timeout (`run_brownfield_benchmark.py`), and `.contract-edit-field--grow` modal flex layout (`globals.css`).
+   - Updated `api-gateway`, `orchestrator`, and `mission-control` containers in `thefactory-app`, rebuilt/reinstalled the Windows Mission Control NSIS desktop app, and live-verified the fixes: multimodal PNG SOW drafted with zero `[REDACTED-KEY]`, `Edit Feature Contract` modal layout has `39px` spacing with zero overlap, and `POST /v1/maintenance/diagnostics` (gateway `:8100` & Mission Control `:3100`) returned `HTTP 200` (`{"ok":true,"bundle_path":"/tmp/thefactory-maintenance/diagnostics/..."}`).
+3. **Remaining next actions:**
+   - **Re-run automated live brownfield benchmark:** Execute `scripts/run_brownfield_benchmark.py --mode live` now that `BUG_FIX`/`FEATURE_ADD`/`MODERNIZATION` aliases are live in `api-gateway`/`orchestrator`, validating `csharp_net_console`, `express_cjs_node`, `flask_legacy_py`, and `php7_legacy_app` live.
+   - **Spend-cap continuation & non-ZIP `/repo` intake live checks:** Exercise an organic 4x spend-cap pause (`CostPanel` `Continue mission`) and `/repo` `Local Folder` / `Git URL` import tabs live.
    - **Equivalence measurement (`docs/WORK_QUEUE.md` #13):** Run at least 20 live missions across diverse workloads (Greenfield web/CLI/API + Brownfield repair/feature/port) and review equivalence coverage before enabling `EQUIVALENCE_VERIFICATION_ENFORCED=true`.
    - **Live-stack brownfield benchmark:** Execute `scripts/run_brownfield_benchmark.py --mode live` against a staging stack with funded API keys to record an automated baseline benchmark report under `docs/evidence/`.
    - **Public release (`docs/WORK_QUEUE.md` #14):** Cut the first `v*` tag when ready to publish signed release installers/artifacts via `.github/workflows/release.yml`.

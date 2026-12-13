@@ -25,7 +25,7 @@ _LANGUAGE_PATTERN = re.compile(r"^[a-z0-9#+-]{1,32}$")
 _ROUTING_VERSION_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
 _EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
 _SECRET_LIKE_PATTERN = re.compile(
-    r"(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
+    r"(?<![A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
 )
 
 
