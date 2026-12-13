@@ -289,6 +289,12 @@ async def _consumer_loop(app: FastAPI) -> None:
                     _validate_envelope(envelope)
                     payload = json.loads(payload_raw)
                     event_type = str(payload.get("event_type", ""))
+                    if (
+                        envelope.get("schema") == "agents.telemetry.v1"
+                        or event_type in {"AGENT_HEARTBEAT", "AGENT_STATE_CHANGED"}
+                    ):
+                        acknowledge = True
+                        continue
                     mission_id = str(payload.get("mission_id", ""))
                     if not mission_id:
                         raise ValueError("missing mission id")

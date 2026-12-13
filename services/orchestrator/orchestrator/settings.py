@@ -156,6 +156,7 @@ class Settings:
     dependency_provisioner_url: str = ""
     dependency_provisioner_internal_mirror_url: str = ""
     dep_cache_root: str = ""
+    worker_service_api_keys: tuple[str, ...] = ()
 
     @property
     def migration_postgres_url(self) -> str:
@@ -183,6 +184,10 @@ class Settings:
                 mapping[key.strip()] = roles
 
         for key in self.agent_service_api_keys.values():
+            if key:
+                mapping[key] = {"worker", "mutate", "internal", "read"}
+
+        for key in self.worker_service_api_keys:
             if key:
                 mapping[key] = {"worker", "mutate", "internal", "read"}
 
@@ -285,6 +290,20 @@ def load_settings() -> Settings:
             "silently fall back to the legacy engine instead of failing the "
             "mission. Set LANGGRAPH_FAIL_OPEN=false for fail-closed behavior."
         )
+
+    worker_service_api_keys = tuple(
+        dict.fromkeys(
+            key
+            for key in (
+                os.getenv("POD_A_SERVICE_API_KEY", "").strip(),
+                os.getenv("POD_B_SERVICE_API_KEY", "").strip(),
+                os.getenv("POD_C_SERVICE_API_KEY", "").strip(),
+                os.getenv("POD_D_SERVICE_API_KEY", "").strip(),
+                os.getenv("AUDIT_SERVICE_API_KEY", "").strip(),
+            )
+            if key
+        )
+    )
 
     return Settings(
         redis_url=os.getenv("REDIS_URL", "redis://redis:6379/0"),
@@ -496,6 +515,7 @@ def load_settings() -> Settings:
         ).strip(),
         dep_cache_root=os.getenv("DEP_CACHE_ROOT", "").strip()
         or os.getenv("SANDBOX_DEPS_ROOT", "").strip(),
+        worker_service_api_keys=worker_service_api_keys,
     )
 
 

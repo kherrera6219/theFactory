@@ -88,6 +88,11 @@ def _payload_to_record(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _rpc_timeout(settings: Settings) -> float | None:
+    timeout = float(getattr(settings, "milvus_timeout_seconds", 0.0) or 0.0)
+    return timeout if timeout > 0 else None
+
+
 def ensure_collection(settings: Settings) -> None:
     if not settings.milvus_enabled:
         return
@@ -97,13 +102,20 @@ def ensure_collection(settings: Settings) -> None:
         return
 
     client = _client(settings)
-    if not client.has_collection(collection_name=settings.milvus_collection):
-        client.create_collection(
-            collection_name=settings.milvus_collection,
-            dimension=settings.milvus_vector_size,
-            metric_type="COSINE",
-            consistency_level="Strong",
-        )
+    timeout = _rpc_timeout(settings)
+    has_kwargs: dict[str, Any] = {"collection_name": settings.milvus_collection}
+    if timeout is not None:
+        has_kwargs["timeout"] = timeout
+    if not client.has_collection(**has_kwargs):
+        create_kwargs: dict[str, Any] = {
+            "collection_name": settings.milvus_collection,
+            "dimension": settings.milvus_vector_size,
+            "metric_type": "COSINE",
+            "consistency_level": "Strong",
+        }
+        if timeout is not None:
+            create_kwargs["timeout"] = timeout
+        client.create_collection(**create_kwargs)
     _COLLECTION_CACHE.add(cache_key)
 
 
@@ -113,6 +125,9 @@ def milvus_ready(settings: Settings) -> bool:
     try:
         ensure_collection(settings)
     except Exception:
+        cache_key = _cache_key(settings)
+        _COLLECTION_CACHE.discard(cache_key)
+        _CLIENT_CACHE.pop(cache_key, None)
         return False
     return True
 
@@ -126,9 +141,10 @@ def upsert_knowledge(
 ) -> None:
     ensure_collection(settings)
     client = _client(settings)
-    client.upsert(
-        collection_name=settings.milvus_collection,
-        data=[
+    timeout = _rpc_timeout(settings)
+    upsert_kwargs: dict[str, Any] = {
+        "collection_name": settings.milvus_collection,
+        "data": [
             {
                 "id": _point_id(mission_id, knowledge_id),
                 "vector": _vector_for_content(settings, mission_id, knowledge_id, content),
@@ -139,19 +155,26 @@ def upsert_knowledge(
                 **payload_embedding_metadata(settings, vector_size=settings.milvus_vector_size),
             }
         ],
-    )
+    }
+    if timeout is not None:
+        upsert_kwargs["timeout"] = timeout
+    client.upsert(**upsert_kwargs)
 
 
 def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:
     ensure_collection(settings)
     client = _client(settings)
     query_limit = max(1, min(limit, 500))
-    rows = client.query(
-        collection_name=settings.milvus_collection,
-        filter=f'mission_id == "{_escape_filter_value(mission_id)}"',
-        output_fields=["mission_id", "knowledge_id", "content", "created_at"],
-        limit=query_limit,
-    )
+    timeout = _rpc_timeout(settings)
+    query_kwargs: dict[str, Any] = {
+        "collection_name": settings.milvus_collection,
+        "filter": f'mission_id == "{_escape_filter_value(mission_id)}"',
+        "output_fields": ["mission_id", "knowledge_id", "content", "created_at"],
+        "limit": query_limit,
+    }
+    if timeout is not None:
+        query_kwargs["timeout"] = timeout
+    rows = client.query(**query_kwargs)
 
     records: list[dict[str, Any]] = []
     for row in rows:

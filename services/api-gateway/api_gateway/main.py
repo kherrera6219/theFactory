@@ -2273,8 +2273,9 @@ def _create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
 
 async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
     internal_key = _require_internal_service_api_key()
+    proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
     try:
-        async with _create_internal_client(timeout=4.0) as client:
+        async with _create_internal_client(timeout=proxy_timeout) as client:
             response = await client.get(
                 f"{ORCHESTRATOR_URL}{path}",
                 params=params,

@@ -5,11 +5,12 @@ import logging
 import os
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from .. import milvus_store, neo4j_store, object_store, qdrant_store, storage
+from .. import storage
 from ..agent_integrations import build_agent_integration_record, build_agent_integrations_snapshot
 from ..agent_registry import AGENT_REGISTRY, normalize_language
 from ..auth import AuthContext
@@ -508,35 +509,26 @@ async def get_operations_summary(
     consumer_task = getattr(app.state, "consumer_task", None)
     consumer_running = consumer_task is not None and not consumer_task.done()
     
-    # Optional adapter readiness with enabled/disabled awareness (return None if disabled)
-    qdrant_ready = await asyncio.to_thread(qdrant_store.qdrant_ready, app.state.settings) if app.state.settings.qdrant_enabled else None
-    milvus_ready = await asyncio.to_thread(milvus_store.milvus_ready, app.state.settings) if app.state.settings.milvus_enabled else None
-    neo4j_ready = await asyncio.to_thread(neo4j_store.neo4j_ready, app.state.settings) if app.state.settings.neo4j_enabled else None
-    object_storage_ready = await asyncio.to_thread(
-        object_store.object_storage_ready, app.state.settings
-    ) if app.state.settings.object_storage_enabled else None
-
-    # Observability readiness
-    jaeger_ready = None
-    if os.getenv("OTEL_TRACING_ENABLED", "true").lower() in {"1", "true", "yes", "on"}:
-        import socket
-
-        def _probe_jaeger() -> bool:
-            try:
-                with socket.create_connection(("jaeger", 4318), timeout=0.5):
-                    return True
-            except Exception:
-                return False
-
-        jaeger_ready = await asyncio.to_thread(_probe_jaeger)
-
-    # PBLA-05: read-only per-lane protocol-bus activity snapshot. None when
-    # the bus is unreachable — never blocks or fails the wider summary.
-    lane_activity = await asyncio.to_thread(fetch_lane_activity, settings=app.state.settings)
-    db_diagnostics = (
-        await asyncio.to_thread(storage.get_database_diagnostics, app.state.settings)
-        if db_ready and hasattr(storage, "get_database_diagnostics")
-        else None
+    # Optional adapter, observability, lane, and DB diagnostics probes run concurrently with bounds
+    (
+        (qdrant_ready, milvus_ready, neo4j_ready, object_storage_ready),
+        jaeger_ready,
+        lane_activity,
+        db_diagnostics,
+    ) = await asyncio.gather(
+        _main.probe_optional_stores(app.state.settings, only_when_enabled=True),
+        _main.probe_jaeger_ready(),
+        _main._run_bounded_probe(
+            "lane_activity",
+            partial(fetch_lane_activity, settings=app.state.settings),
+            timeout_seconds=3.0,
+            default=None,
+        ),
+        (
+            asyncio.to_thread(storage.get_database_diagnostics, app.state.settings)
+            if db_ready and hasattr(storage, "get_database_diagnostics")
+            else asyncio.sleep(0, result=None)
+        ),
     )
 
     return {
@@ -582,11 +574,8 @@ async def get_operations_agents(
     protocol_ready = bool(getattr(app.state, "protocol_ready", False))
     consumer_task = getattr(app.state, "consumer_task", None)
     consumer_running = consumer_task is not None and not consumer_task.done()
-    qdrant_ready = await asyncio.to_thread(qdrant_store.qdrant_ready, app.state.settings)
-    milvus_ready = await asyncio.to_thread(milvus_store.milvus_ready, app.state.settings)
-    neo4j_ready = await asyncio.to_thread(neo4j_store.neo4j_ready, app.state.settings)
-    object_storage_ready = await asyncio.to_thread(
-        object_store.object_storage_ready, app.state.settings
+    qdrant_ready, milvus_ready, neo4j_ready, object_storage_ready = (
+        await _main.probe_optional_stores(app.state.settings, only_when_enabled=False)
     )
 
     missions: list[MissionRecord] = []

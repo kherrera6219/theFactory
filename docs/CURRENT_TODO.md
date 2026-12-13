@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.12
-Last updated: 2026-12-12
+Document version: 2026.12.13
+Last updated: 2026-12-13
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -18,6 +18,11 @@ For the next build, see the [proposed phased implementation plan](IMPLEMENTATION
 - [ ] Gemini, read the [application audit and code review](theFactory_Audit_2026-12-12.md) and triage all 16 findings against the current code. Start with finding 01 (P0). Verify the Java patch implements externalRef deduplication using an independent regression test. Record evidence for each finding before marking it resolved.
 
 ## Current Status
+
+**COMPLETE — 2026-12-13: Full-Stack Debugging & Error Sweep Remediation + Docker/Desktop Rebuild.**
+- Fixed Milvus gRPC missing RPC timeouts & cache eviction (`milvus_store.py`), converted optional adapter readiness checks across `/health`, `/readyz`, `/internal/operations/summary`, and `/internal/operations/agents` to concurrent `asyncio.wait_for`-bounded probes (`orchestrator/main.py`, `routes/operations.py`), and made `api-gateway` internal proxy timeout configurable (`GATEWAY_INTERNAL_TIMEOUT_SECONDS=10.0`).
+- Registered `POD_{A..D}_SERVICE_API_KEY` and `AUDIT_SERVICE_API_KEY` in `orchestrator/settings.py` & `deploy/docker-compose.yaml` to eliminate worker `401 Unauthorized` rejections under desktop `backend.env` key separation.
+- Updated `audit-worker` to cleanly acknowledge `agents.telemetry.v1` heartbeats on `missions.state` without DLQ errors, added pinned OpenTelemetry packages to `pod-worker`/`protocol-bus-mcp`/`dashboard`/`audit-worker`, migrated `jsonschema.RefResolver` → `referencing.Registry`, fixed 3 backend test/isolation issues (`ruff` & `pytest -n auto` `0` failures), renamed `vitest.config.mts`, locked `MCP_HOST_BIND=127.0.0.1`, reset corrupted `thefactory-app_milvus-data`, rebuilt containers, reinstalled `theFactory-MissionControl-Setup-0.1.0.exe`, and verified all live endpoints & Mission Control UI views.
 
 **COMPLETE — 2026-12-12: Autonomous QC Blocker Research/Escalation, Lunar Tactics Validation & Gemini 4 Role-Tiered Fleet.**
 - **Autonomous QC Research & Multi-Turn Repair (`needs_user_input == false`):** Added `.ts`/`.tsx`/`.js` symbol/export/method indexing (`cross_file_check.py`), sandbox `tsc --noEmit` verification (`rqca_agent.py`), `AGENT-41-RQCA` root-cause research (`research_qc_blocker`), `fault in {"test", "both"}` test correction, post-repair artifact re-export (`phases_runtime.py`, `lifecycle.py`), and `POST /v1/missions/{id}/resolve-qc-block`. Live-proven on 12-file **Lunar Tactics** (`mission-8b072857` autonomously repaired in 3 turns to `COMPLETE`, `tsc --noEmit` / `vitest` `6/6` / `vite build` exit `0`, live Chromium playtest `0` console/page errors).

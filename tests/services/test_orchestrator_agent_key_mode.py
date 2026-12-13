@@ -70,3 +70,12 @@ def test_no_warning_when_strict_in_production(monkeypatch, caplog) -> None:
         "agent_service_key_mode=shared in production" in rec.message
         for rec in caplog.records
     )
+
+
+def test_worker_service_api_keys_registered_for_internal_roles(monkeypatch) -> None:
+    monkeypatch.setenv("POD_A_SERVICE_API_KEY", "pod-a-distinct-key")
+    monkeypatch.setenv("AUDIT_SERVICE_API_KEY", "audit-distinct-key")
+    settings = load_settings()
+    roles_by_key = settings.api_key_roles
+    assert roles_by_key["pod-a-distinct-key"] == {"worker", "mutate", "internal", "read"}
+    assert roles_by_key["audit-distinct-key"] == {"worker", "mutate", "internal", "read"}

@@ -447,6 +447,25 @@ def test_consumer_loop_processes_unknown_event_without_publish(monkeypatch) -> N
     assert redis_client.xack_calls == [("missions.state", "audit-workers", "1-0")]
 
 
+def test_consumer_loop_acknowledges_agent_telemetry_without_dlq(monkeypatch) -> None:
+    telemetry = {
+        "envelope": json.dumps({"topic": "agent.heartbeat", "schema": "agents.telemetry.v1"}),
+        "payload": json.dumps({"event_type": "AGENT_HEARTBEAT", "agent_id": "AGENT-01-PM"}),
+    }
+    redis_client = FakeRedis(
+        responses=[[("missions.state", [("1-0", telemetry)])], asyncio.CancelledError()]
+    )
+    monkeypatch.setattr(audit_worker_main, "_validate_envelope", lambda _envelope: None)
+    app = SimpleNamespace(state=SimpleNamespace(redis=redis_client, processed=0, errors=0))
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(audit_worker_main._consumer_loop(app))
+
+    assert app.state.errors == 0
+    assert redis_client.xadd_calls == []
+    assert redis_client.xack_calls == [("missions.state", "audit-workers", "1-0")]
+
+
 def test_consumer_loop_handles_empty_records(monkeypatch) -> None:
     redis_client = FakeRedis(responses=[[], asyncio.CancelledError()])
     monkeypatch.setattr(audit_worker_main, "_validate_envelope", lambda _envelope: None)

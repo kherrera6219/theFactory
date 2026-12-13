@@ -19,7 +19,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from jsonschema import Draft202012Validator, RefResolver
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 ROOT = Path(__file__).resolve().parents[2]
 # pod_worker.main imports orchestrator.agent_base, so both service roots are
@@ -59,10 +61,10 @@ def persist(path: str, rows: list) -> bool:
 def rir_validator() -> Draft202012Validator:
     module_schema = json.loads((SCHEMA_DIR / "rir.module.schema.json").read_text("utf-8"))
     fn_schema = json.loads((SCHEMA_DIR / "rir.fn.schema.json").read_text("utf-8"))
-    resolver = RefResolver(
-        base_uri="", referrer=module_schema, store={"rir.fn.schema.json": fn_schema}
+    registry = Registry().with_resource(
+        "rir.fn.schema.json", Resource.from_contents(fn_schema, default_specification=DRAFT202012)
     )
-    return Draft202012Validator(module_schema, resolver=resolver)
+    return Draft202012Validator(module_schema, registry=registry)
 
 
 def _module_from(source: str, *, language: str = "python", monkeypatch=None):

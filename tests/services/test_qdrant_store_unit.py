@@ -180,7 +180,11 @@ def test_request_json_returns_empty_for_blank_and_non_dict_bodies(monkeypatch) -
 
 
 def test_vector_for_content_is_stable_and_respects_size() -> None:
-    settings = _settings(qdrant_vector_size=4)
+    settings = _settings(
+        qdrant_vector_size=4,
+        knowledge_embedding_provider="deterministic",
+        knowledge_embedding_model="deterministic-hash-v1",
+    )
     first = qdrant_store._vector_for_content(settings, "mission-1", "knowledge-1", {"x": 1})
     second = qdrant_store._vector_for_content(settings, "mission-1", "knowledge-1", {"x": 1})
     assert first == second

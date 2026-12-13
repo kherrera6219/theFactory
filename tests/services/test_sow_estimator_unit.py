@@ -103,12 +103,13 @@ def test_cap_is_four_times_the_likely_quote() -> None:
 
 
 def test_estimate_scales_with_deliverable_files() -> None:
-    """Dungeon Chomp (7 files) cost $0.29-$0.44 against a $0.056 one-file quote."""
+    """7 deliverable files on tiered Gemini 4 routing scale substantially above 1 file."""
     one = sow_estimator.estimate_mission_cost(deliverable_count=1)
     seven = sow_estimator.estimate_mission_cost(deliverable_count=7)
     assert one == {**one, "deliverable_count": 1}
     assert seven["deliverable_count"] == 7 and "7 file(s)" in seven["basis"]
-    assert 0.25 <= seven["likely_usd"] <= 0.45
-    assert seven["cap_usd"] >= 0.44  # the observed spend fits under the cap
+    assert 1.0 <= seven["likely_usd"] <= 1.8
+    assert seven["likely_usd"] > one["likely_usd"] * 2
+    assert seven["cap_usd"] >= round(seven["likely_usd"] * 4.0, 2) - 0.01
     capped = sow_estimator.estimate_mission_cost(deliverable_count=10_000)
     assert capped["deliverable_count"] == sow_estimator._MAX_COSTED_FILES

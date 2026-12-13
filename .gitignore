@@ -29,6 +29,7 @@ apps/mission-control/test-results/
 !.env.example
 !.env.enterprise.example
 *.local
+apps/mission-control/AGENTS.md
 
 # OS/IDE
 .DS_Store

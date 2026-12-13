@@ -499,9 +499,13 @@ async def test_runtime_qc_and_delivery_wire_preservation_gate_and_port_dual_run(
             "source": "llm",
         }
 
+    async def _fake_research(**kwargs: Any) -> dict[str, Any]:
+        return {"needs_user_input": False, "blocker_category": "regression", "root_causes": ["val() regressed"]}
+
     monkeypatch.setattr("orchestrator.baseline_verification.run_in_sandbox", _fake_run_in_sandbox)
     monkeypatch.setattr("orchestrator.mission_flow_v2.phases_runtime.run_runtime_qc", _fake_qc)
     monkeypatch.setattr("orchestrator.mission_flow_v2.phases_runtime.generate_rqca_assessment", _fake_assess)
+    monkeypatch.setattr(pkg, "research_qc_blocker", _fake_research, raising=False)
     monkeypatch.setattr(pkg, "generate_code_from_contract", _fake_repair, raising=False)
 
     settings = SimpleNamespace(

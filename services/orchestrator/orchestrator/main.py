@@ -190,6 +190,83 @@ async def _run_optional_mirror_write(
         )
 
 
+async def _run_bounded_probe(
+    name: str,
+    fn: Any,
+    *args: Any,
+    timeout_seconds: float,
+    default: Any = False,
+) -> Any:
+    bound = max(1.0, float(timeout_seconds or 3.0) + 0.5)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=bound)
+    except TimeoutError:
+        LOGGER.warning("readiness probe %s timed out after %.2fs", name, bound)
+        return default
+    except Exception as exc:
+        LOGGER.debug("readiness probe %s failed: %s", name, exc)
+        return default
+
+
+def _probe_jaeger() -> bool:
+    import socket
+
+    try:
+        with socket.create_connection(("jaeger", 4318), timeout=0.5):
+            return True
+    except Exception:
+        return False
+
+
+async def probe_jaeger_ready() -> bool | None:
+    if os.getenv("OTEL_TRACING_ENABLED", "true").lower() not in {"1", "true", "yes", "on"}:
+        return None
+    return bool(
+        await _run_bounded_probe("jaeger", _probe_jaeger, timeout_seconds=0.5, default=False)
+    )
+
+
+async def probe_optional_stores(
+    settings: Any,
+    *,
+    only_when_enabled: bool = True,
+) -> tuple[bool | None, bool | None, bool | None, bool | None]:
+    async def _probe(enabled: bool, name: str, fn: Any, timeout_s: float) -> bool | None:
+        if only_when_enabled and not enabled:
+            return None
+        return bool(
+            await _run_bounded_probe(name, fn, settings, timeout_seconds=timeout_s, default=False)
+        )
+
+    results = await asyncio.gather(
+        _probe(
+            bool(getattr(settings, "qdrant_enabled", False)),
+            "qdrant",
+            qdrant_store.qdrant_ready,
+            float(getattr(settings, "qdrant_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "milvus_enabled", False)),
+            "milvus",
+            milvus_store.milvus_ready,
+            float(getattr(settings, "milvus_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "neo4j_enabled", False)),
+            "neo4j",
+            neo4j_store.neo4j_ready,
+            float(getattr(settings, "neo4j_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "object_storage_enabled", False)),
+            "object_storage",
+            object_store.object_storage_ready,
+            float(getattr(settings, "object_storage_timeout_seconds", 5.0) or 5.0),
+        ),
+    )
+    return results[0], results[1], results[2], results[3]
+
+
 async def _fetch_existing_mission(app: FastAPI, mission_id: str) -> MissionRecord:
     mission = await asyncio.to_thread(storage.fetch_mission, app.state.settings, mission_id)
     if mission is None:
@@ -674,33 +751,12 @@ async def health() -> dict[str, Any]:
             redis_ready = False
             redis_healthy = False
 
-    qdrant_ready: bool | None = None
-    if app.state.settings.qdrant_enabled:
-        qdrant_ready = await asyncio.to_thread(qdrant_store.qdrant_ready, app.state.settings)
-    milvus_ready: bool | None = None
-    if app.state.settings.milvus_enabled:
-        milvus_ready = await asyncio.to_thread(milvus_store.milvus_ready, app.state.settings)
-    neo4j_ready: bool | None = None
-    if app.state.settings.neo4j_enabled:
-        neo4j_ready = await asyncio.to_thread(neo4j_store.neo4j_ready, app.state.settings)
-    object_storage_ready: bool | None = None
-    if app.state.settings.object_storage_enabled:
-        object_storage_ready = await asyncio.to_thread(
-            object_store.object_storage_ready, app.state.settings
+    (qdrant_ready, milvus_ready, neo4j_ready, object_storage_ready), jaeger_ready = (
+        await asyncio.gather(
+            probe_optional_stores(app.state.settings, only_when_enabled=True),
+            probe_jaeger_ready(),
         )
-
-    jaeger_ready = None
-    if os.getenv("OTEL_TRACING_ENABLED", "true").lower() in {"1", "true", "yes", "on"}:
-        import socket
-
-        def _probe_jaeger() -> bool:
-            try:
-                with socket.create_connection(("jaeger", 4318), timeout=0.5):
-                    return True
-            except Exception:
-                return False
-
-        jaeger_ready = await asyncio.to_thread(_probe_jaeger)
+    )
 
     # Cross-reference AGENT_REGISTRY against recent heartbeats so missing agents
     # are visible at the /health endpoint rather than only surfacing when a mission stalls.
@@ -795,20 +851,9 @@ async def livez() -> dict[str, Any]:
 async def readyz() -> dict[str, Any]:
     _initialize_app_state(app)
     redis_ready, db_ready = await ensure_runtime_ready(app)
-    qdrant_ready: bool | None = None
-    if app.state.settings.qdrant_enabled:
-        qdrant_ready = await asyncio.to_thread(qdrant_store.qdrant_ready, app.state.settings)
-    milvus_ready: bool | None = None
-    if app.state.settings.milvus_enabled:
-        milvus_ready = await asyncio.to_thread(milvus_store.milvus_ready, app.state.settings)
-    neo4j_ready: bool | None = None
-    if app.state.settings.neo4j_enabled:
-        neo4j_ready = await asyncio.to_thread(neo4j_store.neo4j_ready, app.state.settings)
-    object_storage_ready: bool | None = None
-    if app.state.settings.object_storage_enabled:
-        object_storage_ready = await asyncio.to_thread(
-            object_store.object_storage_ready, app.state.settings
-        )
+    qdrant_ready, milvus_ready, neo4j_ready, object_storage_ready = await probe_optional_stores(
+        app.state.settings, only_when_enabled=True
+    )
     from .llm_delegation.health import get_provider_preflight_status
 
     protocol_ready = bool(getattr(app.state, "protocol_ready", False))

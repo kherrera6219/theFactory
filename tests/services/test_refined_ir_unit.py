@@ -140,7 +140,9 @@ def test_write_refined_ir_module_signing_failure_is_non_fatal(
 
 
 def test_refined_ir_module_matches_canonical_json_schemas() -> None:
-    from jsonschema import Draft202012Validator, RefResolver
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+    from referencing.jsonschema import DRAFT202012
 
     schema_dir = ROOT / 'schemas'
     fn_schema = json.loads(
@@ -158,12 +160,13 @@ def test_refined_ir_module_matches_canonical_json_schemas() -> None:
         source_ref='mission://mission-1',
     )
     payload = module.model_dump(by_alias=True)
-    resolver = RefResolver.from_schema(
-        module_schema, store={'rir.fn.schema.json': fn_schema}
+    registry = Registry().with_resource(
+        'rir.fn.schema.json',
+        Resource.from_contents(fn_schema, default_specification=DRAFT202012),
     )
     module_errors = sorted(
         Draft202012Validator(
-            module_schema, resolver=resolver
+            module_schema, registry=registry
         ).iter_errors(payload),
         key=lambda error: list(error.path),
     )

@@ -594,3 +594,40 @@ def test_agent_heartbeat_loop_iteration(monkeypatch) -> None:
         asyncio.run(orchestrator_heartbeat.agent_heartbeat_loop(app))
 
     assert len(upsert_calls) > 0
+
+
+def test_probe_optional_stores_runs_concurrently_and_bounds_hangs(monkeypatch) -> None:
+    import time
+
+    settings = SimpleNamespace(
+        qdrant_enabled=True,
+        qdrant_timeout_seconds=0.5,
+        milvus_enabled=True,
+        milvus_timeout_seconds=0.5,
+        neo4j_enabled=True,
+        neo4j_timeout_seconds=0.5,
+        object_storage_enabled=True,
+        object_storage_timeout_seconds=0.5,
+    )
+
+    def _hung_milvus(_s):
+        time.sleep(1.5)
+        return True
+
+    def _slow_qdrant(_s):
+        time.sleep(0.3)
+        return True
+
+    monkeypatch.setattr(orchestrator_main.qdrant_store, "qdrant_ready", _slow_qdrant)
+    monkeypatch.setattr(orchestrator_main.milvus_store, "milvus_ready", _hung_milvus)
+    monkeypatch.setattr(orchestrator_main.neo4j_store, "neo4j_ready", _slow_qdrant)
+    monkeypatch.setattr(orchestrator_main.object_store, "object_storage_ready", _slow_qdrant)
+
+    async def _run():
+        started = time.perf_counter()
+        res = await orchestrator_main.probe_optional_stores(settings, only_when_enabled=True)
+        return res, time.perf_counter() - started
+
+    (q, m, n, o), elapsed = asyncio.run(_run())
+    assert (q, m, n, o) == (True, False, True, True)
+    assert elapsed < 1.35

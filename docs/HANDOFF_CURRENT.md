@@ -1,11 +1,22 @@
 # Current Handoff
 
-Document version: 2026.12.12
-Last updated: 2026-12-12
+Document version: 2026.12.13
+Last updated: 2026-12-13
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
+
+## Start here (2026-12-13) - Full-stack debugging & error sweep fixes
+
+1. **Runtime Reliability & Data-Plane Fixes (`P0`):**
+   - **Milvus gRPC deadline & AnyIO threadpool protection (`services/orchestrator/orchestrator/milvus_store.py`, `main.py`, `routes/operations.py`, `services/api-gateway/api_gateway/main.py`):** Passed `timeout=settings.milvus_timeout_seconds` into `has_collection`, `create_collection`, `upsert`, and `query` and cleared `_CLIENT_CACHE`/`_COLLECTION_CACHE` on readiness failure; refactored `/health`, `/readyz`, `/internal/operations/summary`, and `/internal/operations/agents` to run optional probes concurrently (`probe_optional_stores`, `probe_jaeger_ready`, `_run_bounded_probe`) with `asyncio.wait_for` bounds; added configurable `GATEWAY_INTERNAL_TIMEOUT_SECONDS` (default `10.0`) on `_proxy_get_internal`. Cleared corrupted `thefactory-app_milvus-data` Docker volume so Milvus rebuilt `mission_knowledge` cleanly.
+   - **Worker-to-Orchestrator Internal Auth (`services/orchestrator/orchestrator/settings.py`, `deploy/docker-compose.yaml`):** Registered `POD_{A..D}_SERVICE_API_KEY` and `AUDIT_SERVICE_API_KEY` in `Settings.worker_service_api_keys` / `api_key_roles` (`worker,mutate,internal,read`) and wired them through `deploy/docker-compose.yaml` into `orchestrator`, eliminating all `401 Unauthorized` errors from `pod-*-worker` and `audit-worker`.
+2. **Audit Consumer, Observability, Tests & Hygiene (`P1`–`P3`):**
+   - **`audit-worker` telemetry filtering (`services/audit-worker/audit_worker/main.py`):** Cleanly `xack`s `agents.telemetry.v1` / `AGENT_HEARTBEAT` / `AGENT_STATE_CHANGED` entries on `missions.state` without DLQ writes or error increments.
+   - **Distributed tracing deps (`services/{pod-worker,protocol-bus-mcp,dashboard,audit-worker}/requirements.txt`):** Added pinned `opentelemetry-*` packages matching `orchestrator` (`No module named 'opentelemetry'` warnings resolved across all containers).
+   - **Backend test fixes & deprecation cleanup:** Updated stale `sow_estimator` pricing bounds for `gemini-4-tiered` (`test_sow_estimator_unit.py`), mocked `research_qc_blocker` / `triage_test_failure` / `generate_rqca_assessment` in `test_baseline_equivalence_phase6.py` & `test_rqca_repair_unit.py`, pinned deterministic embeddings in `test_qdrant_store_unit.py`, migrated `jsonschema.RefResolver` → `referencing.Registry` in `test_refined_ir_projection_unit.py`, `test_refined_ir_unit.py`, and `test_examples_schema.py`, renamed `apps/mission-control/vitest.config.ts` → `.mts`, added `apps/mission-control/AGENTS.md` to `.gitignore`, locked `MCP_HOST_BIND=127.0.0.1` in `.env` & desktop `backend.env`, and installed `pytest-randomly`/`bandit` into `.venv`.
+   - **Verification & Desktop Reinstall:** Rebuilt all affected Docker images, uninstalled/reinstalled `theFactory-MissionControl-Setup-0.1.0.exe` (`/currentuser /S`), verified `ruff` (`0` errors), `check_env --check-deps` (`exit 0`), `pytest -n auto` (`0` failures across `2,609` tests), Mission Control `lint`/`test` (`278/278`)/`test:e2e` (`25/25`), `:8100/:8101/:8102` endpoints (`HTTP 200`, `protocol-bus-mcp` bound `127.0.0.1:8102`), clean container logs, and live Mission Control Chromium routes.
 
 ## Start here (2026-12-12) - Gemini audit review
 

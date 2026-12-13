@@ -50,11 +50,12 @@ class _FakeMilvusClient:
         self.kwargs = kwargs
         self.created = False
         self.create_calls: list[dict[str, object]] = []
+        self.has_calls: list[dict[str, object]] = []
         self.upsert_calls: list[dict[str, object]] = []
         self.query_rows: list[dict[str, object]] = []
 
-    def has_collection(self, *, collection_name: str) -> bool:
-        _ = collection_name
+    def has_collection(self, *, collection_name: str, timeout: float | None = None) -> bool:
+        self.has_calls.append({"collection_name": collection_name, "timeout": timeout})
         return self.created
 
     def create_collection(self, **kwargs) -> None:
@@ -81,6 +82,8 @@ def test_ensure_collection_creates_when_missing(monkeypatch) -> None:
     assert len(client.create_calls) == 1
     assert client.create_calls[0]["collection_name"] == "mission_knowledge"
     assert client.create_calls[0]["dimension"] == 8
+    assert client.has_calls[0]["timeout"] == 1.0
+    assert client.create_calls[0]["timeout"] == 1.0
 
 
 def test_upsert_knowledge_builds_payload(monkeypatch) -> None:

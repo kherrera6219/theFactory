@@ -136,7 +136,20 @@ def test_multi_turn_self_repair_succeeds_on_second_attempt(monkeypatch) -> None:
     async def fake_record_audit(*_a: Any, **_k: Any) -> None:
         return None
 
+    async def fake_research_qc_blocker(**_kwargs: Any) -> dict[str, Any]:
+        return {"needs_user_input": False, "blocker_category": "test_failure", "root_causes": ["broken"]}
+
+    async def fake_generate_rqca_assessment(*, execution_result: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        verdict = str(execution_result.get("verdict") or "FAIL")
+        return {"qc_verdict": verdict, "deployment_safe": verdict == "PASS"}
+
+    async def fake_triage_test_failure(**_kwargs: Any) -> dict[str, Any]:
+        return {"fault": "code", "reason": "artifact bug", "source": "mock"}
+
     monkeypatch.setattr(phases_runtime, "run_runtime_qc", fake_run_runtime_qc)
+    monkeypatch.setattr(phases_runtime, "research_qc_blocker", fake_research_qc_blocker)
+    monkeypatch.setattr(phases_runtime, "generate_rqca_assessment", fake_generate_rqca_assessment)
+    monkeypatch.setattr(phases_runtime, "triage_test_failure", fake_triage_test_failure)
     monkeypatch.setattr(mission_flow_v2, "generate_code_from_contract", fake_generate_code_from_contract)
     monkeypatch.setattr(mission_flow_v2, "record_audit_event", fake_record_audit)
     monkeypatch.setattr(mission_flow_v2.storage, "insert_runtime_qc_report", lambda *_a, **_k: None)
@@ -227,7 +240,20 @@ def test_multi_turn_self_repair_stops_early_on_duplicate_error_signature(monkeyp
     async def fake_record_audit(*_a: Any, **_k: Any) -> None:
         return None
 
+    async def fake_research_qc_blocker(**_kwargs: Any) -> dict[str, Any]:
+        return {"needs_user_input": False, "blocker_category": "test_failure", "root_causes": ["broken"]}
+
+    async def fake_generate_rqca_assessment(*, execution_result: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        verdict = str(execution_result.get("verdict") or "FAIL")
+        return {"qc_verdict": verdict, "deployment_safe": verdict == "PASS"}
+
+    async def fake_triage_test_failure(**_kwargs: Any) -> dict[str, Any]:
+        return {"fault": "code", "reason": "artifact bug", "source": "mock"}
+
     monkeypatch.setattr(phases_runtime, "run_runtime_qc", fake_run_runtime_qc)
+    monkeypatch.setattr(phases_runtime, "research_qc_blocker", fake_research_qc_blocker)
+    monkeypatch.setattr(phases_runtime, "generate_rqca_assessment", fake_generate_rqca_assessment)
+    monkeypatch.setattr(phases_runtime, "triage_test_failure", fake_triage_test_failure)
     monkeypatch.setattr(mission_flow_v2, "generate_code_from_contract", fake_generate_code_from_contract)
     monkeypatch.setattr(mission_flow_v2, "record_audit_event", fake_record_audit)
     monkeypatch.setattr(mission_flow_v2.storage, "insert_runtime_qc_report", lambda *_a, **_k: None)
@@ -341,7 +367,20 @@ def test_prepare_runtime_qc_rolls_back_repaired_artifacts_when_repair_does_not_p
     async def fake_record_audit(*_a: Any, **_k: Any) -> None:
         return None
 
+    async def fake_research_qc_blocker(**_kwargs: Any) -> dict[str, Any]:
+        return {"needs_user_input": False, "blocker_category": "test_failure", "root_causes": ["broken"]}
+
+    async def fake_generate_rqca_assessment(*, execution_result: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        verdict = str(execution_result.get("verdict") or "FAIL")
+        return {"qc_verdict": verdict, "deployment_safe": verdict == "PASS"}
+
+    async def fake_triage_test_failure(**_kwargs: Any) -> dict[str, Any]:
+        return {"fault": "code", "reason": "artifact bug", "source": "mock"}
+
     monkeypatch.setattr(phases_runtime, "run_runtime_qc", fake_run_runtime_qc)
+    monkeypatch.setattr(phases_runtime, "research_qc_blocker", fake_research_qc_blocker)
+    monkeypatch.setattr(phases_runtime, "generate_rqca_assessment", fake_generate_rqca_assessment)
+    monkeypatch.setattr(phases_runtime, "triage_test_failure", fake_triage_test_failure)
     monkeypatch.setattr(mission_flow_v2, "generate_code_from_contract", fake_generate_code_from_contract)
     monkeypatch.setattr(mission_flow_v2, "record_audit_event", fake_record_audit)
     monkeypatch.setattr(mission_flow_v2.storage, "insert_runtime_qc_report", lambda *_a, **_k: None)
