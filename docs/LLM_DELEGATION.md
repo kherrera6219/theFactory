@@ -1,8 +1,8 @@
 # LLM Delegation Layer
 
-Document version: 2026.07.03
-Last updated: 2026-11-23
-Status: Canonical
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical  
 Audience: Developers, Architects
 
 This document was rewritten on 2026-07-03 — the previous version described `LLMDelegator`/`DelegationRequest`/`DelegationResponse`/`BaseProvider`/`PROVIDER_REGISTRY` classes, a `router.py`/`retry.py`/`cost_guard.py`/`providers/` submodule layout, and an Ollama/offline mode — none of which exist. The real package (`services/orchestrator/orchestrator/llm_delegation/`) is function-based across 12 flat modules.
@@ -11,8 +11,8 @@ This document was rewritten on 2026-07-03 — the previous version described `LL
 
 - Each provider call uses its provider timeout (`GEMINI_TIMEOUT_SECONDS`, `OPENAI_TIMEOUT_SECONDS`, `ANTHROPIC_TIMEOUT_SECONDS`, default 180 s), except code generation (`call_context` containing "codegen"), which uses `LLM_CODEGEN_TIMEOUT_SECONDS` (default 600 s) — whole files with high-effort thinking regularly exceed 180 s.
 - `_post_with_retry` retries 429/5xx responses and connect/pool errors up to `LLM_MAX_RETRIES` (3). A **read timeout is not retried**: re-sending the identical request takes just as long. Errors are logged with their exception type (an httpx timeout has an empty message).
-- Gemini codegen calls also send `maxOutputTokens` = `LLM_CODEGEN_MAX_OUTPUT_TOKENS` (65536) and use `LLM_CODEGEN_THINKING_LEVEL` (`medium`), because thinking tokens share the output budget. Unparseable replies log `finish`, output and thinking token counts.
-- Gemini caps one reply (32,768 tokens for `gemini-4-argon`) regardless of `maxOutputTokens`; a codegen reply that ends with `CONTINUATION`/`MAX_TOKENS` is continued up to twice and joined, and a still-truncated reply is not counted against the provider circuit breaker.
+- Gemini codegen calls also send `maxOutputTokens` = `min(LLM_CODEGEN_MAX_OUTPUT_TOKENS, get_model_capabilities("gemini", model).max_output_tokens)` (`32,768` for `gemini-4-carbon`; `65,536` for `gemini-4-neon` and `gemini-4-hydrogen`) and use `LLM_CODEGEN_THINKING_LEVEL` (`medium`), because thinking tokens share the output budget. Unparseable replies log `finish`, output and thinking token counts. Any sentinel (`gemini-4-tiered`, `tiered`, `auto`) resolves cleanly to `gemini-4-neon` before hitting Google's REST endpoint.
+- When a single reply reaches `CONTINUATION`/`MAX_TOKENS`, `_call_gemini` continues up to twice and joins the partial JSON parts, without tripping the provider circuit breaker on truncation alone.
 - The codegen prompt scopes sliced work to `active_slice.files` ("Write ONLY these files"), includes files already written, and asks for each file once in `files`.
 - A multi-file slice whose reply yields no files is retried one file per reply (`phases_build._execute_sliced_specialist_codegen`), each call seeing the files already written.
 - When codegen returns nothing, Mission Flow v2 fails the mission (`MISSION_FAILED`, `metadata.failure_reason`) instead of continuing.
@@ -27,7 +27,7 @@ Package Layout
 | `agents.py` | Per-agent system-prompt resolution and recommendation building (`_agent_recommendation`, `_ceo_recommendation`, `_pm_recommendation`) |
 | `prompts.py` | Prompt template construction for each generator (`_build_prompt`, `_build_pod_manager_prompt`, `_build_codegen_prompt`, etc.) |
 | `generators.py` | Public async entry points for core mission-flow LLM calls: `generate_ceo_delegation`, `generate_pod_manager_delegation`, `generate_specialist_plan`, `generate_mission_contract`, `generate_code_from_contract`, `generate_logic_clusters`, `generate_pm_feature_contract`, `generate_pod_group_standard` |
-| `generators_artifacts.py` | Public async entry points for delivery-phase LLM calls: `generate_rqca_assessment`, `generate_security_analysis`, `generate_compliance_assessment`, `generate_vc_commit_strategy`, `generate_pm_delivery_summary`, `generate_master_logic_stream`, `generate_pod_audit_verdict`, plus `build_deploy_readiness_assessment` |
+| `generators_artifacts.py` | Public async entry points for delivery-phase, QC research, and escalation LLM calls: `generate_rqca_assessment`, `research_qc_blocker` (`AGENT-41-RQCA`), `build_pm_qc_escalation` (`AGENT-01-PM`), `generate_security_analysis`, `generate_compliance_assessment`, `generate_vc_commit_strategy`, `generate_pm_delivery_summary`, `generate_master_logic_stream`, `generate_pod_audit_verdict`, plus `build_deploy_readiness_assessment` |
 | `normalizers.py` | Post-call response normalization/repair for each generator's expected shape |
 | `fallbacks.py` | Deterministic non-LLM fallback builders (`_fallback_codegen`, `_fallback_mission_contract`, etc.) used when a provider call fails or is unavailable |
 | `text.py` | Text/JSON extraction helpers (`_extract_openai_text`, `_extract_anthropic_text`, `_extract_gemini_text`, `_find_balanced_json_objects`), sanitization, and PM clarification-question heuristics |

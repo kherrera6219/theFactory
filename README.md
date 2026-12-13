@@ -311,12 +311,17 @@ theFactory provides seamless provider flexibility with strict data leakage guard
 
 ## 3-Step Quick Start
 
-### 1. Clone & Generate Local TLS Certificates
+> **New Installation?** Follow the full step-by-step GitHub setup guide in [**`docs/setup/README.md`**](docs/setup/README.md) (`01` Prerequisites & Clone → `02` Secrets & Gemini 4 Tiered Models → `03` TLS & Sandbox Images → `04` Stack Launch → `05` First Mission → `06` Windows Desktop App → `07` CI Gates & Troubleshooting).
+
+### 1. Clone, Configure `.env` & Generate Local TLS Certificates
 ```bash
 git clone https://github.com/kherrera6219/theFactory.git
 cd theFactory
 cp .env.example .env
+# Replace all CHANGE_ME_* values (see docs/setup/02-environment-and-secrets.md)
+python scripts/check_env.py
 make tls-certs
+make sandbox-images
 ```
 
 ### 2. Launch the Stack
@@ -586,6 +591,7 @@ Once approved, the **Audit Worker (`AGENT-13` through `AGENT-41-RQCA`)** finaliz
 - **Release History & Engineering Status**: See [`CHANGELOG.md`](CHANGELOG.md), [`docs/CURRENT_TODO.md`](docs/CURRENT_TODO.md), [`docs/HANDOFF_CURRENT.md`](docs/HANDOFF_CURRENT.md), and [`docs/SECURITY_ALERT_REMEDIATION.md`](docs/SECURITY_ALERT_REMEDIATION.md).
 
 ### Documentation & Specifications
+- **Step-by-Step Setup Suite (From GitHub Clone)**: [`docs/setup/README.md`](docs/setup/README.md)
 - **Full Documentation Index**: [`docs/DOCUMENTATION_INDEX.md`](docs/DOCUMENTATION_INDEX.md)
 - **Architecture Overview**: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Mission Flow v2 Lifecycle**: [`docs/MISSION_FLOW_V2.md`](docs/MISSION_FLOW_V2.md)

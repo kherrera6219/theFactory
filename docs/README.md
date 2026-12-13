@@ -1,8 +1,8 @@
 # theFactory Docs
 
-Document version: 2026.12.10
-Last updated: 2026-12-10
-Status: Canonical
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
 This directory contains the active documentation for theFactory. Historical
@@ -13,6 +13,7 @@ under `docs/archive/` and should not be used as current implementation truth.
 
 | Need | Read |
 |---|---|
+| **Step-by-Step GitHub Setup Suite (Start Here for New Installs)** | [setup/README.md](setup/README.md) — 8 sequential setup guides (`01` clone → `02` secrets/models → `03` TLS/sandbox → `04` launch/verify → `05` first mission → `06` Windows desktop → `07` CI gates & troubleshooting) |
 | **Active initiative (start here if new)** | [UPGRADE_RECONCILIATION_PLAN_2026-08-01.md](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) — Phases 1–7, begin at its §0 "Cold start"; backed by [DESIGN_VS_BUILD_AUDIT_2026-08-01.md](DESIGN_VS_BUILD_AUDIT_2026-08-01.md) |
 | Current state and open work | [CURRENT_TODO.md](CURRENT_TODO.md), [HANDOFF_CURRENT.md](HANDOFF_CURRENT.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), [WORK_QUEUE.md](WORK_QUEUE.md) |
 | Current initiative | [PM_SOW_FACTORY_PLAN_2026-08-17.md](archive/plans/PM_SOW_FACTORY_PLAN_2026-08-17.md) — PM-led SOW factory; live PORT + fail-QC recorded 2026-08-17 |
@@ -44,7 +45,8 @@ Current validated proof points:
 - Live BUILD_NEW: Go S1-01 `mission-f8a5accf`, chat-driven PyQt6
   `mission-e42fd7e2`, stdlib Snake `mission-911a6b3f`.
 - Every routed language (including C# via .NET 10) executes in the hardened sandbox with vendored offline test-runner images (`deploy/sandbox-images`), and BUILD_NEW missions run implementation-blind contract-oracle behavioural equivalence (`contract_oracle.py`).
-- Windows NSIS desktop installer (`theFactory-MissionControl-Setup-0.1.0.exe`) is built, installed, and validated end to end ([ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md)), with per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`), `ShellFooter`, live intra-phase mission progress indicators, and NSIS `route-cache` uninstall cleanup (`#756`).
+- Windows NSIS desktop installer (`theFactory-MissionControl-Setup-0.1.0.exe`) is built, installed, and validated end to end ([ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md) and [setup/06-windows-desktop-build-and-install.md](setup/06-windows-desktop-build-and-install.md)), with per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`), `ShellFooter`, live intra-phase mission progress indicators, and NSIS `route-cache` uninstall cleanup (`#756`).
+- Autonomous QC research, multi-turn surgical repair & PM Chat escalation (`mission-8b072857` Lunar Tactics repaired to `COMPLETE`, preservation-blocked `mission-46132fb2` routed to `/chat?resolveBlockedMissionId=<id>`) plus Gemini 4 role-tiered agent routing (`gemini-4-tiered`: `4 Carbon` / `26 Neon` / `11 Hydrogen`) shipped `2026-12-12`.
 - All 7 brownfield modernization phases are shipped (Git-backed `MissionWorkspace`, role-scoped `AgentHarness`, offline `dependency-provisioner`, AST `workspace_indexer.py` + `LANGUAGE_MATURITY.md`, baseline `PRESERVED`/`REGRESSED` gates + PORT dual-run equivalence, and topological `sliced_execution.py` + `MIGRATION_NOTES.md` + opt-in vaulted GitHub PR exporter).
 - All 14 Mission Control npm Dependabot alerts are remediated (`0` open alerts across `main`, `#757`–`#758`), and **20/20 supported specialist languages** passed end-to-end live validation (`COMPLETE` + `contract_oracle` behavioural equivalence `passed`): `11/11` Tier 1 (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`; [tier1_specialist_rerun6_20261209.json](evidence/tier1_specialist_rerun6_20261209.json)) plus `9/9` Tier 2/3 (`r`, `julia`, `matlab`, `cpp`, `zig`, `mathematica`, `ocaml`, `c`, `haskell`; [tier23_specialist_validation_20261210.json](evidence/tier23_specialist_validation_20261210.json) through [tier23_specialist_rerun3_20261210.json](evidence/tier23_specialist_rerun3_20261210.json)).
 - Remaining validation queue: ≥20-mission behavioural equivalence measurement (WQ13) and first `v*` public release.

@@ -1,9 +1,11 @@
 # Mission Control Operator Guide
 
-Document version: 2026.11.23  
-Last updated: 2026-11-23  
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
 Status: Canonical  
 Audience: Operators, reviewers, and technical users
+
+> **Need Installation Steps?** See [`../setup/README.md`](../setup/README.md) for full from-GitHub deployment instructions.
 
 This guide explains how to use theFactory through Mission Control for the main operator workflows.
 
@@ -51,7 +53,11 @@ This guide explains how to use theFactory through Mission Control for the main o
 
 ### When a mission is blocked
 
-A mission a completion gate refuses stays parked and shows as **Blocked** (amber) on Home, Missions and Mission History, with the gate that stopped it — for example *Spend cap* (LLM spend passed the approved cap) or *Runtime QC* (the generated code failed its tests). Open it to see the chain trace and the exact reason.
+A mission a completion gate refuses stays parked in `VERIFIED` and shows as **Blocked** (amber) on Home, Missions, and Mission History with the gate that stopped it — for example *Spend cap*, *Runtime QC*, or *Preservation*.
+
+- **Autonomous Technical Remediation (`needs_user_input == false`):** `AGENT-41-RQCA` diagnoses cross-file interfaces, sandbox `tsc --noEmit` / compiler errors, and test-vs-code triage faults automatically, repairing across affected files (`rqca_repair.py`) and re-exporting deliverables before advancing to `COMPLETE`.
+- **Operator Decision Escalation (`needs_user_input == true`):** Live-monitored missions route back to PM Chat (`/chat?resolveBlockedMissionId=<id>`) with SOW-style selectable option cards (`POST /v1/missions/{id}/resolve-qc-block`). From Mission Detail, use **Resolve in PM Chat (Choose Options)** or **Auto-Research & Fix Now**.
+- **Spend Cap:** Click **Continue mission** in `CostPanel` (`POST /v1/missions/{id}/continue-spend`) to resume completion gates after reviewing spend vs. the 4× cap.
 
 The PM Agent can take 30–60 seconds to draft a Statement of Work; Chat shows an elapsed timer, the current stage, and an estimated progress bar while it works. If it genuinely fails, Chat says so and keeps your message so you can send it again; it no longer substitutes a fallback contract.
 

@@ -1,12 +1,12 @@
 # Live Demo Mission — Setup Guide
 ## theFactory / Holy Grail Refinery
 
-Document version: 2026.06.13
-Last updated: 2026-06-27
-Status: Canonical
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical  
 Audience: Operators and developers
 
-**Date:** 2026-06-13 | **Prerequisite:** Docker Desktop running, repo cloned
+**Updated:** 2026-12-12 | **Prerequisite:** Docker Desktop running, repo cloned | **Full Install Guide:** [setup/README.md](setup/README.md)
 
 ---
 
@@ -66,26 +66,26 @@ APPROVAL_HMAC_SECRET=<any 32-char hex>
 ```
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=AIza...your key...
-GEMINI_MODEL=gemini-4-argon
+GEMINI_MODEL=gemini-4-tiered
 GEMINI_THINKING_LEVEL=high
 ```
 
-Mission Control Settings still lets you select one of three vault-slot model routes:
+Mission Control Settings also lets you select single-model overrides:
 ```
 OPENAI_MODEL=gpt-6.1-terrea
 OPENAI_REASONING_EFFORT=high
 ANTHROPIC_MODEL=claude-opus-5-5
-GEMINI_MODEL=gemini-4-argon
+GEMINI_MODEL=gemini-4-carbon
 GEMINI_THINKING_LEVEL=high
 ```
 
-All 41 agents default to Gemini 4 Argon (`gemini-4-argon`) with high thinking.
+With `GEMINI_MODEL=gemini-4-tiered`, all 41 agents route automatically by job (`4` Carbon, `26` Neon, `11` Hydrogen; see [`AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md`](AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md)).
 
 ### 3c — Verify model strings are valid
 
 The current model assignments in `agent_integrations.py` are:
-- All agents: `gemini-4-argon` (Gemini, high thinking)
-- Settings dropdown choices: `gpt-6.1-terrea`, `claude-opus-5-5` (`claude-ops-5.5` / `claude-opus-5.5` aliases), `gemini-4-argon`
+- Role-tiered Gemini 4 defaults: `gemini-4-carbon` (`CEO`, `SECURITY`, `COMPLIANCE`, `RQCA`), `gemini-4-neon` (`PM`, `TESTER`, `DEPABS`, Pod Managers, and all 19 Specialists), `gemini-4-hydrogen` (`BROKER`, `ACCOUNTANT`, `IS`, `VC`, `HW`, `DEPLOY`, `TESTDATA`, Pod Audits)
+- Settings selector routes: `gemini-4-tiered`, `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gpt-6.1-terrea`, `claude-opus-5-5` (`claude-ops-5.5` / `claude-opus-5.5` aliases)
 
 If any of these model strings are invalid for your account, the agent falls back
 to deterministic routing — the mission will complete but output will be a stub.
@@ -96,8 +96,8 @@ Check the `/v1/health` endpoint after stack start to see which providers are liv
 ## Step 4 — Start the stack
 
 ```powershell
-# From repo root
-make up
+# From repo root (Recommended Condensed Mode)
+make up-condensed
 ```
 
 Wait ~45 seconds for all services to become healthy. Check:

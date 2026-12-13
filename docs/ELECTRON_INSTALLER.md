@@ -1,8 +1,8 @@
 # Windows Installer and Desktop App
 
-Document version: 2026.12.09
-Last updated: 2026-12-09
-Status: Implemented and validated end to end on Windows (WQ #9); hardened IPC containment, vault file permissions, CSP headers, direct `Code.exe` launch, per-launch `MISSION_CONTROL_DESKTOP_TOKEN`, NSIS `route-cache` cleanup, and rebuilt service/desktop bundle (2026-12-09)
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical (`theFactory-MissionControl-Setup-0.1.0.exe`; see [`setup/06-windows-desktop-build-and-install.md`](setup/06-windows-desktop-build-and-install.md))  
 Audience: Maintainers, release managers, operators
 
 `theFactory-MissionControl-Setup-<version>.exe` installs Mission Control as a
@@ -170,5 +170,4 @@ behaviour: it keeps the mode of an existing machine-wide install it finds under
 `HKLM\Software\<app GUID>`. On a clean machine the default is *Only for me*
 (verified: `/currentuser` installs need no UAC).
 
-Model: all agents default to **`gemini-4-argon`** (2026-11-07). A vault slot
-still pinned to 3.5 / 3.6 / 3.7 / 3.8 migrates to 4-argon on read.
+Model: all 41 agents default to role-tiered **Gemini 4** (`gemini-4-tiered`: `4 Carbon` / `26 Neon` / `11 Hydrogen`, updated 2026-12-12). A vault slot still pinned to `3.5` / `3.6` / `3.7` / `3.8` / `4-argon` migrates automatically to `gemini-4-tiered` on read (`apps/mission-control/app/lib/server/vault.ts`).

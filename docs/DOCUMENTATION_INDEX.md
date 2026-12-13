@@ -1,13 +1,13 @@
 # theFactory Documentation Index
 
-Document version: 2026.12.10
-Last updated: 2026.12.10
-Status: Canonical
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical  
 Audience: All contributors
 
-**Version:** 2026.12.10
+**Version:** 2026.12.12  
 **Maintained by:** Documentation Guild  
-**Last reviewed:** 2026-12-10
+**Last reviewed:** 2026-12-12
 
 This index maps the active theFactory documentation set. Historical source
 material, superseded phase plans, run-specific evidence, and archived review
@@ -18,10 +18,26 @@ are not listed as current implementation truth unless called out explicitly.
 
 ## How to Use This Index
 
+- **New Setup / Fresh GitHub Clone** start with [Step-by-Step Setup Suite](setup/README.md) (`docs/setup/01` through `07`)
 - **Operators** start with [Product Overview](#product--system-overview) and [Deployment & DR](#deployment--operations)
 - **Developers** start with [Developer Onboarding](#developer-documentation) then branch to the subsystem they are working on
 - **Architects** start with [Architecture](#architecture) and the ADR log
 - **Security / Compliance** start with [Security & Compliance](#security--compliance)
+
+---
+
+## Step-by-Step Setup Suite (`docs/setup/`)
+
+| File | Description | Audience |
+|---|---|---|
+| [setup/README.md](setup/README.md) | Deployment track selector (`Condensed`, `Windows Desktop`, `Full-Dedicated`, `Air-Gapped`) and ordered checklist | All |
+| [setup/01-prerequisites-and-clone.md](setup/01-prerequisites-and-clone.md) | Hardware/tooling prerequisites, cloning from GitHub, `.venv` & `npm ci` setup | Operators, Developers |
+| [setup/02-environment-and-secrets.md](setup/02-environment-and-secrets.md) | `.env` creation, 64-hex cryptographic secret families, Gemini 4 Tiered / OpenAI / Anthropic / Ollama configuration | Operators, DevOps |
+| [setup/03-tls-certificates-and-sandbox-images.md](setup/03-tls-certificates-and-sandbox-images.md) | Mutual-TLS certificates (`deploy/.local/`) and building the 10 digest-pinned offline sandbox images | DevOps, Security |
+| [setup/04-launch-and-verify-stack.md](setup/04-launch-and-verify-stack.md) | Launching Condensed vs Full-Dedicated stacks, `/readyz` & `4/26/11` verification, safe teardown | Operators, DevOps |
+| [setup/05-first-mission-and-operator-workflows.md](setup/05-first-mission-and-operator-workflows.md) | Mission Control Vault/Settings, greenfield SOW, `/repo` brownfield import, QC blocker & spend-cap workflows | Operators, QA |
+| [setup/06-windows-desktop-build-and-install.md](setup/06-windows-desktop-build-and-install.md) | Building & installing `theFactory-MissionControl-Setup-0.1.0.exe`, `%APPDATA%` layout, clean upgrades | Windows Operators |
+| [setup/07-verification-gates-and-troubleshooting.md](setup/07-verification-gates-and-troubleshooting.md) | Full CI quality gates (`ruff`, `pytest`, `validate_documentation.py`, Vitest, Playwright) and troubleshooting matrix | Developers, QA |
 
 ---
 
@@ -149,7 +165,10 @@ are not listed as current implementation truth unless called out explicitly.
 | [MODEL_PROMOTION_GOVERNANCE.md](MODEL_PROMOTION_GOVERNANCE.md) | Release-promotion rules for approved default and selectable model routes | Maintainers, AI operators |
 | [PROMPT_REGISTRY_AND_ASSETS.md](PROMPT_REGISTRY_AND_ASSETS.md) | `prompt_registry.py` and `prompt_assets/` — versioned prompt vault, asset naming, SHA-256 fingerprinting, and audit traceability | Developers |
 | [LLM_SAFETY_AND_DOCUMENT_PARSER.md](LLM_SAFETY_AND_DOCUMENT_PARSER.md) | LLM safety filters and document parser — input/output sanitization and safe parsing for mission payloads | Developers, Security |
-| [AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md](AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md) | Current per-agent LLM defaults and the approved Mission Control 3-model catalog | Architects, Developers |
+| [AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md](AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md) | Current per-agent role-tiered Gemini 4 defaults (`4 Carbon / 26 Neon / 11 Hydrogen`) and the 6-route Mission Control catalog | Architects, Developers |
+| [theFactory_Audit_2026-12-12.md](theFactory_Audit_2026-12-12.md) | Application audit & code review (`16` triage findings) | Maintainers, Auditors |
+| [IMPLEMENTATION_PLAN_2026-12-12.md](IMPLEMENTATION_PLAN_2026-12-12.md) | Proposed Phases 0–8 remediation implementation plan | Maintainers, Developers |
+| [FUTURE_FEATURES_2026-12-12.md](FUTURE_FEATURES_2026-12-12.md) | Proposed future roadmap (`F01`–`F20`) | Product, Architects |
 | [AGENT_PERSONA_STANDARDS_EVIDENCE_2026-03-02.md](AGENT_PERSONA_STANDARDS_EVIDENCE_2026-03-02.md) | Evidence that all 41 agent personas meet the persona standards defined in `agent_personas.py` | Architects |
 
 ---

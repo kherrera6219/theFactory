@@ -1,7 +1,7 @@
 # Contributing to theFactory
 
-Document version: 2026.04.17  
-Last updated: 2026-10-26  
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
 Status: Canonical
 
 Thank you for contributing to theFactory (HolyGrail Multi-Agent Software Refinery).
@@ -36,32 +36,37 @@ Thank you for contributing to theFactory (HolyGrail Multi-Agent Software Refiner
 
 ## Local Setup
 
+> For full step-by-step installation instructions (including PowerShell secret generation, TLS certs, offline sandbox images, and Windows Desktop packaging), see [`docs/setup/README.md`](docs/setup/README.md).
+
 ```bash
 # 1. Clone the repository
-git clone https://github.com/kherrera6219/thefactory.git
-cd thefactory
+git clone https://github.com/kherrera6219/theFactory.git
+cd theFactory
 
-# 2. Copy environment file and fill in all CHANGE_ME values
+# 2. Copy environment file and replace all CHANGE_ME_* values (see docs/setup/02-environment-and-secrets.md)
 cp .env.example .env
-# Generate secrets: openssl rand -hex 32
+python scripts/check_env.py
 
-# 3. Install Python dev dependencies
-pip install -r requirements-dev.txt
-pip install -r services/api-gateway/requirements.txt
-pip install -r services/orchestrator/requirements.txt
-pip install -r services/pod-worker/requirements.txt
-pip install -r services/audit-worker/requirements.txt
-pip install -r services/protocol-bus-mcp/requirements.txt
+# 3. Install Python dev & core service dependencies in a virtual environment
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt -r services/api-gateway/requirements.txt -r services/orchestrator/requirements.txt
 
 # 4. Install Mission Control dependencies
-cd apps/mission-control && npm ci && cd ../..
+npm --prefix apps/mission-control ci
 
-# 5. Start the stack
-docker compose -f deploy/docker-compose.yaml up -d
+# 5. Generate local mTLS certificates & build the 10 offline sandbox images
+make tls-certs
+make sandbox-images
 
-# 6. Run all tests
-pytest --cov=services --cov-fail-under=80
-cd apps/mission-control && npm test
+# 6. Start the condensed stack
+docker compose --env-file .env -f deploy/docker-compose.yaml up -d --build --wait
+
+# 7. Run validation & test suites
+ruff check services shared_runtime tests scripts
+python scripts/validate_documentation.py
+python scripts/export_openapi.py --check
+LIVE_GATEWAY_URL=http://127.0.0.1:1 LIVE_ORCHESTRATOR_URL=http://127.0.0.1:1 pytest --cov=services --cov-fail-under=80
+npm --prefix apps/mission-control run lint && npm --prefix apps/mission-control run test
 ```
 
 ---

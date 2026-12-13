@@ -1,8 +1,8 @@
 # Implementation Status
 
-Document version: 2026.12.10
-Last updated: 2026-12-10
-Status: Canonical
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
+Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
 This document is the current-state snapshot for theFactory. When older phase
@@ -40,7 +40,8 @@ The application currently includes:
 - Mission Control Next.js operator UI with Electron desktop packaging and decomposed, modular Chat intake components
 - API gateway decomposed into modular APIRouters (`system.py`, `operations.py`, `missions.py`) with dual-mode auth (API Key + OIDC) and rate limiting
 - Hardened sandbox execution runner with non-root UID 65534, PID limits, ulimits, and `tecnativa/docker-socket-proxy` daemon mediation
-- Full-spectrum LLM provider integration: Gemini 4 Argon (`gemini-4-argon`) default across all 41 agents, Anthropic Claude (`claude-opus-5-5`, with `claude-ops-5.5` / `claude-opus-5.5` compatibility aliases), OpenAI (`gpt-6.1-terrea`), and native air-gapped local models via `OllamaProvider` and vLLM with fail-closed unknown provider rejection
+- Full-spectrum LLM provider integration: role-tiered **Gemini 4** (`gemini-4-tiered`: `4 Carbon` / `26 Neon` / `11 Hydrogen` with per-model output caps and blended SOW estimation, replacing deprecated `gemini-4-argon`), Anthropic Claude (`claude-opus-5-5`, with `claude-ops-5.5` / `claude-opus-5.5` compatibility aliases), OpenAI (`gpt-6.1-terrea`), and native air-gapped local models via `OllamaProvider` and vLLM with fail-closed unknown provider rejection
+- Autonomous QC blocker research & PM Chat escalation: cross-slice TS/JS symbol/export/method indexing (`cross_file_check.py`), vendored sandbox `tsc --noEmit` checking (`rqca_agent.py`), `AGENT-41-RQCA` blocker diagnosis + bidirectional repair dossiers (`rqca_repair.py`), `fault in {"test", "both"}` test self-correction, post-repair artifact re-export, and automatic PM Chat option cards (`/chat?resolveBlockedMissionId=<id>`, `POST /v1/missions/{id}/resolve-qc-block`)
 - Centralized language and paradigm pod taxonomy under `thefactory_common.taxonomy` with strict static typing
 - Orchestrator state engine on MissionFlow v2 (LangGraph ships disabled; see ADR row 13)
 - Protocol bus MCP (6-protocol typed Redis message bus with DLQ, 409 replay protection, and 503 backpressure)
@@ -78,6 +79,7 @@ The application currently includes:
 | Documentation controls | Validated cleanly via `scripts/validate_documentation.py` (enforced in CI) |
 | Tier 1 Specialist Validation (2026-12-09..10) | **11/11 `COMPLETE`** (`generation_source: llm`) + **11/11 `contract_oracle` equivalence `passed`** (`9/11` also passing Runtime QC unit tests; `rust`/`go` passing compiled sandbox + equivalence; `#759`–`#760`) |
 | Tier 2/3 Specialist Validation (2026-12-10) | **9/9 `COMPLETE`** (`generation_source: llm`) + **9/9 `contract_oracle` equivalence `passed`** (`r` `12/12`, `julia` `8/8`, `matlab` `7/7`, `cpp` `7/7`, `zig` `8/8`, `mathematica` `11/11`, `ocaml` `8/8`, `c` `7/7`, `haskell` `12/12`), completing **20/20** supported languages |
+| Autonomous QC & Live Multi-Slice Validation (2026-12-11..12) | Multi-slice **Lunar Tactics** (`mission-8b072857`, 12 TS/Vite/Canvas files) autonomously repaired across 3 turns to **`COMPLETE`** (`tsc --noEmit` / `vitest` `6/6` / `vite build` exit `0`, live Chromium playtest `0` console/page errors); **Dungeon Chomp** + brownfield `/repo` ZIP flows (`c_buffer_lib`, `flask_legacy_py`, `port_cli_py_to_go`, `maven_legacy_java8`) live-validated; full 22-route UI QC passed |
 | Production audit | Hygiene script, not a live-mission gate. Do not treat a green run as release evidence. |
 
 ---
@@ -116,7 +118,7 @@ The application currently includes:
 | `MISSION_EQUIVALENCE_ENFORCEMENT_ENABLED` | `false` | Contract-conformance findings are advisory until pass rates are measured |
 | `DEPABS_EXECUTION_ENABLED` | `false` | Dependency absorption execution remains opt-in |
 | `LLM_PROVIDER` | `gemini` | Default provider route |
-| `GEMINI_MODEL` | `gemini-4-argon` | Default model for all agent routes (compose / gateway / vault). |
+| `GEMINI_MODEL` | `gemini-4-tiered` | Role-tiered Gemini 4 default across all 41 agents (`4 Carbon` / `26 Neon` / `11 Hydrogen`; compose / gateway / vault). |
 | `OPENAI_MODEL` | `gpt-6.1-terrea` | Selectable non-default route |
 | `ANTHROPIC_MODEL` | `claude-opus-5-5` | Selectable non-default route (`claude-ops-5.5` / `claude-opus-5.5` aliases) |
 | `MILVUS_ENABLED` | `true` | Extended vector store enabled in base stack |
@@ -126,6 +128,10 @@ The application currently includes:
 ---
 
 ## Recent Phase Summary
+
+### Autonomous QC Research/Escalation, Lunar Tactics Validation & Gemini 4 Tiered Fleet (2026-12-12)
+
+Completed end-to-end autonomous QC blocker diagnosis and multi-file remediation (`cross_file_check.py`, sandbox `tsc --noEmit` in `rqca_agent.py`, `research_qc_blocker` & `build_pm_qc_escalation` in `generators_artifacts.py`, bidirectional dossiers in `rqca_repair.py`, `phases_runtime.py`, `lifecycle.py`, `POST /v1/missions/{id}/resolve-qc-block`, `/chat?resolveBlockedMissionId=<id>`) — live-verified on **Lunar Tactics** (`mission-8b072857` -> `COMPLETE` in 3 agent turns, `tsc`/`vitest`/`vite build` exit `0`, live browser playtest `0` errors) and preservation-blocked `mission-46132fb2`. Migrated off deprecated `gemini-4-argon` onto role-tiered **Gemini 4** (`gemini-4-tiered`: `4 Carbon` / `26 Neon` / `11 Hydrogen`), clamped `maxOutputTokens` by model capability, updated ledger pricing & blended SOW estimates, rebuilt/reinstalled `theFactory-MissionControl-Setup-0.1.0.exe`, and added the sequential [`docs/setup/`](setup/README.md) GitHub-to-live guide suite.
 
 ### Mission Control Review Fixes & PM Chat Timeout (2026-11-23, later)
 

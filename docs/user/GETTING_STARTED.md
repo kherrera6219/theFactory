@@ -1,9 +1,11 @@
 # Getting Started
 
-Document version: 2026.11.23  
-Last updated: 2026-11-23  
+Document version: 2026.12.12  
+Last updated: 2026-12-12  
 Status: Canonical  
 Audience: Operators and developers
+
+> **Full Step-by-Step GitHub Setup Guide:** If setting up from a fresh clone, start at [`../setup/README.md`](../setup/README.md).
 
 ## Who This Is For
 
@@ -34,12 +36,12 @@ The API Gateway runs at `http://localhost:8100`.
 
 1. Open Mission Control at `http://localhost:3100`.
 2. Unlock Mission Control with `MISSION_CONTROL_ADMIN_KEY`.
-3. Visit `Settings` and confirm any required provider credentials are loaded.
-4. Open `Chat`. Describe new work, or attach a ZIP to import / port / update existing software.
-5. Review the Statement of Work: out of scope, deliverables, and the factory token-spend range + cap. Accept the SOW before the factory starts.
-6. `Repo Import` can hand off into the same PM SOW path (`Draft SOW with PM`).
-7. Watch `Missions`. `COMPLETE` means QC did not FAIL. A FAIL stays `VERIFIED` / blocked.
-8. Confirm local output under `output/<mission_id>/` before treating the run as delivered.
+3. Visit `Settings` to choose your routing mode (`Gemini 4 Tiered` default across `Carbon` / `Neon` / `Hydrogen`, or single-model pins) and load/test provider credentials.
+4. Open `Chat`. Describe new work, or attach a ZIP / image diagram / PDF to create, import, port, or update software.
+5. Review the Statement of Work: out of scope, deliverables, maturity tier badge, and the factory token-spend range + 4× cap. Accept the SOW before the factory starts.
+6. `Repo Import` (`/repo`) accepts ZIP upload, Local Folder, or Git URL with signed approval handoff into PM SOW (`Draft SOW with PM`).
+7. Watch `Missions`. `COMPLETE` means QC passed. If a build stops in `VERIFIED` requiring operator input, click **Resolve in PM Chat (Choose Options)** (`/chat?resolveBlockedMissionId=<id>`) or **Auto-Research & Fix Now**.
+8. Download deliverables (`.zip`, `.patch`, or `ECDSA-P256-SHA256`-signed CycloneDX SBOM) or open the exported workspace under `output/<mission_id>/` (or `%APPDATA%\theFactory Mission Control\output\<mission_id>\` on desktop).
 
 ## Main Screens
 
