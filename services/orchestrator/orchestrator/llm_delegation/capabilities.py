@@ -46,6 +46,60 @@ class ModelCapabilities:
 _CAPABILITY_CATALOG: dict[tuple[str, str], ModelCapabilities] = {
     (
         "gemini",
+        "gemini-4-carbon",
+    ): ModelCapabilities(
+        provider="gemini",
+        model="gemini-4-carbon",
+        context_window=1_048_576,
+        max_output_tokens=32_768,
+        supports_tools=True,
+        supports_parallel_tools=True,
+        supports_native_web_search=True,
+        supports_url_fetch=True,
+        supports_native_code_execution=True,
+        supports_vision=True,
+        supports_structured_output=True,
+        supports_thinking=True,
+        supports_caching=True,
+    ),
+    (
+        "gemini",
+        "gemini-4-neon",
+    ): ModelCapabilities(
+        provider="gemini",
+        model="gemini-4-neon",
+        context_window=1_048_576,
+        max_output_tokens=65_536,
+        supports_tools=True,
+        supports_parallel_tools=True,
+        supports_native_web_search=True,
+        supports_url_fetch=True,
+        supports_native_code_execution=True,
+        supports_vision=True,
+        supports_structured_output=True,
+        supports_thinking=True,
+        supports_caching=True,
+    ),
+    (
+        "gemini",
+        "gemini-4-hydrogen",
+    ): ModelCapabilities(
+        provider="gemini",
+        model="gemini-4-hydrogen",
+        context_window=1_048_576,
+        max_output_tokens=65_536,
+        supports_tools=True,
+        supports_parallel_tools=True,
+        supports_native_web_search=True,
+        supports_url_fetch=True,
+        supports_native_code_execution=True,
+        supports_vision=True,
+        supports_structured_output=True,
+        supports_thinking=True,
+        supports_caching=True,
+    ),
+    (
+        "gemini",
         "gemini-4-argon",
     ): ModelCapabilities(
         provider="gemini",
@@ -191,8 +245,8 @@ _CAPABILITY_CATALOG: dict[tuple[str, str], ModelCapabilities] = {
 }
 
 _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
-    "gemini": "gemini-4-argon",
-    "google": "gemini-4-argon",
+    "gemini": "gemini-4-neon",
+    "google": "gemini-4-neon",
     "openai": "gpt-6.1-terrea",
     "anthropic": "claude-opus-5-5",
     "claude": "claude-opus-5-5",
@@ -205,6 +259,7 @@ _MODEL_ALIASES: dict[tuple[str, str], str] = {
     ("anthropic", "claude-opus-5.5"): "claude-opus-5-5",
     ("anthropic", "claude-opus.5.5"): "claude-opus-5-5",
     ("openai", "gpt-5.5"): "gpt-5.6",
+    ("gemini", "gemini-4-tiered"): "gemini-4-neon",
 }
 
 _CONFIRMED_PROVIDERS: dict[str, bool] = {}

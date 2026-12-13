@@ -650,25 +650,55 @@ def _build_codegen_prompt(
         repair_cmd = str(repair_ctx.get("command") or "")
         repair_exit = repair_ctx.get("exit_code")
         # Bounded upstream by rqca_repair._MAX_SURGICAL_CODE_CHARS.
-        repair_prev = str(repair_ctx.get("previous_code") or "")[:120_000]
+        repair_prev = str(repair_ctx.get("previous_code") or "")[:260_000]
         repair_attempt = repair_ctx.get("attempt", 1)
         repair_max = repair_ctx.get("max_attempts", 2)
         failing_files = repair_ctx.get("failing_files") or []
+        related_files = repair_ctx.get("related_files") or []
         tree_manifest = repair_ctx.get("file_tree_manifest") or []
         if isinstance(tree_manifest, list):
             tree_manifest_for_repair = tree_manifest
         prev_errors = repair_ctx.get("previous_errors") or []
+        symbol_summary = str(repair_ctx.get("symbol_index_summary") or "")[:8000]
+        research_diag = repair_ctx.get("research_diagnosis")
+        operator_decisions = repair_ctx.get("operator_decisions")
         extra_meta = ""
         if failing_files:
-            extra_meta += f"- Failing files identified in traceback: {', '.join(str(f) for f in failing_files)}\n"
+            extra_meta += f"- Failing files identified in traceback/findings: {', '.join(str(f) for f in failing_files)}\n"
+        if related_files:
+            extra_meta += f"- Related importing/imported files: {', '.join(str(f) for f in related_files)}\n"
         if tree_manifest:
             extra_meta += f"- Project file tree manifest: {', '.join(str(f) for f in tree_manifest)}\n"
         if prev_errors:
             extra_meta += f"- Prior attempt error summary: {'; '.join(str(e)[:240] for e in prev_errors)}\n"
+        if isinstance(research_diag, dict) and research_diag:
+            diag_summary = str(research_diag.get("diagnosis_summary") or "")
+            roots = research_diag.get("root_causes") or []
+            plan_steps = research_diag.get("repair_plan") or []
+            if diag_summary:
+                extra_meta += f"- QC Research Diagnosis: {diag_summary}\n"
+            if roots:
+                extra_meta += "- Identified Root Causes:\n" + "".join(
+                    f"  * {str(r)[:280]}\n" for r in roots[:8]
+                )
+            if plan_steps:
+                extra_meta += "- Concrete Repair Plan:\n" + "".join(
+                    f"  * {step.get('file', '')}: {step.get('action', '')}\n"
+                    for step in plan_steps[:10]
+                    if isinstance(step, dict)
+                )
+        if operator_decisions:
+            extra_meta += (
+                "- Approved Operator Decisions (MUST honor): "
+                f"{_clean_text(json.dumps(operator_decisions, ensure_ascii=True, default=str), max_length=2000)}\n"
+            )
+        if symbol_summary:
+            extra_meta += f"- Cross-File Symbol Index (ensure exact matching exports & method names across slices):\n{symbol_summary}\n"
         repair_block = (
             f"\nRuntime QC Self-Repair Context (Attempt {repair_attempt}/{repair_max} — your previous "
-            "generated code failed sandbox execution; fix the compiler/test/runtime failure while "
-            "preserving all working functionality and untouched files):\n"
+            "generated code failed verification; fix every compiler, missing-export/method, test, and "
+            "runtime failure across ALL affected files while preserving working functionality and untouched files. "
+            "Every file you output must be complete from line 1 to end with zero placeholders or ellipses):\n"
             f"- Command: {repair_cmd}\n"
             f"- Exit code: {repair_exit}\n"
             f"{extra_meta}"

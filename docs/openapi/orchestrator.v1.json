@@ -859,6 +859,45 @@
         "title": "MissionRecord",
         "type": "object"
       },
+      "MissionResolveQcBlockRequest": {
+        "description": "Operator decision or auto-research request to resolve a QC-blocked mission.",
+        "properties": {
+          "max_repair_attempts": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Repair Attempts"
+          },
+          "operator_decision": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Decision"
+          },
+          "selected_options": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Selected Options",
+            "type": "object"
+          }
+        },
+        "title": "MissionResolveQcBlockRequest",
+        "type": "object"
+      },
       "MissionState": {
         "enum": [
           "INTAKE",
@@ -4968,6 +5007,79 @@
           }
         },
         "summary": "Export Mission Sbom"
+      }
+    },
+    "/missions/{mission_id}/resolve-qc-block": {
+      "post": {
+        "description": "Apply an operator decision or re-run agent QC research/repair on a blocked mission.",
+        "operationId": "resolve_mission_qc_block_missions__mission_id__resolve_qc_block_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MissionResolveQcBlockRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Mission Qc Block"
       }
     },
     "/missions/{mission_id}/runtime-qc": {

@@ -13,24 +13,27 @@ type VaultModel =
   | "claude-ops-5.5"
   | "claude-opus-5.5"
   | "claude-opus-4-8"
+  | "gemini-4-tiered"
+  | "gemini-4-carbon"
+  | "gemini-4-neon"
+  | "gemini-4-hydrogen"
   | "gemini-4-argon"
   | "gemini-3.8-flash"
   | "gemini-embedding-001"
   | "text-embedding-3-large"
   | "text-embedding-3-small";
 
-// Gemini Flash revisions this app has shipped and has since moved past. A slot
-// saved while one of these was current keeps returning it forever, and the
-// model picker no longer lists them — so the Settings page renders its default
-// (3.8) while the vault still hands 3.5 to every agent on every mission. These
-// are migrated forward on read rather than preserved.
+// Superseded Gemini revisions migrated forward on read rather than preserved so
+// stored pins automatically follow role-tiered Gemini 4 routing unless the operator
+// explicitly chooses a specific Carbon / Neon / Hydrogen tier.
 const SUPERSEDED_GEMINI_MODELS = new Set([
   "gemini-3.5-flash",
   "gemini-3.6-flash",
   "gemini-3.7-flash",
   "gemini-3.8-flash",
+  "gemini-4-argon",
 ]);
-const CURRENT_GEMINI_MODEL: VaultModel = "gemini-4-argon";
+const CURRENT_GEMINI_MODEL: VaultModel = "gemini-4-tiered";
 const SUPERSEDED_OPENAI_MODELS = new Set(["gpt-5.5", "gpt-5.6"]);
 const CURRENT_OPENAI_MODEL: VaultModel = "gpt-6.1-terrea";
 const SUPERSEDED_ANTHROPIC_MODELS = new Set([
@@ -142,8 +145,12 @@ function normalizeModel(value: string | undefined, provider: VaultProvider): Vau
   if (candidate === "claude-opus-5-5") return "claude-opus-5-5";
   if (SUPERSEDED_ANTHROPIC_MODELS.has(candidate)) return CURRENT_ANTHROPIC_MODEL;
   if (candidate === "claude-opus-4-8") return "claude-opus-4-8";
-  if (candidate === "gemini-4-argon") return "gemini-4-argon";
+  if (candidate === "gemini-4-tiered") return "gemini-4-tiered";
+  if (candidate === "gemini-4-carbon") return "gemini-4-carbon";
+  if (candidate === "gemini-4-neon") return "gemini-4-neon";
+  if (candidate === "gemini-4-hydrogen") return "gemini-4-hydrogen";
   if (SUPERSEDED_GEMINI_MODELS.has(candidate)) return CURRENT_GEMINI_MODEL;
+  if (candidate === "gemini-4-argon") return "gemini-4-argon";
   if (candidate === "gemini-3.8-flash") return "gemini-3.8-flash";
   if (candidate === "gemini-embedding-001") return "gemini-embedding-001";
   if (candidate === "text-embedding-3-large") return "text-embedding-3-large";
@@ -817,7 +824,8 @@ export async function preflightProviderCall(
     }
 
     if (normalizedProvider === "gemini") {
-      const geminiModel = resolvedModel || CURRENT_GEMINI_MODEL;
+      const candidateModel = resolvedModel || CURRENT_GEMINI_MODEL;
+      const geminiModel = candidateModel === "gemini-4-tiered" ? "gemini-4-hydrogen" : candidateModel;
 
       const response = await fetchWithTimeout(
         `${GEMINI_BASE_URL}/models/${geminiModel}:generateContent`,

@@ -1,7 +1,7 @@
 """Provider-native multi-turn LLM adapters for the AgentHarness.
 
 Verified official provider API specifications (checked 2026-11-13):
-- Gemini (`gemini-4-argon` / `v1beta/models/{model}:generateContent`):
+- Gemini (`gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen` / `v1beta/models/{model}:generateContent`):
   * Auth: `x-goog-api-key` header.
   * Messages: `contents` with `role` in `{"user", "model"}` and `parts`.
   * Client tools: `tools: [{"functionDeclarations": [{"name", "description", "parameters"}]}]`.

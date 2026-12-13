@@ -263,7 +263,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_BASE_URL = os.getenv(
     "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
 ).rstrip("/")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-argon").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-tiered").strip()
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20"))
 GEMINI_THINKING_BUDGET = int(os.getenv("GEMINI_THINKING_BUDGET", "-1"))
 GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "high").strip().lower()
@@ -279,6 +279,10 @@ ALLOWED_LLM_MODELS: dict[str, str] = {
     "claude-ops-5.5": "anthropic",
     "claude-opus-5.5": "anthropic",
     "claude-opus-4-8": "anthropic",
+    "gemini-4-tiered": "gemini",
+    "gemini-4-carbon": "gemini",
+    "gemini-4-neon": "gemini",
+    "gemini-4-hydrogen": "gemini",
     "gemini-4-argon": "gemini",
     "gemini-3.8-flash": "gemini",
     "gemini-3.7-flash": "gemini",
@@ -2428,9 +2432,12 @@ async def _dispatch_llm_preview(
     if provider == "gemini":
         if not GEMINI_API_KEY:
             return None
+        resolved_gemini_model = str(selected_model or GEMINI_MODEL or "").strip()
+        if resolved_gemini_model.lower() in {"", "auto", "tiered", "gemini-4-tiered"}:
+            resolved_gemini_model = "gemini-4-neon"
         return await _gemini_builder_preview(
             payload,
-            model=selected_model or GEMINI_MODEL,
+            model=resolved_gemini_model,
             thinking_budget=payload.thinking_budget if payload.thinking_budget is not None else GEMINI_THINKING_BUDGET,
             thinking_level=payload.reasoning_effort or GEMINI_THINKING_LEVEL
         )

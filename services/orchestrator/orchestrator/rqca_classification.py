@@ -258,8 +258,15 @@ _STDLIB_PREFIXES: dict[str, frozenset[str]] = {
 #: *test-only* unless the artifact's own source references it.
 _TEST_FRAMEWORK_TOKENS: dict[str, tuple[str, ...]] = {
     "python": ("pytest", "hypothesis"),
-    "javascript": ("vitest", "jest", "mocha", "chai"),
-    "typescript": ("vitest", "jest", "mocha", "chai", "ts-jest"),
+    "javascript": (
+        "vitest", "jest", "mocha", "chai", "ts-jest",
+        "vite", "jsdom", "esbuild", "@vitejs/", "@types/",
+    ),
+    "typescript": (
+        "vitest", "jest", "mocha", "chai", "ts-jest",
+        "typescript", "vite", "jsdom", "esbuild", "tsx", "ts-node",
+        "@vitejs/", "@types/",
+    ),
     "ruby": ("rspec", "minitest", "test-unit"),
     "php": ("phpunit",),
     "r": ("testthat",),
@@ -347,7 +354,14 @@ def _split_test_dependencies(
         lowered = name.lower()
         segments = {part for part in re.split(r"[.:/@\s]+", lowered) if part}
         token = next(
-            (t for t in tokens if t in segments or lowered.startswith(t) or f"-{t}" in lowered),
+            (
+                t
+                for t in tokens
+                if (t.endswith("/") and lowered.startswith(t))
+                or t in segments
+                or lowered.startswith(t)
+                or f"-{t}" in lowered
+            ),
             None,
         )
         if token is None:

@@ -7,13 +7,77 @@ import os
 import re
 from typing import Any
 
+from .cross_file_check import build_bundle_symbol_index
 from .file_tree import parse_file_tree, sanitize_rel_path, serialize_file_tree
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _TEMP_PATH_RE = re.compile(r"/(?:tmp|var/folders)/[A-Za-z0-9_./-]+")
-# Was 32,000: a 148k-char 7-file game showed the repair only index.html and
-# styles.css, never the scripts under test (Dungeon Chomp, 2026-11-30).
-_MAX_SURGICAL_CODE_CHARS = 120_000
+# Raised from 120k to 260k so full multi-slice apps (~220k chars) stay intact during repair.
+_MAX_SURGICAL_CODE_CHARS = 260_000
+
+
+def summarize_bundle_symbols(
+    generated_code: str,
+    *,
+    max_chars: int = 8000,
+) -> str:
+    """Render a compact cross-file symbol index of exports, classes, and relative imports."""
+    index = build_bundle_symbol_index(str(generated_code or ""))
+    if not index:
+        return ""
+    lines: list[str] = []
+    for path in sorted(index.keys()):
+        info = index[path]
+        exports = ", ".join(info.get("exports") or []) or "none"
+        cls_parts: list[str] = []
+        for cls_name, cls_info in sorted((info.get("classes") or {}).items()):
+            members = ", ".join((cls_info.get("members") or [])[:16])
+            cls_parts.append(f"class {cls_name}({members})")
+        imp_parts: list[str] = []
+        for imp in info.get("relative_imports") or []:
+            resolved = imp.get("resolved") or f"MISSING:{imp.get('spec')}"
+            syms = list(imp.get("named_imports") or [])
+            if imp.get("default_import"):
+                syms.insert(0, f"default as {imp['default_import']}")
+            imp_parts.append(f"{resolved}[{', '.join(syms)}]")
+        line = f"- {path} | exports=[{exports}]"
+        if cls_parts:
+            line += f" | classes=[{'; '.join(cls_parts)}]"
+        if imp_parts:
+            line += f" | imports=[{'; '.join(imp_parts)}]"
+        lines.append(line)
+    summary = "\n".join(lines)
+    return summary[:max_chars]
+
+
+def _expand_related_paths(
+    failing_paths: list[str],
+    files: list[dict[str, str]],
+    symbol_index: dict[str, dict[str, Any]],
+    extra_paths: list[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Return ``(primary_paths, one_hop_related_paths)`` across local relative imports."""
+    all_paths = {item["path"] for item in files}
+    primary: list[str] = []
+    for candidate in [*failing_paths, *(extra_paths or [])]:
+        norm = sanitize_rel_path(str(candidate or "").strip())
+        if norm in all_paths and norm not in primary:
+            primary.append(norm)
+    related: list[str] = []
+    primary_set = set(primary)
+    # Forward edges: files imported by a failing file
+    for p in primary:
+        for imp in (symbol_index.get(p) or {}).get("relative_imports") or []:
+            resolved = imp.get("resolved")
+            if resolved and resolved not in primary_set and resolved not in related:
+                related.append(resolved)
+    # Reverse edges: files that import a failing file
+    for p, info in sorted(symbol_index.items()):
+        if p in primary_set or p in related:
+            continue
+        if any(imp.get("resolved") in primary_set for imp in info.get("relative_imports") or []):
+            related.append(p)
+    return primary, related
 
 
 def extract_failing_files(
@@ -39,6 +103,57 @@ def extract_failing_files(
                 matched.append(path)
 
     return matched or [item["path"] for item in files]
+
+
+def build_qc_research_dossier(
+    *,
+    execution: dict[str, Any],
+    generated_code: str,
+    triage: dict[str, Any] | None = None,
+    preservation_report: dict[str, Any] | None = None,
+    previous_errors: list[str] | None = None,
+    operator_decisions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Assemble deterministic evidence for agent QC blocker research."""
+    stderr = str(execution.get("stderr_preview") or "")[:4000]
+    stdout = str(execution.get("stdout_preview") or "")[:2000]
+    files = parse_file_tree(generated_code)
+    symbol_index = build_bundle_symbol_index(generated_code)
+    failing_paths = extract_failing_files(stderr, stdout, files)
+    cross_findings = execution.get("cross_file_findings") or []
+    cross_files = [
+        str(f.get("file") or "").strip()
+        for f in cross_findings
+        if isinstance(f, dict) and str(f.get("file") or "").strip()
+    ]
+    primary_paths, related_paths = _expand_related_paths(
+        failing_paths, files, symbol_index, extra_paths=cross_files
+    )
+    gate = (
+        "preservation"
+        if isinstance(preservation_report, dict)
+        and preservation_report.get("verdict") in {"REGRESSED", "UNVERIFIABLE"}
+        else "runtime_qc"
+    )
+    return {
+        "gate": gate,
+        "verdict": execution.get("verdict"),
+        "exit_code": execution.get("exit_code"),
+        "execution_type": execution.get("execution_type"),
+        "verified_scope": execution.get("verified_scope"),
+        "verified_scope_detail": execution.get("verified_scope_detail"),
+        "stderr_preview": stderr,
+        "stdout_preview": stdout,
+        "cross_file_findings": cross_findings[:30],
+        "symbol_index_summary": summarize_bundle_symbols(generated_code),
+        "file_tree_manifest": [item["path"] for item in files],
+        "failing_files": primary_paths or failing_paths,
+        "related_files": related_paths,
+        "triage": triage if isinstance(triage, dict) else None,
+        "preservation_report": preservation_report if isinstance(preservation_report, dict) else None,
+        "previous_errors": list(previous_errors or [])[-4:],
+        "operator_decisions": list(operator_decisions or [])[-4:],
+    }
 
 
 def compute_error_signature(stderr: str, stdout: str, exit_code: Any = None) -> str:
@@ -70,28 +185,51 @@ def build_surgical_repair_context(
     attempt: int = 1,
     max_attempts: int = 2,
     previous_errors: list[str] | None = None,
+    research_diagnosis: dict[str, Any] | None = None,
+    operator_decisions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Construct a surgical repair context preserving full failing files up to 32k chars."""
+    """Construct a surgical repair context keeping failing + related files unclipped."""
     stderr = str(execution.get("stderr_preview") or "")[:4000]
     stdout = str(execution.get("stdout_preview") or "")[:2000]
     files = parse_file_tree(generated_code)
     all_paths = [item["path"] for item in files]
     failing_paths = extract_failing_files(stderr, stdout, files)
+    symbol_index = build_bundle_symbol_index(generated_code)
+    plan_paths = [
+        str(step.get("file") or "").strip()
+        for step in (research_diagnosis or {}).get("repair_plan") or []
+        if isinstance(step, dict) and str(step.get("file") or "").strip()
+    ]
+    cross_paths = [
+        str(f.get("file") or "").strip()
+        for f in execution.get("cross_file_findings") or []
+        if isinstance(f, dict) and str(f.get("file") or "").strip()
+    ]
+    primary_paths, related_paths = _expand_related_paths(
+        failing_paths,
+        files,
+        symbol_index,
+        extra_paths=[*plan_paths, *cross_paths],
+    )
 
     if files:
         prioritized: list[dict[str, str]] = []
-        failing_set = set(failing_paths)
+        primary_set = set(primary_paths)
+        related_set = set(related_paths)
         for item in files:
-            if item["path"] in failing_set:
+            if item["path"] in primary_set:
                 prioritized.append(item)
         for item in files:
-            if item["path"] not in failing_set:
+            if item["path"] in related_set:
+                prioritized.append(item)
+        for item in files:
+            if item["path"] not in primary_set and item["path"] not in related_set:
                 prioritized.append(item)
         previous_code = serialize_file_tree(prioritized)[:_MAX_SURGICAL_CODE_CHARS]
     else:
         previous_code = str(generated_code or "")[:_MAX_SURGICAL_CODE_CHARS]
 
-    return {
+    context: dict[str, Any] = {
         "attempt": attempt,
         "max_attempts": max_attempts,
         "exit_code": execution.get("exit_code"),
@@ -100,9 +238,16 @@ def build_surgical_repair_context(
         "command": execution.get("command"),
         "previous_code": previous_code,
         "file_tree_manifest": all_paths,
-        "failing_files": failing_paths,
+        "failing_files": primary_paths or failing_paths,
+        "related_files": related_paths,
+        "symbol_index_summary": summarize_bundle_symbols(generated_code),
         "previous_errors": list(previous_errors or [])[-4:],
     }
+    if isinstance(research_diagnosis, dict) and research_diagnosis:
+        context["research_diagnosis"] = research_diagnosis
+    if operator_decisions:
+        context["operator_decisions"] = list(operator_decisions)[-4:]
+    return context
 
 
 def _is_test_file_path(rel_path: str) -> bool:

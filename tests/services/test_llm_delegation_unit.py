@@ -80,14 +80,20 @@ def test_extract_decision_payload_handles_braces_inside_string_values() -> None:
     assert parsed["rationale"] == "use style {like this}"
 
 
-def test_agent_model_inventory_defaults_to_gemini_flash() -> None:
+def test_agent_model_inventory_defaults_to_gemini_flash(monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     snapshot = agent_integrations.build_agent_integrations_snapshot()
     models = {
         str(record.get("llm_recommendation", {}).get("model", ""))
         for record in snapshot.get("agents", [])
         if isinstance(record, dict)
     }
-    assert models == {"gemini-4-argon"}
+    assert models == {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}
+    assert snapshot.get("llm_model_counts") == {
+        "gemini-4-carbon": 4,
+        "gemini-4-hydrogen": 11,
+        "gemini-4-neon": 26,
+    }
     assert "gpt-5.2-codex" not in models
 
 
@@ -2751,6 +2757,38 @@ def test_gemini_codegen_requests_full_output_budget_and_lighter_thinking(monkeyp
     assert codegen["timeout"] == 600.0
     assert "maxOutputTokens" not in other["payload"]["generationConfig"]
     assert other["timeout"] < 600.0
+
+
+def test_call_gemini_clamps_codegen_max_tokens_per_model_tier(monkeypatch) -> None:
+    llm_config = importlib.import_module("orchestrator.llm_delegation.config")
+    sow_estimator = importlib.import_module("orchestrator.sow_estimator")
+    captured: list[dict] = []
+
+    async def _fake_post(url, *, json_payload, headers, timeout, call_context, params=None):
+        _ = headers, timeout, params
+        captured.append({"url": url, "payload": json_payload, "ctx": call_context})
+        request = httpx.Request("POST", url)
+        body = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+        return httpx.Response(200, request=request, json=body)
+
+    monkeypatch.setattr(llm_delegation, "_post_with_retry", _fake_post)
+    monkeypatch.setattr(llm_delegation, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(llm_config, "LLM_CODEGEN_MAX_OUTPUT_TOKENS", 65536)
+
+    asyncio.run(llm_delegation._call_gemini("gemini-4-carbon", "x", call_context="specialist codegen"))
+    asyncio.run(llm_delegation._call_gemini("gemini-4-neon", "x", call_context="specialist codegen"))
+    asyncio.run(llm_delegation._call_gemini("gemini-4-tiered", "x", call_context="specialist codegen"))
+
+    carbon_call, neon_call, sentinel_call = captured
+    assert carbon_call["payload"]["generationConfig"]["maxOutputTokens"] == 32768
+    assert neon_call["payload"]["generationConfig"]["maxOutputTokens"] == 65536
+    assert "gemini-4-neon:generateContent" in sentinel_call["url"]
+
+    tiered_quote = sow_estimator.estimate_mission_cost(
+        mission_type="BUILD_NEW", complexity="medium", provider="gemini", model="gemini-4-tiered", deliverable_count=3
+    )
+    assert tiered_quote["pricing_known"] is True
+    assert tiered_quote["likely_usd"] > 0
 
 
 def test_codegen_prompt_limits_a_slice_to_its_own_files() -> None:

@@ -340,7 +340,7 @@ async def run_activation(
 
     rec = _agent_recommendation(agent_id)
     chosen_provider = str(rec.get("provider") or "gemini").strip().lower()
-    chosen_model = str(rec.get("model") or "gemini-4-argon").strip()
+    chosen_model = str(rec.get("model") or "gemini-4-neon").strip()
     active_adapter = adapter or get_provider_adapter(chosen_provider, chosen_model)
 
     active_registry = registry or ToolRegistry()

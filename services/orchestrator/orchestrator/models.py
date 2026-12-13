@@ -163,6 +163,12 @@ EventType = Literal[
     "MISSION_SECURITY_COMPLIANCE_BLOCKED",
     "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
     "MISSION_GENERATION_DEGRADED",
+    "MISSION_RUNTIME_QC_TRIAGED",
+    "MISSION_RUNTIME_QC_REPAIRED",
+    "MISSION_QC_BLOCKER_RESEARCHED",
+    "MISSION_QC_DECISION_REQUIRED",
+    "MISSION_QC_DECISION_APPLIED",
+    "MISSION_QC_REPAIR_RESUMED",
     # Sliced execution events (Phase 7)
     "MISSION_SLICE_STARTED",
     "MISSION_SLICE_VERIFIED",
@@ -304,6 +310,14 @@ class MissionClarifyRequest(BaseModel):
     """
 
     clarification: str = Field(min_length=3, max_length=2000)
+
+
+class MissionResolveQcBlockRequest(BaseModel):
+    """Operator decision or auto-research request to resolve a QC-blocked mission."""
+
+    operator_decision: str | None = Field(default=None, max_length=4000)
+    selected_options: dict[str, str] = Field(default_factory=dict)
+    max_repair_attempts: int | None = Field(default=None, ge=1, le=5)
 
 
 class PodAssignmentUpsert(BaseModel):

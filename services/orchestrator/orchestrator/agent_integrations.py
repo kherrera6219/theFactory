@@ -20,15 +20,44 @@ _POD_TOPICS: Final[dict[str, str]] = {
     "podc": "cluster.assigned.podC",
     "podd": "cluster.assigned.podD",
 }
+_GEMINI_TIERED_SENTINELS: Final[frozenset[str]] = frozenset(
+    {"", "auto", "tiered", "gemini-4-tiered"}
+)
 _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
+    "gemini_carbon_deep": {
+        "provider": "gemini",
+        "model": "gemini-4-carbon",
+        "mode": "thinking",
+        "thinking_level": "high",
+        "fallback_provider": "gemini",
+        "fallback_model": "gemini-4-neon",
+        "reason": "Gemini 4 Carbon — deepest frontier reasoning for executive planning, security, compliance, and QC diagnosis.",
+    },
+    "gemini_neon_build": {
+        "provider": "gemini",
+        "model": "gemini-4-neon",
+        "mode": "thinking",
+        "thinking_level": "high",
+        "fallback_provider": "gemini",
+        "fallback_model": "gemini-4-hydrogen",
+        "reason": "Gemini 4 Neon — balanced coding depth with 65K output ceiling for PM intake, specialists, pod managers, and testing.",
+    },
+    "gemini_hydrogen_fast": {
+        "provider": "gemini",
+        "model": "gemini-4-hydrogen",
+        "mode": "thinking",
+        "thinking_level": "low",
+        "fallback_provider": "gemini",
+        "fallback_model": "gemini-4-neon",
+        "reason": "Gemini 4 Hydrogen — fast, token-efficient model for pod audits, knowledge indexing, VC, deploy, and ops.",
+    },
     "gemini_flash_high": {
         "provider": "gemini",
-        "model": "gemini-4-argon",
+        "model": "gemini-4-neon",
         "mode": "thinking",
         "thinking_level": "high",
         "reason": (
-            "Test default: route all agents to Gemini 4 Argon with high thinking "
-            "for efficient, single-provider validation."
+            "Default Neon build profile with high thinking for balanced coding and reasoning."
         ),
     },
     "openai_exec": {
@@ -71,42 +100,94 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
     },
     "gemini_ops_fast": {
         "provider": "gemini",
-        "model": "gemini-4-argon",
+        "model": "gemini-4-hydrogen",
         "mode": "thinking",
         "thinking_level": "low",
         "fallback_provider": "openai",
         "fallback_model": "gpt-6.1-terrea",
-        "reason": "Gemini 4 Argon — best throughput for high-volume operational and routing traffic.",
+        "reason": "Gemini 4 Hydrogen — best throughput for high-volume operational and routing traffic.",
     },
     "gemini_ops_balanced": {
         "provider": "gemini",
-        "model": "gemini-4-argon",
+        "model": "gemini-4-hydrogen",
         "mode": "thinking",
         "thinking_level": "medium",
         "fallback_provider": "openai",
         "fallback_model": "gpt-6.1-terrea",
-        "reason": "Gemini 4 Argon — balanced quality/speed for delivery and release coordination.",
+        "reason": "Gemini 4 Hydrogen — fast structured delivery and release coordination.",
     },
     "gemini_stem": {
         "provider": "gemini",
-        "model": "gemini-4-argon",
+        "model": "gemini-4-neon",
         "mode": "thinking",
         "thinking_level": "high",
         "fallback_provider": "openai",
         "fallback_model": "gpt-6.1-terrea",
-        "reason": "Gemini 4 Argon — strong technical and mathematical reasoning.",
+        "reason": "Gemini 4 Neon — strong technical and mathematical reasoning with 65K output headroom.",
     },
     "gemini_knowledge": {
         "provider": "gemini",
-        "model": "gemini-4-argon",
+        "model": "gemini-4-hydrogen",
         "mode": "thinking",
-        "thinking_level": "high",
+        "thinking_level": "medium",
         "fallback_provider": "openai",
         "fallback_model": "gpt-6.1-terrea",
-
-        "reason": "GA Flash model (Google I/O May 2026) — large-context knowledge indexing, retrieval, and synthesis.",
+        "reason": "Gemini 4 Hydrogen — fast 1M-context knowledge indexing, retrieval, and synthesis.",
     },
 }
+_GEMINI_AGENT_PROFILE_MAP: Final[dict[str, str]] = {
+    "AGENT-01-PM": "gemini_neon_build",
+    "AGENT-02-CEO": "gemini_carbon_deep",
+    "AGENT-03-BROKER": "gemini_hydrogen_fast",
+    "AGENT-04-ACCOUNTANT": "gemini_hydrogen_fast",
+    "AGENT-05-SECURITY": "gemini_carbon_deep",
+    "AGENT-06-IS": "gemini_hydrogen_fast",
+    "AGENT-07-VC": "gemini_hydrogen_fast",
+    "AGENT-08-COMPLIANCE": "gemini_carbon_deep",
+    "AGENT-09-HW": "gemini_hydrogen_fast",
+    "AGENT-10-TESTER": "gemini_neon_build",
+    "AGENT-11-DEPLOY": "gemini_hydrogen_fast",
+    "AGENT-12-PODA-MGR": "gemini_neon_build",
+    "AGENT-13-PODA-AUDIT": "gemini_hydrogen_fast",
+    "AGENT-14-PYTHON": "gemini_neon_build",
+    "AGENT-15-JAVASCRIPT": "gemini_neon_build",
+    "AGENT-16-RUBY": "gemini_neon_build",
+    "AGENT-17-PHP": "gemini_neon_build",
+    "AGENT-18-PODB-MGR": "gemini_neon_build",
+    "AGENT-19-PODB-AUDIT": "gemini_hydrogen_fast",
+    "AGENT-20-C": "gemini_neon_build",
+    "AGENT-21-CPP": "gemini_neon_build",
+    "AGENT-22-RUST": "gemini_neon_build",
+    "AGENT-23-ZIG": "gemini_neon_build",
+    "AGENT-24-PODC-MGR": "gemini_neon_build",
+    "AGENT-25-PODC-AUDIT": "gemini_hydrogen_fast",
+    "AGENT-26-JAVA": "gemini_neon_build",
+    "AGENT-27-CSHARP": "gemini_neon_build",
+    "AGENT-28-SCALA": "gemini_neon_build",
+    "AGENT-29-KOTLIN": "gemini_neon_build",
+    "AGENT-30-PODD-MGR": "gemini_neon_build",
+    "AGENT-31-PODD-AUDIT": "gemini_hydrogen_fast",
+    "AGENT-32-MATLAB": "gemini_neon_build",
+    "AGENT-33-R": "gemini_neon_build",
+    "AGENT-34-JULIA": "gemini_neon_build",
+    "AGENT-35-MATHEMATICA": "gemini_neon_build",
+    "AGENT-36-GO": "gemini_neon_build",
+    "AGENT-37-HASKELL": "gemini_neon_build",
+    "AGENT-38-OCAML": "gemini_neon_build",
+    "AGENT-39-DEPABS": "gemini_neon_build",
+    "AGENT-40-TESTDATA": "gemini_hydrogen_fast",
+    "AGENT-41-RQCA": "gemini_carbon_deep",
+}
+
+
+def gemini_tiered_model_for_agent(agent_id: str) -> str:
+    """Return the concrete Gemini 4 model assigned to an agent role under tiered routing."""
+    key = str(agent_id or "").strip().upper()
+    if key.startswith("AGENT-SPECIALIST"):
+        return "gemini-4-neon"
+    profile_key = _GEMINI_AGENT_PROFILE_MAP.get(key, "gemini_neon_build")
+    profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
+    return str(profile.get("model") or "gemini-4-neon")
 _AGENT_LLM_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-01-PM": "openai_exec",
     "AGENT-02-CEO": "openai_exec",
@@ -336,6 +417,13 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     # provider should not silently cascade to a different one on failure.
     vault_provider = str(vault.get("llm_provider") or "").strip().lower()
     vault_model = str(vault.get("llm_model") or "").strip()
+    if vault_provider == "gemini" and vault_model.lower() in _GEMINI_TIERED_SENTINELS:
+        profile_key = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id, "gemini_neon_build")
+        profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
+        recommendation = dict(profile)
+        recommendation["profile"] = profile_key
+        recommendation["rank"] = "primary"
+        return recommendation
     if vault_provider in {"openai", "anthropic", "gemini"} and vault_model:
         return {
             "provider": vault_provider,
@@ -366,6 +454,9 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
         profile_key = _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "openai_exec")
         if profile_key.startswith("gemini_"):
             mapping = {
+                "gemini_carbon_deep": "openai_deep_audit",
+                "gemini_neon_build": "openai_codegen",
+                "gemini_hydrogen_fast": "openai_instant_ops",
                 "gemini_ops_fast": "openai_instant_ops",
                 "gemini_ops_balanced": "openai_exec",
                 "gemini_stem": "openai_codegen",
@@ -375,15 +466,16 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
             profile_key = mapping.get(profile_key, "openai_exec")
     else:
         # Not in OpenAI mode (explicit LLM_PROVIDER=gemini, or auto-detect without
-        # an OpenAI-only setup). Route every agent to Gemini — including agents
-        # whose default profile is OpenAI-pinned — even when an OpenAI key is also
-        # configured. Previously these stayed on OpenAI whenever any OpenAI key was
-        # present, which silently overrode an explicit Gemini selection.
-        profile_key = _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "gemini_flash_high")
+        # an OpenAI-only setup). Resolve each agent through the Gemini 4 tiered map
+        # (Carbon / Neon / Hydrogen by role); unknown synthetic test agents fall back
+        # via _AGENT_LLM_PROFILE_MAP -> gemini_neon_build.
+        profile_key = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id) or _AGENT_LLM_PROFILE_MAP.get(
+            agent.agent_id, "gemini_neon_build"
+        )
         if profile_key.startswith("openai_"):
-            profile_key = "gemini_flash_high"
+            profile_key = "gemini_neon_build"
 
-    profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_flash_high"])
+    profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
     recommendation = dict(profile)
     recommendation["profile"] = profile_key
     recommendation["rank"] = "primary"
@@ -405,7 +497,7 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
 
     if recommendation.get("provider") == "gemini":
         gemini_model = os.getenv("GEMINI_MODEL", "").strip()
-        if gemini_model:
+        if gemini_model and gemini_model.lower() not in _GEMINI_TIERED_SENTINELS:
             recommendation["model"] = gemini_model
 
     return recommendation
@@ -488,7 +580,7 @@ def build_agent_integrations_snapshot() -> dict[str, Any]:
         "reserved_data_plane": [],
         "feature_flagged_data_plane": ["milvus", "neo4j", "object_storage"],
         "planned_data_plane": [],
-        "llm_strategy_version": "2026-03-02",
+        "llm_strategy_version": "2026-12-12",
         "llm_provider_counts": dict(sorted(provider_counts.items())),
         "llm_model_counts": dict(sorted(model_counts.items())),
         "agents": records,

@@ -373,6 +373,18 @@ async def _advance_verified_to_complete(
                 "execution_type": runtime_qc_report.get("execution_type"),
                 "stderr_excerpt": str(runtime_qc_report.get("stderr_preview") or "")[:400],
             }
+        if not spend_cap_paused and isinstance(qc_metadata.get("qc_blocker_resolution"), dict):
+            res_meta = qc_metadata["qc_blocker_resolution"]
+            append_chain_event(
+                qc_metadata,
+                event_type="MISSION_QC_DECISION_REQUIRED",
+                agent_id="AGENT-01-PM",
+                details={
+                    "gate": block_details["gate"],
+                    "diagnosis_summary": str(res_meta.get("diagnosis_summary") or "")[:300],
+                    "question_count": len(res_meta.get("questions_structured") or []),
+                },
+            )
         append_chain_event(
             qc_metadata,
             event_type="MISSION_COMPLETION_BLOCKED",
@@ -413,6 +425,18 @@ async def _advance_verified_to_complete(
             runtime_qc_report.get("exit_code"),
         )
         return False
+
+    if isinstance(runtime_qc_report, dict) and runtime_qc_report.get("repair_succeeded") is True:
+        mission, _eq_ok, _eq_rep = await _prepare_equivalence_report(
+            app=app,
+            settings=settings,
+            mission=mission,
+        )
+        mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
+            app=app,
+            settings=settings,
+            mission=mission,
+        )
 
     # S2-06: Deploy readiness assessment
     mission = (

@@ -46,9 +46,10 @@ _PRICING: dict[str, dict[str, tuple[float, float]]] = {
         "claude-haiku-4-5": (0.00025, 0.00125),
     },
     "gemini": {
-        # Gemini 3.8 Flash: $0.75/$3.75 per 1M through 2026-12-31, then $1.50/$7.50
-        # (ai.google.dev/gemini-api/docs/pricing, checked 2026-09-27).
-        "gemini-4-argon": (0.00075, 0.00375),
+        "gemini-4-carbon": (0.004, 0.020),              # $4.00/$20.00 per 1M
+        "gemini-4-neon": (0.003, 0.015),                # $3.00/$15.00 per 1M
+        "gemini-4-hydrogen": (0.0015, 0.0075),          # $1.50/$7.50 per 1M
+        "gemini-4-argon": (0.00075, 0.00375),           # kept for legacy recorded events
         "gemini-3.8-flash": (0.00075, 0.00375),
         "gemini-3.7-flash": (0.00075, 0.00375),        # superseded 2026-09-27; kept for recorded events
         "gemini-3.6-flash": (0.00075, 0.00375),        # intro price aligned with 3.7 through 2026-12-31

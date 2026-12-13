@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from .agent_integrations import gemini_tiered_model_for_agent
 from .llm_cost_ledger import _estimate_cost
 
 LIKELY_OVERHEAD = 1.7
@@ -95,7 +96,7 @@ def estimate_mission_cost(
     mission_type: str = "BUILD_NEW",
     complexity: str = "medium",
     provider: str = "gemini",
-    model: str = "gemini-4-argon",
+    model: str = "gemini-4-tiered",
     deliverable_count: int = 1,
 ) -> dict[str, Any]:
     """Return a range estimate. No I/O. Does not invent labor dollars."""
@@ -104,10 +105,14 @@ def estimate_mission_cost(
     pricing_known = True
     files = max(1, min(int(deliverable_count or 1), _MAX_COSTED_FILES))
     calls = _call_graph_for(mission_type) + list(_PER_EXTRA_FILE_CALLS) * (files - 1)
-    for _agent, inp, out in calls:
+    tiered_gemini = str(provider or "").strip().lower() == "gemini" and str(
+        model or ""
+    ).strip().lower() in {"", "auto", "tiered", "gemini-4-tiered"}
+    for agent_id, inp, out in calls:
+        effective_model = gemini_tiered_model_for_agent(agent_id) if tiered_gemini else model
         cost, known = _estimate_cost(
             provider,
-            model,
+            effective_model,
             int(inp * scale),
             int(out * scale),
         )
@@ -144,7 +149,7 @@ def estimate_change_order(
     mission_type: str = "IMPORT_MODERNIZE",
     complexity: str = "medium",
     provider: str = "gemini",
-    model: str = "gemini-4-argon",
+    model: str = "gemini-4-tiered",
     deliverable_count: int = 1,
 ) -> dict[str, Any]:
     """Quote the new factory run and the delta versus the prior accepted bid.

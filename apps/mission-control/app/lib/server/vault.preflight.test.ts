@@ -86,13 +86,13 @@ describe("preflightProviderCall", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    const result = await preflightProviderCall("gemini", "AIzaTestKey-test-123456", "gemini-4-argon");
+    const result = await preflightProviderCall("gemini", "AIzaTestKey-test-123456", "gemini-4-neon");
 
     expect(result.valid).toBe(true);
     expect(result.live_checked).toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent",
     );
     expect((init.headers as Record<string, string>)["x-goog-api-key"]).toBe("AIzaTestKey-test-123456");
     const body = JSON.parse(init.body as string);
@@ -104,13 +104,12 @@ describe("preflightProviderCall", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    await preflightProviderCall("gemini", "AIzaTestKey-test-123456", "gemini-3.8-flash");
+    await preflightProviderCall("gemini", "AIzaTestKey-test-123456", "gemini-4-argon");
 
-    // Testing the key against a model the app no longer routes to would report
-    // health for something no mission will ever use.
+    // Superseded/tiered pins preflight against concrete gemini-4-hydrogen.
     const [url] = fetchMock.mock.calls[0];
-    expect(url).toContain("gemini-4-argon:generateContent");
-    expect(url).not.toContain("gemini-3.8-flash");
+    expect(url).toContain("gemini-4-hydrogen:generateContent");
+    expect(url).not.toContain("gemini-4-argon");
   });
 
   it("returns a network-error result without throwing when fetch rejects", async () => {

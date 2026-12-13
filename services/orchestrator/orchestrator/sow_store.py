@@ -78,7 +78,7 @@ def attach_cost_estimate(
     resolved_type = mission_type or str(contract.get("engagement_type") or "BUILD_NEW")
     complexity = str(contract.get("estimated_complexity") or "medium")
     resolved_provider = str(provider or contract.get("model_provider") or "gemini")
-    resolved_model = str(model or contract.get("model") or "gemini-4-argon")
+    resolved_model = str(model or contract.get("model") or "gemini-4-tiered")
     deliverables = contract.get("deliverables")
     deliverable_count = len(deliverables) if isinstance(deliverables, list) and deliverables else 1
     if change_order:

@@ -177,10 +177,11 @@ def test_integration_protocol_topic_store_and_llm_fallback_paths(monkeypatch) ->
     assert "qdrant" in specialist_stores
     assert "neo4j" not in specialist_stores
 
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     llm = agent_integrations._llm_recommendation_for_agent(_agent(agent_id="AGENT-XX-UNKNOWN"))
-    assert llm["profile"] == "gemini_flash_high"
+    assert llm["profile"] == "gemini_neon_build"
     assert llm["provider"] == "gemini"
-    assert llm["model"] == "gemini-4-argon"
+    assert llm["model"] == "gemini-4-neon"
     assert llm["thinking_level"] == "high"
 
     records = [
@@ -277,12 +278,14 @@ def test_llm_recommendation_provider_and_override_branches(monkeypatch) -> None:
     # Explicit Gemini mode downgrades an OpenAI-pinned profile to Gemini even when
     # an OpenAI key IS configured (regression guard: previously the agent stayed on
     # OpenAI whenever any OpenAI key was present, silently overriding LLM_PROVIDER=gemini).
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-present-but-should-be-ignored")
     monkeypatch.setattr(agent_integrations, "_AGENT_LLM_PROFILE_MAP", {"AGENT-TEST": "openai_exec"})
     rec = agent_integrations._llm_recommendation_for_agent(_agent(agent_id="AGENT-TEST"))
-    assert rec["profile"] == "gemini_flash_high"
+    assert rec["profile"] == "gemini_neon_build"
     assert rec["provider"] == "gemini"
+    assert rec["model"] == "gemini-4-neon"
 
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-4-argon")
@@ -352,3 +355,51 @@ def test_llm_recommendation_ignores_incomplete_vault_override(monkeypatch) -> No
 
     assert rec["provider"] == "gemini"
     assert rec.get("profile") != "vault_override"
+
+
+def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
+    cfg = importlib.import_module("orchestrator.llm_delegation.config")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-tiered")
+
+    # 1. Default env tiered mode preserves per-agent role distribution (4/26/11).
+    snapshot = agent_integrations.build_agent_integrations_snapshot()
+    assert snapshot["llm_model_counts"] == {
+        "gemini-4-carbon": 4,
+        "gemini-4-hydrogen": 11,
+        "gemini-4-neon": 26,
+    }
+    by_id = {r["agent_id"]: r["llm_recommendation"]["model"] for r in snapshot["agents"]}
+    assert by_id["AGENT-02-CEO"] == "gemini-4-carbon"
+    assert by_id["AGENT-41-RQCA"] == "gemini-4-carbon"
+    assert by_id["AGENT-05-SECURITY"] == "gemini-4-carbon"
+    assert by_id["AGENT-08-COMPLIANCE"] == "gemini-4-carbon"
+    assert by_id["AGENT-01-PM"] == "gemini-4-neon"
+    assert by_id["AGENT-10-TESTER"] == "gemini-4-neon"
+    assert by_id["AGENT-15-JAVASCRIPT"] == "gemini-4-neon"
+    assert by_id["AGENT-03-BROKER"] == "gemini-4-hydrogen"
+    assert by_id["AGENT-13-PODA-AUDIT"] == "gemini-4-hydrogen"
+
+    # 2. Vault ACTIVE-LLM-ROUTE="gemini-4-tiered" resolves the exact same role split.
+    token = cfg.current_vault_secrets.set(
+        {"llm_provider": "gemini", "llm_model": "gemini-4-tiered"}
+    )
+    try:
+        vault_tiered = agent_integrations.build_agent_integrations_snapshot()
+    finally:
+        cfg.current_vault_secrets.reset(token)
+    assert vault_tiered["llm_model_counts"] == {
+        "gemini-4-carbon": 4,
+        "gemini-4-hydrogen": 11,
+        "gemini-4-neon": 26,
+    }
+
+    # 3. Explicit single-model pin still overrides all 41 agents when requested.
+    token = cfg.current_vault_secrets.set(
+        {"llm_provider": "gemini", "llm_model": "gemini-4-carbon"}
+    )
+    try:
+        vault_pinned = agent_integrations.build_agent_integrations_snapshot()
+    finally:
+        cfg.current_vault_secrets.reset(token)
+    assert vault_pinned["llm_model_counts"] == {"gemini-4-carbon": 41}

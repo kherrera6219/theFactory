@@ -4,6 +4,7 @@ import asyncio
 import copy
 import importlib
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from .. import build_artifacts as build_artifact_support
@@ -14,8 +15,10 @@ from ..dependency_absorption import (
     mission_requires_dependency_absorption,
 )
 from ..llm_delegation import (
+    build_pm_qc_escalation,
     generate_integration_tests,
     generate_rqca_assessment,
+    research_qc_blocker,
     triage_test_failure,
 )
 from ..mission_flow import (
@@ -467,6 +470,22 @@ async def _evaluate_workspace_preservation(
     return report
 
 
+def _has_unconsumed_operator_decision(metadata: dict[str, Any]) -> bool:
+    decisions = metadata.get("qc_operator_decisions")
+    if not isinstance(decisions, list):
+        return False
+    return any(isinstance(d, dict) and not d.get("consumed") for d in decisions)
+
+
+def _mark_operator_decisions_consumed(metadata: dict[str, Any]) -> None:
+    decisions = metadata.get("qc_operator_decisions")
+    if not isinstance(decisions, list):
+        return
+    for item in decisions:
+        if isinstance(item, dict):
+            item["consumed"] = True
+
+
 async def _retry_with_corrected_tests(
     *,
     mission: Any,
@@ -481,8 +500,8 @@ async def _retry_with_corrected_tests(
 
     Self-repair can only change the artifact, so a wrong test used to consume
     every repair attempt and still fail the mission (Dungeon Chomp reruns 3-6).
-    A triage that blames the tests gets the Tester one corrected attempt, with
-    the failure as feedback, before any repair; otherwise nothing changes.
+    A triage that blames ``test`` or ``both`` gets the Tester one corrected
+    attempt before/between code repairs; otherwise nothing changes.
     Runs at most once per mission.
     """
     tests = metadata.get("integration_tests")
@@ -513,7 +532,8 @@ async def _retry_with_corrected_tests(
         agent_id="AGENT-10-TESTER",
         details={"fault": triage.get("fault"), "reason": triage.get("reason")},
     )
-    if triage.get("fault") != "test":
+    fault = str(triage.get("fault") or "").strip().lower()
+    if fault not in {"test", "both"}:
         return execution
     corrected = await generate_integration_tests(
         mission_id=mission.mission_id,
@@ -526,6 +546,7 @@ async def _retry_with_corrected_tests(
             "test_code": tests.get("test_code"),
             "failure": failure,
             "reason": triage.get("reason"),
+            "fault_mode": fault,
         },
     )
     if corrected.get("source") != "llm" or not str(corrected.get("test_code") or "").strip():
@@ -541,7 +562,7 @@ async def _retry_with_corrected_tests(
             "test_case_count": len(corrected.get("test_cases") or []),
             "framework": corrected.get("framework"),
             "source": corrected.get("source"),
-            "when": "after_triage_blamed_tests",
+            "when": f"after_triage_blamed_{fault}",
         },
     )
     return await run_runtime_qc(
@@ -801,6 +822,7 @@ async def _prepare_runtime_qc(
     ):
         from ..file_tree import parse_file_tree
         from ..rqca_repair import (
+            build_qc_research_dossier,
             build_surgical_repair_context,
             is_duplicate_error_signature,
             merge_repaired_files,
@@ -811,11 +833,21 @@ async def _prepare_runtime_qc(
             metadata.get("assigned_specialist_agent_id"),
             fallback=resolve_specialist_agent_id(target_language),
         )
-        max_attempts = max(1, int(getattr(settings, "runtime_qc_max_repair_attempts", 2) or 2))
+        max_attempts_raw = metadata.get("runtime_qc_max_attempts_override") or getattr(
+            settings, "runtime_qc_max_repair_attempts", 4
+        )
+        max_attempts = max(1, int(max_attempts_raw or 4))
         seen_signatures: list[str] = []
         previous_errors: list[str] = []
         repair_attempts_run = 0
         repair_stop_reason = ""
+        latest_research: dict[str, Any] | None = None
+        operator_decisions = (
+            metadata.get("qc_operator_decisions")
+            if isinstance(metadata.get("qc_operator_decisions"), list)
+            else []
+        )
+        has_fresh_decision = _has_unconsumed_operator_decision(metadata)
 
         _, initial_sig = is_duplicate_error_signature(
             str(execution.get("stderr_preview") or ""),
@@ -826,15 +858,69 @@ async def _prepare_runtime_qc(
         seen_signatures.append(initial_sig)
         original_generated_output = copy.deepcopy(generated_output)
         original_execution = copy.deepcopy(execution)
+        research_fn = getattr(_pkg(), "research_qc_blocker", None) or research_qc_blocker
 
         for attempt in range(1, max_attempts + 1):
             current_code = str(generated_output.get("generated_code") or "")
+            dossier = build_qc_research_dossier(
+                execution=execution,
+                generated_code=current_code,
+                triage=metadata.get("runtime_qc_triage")
+                if isinstance(metadata.get("runtime_qc_triage"), dict)
+                else None,
+                preservation_report=preservation_report
+                if isinstance(preservation_report, dict)
+                else None,
+                previous_errors=previous_errors,
+                operator_decisions=operator_decisions,
+            )
+            try:
+                latest_research = await research_fn(
+                    mission_id=mission.mission_id,
+                    language=target_language,
+                    dossier=dossier,
+                    feature_contract=metadata.get("feature_contract")
+                    if isinstance(metadata.get("feature_contract"), dict)
+                    else None,
+                    mission_contract=metadata.get("mission_contract")
+                    if isinstance(metadata.get("mission_contract"), dict)
+                    else None,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    operator_decisions=operator_decisions,
+                )
+            except Exception as exc:
+                LOGGER.warning(
+                    "runtime QC blocker research failed for %s: %s",
+                    mission.mission_id,
+                    exc,
+                )
+                latest_research = None
+            if isinstance(latest_research, dict):
+                metadata["runtime_qc_research"] = latest_research
+                append_chain_event(
+                    metadata,
+                    event_type="MISSION_QC_BLOCKER_RESEARCHED",
+                    agent_id="AGENT-41-RQCA",
+                    details={
+                        "attempt": attempt,
+                        "needs_user_input": bool(latest_research.get("needs_user_input")),
+                        "blocker_category": latest_research.get("blocker_category"),
+                        "root_causes": (latest_research.get("root_causes") or [])[:4],
+                    },
+                )
+                if latest_research.get("needs_user_input") is True and not has_fresh_decision:
+                    repair_stop_reason = "needs_user_input"
+                    break
+
             repair_context = build_surgical_repair_context(
                 execution=execution,
                 generated_code=current_code,
                 attempt=attempt,
                 max_attempts=max_attempts,
                 previous_errors=previous_errors,
+                research_diagnosis=latest_research,
+                operator_decisions=operator_decisions,
             )
             previous_errors.append(str(execution.get("stderr_preview") or "")[:300])
             try:
@@ -928,6 +1014,23 @@ async def _prepare_runtime_qc(
             if execution.get("verdict") == "PASS":
                 repair_stop_reason = "passed"
                 break
+            if (
+                execution.get("verdict") == "FAIL"
+                and execution.get("verified_scope_detail") == "tests"
+                and not metadata.get("runtime_qc_triage")
+            ):
+                execution = await _retry_with_corrected_tests(
+                    mission=mission,
+                    metadata=metadata,
+                    generated_output=generated_output,
+                    manifest=manifest,
+                    execution=execution,
+                    target_language=target_language,
+                    settings=settings,
+                )
+                if execution.get("verdict") == "PASS":
+                    repair_stop_reason = "passed"
+                    break
             if execution.get("verdict") != "FAIL":
                 repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
                 break
@@ -950,6 +1053,20 @@ async def _prepare_runtime_qc(
             execution = copy.deepcopy(original_execution)
             repair_rolled_back = repair_attempts_run > 0
         elif repair_attempts_run > 0:
+            _mark_operator_decisions_consumed(metadata)
+            metadata.pop("runtime_qc_max_attempts_override", None)
+            existing_resolution = metadata.get("qc_blocker_resolution")
+            if isinstance(existing_resolution, dict):
+                metadata["qc_blocker_resolution"] = {
+                    **existing_resolution,
+                    "status": "resolved",
+                    "awaiting_user_decision": False,
+                    "resolved_at": datetime.now(UTC).isoformat(),
+                }
+            # Invalidate pre-repair equivalence / compliance digests so lifecycle refreshes them.
+            metadata.pop("equivalence_report", None)
+            metadata.pop("security_compliance_report", None)
+
             from ..workspace import sync_generated_output_to_workspace
 
             await asyncio.to_thread(
@@ -960,6 +1077,30 @@ async def _prepare_runtime_qc(
                 commit_message=f"mission {mission.mission_id}: rqca surgical repair",
                 settings=settings,
             )
+            if callable(getattr(_pkg().storage, "upsert_build_artifact", None)):
+                try:
+                    mission_for_export = await asyncio.to_thread(
+                        _pkg().storage.update_mission_metadata,
+                        settings,
+                        mission.mission_id,
+                        metadata,
+                    ) or mission
+                    mission_for_export.metadata = metadata
+                    refreshed_mission = await _ensure_verified_build_artifact(
+                        app=app,
+                        settings=settings,
+                        mission=mission_for_export,
+                    )
+                    if isinstance(getattr(refreshed_mission, "metadata", None), dict):
+                        metadata = with_chain_defaults(
+                            refreshed_mission.metadata, mission.requested_target_language
+                        )
+                except Exception as exc:
+                    LOGGER.warning(
+                        "failed to re-export repaired artifact for %s: %s",
+                        mission.mission_id,
+                        exc,
+                    )
             preservation_report = await _evaluate_workspace_preservation(
                 metadata=metadata,
                 settings=settings,
@@ -1130,6 +1271,52 @@ async def _prepare_runtime_qc(
             return updated or mission, False, runtime_qc_report
     except Exception as exc:
         LOGGER.warning("spend-cap check failed for %s: %s", mission.mission_id, exc)
+    if blocked:
+        from ..rqca_repair import build_qc_research_dossier
+
+        escalation_fn = getattr(_pkg(), "build_pm_qc_escalation", None) or build_pm_qc_escalation
+        escalation_gate = "preservation" if preservation_blocked else "runtime_qc"
+        code_for_dossier = (
+            str(generated_output.get("generated_code") or "")
+            if isinstance(generated_output, dict)
+            else ""
+        )
+        escalation_dossier = build_qc_research_dossier(
+            execution=execution,
+            generated_code=code_for_dossier,
+            triage=metadata.get("runtime_qc_triage")
+            if isinstance(metadata.get("runtime_qc_triage"), dict)
+            else None,
+            preservation_report=preservation_report
+            if isinstance(preservation_report, dict)
+            else None,
+            operator_decisions=metadata.get("qc_operator_decisions")
+            if isinstance(metadata.get("qc_operator_decisions"), list)
+            else None,
+        )
+        try:
+            escalation = await escalation_fn(
+                mission_id=mission.mission_id,
+                gate=escalation_gate,
+                dossier=escalation_dossier,
+                research=metadata.get("runtime_qc_research")
+                if isinstance(metadata.get("runtime_qc_research"), dict)
+                else None,
+                feature_contract=feature,
+                attempts_run=int(execution.get("repair_attempts") or 0),
+            )
+        except Exception as exc:
+            LOGGER.warning("PM QC escalation generation failed for %s: %s", mission.mission_id, exc)
+            escalation = None
+        if isinstance(escalation, dict):
+            metadata["qc_blocker_resolution"] = escalation
+            _mark_operator_decisions_consumed(metadata)
+            updated = await asyncio.to_thread(
+                _pkg().storage.update_mission_metadata,
+                settings,
+                mission.mission_id,
+                metadata,
+            ) or updated
     return updated or mission, not blocked, runtime_qc_report
 
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { PageHeader } from "../../components/page-header";
@@ -17,7 +18,13 @@ import {
   importRepoZip,
   indexRepoImport,
   listMissionBuildArtifacts,
+  resolveMissionQcBlock,
 } from "../../lib/api-client";
+import {
+  getQcBlockerResolution,
+  missionTitle,
+  type QcBlockerResolution,
+} from "../../lib/mission-status";
 import {
   REPO_HANDOFF_STORAGE_KEY,
   buildRepoImportLaunchMetadata,
@@ -77,10 +84,16 @@ import { ChatSowSection } from "./components/ChatSowSection";
 export default function ChatPage() {
   const router = useRouter();
   const continueMissionRef = useRef<string | null>(null);
+  const resolveBlockedRef = useRef<string | null>(null);
   const repoHandoffRef = useRef<string | null>(null);
   const zipArchiveRef = useRef<File | null>(null);
   const repoImportRef = useRef<RepoReviewResponse | null>(null);
   const [continuationContext, setContinuationContext] = useState<ContinuationContext | null>(null);
+  const [qcBlockerContext, setQcBlockerContext] = useState<{
+    missionId: string;
+    title: string;
+    resolution: QcBlockerResolution;
+  } | null>(null);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [repoImport, setRepoImport] = useState<RepoReviewResponse | null>(null);
@@ -242,6 +255,91 @@ export default function ChatPage() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
+    const blockedId = params.get("resolveBlockedMissionId")?.trim() ?? "";
+    if (!blockedId || resolveBlockedRef.current === blockedId) {
+      return;
+    }
+    resolveBlockedRef.current = blockedId;
+    let cancelled = false;
+
+    async function loadBlockedMission() {
+      const timestamp = new Date().toISOString();
+      try {
+        const mission = await getMission(blockedId);
+        if (cancelled) return;
+        const resolution = getQcBlockerResolution(mission);
+        const title = missionTitle(mission);
+        if (!resolution) {
+          setMessages([
+            initialWelcomeMessage(),
+            {
+              id: makeId("pm-qc-clear"),
+              role: "pm",
+              text: `Mission ${blockedId} (${title}) does not currently have an active QC decision blocker.`,
+              ts: timestamp,
+            },
+          ]);
+          return;
+        }
+        const rawContract = (mission.metadata?.feature_contract as Record<string, unknown> | undefined) ?? {};
+        const displayContract: DisplayFeatureContract = {
+          title: typeof rawContract.title === "string" && rawContract.title.trim() ? rawContract.title : title,
+          languages: mission.requested_target_language || "typescript",
+          scope: typeof rawContract.summary === "string" ? rawContract.summary : resolution.diagnosisSummary,
+          estimatedDuration: "Repair & Re-verify",
+          outOfScope: [],
+          deliverables: [],
+          acceptance: Array.isArray(rawContract.acceptance_criteria)
+            ? rawContract.acceptance_criteria.map(String)
+            : [],
+          assumptions: [],
+          risks: resolution.rootCauses,
+          engagementType: mission.mission_type || "BUILD_NEW",
+          launchPrompt: mission.prompt || title,
+        };
+        const rootLines =
+          resolution.rootCauses.length > 0
+            ? `\n\nDiagnosed root causes:\n${resolution.rootCauses.map((r, i) => `${i + 1}. ${r}`).join("\n")}`
+            : "";
+        setQcBlockerContext({ missionId: blockedId, title, resolution });
+        setContract(displayContract);
+        setContinuationContext(null);
+        setMessages([
+          initialWelcomeMessage(),
+          {
+            id: makeId("pm-qc-blocked"),
+            role: "pm",
+            text: `${resolution.conversationalReply}${rootLines}`,
+            ts: timestamp,
+          },
+        ]);
+        setClarificationPrompt({
+          questions: resolution.questions,
+          defaults: resolution.questionsStructured.map((q) => q.recommended_default),
+          structured: resolution.questionsStructured,
+          contract: displayContract,
+        });
+      } catch (loadErr) {
+        if (cancelled) return;
+        setError(
+          operatorRecoveryMessage(
+            loadErr instanceof Error ? loadErr.message : "Unable to load blocked mission diagnostics.",
+          ),
+        );
+      }
+    }
+
+    void loadBlockedMission();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
     if (params.get("fromRepo") !== "1") {
       return;
     }
@@ -346,7 +444,9 @@ export default function ChatPage() {
     setContract(session.contract ?? null);
     setClarificationPrompt(null);
     setContinuationContext(null);
+    setQcBlockerContext(null);
     continueMissionRef.current = null;
+    resolveBlockedRef.current = null;
     repoImportRef.current = null;
     setRepoImport(null);
     setPreferredOfficialType(null);
@@ -364,7 +464,9 @@ export default function ChatPage() {
     setContract(null);
     setClarificationPrompt(null);
     setContinuationContext(null);
+    setQcBlockerContext(null);
     continueMissionRef.current = null;
+    resolveBlockedRef.current = null;
     repoImportRef.current = null;
     setRepoImport(null);
     setPreferredOfficialType(null);
@@ -523,10 +625,55 @@ export default function ChatPage() {
     }
   }
 
+  async function submitQcBlockerDecision(
+    operatorDecision: string,
+    selectedOptions: Record<string, string> = {},
+  ) {
+    if (!qcBlockerContext) return;
+    const targetMissionId = qcBlockerContext.missionId;
+    setError(null);
+    setThinking(true);
+    const timestamp = new Date().toISOString();
+    setMessages((current) => [
+      ...current,
+      { id: makeId("user"), role: "user", text: operatorDecision, ts: timestamp },
+    ]);
+    try {
+      await resolveMissionQcBlock(targetMissionId, {
+        operator_decision: operatorDecision,
+        selected_options: selectedOptions,
+      });
+      setMessages((current) => [
+        ...current,
+        {
+          id: makeId("pm-qc-resumed"),
+          role: "pm",
+          text: "Decision recorded — dispatching the specialist and RQCA agents to research, repair, and re-verify the build.",
+          ts: new Date().toISOString(),
+        },
+      ]);
+      setClarificationPrompt(null);
+      setQcBlockerContext(null);
+      setInput("");
+      router.push(`/missions/detail?id=${encodeURIComponent(targetMissionId)}&stay=1`);
+    } catch (resolveErr) {
+      const msg = operatorRecoveryMessage(
+        resolveErr instanceof Error ? resolveErr.message : "Unable to resume blocked mission.",
+      );
+      setError(msg);
+    } finally {
+      setThinking(false);
+    }
+  }
+
   async function sendMessage(messageOverride?: string) {
     const normalized = sanitizeUserText(messageOverride ?? input);
     if (normalized.length < 3) {
       setError("Enter at least 3 characters to continue.");
+      return;
+    }
+    if (qcBlockerContext) {
+      await submitQcBlockerDecision(normalized);
       return;
     }
 
@@ -712,11 +859,32 @@ export default function ChatPage() {
 
   async function handleProceedWithClarificationDefaults() {
     if (!clarificationPrompt) return;
+    if (qcBlockerContext) {
+      const selected: Record<string, string> = {};
+      (clarificationPrompt.structured ?? []).forEach((q, idx) => {
+        selected[q.id || `qc_decision_${idx + 1}`] =
+          clarificationPrompt.defaults[idx] || q.recommended_default;
+      });
+      await submitQcBlockerDecision(clarificationAnswersText(clarificationPrompt), selected);
+      return;
+    }
     await sendMessage(clarificationAnswersText(clarificationPrompt));
   }
 
   async function handleSubmitClarificationAnswers(selectedAnswers: Record<number, string>) {
     if (!clarificationPrompt) return;
+    if (qcBlockerContext) {
+      const selected: Record<string, string> = {};
+      (clarificationPrompt.structured ?? []).forEach((q, idx) => {
+        selected[q.id || `qc_decision_${idx + 1}`] =
+          selectedAnswers[idx]?.trim() || clarificationPrompt.defaults[idx] || q.recommended_default;
+      });
+      await submitQcBlockerDecision(
+        buildSelectedClarificationAnswersText(clarificationPrompt, selectedAnswers),
+        selected,
+      );
+      return;
+    }
     await sendMessage(buildSelectedClarificationAnswersText(clarificationPrompt, selectedAnswers));
   }
 
@@ -925,6 +1093,20 @@ export default function ChatPage() {
               error={error}
             />
 
+            {qcBlockerContext && (
+              <div className="warning-box" role="status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <span>
+                  Resolving QC blocker for <strong>{qcBlockerContext.title}</strong> ({qcBlockerContext.resolution.gate}).
+                </span>
+                <Link
+                  href={`/missions/detail?id=${encodeURIComponent(qcBlockerContext.missionId)}&stay=1`}
+                  className="secondary-button shell-link-button"
+                >
+                  View Mission Diagnostics
+                </Link>
+              </div>
+            )}
+
             {clarificationPrompt && (
               <ChatClarificationPanel
                 clarificationPrompt={clarificationPrompt}
@@ -933,6 +1115,11 @@ export default function ChatPage() {
                 handleEditClarificationAnswers={handleEditClarificationAnswers}
                 thinking={thinking}
                 launching={launching}
+                panelTitle={qcBlockerContext ? "PM QC Blocker Resolution" : undefined}
+                statusChipLabel={qcBlockerContext ? "QC Decision Required" : undefined}
+                submitButtonLabel={qcBlockerContext ? "Apply Decision & Resume Build" : undefined}
+                defaultsButtonLabel={qcBlockerContext ? "Proceed with Recommended Option" : undefined}
+                editButtonLabel={qcBlockerContext ? "Customize Response" : undefined}
               />
             )}
           </div>

@@ -11,6 +11,11 @@ export interface ChatClarificationPanelProps {
   handleEditClarificationAnswers: () => void;
   thinking: boolean;
   launching: boolean;
+  panelTitle?: string;
+  statusChipLabel?: string;
+  submitButtonLabel?: string;
+  defaultsButtonLabel?: string;
+  editButtonLabel?: string;
 }
 
 export function ChatClarificationPanel({
@@ -20,6 +25,11 @@ export function ChatClarificationPanel({
   handleEditClarificationAnswers,
   thinking,
   launching,
+  panelTitle = "PM Clarification",
+  statusChipLabel = "Waiting for answers",
+  submitButtonLabel = "Submit Answers & Update SOW",
+  defaultsButtonLabel = "Proceed with Defaults",
+  editButtonLabel = "Edit Answers",
 }: ChatClarificationPanelProps) {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>(() => {
     const initial: Record<number, string> = {};
@@ -32,11 +42,11 @@ export function ChatClarificationPanel({
   const structuredItems = clarificationPrompt.structured ?? [];
 
   return (
-    <Panel title="PM Clarification">
+    <Panel title={panelTitle}>
       <div className="clarification-panel">
         <div className="clarification-header">
           <div>
-            <span className="connection-chip retrying">Waiting for answers</span>
+            <span className="connection-chip retrying">{statusChipLabel}</span>
             <h2>{clarificationPrompt.contract.title}</h2>
           </div>
           <span className="clarification-count">
@@ -121,7 +131,7 @@ export function ChatClarificationPanel({
               onClick={() => void handleSubmitClarificationAnswers(selectedAnswers)}
               disabled={thinking || launching}
             >
-              Submit Answers &amp; Update SOW
+              {submitButtonLabel}
             </button>
           )}
           <button
@@ -130,7 +140,7 @@ export function ChatClarificationPanel({
             onClick={() => void handleProceedWithClarificationDefaults()}
             disabled={thinking || launching}
           >
-            Proceed with Defaults
+            {defaultsButtonLabel}
           </button>
           <button
             type="button"
@@ -138,7 +148,7 @@ export function ChatClarificationPanel({
             onClick={handleEditClarificationAnswers}
             disabled={thinking || launching}
           >
-            Edit Answers
+            {editButtonLabel}
           </button>
         </div>
       </div>

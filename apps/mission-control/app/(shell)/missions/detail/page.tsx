@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
 
 import { PageHeader } from "../../../components/page-header";
@@ -20,6 +20,7 @@ import {
   listOperationsLogicNodes,
   missionApiUrl,
   continueMissionSpend,
+  resolveMissionQcBlock,
   updateMissionStateWithVault,
   updateMissionMetadata,
   getMissionTokenUsage,
@@ -29,6 +30,7 @@ import { GLOSSARY } from "../../../lib/glossary";
 import { humanizeState, isTerminalState, normalizeState } from "../../../lib/format";
 import {
   completionBlockReason,
+  getQcBlockerResolution,
   missionDisplayState,
   missionTitle,
   shortMissionId,
@@ -107,9 +109,12 @@ function nodeConfidence(node: OperationsLogicNodeRecord): number | null {
 }
 
 function MissionDetailPageContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const missionId = searchParams.get("id") ?? "";
+  const stayOnDetail = searchParams.get("stay") === "1";
   const confirm = useConfirm();
+  const wasBlockedRef = useRef<boolean | null>(null);
 
   const [mission, setMission] = useState<MissionRecord | null>(null);
   const [events, setEvents] = useState<MissionEvent[]>([]);
@@ -369,11 +374,62 @@ function MissionDetailPageContent() {
   const deliverySummary = chainTrace?.delivery_summary ?? null;
 
   const [continuingSpend, setContinuingSpend] = useState(false);
+  const [resolvingQc, setResolvingQc] = useState(false);
   const spendCap = mission?.metadata?.spend_cap;
   const spendPaused = mission?.state?.toUpperCase() === "VERIFIED" && (
     mission.metadata?.spend_cap_hit === true ||
     (typeof spendCap === "object" && spendCap !== null && "state" in spendCap && spendCap.state === "pause")
   );
+  const blockInfo = mission ? completionBlockReason(mission) : null;
+  const qcResolution = useMemo(() => getQcBlockerResolution(mission), [mission]);
+
+  useEffect(() => {
+    wasBlockedRef.current = null;
+  }, [missionId]);
+
+  useEffect(() => {
+    if (!mission || stayOnDetail || !qcResolution || !qcResolution.needsUserInput) {
+      if (mission) {
+        wasBlockedRef.current = Boolean(blockInfo);
+      }
+      return;
+    }
+    const prevBlocked = wasBlockedRef.current;
+    wasBlockedRef.current = true;
+    // Redirect automatically to PM Chat when an operator is watching a live mission
+    // transition into a QC block requiring input (or just landed on a freshly blocked one).
+    if (prevBlocked === true) {
+      return;
+    }
+    if (typeof window !== "undefined") {
+      const markerKey = `qc-chat-redirect:${mission.mission_id}:${qcResolution.generatedAt ?? qcResolution.diagnosisSummary.slice(0, 48)}`;
+      if (window.sessionStorage.getItem(markerKey)) {
+        return;
+      }
+      if (prevBlocked === false || mission.metadata?.qc_blocker_resolution) {
+        window.sessionStorage.setItem(markerKey, "1");
+        router.push(`/chat?resolveBlockedMissionId=${encodeURIComponent(mission.mission_id)}`);
+      }
+    }
+  }, [blockInfo, mission, qcResolution, router, stayOnDetail]);
+
+  async function triggerAutoQcRepair() {
+    if (!mission || resolvingQc) return;
+    setResolvingQc(true);
+    setActionError(null);
+    try {
+      await resolveMissionQcBlock(mission.mission_id, {});
+      await loadDetails();
+    } catch (resolveErr) {
+      setActionError(
+        operatorRecoveryMessage(
+          resolveErr instanceof Error ? resolveErr.message : "Could not trigger agent QC research and repair.",
+        ),
+      );
+    } finally {
+      setResolvingQc(false);
+    }
+  }
 
   async function continueSpend() {
     if (!mission || !spendPaused || continuingSpend) return;
@@ -650,6 +706,36 @@ function MissionDetailPageContent() {
       )}
       {pausedMonitor && (
         <p className="warning-box">Live refresh paused locally. Click "Resume Monitor" to continue.</p>
+      )}
+      {blockInfo && blockInfo.gate !== "Spend cap" && qcResolution && (
+        <section className="warning-box" role="status" aria-label="QC Blocker Resolution" style={{ display: "grid", gap: "8px" }}>
+          <div>
+            <strong>Blocked at {blockInfo.gate}:</strong> {qcResolution.diagnosisSummary}
+          </div>
+          {qcResolution.rootCauses.length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
+              {qcResolution.rootCauses.slice(0, 4).map((cause, idx) => (
+                <li key={idx}>{cause}</li>
+              ))}
+            </ul>
+          )}
+          <div className="inline-actions">
+            <Link
+              href={`/chat?resolveBlockedMissionId=${encodeURIComponent(mission!.mission_id)}`}
+              className="primary-button shell-link-button"
+            >
+              Resolve in PM Chat (Choose Options)
+            </Link>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void triggerAutoQcRepair()}
+              disabled={resolvingQc}
+            >
+              {resolvingQc ? "Dispatching Agents\u2026" : "Auto-Research & Fix Now"}
+            </button>
+          </div>
+        </section>
       )}
       {Boolean(
         chainTrace?.delivery_summary?.degraded ||

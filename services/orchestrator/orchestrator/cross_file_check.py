@@ -39,8 +39,265 @@ _ID_LOOKUP_RE = re.compile(
     r"getElementById\(\s*[\"']([\w-]+)[\"']\s*\)|querySelector(?:All)?\(\s*[\"']#([\w-]+)[\"']\s*\)"
 )
 _DYNAMIC_ID_RE = re.compile(r"\bid\s*=\s*[\"'`][^\"'`]*\$\{|\.id\s*=\s*[^\"'`\s;]")
-_JS_SUFFIXES = (".js", ".mjs", ".cjs", ".ts")
+_JS_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".tsx")
 _PAGE_SUFFIXES = (".html", ".htm")
+
+_COMMENT_LINE_RE = re.compile(r"//[^\n]*")
+_COMMENT_BLOCK_RE = re.compile(r"/\*[\s\S]*?\*/")
+_STRING_LITERAL_RE = re.compile(r"(['\"`])(?:\\.|(?!\1)[^\\\n])*\1")
+_IMPORT_FROM_RE = re.compile(
+    r"^\s*import\s+(?P<clause>[\s\S]*?)\s+from\s+[\"'](?P<spec>[^\"']+)[\"']",
+    re.M,
+)
+_EXPORT_DIRECT_RE = re.compile(
+    r"^\s*export\s+(?:declare\s+)?(?:async\s+)?"
+    r"(?:function\s*\*?|const|let|var|(?:abstract\s+)?class|interface|type|enum)\s+"
+    r"([A-Za-z_$][\w$]*)",
+    re.M,
+)
+_EXPORT_LIST_RE = re.compile(
+    r"^\s*export\s+(?:type\s+)?\{(?P<names>[^}]+)\}(?:\s*from\s*[\"'](?P<spec>[^\"']+)[\"'])?",
+    re.M,
+)
+_EXPORT_STAR_RE = re.compile(
+    r"^\s*export\s+\*\s+(?:as\s+(?P<alias>[A-Za-z_$][\w$]*)\s+)?from\s+[\"'](?P<spec>[^\"']+)[\"']",
+    re.M,
+)
+_EXPORT_DEFAULT_RE = re.compile(r"^\s*export\s+default\b", re.M)
+_CLASS_DECL_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)"
+    r"(?:\s+extends\s+([A-Za-z_$][\w$]*))?[^{]*\{",
+    re.M,
+)
+_CLASS_METHOD_RE = re.compile(
+    r"^(?:public|private|protected|static|async|readonly|override|get|set|\s)*"
+    r"([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^)]*\)",
+    re.M,
+)
+_CLASS_FIELD_FN_RE = re.compile(
+    r"^(?:public|private|protected|static|readonly|\s)*"
+    r"([A-Za-z_$][\w$]*)\s*(?::[^=\n;]+)?=\s*(?:async\s*)?(?:function\b|\(|[A-Za-z_$][\w$]*\s*=>)",
+    re.M,
+)
+_NEW_BINDING_RE = re.compile(
+    r"(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[A-Za-z_$][\w$]*)?\s*=\s*new\s+([A-Za-z_$][\w$]*)\s*\("
+)
+_TYPED_BINDING_RE = re.compile(
+    r"(?:private|public|protected|readonly|\bconst|\blet|\bvar)\s+([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)(?:\s*[;=|])"
+)
+_MODULE_RESOLVE_EXTS = ("", ".ts", ".tsx", ".js", ".mjs", ".cjs")
+
+
+def _strip_comments_preserve_lines(source: str) -> str:
+    """Replace block/line comments with spaces/newlines so line numbers stay intact."""
+    def _mask(match: re.Match[str]) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    without_blocks = _COMMENT_BLOCK_RE.sub(_mask, source)
+    return _COMMENT_LINE_RE.sub(_mask, without_blocks)
+
+
+def _extract_brace_body(source: str, open_brace_idx: int) -> str:
+    depth = 0
+    in_str: str | None = None
+    escaped = False
+    i = open_brace_idx
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+        else:
+            if ch in ("'", '"', "`"):
+                in_str = ch
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return source[open_brace_idx + 1 : i]
+        i += 1
+    return source[open_brace_idx + 1 :]
+
+
+def _resolve_local_module(
+    importer_path: str, spec: str, file_paths: set[str]
+) -> str | None:
+    """Resolve a relative ESM/TS import specifier to a bundle path, or None."""
+    clean_spec = spec.split("?", 1)[0].split("#", 1)[0].strip()
+    if not (clean_spec.startswith("./") or clean_spec.startswith("../")):
+        return None
+    base_dir = posixpath.dirname(importer_path)
+    joined = posixpath.normpath(posixpath.join(base_dir, clean_spec))
+    if joined in file_paths:
+        return joined
+    candidates = [joined + ext for ext in _MODULE_RESOLVE_EXTS if ext]
+    if joined.endswith((".js", ".mjs", ".cjs")):
+        stem = joined.rsplit(".", 1)[0]
+        candidates.extend([stem + ".ts", stem + ".tsx"])
+    candidates.extend(
+        [
+            posixpath.join(joined, "index.ts"),
+            posixpath.join(joined, "index.tsx"),
+            posixpath.join(joined, "index.js"),
+            posixpath.join(joined, "index.mjs"),
+        ]
+    )
+    for candidate in candidates:
+        if candidate in file_paths:
+            return candidate
+    return None
+
+
+def _parse_import_clause(clause: str) -> tuple[str | None, list[str]]:
+    """Return ``(default_local_name, [imported_export_names])`` for an import clause."""
+    cleaned = re.sub(r"^\s*type\s+", "", clause.strip())
+    if cleaned.startswith("*"):
+        return None, []
+    default_name: str | None = None
+    named: list[str] = []
+    if "{" in cleaned:
+        before, rest = cleaned.split("{", 1)
+        head = before.rstrip(" ,").strip()
+        if head and re.match(r"^[A-Za-z_$][\w$]*$", head):
+            default_name = head
+        inner = rest.rsplit("}", 1)[0]
+        for raw_item in inner.split(","):
+            item = re.sub(r"^\s*type\s+", "", raw_item.strip())
+            if not item:
+                continue
+            orig = re.split(r"\s+as\s+", item, maxsplit=1)[0].strip()
+            if orig and re.match(r"^[A-Za-z_$][\w$]*$", orig):
+                named.append(orig)
+    else:
+        head = cleaned.strip()
+        if head and re.match(r"^[A-Za-z_$][\w$]*$", head):
+            default_name = head
+    return default_name, named
+
+
+def _parse_classes_in_source(cleaned_source: str) -> dict[str, dict[str, Any]]:
+    classes: dict[str, dict[str, Any]] = {}
+    for match in _CLASS_DECL_RE.finditer(cleaned_source):
+        cls_name = match.group(1)
+        extends_name = match.group(2)
+        brace_idx = match.end() - 1
+        body = _extract_brace_body(cleaned_source, brace_idx)
+        # Keep only top-level indentation inside class body to avoid nested closures.
+        members: set[str] = set()
+        for m in _CLASS_METHOD_RE.finditer(body):
+            name = m.group(1)
+            if name not in {"constructor", "if", "for", "while", "switch", "catch", "return"}:
+                members.add(name)
+        for m in _CLASS_FIELD_FN_RE.finditer(body):
+            members.add(m.group(1))
+        classes[cls_name] = {
+            "extends": extends_name,
+            "members": sorted(members),
+        }
+    return classes
+
+
+def build_bundle_symbol_index(bundle: str) -> dict[str, dict[str, Any]]:
+    """Parse JS/TS files in a ``## FILE`` bundle into an export/import/class symbol index."""
+    files = {item["path"]: item["content"] for item in parse_file_tree(bundle)}
+    scripts = {p: c for p, c in files.items() if p.lower().endswith(_JS_SUFFIXES)}
+    all_paths = set(files.keys())
+    index: dict[str, dict[str, Any]] = {}
+
+    for path, raw_source in scripts.items():
+        cleaned = _strip_comments_preserve_lines(raw_source)
+        exports: set[str] = set()
+        reexport_stars: list[str] = []
+        has_external_star = False
+
+        for m in _EXPORT_DIRECT_RE.finditer(cleaned):
+            exports.add(m.group(1))
+        if _EXPORT_DEFAULT_RE.search(cleaned):
+            exports.add("default")
+        for m in _EXPORT_LIST_RE.finditer(cleaned):
+            spec = m.group("spec")
+            for raw_item in (m.group("names") or "").split(","):
+                item = re.sub(r"^\s*type\s+", "", raw_item.strip())
+                if not item:
+                    continue
+                if " as " in item:
+                    _orig, alias = re.split(r"\s+as\s+", item, maxsplit=1)
+                    exported = alias.strip()
+                else:
+                    exported = item.strip()
+                if exported:
+                    if spec:
+                        if spec.startswith(("./", "../")):
+                            exports.add(exported)
+                    else:
+                        exports.add(exported)
+        for m in _EXPORT_STAR_RE.finditer(cleaned):
+            alias = m.group("alias")
+            spec = m.group("spec")
+            if alias:
+                exports.add(alias)
+            elif spec.startswith(("./", "../")):
+                resolved = _resolve_local_module(path, spec, all_paths)
+                if resolved:
+                    reexport_stars.append(resolved)
+            else:
+                has_external_star = True
+
+        classes = _parse_classes_in_source(cleaned)
+        new_bindings: dict[str, str] = {}
+        for m in _NEW_BINDING_RE.finditer(cleaned):
+            new_bindings[m.group(1)] = m.group(2)
+        for m in _TYPED_BINDING_RE.finditer(cleaned):
+            var_name, cls_name = m.group(1), m.group(2)
+            if var_name not in new_bindings and cls_name[0].isupper():
+                new_bindings[var_name] = cls_name
+
+        relative_imports: list[dict[str, Any]] = []
+        for m in _IMPORT_FROM_RE.finditer(cleaned):
+            spec = m.group("spec").strip()
+            if not (spec.startswith("./") or spec.startswith("../")):
+                continue
+            resolved = _resolve_local_module(path, spec, all_paths)
+            default_sym, named_syms = _parse_import_clause(m.group("clause"))
+            relative_imports.append(
+                {
+                    "spec": spec,
+                    "resolved": resolved,
+                    "line": _line_of(raw_source, m.start()),
+                    "default_import": default_sym,
+                    "named_imports": named_syms,
+                }
+            )
+
+        index[path] = {
+            "exports": sorted(exports),
+            "reexport_stars": reexport_stars,
+            "has_external_star": has_external_star,
+            "classes": classes,
+            "bindings": new_bindings,
+            "relative_imports": relative_imports,
+        }
+
+    # Resolve transitive ``export * from './...'`` once across the bundle.
+    changed = True
+    while changed:
+        changed = False
+        for _path, info in index.items():
+            merged = set(info["exports"])
+            for target in info["reexport_stars"]:
+                if target in index:
+                    merged.update(index[target]["exports"])
+            if len(merged) != len(info["exports"]):
+                info["exports"] = sorted(merged)
+                changed = True
+
+    return index
 
 
 def _line_of(text: str, index: int) -> int:
@@ -99,6 +356,87 @@ def check_browser_bundle(bundle: str) -> list[dict[str, Any]]:
                     f"{defined[target]} defines {target}() (letter case differs)"
                 ),
             })
+
+    symbol_index = build_bundle_symbol_index(bundle)
+    # Collect exported singleton -> (target_file, class_name) bindings across files.
+    exported_singletons: dict[tuple[str, str], tuple[str, str]] = {}
+    for mod_path, mod_info in symbol_index.items():
+        classes = mod_info["classes"]
+        for var_name, cls_name in mod_info["bindings"].items():
+            if var_name in mod_info["exports"] and cls_name in classes:
+                exported_singletons[(mod_path, var_name)] = (mod_path, cls_name)
+
+    for path, mod_info in symbol_index.items():
+        local_var_classes: dict[str, tuple[str, str]] = {
+            var_name: (path, cls_name)
+            for var_name, cls_name in mod_info["bindings"].items()
+            if cls_name in mod_info["classes"]
+        }
+        for imp in mod_info["relative_imports"]:
+            resolved = imp["resolved"]
+            line = int(imp["line"])
+            spec = imp["spec"]
+            if resolved is None:
+                findings.append({
+                    "kind": "missing_import_module",
+                    "file": path,
+                    "line": line,
+                    "message": f"{path} imports '{spec}', which does not resolve to any file in the bundle",
+                })
+                continue
+            target_info = symbol_index.get(resolved)
+            if not target_info or target_info.get("has_external_star"):
+                continue
+            target_exports = set(target_info["exports"])
+            default_imp = imp.get("default_import")
+            if default_imp and "default" not in target_exports:
+                findings.append({
+                    "kind": "missing_default_export",
+                    "file": path,
+                    "line": line,
+                    "message": f"{path} imports default '{default_imp}' from {resolved}, which has no default export",
+                })
+            for sym in imp.get("named_imports") or []:
+                if sym in target_exports:
+                    if (resolved, sym) in exported_singletons:
+                        local_var_classes[sym] = exported_singletons[(resolved, sym)]
+                    continue
+                available = ", ".join(sorted(target_exports)[:12]) or "none"
+                findings.append({
+                    "kind": "missing_named_export",
+                    "file": path,
+                    "line": line,
+                    "message": (
+                        f"{path} imports '{sym}' from {resolved}, but {resolved} does not export '{sym}' "
+                        f"(exports: {available})"
+                    ),
+                })
+
+        if local_var_classes:
+            source = scripts[path]
+            cleaned = _strip_comments_preserve_lines(source)
+            seen_method_misses: set[tuple[str, str]] = set()
+            for ident, (owner_file, cls_name) in local_var_classes.items():
+                cls_info = symbol_index.get(owner_file, {}).get("classes", {}).get(cls_name)
+                if not cls_info or cls_info.get("extends"):
+                    continue
+                members = set(cls_info["members"])
+                call_pat = re.compile(rf"(?<![.\w$]){re.escape(ident)}\.\s*([A-Za-z_$][\w$]*)\s*\(")
+                for match in call_pat.finditer(cleaned):
+                    method = match.group(1)
+                    if method in members or (ident, method) in seen_method_misses:
+                        continue
+                    seen_method_misses.add((ident, method))
+                    available = ", ".join(sorted(members)[:12]) or "none"
+                    findings.append({
+                        "kind": "missing_class_method",
+                        "file": path,
+                        "line": _line_of(source, match.start()),
+                        "message": (
+                            f"{path} calls {ident}.{method}(), which is not defined on "
+                            f"{cls_name} in {owner_file} (defined methods: {available})"
+                        ),
+                    })
 
     everything = "\n".join(files.values())
     if not _DYNAMIC_ID_RE.search(everything):

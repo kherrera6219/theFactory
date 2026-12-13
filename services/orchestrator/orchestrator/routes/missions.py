@@ -10,7 +10,7 @@ import zipfile
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -18,12 +18,14 @@ from .. import storage
 from ..audit_events import record_audit_event
 from ..auth import AuthContext
 from ..lifecycle_interface import get_lifecycle_engine_name
+from ..mission_attention import is_completion_blocked
 from ..mission_vault import split_vault, store_vault
 from ..models import (
     MissionBuildArtifactRecord,
     MissionClarifyRequest,
     MissionCreate,
     MissionRecord,
+    MissionResolveQcBlockRequest,
     MissionState,
     MissionStateUpdate,
 )
@@ -34,6 +36,9 @@ from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, READ_AUTH_DEP
 LOGGER = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+_EMPTY_BODY = Body(default=None)
 
 
 class MissionMetadataPatchRequest(BaseModel):
@@ -379,6 +384,136 @@ async def continue_mission_spend(
     if record.state == MissionState.verified:
         _main.start_lifecycle_task(app, mission_id)
     return record
+
+
+@router.post("/missions/{mission_id}/resolve-qc-block")
+async def resolve_mission_qc_block(
+    request: Request,
+    mission_id: str,
+    payload: MissionResolveQcBlockRequest | None = _EMPTY_BODY,
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> MissionRecord:
+    """Apply an operator decision or re-run agent QC research/repair on a blocked mission."""
+    import orchestrator.main as _main
+
+    from ..mission_flow import append_chain_event, with_chain_defaults
+
+    app = request.app
+    if not app.state.settings.auto_transition_enabled:
+        raise HTTPException(status_code=409, detail="Automatic mission transitions are disabled")
+    await _main._ensure_db_ready(app)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    if mission.state != MissionState.verified:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Mission {mission_id} is in state {mission.state.value!r}, "
+                "not VERIFIED. QC block resolution only applies to parked VERIFIED missions."
+            ),
+        )
+
+    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    prev_report = metadata.get("runtime_qc_report")
+    is_qc_failed = isinstance(prev_report, dict) and str(prev_report.get("verdict") or "").upper() in {
+        "FAIL",
+        "DRY_RUN",
+        "TIMEOUT",
+        "BLOCKED",
+    }
+    if not is_completion_blocked(mission.state, metadata) and not is_qc_failed:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Mission {mission_id} does not currently have an active QC block.",
+        )
+
+    req = payload or MissionResolveQcBlockRequest()
+    if isinstance(prev_report, dict):
+        history = metadata.get("runtime_qc_history")
+        history_list = list(history) if isinstance(history, list) else []
+        history_list.append(prev_report)
+        metadata["runtime_qc_history"] = history_list[-5:]
+
+    metadata.pop("runtime_qc_report", None)
+    metadata.pop("runtime_qc_triage", None)
+    metadata.pop("runtime_qc_research", None)
+    metadata["runtime_qc_repair_attempted"] = False
+    if req.max_repair_attempts is not None:
+        metadata["runtime_qc_max_attempts_override"] = req.max_repair_attempts
+
+    decision_text = str(req.operator_decision or "").strip()
+    selected_opts = {
+        str(k): str(v)
+        for k, v in (req.selected_options or {}).items()
+        if str(k).strip() and str(v).strip()
+    }
+    has_decision = bool(decision_text or selected_opts)
+    if has_decision:
+        decisions = metadata.get("qc_operator_decisions")
+        decision_list = list(decisions) if isinstance(decisions, list) else []
+        decision_list.append(
+            {
+                "decision": decision_text,
+                "selected_options": selected_opts,
+                "recorded_at": datetime.now(UTC).isoformat(),
+                "consumed": False,
+            }
+        )
+        metadata["qc_operator_decisions"] = decision_list[-8:]
+
+    existing_resolution = metadata.get("qc_blocker_resolution")
+    if isinstance(existing_resolution, dict):
+        metadata["qc_blocker_resolution"] = {
+            **existing_resolution,
+            "status": "resolving",
+            "awaiting_user_decision": False,
+            "resumed_at": datetime.now(UTC).isoformat(),
+        }
+
+    event_type = "MISSION_QC_DECISION_APPLIED" if has_decision else "MISSION_QC_REPAIR_RESUMED"
+    append_chain_event(
+        metadata,
+        event_type=event_type,
+        agent_id="AGENT-01-PM" if has_decision else "AGENT-41-RQCA",
+        details={
+            "has_operator_decision": has_decision,
+            "selected_option_count": len(selected_opts),
+            "max_repair_attempts": req.max_repair_attempts,
+        },
+    )
+
+    updated = await asyncio.to_thread(
+        storage.update_mission_metadata,
+        app.state.settings,
+        mission_id,
+        metadata,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Mission not found")
+
+    await asyncio.to_thread(
+        storage.insert_mission_event,
+        app.state.settings,
+        mission_id,
+        MissionState.verified,
+        MissionState.verified,
+        event_type,
+    )
+    await record_audit_event(
+        app,
+        mission_id=mission_id,
+        mission=updated,
+        agent_id="AGENT-01-PM" if has_decision else "AGENT-41-RQCA",
+        service_name="orchestrator",
+        event_type=event_type,
+        object_type="mission",
+        object_id=mission_id,
+        payload_summary={
+            "has_operator_decision": has_decision,
+            "selected_option_count": len(selected_opts),
+        },
+    )
+    _main.start_lifecycle_task(app, mission_id)
+    return updated
 
 
 @router.post("/missions/{mission_id}/clarify")

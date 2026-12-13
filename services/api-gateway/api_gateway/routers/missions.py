@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Header, HTTPException, Query
+
+_EMPTY_BODY = Body(default=None)
 
 
 def _validate_workspace_file_path(raw_path: str) -> str:
@@ -77,6 +79,20 @@ def build_missions_router() -> APIRouter:
         gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
         safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
         return await gateway_main._proxy_post_internal(f"/missions/{safe_mission_id}/continue-spend")
+
+    @router.post("/v1/missions/{mission_id}/resolve-qc-block")
+    async def resolve_mission_qc_block(
+        mission_id: str,
+        payload: dict[str, Any] | None = _EMPTY_BODY,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+        return await gateway_main._proxy_post_internal(
+            f"/missions/{safe_mission_id}/resolve-qc-block",
+            json_body=payload or {},
+        )
 
     @router.get("/v1/missions/{mission_id}/events")
     async def get_mission_events(

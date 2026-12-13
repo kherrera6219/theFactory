@@ -526,6 +526,26 @@ export async function continueMissionSpend(missionId: string): Promise<MissionRe
   );
 }
 
+export type ResolveQcBlockPayload = {
+  operator_decision?: string;
+  selected_options?: Record<string, string>;
+  max_repair_attempts?: number;
+};
+
+export async function resolveMissionQcBlock(
+  missionId: string,
+  payload: ResolveQcBlockPayload = {},
+): Promise<MissionRecord> {
+  return fetchJson<MissionRecord>(
+    missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/resolve-qc-block`),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
 export async function updateMissionStateWithVault(
   payload: MissionStateVaultUpdate,
 ): Promise<MissionRecord> {

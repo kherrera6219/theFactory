@@ -555,7 +555,11 @@ async def _call_gemini(
     # manage provider keys entirely from the Settings page (required for the
     # packaged Windows app, where editing .env is not an option). Read the
     # ContextVar directly from .config so it works regardless of package exports.
+    from .capabilities import get_model_capabilities
     from .config import current_vault_secrets
+
+    if str(model or "").strip().lower() in {"", "auto", "tiered", "gemini-4-tiered"}:
+        model = "gemini-4-neon"
     vault_map = current_vault_secrets.get() or {}
     gemini_api_key = vault_map.get("gemini_api_key") or _pkg().GEMINI_API_KEY
     if not gemini_api_key:
@@ -601,12 +605,18 @@ async def _call_gemini(
     if "codegen" in str(call_context or "").lower():
         # Thinking tokens share the output budget. With high-effort thinking and
         # no explicit limit, a 4-file slice stopped at MAX_TOKENS mid-JSON
-        # (2026-11-25). Codegen asks for the full budget and lighter thinking.
+        # (2026-11-25). Codegen asks for the full model-supported budget and
+        # lighter thinking (32,768 max for Carbon vs 65,536 for Neon/Hydrogen).
         from .config import LLM_CODEGEN_MAX_OUTPUT_TOKENS, LLM_CODEGEN_THINKING_LEVEL
 
+        model_caps = get_model_capabilities("gemini", model)
+        max_output_tokens = min(
+            int(LLM_CODEGEN_MAX_OUTPUT_TOKENS),
+            int(model_caps.max_output_tokens or LLM_CODEGEN_MAX_OUTPUT_TOKENS),
+        )
         payload["generationConfig"] = {
             "thinkingConfig": {"thinkingLevel": LLM_CODEGEN_THINKING_LEVEL},
-            "maxOutputTokens": LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+            "maxOutputTokens": max_output_tokens,
         }
     # Search grounding is a server-side tool: the model decides whether to
     # search, Google runs the query, and the answer comes back with
@@ -835,7 +845,7 @@ async def _call_with_recommendation(
     max_tokens: int | None = None,
 ) -> tuple[dict[str, Any] | None, str, str, str]:
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
-    model = str(recommendation.get("model", "gemini-4-argon")).strip()
+    model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
 
     # Security Hardening: redact PII from the prompt before sending to any

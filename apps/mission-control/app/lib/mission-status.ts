@@ -66,11 +66,7 @@ function formatUsd(value: unknown): string | null {
   return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(4)}` : null;
 }
 
-/**
- * Why a completion gate stopped the mission, in operator language. The spend
- * cap is checked first: missions blocked before 2026-11-23 recorded a budget
- * stop as "runtime QC did not pass".
- */
+/** Why a completion gate stopped the mission, in operator language. */
 export function completionBlockReason(mission: MissionLike): BlockReason | null {
   if (!isCompletionBlocked(mission)) return null;
   const metadata = asRecord(mission.metadata) ?? {};
@@ -88,6 +84,136 @@ export function completionBlockReason(mission: MissionLike): BlockReason | null 
   const gate = asText(details?.gate) || "completion gate";
   const reason = asText(details?.reason) || "A completion gate refused this mission.";
   return { gate: humanizeState(gate), reason };
+}
+
+export type QcBlockerStructuredQuestion = {
+  id: string;
+  question: string;
+  impact?: string;
+  recommended_default: string;
+  options: string[];
+};
+
+export type QcBlockerResolution = {
+  gate: string;
+  status: string;
+  awaitingUserDecision: boolean;
+  needsUserInput: boolean;
+  attemptsRun: number;
+  diagnosisSummary: string;
+  rootCauses: string[];
+  conversationalReply: string;
+  questions: string[];
+  questionsStructured: QcBlockerStructuredQuestion[];
+  generatedAt: string | null;
+};
+
+/** Extract (or synthesize) PM chat QC blocker diagnosis and selectable options. */
+export function getQcBlockerResolution(mission: MissionLike | null | undefined): QcBlockerResolution | null {
+  if (!mission || !isCompletionBlocked(mission)) return null;
+  const block = completionBlockReason(mission);
+  if (!block || block.gate === "Spend cap") return null;
+
+  const metadata = asRecord(mission.metadata) ?? {};
+  const rawRes = asRecord(metadata.qc_blocker_resolution);
+  const rawQuestions = Array.isArray(rawRes?.questions_structured) ? rawRes.questions_structured : [];
+  const structured: QcBlockerStructuredQuestion[] = [];
+  for (const [idx, item] of rawQuestions.entries()) {
+    const obj = asRecord(item);
+    if (!obj) continue;
+    const question = asText(obj.question);
+    const options = Array.isArray(obj.options)
+      ? obj.options.map((o) => asText(o)).filter(Boolean)
+      : [];
+    if (!question || options.length === 0) continue;
+    const recommended = asText(obj.recommended_default) || options[0];
+    structured.push({
+      id: asText(obj.id) || `qc_decision_${idx + 1}`,
+      question,
+      impact: asText(obj.impact) || undefined,
+      recommended_default: recommended,
+      options,
+    });
+  }
+
+  const research = asRecord(metadata.runtime_qc_research);
+  const qcReport = asRecord(metadata.runtime_qc_report);
+  const diagnosisSummary =
+    asText(rawRes?.diagnosis_summary) ||
+    asText(research?.diagnosis_summary) ||
+    asText(qcReport?.stderr_preview).split(/\r?\n/).find(Boolean) ||
+    block.reason;
+
+  const rootCauses = (
+    Array.isArray(rawRes?.root_causes)
+      ? rawRes.root_causes
+      : Array.isArray(research?.root_causes)
+        ? research.root_causes
+        : []
+  )
+    .map((c) => asText(c))
+    .filter(Boolean);
+
+  if (structured.length > 0) {
+    return {
+      gate: asText(rawRes?.gate) || block.gate,
+      status: asText(rawRes?.status) || "awaiting_user_decision",
+      awaitingUserDecision: rawRes?.awaiting_user_decision !== false,
+      needsUserInput: rawRes?.needs_user_input !== false,
+      attemptsRun: typeof rawRes?.attempts_run === "number" ? rawRes.attempts_run : 0,
+      diagnosisSummary,
+      rootCauses: rootCauses.length > 0 ? rootCauses : [diagnosisSummary],
+      conversationalReply:
+        asText(rawRes?.conversational_reply) ||
+        `I researched why ${block.gate} paused this build: ${diagnosisSummary}`,
+      questions: structured.map((q) => q.question),
+      questionsStructured: structured,
+      generatedAt: asText(rawRes?.generated_at) || null,
+    };
+  }
+
+  const fallbackOptions: QcBlockerStructuredQuestion[] =
+    block.gate.toLowerCase().includes("preservation")
+      ? [
+          {
+            id: "preservation_resolution",
+            question: "Baseline preservation checks detected regressions. How should the agents proceed?",
+            impact: "Controls whether the specialist keeps existing legacy behavior or authorizes updating the baseline.",
+            recommended_default: "Repair the generated patch so all existing baseline tests pass",
+            options: [
+              "Repair the generated patch so all existing baseline tests pass",
+              "Authorize updating the affected legacy behavior and re-verify QC",
+              "Narrow scope to minimal non-breaking edits and retry",
+            ],
+          },
+        ]
+      : [
+          {
+            id: "qc_repair_direction",
+            question: "Runtime QC stopped completion. How should the agents research and fix it?",
+            impact: "Re-runs root-cause diagnosis, multi-file surgical repair, and full verification.",
+            recommended_default: "Run multi-file agent diagnosis and repair against the full project tree",
+            options: [
+              "Run multi-file agent diagnosis and repair against the full project tree",
+              "Adjust mismatched tests or edge assumptions while keeping core SOW features intact",
+              "Simplify blocking optional scope to guarantee a passing runnable build",
+            ],
+          },
+        ];
+
+  return {
+    gate: block.gate,
+    status: "awaiting_user_decision",
+    awaitingUserDecision: true,
+    needsUserInput: true,
+    attemptsRun: typeof qcReport?.repair_attempts === "number" ? qcReport.repair_attempts : 0,
+    diagnosisSummary,
+    rootCauses: rootCauses.length > 0 ? rootCauses : [diagnosisSummary],
+    conversationalReply: `I reviewed why ${block.gate} stopped this mission: ${diagnosisSummary}. Pick an option below or tell me how you want the agents to resolve it.`,
+    questions: fallbackOptions.map((q) => q.question),
+    questionsStructured: fallbackOptions,
+    generatedAt: null,
+  };
 }
 
 /** Why a FAILED mission failed (metadata.failure_reason or its MISSION_FAILED event). */

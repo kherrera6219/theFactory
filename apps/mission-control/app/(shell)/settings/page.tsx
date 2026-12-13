@@ -718,11 +718,13 @@ export default function SettingsPage() {
       {/* SECTION 3 — Primary LLM Provider (vault-path override of LLM_PROVIDER/*_MODEL env defaults) */}
       <Panel title={SECTION(3, "Primary LLM Provider")}>
         <p className="help-text">
-          Choose which provider/model every agent routes to by default. This selection is stored
-          in the vault and takes priority over the runtime&apos;s .env defaults
-          (<code>LLM_PROVIDER</code>, <code>OPENAI_MODEL</code>, <code>GEMINI_MODEL</code>,{" "}
-          <code>ANTHROPIC_MODEL</code>) for every new mission. Leave unset to keep using the
-          runtime&apos;s .env configuration.
+          Choose the routing preset for new missions. <strong>Gemini 4 Tiered</strong> routes each
+          agent by job (<strong>Carbon</strong> for CEO, Security, Compliance &amp; RQCA;{" "}
+          <strong>Neon</strong> for PM, Coding Specialists, Pod Managers &amp; Tester;{" "}
+          <strong>Hydrogen</strong> for Pod Audits, Knowledge, VC, Deploy &amp; Ops). Selecting a
+          single model pins all 41 agents to that model. This setting is stored in the vault and
+          overrides <code>LLM_PROVIDER</code> / <code>*_MODEL</code> defaults; leave unset to keep
+          the runtime&apos;s <code>.env</code> configuration.
         </p>
         <div className="inline-actions" role="group" aria-label="Primary LLM provider selection">
           {MODEL_OPTIONS.map((option) => {

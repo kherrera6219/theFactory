@@ -117,6 +117,7 @@ from .generators import (
 )
 from .generators_artifacts import (
     build_deploy_readiness_assessment,
+    build_pm_qc_escalation,
     generate_compliance_assessment,
     generate_contract_vectors,
     generate_integration_tests,
@@ -126,6 +127,7 @@ from .generators_artifacts import (
     generate_rqca_assessment,
     generate_security_analysis,
     generate_vc_commit_strategy,
+    research_qc_blocker,
     triage_test_failure,
 )
 from .health import (
@@ -226,7 +228,9 @@ __all__ = [
     "ToolCall",
     "ToolDefinition",
     "build_deploy_readiness_assessment",
+    "build_pm_qc_escalation",
     "check_user_input",
+    "research_qc_blocker",
     "confirm_capabilities_from_preflight",
     "current_agent_id",
     "current_mission_id",

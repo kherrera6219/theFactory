@@ -8,6 +8,10 @@ export type ModelOption = {
     | "claude-ops-5.5"
     | "claude-opus-5.5"
     | "claude-opus-4-8"
+    | "gemini-4-tiered"
+    | "gemini-4-carbon"
+    | "gemini-4-neon"
+    | "gemini-4-hydrogen"
     | "gemini-4-argon"
     | "gemini-3.8-flash";
   endpoint: string;
@@ -16,10 +20,31 @@ export type ModelOption = {
 
 export const MODEL_OPTIONS: ModelOption[] = [
   {
-    label: "Gemini 4 Argon",
+    label: "Gemini 4 Tiered (Carbon / Neon / Hydrogen)",
     provider: "gemini",
-    model: "gemini-4-argon",
-    endpoint: "POST /v1beta/models/gemini-4-argon:generateContent",
+    model: "gemini-4-tiered",
+    endpoint: "Role-tiered: Carbon (4) · Neon (26) · Hydrogen (11)",
+    effort: "high",
+  },
+  {
+    label: "Gemini 4 Carbon",
+    provider: "gemini",
+    model: "gemini-4-carbon",
+    endpoint: "POST /v1beta/models/gemini-4-carbon:generateContent",
+    effort: "high",
+  },
+  {
+    label: "Gemini 4 Neon",
+    provider: "gemini",
+    model: "gemini-4-neon",
+    endpoint: "POST /v1beta/models/gemini-4-neon:generateContent",
+    effort: "high",
+  },
+  {
+    label: "Gemini 4 Hydrogen",
+    provider: "gemini",
+    model: "gemini-4-hydrogen",
+    endpoint: "POST /v1beta/models/gemini-4-hydrogen:generateContent",
     effort: "high",
   },
   {
@@ -50,6 +75,27 @@ export const DEFAULT_MODEL_OPTION = MODEL_OPTIONS[0];
 export function modelOptionFor(model: string | null | undefined): ModelOption {
   return MODEL_OPTIONS.find((option) => option.model === model) ?? DEFAULT_MODEL_OPTION;
 }
+
+const GEMINI_CARBON_AGENT_IDS = new Set([
+  "AGENT-02-CEO",
+  "AGENT-05-SECURITY",
+  "AGENT-08-COMPLIANCE",
+  "AGENT-41-RQCA",
+]);
+
+const GEMINI_HYDROGEN_AGENT_IDS = new Set([
+  "AGENT-03-BROKER",
+  "AGENT-04-ACCOUNTANT",
+  "AGENT-06-IS",
+  "AGENT-07-VC",
+  "AGENT-09-HW",
+  "AGENT-11-DEPLOY",
+  "AGENT-13-PODA-AUDIT",
+  "AGENT-19-PODB-AUDIT",
+  "AGENT-25-PODC-AUDIT",
+  "AGENT-31-PODD-AUDIT",
+  "AGENT-40-TESTDATA",
+]);
 
 // Static agent registry — fallback when orchestrator is offline.
 export const STATIC_AGENT_SLOTS: Array<{
@@ -102,6 +148,10 @@ export const STATIC_AGENT_SLOTS: Array<{
 ].map(([agentId, name]) => ({
   agentId,
   name,
-  provider: DEFAULT_MODEL_OPTION.provider,
-  model: DEFAULT_MODEL_OPTION.model,
+  provider: "gemini",
+  model: GEMINI_CARBON_AGENT_IDS.has(agentId)
+    ? "gemini-4-carbon"
+    : GEMINI_HYDROGEN_AGENT_IDS.has(agentId)
+      ? "gemini-4-hydrogen"
+      : "gemini-4-neon",
 }));

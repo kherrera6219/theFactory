@@ -828,8 +828,14 @@ _VENDORED_TEST_RUNTIMES: dict[str, dict[str, Any]] = {
     "php": {"image": "thefactory/sandbox-test-php:1", "frameworks": ("phpunit",)},
     "r": {"image": "thefactory/sandbox-test-r:1", "frameworks": ("testthat",)},
     "python": {"image": "thefactory/sandbox-test-python:1", "frameworks": ("pytest",)},
-    "javascript": {"image": "thefactory/sandbox-test-node:1", "frameworks": ("vitest",)},
-    "typescript": {"image": "thefactory/sandbox-test-node:1", "frameworks": ("vitest",)},
+    "javascript": {
+        "image": "thefactory/sandbox-test-node:1",
+        "frameworks": ("vitest", "jsdom", "vite", "@types/"),
+    },
+    "typescript": {
+        "image": "thefactory/sandbox-test-node:1",
+        "frameworks": ("vitest", "jsdom", "typescript", "vite", "@types/", "@vitejs/"),
+    },
     "csharp": {"image": "thefactory/sandbox-csharp:1", "frameworks": ("xunit", "microsoft.net.test.sdk")},
     "c#": {"image": "thefactory/sandbox-csharp:1", "frameworks": ("xunit", "microsoft.net.test.sdk")},
 }
@@ -1073,6 +1079,71 @@ def _merge_browser_smoke_pass(smoke: dict[str, Any], report: dict[str, Any]) -> 
     }
 
 
+_TS_COMPILE_CHECK_COMMAND = (
+    "mkdir -p /tmp/tscw && cp -R /workspace/. /tmp/tscw/ && cd /tmp/tscw && "
+    "if [ -f tsconfig.json ]; then /node_modules/.bin/tsc -p tsconfig.json --noEmit --skipLibCheck; "
+    "else "
+    "srcs=$(find . -maxdepth 4 -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -name 'test_*' | tr '\\n' ' '); "
+    "[ -n \"$srcs\" ] && /node_modules/.bin/tsc --noEmit --skipLibCheck --target ES2022 --module ESNext "
+    "--moduleResolution bundler --lib ES2022,DOM,DOM.Iterable $srcs; "
+    "fi"
+)
+
+
+async def _maybe_typescript_compile_check(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    language: str,
+    settings: Any,
+) -> dict[str, Any] | None:
+    """Run ``tsc --noEmit`` in the vendored Node image for multi-file TypeScript bundles."""
+    normalized_language = str(language or generated_output.get("language") or "").lower()
+    if normalized_language != "typescript":
+        return None
+    if _vendored_test_runtime("typescript", settings) is None:
+        return None
+    bundle = str(generated_output.get("generated_code") or "")
+    bundle_tree = _bundle_tree_files(bundle)
+    ts_files = [p for p in bundle_tree if p.lower().endswith((".ts", ".tsx"))]
+    if len(ts_files) <= 1 and "tsconfig.json" not in bundle_tree:
+        return None
+    docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
+    if not await _check_docker_available(docker_bin):
+        return None
+    filename = str(generated_output.get("filename") or "output.ts")
+    code, bundle_siblings = _unbundle_source(bundle, filename)
+    raw = await _execute_in_sandbox(
+        docker_bin=docker_bin,
+        mission_id=mission_id,
+        filename=filename,
+        code=code,
+        test_code="",
+        testdata_manifest={
+            "base_image": _BROWSER_SMOKE_IMAGE,
+            "run_command": _TS_COMPILE_CHECK_COMMAND,
+            "verified_scope": "typescript-typecheck",
+        },
+        language="typescript",
+        settings=settings,
+        bundle_siblings=bundle_siblings,
+        bundle_tree=bundle_tree,
+    )
+    if raw.get("execution_type") != "docker_live":
+        return None
+    exit_code = raw.get("exit_code")
+    if exit_code == 0 and raw.get("verdict") != "TIMEOUT":
+        return None
+    return {
+        **raw,
+        "verdict": "FAIL",
+        "passed": False,
+        "verified_scope": "typescript-typecheck",
+        "verified_scope_detail": "typecheck",
+        "not_exercised_note": None,
+    }
+
+
 async def run_runtime_qc(
     *,
     mission_id: str,
@@ -1087,6 +1158,14 @@ async def run_runtime_qc(
     )
     if consistency is not None:
         return consistency
+    ts_compile = await _maybe_typescript_compile_check(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        language=language,
+        settings=settings,
+    )
+    if ts_compile is not None:
+        return ts_compile
     smoke = await _maybe_browser_smoke(
         mission_id=mission_id,
         generated_output=generated_output,
