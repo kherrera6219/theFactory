@@ -47,6 +47,10 @@ _DATA_URI_RE = re.compile(
     r"data:(?:image|application|text|audio|video)/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\r\n]+",
     re.IGNORECASE,
 )
+_FILE_PATH_TAIL_RE = re.compile(
+    r"^[A-Za-z0-9._-]*\.(?:java|py|ts|tsx|js|jsx|mjs|cjs|go|rs|c|h|cc|hh|cpp|hpp|cs|rb|php|kt|kts|scala|jl|ml|mli|hs|zig|r|m|wl|md|txt|json|ya?ml|toml|xml|html|css|scss|sql|sh|ps1|bat|gradle|pom)\b",
+    re.IGNORECASE,
+)
 _DATA_URI_EXEMPT_PII_TYPES = frozenset(
     {"API_KEY_B64", "API_KEY_HEX", "IP_ADDRESS", "PHONE_US", "PHONE_INTL", "CREDIT_CARD"}
 )
@@ -58,6 +62,15 @@ _MAX_CONTEXT_REDACTION_DEPTH = 12
 
 def _inside_any_span(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
     return any(span_start <= start and end <= span_end for span_start, span_end in spans)
+
+
+def _is_source_file_path_match(text: str, match: re.Match[str]) -> bool:
+    """Return True when an API_KEY_B64 match is actually a relative repo file path."""
+    token = match.group(0)
+    if "+" in token or "=" in token or token.count("/") < 2:
+        return False
+    tail = text[match.end():match.end() + 64]
+    return bool(_FILE_PATH_TAIL_RE.match(tail))
 
 
 def detect_pii(text: str) -> list[PiiMatch]:
@@ -73,6 +86,8 @@ def detect_pii(text: str) -> list[PiiMatch]:
                 and pii_type in _DATA_URI_EXEMPT_PII_TYPES
                 and _inside_any_span(m.start(), m.end(), data_uri_spans)
             ):
+                continue
+            if pii_type == "API_KEY_B64" and _is_source_file_path_match(text, m):
                 continue
             matches.append(PiiMatch(
                 pii_type=pii_type,

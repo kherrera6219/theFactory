@@ -54,6 +54,18 @@ def test_compute_honest_pass_blocks_non_verified_and_degraded_sources() -> None:
     assert benchmark_mod.compute_honest_pass({**base, "degraded": True}) is False
     assert benchmark_mod.compute_honest_pass({**base, "runtime_qc_passed": False}) is False
     assert benchmark_mod.compute_honest_pass({**base, "corpus_valid": False}) is False
+    assert benchmark_mod.compute_honest_pass({**base, "verification_scope": "started_only"}) is False
+    assert benchmark_mod.compute_honest_pass({**base, "preservation_verdict": "REGRESSED"}) is False
+    assert benchmark_mod.compute_honest_pass({**base, "provenance_missing": True}) is False
+
+
+def test_go_port_source_bundle_excludes_evaluator_reference_files() -> None:
+    projects = {p.project_id: p for p in benchmark_mod.discover_benchmark_projects()}
+    go_project = projects["port_cli_py_to_go"]
+    assert go_project.corpus_valid is True
+    bundle = benchmark_mod._load_project_source_bundle(go_project)
+    assert set(bundle.keys()) == {"app.py", "test_app.py"}
+    assert not any(path.startswith("reference_go") for path in bundle)
 
 
 def test_run_benchmark_offline_never_claims_honest_pass(tmp_path: Path) -> None:

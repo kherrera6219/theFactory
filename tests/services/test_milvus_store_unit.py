@@ -155,6 +155,35 @@ def test_milvus_ready_returns_false_on_failure(monkeypatch) -> None:
     assert milvus_store.milvus_ready(_settings()) is False
 
 
+def test_point_id_fits_within_signed_int64_range() -> None:
+    int64_max = (1 << 63) - 1
+    for i in range(1000):
+        pid = milvus_store._point_id(f"mission-{i}", "k")
+        assert 0 <= pid <= int64_max
+
+
+def test_milvus_ready_reprobes_after_warmup_and_recovers(monkeypatch) -> None:
+    milvus_store._COLLECTION_CACHE.clear()
+    milvus_store._CLIENT_CACHE.clear()
+    client = _FakeMilvusClient()
+    client.created = True
+    monkeypatch.setattr(milvus_store, "MilvusClient", lambda **kwargs: client)
+
+    settings = _settings()
+    # Warm up cache (collection exists)
+    assert milvus_store.milvus_ready(settings) is True
+    assert len(client.has_calls) == 1
+
+    # Simulate Milvus losing collection or becoming unreachable AFTER cache warmup
+    client.created = False
+    assert milvus_store.milvus_ready(settings) is False
+    assert len(client.has_calls) == 2
+
+    # Recovery without process restart
+    client.created = True
+    assert milvus_store.milvus_ready(settings) is True
+
+
 def test_milvus_ready_sets_ready_on_success(monkeypatch) -> None:
     monkeypatch.setattr(milvus_store, "ensure_collection", lambda _settings: None)
     assert milvus_store.milvus_ready(_settings()) is True

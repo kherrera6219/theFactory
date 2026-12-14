@@ -1,11 +1,28 @@
 # Current Handoff
 
-Document version: 2026.12.13
-Last updated: 2026-12-13
+Document version: 2026.12.14
+Last updated: 2026-12-14
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
+
+## Start here (2026-12-14) - Audit remediation (`A01`–`A14`) & verification
+
+1. **P0 / P1 Code & Delivery Integrity Fixes:**
+   - **`A01` (`shared_runtime/pii_guard.py`, `services/orchestrator/orchestrator/file_tree.py`, `tests/services/test_phase0_audit_fixtures.py`):** Added `_FILE_PATH_TAIL_RE` / `_is_source_file_path_match` so slash-separated source/config paths (`src/main/java/com/example/legacy/LedgerCalc.java`) no longer match `API_KEY_B64` (`[REDACTED-KEY].java` collision eliminated while preserving credential redaction), and filtered `[REDACTED-` placeholder paths in `parse_file_tree` & `normalize_codegen_files`.
+   - **`A02` (`services/orchestrator/orchestrator/mission_flow_v2/{phases_build,lifecycle}.py`):** Added `_is_blocked_delivery_metadata`, `quarantine_blocked_delivery`, and `__pycache__`/`.pyc`/`.pyo` skip in `parse_file_tree` disk fallback; blocked/failed/spend-cap outputs (`MISSION_COMPLETION_BLOCKED`, `MISSION_SECURITY_COMPLIANCE_BLOCKED`, `MISSION_DEPENDENCY_ABSORPTION_BLOCKED`) are moved into `delivery_dir/.blocked/<mission_id>` instead of remaining as verified live deliverables.
+   - **`A03` (`apps/mission-control/app/(shell)/missions/output/{page,components/OutputHeader}.tsx`, `OutputHeader.test.ts`):** Bound Output acceptance persistence to `revisionFingerprint` (`${missionId}:${artifact_id}:${artifact_type}:${digest}`), disabled `Accept Code` during `loading` / blocked / empty text, and parameterized download links by `artifact_type`.
+   - **`A04` & `A05` (`deploy/docker-compose.yaml`, `.env.example`):** Forwarded `MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED`, `LLM_SAFETY_BLOCK_ENABLED`, `AGENT_SCALING_ENABLED`, and `AGENT_HARNESS_ENABLED_ROLES` into `orchestrator`, and aligned `WORKSPACE_ROOT=/sandbox-workspace/workspaces` across `.env.example` and `dependency-provisioner`.
+   - **`A06` & `A07` (`tests/benchmark/brownfield/port_cli_py_to_go/benchmark.yaml`, `scripts/run_brownfield_benchmark.py`):** Moved `reference_go/*` out of `expected_files` into `evaluator_files` (excluded from `_load_project_source_bundle`), rejected `started_only`/`DRY_RUN`/`fallback`/`REGRESSED`/`provenance_missing` in `compute_honest_pass`, added `--strict` exit handling, and stopped polling on all blocked chain events (`MISSION_SECURITY_COMPLIANCE_BLOCKED`, `MISSION_DEPENDENCY_ABSORPTION_BLOCKED`, `MISSION_COMPLETION_BLOCKED`).
+   - **`A09` (`services/orchestrator/orchestrator/workspace.py`):** Fixed `url_to_path_compat` to `urllib.parse.unquote()` `file://` URIs before Windows drive-prefix normalization and reject non-local `file://` authorities.
+   - **`A11` & `A14` (`services/orchestrator/orchestrator/milvus_store.py`):** Clamped `_point_id` to 63-bit signed `INT64` and kept `milvus_ready()` issuing bounded `has_collection` probes even after `_COLLECTION_CACHE` warmup.
+   - **`A12` (`services/orchestrator/orchestrator/deploy_exporter.py`):** Included `missionId` and `artifactSha256` in the canonical ECDSA-P256-SHA256 signed payload for CycloneDX SBOMs (`test_phase8_deep_tech.py`, `test_mission_export_endpoints_unit.py`).
+   - **`A13` (`services/orchestrator/orchestrator/{storage,storage_missions,routes/missions}.py`):** Added atomic row-locked `merge_mission_metadata_fields` (`SELECT ... FOR UPDATE`) for `PATCH /missions/{id}` (`test_qc_bug_fixes_unit.py`, `test_phase0_audit_fixtures.py`).
+2. **Live Verification & Remaining Follow-Ups:**
+   - **Live UI & Non-ZIP `/repo` (`A15`):** Verified `/repo` (`Local Folder` and `Git URL` tabs rejecting `file://evil-server/share/repo` and unmounted host paths cleanly with `400`), `/missions/output` (`mission-8b072857` Complete `Accept Code` + ZIP/.patch/SBOM exports vs `mission-46132fb2` Blocked disabled guard), and `/alerts` (`2` open alerts) with `0` uncaught console/page errors.
+   - **Live Brownfield Benchmark (`docs/evidence/brownfield_benchmark_latest.md`):** Strict honest scoring recorded `0/7` honest passes within `360s` polling (`c_buffer_lib` C99 `make test` hit read-only workspace `.o` write; `csharp_net_console` & `express_cjs_node` reached `COMPLETE` + `QC PASS` shortly after the 360s poll window; `port_cli_py_to_go` was still finishing verification; `flask_legacy_py`/`maven_legacy_java8`/`php7_legacy_app` hit Gemini circuit-breaker fallback and were blocked by `MISSION_SECURITY_COMPLIANCE_BLOCKED`).
+   - **Remaining Audit Items:** `A08` (semantic AST dependency parser & multi-turn agent harness wiring), `A10` (shared workspace-root/container staging parity for read-only C builds & host `/repo` Local Folder paths), and `A16` (long-horizon Phases 4–8 roadmap in `FUTURE_FEATURES_2026-12-12.md`).
 
 ## Start here (2026-12-13) - Full-stack debugging & error sweep fixes
 

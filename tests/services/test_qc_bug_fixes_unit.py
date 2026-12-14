@@ -44,14 +44,15 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
 
     captured: dict[str, Any] = {}
 
-    def _update_meta(_settings, mid: str, merged: dict[str, Any]):
+    def _merge_meta(_settings, mid: str, fields: dict[str, Any]):
         captured["mid"] = mid
-        captured["merged"] = merged
+        captured["fields"] = fields
+        merged = {**existing.metadata, **fields}
         return existing.model_copy(update={"metadata": merged})
 
     monkeypatch.setattr(orch_main, "_ensure_db_ready", _ready)
     monkeypatch.setattr(orch_main, "_fetch_existing_mission", _fetch)
-    monkeypatch.setattr(storage, "update_mission_metadata", _update_meta)
+    monkeypatch.setattr(storage, "merge_mission_metadata_fields", _merge_meta)
 
     req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=object())))
     payload = MissionMetadataPatchRequest(

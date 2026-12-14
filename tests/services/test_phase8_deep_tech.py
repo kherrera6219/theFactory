@@ -218,6 +218,8 @@ def test_generate_unified_patch_bundle_and_signed_cyclonedx_sbom(
         "specVersion": sbom["specVersion"],
         "serialNumber": sbom["serialNumber"],
         "version": sbom["version"],
+        "missionId": props["thefactory:mission_id"],
+        "artifactSha256": props["thefactory:artifact_sha256"],
         "components": sbom["components"],
     }
     assert crypto_signing.verify_payload(json.dumps(sbom_core, sort_keys=True), sig_record) is True

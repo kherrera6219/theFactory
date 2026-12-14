@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 FILE_MARKER = re.compile(r"^## FILE:?\s+(.+)$", re.MULTILINE)
+_REDACTED_PLACEHOLDER_MARKER = "[REDACTED-"
 _MAX_FILES = 80
 _MAX_PATH = 240
 _MAX_CONTENT_CHARS = 200_000
@@ -37,6 +38,8 @@ def parse_file_tree(text: str, *, max_files: int = _MAX_FILES) -> list[dict[str,
     limit = _MAX_FILES if max_files is None else max(1, int(max_files))
     for index, match in enumerate(matches[:limit]):
         path = sanitize_rel_path(match.group(1))
+        if _REDACTED_PLACEHOLDER_MARKER in path:
+            continue
         start = match.end()
         end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
         content = source[start:end].lstrip("\r\n")[:_MAX_CONTENT_CHARS]
@@ -69,6 +72,8 @@ def normalize_codegen_files(raw_files: Any) -> list[dict[str, str]]:
         if not isinstance(item, dict):
             continue
         path = sanitize_rel_path(item.get("path") or item.get("filename") or item.get("name"))
+        if _REDACTED_PLACEHOLDER_MARKER in path:
+            continue
         content = str(item.get("content") or item.get("code") or item.get("generated_code") or "")
         if len(content.strip()) < 1:
             continue

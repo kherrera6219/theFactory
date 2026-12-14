@@ -16,6 +16,7 @@ interface OutputHeaderProps {
   missionId: string;
   mission: MissionRecord | null;
   generatedCodeArtifact: MissionBuildArtifactRecord | null;
+  loading?: boolean;
   onCopy: () => void;
   copied: boolean;
   accepted: boolean;
@@ -31,6 +32,7 @@ export function OutputHeader({
   missionId,
   mission,
   generatedCodeArtifact,
+  loading = false,
   onCopy,
   copied,
   accepted,
@@ -41,6 +43,8 @@ export function OutputHeader({
 
   const blocked = mission ? isCompletionBlocked(mission) : false;
   const blockReason = mission ? completionBlockReason(mission) : null;
+  const acceptDisabled = accepting || loading || blocked || !generatedCodeArtifact?.artifact_text;
+  const artifactTypeParam = encodeURIComponent(generatedCodeArtifact?.artifact_type || 'generated_code');
   const stateLabel = mission
     ? blocked && blockReason?.gate && blockReason.gate.toLowerCase() !== 'completion gate'
       ? `Blocked: ${blockReason.gate}`
@@ -122,8 +126,14 @@ export function OutputHeader({
             type="button"
             className="primary-button"
             onClick={onAccept}
-            disabled={accepting || blocked}
-            title={blocked ? 'Delivery is blocked by a completion gate' : undefined}
+            disabled={acceptDisabled}
+            title={
+              blocked
+                ? 'Delivery is blocked by a completion gate'
+                : loading || !generatedCodeArtifact?.artifact_text
+                  ? 'Waiting for verified artifact bytes'
+                  : undefined
+            }
             style={{
               minHeight: '38px',
               display: 'inline-flex',
@@ -132,8 +142,8 @@ export function OutputHeader({
               gap: '8px',
               padding: '10px 14px',
               fontWeight: 600,
-              cursor: accepting || blocked ? 'not-allowed' : 'pointer',
-              opacity: blocked ? 0.55 : 1,
+              cursor: acceptDisabled ? 'not-allowed' : 'pointer',
+              opacity: acceptDisabled ? 0.55 : 1,
               border: 'none',
               borderRadius: 'var(--radius-control)',
               background: 'linear-gradient(120deg, var(--accent), var(--accent-dim))',
@@ -148,7 +158,7 @@ export function OutputHeader({
             <a
               className="secondary-button shell-link-button"
               href={missionApiUrl(
-                `/v1/missions/${encodeURIComponent(missionId)}/artifact?artifact_type=generated_code&format=zip`,
+                `/v1/missions/${encodeURIComponent(missionId)}/artifact?artifact_type=${artifactTypeParam}&format=zip`,
               )}
               aria-label="Download generated project as ZIP archive"
             >
@@ -157,7 +167,7 @@ export function OutputHeader({
             <a
               className="secondary-button shell-link-button"
               href={missionApiUrl(
-                `/v1/missions/${encodeURIComponent(missionId)}/artifact?artifact_type=generated_code&format=raw`,
+                `/v1/missions/${encodeURIComponent(missionId)}/artifact?artifact_type=${artifactTypeParam}&format=raw`,
               )}
               aria-label="Download generated code"
             >

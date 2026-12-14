@@ -50,6 +50,32 @@ function OutputPageContent() {
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
+  const activeArtifact =
+    allArtifacts.find((a) => a.artifact_id === selectedArtifactId) ??
+    generatedCodeArtifact ??
+    allArtifacts[0] ??
+    null;
+
+  const activeDigest = (() => {
+    const raw = (activeArtifact as { digest_sha256?: unknown } | null)?.digest_sha256;
+    if (typeof raw === 'string' && raw.trim().length >= 8) {
+      return raw.trim();
+    }
+    const text = activeArtifact?.artifact_text ?? '';
+    let h1 = 0x811c9dc5;
+    let h2 = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      h1 = Math.imul(h1 ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ text.charCodeAt(text.length - 1 - i), 0x01000193) >>> 0;
+    }
+    return `${text.length.toString(16)}-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+  })();
+
+  const revisionFingerprint =
+    missionId && activeArtifact
+      ? `${missionId}:${activeArtifact.artifact_id}:${activeArtifact.artifact_type}:${activeDigest}`
+      : missionId;
+
   // The real delivery folder (or none): this card used to print "output/<id>/"
   // whether or not anything had been written there.
   useEffect(() => {
@@ -68,27 +94,42 @@ function OutputPageContent() {
   }, [missionId]);
 
   useEffect(() => {
-    if (!missionId) return;
-    const key = `mission-control:accepted-delivery:${missionId}`;
+    if (!missionId || !revisionFingerprint) {
+      setAccepted(false);
+      return;
+    }
+    const key = `mission-control:accepted-delivery:${revisionFingerprint}`;
     const stored = localStorage.getItem(key);
-    setAccepted(!!stored);
-  }, [missionId]);
+    if (!stored) {
+      setAccepted(false);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(stored) as { fingerprint?: unknown };
+      setAccepted(parsed.fingerprint === revisionFingerprint);
+    } catch {
+      setAccepted(false);
+    }
+  }, [missionId, revisionFingerprint]);
 
   const handleAccept = useCallback(async () => {
-    if (!missionId) return;
+    if (!missionId || !activeArtifact || !activeArtifact.artifact_text) return;
     setAccepting(true);
     setAcceptError(null);
     try {
       const receipt = await approveReviewArtifact({
         scope: 'delivery',
-        fingerprint: missionId,
-        summary: `Accepted code delivery for mission ${missionId}.`,
+        fingerprint: revisionFingerprint,
+        summary: `Accepted ${activeArtifact.artifact_type} (${activeArtifact.artifact_id}) for mission ${missionId}.`,
         metadata: {
           mission_id: missionId,
+          artifact_id: activeArtifact.artifact_id,
+          artifact_type: activeArtifact.artifact_type,
+          artifact_digest: activeDigest,
           accepted_at: new Date().toISOString(),
         },
       });
-      const key = `mission-control:accepted-delivery:${missionId}`;
+      const key = `mission-control:accepted-delivery:${revisionFingerprint}`;
       localStorage.setItem(key, JSON.stringify(receipt));
       setAccepted(true);
     } catch (err) {
@@ -96,13 +137,7 @@ function OutputPageContent() {
     } finally {
       setAccepting(false);
     }
-  }, [missionId]);
-
-  const activeArtifact =
-    allArtifacts.find((a) => a.artifact_id === selectedArtifactId) ??
-    generatedCodeArtifact ??
-    allArtifacts[0] ??
-    null;
+  }, [missionId, activeArtifact, activeDigest, revisionFingerprint]);
 
   const activeVirtualFile =
     virtualFiles.find((f) => f.path === selectedFilePath) ??
@@ -185,6 +220,7 @@ function OutputPageContent() {
         missionId={missionId}
         mission={mission}
         generatedCodeArtifact={activeArtifact}
+        loading={loading}
         onCopy={() => void handleCopy()}
         copied={copied}
         accepted={accepted}

@@ -324,7 +324,7 @@ def generate_cyclonedx_sbom(
             component["hashes"] = [{"alg": "SHA-256", "content": meta["sha256"]}]
         components.append(component)
 
-    code_text = str(output_dict.get("code") or "")
+    code_text = str(output_dict.get("code") or output_dict.get("generated_code") or "")
     artifact_sha256 = hashlib.sha256(code_text.encode("utf-8")).hexdigest()
     serial_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"https://thefactory.local/missions/{mission_id}/sbom")
 
@@ -333,6 +333,8 @@ def generate_cyclonedx_sbom(
         "specVersion": "1.5",
         "serialNumber": f"urn:uuid:{serial_uuid}",
         "version": 1,
+        "missionId": mission_id,
+        "artifactSha256": artifact_sha256,
         "components": components,
     }
     canonical_payload = json.dumps(sbom_core, sort_keys=True)

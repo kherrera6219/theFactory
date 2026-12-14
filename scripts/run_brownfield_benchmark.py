@@ -99,6 +99,16 @@ def _validate_manifest(project_dir: Path, raw: Any) -> tuple[dict[str, Any], lis
             if not (project_dir / rel_str).is_file():
                 missing_files.append(rel_str)
 
+    evaluator_files = manifest.get("evaluator_files")
+    if evaluator_files is not None:
+        if not isinstance(evaluator_files, list):
+            errors.append("evaluator_files must be a list when provided")
+        else:
+            for rel in evaluator_files:
+                rel_str = str(rel)
+                if not (project_dir / rel_str).is_file():
+                    missing_files.append(rel_str)
+
     return manifest, missing_files, errors
 
 
@@ -162,6 +172,17 @@ def compute_honest_pass(outcome: dict[str, Any]) -> bool:
         if val in DISALLOWED_STATUSES:
             return False
 
+    scope = str(outcome.get("verification_scope") or "").strip().lower()
+    if scope in {"started_only", "dry_run", "skipped", "syntax_only"}:
+        return False
+
+    preservation = str(outcome.get("preservation_verdict") or "").strip().upper()
+    if preservation in {"REGRESSED", "FAILED", "FAIL", "BLOCKED"}:
+        return False
+
+    if bool(outcome.get("provenance_missing", False)):
+        return False
+
     status = str(outcome.get("status") or "").strip().upper()
     if status not in PASSING_MISSION_STATUSES:
         return False
@@ -170,10 +191,13 @@ def compute_honest_pass(outcome: dict[str, Any]) -> bool:
 
 
 def _load_project_source_bundle(project: BenchmarkProject) -> dict[str, str]:
+    evaluator_set = {str(p).replace("\\", "/") for p in (project.manifest.get("evaluator_files") or [])}
     files: dict[str, str] = {}
     for rel in project.manifest.get("expected_files") or []:
-        rel_str = str(rel)
-        if rel_str in {"LICENSE", "benchmark.yaml"}:
+        rel_str = str(rel).replace("\\", "/")
+        if rel_str in {"LICENSE", "benchmark.yaml"} or rel_str in evaluator_set:
+            continue
+        if rel_str.startswith("reference_") or "/reference_" in rel_str:
             continue
         target = project.path / rel_str
         if target.is_file():
@@ -296,8 +320,13 @@ def _execute_live_project(
             ).upper()
             meta = state_body.get("metadata") or {}
             last_event = str(meta.get("last_chain_event_type") or "").upper()
+            blocked_events = {
+                "MISSION_COMPLETION_BLOCKED",
+                "MISSION_SECURITY_COMPLIANCE_BLOCKED",
+                "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
+            }
             if cur in {"COMPLETE", "FAILED", "CANCELLED", "BLOCKED", "ERROR"} or (
-                cur == "VERIFIED" and last_event == "MISSION_COMPLETION_BLOCKED"
+                cur == "VERIFIED" and last_event in blocked_events
             ):
                 break
         time.sleep(2.0)
@@ -308,7 +337,11 @@ def _execute_live_project(
     cur_state = str(
         last_state.get("state") or last_state.get("current_state") or last_state.get("status") or "ERROR"
     ).upper()
-    if cur_state == "VERIFIED" and str(metadata.get("last_chain_event_type") or "").upper() == "MISSION_COMPLETION_BLOCKED":
+    if cur_state == "VERIFIED" and str(metadata.get("last_chain_event_type") or "").upper() in {
+        "MISSION_COMPLETION_BLOCKED",
+        "MISSION_SECURITY_COMPLIANCE_BLOCKED",
+        "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
+    }:
         cur_state = "BLOCKED"
 
     qc = metadata.get("runtime_qc")
@@ -346,6 +379,18 @@ def _execute_live_project(
     if is_dry_or_blocked and raw_qc_status not in DISALLOWED_STATUSES:
         raw_qc_status = qc_verdict if qc_verdict in DISALLOWED_STATUSES else "DRY_RUN"
 
+    preservation_report = metadata.get("preservation_report")
+    preservation_verdict = (
+        str(preservation_report.get("verdict") or "").strip().upper()
+        if isinstance(preservation_report, dict)
+        else ""
+    )
+    verification_scope = str(
+        qc.get("verified_scope")
+        or qc.get("verification_scope")
+        or ("started_only" if qc.get("execution_type") == "startup_only" else "")
+    ).strip().lower()
+
     result: dict[str, Any] = {
         "id": project.project_id,
         "mission_id": mission_id,
@@ -360,6 +405,8 @@ def _execute_live_project(
         "degraded": bool(metadata.get("generation_degraded")),
         "runtime_qc_passed": qc_passed,
         "runtime_qc_status": raw_qc_status,
+        "verification_scope": verification_scope,
+        "preservation_verdict": preservation_verdict,
     }
     result["honest_pass"] = compute_honest_pass(result)
     return result
@@ -584,6 +631,11 @@ def main(argv: list[str] | None = None) -> int:
         default=420.0,
         help="Per-mission live polling timeout in seconds.",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Require all benchmark projects to pass honestly (exit nonzero on any failure).",
+    )
     args = parser.parse_args(argv)
 
     scorecard = run_benchmark(
@@ -601,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if scorecard["corpus_valid_count"] < scorecard["total_projects"]:
         return 1
+    if args.strict and scorecard["honest_pass_count"] < scorecard["total_projects"]:
+        return 2
     if scorecard["effective_mode"] == "live" and scorecard["honest_pass_count"] == 0:
         return 2
     return 0

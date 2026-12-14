@@ -19,6 +19,7 @@ expected_files:
   - benchmark.yaml
   - app.py
   - test_app.py
+evaluator_files:
   - reference_go/go.mod
   - reference_go/main.go
   - reference_go/main_test.go

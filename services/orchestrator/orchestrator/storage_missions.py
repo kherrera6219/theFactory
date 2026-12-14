@@ -689,9 +689,23 @@ def _locked_mission_metadata_update(
                 updated_row = cur.fetchone()
                 if updated_row is None:
                     return None
-        return row_to_mission(updated_row)
+                return row_to_mission(updated_row)
     finally:
         conn.close()
+
+
+def merge_mission_metadata_fields(
+    settings: Settings,
+    mission_id: str,
+    updates: dict[str, Any],
+) -> MissionRecord | None:
+    """Atomically merge operator-owned metadata keys under a row lock."""
+    def _merge(metadata: dict[str, Any], _mission: MissionRecord) -> dict[str, Any]:
+        merged = dict(metadata)
+        merged.update(updates)
+        return merged
+
+    return _locked_mission_metadata_update(settings, mission_id, _merge)
 
 
 def approve_mission_spend_cap(

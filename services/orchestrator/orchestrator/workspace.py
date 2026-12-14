@@ -24,7 +24,7 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 MAX_WORKSPACE_ENTRIES = 10_000
 MAX_WORKSPACE_UNCOMPRESSED_BYTES = 250_000_000
@@ -287,6 +287,10 @@ def _validate_git_source(url_or_path: str) -> tuple[str, bool]:
         if parsed.scheme.lower() not in _SAFE_GIT_SCHEMES:
             raise WorkspaceSecurityError(f"Unsupported git scheme: {parsed.scheme!r}")
         if parsed.scheme.lower() == "file":
+            if parsed.netloc and parsed.netloc.lower() not in {"", "localhost"}:
+                raise WorkspaceSecurityError(
+                    f"Remote file:// authority is forbidden: {parsed.netloc!r}"
+                )
             file_path = Path(url_to_path_compat(parsed.path))
             if not file_path.is_dir():
                 raise WorkspaceError(f"Local file:// repository not found: {raw!r}")
@@ -301,10 +305,11 @@ def _validate_git_source(url_or_path: str) -> tuple[str, bool]:
 
 
 def url_to_path_compat(raw_path: str) -> str:
-    """Convert file:// URI path on Windows (`/C:/foo`) or POSIX (`/tmp/foo`) to OS path."""
-    if os.name == "nt" and len(raw_path) >= 3 and raw_path[0] == "/" and raw_path[2] == ":":
-        return raw_path[1:]
-    return raw_path
+    """Decode a file:// URI path cleanly on Windows (`/C:/foo%20bar`) and POSIX."""
+    decoded = unquote(raw_path)
+    if os.name == "nt" and len(decoded) >= 3 and decoded[0] == "/" and decoded[2] == ":":
+        return decoded[1:]
+    return decoded
 
 
 class MissionWorkspace:

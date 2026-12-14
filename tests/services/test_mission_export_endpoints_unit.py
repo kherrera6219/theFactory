@@ -134,14 +134,21 @@ def test_generate_cyclonedx_sbom_uses_ecdsa_and_verifies(
         "specVersion": sbom["specVersion"],
         "serialNumber": sbom["serialNumber"],
         "version": sbom["version"],
+        "missionId": sbom["missionId"],
+        "artifactSha256": sbom["artifactSha256"],
         "components": sbom["components"],
     }
     assert crypto_signing.verify_payload(json.dumps(sbom_core, sort_keys=True), sig_record) is True
 
-    # Tampering with a component must invalidate verification.
+    # Tampering with a component OR the delivered code digest must invalidate verification.
     tampered_core = {**sbom_core, "components": [*sbom["components"], {"name": "evil", "version": "1.0.0"}]}
     assert (
         crypto_signing.verify_payload(json.dumps(tampered_core, sort_keys=True), sig_record)
+        is False
+    )
+    tampered_digest = {**sbom_core, "artifactSha256": "0" * 64}
+    assert (
+        crypto_signing.verify_payload(json.dumps(tampered_digest, sort_keys=True), sig_record)
         is False
     )
 

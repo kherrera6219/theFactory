@@ -216,3 +216,28 @@ Windows Python 3.11.14, local .venv, Git 2.54.0.windows.1. Run from repository r
 | 5 | Maintainers | 16 and test stability | Serial and parallel failures explained, unsupported skips visible, shared gate decisions covered before refactoring. |
 
 **Release decision** — Keep assisted development available. Hold automatic acceptance of existing-project changes until the first two rows pass. Gate each optional subsystem on its own integration tests. For the next review, retain the input commit, patch, resulting tree digest, exact commands, exit codes, test counts, independently defined expected behavior, repair history and final receipt for each mission. This makes success independently repeatable.
+
+---
+
+## Remediation Status Update (2026-12-14)
+
+Verified implementation and test status on top of commit `7bdc25b5`:
+
+| Finding | Status | Summary of Verified Changes & Evidence |
+|---|---|---|
+| `01` (P0) | **Fixed & Verified** | `shared_runtime/pii_guard.py` (`_FILE_PATH_TAIL_RE`, `_is_source_file_path_match`) prevents relative repo paths from matching `API_KEY_B64`; `services/orchestrator/orchestrator/file_tree.py` strips `[REDACTED-` placeholder paths; Phase 0 regression fixtures & Java `externalRef` controls pass (`tests/services/test_phase0_audit_fixtures.py`). |
+| `02` | **Fixed & Verified** | `phases_build.py` (`_is_blocked_delivery_metadata`, `quarantine_blocked_delivery`) & `lifecycle.py` quarantine blocked/failed/spend-cap/compliance-blocked/depabs-blocked outputs under `delivery_dir/.blocked/<mission_id>` (`test_blocked_delivery_is_quarantined_out_of_live_output_folder`). |
+| `03` | **Fixed & Verified** | `OutputHeader.tsx` & `missions/output/page.tsx` key acceptance by `revisionFingerprint` (`missionId:artifact_id:artifact_type:digest`), disable `Accept Code` while `loading`/blocked/empty, and parameterize download URLs by `artifact_type` (`OutputHeader.test.ts` + live browser verification on `mission-8b072857` & `mission-46132fb2`). |
+| `04` | **Fixed (Config)** | `deploy/docker-compose.yaml` forwards `MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED`, `LLM_SAFETY_BLOCK_ENABLED`, `AGENT_SCALING_ENABLED`, and `AGENT_HARNESS_ENABLED_ROLES`; live `orchestrator` container verified with `compliance=True`. Remaining harness/scaling activation remains opt-in per runtime profile. |
+| `05` | **Fixed (Config)** | `.env.example` and `deploy/docker-compose.yaml` (`dependency-provisioner`) aligned to `WORKSPACE_ROOT=/sandbox-workspace/workspaces` (`printenv WORKSPACE_ROOT` verified live). |
+| `06` | **Fixed & Verified** | `tests/benchmark/brownfield/port_cli_py_to_go/benchmark.yaml` moves `reference_go/*` to `evaluator_files`; `scripts/run_brownfield_benchmark.py` (`_load_project_source_bundle`) excludes `evaluator_files` and `reference_*` paths (`tests/scripts/test_run_brownfield_benchmark.py`). |
+| `07` | **Fixed & Verified** | `scripts/run_brownfield_benchmark.py` (`compute_honest_pass`, `--strict`, early stop on blocked chain events) rejects `started_only`, `DRY_RUN`, `fallback`, `REGRESSED`, and `provenance_missing`. Live benchmark recorded `0/7` honest strict passes within `360s` (`docs/evidence/brownfield_benchmark_latest.md`). |
+| `08` | **Open (Follow-on)** | Multi-turn agent harness expansion & semantic AST dependency parsing tracked under `docs/IMPLEMENTATION_PLAN_2026-12-12.md`. |
+| `09` | **Fixed & Verified** | `services/orchestrator/orchestrator/workspace.py` (`url_to_path_compat`) unquotes percent-encoded `file://` URIs before Windows drive normalization and rejects remote hosts (`test_file_uri_decoding_preserves_spaces_unicode_and_percent_on_local_repos` + live `/repo` Git URL `file://evil-server/share/repo` -> HTTP `400`). |
+| `10` | **Open (Follow-on)** | Writable workspace build isolation (e.g., C99 `strbuf.o` `make test` inside RO sandbox) and containerized host-path Local Folder mapping tracked for follow-up. |
+| `11` | **Fixed & Verified** | `services/orchestrator/orchestrator/milvus_store.py` masks `_point_id` to 63-bit signed `INT64` (`tests/services/test_milvus_store_unit.py`). |
+| `12` | **Fixed & Verified** | `services/orchestrator/orchestrator/deploy_exporter.py` binds CycloneDX SBOM ECDSA-P256-SHA256 signatures to `missionId` and `artifactSha256` (`tests/services/test_mission_export_endpoints_unit.py`, `tests/services/test_phase8_deep_tech.py`). |
+| `13` | **Fixed & Verified** | `storage_missions.merge_mission_metadata_fields` (`SELECT ... FOR UPDATE`) wired into `PATCH /missions/{id}` (`routes/missions.py`, `test_qc_bug_fixes_unit.py`, `test_phase0_audit_fixtures.py`). |
+| `14` | **Fixed & Verified** | `milvus_store.milvus_ready()` executes bounded `has_collection` probes even after `_COLLECTION_CACHE` warmup (`tests/services/test_milvus_store_unit.py`). |
+| `15` | **Verified** | Live UI tested `/repo` `Local Folder` & `Git URL` flows, `/missions/output` Complete/Blocked behavior & exports, and `/alerts`; live 7-project brownfield benchmark executed (`docs/evidence/brownfield_benchmark_latest.md`). |
+| `16` | **Tracked** | Long-horizon roadmap items remain queued in `docs/FUTURE_FEATURES_2026-12-12.md` Phases 4–8. |

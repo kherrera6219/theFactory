@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from .. import build_artifacts as build_artifact_support
@@ -1680,6 +1681,72 @@ async def _produce_pod_group_standard(
     return persisted_mission
 
 
+def _is_blocked_delivery_metadata(
+    metadata: dict[str, Any] | None,
+    artifact_record: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when build delivery output must be quarantined under `.blocked/`."""
+    if isinstance(artifact_record, dict):
+        art_status = str(artifact_record.get("status") or "").strip().lower()
+        if art_status in {"failed", "blocked", "rejected"}:
+            return True
+    if not isinstance(metadata, dict):
+        return False
+    if bool(metadata.get("spend_cap_hit")):
+        return True
+    spend_cap = metadata.get("spend_cap")
+    if isinstance(spend_cap, dict) and spend_cap.get("state") == "pause":
+        return True
+    qc = metadata.get("runtime_qc_report")
+    if isinstance(qc, dict):
+        verdict = str(qc.get("verdict") or "").strip().upper()
+        if verdict in {"FAILED", "FAIL", "BLOCKED", "ERROR"}:
+            return True
+        preservation = qc.get("preservation_report")
+        if isinstance(preservation, dict):
+            p_verdict = str(preservation.get("verdict") or "").strip().upper()
+            if p_verdict in {"REGRESSED", "UNVERIFIABLE", "FAILED", "FAIL", "BLOCKED"}:
+                return True
+    chain = metadata.get("chain_of_custody")
+    if isinstance(chain, list):
+        blocked = False
+        for item in chain:
+            if not isinstance(item, dict):
+                continue
+            ev = str(item.get("event_type") or "").strip().upper()
+            if ev in {"MISSION_COMPLETION_BLOCKED", "MISSION_RUNTIME_QC_BLOCKED", "MISSION_FAILED"}:
+                blocked = True
+            elif ev in {"MISSION_COMPLETED", "MISSION_RUNTIME_QC_PASSED"}:
+                blocked = False
+        if blocked:
+            return True
+    return False
+
+
+def quarantine_blocked_delivery(settings: Any, mission_id: str) -> Path | None:
+    """Move any unverified delivery folder for `mission_id` into `delivery_dir/.blocked/`."""
+    import shutil
+    from pathlib import Path
+
+    raw_dir = getattr(settings, "delivery_dir", None)
+    if not isinstance(raw_dir, (str, Path)) or not str(raw_dir).strip():
+        return None
+    safe_id = Path(str(mission_id)).name
+    if not safe_id or safe_id in {".", ".."}:
+        return None
+    delivery_dir = Path(raw_dir)
+    mission_dir = delivery_dir / safe_id
+    blocked_dir = delivery_dir / ".blocked" / safe_id
+    if mission_dir.exists():
+        blocked_dir.parent.mkdir(parents=True, exist_ok=True)
+        if blocked_dir.exists():
+            shutil.rmtree(blocked_dir, ignore_errors=True)
+        shutil.move(str(mission_dir), str(blocked_dir))
+        LOGGER.info("Quarantined blocked delivery folder %s -> %s", mission_dir, blocked_dir)
+        return blocked_dir
+    return blocked_dir if blocked_dir.exists() else None
+
+
 def _write_artifact_to_disk(
     settings: Any,
     mission_id: str,
@@ -1689,15 +1756,26 @@ def _write_artifact_to_disk(
 ) -> None:
     try:
         import os
+        import shutil
         from pathlib import Path
 
         raw_dir = getattr(settings, "delivery_dir", None)
         if not isinstance(raw_dir, (str, Path)) or not str(raw_dir).strip():
             return
+        safe_id = Path(str(mission_id)).name
+        if not safe_id or safe_id in {".", ".."}:
+            return
         delivery_dir = Path(raw_dir)
-        mission_dir = delivery_dir / mission_id
+        is_blocked = _is_blocked_delivery_metadata(metadata, artifact_record)
+        if is_blocked:
+            mission_dir = delivery_dir / ".blocked" / safe_id
+            live_dir = delivery_dir / safe_id
+            if live_dir.exists():
+                shutil.rmtree(live_dir, ignore_errors=True)
+        else:
+            mission_dir = delivery_dir / safe_id
 
-        # Ensure mission directory exists
+        # Ensure target mission directory exists
         mission_dir.mkdir(parents=True, exist_ok=True)
 
         from ..workspace import _ensure_contained_path, workspace_from_mission_metadata
@@ -1745,6 +1823,11 @@ def _write_artifact_to_disk(
                 resolved_mission_dir = mission_dir.resolve()
                 for item in tree_files:
                     rel_path = item["path"]
+                    if any(
+                        part == "__pycache__" or part.endswith((".pyc", ".pyo"))
+                        for part in Path(rel_path).parts
+                    ):
+                        continue
                     candidate_path = (mission_dir / rel_path).resolve()
                     if (
                         candidate_path != resolved_mission_dir

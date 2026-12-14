@@ -60,7 +60,8 @@ def _vector_for_content(
 
 def _point_id(mission_id: str, knowledge_id: str) -> int:
     digest = hashlib.sha256(f"{mission_id}:{knowledge_id}".encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], byteorder="big", signed=False)
+    # Milvus default ID schema is signed INT64; mask to 63 bits [0, 2^63 - 1].
+    return int.from_bytes(digest[:8], byteorder="big", signed=False) & ((1 << 63) - 1)
 
 
 def _escape_filter_value(value: str) -> str:
@@ -122,10 +123,21 @@ def ensure_collection(settings: Settings) -> None:
 def milvus_ready(settings: Settings) -> bool:
     if not settings.milvus_enabled:
         return False
+    cache_key = _cache_key(settings)
+    was_cached = cache_key in _COLLECTION_CACHE
     try:
         ensure_collection(settings)
+        # Keep readiness live after cache warmup by probing the existing collection.
+        if was_cached:
+            client = _client(settings)
+            timeout = _rpc_timeout(settings)
+            has_kwargs: dict[str, Any] = {"collection_name": settings.milvus_collection}
+            if timeout is not None:
+                has_kwargs["timeout"] = timeout
+            if not client.has_collection(**has_kwargs):
+                _COLLECTION_CACHE.discard(cache_key)
+                return False
     except Exception:
-        cache_key = _cache_key(settings)
         _COLLECTION_CACHE.discard(cache_key)
         _CLIENT_CACHE.pop(cache_key, None)
         return False

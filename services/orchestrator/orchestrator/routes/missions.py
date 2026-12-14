@@ -221,11 +221,18 @@ async def patch_mission_metadata(
     await _main._ensure_db_ready(app)
     existing = await _main._fetch_existing_mission(app, mission_id)
     updates = _extract_operator_metadata_updates(payload.metadata)
-    merged = dict(existing.metadata) if isinstance(existing.metadata, dict) else {}
-    merged.update(updates)
-    updated = await asyncio.to_thread(
-        storage.update_mission_metadata, app.state.settings, mission_id, merged
-    )
+    if not updates:
+        return existing
+    if hasattr(storage, "merge_mission_metadata_fields"):
+        updated = await asyncio.to_thread(
+            storage.merge_mission_metadata_fields, app.state.settings, mission_id, updates
+        )
+    else:
+        merged = dict(existing.metadata) if isinstance(existing.metadata, dict) else {}
+        merged.update(updates)
+        updated = await asyncio.to_thread(
+            storage.update_mission_metadata, app.state.settings, mission_id, merged
+        )
     if updated is None:
         raise HTTPException(status_code=404, detail="mission not found")
     return updated

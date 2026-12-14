@@ -23,6 +23,7 @@ from .phases_build import (
     _prepare_specialist_assignment,
     _prepare_specialist_plan,
     _produce_pod_group_standard,
+    quarantine_blocked_delivery,
 )
 from .phases_delivery import (
     _prepare_delivery_summary,
@@ -238,6 +239,11 @@ async def _advance_verified_to_complete(
     )
     if not security_compliance_ready:
         await asyncio.to_thread(
+            quarantine_blocked_delivery,
+            settings,
+            mission_id,
+        )
+        await asyncio.to_thread(
             _pkg().storage.insert_mission_event,
             settings,
             mission_id,
@@ -278,6 +284,11 @@ async def _advance_verified_to_complete(
         )
     )
     if not dependency_absorption_ready:
+        await asyncio.to_thread(
+            quarantine_blocked_delivery,
+            settings,
+            mission_id,
+        )
         await asyncio.to_thread(
             _pkg().storage.insert_mission_event,
             settings,
@@ -396,6 +407,11 @@ async def _advance_verified_to_complete(
             settings,
             mission_id,
             qc_metadata,
+        )
+        await asyncio.to_thread(
+            quarantine_blocked_delivery,
+            settings,
+            mission_id,
         )
         # Both events on purpose: MISSION_COMPLETION_BLOCKED is what the
         # operations alert counts (routes/operations.py), while
