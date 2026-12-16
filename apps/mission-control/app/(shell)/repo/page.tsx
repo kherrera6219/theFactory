@@ -505,7 +505,9 @@ export default function RepoImportPage() {
         <div className="inline-actions" style={{ marginBottom: "12px" }} role="tablist" aria-label="Repository source mode">
           <button
             type="button"
-            className={sourceMode === "zip" ? "active" : "secondary"}
+            role="tab"
+            aria-selected={sourceMode === "zip"}
+            className={sourceMode === "zip" ? "primary-button" : "secondary-button"}
             onClick={() => {
               setSourceMode("zip");
               resetImportResults();
@@ -516,7 +518,9 @@ export default function RepoImportPage() {
           </button>
           <button
             type="button"
-            className={sourceMode === "local" ? "active" : "secondary"}
+            role="tab"
+            aria-selected={sourceMode === "local"}
+            className={sourceMode === "local" ? "primary-button" : "secondary-button"}
             onClick={() => {
               setSourceMode("local");
               resetImportResults();
@@ -527,7 +531,9 @@ export default function RepoImportPage() {
           </button>
           <button
             type="button"
-            className={sourceMode === "git" ? "active" : "secondary"}
+            role="tab"
+            aria-selected={sourceMode === "git"}
+            className={sourceMode === "git" ? "primary-button" : "secondary-button"}
             onClick={() => {
               setSourceMode("git");
               resetImportResults();

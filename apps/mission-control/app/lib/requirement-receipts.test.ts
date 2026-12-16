@@ -156,4 +156,38 @@ describe("buildRequirementReceipts", () => {
     expect(unverified.gates.runtimeQc.tone).toBe("warning");
     expect(unverified.items.every((item) => item.status === "unverified")).toBe(true);
   });
+
+  it("falls back to metadata preservation_report and equivalence_report.status === 'passed'", () => {
+    const mission = makeMission({
+      state: "COMPLETE",
+      metadata: {
+        ...makeMission().metadata,
+        preservation_report: {
+          verdict: "PRESERVED",
+          reason: "All baseline passing tests preserved",
+        },
+        equivalence_report: {
+          schema_version: "equivalence_report.v1",
+          report_id: "eq-fallback",
+          mission_id: "mission-receipt-1",
+          generated_at: "2026-12-16T00:00:00Z",
+          status: "passed",
+          passed: false,
+          blocking: false,
+          enforcement_enabled: false,
+          risk_level: "low",
+          checks: [],
+          findings: [],
+          evidence_refs: [],
+          source: "deterministic",
+        },
+      },
+    });
+    const summary = buildRequirementReceipts(mission, null);
+    expect(summary.gates.preservation.tone).toBe("healthy");
+    expect(summary.gates.preservation.label).toBe("Preserved");
+    expect(summary.gates.behavioural.tone).toBe("healthy");
+    expect(summary.gates.behavioural.label).toBe("Contract Passed");
+    expect(summary.items.every((item) => item.status === "verified")).toBe(true);
+  });
 });

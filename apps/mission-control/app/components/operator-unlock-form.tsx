@@ -8,7 +8,7 @@ export function OperatorUnlockForm() {
         operator unlock key is required for this local console.
       </p>
       <div className="inline-actions">
-        <span className="status-badge status-badge--healthy">Unlocked</span>
+        <span className="status-badge healthy">Unlocked</span>
         <span className="muted">Session bypass is enabled for local operation.</span>
       </div>
     </div>

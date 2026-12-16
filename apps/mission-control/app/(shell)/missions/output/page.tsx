@@ -278,14 +278,14 @@ function OutputPageContent() {
       </button>
       ) : null}
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: showFileTree ? '220px 1fr 260px' : '1fr 260px',
-          gap: 'var(--space-4)',
-          alignItems: 'start',
-        }}
-      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: showFileTree ? '220px minmax(0, 1fr) 260px' : 'minmax(0, 1fr) 260px',
+            gap: 'var(--space-4)',
+            alignItems: 'start',
+          }}
+        >
         {showFileTree && (
           <FileTreePane
             artifacts={allArtifacts}
@@ -311,8 +311,9 @@ function OutputPageContent() {
             missionId={missionId}
             mission={mission}
             chainTrace={chainTrace}
+            loading={loading}
           />
-          <ArtifactMetaPane artifact={activeArtifact} chainTrace={chainTrace} />
+          <ArtifactMetaPane artifact={activeArtifact} chainTrace={chainTrace} loading={loading} />
         </div>
       </div>
     </div>

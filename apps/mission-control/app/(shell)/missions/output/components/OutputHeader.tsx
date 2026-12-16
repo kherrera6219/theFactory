@@ -135,16 +135,20 @@ export function OutputHeader({
                   : undefined
             }
             style={{
+              marginTop: 0,
               minHeight: '38px',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               gap: '8px',
-              padding: '10px 14px',
-              fontWeight: 600,
+              padding: '8px 12px',
+              fontSize: '0.9rem',
+              fontWeight: 650,
+              lineHeight: 1,
+              whiteSpace: 'nowrap',
               cursor: acceptDisabled ? 'not-allowed' : 'pointer',
               opacity: acceptDisabled ? 0.55 : 1,
-              border: 'none',
+              border: '1px solid transparent',
               borderRadius: 'var(--radius-control)',
               background: 'linear-gradient(120deg, var(--accent), var(--accent-dim))',
               color: '#fff',
@@ -197,6 +201,7 @@ export function OutputHeader({
           <button
             type="button"
             className="secondary-button"
+            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
             onClick={onCopy}
             aria-label="Copy code to clipboard"
           >

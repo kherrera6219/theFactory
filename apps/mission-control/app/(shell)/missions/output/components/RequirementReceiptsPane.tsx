@@ -14,6 +14,7 @@ interface RequirementReceiptsPaneProps {
   missionId: string;
   mission: MissionRecord | null;
   chainTrace: MissionChainTrace | null;
+  loading?: boolean;
 }
 
 const TONE_COLOR: Record<GateTone, string> = {
@@ -34,8 +35,42 @@ export function RequirementReceiptsPane({
   missionId,
   mission,
   chainTrace,
+  loading = false,
 }: RequirementReceiptsPaneProps) {
   const receipts = buildRequirementReceipts(mission, chainTrace);
+
+  if (loading && !mission && !chainTrace) {
+    return (
+      <section
+        aria-label="Requirement receipts"
+        data-testid="requirement-receipts-pane"
+        style={{
+          background: 'var(--color-surface)',
+          border: '1px solid var(--color-border)',
+          borderRadius: 'var(--radius-md)',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            padding: '0.5rem 0.75rem',
+            borderBottom: '1px solid var(--color-border)',
+            background: 'var(--color-surface-offset)',
+            fontSize: 'var(--text-xs)',
+            fontWeight: 600,
+            textTransform: 'uppercase',
+            letterSpacing: '0.05em',
+            color: 'var(--color-text-muted)',
+          }}
+        >
+          Requirement Receipts
+        </div>
+        <p style={{ padding: '0.75rem', margin: 0, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+          Loading requirement receipts...
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section

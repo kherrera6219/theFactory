@@ -104,9 +104,15 @@ export function CodeViewerPane({
           padding: '3rem',
           textAlign: 'center',
           color: 'var(--color-text-muted)',
+          minWidth: 0,
         }}
       >
-        <p>No generated-code artifact recorded for this mission.</p>
+        <p style={{ margin: '0 0 0.4rem', fontWeight: 600, color: 'var(--color-text)' }}>
+          No generated-code artifact recorded
+        </p>
+        <p style={{ margin: 0, fontSize: '0.85em' }}>
+          This mission does not yet have a stored code artifact or workspace bundle to display.
+        </p>
       </div>
     );
   }
@@ -118,6 +124,7 @@ export function CodeViewerPane({
         border: '1px solid var(--color-border)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
+        minWidth: 0,
       }}
     >
       {/* Toolbar */}

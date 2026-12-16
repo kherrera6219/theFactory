@@ -105,6 +105,10 @@ a {
   width: min(480px, 92vw);
 }
 
+.shell-page .unlock-panel {
+  width: 100%;
+}
+
 .shell {
   height: 100vh;
   overflow: hidden;
@@ -430,6 +434,7 @@ button {
 }
 
 .primary-button {
+  margin-top: 0;
   color: #fff;
   border: 1px solid transparent;
   background: linear-gradient(120deg, var(--accent), var(--accent-dim));
@@ -794,6 +799,7 @@ dd {
 .inline-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -809,6 +815,7 @@ dd {
 
 .shell-link-button {
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .kpi-grid {
@@ -2165,7 +2172,13 @@ dd {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
   min-width: 180px;
+}
+
+.delivery-banner-actions .shell-link-button {
+  white-space: nowrap;
 }
 
 .virtual-log-shell {

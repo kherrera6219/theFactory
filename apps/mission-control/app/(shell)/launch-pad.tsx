@@ -192,7 +192,7 @@ export default function LaunchPad() {
       <Panel
         title="System Health Snapshot"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="inline-actions">
             {lastRefreshedLabel ? <span className="last-refreshed">{lastRefreshedLabel}</span> : null}
             <button
               type="button"
@@ -280,7 +280,13 @@ export default function LaunchPad() {
                       <Link
                         href={recovery.href}
                         className="secondary-button shell-link-button"
-                        style={{ marginLeft: "auto", fontSize: "0.78rem", padding: "0.2rem 0.55rem" }}
+                        style={{
+                          marginLeft: "auto",
+                          fontSize: "0.78rem",
+                          padding: "0.2rem 0.55rem",
+                          whiteSpace: "nowrap",
+                          flexShrink: 0,
+                        }}
                       >
                         {recovery.label}
                       </Link>

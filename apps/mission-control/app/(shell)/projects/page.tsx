@@ -11,6 +11,14 @@ import { formatDateTime, humanizeState } from "../../lib/format";
 import { TEMPLATE_CATALOG } from "../../lib/template-catalog";
 import type { OperationsAuditEventRecord, OperationsProjectRecord } from "../../lib/types";
 
+function projectStatusTone(status: string): "healthy" | "warning" | "critical" | "info" {
+  const upper = status.toUpperCase();
+  if (upper.includes("FAIL")) return "critical";
+  if (upper.includes("PAUS") || upper.includes("BLOCK") || upper.includes("CLARIF")) return "warning";
+  if (upper.includes("COMPLET") || upper.includes("ACTIVE") || upper.includes("DELIVER")) return "healthy";
+  return "info";
+}
+
 export default function ProjectsPage() {
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -153,7 +161,7 @@ export default function ProjectsPage() {
                   <td>{project.project_id}</td>
                   <td>{project.project_name ?? project.source}</td>
                   <td>
-                    <StatusBadge tone={project.status.toUpperCase().includes("FAIL") ? "critical" : "info"}>
+                    <StatusBadge tone={projectStatusTone(project.status)}>
                       {humanizeState(project.status)}
                     </StatusBadge>
                   </td>

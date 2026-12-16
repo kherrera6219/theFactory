@@ -88,9 +88,9 @@ export function buildRequirementReceipts(
     runtimeQcGate = { label: qcVerdict || qcExecVerdict, tone: "neutral" };
   }
 
-  const preservationObj = asRecord(
-    (runtimeQc as Record<string, unknown> | null)?.preservation_report,
-  );
+  const preservationObj =
+    asRecord((runtimeQc as Record<string, unknown> | null)?.preservation_report) ??
+    asRecord(metadata?.preservation_report);
   const presVerdict = String(preservationObj?.verdict ?? "").trim().toUpperCase();
   let preservationGate: GateReceiptSummary;
   if (!preservationObj || !presVerdict) {
@@ -113,6 +113,13 @@ export function buildRequirementReceipts(
   )
     .trim()
     .toLowerCase();
+  const equivalenceStatus = String(
+    (equivalenceReport as Record<string, unknown> | null)?.status ?? "",
+  )
+    .trim()
+    .toLowerCase();
+  const equivalencePassed =
+    Boolean(equivalenceReport?.passed) || equivalenceStatus === "passed";
   let behaviouralGate: GateReceiptSummary;
   if (behaviouralState === "verified" || behaviouralState === "passed") {
     behaviouralGate = { label: "Verified", tone: "healthy" };
@@ -120,7 +127,7 @@ export function buildRequirementReceipts(
     behaviouralGate = { label: "Failed", tone: "critical" };
   } else if (behaviouralState === "unavailable" || behaviouralState === "skipped") {
     behaviouralGate = { label: "Unavailable", tone: "warning" };
-  } else if (equivalenceReport?.passed) {
+  } else if (equivalencePassed) {
     behaviouralGate = { label: "Contract Passed", tone: "healthy" };
   } else {
     behaviouralGate = { label: "Pending", tone: "neutral" };
@@ -177,7 +184,7 @@ export function buildRequirementReceipts(
     } else if (
       criteriaMet.has(norm) ||
       (missionState === "COMPLETE" &&
-        (runtimeQcGate.tone === "healthy" || Boolean(equivalenceReport?.passed)))
+        (runtimeQcGate.tone === "healthy" || equivalencePassed))
     ) {
       status = "verified";
       evidence =

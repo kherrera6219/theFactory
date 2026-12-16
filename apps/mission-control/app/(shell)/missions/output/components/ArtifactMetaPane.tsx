@@ -6,6 +6,7 @@ import type { MissionBuildArtifactRecord, MissionChainTrace } from '../../../../
 interface ArtifactMetaPaneProps {
   artifact: MissionBuildArtifactRecord | null;
   chainTrace: MissionChainTrace | null;
+  loading?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -25,7 +26,7 @@ function countLines(text: string): number {
  * Shows artifact identity fields, storage provenance, and the
  * delivery_summary from the chain trace.
  */
-export function ArtifactMetaPane({ artifact, chainTrace }: ArtifactMetaPaneProps) {
+export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: ArtifactMetaPaneProps) {
   const deliverySummary = chainTrace?.delivery_summary ?? null;
   const filename = String(
     (artifact?.manifest as { filename?: string } | undefined)?.filename ??
@@ -107,7 +108,7 @@ export function ArtifactMetaPane({ artifact, chainTrace }: ArtifactMetaPaneProps
           </dl>
         ) : (
           <p style={{ padding: '0.75rem', color: 'var(--color-text-muted)', fontSize: '0.85em' }}>
-            No artifact data.
+            {loading ? 'Loading artifact metadata...' : 'No artifact data.'}
           </p>
         )}
       </section>
