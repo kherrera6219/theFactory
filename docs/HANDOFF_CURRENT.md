@@ -1,11 +1,25 @@
 # Current Handoff
 
-Document version: 2026.12.14
-Last updated: 2026-12-14
+Document version: 2026.12.16
+Last updated: 2026-12-16
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
+
+## Start here (2026-12-16) - Audit findings `A08`, `A10`, and `A16` closure
+
+1. **`A08` (P1 — Writable compiled test staging & behavioural evidence clarity):**
+   - `services/orchestrator/orchestrator/baseline_verification.py` (`_wrap_workspace_test_command`): Keeps `/workspace` mounted `:ro` (preserving `SANDBOX_SECURITY_FLAGS`) and stages compiled/in-place-build languages (`c`/`cpp`/`rust`/`go`/`java`/`csharp`/`zig` or `make`/`cmake`/`mvn`/`gradle`/`dotnet`/`cargo`/`gcc`/`g++`/`cc`) into `/tmp/work` before executing tests.
+   - `services/orchestrator/orchestrator/equivalence_verifier.py` (`attach_behavioural_report`): Exposes explicit `behavioural_evidence_state` (`verified`, `failed`, `unavailable`) and optional `require_evidence=True` enforcement (`blocked_by="behavioural_unavailable"`), leaving `skipped` advisory by default. Aligned `docs/HANDOFF_CURRENT.md` to `MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED`.
+2. **`A10` (P1 — Atomic spend reservation, cached-QC spend re-check, & strict ledger fail-closed):**
+   - `services/orchestrator/orchestrator/sow_store.py` (`check_mission_spend_cap`): Added optional `strict=True` so missing actual spend (`actual_usd is None`) fails closed to `"pause"` when a cap is configured under `"pause"` policy.
+   - `services/orchestrator/orchestrator/llm_cost_ledger.py` & `llm_delegation/providers.py` (`_call_provider`): Added loop-scoped async reservation guard (`register_mission_spend_policy`, `try_reserve_mission_spend`, `release_mission_spend_reservation`, `estimate_call_cost_usd`) preventing parallel calls from exceeding mission spend caps or dispatching when the ledger is unavailable.
+   - `services/orchestrator/orchestrator/mission_flow_v2/phases_runtime.py`: Extracted `_refresh_spend_cap_state` so BOTH cached-QC and fresh-QC paths re-query live ledger spend and fail closed on ledger outage under `"pause"` policy while honoring explicit `operator_override=True`.
+3. **`A16` (P2 — Shared gate extraction & `ASYNC240` cleanup):**
+   - Extracted pure `_evaluate_runtime_qc_gate` in `phases_runtime.py` shared by cached and fresh paths.
+   - Moved synchronous path staging into `asyncio.to_thread(...)` helpers (`_stage_equivalence_workspace` in `equivalence_execution.py`, `_stage_rqca_workspace` in `rqca_agent.py`, and `compose_file` resolution in `sandbox_exec.py`), clearing all `ASYNC240` findings (`0` remaining).
+   - Added regression suite `tests/services/test_audit_a08_a10_a16.py` (`8` tests), verified full `pytest -n auto` (`0` failures), rebuilt `orchestrator` + `sandbox-runner`, verified live health, and pushed to `main` & `backup/main`.
 
 ## Start here (2026-12-14) - Audit remediation (`A01`–`A14`) & verification
 
@@ -76,7 +90,7 @@ Gemini, read the [December 12 audit](theFactory_Audit_2026-12-12.md) before cont
 3. **Remaining next actions:**
    - **Re-run automated live brownfield benchmark:** Execute `scripts/run_brownfield_benchmark.py --mode live` now that `BUG_FIX`/`FEATURE_ADD`/`MODERNIZATION` aliases are live in `api-gateway`/`orchestrator`, validating `csharp_net_console`, `express_cjs_node`, `flask_legacy_py`, and `php7_legacy_app` live.
    - **Spend-cap continuation & non-ZIP `/repo` intake live checks:** Exercise an organic 4x spend-cap pause (`CostPanel` `Continue mission`) and `/repo` `Local Folder` / `Git URL` import tabs live.
-   - **Equivalence measurement (`docs/WORK_QUEUE.md` #13):** Run at least 20 live missions across diverse workloads (Greenfield web/CLI/API + Brownfield repair/feature/port) and review equivalence coverage before enabling `EQUIVALENCE_VERIFICATION_ENFORCED=true`.
+   - **Equivalence measurement (`docs/WORK_QUEUE.md` #13):** Run at least 20 live missions across diverse workloads (Greenfield web/CLI/API + Brownfield repair/feature/port) and review equivalence coverage before enabling `MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED=true`.
    - **Live-stack brownfield benchmark:** Execute `scripts/run_brownfield_benchmark.py --mode live` against a staging stack with funded API keys to record an automated baseline benchmark report under `docs/evidence/`.
    - **Public release (`docs/WORK_QUEUE.md` #14):** Cut the first `v*` tag when ready to publish signed release installers/artifacts via `.github/workflows/release.yml`.
 

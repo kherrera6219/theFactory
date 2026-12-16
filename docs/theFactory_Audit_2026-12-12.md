@@ -219,7 +219,7 @@ Windows Python 3.11.14, local .venv, Git 2.54.0.windows.1. Run from repository r
 
 ---
 
-## Remediation Status Update (2026-12-14)
+## Remediation Status Update (2026-12-14..2026-12-16)
 
 Verified implementation and test status on top of commit `7bdc25b5`:
 
@@ -232,12 +232,12 @@ Verified implementation and test status on top of commit `7bdc25b5`:
 | `05` | **Fixed (Config)** | `.env.example` and `deploy/docker-compose.yaml` (`dependency-provisioner`) aligned to `WORKSPACE_ROOT=/sandbox-workspace/workspaces` (`printenv WORKSPACE_ROOT` verified live). |
 | `06` | **Fixed & Verified** | `tests/benchmark/brownfield/port_cli_py_to_go/benchmark.yaml` moves `reference_go/*` to `evaluator_files`; `scripts/run_brownfield_benchmark.py` (`_load_project_source_bundle`) excludes `evaluator_files` and `reference_*` paths (`tests/scripts/test_run_brownfield_benchmark.py`). |
 | `07` | **Fixed & Verified** | `scripts/run_brownfield_benchmark.py` (`compute_honest_pass`, `--strict`, early stop on blocked chain events) rejects `started_only`, `DRY_RUN`, `fallback`, `REGRESSED`, and `provenance_missing`. Live benchmark recorded `0/7` honest strict passes within `360s` (`docs/evidence/brownfield_benchmark_latest.md`). |
-| `08` | **Open (Follow-on)** | Multi-turn agent harness expansion & semantic AST dependency parsing tracked under `docs/IMPLEMENTATION_PLAN_2026-12-12.md`. |
+| `08` | **Fixed & Verified** | `baseline_verification.py` (`_wrap_workspace_test_command`) stages compiled builds into `/tmp/work` while keeping `/workspace` read-only; `equivalence_verifier.py` (`attach_behavioural_report`) sets explicit `behavioural_evidence_state` (`verified`/`failed`/`unavailable`) and supports `require_evidence=True`; `docs/HANDOFF_CURRENT.md` aligned to `MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED` (`tests/services/test_audit_a08_a10_a16.py`). |
 | `09` | **Fixed & Verified** | `services/orchestrator/orchestrator/workspace.py` (`url_to_path_compat`) unquotes percent-encoded `file://` URIs before Windows drive normalization and rejects remote hosts (`test_file_uri_decoding_preserves_spaces_unicode_and_percent_on_local_repos` + live `/repo` Git URL `file://evil-server/share/repo` -> HTTP `400`). |
-| `10` | **Open (Follow-on)** | Writable workspace build isolation (e.g., C99 `strbuf.o` `make test` inside RO sandbox) and containerized host-path Local Folder mapping tracked for follow-up. |
+| `10` | **Fixed & Verified** | `sow_store.py` (`check_mission_spend_cap(..., strict=...)`), `llm_cost_ledger.py` (`try_reserve_mission_spend` atomic pre-call guard + `release_mission_spend_reservation`), `providers.py` (`_call_provider` enforcement), and `phases_runtime.py` (`_refresh_spend_cap_state` on cached & fresh QC paths with fail-closed ledger-outage protection under `pause`, `tests/services/test_audit_a08_a10_a16.py`). |
 | `11` | **Fixed & Verified** | `services/orchestrator/orchestrator/milvus_store.py` masks `_point_id` to 63-bit signed `INT64` (`tests/services/test_milvus_store_unit.py`). |
 | `12` | **Fixed & Verified** | `services/orchestrator/orchestrator/deploy_exporter.py` binds CycloneDX SBOM ECDSA-P256-SHA256 signatures to `missionId` and `artifactSha256` (`tests/services/test_mission_export_endpoints_unit.py`, `tests/services/test_phase8_deep_tech.py`). |
 | `13` | **Fixed & Verified** | `storage_missions.merge_mission_metadata_fields` (`SELECT ... FOR UPDATE`) wired into `PATCH /missions/{id}` (`routes/missions.py`, `test_qc_bug_fixes_unit.py`, `test_phase0_audit_fixtures.py`). |
 | `14` | **Fixed & Verified** | `milvus_store.milvus_ready()` executes bounded `has_collection` probes even after `_COLLECTION_CACHE` warmup (`tests/services/test_milvus_store_unit.py`). |
 | `15` | **Verified** | Live UI tested `/repo` `Local Folder` & `Git URL` flows, `/missions/output` Complete/Blocked behavior & exports, and `/alerts`; live 7-project brownfield benchmark executed (`docs/evidence/brownfield_benchmark_latest.md`). |
-| `16` | **Tracked** | Long-horizon roadmap items remain queued in `docs/FUTURE_FEATURES_2026-12-12.md` Phases 4–8. |
+| `16` | **Fixed (Targeted) & Tracked** | Extracted shared `_evaluate_runtime_qc_gate` in `phases_runtime.py` and resolved all `ASYNC240` diagnostics in `equivalence_execution.py` (`_stage_equivalence_workspace`), `rqca_agent.py` (`_stage_rqca_workspace`), and `sandbox_exec.py` (`compose_file` thread offload). Long-horizon Phases 4–8 roadmap stays queued in `docs/FUTURE_FEATURES_2026-12-12.md`. |

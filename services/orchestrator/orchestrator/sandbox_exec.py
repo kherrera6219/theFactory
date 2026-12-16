@@ -692,7 +692,7 @@ async def run_compose_in_sandbox(
             ),
         )
     safe_bin = validate_docker_bin(docker_bin)
-    compose_path = str(Path(compose_file).resolve())
+    compose_path = await asyncio.to_thread(lambda: str(Path(compose_file).resolve()))
     docker_args = [
         safe_bin,
         "compose",

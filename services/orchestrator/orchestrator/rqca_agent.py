@@ -1565,6 +1565,47 @@ def _sandbox_verdict(
     return ("PASS" if exit_matched else "FAIL"), exit_matched, None
 
 
+def _stage_rqca_workspace(
+    *,
+    tmpdir: str,
+    filename: str,
+    code: str,
+    test_code: str,
+    testdata_manifest: dict[str, Any],
+    bundle_siblings: dict[str, str] | None,
+    bundle_tree: dict[str, str] | None,
+) -> None:
+    """Materialise primary artifact, safe sibling/nested tree files, tests, and fixtures."""
+    workspace = Path(tmpdir)
+    (workspace / filename).write_text(code, encoding="utf-8")
+    for sibling_name, sibling_body in (bundle_siblings or {}).items():
+        safe_name = Path(sibling_name).name
+        if not safe_name or safe_name in {filename, f"test_{filename}"}:
+            continue
+        (workspace / safe_name).write_text(sibling_body, encoding="utf-8")
+    root = workspace.resolve()
+    for rel_path, body in (bundle_tree or {}).items():
+        target = (workspace / rel_path).resolve()
+        if root not in target.parents:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+    if test_code.strip():
+        (workspace / f"test_{filename}").write_text(test_code, encoding="utf-8")
+
+    # Materialise any file the derived invocation names. /workspace is
+    # mounted read-only inside the sandbox, but it is writable here, before
+    # the mount -- and the program only reads these.
+    raw_args = testdata_manifest.get("invocation_args")
+    invocation_args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
+    for argument in invocation_args:
+        if argument.startswith("-") or "/" in argument or argument in {".", ".."}:
+            continue
+        fixture = workspace / argument
+        if not fixture.exists():
+            fixture.write_text(_fixture_content(testdata_manifest), encoding="utf-8")
+
+
 async def _execute_in_sandbox(
     *,
     docker_bin: str,
@@ -1613,39 +1654,18 @@ async def _execute_in_sandbox(
         prefix=f"hgr-rqca-{mission_id[:8]}-", dir=workspace_root()
     ) as tmpdir:
         workspace = Path(tmpdir)
-        (workspace / filename).write_text(code, encoding="utf-8")
-        # A multi-file bundle's other files, so an artifact importing a sibling
-        # module can resolve it. Basenames only -- the bundle path is untrusted
-        # and nothing may escape the workspace.
-        for sibling_name, sibling_body in (bundle_siblings or {}).items():
-            safe_name = Path(sibling_name).name
-            if not safe_name or safe_name in {filename, f"test_{filename}"}:
-                continue
-            (workspace / safe_name).write_text(sibling_body, encoding="utf-8")
-        # Subdirectory files also at their bundle path (js/config.js), so pages
-        # and tests that reference real paths find them. _bundle_tree_files
-        # only yields plain relative segments; re-check containment anyway.
-        root = workspace.resolve()
-        for rel_path, body in (bundle_tree or {}).items():
-            target = (workspace / rel_path).resolve()
-            if root not in target.parents:
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(body, encoding="utf-8")
-        if test_code.strip():
-            (workspace / f"test_{filename}").write_text(test_code, encoding="utf-8")
-
-        # Materialise any file the derived invocation names. /workspace is
-        # mounted read-only inside the sandbox, but it is writable here, before
-        # the mount -- and the program only reads these.
         raw_args = testdata_manifest.get("invocation_args")
         invocation_args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
-        for argument in invocation_args:
-            if argument.startswith("-") or "/" in argument or argument in {".", ".."}:
-                continue
-            fixture = workspace / argument
-            if not fixture.exists():
-                fixture.write_text(_fixture_content(testdata_manifest), encoding="utf-8")
+        await asyncio.to_thread(
+            _stage_rqca_workspace,
+            tmpdir=tmpdir,
+            filename=filename,
+            code=code,
+            test_code=test_code,
+            testdata_manifest=testdata_manifest,
+            bundle_siblings=bundle_siblings,
+            bundle_tree=bundle_tree,
+        )
 
         if multi_container and testdata_manifest.get("services") and (
             sandbox_executor_url() or not _compose_available()

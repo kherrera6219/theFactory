@@ -184,7 +184,11 @@ def build_equivalence_report(
 
 
 def attach_behavioural_report(
-    report: dict[str, Any], behavioural: dict[str, Any] | None, *, enforce: bool = False
+    report: dict[str, Any],
+    behavioural: dict[str, Any] | None,
+    *,
+    enforce: bool = False,
+    require_evidence: bool = False,
 ) -> dict[str, Any]:
     """Attach a behavioural-equivalence section to a correctness *report*.
 
@@ -202,9 +206,9 @@ def attach_behavioural_report(
 
     ``enforce`` (``MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED``, default off) is
     that switch. When on, a behavioural ``failed`` -- an executed vector that
-    contradicted its expectation -- blocks. ``skipped`` never blocks: the absence
-    of evidence is reported, not punished, so an environment limitation cannot
-    strand a mission.
+    contradicted its expectation -- blocks. ``skipped`` never blocks unless
+    ``require_evidence`` is explicitly True, while ``behavioural_evidence_state``
+    distinguishes ``verified``, ``failed``, and ``unavailable``.
     """
     if not isinstance(behavioural, dict) or not behavioural:
         return report
@@ -219,13 +223,26 @@ def attach_behavioural_report(
     ]
     if behavioural_findings:
         enriched["findings"] = [*report.get("findings", []), *behavioural_findings]
+    b_status = str(behavioural.get("status") or "").strip().lower()
+    if b_status == "passed":
+        enriched["behavioural_evidence_state"] = "verified"
+    elif b_status == "failed":
+        enriched["behavioural_evidence_state"] = "failed"
+    else:
+        enriched["behavioural_evidence_state"] = "unavailable"
     enriched["behavioural_enforcement_enabled"] = enforce
-    if enforce and behavioural.get("status") == "failed":
+    if enforce and b_status == "failed":
         enriched["blocking"] = True
         enriched["passed"] = False
         enriched["status"] = "blocked"
         enriched["risk_level"] = "high"
         enriched["blocked_by"] = "behavioural"
+    elif enforce and require_evidence and b_status != "passed":
+        enriched["blocking"] = True
+        enriched["passed"] = False
+        enriched["status"] = "blocked"
+        enriched["risk_level"] = "high"
+        enriched["blocked_by"] = "behavioural_unavailable"
     return enriched
 
 

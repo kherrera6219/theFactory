@@ -153,13 +153,21 @@ def check_mission_spend_cap(
     cap_usd: float | None,
     warn_ratio: float = 0.8,
     policy: str = SPEND_POLICY_PAUSE,
+    strict: bool = False,
 ) -> str:
     """Return ``ok``, ``warn``, ``pause`` or ``over_cap_continue``. Pure.
 
     ``over_cap_continue`` is a passed cap on a SOW whose operator chose "keep
-    going": recorded and shown, but it does not stop the mission.
+    going": recorded and shown, but it does not stop the mission. When
+    ``strict=True`` and a cap is configured with unavailable actual spend
+    (``actual_usd is None``), fail closed to ``pause`` unless the policy is
+    ``continue``.
     """
-    if cap_usd is None or actual_usd is None:
+    if cap_usd is None:
+        return "ok"
+    if actual_usd is None:
+        if strict:
+            return "over_cap_continue" if policy == SPEND_POLICY_CONTINUE else "pause"
         return "ok"
     if actual_usd >= cap_usd:
         return "over_cap_continue" if policy == SPEND_POLICY_CONTINUE else "pause"

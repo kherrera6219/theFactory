@@ -34,6 +34,7 @@ Nothing here builds its own container invocation — see
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -540,6 +541,43 @@ def _classify_contract_cli(vector: dict[str, Any], result: Any) -> tuple[str, st
     return "passed", f"{label}: matched the contract's expected behaviour"
 
 
+def _stage_equivalence_workspace(
+    *,
+    tmpdir: str,
+    artifact_filename: str,
+    primary: str,
+    siblings: dict[str, str],
+    reserved_names: set[str],
+    driver_filename: str | None = None,
+    driver_code: str | None = None,
+    stdin_text: str | None = None,
+) -> str | None:
+    """Materialise primary, sibling, nested tree, driver, and stdin files synchronously."""
+    workspace = Path(tmpdir)
+    (workspace / artifact_filename).write_text(primary, encoding="utf-8")
+    for name, body in siblings.items():
+        safe = Path(name).name
+        if safe and safe not in reserved_names:
+            (workspace / safe).write_text(body, encoding="utf-8")
+        rel = str(name or "").replace("\\", "/").lstrip("/")
+        rel = re.sub(r"^[A-Za-z]:", "", rel)
+        parts = [p for p in rel.split("/") if p and p not in {".", ".."}]
+        if len(parts) > 1:
+            rel_path = "/".join(parts)
+            if rel_path not in reserved_names:
+                dest = workspace / rel_path
+                if dest.resolve().is_relative_to(workspace.resolve()):
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(body, encoding="utf-8")
+    if driver_filename and driver_code is not None:
+        (workspace / driver_filename).write_text(driver_code, encoding="utf-8")
+    stdin_path: str | None = None
+    if stdin_text:
+        (workspace / _STDIN_FILENAME).write_text(stdin_text, encoding="utf-8")
+        stdin_path = f"/workspace/{_STDIN_FILENAME}"
+    return stdin_path
+
+
 async def _run_one_contract_vector(
     *,
     vector: dict[str, Any],
@@ -559,45 +597,41 @@ async def _run_one_contract_vector(
     with tempfile.TemporaryDirectory(
         prefix=f"hgr-cqv-{mission_id[:8]}-", dir=workspace_root()
     ) as tmpdir:
-        workspace = Path(tmpdir)
-        (workspace / artifact_filename).write_text(primary, encoding="utf-8")
         reserved_names = {
             artifact_filename,
             _DRIVER_FILENAME,
             driver_filename,
             _STDIN_FILENAME,
         }
-        for name, body in siblings.items():
-            safe = Path(name).name
-            if safe and safe not in reserved_names:
-                (workspace / safe).write_text(body, encoding="utf-8")
-            rel = str(name or "").replace("\\", "/").lstrip("/")
-            rel = re.sub(r"^[A-Za-z]:", "", rel)
-            parts = [p for p in rel.split("/") if p and p not in {".", ".."}]
-            if len(parts) > 1:
-                rel_path = "/".join(parts)
-                if rel_path not in reserved_names:
-                    dest = workspace / rel_path
-                    if dest.resolve().is_relative_to(workspace.resolve()):
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        dest.write_text(body, encoding="utf-8")
         if kind == "call":
-            (workspace / driver_filename).write_text(
-                _build_driver(
-                    artifact_filename=artifact_filename,
-                    fn_name=str(vector["function"]),
-                    args=list(vector["args"]),
-                    language=language,
-                ),
-                encoding="utf-8",
+            driver_code = _build_driver(
+                artifact_filename=artifact_filename,
+                fn_name=str(vector["function"]),
+                args=list(vector["args"]),
+                language=language,
+            )
+            await asyncio.to_thread(
+                _stage_equivalence_workspace,
+                tmpdir=tmpdir,
+                artifact_filename=artifact_filename,
+                primary=primary,
+                siblings=siblings,
+                reserved_names=reserved_names,
+                driver_filename=driver_filename,
+                driver_code=driver_code,
             )
             command = driver_command
             image, timeout, memory = driver_image, _PER_VECTOR_TIMEOUT_SECONDS, _PER_VECTOR_MEMORY_MB
         else:
-            stdin_path = None
-            if vector.get("stdin"):
-                (workspace / _STDIN_FILENAME).write_text(str(vector["stdin"]), encoding="utf-8")
-                stdin_path = f"/workspace/{_STDIN_FILENAME}"
+            stdin_path = await asyncio.to_thread(
+                _stage_equivalence_workspace,
+                tmpdir=tmpdir,
+                artifact_filename=artifact_filename,
+                primary=primary,
+                siblings=siblings,
+                reserved_names=reserved_names,
+                stdin_text=str(vector["stdin"]) if vector.get("stdin") else None,
+            )
             command = cli_command(run_command, list(vector["argv"]), stdin_file=stdin_path)
             image, timeout, memory = runtime_image, _CLI_TIMEOUT_SECONDS, _CLI_MEMORY_MB
         result = await run_in_sandbox(

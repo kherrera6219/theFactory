@@ -100,6 +100,7 @@ def _wrap_workspace_test_command(
     characterisation_files: list[str] | None = None,
 ) -> str:
     cmd = str(test_command or "").strip()
+    lang = str(language or "").strip().lower()
     extra_cmd = ""
     if characterisation_files and language == "python":
         quoted = " ".join(f"/workspace/{Path(p).as_posix()}" for p in characterisation_files)
@@ -110,6 +111,16 @@ def _wrap_workspace_test_command(
 
     if "pytest" in cmd and "cache_dir=" not in cmd:
         cmd = f"{cmd} -o cache_dir=/tmp/.pytest_cache"
+
+    compiled_build = lang in {"c", "cpp", "c++", "rust", "go", "java", "csharp", "zig"} or bool(
+        re.search(r"\b(make|cmake|mvn|gradle|dotnet|cargo|go|gcc|g\+\+|cc)\b", cmd.lower())
+    )
+    if compiled_build:
+        return (
+            "export HOME=/tmp; export PYTHONDONTWRITEBYTECODE=1; "
+            "rm -rf /tmp/work && mkdir -p /tmp/work && cp -a /workspace/. /tmp/work && "
+            f"cd /tmp/work && {cmd}{extra_cmd}"
+        )
     return (
         "export HOME=/tmp; export PYTHONDONTWRITEBYTECODE=1; "
         "cd /workspace && "

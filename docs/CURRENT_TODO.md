@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.14
-Last updated: 2026-12-14
+Document version: 2026.12.16
+Last updated: 2026-12-16
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -11,16 +11,18 @@ as current work.
 
 ---
 
-## Audit Remediation & Next Track (2026-12-14)
+## Audit Remediation & Next Track (2026-12-14..2026-12-16)
 
 - [x] `A01` (P0) — Exempt relative repo file paths (`>=2` slashes) from `API_KEY_B64` PII redaction (`pii_guard.py`), drop `[REDACTED-` paths in `file_tree.py`, and add Phase 0 Java `externalRef` deduplication & `[REDACTED-KEY].java` regression fixtures (`tests/services/test_phase0_audit_fixtures.py`).
 - [x] `A02` (P1) — Quarantine blocked/failed/spend-cap delivery artifacts under `delivery_dir/.blocked/<mission_id>` across `_write_artifact_to_disk` (`phases_build.py`) and completion/compliance/dependency-absorption gates (`lifecycle.py`).
 - [x] `A03` (P1) — Bind Output acceptance state to `revisionFingerprint` (`missionId`, `artifact_id`, `artifact_type`, `digest`), disable `Accept Code` while `loading`/blocked/empty, and parameterize download URLs by `artifact_type` (`OutputHeader.test.ts`).
 - [x] `A04` & `A05` (P1) — Forward enforcement/harness env flags in `deploy/docker-compose.yaml` and align `WORKSPACE_ROOT=/sandbox-workspace/workspaces` across `.env.example` and `dependency-provisioner`.
 - [x] `A06` & `A07` (P1) — Separate `port_cli_py_to_go` `reference_go/*` into `evaluator_files`, exclude `evaluator_files`/`reference_*` from source bundles, tighten `compute_honest_pass` (`DRY_RUN`/`started_only`/`REGRESSED`/`fallback`/`provenance_missing`), add `--strict`, and record live benchmark evidence in [brownfield_benchmark_latest.md](evidence/brownfield_benchmark_latest.md).
+- [x] `A08` (P1) — Stage compiled baseline tests into `/tmp/work` (`baseline_verification.py`), distinguish `behavioural_evidence_state` (`verified`/`failed`/`unavailable`) + opt-in `require_evidence` (`equivalence_verifier.py`), and align docs to `MISSION_BEHAVIOURAL_ENFORCEMENT_ENABLED`.
 - [x] `A09`, `A11`, `A12`, `A13`, `A14` (P1–P2) — Decode percent-encoded `file://` URIs safely (`workspace.py`), clamp Milvus `_point_id` to 63-bit `INT64` and keep post-warmup bounded `milvus_ready()` probes (`milvus_store.py`), bind ECDSA CycloneDX SBOM signatures to `missionId` + `artifactSha256` (`deploy_exporter.py`), and convert `PATCH /missions/{id}` to atomic row-locked `merge_mission_metadata_fields` (`storage_missions.py`).
+- [x] `A10` & `A16` (P1–P2) — Enforce atomic pre-call spend reservations (`llm_cost_ledger.py`, `providers.py`), fail-closed `strict` spend caps & cached-QC live ledger refresh (`sow_store.py`, `phases_runtime.py`), shared `_evaluate_runtime_qc_gate` decision helper, and `ASYNC240` async staging extractions (`equivalence_execution.py`, `rqca_agent.py`, `sandbox_exec.py`, `tests/services/test_audit_a08_a10_a16.py`).
 - [x] `A15` — Live-verified `/repo` (`Local Folder` & `Git URL` validation), `/missions/output` (`COMPLETE` vs `Blocked: Preservation` + exports), `/alerts`, and rebuilt Docker Compose + Windows NSIS desktop installer.
-- [ ] `A08`, `A10`, & `A16` — Follow-on roadmap work in [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) and [20 future features](FUTURE_FEATURES_2026-12-12.md): semantic dependency parsing & harness wiring (`A08`), writable sandbox copy/host mount ergonomics for `c_buffer_lib` / Local Folder (`A10`), and Phases 4–8 backlog.
+- [ ] Feature Roadmap (`F01`–`F20`) — Proposed multi-week feature expansion in [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) Phases 4–8 and [20 future features](FUTURE_FEATURES_2026-12-12.md).
 
 ## Current Status
 

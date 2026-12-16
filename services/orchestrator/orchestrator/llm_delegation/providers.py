@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -33,6 +34,8 @@ from .config import (
     PROMPT_GUARD_BLOCK_LEVEL,
     _record_usage_event,
     current_agent_id,
+    current_mission_id,
+    current_settings,
 )
 from .health import (
     _record_provider_health,
@@ -787,6 +790,45 @@ async def _call_provider(
     max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     normalized = provider.strip().lower()
+    reservation_mission_id = ""
+    reservation_id = ""
+    if normalized not in {"ollama", "vllm", "local"}:
+        active_mission_id = str(current_mission_id.get() or "").strip()
+        if active_mission_id:
+            from ..llm_cost_ledger import (
+                estimate_call_cost_usd,
+                has_mission_spend_policy,
+                release_mission_spend_reservation,
+                try_reserve_mission_spend,
+            )
+
+            if has_mission_spend_policy(active_mission_id):
+                est_usd = estimate_call_cost_usd(
+                    provider=normalized,
+                    model=model,
+                    prompt=prompt,
+                    max_tokens=max_tokens,
+                )
+                candidate_res_id = str(uuid.uuid4())
+                allowed, reason = await try_reserve_mission_spend(
+                    settings=current_settings.get(),
+                    mission_id=active_mission_id,
+                    estimated_usd=est_usd,
+                    reservation_id=candidate_res_id,
+                )
+                if not allowed:
+                    LOGGER.warning(
+                        "%s blocked %s/%s call for mission %s (%s)",
+                        call_context,
+                        normalized,
+                        model,
+                        active_mission_id,
+                        reason,
+                    )
+                    return None
+                if reason == "reserved":
+                    reservation_mission_id = active_mission_id
+                    reservation_id = candidate_res_id
 
     async def _call_backend(func: Any) -> dict[str, Any] | None:
         kwargs: dict[str, Any] = {"call_context": call_context}
@@ -812,6 +854,13 @@ async def _call_provider(
             raise ValueError(f"Unsupported LLM provider: {provider}")
         return result
     finally:
+        if reservation_mission_id and reservation_id:
+            try:
+                from ..llm_cost_ledger import release_mission_spend_reservation
+
+                await release_mission_spend_reservation(reservation_mission_id, reservation_id)
+            except Exception:
+                LOGGER.warning("failed to release mission spend reservation", exc_info=True)
         elapsed_seconds = time.perf_counter() - started
         try:
             _record_provider_health(

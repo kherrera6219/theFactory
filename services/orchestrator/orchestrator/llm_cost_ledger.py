@@ -11,6 +11,8 @@ model is not in the table is recorded with ``pricing_known=False`` and
 from __future__ import annotations
 
 import asyncio
+import inspect
+import weakref
 from datetime import UTC, datetime
 from typing import Any
 
@@ -234,11 +236,15 @@ def _fetch_activation_rows_sync(settings: Any, mission_id: str) -> list[dict[str
             return activations
 
 
-async def get_mission_token_usage(*, settings: Any, mission_id: str) -> dict[str, Any]:
+async def get_mission_token_usage(
+    *, settings: Any, mission_id: str, raise_on_error: bool = False
+) -> dict[str, Any]:
     """Return aggregated token usage summary for a mission."""
     try:
         rows = await asyncio.to_thread(_fetch_usage_rows_sync, settings, mission_id)
     except Exception:  # noqa: BLE001
+        if raise_on_error:
+            raise
         rows = []
     try:
         routing_sources = await asyncio.to_thread(
@@ -306,3 +312,143 @@ async def get_mission_token_usage(*, settings: Any, mission_id: str) -> dict[str
         "routing_sources": routing_sources,
         "activations": activations,
     }
+
+
+# ---------------------------------------------------------------------------
+# Atomic per-mission spend reservation guard (A10)
+# ---------------------------------------------------------------------------
+
+_SPEND_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+_FALLBACK_SPEND_LOCK: asyncio.Lock | None = None
+_INFLIGHT_RESERVATIONS: dict[str, dict[str, float]] = {}
+_MISSION_SPEND_POLICIES: dict[str, dict[str, Any]] = {}
+
+
+def _get_spend_lock() -> asyncio.Lock:
+    """Return a loop-scoped asyncio.Lock so parallel tests across event loops never collide."""
+    global _FALLBACK_SPEND_LOCK
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        if _FALLBACK_SPEND_LOCK is None:
+            _FALLBACK_SPEND_LOCK = asyncio.Lock()
+        return _FALLBACK_SPEND_LOCK
+    lock = _SPEND_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SPEND_LOCKS[loop] = lock
+    return lock
+
+
+def register_mission_spend_policy(
+    mission_id: str,
+    *,
+    cap_usd: float | None,
+    policy: str = "pause",
+    operator_override: bool = False,
+) -> None:
+    """Register active spend policy/cap so outbound provider calls reserve atomically."""
+    mid = str(mission_id or "").strip()
+    if not mid:
+        return
+    _MISSION_SPEND_POLICIES[mid] = {
+        "cap_usd": float(cap_usd) if cap_usd is not None else None,
+        "policy": str(policy or "pause").strip().lower() or "pause",
+        "operator_override": bool(operator_override),
+    }
+
+
+def clear_mission_spend_policy(mission_id: str) -> None:
+    """Clear registered spend policy and any residual reservations for *mission_id*."""
+    mid = str(mission_id or "").strip()
+    if not mid:
+        return
+    _MISSION_SPEND_POLICIES.pop(mid, None)
+    _INFLIGHT_RESERVATIONS.pop(mid, None)
+
+
+def has_mission_spend_policy(mission_id: str) -> bool:
+    """Return True when *mission_id* has an active registered spend policy."""
+    return str(mission_id or "").strip() in _MISSION_SPEND_POLICIES
+
+
+def estimate_call_cost_usd(
+    *,
+    provider: str,
+    model: str,
+    prompt: str,
+    max_tokens: int | None = None,
+) -> float:
+    """Conservatively estimate call cost before dispatch for budget reservation."""
+    approx_input = max(1, len(prompt or "") // 4)
+    approx_output = max(1, int(max_tokens)) if max_tokens is not None else 4096
+    cost, pricing_known = _estimate_cost(provider, model, approx_input, approx_output)
+    if pricing_known and cost is not None:
+        return float(cost)
+    return 0.02
+
+
+async def try_reserve_mission_spend(
+    *,
+    settings: Any,
+    mission_id: str,
+    estimated_usd: float,
+    reservation_id: str,
+) -> tuple[bool, str]:
+    """Atomically reserve worst-case call cost against the active mission spend cap."""
+    mid = str(mission_id or "").strip()
+    policy_info = _MISSION_SPEND_POLICIES.get(mid)
+    if not mid or not isinstance(policy_info, dict):
+        return True, "ok"
+    cap_usd = policy_info.get("cap_usd")
+    operator_override = bool(policy_info.get("operator_override"))
+    policy = str(policy_info.get("policy") or "pause").lower()
+    if cap_usd is None or operator_override or policy == "continue":
+        return True, "ok"
+
+    async with _get_spend_lock():
+        # Re-read under lock in case policy updated concurrently
+        latest_policy = _MISSION_SPEND_POLICIES.get(mid) or policy_info
+        latest_cap = latest_policy.get("cap_usd")
+        if (
+            latest_cap is None
+            or bool(latest_policy.get("operator_override"))
+            or str(latest_policy.get("policy") or "pause").lower() == "continue"
+        ):
+            return True, "ok"
+        try:
+            if "raise_on_error" in inspect.signature(get_mission_token_usage).parameters:
+                usage = await get_mission_token_usage(
+                    settings=settings, mission_id=mid, raise_on_error=True
+                )
+            else:
+                usage = await get_mission_token_usage(settings=settings, mission_id=mid)
+        except Exception:  # noqa: BLE001
+            return False, "ledger_unavailable"
+        actual = usage.get("estimated_cost_usd") if isinstance(usage, dict) else None
+        if actual is None:
+            return False, "ledger_unavailable"
+        inflight_map = _INFLIGHT_RESERVATIONS.setdefault(mid, {})
+        inflight_total = sum(v for k, v in inflight_map.items() if k != reservation_id)
+        estimate = max(0.0, float(estimated_usd))
+        projected = float(actual) + inflight_total + estimate
+        if projected > float(latest_cap):
+            return False, "spend_cap_exceeded"
+        inflight_map[reservation_id] = estimate
+        return True, "reserved"
+
+
+async def release_mission_spend_reservation(mission_id: str, reservation_id: str) -> None:
+    """Idempotently release an in-flight spend reservation after call completion or error."""
+    mid = str(mission_id or "").strip()
+    if not mid:
+        return
+    async with _get_spend_lock():
+        inflight_map = _INFLIGHT_RESERVATIONS.get(mid)
+        if not inflight_map:
+            return
+        inflight_map.pop(reservation_id, None)
+        if not inflight_map:
+            _INFLIGHT_RESERVATIONS.pop(mid, None)

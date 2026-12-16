@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import importlib
+import inspect
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -575,6 +576,118 @@ async def _retry_with_corrected_tests(
     )
 
 
+def _evaluate_runtime_qc_gate(
+    *,
+    enforcement_enabled: bool,
+    qc_verdict: str | None,
+    preservation_report: dict[str, Any] | None,
+    spend_state: str | None,
+    spend_cap_hit: bool = False,
+) -> tuple[bool, bool, bool]:
+    """Pure runtime-QC + spend gate shared by cached and fresh evaluation paths."""
+    qc_or_pres_blocked = bool(
+        enforcement_enabled
+        and (
+            str(qc_verdict or "").strip().upper() == "FAIL"
+            or _preservation_blocks(preservation_report)
+        )
+    )
+    spend_paused = bool(spend_cap_hit or str(spend_state or "").strip().lower() == "pause")
+    ready = not (qc_or_pres_blocked or spend_paused)
+    return ready, qc_or_pres_blocked, spend_paused
+
+
+async def _refresh_spend_cap_state(
+    *,
+    settings: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+) -> tuple[str, bool]:
+    """Evaluate mission spend cap against the live cost ledger (fail closed on strict policy)."""
+    from ..llm_cost_ledger import get_mission_token_usage, register_mission_spend_policy
+    from ..sow_store import check_mission_spend_cap, spend_policy_from_contract
+
+    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
+    estimate = feature.get("cost_estimate") if isinstance(feature.get("cost_estimate"), dict) else {}
+    cap_usd = estimate.get("cap_usd")
+    saved_spend = metadata.get("spend_cap")
+    if cap_usd is None and isinstance(saved_spend, dict):
+        cap_usd = saved_spend.get("cap_usd")
+
+    operator_override = (
+        isinstance(saved_spend, dict) and saved_spend.get("operator_override") is True
+    )
+    policy = "continue" if operator_override else spend_policy_from_contract(feature)
+
+    if cap_usd is None:
+        if operator_override:
+            return "over_cap_continue", False
+        if metadata.get("spend_cap_hit") is True or (
+            isinstance(saved_spend, dict) and saved_spend.get("state") == "pause"
+        ):
+            return "pause", False
+        return str(saved_spend.get("state") or "ok") if isinstance(saved_spend, dict) else "ok", False
+
+    cap_val = float(cap_usd)
+    register_mission_spend_policy(
+        mission_id,
+        cap_usd=cap_val,
+        policy=policy,
+        operator_override=operator_override,
+    )
+    strict_pause = policy == "pause" and not operator_override
+    try:
+        if "raise_on_error" in inspect.signature(get_mission_token_usage).parameters:
+            usage = await get_mission_token_usage(
+                settings=settings,
+                mission_id=mission_id,
+                raise_on_error=strict_pause,
+            )
+        else:
+            usage = await get_mission_token_usage(settings=settings, mission_id=mission_id)
+        actual = usage.get("estimated_cost_usd") if isinstance(usage, dict) else None
+        spend_state = check_mission_spend_cap(
+            actual_usd=float(actual) if actual is not None else None,
+            cap_usd=cap_val,
+            policy=policy,
+            strict=strict_pause,
+        )
+        new_spend = {
+            "state": spend_state,
+            "policy": policy,
+            "operator_override": operator_override,
+            "quoted_usd": estimate.get("likely_usd"),
+            "actual_usd": actual,
+            "cap_usd": cap_usd,
+        }
+    except Exception as exc:
+        LOGGER.warning("spend-cap check failed for %s: %s", mission_id, exc)
+        if not strict_pause:
+            existing_state = (
+                str(saved_spend.get("state") or "over_cap_continue")
+                if isinstance(saved_spend, dict)
+                else "over_cap_continue"
+            )
+            return existing_state, False
+        spend_state = "pause"
+        new_spend = {
+            **(dict(saved_spend) if isinstance(saved_spend, dict) else {}),
+            "state": spend_state,
+            "policy": policy,
+            "operator_override": operator_override,
+            "quoted_usd": estimate.get("likely_usd"),
+            "cap_usd": cap_usd,
+            "ledger_error": type(exc).__name__,
+        }
+
+    changed = (new_spend != saved_spend) or (
+        bool(metadata.get("spend_cap_hit")) != (spend_state == "pause")
+    )
+    metadata["spend_cap"] = new_spend
+    metadata["spend_cap_hit"] = spend_state == "pause"
+    return spend_state, changed
+
+
 async def _prepare_runtime_qc(
     *,
     app: Any,
@@ -595,10 +708,6 @@ async def _prepare_runtime_qc(
             cached_qc_assessment = cached_report.get("qc_assessment")
             if not isinstance(cached_qc_assessment, dict):
                 cached_qc_assessment = {}
-            blocked = (
-                _setting_bool(settings, "rqca_enforcement_enabled", False)
-                and cached_qc_assessment.get("qc_verdict") == "FAIL"
-            )
             preservation = cached_report.get("preservation_report")
             if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
                 # Older desktop builds attached an inapplicable baseline to greenfield runs.
@@ -608,15 +717,23 @@ async def _prepare_runtime_qc(
                     _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
                 ) or mission
                 preservation = None
-            blocked = blocked or (
-                _setting_bool(settings, "rqca_enforcement_enabled", False)
-                and _preservation_blocks(preservation)
+            spend_state, spend_changed = await _refresh_spend_cap_state(
+                settings=settings,
+                mission_id=mission.mission_id,
+                metadata=metadata,
             )
-            spend_cap = metadata.get("spend_cap")
-            paused = metadata.get("spend_cap_hit") is True or (
-                isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+            if spend_changed:
+                mission = await asyncio.to_thread(
+                    _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+                ) or mission
+            ready, _blocked, _paused = _evaluate_runtime_qc_gate(
+                enforcement_enabled=_setting_bool(settings, "rqca_enforcement_enabled", False),
+                qc_verdict=cached_qc_assessment.get("qc_verdict"),
+                preservation_report=preservation,
+                spend_state=spend_state,
+                spend_cap_hit=metadata.get("spend_cap_hit") is True,
             )
-            return mission, not (blocked or paused), cached_report
+            return mission, ready, cached_report
 
     generated_output = metadata.get("generated_output")
     if not isinstance(generated_output, dict):
@@ -656,6 +773,23 @@ async def _prepare_runtime_qc(
     target_language = mission.requested_target_language or str(
         generated_output.get("language") or "python"
     )
+    from ..llm_cost_ledger import register_mission_spend_policy
+    from ..sow_store import spend_policy_from_contract
+
+    _fc = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
+    _est = _fc.get("cost_estimate") if isinstance(_fc.get("cost_estimate"), dict) else {}
+    _saved = metadata.get("spend_cap")
+    _cap = _est.get("cap_usd")
+    if _cap is None and isinstance(_saved, dict):
+        _cap = _saved.get("cap_usd")
+    if _cap is not None:
+        _override = isinstance(_saved, dict) and _saved.get("operator_override") is True
+        register_mission_spend_policy(
+            mission.mission_id,
+            cap_usd=float(_cap),
+            policy="continue" if _override else spend_policy_from_contract(_fc),
+            operator_override=_override,
+        )
 
     if not bool(getattr(settings, "rqca_agent_enabled", False)):
         # Still record a testdata manifest when the testdata agent is on, so
@@ -1229,51 +1363,31 @@ async def _prepare_runtime_qc(
         enforcement_enabled
         and _preservation_blocks(preservation_report)
     )
-    blocked = (
-        enforcement_enabled
-        and qc_assessment.get("qc_verdict") == "FAIL"
-    ) or preservation_blocked
-    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    estimate = feature.get("cost_estimate") if isinstance(feature.get("cost_estimate"), dict) else {}
-    cap_usd = estimate.get("cap_usd")
-    try:
-        from ..llm_cost_ledger import get_mission_token_usage
-        from ..sow_store import check_mission_spend_cap, spend_policy_from_contract
-
-        usage = await get_mission_token_usage(settings=settings, mission_id=mission.mission_id)
-        actual = usage.get("estimated_cost_usd")
-        saved_spend = metadata.get("spend_cap")
-        operator_override = (
-            isinstance(saved_spend, dict) and saved_spend.get("operator_override") is True
-        )
-        policy = "continue" if operator_override else spend_policy_from_contract(feature)
-        spend_state = check_mission_spend_cap(
-            actual_usd=float(actual) if actual is not None else None,
-            cap_usd=float(cap_usd) if cap_usd is not None else None,
-            policy=policy,
-        )
-        metadata["spend_cap"] = {
-            "state": spend_state,
-            "policy": policy,
-            "operator_override": operator_override,
-            "quoted_usd": estimate.get("likely_usd"),
-            "actual_usd": actual,
-            "cap_usd": cap_usd,
-        }
-        metadata["spend_cap_hit"] = spend_state == "pause"
+    spend_state, spend_changed = await _refresh_spend_cap_state(
+        settings=settings,
+        mission_id=mission.mission_id,
+        metadata=metadata,
+    )
+    if spend_changed:
         updated = await asyncio.to_thread(
             _pkg().storage.update_mission_metadata,
             settings,
             mission.mission_id,
             metadata,
         )
-        if spend_state == "pause":
-            return updated or mission, False, runtime_qc_report
-    except Exception as exc:
-        LOGGER.warning("spend-cap check failed for %s: %s", mission.mission_id, exc)
+    _ready, blocked, spend_paused = _evaluate_runtime_qc_gate(
+        enforcement_enabled=enforcement_enabled,
+        qc_verdict=qc_assessment.get("qc_verdict"),
+        preservation_report=preservation_report,
+        spend_state=spend_state,
+        spend_cap_hit=metadata.get("spend_cap_hit") is True,
+    )
+    if spend_paused:
+        return updated or mission, False, runtime_qc_report
     if blocked:
         from ..rqca_repair import build_qc_research_dossier
 
+        feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
         escalation_fn = getattr(_pkg(), "build_pm_qc_escalation", None) or build_pm_qc_escalation
         escalation_gate = "preservation" if preservation_blocked else "runtime_qc"
         code_for_dossier = (
