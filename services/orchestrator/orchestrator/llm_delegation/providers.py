@@ -56,6 +56,21 @@ LOGGER = logging.getLogger(__name__)
 # Ordered severity for prompt-injection risk levels (OWASP LLM01).
 _PROMPT_RISK_PRIORITY = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
+_LOGGABLE_PROVIDERS: dict[str, str] = {
+    "anthropic": "anthropic",
+    "gemini": "gemini",
+    "openai": "openai",
+    "chatgpt": "chatgpt",
+    "ollama": "ollama",
+    "vllm": "vllm",
+    "local": "local",
+}
+
+
+def _safe_provider_log_name(provider: str) -> str:
+    """Map provider names to static log-safe literals (CodeQL clear-text guard)."""
+    return _LOGGABLE_PROVIDERS.get(str(provider or "").strip().lower(), "unknown")
+
 
 def check_user_input(text: str, call_context: str) -> bool:
     """OWASP LLM01 — scan a *user-supplied* fragment for prompt injection.
@@ -820,7 +835,7 @@ async def _call_provider(
                     LOGGER.warning(
                         "%s blocked %s/%s call for mission %s (%s)",
                         call_context,
-                        normalized,
+                        _safe_provider_log_name(normalized),
                         model,
                         active_mission_id,
                         reason,
@@ -945,7 +960,9 @@ async def _call_with_recommendation(
     primary_circuit_open = is_circuit_open(provider)
     if primary_circuit_open:
         LOGGER.warning(
-            "%s skipping provider %s — circuit breaker open", call_context, provider
+            "%s skipping provider %s — circuit breaker open",
+            call_context,
+            _safe_provider_log_name(provider),
         )
         parsed = None
     else:
@@ -1005,7 +1022,7 @@ async def _call_with_recommendation(
         LOGGER.warning(
             "%s skipping fallback provider %s — circuit breaker open",
             call_context,
-            fallback_provider,
+            _safe_provider_log_name(fallback_provider),
         )
         return None, provider, model, "primary"
 
