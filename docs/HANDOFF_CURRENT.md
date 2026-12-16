@@ -7,7 +7,13 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-16) - Audit findings `A08`, `A10`, and `A16` closure
+## Start here (2026-12-16) - Supervised Beta UI (`F01`–`F04`, `F12`–`F13`) & audit closure (`A01`–`A16`)
+
+1. **Supervised Beta Mission Control Features (`apps/mission-control`):**
+   - **Requirement Receipts (`/missions/output`):** Added `app/lib/requirement-receipts.ts` (+ `requirement-receipts.test.ts`) and `app/(shell)/missions/output/components/RequirementReceiptsPane.tsx`, wired above `ArtifactMetaPane` in `output/page.tsx` to display per-requirement SOW acceptance status (`Verified` / `Failed` / `Blocked` / `Unverified`), Runtime QC / Baseline / Behavioural gate pills, and direct recovery/change actions.
+   - **Repo Preflight Readiness (`/repo`):** Added `app/lib/repo-readiness.ts` (+ `repo-readiness.test.ts`) and wired the pre-generation Preflight Readiness Check panel into `repo/page.tsx` (detecting primary language maturity tier, manifests, test files, and size/empty warnings before paid generation).
+   - **Decision-First Launch Pad & Scorecard (`/`):** Added `app/lib/recovery-options.ts` (+ `recovery-options.test.ts`), exported `LANGUAGE_MATURITY_ENTRIES` from `app/lib/language.ts`, and added Home quick actions (`New App in PM Chat`, `Import Existing Repo`, `Latest Output`), typed blocker recovery links inside `Needs Attention`, and the 20-language `Supported Languages & Maturity Scorecard` panel in `launch-pad.tsx`.
+2. **Audit Findings `A08`, `A10`, `A16`, CodeQL `#645`, & Sandbox CI:**
 
 1. **`A08` (P1 — Writable compiled test staging & behavioural evidence clarity):**
    - `services/orchestrator/orchestrator/baseline_verification.py` (`_wrap_workspace_test_command`): Keeps `/workspace` mounted `:ro` (preserving `SANDBOX_SECURITY_FLAGS`) and stages compiled/in-place-build languages (`c`/`cpp`/`rust`/`go`/`java`/`csharp`/`zig` or `make`/`cmake`/`mvn`/`gradle`/`dotnet`/`cargo`/`gcc`/`g++`/`cc`) into `/tmp/work` before executing tests.

@@ -158,3 +158,22 @@ export function languageMaturityTier(language: string | null | undefined): Langu
 
 /** Every routed target language, in the matrix's order (Python first). */
 export const SUPPORTED_TARGET_LANGUAGES: readonly string[] = Object.keys(GENERATED_MATURITY);
+
+/** Full generated 20-language maturity rows for scorecard rendering. */
+export const LANGUAGE_MATURITY_ENTRIES: ReadonlyArray<{
+  language: string;
+  tier: string;
+  tier_label: string;
+  extraction: string;
+  test_runner: string;
+  dependency_cache: string;
+  behavioural_equivalence: string;
+}> = Object.entries(GENERATED_MATURITY).map(([language, row]) => ({
+  language,
+  tier: row.tier,
+  tier_label: row.tier_label,
+  extraction: row.extraction,
+  test_runner: row.test_runner,
+  dependency_cache: row.dependency_cache,
+  behavioural_equivalence: row.behavioural_equivalence,
+}));

@@ -1,0 +1,159 @@
+import { describe, expect, it } from "vitest";
+
+import { buildRequirementReceipts } from "./requirement-receipts";
+import type { MissionChainTrace, MissionRecord } from "./types";
+
+function makeMission(overrides: Partial<MissionRecord> = {}): MissionRecord {
+  return {
+    mission_id: "mission-receipt-1",
+    state: "COMPLETE",
+    prompt: "Build ledger service",
+    requested_target_language: "python",
+    metadata: {
+      feature_contract: {
+        schema_version: "feature_contract.v1",
+        title: "Ledger",
+        summary: "Ledger",
+        functional_requirements: ["Deduplicate externalRef entries"],
+        non_functional_requirements: [],
+        acceptance_criteria: ["Reject duplicate externalRef on append"],
+        target_languages: ["python"],
+        estimated_complexity: "low",
+        human_approval_required: false,
+        risk_notes: [],
+        clarifying_questions: [],
+      },
+    },
+    created_at: "2026-12-16T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("buildRequirementReceipts", () => {
+  it("marks acceptance & functional criteria verified for COMPLETE missions with passing QC", () => {
+    const mission = makeMission();
+    const trace = {
+      mission_id: "mission-receipt-1",
+      routing_enforced: true,
+      logicnode_count: 1,
+      events: [],
+      runtime_qc_report: {
+        verdict: "PASS",
+        passed: true,
+        execution_type: "docker_live",
+        language: "python",
+        filename: "app.py",
+        source: "live_execution",
+        qc_assessment: {
+          qc_verdict: "PASS",
+          confidence: "HIGH",
+          findings: [],
+          remediation: [],
+          deployment_safe: true,
+          source: "deterministic",
+        },
+        preservation_report: {
+          verdict: "PRESERVED",
+          reason: "All baseline tests preserved",
+        },
+      },
+      equivalence_report: {
+        schema_version: "equivalence_report.v1",
+        report_id: "eq-1",
+        mission_id: "mission-receipt-1",
+        generated_at: "2026-12-16T00:00:00Z",
+        status: "passed",
+        passed: true,
+        blocking: false,
+        enforcement_enabled: false,
+        risk_level: "low",
+        checks: [],
+        findings: [],
+        evidence_refs: [],
+        source: "deterministic",
+        behavioural_evidence_state: "verified",
+      },
+    } as unknown as MissionChainTrace;
+
+    const summary = buildRequirementReceipts(mission, trace);
+    expect(summary.blocked).toBe(false);
+    expect(summary.gates.runtimeQc.tone).toBe("healthy");
+    expect(summary.gates.preservation.tone).toBe("healthy");
+    expect(summary.gates.behavioural.tone).toBe("healthy");
+    expect(summary.items).toHaveLength(2);
+    expect(summary.items.every((item) => item.status === "verified")).toBe(true);
+  });
+
+  it("marks requirements blocked when completion gate parked mission", () => {
+    const mission = makeMission({
+      state: "VERIFIED",
+      metadata: {
+        ...makeMission().metadata,
+        last_chain_event_type: "MISSION_COMPLETION_BLOCKED",
+        chain_trace: [
+          {
+            event_type: "MISSION_COMPLETION_BLOCKED",
+            details: { gate: "preservation", reason: "2 baseline tests regressed" },
+          },
+        ],
+      },
+    });
+    const summary = buildRequirementReceipts(mission, null);
+    expect(summary.blocked).toBe(true);
+    expect(summary.blockReason).toContain("2 baseline tests regressed");
+    expect(summary.items.every((item) => item.status === "blocked")).toBe(true);
+  });
+
+  it("marks requirements failed when runtime QC fails and unverified on dry-run", () => {
+    const mission = makeMission({ state: "VERIFIED" });
+    const failedTrace = {
+      mission_id: "mission-receipt-1",
+      routing_enforced: true,
+      logicnode_count: 1,
+      events: [],
+      runtime_qc_report: {
+        verdict: "FAIL",
+        passed: false,
+        execution_type: "docker_live",
+        language: "python",
+        filename: "app.py",
+        source: "live_execution",
+        qc_assessment: {
+          qc_verdict: "FAIL",
+          confidence: "HIGH",
+          findings: ["AssertionError"],
+          remediation: [],
+          deployment_safe: false,
+          source: "deterministic",
+        },
+      },
+    } as unknown as MissionChainTrace;
+
+    const failed = buildRequirementReceipts(mission, failedTrace);
+    expect(failed.gates.runtimeQc.tone).toBe("critical");
+    expect(failed.items.every((item) => item.status === "failed")).toBe(true);
+
+    const dryRunTrace = {
+      ...failedTrace,
+      runtime_qc_report: {
+        verdict: "DRY_RUN",
+        passed: false,
+        execution_type: "dry_run",
+        language: "python",
+        filename: "app.py",
+        source: "live_execution",
+        qc_assessment: {
+          qc_verdict: "ADVISORY",
+          confidence: "LOW",
+          findings: [],
+          remediation: [],
+          deployment_safe: false,
+          source: "advisory",
+        },
+      },
+    } as unknown as MissionChainTrace;
+    const unverified = buildRequirementReceipts(mission, dryRunTrace);
+    expect(unverified.gates.runtimeQc.tone).toBe("warning");
+    expect(unverified.items.every((item) => item.status === "unverified")).toBe(true);
+  });
+});

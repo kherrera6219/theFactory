@@ -20,6 +20,7 @@ import {
   officialMissionTypeFromRepoChoice,
 } from "../../lib/chat-repo-import";
 import { formatDateTime } from "../../lib/format";
+import { assessRepoReadiness } from "../../lib/repo-readiness";
 import { sanitizeUserText } from "../../lib/security";
 import type { RepoImportResponse, RepoReviewResponse, ReviewApprovalReceipt } from "../../lib/types";
 
@@ -129,6 +130,8 @@ export default function RepoImportPage() {
     }
     return files.filter((item) => item.path.toLowerCase().includes(normalizedFilter));
   }, [files, normalizedFilter]);
+
+  const readinessReport = useMemo(() => assessRepoReadiness(files), [files]);
 
   function resetReviewGate() {
     setApprovalReceipt(null);
@@ -762,6 +765,40 @@ export default function RepoImportPage() {
               Selected: {selectedFiles.length} files - {selectedLines} estimated lines - Overlays: include{" "}
               {overlayCounts.include}, reference {overlayCounts.reference}, exclude {overlayCounts.exclude}
             </p>
+            <div
+              data-testid="repo-preflight-readiness"
+              style={{
+                marginTop: "0.65rem",
+                padding: "0.75rem",
+                border: "1px solid var(--color-border)",
+                borderRadius: "var(--radius-sm)",
+                background: "var(--color-surface-offset)",
+              }}
+            >
+              <p style={{ margin: "0 0 0.35rem", fontWeight: 600, fontSize: "0.85rem" }}>
+                Preflight Readiness Check:{" "}
+                {readinessReport.primaryLanguage
+                  ? `${readinessReport.primaryLanguage} (${readinessReport.maturityTier?.tier ?? "Unmapped tier"})`
+                  : "Unrecognized primary language"}
+              </p>
+              <p className="help-text" style={{ margin: 0 }}>
+                Included: {readinessReport.includedCount} · Excluded: {readinessReport.excludedCount} ·{" "}
+                Manifests: {readinessReport.detectedManifests.length > 0 ? readinessReport.detectedManifests.join(", ") : "None"} ·{" "}
+                Tests: {readinessReport.detectedTestFiles.length} · Size: {formatBytes(readinessReport.totalBytes)}
+              </p>
+              {readinessReport.maturityTier ? (
+                <p className="help-text" style={{ margin: "0.25rem 0 0" }}>
+                  Toolchain: {readinessReport.maturityTier.label}
+                </p>
+              ) : null}
+              {readinessReport.warnings.length > 0 ? (
+                <ul style={{ margin: "0.4rem 0 0", paddingLeft: "1.1rem", fontSize: "0.8rem", color: "#eab308" }}>
+                  {readinessReport.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           </>
         )}
       </Panel>

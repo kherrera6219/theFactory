@@ -7,6 +7,7 @@ import { PageHeader } from "../components/page-header";
 import { Panel } from "../components/panel";
 import { EmptyState, MetricCard, StatusBadge, SystemMessage } from "../components/status";
 import { humanizeState, normalizeState } from "../lib/format";
+import { LANGUAGE_MATURITY_ENTRIES } from "../lib/language";
 import {
   completionBlockReason,
   isCompletionBlocked,
@@ -15,6 +16,7 @@ import {
   shortMissionId,
   withoutSystemMissions,
 } from "../lib/mission-status";
+import { buildRecoveryAction } from "../lib/recovery-options";
 import { useLastRefreshed } from "../lib/use-last-refreshed";
 import {
   getGatewayHealth,
@@ -99,6 +101,19 @@ export default function LaunchPad() {
     [missions],
   );
 
+  const latestCompleteMission = useMemo(
+    () => missions.find((mission) => normalizeState(mission.state) === "COMPLETE") ?? null,
+    [missions],
+  );
+  const maturityGroups = useMemo(() => {
+    const groups = new Map<string, typeof LANGUAGE_MATURITY_ENTRIES>();
+    for (const entry of LANGUAGE_MATURITY_ENTRIES) {
+      const list = groups.get(entry.tier) ?? [];
+      groups.set(entry.tier, [...list, entry]);
+    }
+    return Array.from(groups.entries());
+  }, []);
+
   const loadData = useCallback(async (isInitial = false) => {
     if (isInitial) {
       setLoading(true);
@@ -154,6 +169,24 @@ export default function LaunchPad() {
         eyebrow="Home"
         title="Launch Pad"
         description="Open mission control and assess system health before launching the next mission."
+        actions={
+          <div className="inline-actions">
+            <Link href="/chat" className="primary-button shell-link-button">
+              New App in PM Chat
+            </Link>
+            <Link href="/repo" className="secondary-button shell-link-button">
+              Import Existing Repo
+            </Link>
+            {latestCompleteMission ? (
+              <Link
+                href={`/missions/output?id=${encodeURIComponent(latestCompleteMission.mission_id)}`}
+                className="secondary-button shell-link-button"
+              >
+                Latest Output
+              </Link>
+            ) : null}
+          </div>
+        }
       />
 
       <Panel
@@ -227,6 +260,7 @@ export default function LaunchPad() {
             {attentionMissions.slice(0, 8).map((mission) => {
               const reason = completionBlockReason(mission);
               const failed = normalizeState(mission.state) === "FAILED";
+              const recovery = buildRecoveryAction(mission);
               return (
                 <li key={mission.mission_id}>
                   <div className="attention-list-main">
@@ -242,6 +276,15 @@ export default function LaunchPad() {
                     <span>
                       {failed ? missionFailureReason(mission) ?? "The mission failed." : reason?.reason}
                     </span>
+                    {recovery.kind !== "none" ? (
+                      <Link
+                        href={recovery.href}
+                        className="secondary-button shell-link-button"
+                        style={{ marginLeft: "auto", fontSize: "0.78rem", padding: "0.2rem 0.55rem" }}
+                      >
+                        {recovery.label}
+                      </Link>
+                    ) : null}
                   </p>
                 </li>
               );
@@ -313,6 +356,39 @@ export default function LaunchPad() {
             ))}
           </ul>
         )}
+      </Panel>
+
+      <Panel
+        title="Supported Languages & Maturity Scorecard"
+        description={`Runtime coverage across all ${LANGUAGE_MATURITY_ENTRIES.length} specialist toolchains.`}
+      >
+        <div className="stack-gap">
+          {maturityGroups.map(([tier, entries]) => (
+            <div key={tier}>
+              <p className="help-text" style={{ marginBottom: "0.35rem", fontWeight: 600 }}>
+                {tier} ({entries.length})
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                {entries.map((entry) => (
+                  <span
+                    key={entry.language}
+                    title={`${entry.extraction} · tests: ${entry.test_runner} · equiv: ${entry.behavioural_equivalence}`}
+                    style={{
+                      border: "1px solid var(--color-border)",
+                      borderRadius: "var(--radius-sm)",
+                      padding: "0.2rem 0.5rem",
+                      fontSize: "0.78rem",
+                      background: "var(--color-surface-offset)",
+                    }}
+                  >
+                    <strong>{entry.language}</strong>{" "}
+                    <span className="muted">({entry.extraction.split("+")[0].trim()})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
       </Panel>
 
       <Panel title="Operational Shortcuts">

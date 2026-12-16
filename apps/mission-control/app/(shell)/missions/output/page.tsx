@@ -8,6 +8,7 @@ import { OutputHeader } from './components/OutputHeader';
 import { FileTreePane } from './components/FileTreePane';
 import { CodeViewerPane } from './components/CodeViewerPane';
 import { ArtifactMetaPane } from './components/ArtifactMetaPane';
+import { RequirementReceiptsPane } from './components/RequirementReceiptsPane';
 import { EmptyState, SystemMessage } from '../../../components/status';
 import {
   approveReviewArtifact,
@@ -305,7 +306,14 @@ function OutputPageContent() {
           workspaceDiffText={workspaceDiff?.diff ?? null}
         />
 
-        <ArtifactMetaPane artifact={activeArtifact} chainTrace={chainTrace} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+          <RequirementReceiptsPane
+            missionId={missionId}
+            mission={mission}
+            chainTrace={chainTrace}
+          />
+          <ArtifactMetaPane artifact={activeArtifact} chainTrace={chainTrace} />
+        </div>
       </div>
     </div>
   );

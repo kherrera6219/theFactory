@@ -22,7 +22,8 @@ as current work.
 - [x] `A09`, `A11`, `A12`, `A13`, `A14` (P1–P2) — Decode percent-encoded `file://` URIs safely (`workspace.py`), clamp Milvus `_point_id` to 63-bit `INT64` and keep post-warmup bounded `milvus_ready()` probes (`milvus_store.py`), bind ECDSA CycloneDX SBOM signatures to `missionId` + `artifactSha256` (`deploy_exporter.py`), and convert `PATCH /missions/{id}` to atomic row-locked `merge_mission_metadata_fields` (`storage_missions.py`).
 - [x] `A10` & `A16` (P1–P2) — Enforce atomic pre-call spend reservations (`llm_cost_ledger.py`, `providers.py`), fail-closed `strict` spend caps & cached-QC live ledger refresh (`sow_store.py`, `phases_runtime.py`), shared `_evaluate_runtime_qc_gate` decision helper, and `ASYNC240` async staging extractions (`equivalence_execution.py`, `rqca_agent.py`, `sandbox_exec.py`, `tests/services/test_audit_a08_a10_a16.py`).
 - [x] `A15` — Live-verified `/repo` (`Local Folder` & `Git URL` validation), `/missions/output` (`COMPLETE` vs `Blocked: Preservation` + exports), `/alerts`, and rebuilt Docker Compose + Windows NSIS desktop installer.
-- [ ] Feature Roadmap (`F01`–`F20`) — Proposed multi-week feature expansion in [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) Phases 4–8 and [20 future features](FUTURE_FEATURES_2026-12-12.md).
+- [x] Supervised Beta Phases 1–3 UI (`F01`–`F04`, `F12`–`F13`) — Added Output `RequirementReceiptsPane` (`requirement-receipts.ts`), `/repo` Preflight Readiness Check (`repo-readiness.ts`), Home quick actions, typed recovery links (`recovery-options.ts`), and the 20-language Maturity Scorecard (`launch-pad.tsx`), with Vitest coverage (`50` files, `286` tests).
+- [ ] Feature Roadmap (`F05`–`F11`, `F14`–`F20`) — Multi-week feature expansion in [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) Phases 4–8 and [20 future features](FUTURE_FEATURES_2026-12-12.md).
 
 ## Current Status
 
