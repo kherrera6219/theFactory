@@ -198,6 +198,8 @@ async def generate_pm_delivery_summary(
     build_artifacts: list[dict[str, Any]],
     feature_contract: dict[str, Any],
     mission_contract: dict[str, Any],
+    runtime_qc_report: dict[str, Any] | None = None,
+    preservation_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """PM Agent produces a final delivery summary for completed missions."""
     recommendation = _pkg()._agent_recommendation("AGENT-01-PM")
@@ -250,15 +252,37 @@ async def generate_pm_delivery_summary(
         if isinstance(primary_artifact, dict)
         else None
     )
+    qc_verdict = str((runtime_qc_report or {}).get("verdict") or "").strip().upper()
+    qc_assessment_verdict = (
+        str(((runtime_qc_report or {}).get("qc_assessment") or {}).get("qc_verdict") or "")
+        .strip()
+        .upper()
+    )
+    pres_verdict = str((preservation_report or {}).get("verdict") or "").strip().upper()
+    evidence_parts: list[str] = []
+    if qc_verdict or qc_assessment_verdict:
+        evidence_parts.append(
+            f"Runtime QC: execution={qc_verdict or 'UNKNOWN'}, assessment={qc_assessment_verdict or 'UNKNOWN'}"
+        )
+    if pres_verdict:
+        evidence_parts.append(f"Baseline preservation: {pres_verdict}")
+    verification_evidence_line = (
+        f"Verified gate evidence: {'; '.join(evidence_parts)}\n"
+        if evidence_parts
+        else ""
+    )
 
     prompt = (
         "You are AGENT-01-PM. The mission is complete. Produce a concise "
         "operator delivery summary tied to acceptance criteria and artifacts.\n"
         f"Recommended model: {provider}/{model}\n"
+        "The runtime sandbox already unpacks multi-file ## FILE bundles onto disk before running compilers and tests. "
+        "Do not mark compile or test acceptance criteria as unmet when Runtime QC or Baseline Preservation already passed.\n"
         "Return only JSON. No markdown.\n\n"
         f"Mission: {_clean_text(contract_summary, max_length=300)}\n"
         f"Primary artifact: {filename} ({artifact_type or 'none'}, {language})\n"
         f"Artifact count: {len(build_artifacts)}\n"
+        f"{verification_evidence_line}"
         f"Output preview:\n{_clean_text(code_preview, max_length=600)}\n"
         f"Acceptance criteria: {json.dumps(_string_list(criteria, limit=6))}\n\n"
         "Required JSON keys:\n"
@@ -1039,6 +1063,7 @@ async def generate_integration_tests(
         "Include nominal happy-path tests, boundary-value tests, empty/null input tests, and malformed/adversarial input tests.\n"
         "Every test MUST contain real, non-vacuous assertions (never write `assert True` or `expect(true).toBe(true)`).\n"
         "Never assert on build/project metadata files on disk (`.csproj`, `Cargo.toml`, `build.gradle.kts`, `package.json`, `go.mod`) because the offline sandbox compiles and runs source/test files in an isolated temp directory.\n"
+        "Never import an existing test file and invoke its test_* functions directly via reflection (for example, getattr(mod, name)() crashes on @pytest.mark.parametrize or fixture-injected tests). Import the application module under test and write standalone tests directly.\n"
         "If the artifact is an interactive game or a process that does not exit, "
         "write unit tests of extractable logic (collision, score, movement) — "
         "do not spawn the interactive process.\n"

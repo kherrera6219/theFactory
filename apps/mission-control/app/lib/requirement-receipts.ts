@@ -120,11 +120,17 @@ export function buildRequirementReceipts(
     .toLowerCase();
   const equivalencePassed =
     Boolean(equivalenceReport?.passed) || equivalenceStatus === "passed";
+  const behaviouralEnforced = Boolean(
+    (equivalenceReport as Record<string, unknown> | null)?.behavioural_enforcement_enabled,
+  );
   let behaviouralGate: GateReceiptSummary;
   if (behaviouralState === "verified" || behaviouralState === "passed") {
     behaviouralGate = { label: "Verified", tone: "healthy" };
   } else if (behaviouralState === "failed") {
-    behaviouralGate = { label: "Failed", tone: "critical" };
+    behaviouralGate =
+      !behaviouralEnforced && missionState === "COMPLETE"
+        ? { label: "Advisory (Failed)", tone: "warning" }
+        : { label: "Failed", tone: "critical" };
   } else if (behaviouralState === "unavailable" || behaviouralState === "skipped") {
     behaviouralGate = { label: "Unavailable", tone: "warning" };
   } else if (equivalencePassed) {

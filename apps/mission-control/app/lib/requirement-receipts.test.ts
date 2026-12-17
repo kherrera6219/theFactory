@@ -190,4 +190,66 @@ describe("buildRequirementReceipts", () => {
     expect(summary.gates.behavioural.label).toBe("Contract Passed");
     expect(summary.items.every((item) => item.status === "verified")).toBe(true);
   });
+
+  it("treats unenforced behavioural failure as advisory on COMPLETE builds and critical when enforced", () => {
+    const passingQc = {
+      verdict: "PASS",
+      passed: true,
+      execution_type: "docker_live",
+      language: "python",
+      filename: "csv_stats.py",
+      source: "live_execution",
+      qc_assessment: {
+        qc_verdict: "PASS",
+        confidence: "HIGH",
+        findings: [],
+        remediation: [],
+        deployment_safe: true,
+        source: "deterministic",
+      },
+    };
+    const advisoryMission = makeMission({
+      state: "COMPLETE",
+      metadata: {
+        ...makeMission().metadata,
+        runtime_qc_report: passingQc,
+        equivalence_report: {
+          schema_version: "equivalence_report.v1",
+          report_id: "eq-advisory",
+          mission_id: "mission-receipt-1",
+          generated_at: "2026-12-16T00:00:00Z",
+          status: "review_required",
+          passed: false,
+          blocking: false,
+          enforcement_enabled: false,
+          behavioural_enforcement_enabled: false,
+          risk_level: "low",
+          checks: [],
+          findings: [],
+          evidence_refs: [],
+          source: "deterministic",
+          behavioural: { status: "failed" },
+        },
+      },
+    });
+    const advisory = buildRequirementReceipts(advisoryMission, null);
+    expect(advisory.gates.behavioural.label).toBe("Advisory (Failed)");
+    expect(advisory.gates.behavioural.tone).toBe("warning");
+    expect(advisory.items.every((item) => item.status === "verified")).toBe(true);
+
+    const enforcedMission = makeMission({
+      state: "COMPLETE",
+      metadata: {
+        ...advisoryMission.metadata,
+        equivalence_report: {
+          ...(advisoryMission.metadata?.equivalence_report as Record<string, unknown>),
+          behavioural_enforcement_enabled: true,
+        },
+      },
+    });
+    const enforced = buildRequirementReceipts(enforcedMission, null);
+    expect(enforced.gates.behavioural.label).toBe("Failed");
+    expect(enforced.gates.behavioural.tone).toBe("critical");
+    expect(enforced.items.every((item) => item.status === "failed")).toBe(true);
+  });
 });

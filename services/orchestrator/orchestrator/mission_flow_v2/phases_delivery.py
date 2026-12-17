@@ -113,6 +113,16 @@ async def _prepare_delivery_summary(
         build_artifacts=build_artifacts,
         feature_contract=metadata.get("feature_contract") or {},
         mission_contract=mission_contract,
+        runtime_qc_report=(
+            metadata.get("runtime_qc_report")
+            if isinstance(metadata.get("runtime_qc_report"), dict)
+            else None
+        ),
+        preservation_report=(
+            metadata.get("preservation_report")
+            if isinstance(metadata.get("preservation_report"), dict)
+            else None
+        ),
     )
     is_degraded = (
         bool(metadata.get("generation_degraded"))
