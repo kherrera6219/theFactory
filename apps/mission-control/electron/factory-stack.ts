@@ -111,11 +111,16 @@ export function localImageCandidates(image: string, tag: string): string[] {
     if (image.includes(`thefactory-${svc}`)) {
       candidates.push(`thefactory-${svc}:${tag}`);
       candidates.push(`thefactory-${svc}:latest`);
+      candidates.push(`thefactory-app-${svc}:latest`);
       candidates.push(`thefactory/${svc}:${tag}`);
       candidates.push(`thefactory/${svc}:latest`);
       candidates.push(`deploy-${svc}:latest`);
       candidates.push(`deploy-${svc}`);
       if (svc === "pod-worker") {
+        candidates.push("thefactory-app-pod-a-worker:latest");
+        candidates.push("thefactory-app-pod-b-worker:latest");
+        candidates.push("thefactory-app-pod-c-worker:latest");
+        candidates.push("thefactory-app-pod-d-worker:latest");
         candidates.push("deploy-pod-a-worker:latest");
         candidates.push("deploy-pod-a-worker");
         candidates.push("deploy-pod-b-worker:latest");

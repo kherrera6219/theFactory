@@ -857,7 +857,7 @@ export default function SettingsPage() {
             <p className="mono-id">
               {isElectron()
                 ? (appVersion ?? "…")
-                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "dev")}
+                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "2.0.0")}
             </p>
           </div>
         </div>
