@@ -51,7 +51,7 @@ out/
 # Runtime outputs
 backups/
 MagicMock/
-output/
+/output/
 .dep-cache/
 
 # Generated test/lint/coverage artifacts (produced by CI and local runs)
