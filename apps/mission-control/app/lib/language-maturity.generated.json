@@ -29,7 +29,7 @@
       "tier": "Tier 1",
       "tier_label": "Tier 1 — Full Production",
       "extraction": "ast/structural + tree-sitter",
-      "test_runner": "toolchain built-in (go test)",
+      "test_runner": "vendored (thefactory/sandbox-test-go:1)",
       "dependency_cache": "golang",
       "behavioural_equivalence": "process/CLI"
     },
@@ -75,17 +75,17 @@
     },
     "c": {
       "tier": "Tier 2",
-      "tier_label": "Tier 2 — Standard (no dep cache)",
+      "tier_label": "Tier 2 — Standard",
       "extraction": "tree-sitter/structural + regex",
-      "test_runner": "compile/run only",
+      "test_runner": "stdlib/runtime built-in",
       "dependency_cache": "none",
       "behavioural_equivalence": "process/CLI"
     },
     "cpp": {
       "tier": "Tier 2",
-      "tier_label": "Tier 2 — Standard (no dep cache)",
+      "tier_label": "Tier 2 — Standard",
       "extraction": "tree-sitter/structural + regex",
-      "test_runner": "compile/run only",
+      "test_runner": "stdlib/runtime built-in",
       "dependency_cache": "none",
       "behavioural_equivalence": "process/CLI"
     },

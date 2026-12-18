@@ -333,7 +333,14 @@ def test_go_resolve_test_command_uses_build_not_go_test() -> None:
         language="go",
         settings=SimpleNamespace(rqca_test_command_template="", sandbox_vendored_test_images_enabled=True),
     )
-    assert cmd is None
+    assert cmd == "/opt/factory/run-tests /workspace/main.go test_main.go"
+    disabled_cmd = rqca_agent._resolve_test_command(
+        filename="main.go",
+        test_filename="test_main.go",
+        language="go",
+        settings=SimpleNamespace(rqca_test_command_template="", sandbox_vendored_test_images_enabled=False),
+    )
+    assert disabled_cmd is None
 
 
 def test_sliced_codegen_preserves_primary_source_filename(monkeypatch) -> None:

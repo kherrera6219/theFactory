@@ -16,14 +16,14 @@ equivalence subsystems. The PM Agent cites this table when recommending PORT tar
 | `python` | Tier 1 — Full Production | ast + regex | `python:3.11-slim` | vendored (thefactory/sandbox-test-python:1) | pypi | direct-call + process | direct-call + process equivalence |
 | `javascript` | Tier 1 — Full Production | ast/structural + tree-sitter | `node:20-slim` | vendored (thefactory/sandbox-test-node:1) | npm | direct-call + process | direct-call + process equivalence |
 | `typescript` | Tier 1 — Full Production | ast/structural + tree-sitter | `denoland/deno:latest@sha256:b429777c3dcff34a6488f365a1537db1640b2d48379b60f5e6206be034472463` | vendored (thefactory/sandbox-test-node:1) | npm | direct-call + process | direct-call + process equivalence |
-| `go` | Tier 1 — Full Production | ast/structural + tree-sitter | `golang:1.22-bookworm` | toolchain built-in (go test) | golang | process/CLI | process/CLI equivalence |
+| `go` | Tier 1 — Full Production | ast/structural + tree-sitter | `golang:1.22-bookworm` | vendored (thefactory/sandbox-test-go:1) | golang | process/CLI | process/CLI equivalence |
 | `rust` | Tier 1 — Full Production | tree-sitter/structural + regex | `rust:1.78-slim-bookworm` | toolchain built-in (cargo test) | cargo | process/CLI | process/CLI equivalence |
 | `java` | Tier 1 — Full Production | ast/structural + tree-sitter | `eclipse-temurin:21-jdk` | vendored (thefactory/sandbox-test-java:1) | maven | process/CLI | process/CLI equivalence |
 | `csharp` | Tier 1 — Full Production | tree-sitter/structural + regex | `thefactory/sandbox-csharp:1` | vendored (thefactory/sandbox-csharp:1) | nuget | process/CLI | process/CLI equivalence |
 | `kotlin` | Tier 1 — Full Production | tree-sitter/structural + regex | `thefactory/sandbox-test-kotlin:1` | vendored (thefactory/sandbox-test-kotlin:1) | maven | process/CLI | third-party community runtime image; process/CLI equivalence |
 | `scala` | Tier 1 — Full Production | tree-sitter/structural + regex | `sbtscala/scala-sbt:eclipse-temurin-jammy-21.0.2_13_1.9.9_3.4.0@sha256:6a1a1c8f9881cf4d2b9963cb9945e6209087538e79d9237072c6ef09ca4c3ef6` | vendored (thefactory/sandbox-test-scala:1) | maven | process/CLI | third-party community runtime image; process/CLI equivalence |
-| `c` | Tier 2 — Standard (no dep cache) | tree-sitter/structural + regex | `gcc:13-bookworm` | compile/run only | none | process/CLI | process/CLI equivalence |
-| `cpp` | Tier 2 — Standard (no dep cache) | tree-sitter/structural + regex | `gcc:13-bookworm` | compile/run only | none | process/CLI | process/CLI equivalence |
+| `c` | Tier 2 — Standard | tree-sitter/structural + regex | `gcc:13-bookworm` | stdlib/runtime built-in | none | process/CLI | process/CLI equivalence |
+| `cpp` | Tier 2 — Standard | tree-sitter/structural + regex | `gcc:13-bookworm` | stdlib/runtime built-in | none | process/CLI | process/CLI equivalence |
 | `php` | Tier 1 — Full Production | tree-sitter/structural + regex | `php:8.3-cli` | vendored (thefactory/sandbox-test-php:1) | composer | process/CLI | process/CLI equivalence |
 | `ruby` | Tier 1 — Full Production | tree-sitter/structural + regex | `ruby:3.3-slim` | stdlib/runtime built-in | gem | process/CLI | process/CLI equivalence |
 | `r` | Tier 2 — Standard | regex | `r-base:4.4.1` | vendored (thefactory/sandbox-test-r:1) | none | process/CLI | process/CLI equivalence |
