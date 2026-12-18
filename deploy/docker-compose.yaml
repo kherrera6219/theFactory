@@ -372,6 +372,13 @@ services:
       context: ./sandbox-images/mathematica
     entrypoint: ["true"]
 
+  sandbox-test-go:
+    profiles: ["sandbox-images"]
+    image: thefactory/sandbox-test-go:1
+    build:
+      context: ./sandbox-images/go
+    entrypoint: ["true"]
+
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.1.1
     environment:
@@ -413,7 +420,7 @@ services:
       SANDBOX_WORKSPACE_ROOT: /sandbox-workspace
       SANDBOX_WORKSPACE_HOST_ROOT: ${SANDBOX_WORKSPACE_HOST_ROOT:-${COMPOSE_PROJECT_DIR:-..}/.sandbox-workspace}
       SANDBOX_DEPS_ROOT: /dep-cache
-      SANDBOX_DEPS_HOST_ROOT: ${SANDBOX_DEPS_HOST_ROOT:-dep-cache}
+      SANDBOX_DEPS_HOST_ROOT: ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-${COMPOSE_PROJECT_DIR:-..}/.sandbox-workspace}/dep-cache}
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/sandbox-workspace/workspaces}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
       DOCKER_HOST: tcp://docker-proxy:2375
@@ -428,7 +435,7 @@ services:
       # Scoped to this service only. Every container it launches carries
       # SANDBOX_SECURITY_FLAGS. Do not extend this pattern to other services.
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace
-      - dep-cache:/dep-cache:ro
+      - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache:ro
     healthcheck:
       test:
         [
@@ -457,6 +464,8 @@ services:
         "8025",
       ]
     environment:
+      HOME: /tmp
+      PIP_CACHE_DIR: /tmp/pip-cache
       DEP_CACHE_ROOT: /dep-cache
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/sandbox-workspace/workspaces}
       DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL: ${DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL:-}
@@ -465,7 +474,7 @@ services:
       - hgr-network
     volumes:
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace:ro
-      - dep-cache:/dep-cache
+      - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache
     healthcheck:
       test:
         [
@@ -642,7 +651,7 @@ services:
       # Workspace only — docker.sock is mounted on sandbox-runner, not here.
       # Must resolve to the same directory as SANDBOX_WORKSPACE_HOST_ROOT.
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace
-      - dep-cache:/dep-cache:ro
+      - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache:ro
     ports:
       - "${ORCHESTRATOR_HOST_BIND:-127.0.0.1}:${ORCHESTRATOR_HOST_PORT:-8101}:8001"
     depends_on:

@@ -750,6 +750,10 @@ export default function SettingsPage() {
             ? `Current selection: ${activeLlmRouteSlot.provider} / ${activeLlmRouteSlot.model}.`
             : "No vault override set — using the runtime's .env default."}
         </p>
+        <p className="help-text">
+          Opt-in evidence recommendations remain advisory only: manual selection above always takes
+          precedence and thin or policy-excluded providers never auto-switch your active route.
+        </p>
         {routeMessage && (
           <SystemMessage tone="success" title="Primary provider updated">
             {routeMessage}

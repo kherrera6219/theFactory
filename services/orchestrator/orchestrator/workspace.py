@@ -342,6 +342,7 @@ class MissionWorkspace:
         display_name: str | None = None,
         source_ref: str = "main",
         subdirectory: str = DEFAULT_SUBDIRECTORY,
+        strip_common_prefix: bool = True,
         settings: Any = None,
     ) -> MissionWorkspace:
         """Unpack a ZIP safely into a fresh workspace and commit a ``baseline`` branch."""
@@ -394,7 +395,11 @@ class MissionWorkspace:
                     )
                 extracted_items.append((clean_name, data))
 
-        prefix = _detect_common_root_prefix([name for name, _ in extracted_items])
+        prefix = (
+            _detect_common_root_prefix([name for name, _ in extracted_items])
+            if strip_common_prefix
+            else ""
+        )
         for raw_rel, data in extracted_items:
             stripped_rel = raw_rel[len(prefix) :] if prefix and raw_rel.startswith(prefix) else raw_rel
             if not stripped_rel:
@@ -615,6 +620,41 @@ class MissionWorkspace:
             branch_name=branch_name,
             metadata=meta,
         )
+
+    @classmethod
+    def restore_version_to_new_workspace(
+        cls,
+        source_ws: MissionWorkspace,
+        *,
+        target_commit: str,
+        new_workspace_id: str | None = None,
+        root: Path | None = None,
+        display_name: str | None = None,
+        settings: Any = None,
+    ) -> MissionWorkspace:
+        """Restore *target_commit* from *source_ws* into a brand-new disposable workspace."""
+        commit_ref = str(target_commit or "").strip()
+        if not commit_ref or commit_ref.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", commit_ref):
+            raise WorkspaceSecurityError(f"Unsafe target_commit ref: {target_commit!r}")
+        archive_proc = _run_git(
+            source_ws.workspace_dir,
+            ["archive", "--format=zip", commit_ref],
+            text=False,
+        )
+        target_ws_id = new_workspace_id or f"restore-{source_ws.workspace_id[:32]}-{uuid.uuid4().hex[:8]}"
+        restored = cls.create_from_zip(
+            bytes(archive_proc.stdout),
+            workspace_id=target_ws_id,
+            root=root or source_ws.root,
+            display_name=display_name or f"{source_ws.workspace_id}@{commit_ref[:12]}",
+            source_ref=commit_ref,
+            strip_common_prefix=False,
+            settings=settings,
+        )
+        restored.metadata["restored_from_workspace_id"] = source_ws.workspace_id
+        restored.metadata["restored_from_commit"] = commit_ref
+        cls._write_meta_file(restored.workspace_dir, restored.metadata)
+        return restored
 
     @classmethod
     def _init_baseline_repo(
@@ -1125,4 +1165,75 @@ def sync_generated_output_to_workspace(
     )
     metadata["workspace"] = ws_meta
     return ws
+
+
+_MIGRATION_PATH_RE = re.compile(r"(^|/)(migrations?|db/migrate|alembic|flyway)/|\.sql$", re.IGNORECASE)
+
+
+def build_version_restore_plan(
+    *,
+    version_record: dict[str, Any],
+    workspace_files: list[str] | None = None,
+    migration_files: list[str] | None = None,
+    tested_recovery_migrations: list[str] | set[str] | None = None,
+    external_effects: list[dict[str, Any] | str] | None = None,
+) -> dict[str, Any]:
+    """Return separate code, data, and external-effects plans for restoring *version_record*."""
+    target_commit = str(version_record.get("git_commit") or version_record.get("version_id") or "")
+    code_plan = {
+        "reversible": bool(target_commit),
+        "target_commit": target_commit,
+        "workspace_mode": "new_disposable_workspace",
+        "preserves_current_pointer": True,
+        "note": "Restores target revision files into a new disposable workspace without altering the current accepted pointer.",
+    }
+
+    explicit_migrations = [str(p).replace("\\", "/") for p in (migration_files or []) if str(p or "").strip()]
+    discovered_migrations = [
+        str(p).replace("\\", "/")
+        for p in (workspace_files or [])
+        if str(p or "").strip() and _MIGRATION_PATH_RE.search(str(p).replace("\\", "/"))
+    ]
+    all_migrations = sorted(set(explicit_migrations + discovered_migrations))
+    tested_set = {str(p).replace("\\", "/") for p in (tested_recovery_migrations or []) if str(p or "").strip()}
+    untested_migrations = [m for m in all_migrations if m not in tested_set]
+
+    if untested_migrations:
+        data_plan: dict[str, Any] = {
+            "reversible": False,
+            "migration_files": all_migrations,
+            "untested_recovery_files": untested_migrations,
+            "reason": "Schema change without tested recovery is not reversible.",
+        }
+    elif all_migrations:
+        data_plan = {
+            "reversible": True,
+            "migration_files": all_migrations,
+            "untested_recovery_files": [],
+            "reason": "All detected schema migrations have tested recovery procedures.",
+        }
+    else:
+        data_plan = {
+            "reversible": True,
+            "migration_files": [],
+            "untested_recovery_files": [],
+            "reason": "No schema migrations detected.",
+        }
+
+    effects_list = list(external_effects or [])
+    external_effects_plan = {
+        "reversible": len(effects_list) == 0,
+        "effects": effects_list,
+        "note": (
+            "External side effects require manual verification or compensating action."
+            if effects_list
+            else "No external side effects recorded."
+        ),
+    }
+
+    return {
+        "code_plan": code_plan,
+        "data_plan": data_plan,
+        "external_effects_plan": external_effects_plan,
+    }
 

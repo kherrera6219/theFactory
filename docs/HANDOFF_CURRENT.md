@@ -1,11 +1,47 @@
 # Current Handoff
 
-Document version: 2026.12.16
-Last updated: 2026-12-16
+Document version: 2026.12.18
+Last updated: 2026-12-18
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
+
+## Start here (2026-12-18) - `v2.0.0` Live Stack, UI, V012 API & 6/7 Brownfield Benchmark Verification
+
+1. **Desktop App & Live Docker Stack Verification (`theFactory-MissionControl-Setup-2.0.0.exe`):**
+   - Uninstalled prior version (`0.1.0`), packaged and installed `theFactory-MissionControl-Setup-2.0.0.exe` cleanly on Windows, and rebuilt the live `thefactory-app` Docker Compose stack (`http://127.0.0.1:8100` API Gateway, `:8101` Orchestrator, `:3100` Mission Control).
+   - Fixed two live integration issues surfaced during verification:
+     - `storage_projects.py` (`_ensure_project_row`): Ensured parent `projects` rows exist before inserting into FK-constrained `project_decisions` and `project_accepted_versions` (`POST /decisions`, `GET /decisions`, `PATCH` to `pinned`/`forgotten`, `GET /decisions/export`, and `GET /versions` all verified HTTP `200`).
+     - `dependency_provisioner.py`: Returned non-crashing exit code `127`/`124` when a package-manager CLI binary (such as `npm` in the Python provisioner image) is absent or times out, and guarded `:ro` `/dep-cache` directory/manifest fallback writes inside `orchestrator` (`test_dependency_provisioner_phase4.py`: `10/10` passed).
+   - Live Chromium UI audit across `/`, `/projects` (Project Decisions & Versions panel + Validated Starter Kits `kit-dispatch-form@1.0.0` / `kit-reporting-cli@1.0.0`), `/chat`, and `/settings` (`v2.0.0` footer + advisory recommendations notice) passed with `0` console errors and `0` page/HTTP errors.
+2. **Live Strict Brownfield Benchmark (`docs/evidence/brownfield_benchmark_latest.md` -> `6/7` Honest Pass):**
+   - Ran `.venv\Scripts\python.exe scripts/run_brownfield_benchmark.py --mode live --strict --gateway-url http://127.0.0.1:8100 --poll-timeout-s 720`:
+     - **`c_buffer_lib`** (`c -> c`, `DEBUG_REPAIR`): `COMPLETE | PASS (c-tests) | PRESERVED`
+     - **`csharp_net_console`** (`csharp -> csharp`, `BUG_FIX`): `COMPLETE | PASS (csharp) | PRESERVED`
+     - **`flask_legacy_py`** (`python -> python`, `FEATURE_ADD`): `COMPLETE | PASS (python-tests) | PRESERVED`
+     - **`maven_legacy_java8`** (`java -> java`, `REFACTOR`): `COMPLETE | PASS (java) | PRESERVED`
+     - **`php7_legacy_app`** (`php -> php`, `MODERNIZATION`): `COMPLETE | PASS (php) | PRESERVED`
+     - **`port_cli_py_to_go`** (`python -> go`, `PORT`): `COMPLETE | PASS (go) | PRESERVED`
+     - **`express_cjs_node`** (`javascript -> javascript`, `FEATURE_ADD`): Blocked cleanly at the preservation gate in `mission-098ed162` because the generated edit added an unguarded `require('express')` into `test/router.test.js` in the offline `sandbox-test-node:1` runner (note: `mission-f30f4f42` completed `COMPLETE | PRESERVED` in the prior run).
+3. **GitHub `Live Stack Gate` CI Fix (`.github/workflows/live-stack-gate.yml`, `tests/services/test_live_mission_flow_integration.py`):**
+   - Scheduled `Live Stack Gate` run `50245785603` previously failed because the repository had no LLM API secrets attached, so the live mission honestly failed closed at codegen (`state=FAILED`, zero build artifacts) after completing the delegation chain, pod assignment, and `logicnodes` checks.
+   - Updated `test_live_mission_flow_integration.py` (`_live_llm_credentials_present`) to enforce non-empty `size_bytes > 0` build artifacts whenever LLM keys or `LIVE_REQUIRE_BUILD_ARTIFACTS=1` are present and assert explicit fail-closed `state == "FAILED"` otherwise; added `dependency-provisioner` and optional `QUALIFICATION_*` key pass-through to `live-stack-gate.yml`.
+
+## Start here (2026-12-17) - `v2.0.0`, Brownfield Runtime Fixes & Phases 4–8 Implementation
+
+1. **Runtime Provisioning, Go & C Sandbox QC (`F02`, `Plan 2.2`, Track 1 fixes):**
+   - **Dependency Provisioner Wiring (`services/orchestrator/orchestrator/dependency_provisioner.py`, `mission_flow_v2/phases_runtime.py`, `deploy/docker-compose.yaml`, `apps/mission-control/electron/{main,factory-stack}.ts`):** Added zip-slip-safe `_unpack_python_wheels`, `make_workspace_readable` permission alignment, `request_workspace_provisioning` (calling `DEPENDENCY_PROVISIONER_URL/internal/provision` with `execute_fetch=True`), bind-mounted `dep-cache` across `orchestrator`/`dependency-provisioner`/`sandbox-runner`, and `tests/benchmark/brownfield/flask_legacy_py/requirements.txt`.
+   - **Pinned Go Test Sandbox (`deploy/sandbox-images/go/{Dockerfile,run-tests}`, `rqca_agent.py`, `scripts/verify_sandbox_images.py`):** Added `thefactory/sandbox-test-go:1` with symlinked pre-warmed stdlib `GOCACHE` fitting inside `--tmpfs=/tmp:size=64m`, registered in `Makefile`, CI, release workflow, and `factory-stack.ts`, and added `*_test.go` test-file naming in `rqca_agent.py`.
+   - **C/C++ Makefile Tests & Post-Repair Preservation Refresh (`rqca_agent.py`, `phases_runtime.py`):** Enabled `Makefile` `test:` target execution under `/tmp/work` (`verified_scope_detail="tests"`, verified live on `c_buffer_lib`), fixed `_evaluate_workspace_preservation` ordering + in-loop post-repair refresh in `phases_runtime.py`, and bumped `scripts/run_brownfield_benchmark.py` default `--poll-timeout-s` to `720`.
+2. **Phase 4 · Returning Projects (`F05`, `F06`, `F10`):**
+   - Added `V012_project_decisions_and_versions.sql`, `storage_projects.py` (`upsert_project_decision`, `list_project_decisions`, `update_project_decision_status`, `export_project_decisions`, `record_accepted_version`, `list_accepted_versions`, `get_accepted_version`), `project_bus.py` (`build_project_decisions_context`, `check_decision_conflicts`), `/v1/operations/projects/{id}/{decisions,versions}` endpoints (`orchestrator` + `api-gateway`), `sow_store.py` (`StaleBaseError`, `compute_change_order_diff`), `workspace.py` (`MissionWorkspace.restore_version_to_new_workspace`, `build_version_restore_plan`), `sliced_execution.py` (`build_accepted_version_snapshot`), and Mission Control UI panels on `/chat` and `/projects`.
+3. **Phase 5 · Prototype Approval & Workflow Replay (`F07`, `F08`):**
+   - Added `prototype_design.py`, `workflow_replay.py` (capture-time redaction, consent/deletion controls, mock-vs-real honesty check, semantic control remap confirmation, stored-fixture duplicate detection), `apps/mission-control/app/lib/prototype-workflow.ts`, Prototype Option card in `ChatSowSection.tsx`, and `ComparisonReplayPane.tsx` on `/missions/output`.
+4. **Phase 6 · Paired Port Equivalence & Multi-Component Integration (`F09`, `F15`):**
+   - Added `equivalence_execution.py` (`run_paired_port_equivalence`), `equivalence_verifier.py` (`attach_paired_port_equivalence`), `project_bus.py` (`validate_component_dag`, `ComponentCycleError`, `UnresolvedContractChangeError`, `build_integrated_component_plan`), and `project_integration.py` (`verify_ui_api_schema_compatibility`, `invalidate_dependent_components`, `run_project_integration`).
+5. **Phase 7 · Release, Maintenance & Starter Kits (`F16`, `F17`, `F18`) & Phase 8 · Optimization (`F19`, `F20`):**
+   - Added `deploy_exporter.py` (`build_release_package_manifest`, `verify_release_package_manifest`, `rehearse_install_upgrade_rollback`), `maintenance_intake.py` (`intake_sanitized_issue_report`, `reproduce_issue_on_disposable_copy`, `ReadOnlyMaintenanceSchedule`), `starter_kits.py` (`kit-dispatch-form@1.0.0`, `kit-reporting-cli@1.0.0`), `model_experiments.py` (`evaluate_holdout_experiments`, `run_dual_candidate_experiment`, `select_candidate_revision`), and UI integrations in `template-catalog.ts`, `projects/page.tsx`, and `settings/{model-recommendations.ts,page.tsx}`.
 
 ## Start here (2026-12-16) - Supervised Beta UI (`F01`–`F04`, `F12`–`F13`) & audit closure (`A01`–`A16`)
 

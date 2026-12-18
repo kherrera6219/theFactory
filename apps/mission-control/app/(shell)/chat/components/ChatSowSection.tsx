@@ -7,7 +7,13 @@ import { inferRequestedTargetLanguage, languageMaturityTier } from "../../../lib
 import { sanitizeUserText } from "../../../lib/security";
 import { contractSourceLabel, isDegradedContract } from "../chat-helpers";
 import type { BaselinePolicy, ContinuationContext, DisplayFeatureContract } from "../chat-types";
-import { formatBaselinePolicy, formatSlicesLines, parseSlicesLines } from "../sow-display";
+import {
+  formatBaselinePolicy,
+  formatSlicesLines,
+  formatSpendDelta,
+  parseSlicesLines,
+  summarizeChangeOrderDiff,
+} from "../sow-display";
 
 export interface ChatSowSectionProps {
   contract: DisplayFeatureContract | null;
@@ -266,6 +272,119 @@ export function ChatSowSection({
                 </div>
               )}
             </dl>
+            {contract.changeOrderDiff && (() => {
+              const diff = contract.changeOrderDiff;
+              const diffSummary = summarizeChangeOrderDiff(diff);
+              return (
+                <div className="info-card" style={{ marginBottom: "1rem" }} aria-label="Change order impact diff">
+                  <h3>Change Order Diff &amp; Impact</h3>
+                  {diffSummary.staleBase && (
+                    <SystemMessage tone="critical" title="Stale SOW base">
+                      The underlying contract changed since this draft was prepared. Reload and recompute the diff before launching.
+                    </SystemMessage>
+                  )}
+                  {diffSummary.uncertain && (
+                    <SystemMessage tone="warning" title="Uncertain static impact">
+                      {diff.uncertainty_note || "Static analysis is incomplete; impacted files and checks are estimated."}
+                    </SystemMessage>
+                  )}
+                  {diffSummary.hasConflicts && (
+                    <SystemMessage tone="warning" title="Pinned decision conflict">
+                      {(diff.decision_conflicts ?? []).map((c, idx) => (
+                        <div key={idx}>{c.reason}</div>
+                      ))}
+                    </SystemMessage>
+                  )}
+                  <p className="muted" style={{ margin: "0.25rem 0 0.5rem" }}>
+                    {diffSummary.criteriaSummary} · {diffSummary.impactSummary}
+                  </p>
+                  <dl>
+                    <div>
+                      <dt>Spend delta</dt>
+                      <dd>{formatSpendDelta(diff.spend_delta_usd)}</dd>
+                    </div>
+                    {diff.added_criteria.length > 0 && (
+                      <div>
+                        <dt>Added criteria</dt>
+                        <dd>{diff.added_criteria.join("; ")}</dd>
+                      </div>
+                    )}
+                    {diff.removed_criteria.length > 0 && (
+                      <div>
+                        <dt>Removed criteria</dt>
+                        <dd>{diff.removed_criteria.join("; ")}</dd>
+                      </div>
+                    )}
+                    {diff.affected_criteria.length > 0 && (
+                      <div>
+                        <dt>Affected criteria</dt>
+                        <dd>{diff.affected_criteria.join("; ")}</dd>
+                      </div>
+                    )}
+                    {diff.impacted_files.length > 0 && (
+                      <div>
+                        <dt>Impacted files</dt>
+                        <dd>{diff.impacted_files.join(", ")}</dd>
+                      </div>
+                    )}
+                    {diff.impacted_screens.length > 0 && (
+                      <div>
+                        <dt>Impacted screens</dt>
+                        <dd>{diff.impacted_screens.join(", ")}</dd>
+                      </div>
+                    )}
+                    {diff.proposed_checks.length > 0 && (
+                      <div>
+                        <dt>Proposed checks</dt>
+                        <dd>{diff.proposed_checks.join(", ")}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+              );
+            })()}
+            {contract.prototypeOption && (
+              <div className="info-card" style={{ marginBottom: "1rem" }} aria-label="Prototype approval option">
+                <h3>Prototype Design Option (Separately Priced)</h3>
+                <p className="muted" style={{ margin: "0.25rem 0 0.5rem" }}>
+                  Prototype estimate: ${contract.prototypeOption.likelyUsd.toFixed(2)} · Viewports:{" "}
+                  {contract.prototypeOption.viewports.join(", ")} · States:{" "}
+                  {contract.prototypeOption.states.join(", ")}
+                </p>
+                <ul className="card-list">
+                  {contract.prototypeOption.views.map((view) => (
+                    <li key={view.id} className="info-card">
+                      <strong>{view.title}</strong> ({view.status})
+                      <div className="inline-actions" style={{ marginTop: "0.4rem" }}>
+                        {(["approved", "rejected"] as const).map((decision) => (
+                          <button
+                            key={decision}
+                            type="button"
+                            className="secondary-button"
+                            onClick={() =>
+                              setContract((current) => {
+                                if (!current?.prototypeOption) return current;
+                                return {
+                                  ...current,
+                                  prototypeOption: {
+                                    ...current.prototypeOption,
+                                    views: current.prototypeOption.views.map((item) =>
+                                      item.id === view.id ? { ...item, status: decision } : item,
+                                    ),
+                                  },
+                                };
+                              })
+                            }
+                          >
+                            {decision === "approved" ? "Approve view" : "Reject view"}
+                          </button>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="inline-actions">
               <button
                 type="button"
@@ -273,6 +392,7 @@ export function ChatSowSection({
                 disabled={
                   launching ||
                   hasClarificationPrompt ||
+                  Boolean(contract.changeOrderDiff?.stale_base) ||
                   (contract.outOfScope.length === 0 && !contract.degraded)
                 }
               >

@@ -12,6 +12,31 @@ class AlertStateUpdate(BaseModel):
     state: str
 
 
+class ProjectDecisionCreateBody(BaseModel):
+    decision_key: str
+    title: str
+    value: str
+    rationale: str | None = None
+    source: str = "owner"
+    owner: str = "operator"
+    effective_revision: str | None = None
+    status: str = "approved"
+    supersede_active: bool = False
+
+
+class ProjectDecisionPatchBody(BaseModel):
+    status: str
+    value: str | None = None
+    title: str | None = None
+    rationale: str | None = None
+    effective_revision: str | None = None
+
+
+class ProjectVersionRestoreBody(BaseModel):
+    new_workspace_id: str | None = None
+    tested_recovery_migrations: list[str] = []
+
+
 def build_operations_router() -> APIRouter:
     import sys
 
@@ -127,6 +152,96 @@ def build_operations_router() -> APIRouter:
         return await gateway_main._proxy_get_internal(
             f"/internal/operations/projects/{safe_project_id}/audit-events",
             params=params,
+        )
+
+    @router.get("/v1/operations/projects/{project_id}/decisions")
+    async def get_project_decisions(
+        project_id: str,
+        include_suggested: bool = Query(default=True),
+        include_superseded: bool = Query(default=False),
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        return await gateway_main._proxy_get_internal(
+            f"/internal/operations/projects/{safe_project_id}/decisions",
+            params={
+                "include_suggested": include_suggested,
+                "include_superseded": include_superseded,
+            },
+        )
+
+    @router.post("/v1/operations/projects/{project_id}/decisions")
+    async def create_project_decision(
+        project_id: str,
+        payload: ProjectDecisionCreateBody,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        return await gateway_main._proxy_post_internal(
+            f"/internal/operations/projects/{safe_project_id}/decisions",
+            json_body=payload.model_dump(),
+        )
+
+    @router.patch("/v1/operations/projects/{project_id}/decisions/{decision_id}")
+    async def patch_project_decision(
+        project_id: str,
+        decision_id: str,
+        payload: ProjectDecisionPatchBody,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        safe_decision_id = gateway_main._validate_path_identifier(decision_id, "decision_id")
+        return await gateway_main._proxy_patch_internal(
+            f"/internal/operations/projects/{safe_project_id}/decisions/{safe_decision_id}",
+            json_body=payload.model_dump(),
+        )
+
+    @router.get("/v1/operations/projects/{project_id}/decisions/export")
+    async def export_project_decisions(
+        project_id: str,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        return await gateway_main._proxy_get_internal(
+            f"/internal/operations/projects/{safe_project_id}/decisions/export",
+        )
+
+    @router.get("/v1/operations/projects/{project_id}/versions")
+    async def get_project_versions(
+        project_id: str,
+        limit: int = Query(default=50, ge=1, le=200),
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> list[dict[str, Any]]:
+        gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        return await gateway_main._proxy_get_internal(
+            f"/internal/operations/projects/{safe_project_id}/versions",
+            params={"limit": limit},
+        )
+
+    @router.post("/v1/operations/projects/{project_id}/versions/{version_id}/restore")
+    async def restore_project_version(
+        project_id: str,
+        version_id: str,
+        payload: ProjectVersionRestoreBody,
+        x_api_key: str | None = Header(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+        safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+        safe_version_id = gateway_main._validate_path_identifier(version_id, "version_id")
+        return await gateway_main._proxy_post_internal(
+            f"/internal/operations/projects/{safe_project_id}/versions/{safe_version_id}/restore",
+            json_body=payload.model_dump(),
         )
 
     @router.get("/v1/operations/alerts")

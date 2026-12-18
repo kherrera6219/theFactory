@@ -93,12 +93,19 @@ from .storage_pods import (
     upsert_pod_assignment,
 )
 from .storage_projects import (
+    export_project_decisions,
     fetch_project,
     fetch_project_handoff,
+    get_accepted_version,
+    list_accepted_versions,
+    list_project_decisions,
     list_work_items,
     load_project_bus,
     mark_work_items_done_for_mission,
+    record_accepted_version,
+    update_project_decision_status,
     upsert_project,
+    upsert_project_decision,
     upsert_project_handoff,
     upsert_work_item,
 )
@@ -151,6 +158,13 @@ __all__ = [
     "list_work_items",
     "mark_work_items_done_for_mission",
     "load_project_bus",
+    "upsert_project_decision",
+    "list_project_decisions",
+    "update_project_decision_status",
+    "export_project_decisions",
+    "record_accepted_version",
+    "list_accepted_versions",
+    "get_accepted_version",
     # logicnodes
     "upsert_logicnode",
     "upsert_logicnodes_batch",

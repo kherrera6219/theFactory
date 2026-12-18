@@ -431,3 +431,124 @@ def test_provisioner_http_api_and_benchmark_threshold(monkeypatch, tmp_path: Pat
     scorecard = run_brownfield_benchmark.run_benchmark(mode="offline")
     assert scorecard["total_projects"] == 7
     assert scorecard["executable_with_cache_count"] >= 5
+
+
+def test_python_wheel_unpack_and_http_provisioning_request(tmp_path: Path, monkeypatch) -> None:
+    """Python wheels extract safely to site-packages and request_workspace_provisioning forwards execute_fetch."""
+    import zipfile
+
+    ws = tmp_path / "flask-ws"
+    ws.mkdir()
+    (ws / "requirements.txt").write_text("demo_pkg==1.0.0\n", encoding="utf-8")
+    cache_root = tmp_path / "dep-cache"
+
+    def fake_pip_download(cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
+        assert "--only-binary=:all:" in cmd
+        pip_dest = Path(cmd[cmd.index("--dest") + 1])
+        pip_dest.mkdir(parents=True, exist_ok=True)
+        whl_path = pip_dest / "demo_pkg-1.0.0-py3-none-any.whl"
+        with zipfile.ZipFile(whl_path, "w") as zf:
+            zf.writestr("demo_pkg/__init__.py", "VALUE = 42\n")
+            zf.writestr("../escape.txt", "blocked\n")
+        return 0, "ok", ""
+
+    manifest = dependency_provisioner.provision_workspace_dependencies(
+        ws,
+        mission_id="mission-wheel-1",
+        language="python",
+        dep_cache_root=cache_root,
+        execute_fetch=True,
+        fetcher=fake_pip_download,
+    )
+    unpacked = Path(manifest["dep_cache_dir"]) / "site-packages" / "demo_pkg" / "__init__.py"
+    assert unpacked.is_file()
+    assert not (Path(manifest["dep_cache_dir"]) / "escape.txt").exists()
+    assert manifest["offline_env"]["PYTHONPATH"] == "/deps/site-packages:/workspace"
+
+    captured_payload: dict[str, object] = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self) -> dict[str, object]:
+            return {"schema_version": "provisioning_manifest.v1", "dep_cache_dir": "/dep-cache/m-http"}
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+        async def post(self, url: str, *, json: dict[str, object], headers: dict[str, str]) -> _FakeResp:
+            captured_payload["url"] = url
+            captured_payload["json"] = json
+            captured_payload["headers"] = headers
+            return _FakeResp()
+
+    monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "test-provisioner-secret-123456")
+    monkeypatch.setenv("DEPENDENCY_PROVISIONER_URL", "http://dependency-provisioner:8025")
+    monkeypatch.setattr(dependency_provisioner.httpx, "AsyncClient", _FakeAsyncClient)
+    res = asyncio.run(
+        dependency_provisioner.request_workspace_provisioning(
+            ws,
+            mission_id="mission-http-1",
+            language="python",
+            execute_fetch=True,
+        )
+    )
+    assert res["dep_cache_dir"] == "/dep-cache/m-http"
+    assert captured_payload["url"] == "http://dependency-provisioner:8025/internal/provision"
+    assert captured_payload["json"]["execute_fetch"] is True
+    assert captured_payload["headers"]["Authorization"] == "Bearer test-provisioner-secret-123456"
+
+
+def test_missing_pm_binary_and_readonly_cache_do_not_crash(tmp_path: Path, monkeypatch) -> None:
+    """Missing PM CLI (FileNotFoundError -> 127) and :ro dep-cache (EROFS) degrade gracefully."""
+    import errno
+    import subprocess
+
+    ws = tmp_path / "node-app"
+    ws.mkdir()
+    (ws / "package.json").write_text('{"name": "demo", "dependencies": {"express": "^4.19.2"}}\n', encoding="utf-8")
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: (_ for _ in ()).throw(FileNotFoundError(errno.ENOENT, "No such file or directory", "npm")),
+    )
+    rc, _out, err = dependency_provisioner._run_no_exec_command(
+        ["npm", "install"],
+        cwd=ws,
+        env={},
+    )
+    assert rc == 127
+    assert "unavailable" in err
+
+    manifest = dependency_provisioner.provision_workspace_dependencies(
+        ws,
+        mission_id="mission-node-no-cli",
+        language="javascript",
+        dep_cache_root=tmp_path / "cache-node",
+        execute_fetch=True,
+    )
+    assert any("exited 127" in w for w in manifest["warnings"])
+    assert manifest["executable_with_cache"] is False
+
+    ro_err = OSError(errno.EROFS, "Read-only file system")
+    monkeypatch.setattr(Path, "mkdir", lambda *_a, **_kw: (_ for _ in ()).throw(ro_err))
+    monkeypatch.setattr(Path, "write_text", lambda *_a, **_kw: (_ for _ in ()).throw(ro_err))
+
+    offline = dependency_provisioner._provision_workspace_offline(
+        ws,
+        mission_id="mission-ro-cache",
+        language="javascript",
+        dep_cache_root=tmp_path / "ro-cache-root",
+    )
+    assert offline["schema_version"] == "provisioning_manifest.v1"
+    assert any("not writable" in w for w in offline["warnings"])
+    assert any("not persisted" in w for w in offline["warnings"])
+

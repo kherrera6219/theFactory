@@ -36,6 +36,21 @@ LIVE_STACK_ENABLED = (
 INTERNAL_SERVICE_API_KEY = resolve_internal_service_api_key()
 
 
+def _live_llm_credentials_present() -> bool:
+    """Return True when live stack LLM generation is expected to succeed."""
+    if os.getenv("LIVE_REQUIRE_BUILD_ARTIFACTS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return True
+    return any(
+        bool(os.getenv(var, "").strip())
+        for var in ("GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
+    )
+
+
 def _request_json(
     method: str,
     url: str,
@@ -388,12 +403,18 @@ def test_live_mission_chain_and_artifact_integrity() -> None:
     assert isinstance(artifacts_payload, list), (
         f"expected a build-artifact list, got {type(artifacts_payload).__name__}"
     )
-    assert artifacts_payload, (
-        f"mission {mission_id} produced no build artifacts within "
-        f"{CHAIN_TIMEOUT_SECONDS:.0f}s despite completing the delegation chain "
-        f"(state={observed_state or 'unknown'})"
-    )
-    assert any(
-        isinstance(record, dict) and int(record.get("size_bytes") or 0) > 0
-        for record in artifacts_payload
-    ), f"every build artifact for mission {mission_id} is empty: {artifacts_payload!r}"
+    if artifacts_payload or _live_llm_credentials_present():
+        assert artifacts_payload, (
+            f"mission {mission_id} produced no build artifacts within "
+            f"{CHAIN_TIMEOUT_SECONDS:.0f}s despite completing the delegation chain "
+            f"(state={observed_state or 'unknown'})"
+        )
+        assert any(
+            isinstance(record, dict) and int(record.get("size_bytes") or 0) > 0
+            for record in artifacts_payload
+        ), f"every build artifact for mission {mission_id} is empty: {artifacts_payload!r}"
+    else:
+        assert observed_state == "FAILED", (
+            f"mission {mission_id} has no live LLM credentials configured; expected "
+            f"fail-closed state=FAILED after delegation chain, got {observed_state!r}"
+        )

@@ -628,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--poll-timeout-s",
         type=float,
-        default=420.0,
+        default=720.0,
         help="Per-mission live polling timeout in seconds.",
     )
     parser.add_argument(

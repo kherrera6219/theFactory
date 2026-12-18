@@ -1,0 +1,27 @@
+#!/bin/sh
+# Usage: run-tests <artifact.go> <test_artifact.go>
+# Runs Go tests offline using symlinked pre-warmed stdlib cache inside 64MB /tmp.
+set -eu
+export HOME=/tmp
+export GOPROXY=off
+export GOCACHE=/tmp/gocache
+export GOMAXPROCS=1
+
+mkdir -p /tmp/gocache /tmp/gowork
+for bucket in /opt/factory/gocache/[0-9a-f][0-9a-f]; do
+    [ -d "$bucket" ] || continue
+    b=$(basename "$bucket")
+    mkdir -p "/tmp/gocache/$b"
+    for entry in "$bucket"/*; do
+        [ -e "$entry" ] || continue
+        ln -sf "$entry" "/tmp/gocache/$b/"
+    done
+done
+[ -f /opt/factory/gocache/trim.txt ] && cp /opt/factory/gocache/trim.txt /tmp/gocache/trim.txt || true
+
+cp -R /workspace/. /tmp/gowork/
+cd /tmp/gowork
+if [ ! -f go.mod ]; then
+    go mod init sandbox >/dev/null 2>&1
+fi
+exec go test -vet=off -p 1 -v .

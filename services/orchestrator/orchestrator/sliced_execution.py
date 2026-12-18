@@ -688,3 +688,56 @@ def generate_migration_notes(mission_id: str, metadata: dict[str, Any]) -> str:
 
     lines.append("")
     return "\n".join(lines)
+
+
+def build_accepted_version_snapshot(
+    *,
+    project_id: str,
+    mission_id: str,
+    ws: Any | None = None,
+    git_commit: str | None = None,
+    bundle_digest: str | None = None,
+    sow_digest: str | None = None,
+    workspace_files: list[str] | None = None,
+    migration_files: list[str] | None = None,
+    tested_recovery_migrations: list[str] | set[str] | None = None,
+    external_effects: list[dict[str, Any] | str] | None = None,
+    promote_current: bool = False,
+    review_passed: bool = False,
+) -> dict[str, Any]:
+    """Assemble an accepted-version timeline entry with separate code/data/external plans.
+
+    ``is_current`` stays False until ``promote_current=True`` AND ``review_passed=True``.
+    """
+    from .workspace import build_version_restore_plan
+
+    resolved_commit = git_commit
+    resolved_ws_id = None
+    if ws is not None:
+        resolved_ws_id = getattr(ws, "workspace_id", None)
+        if not resolved_commit and hasattr(ws, "current_head"):
+            resolved_commit = ws.current_head()
+
+    version_stub = {
+        "git_commit": resolved_commit or "",
+        "version_id": "",
+    }
+    plans = build_version_restore_plan(
+        version_record=version_stub,
+        workspace_files=workspace_files,
+        migration_files=migration_files,
+        tested_recovery_migrations=tested_recovery_migrations,
+        external_effects=external_effects,
+    )
+    return {
+        "project_id": project_id,
+        "mission_id": mission_id,
+        "workspace_id": resolved_ws_id,
+        "git_commit": resolved_commit,
+        "bundle_digest": bundle_digest,
+        "sow_digest": sow_digest,
+        "promote_current": bool(promote_current and review_passed),
+        "code_plan": plans["code_plan"],
+        "data_plan": plans["data_plan"],
+        "external_effects": plans["external_effects_plan"],
+    }

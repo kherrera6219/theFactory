@@ -35,6 +35,7 @@ async def test_send_beta_result_maps_and_stamps_discriminator() -> None:
         )
 
     send_mock.assert_called_once()
+
     kwargs = send_mock.call_args.kwargs
     assert kwargs["sender"] == "AGENT-14-PYTHON"
     assert kwargs["recipient"] == "AGENT-12-PODA-MGR"  # directed, not broadcast
@@ -82,3 +83,42 @@ async def test_send_beta_result_swallows_producer_failure() -> None:
             source_language="c",
         )
     send_mock.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_ensure_workspace_dependencies_provisioned_wires_manifest(tmp_path: Path) -> None:
+    ws_dir = tmp_path / "workspaces" / "ws-123"
+    ws_dir.mkdir(parents=True)
+    fake_ws = MagicMock(workspace_id="ws-123", workspace_dir=ws_dir)
+    fake_manifest = {
+        "schema_version": "provisioning_manifest.v1",
+        "dep_cache_dir": "/dep-cache/mission-1",
+        "provisioned_packages": ["flask"],
+    }
+    metadata: dict[str, object] = {"workspace": {"workspace_id": "ws-123"}}
+    generated_output: dict[str, object] = {"filename": "app.py", "dependencies": ["flask"]}
+    td_manifest: dict[str, object] = {"base_image": "python:3.11-slim"}
+
+    with (
+        patch("orchestrator.workspace.workspace_from_mission_metadata", return_value=fake_ws),
+        patch(
+            "orchestrator.dependency_provisioner.request_workspace_provisioning",
+            return_value=fake_manifest,
+        ) as prov_mock,
+    ):
+        result = await phases_runtime._ensure_workspace_dependencies_provisioned(
+            metadata=metadata,
+            generated_output=generated_output,
+            manifest=td_manifest,
+            mission_id="mission-1",
+            target_language="python",
+            settings=object(),
+        )
+
+    assert result == fake_manifest
+    prov_mock.assert_called_once()
+    assert prov_mock.call_args.args[0] == ws_dir
+    assert metadata["dependency_provisioning"] == fake_manifest
+    assert td_manifest["provisioning_manifest"] == fake_manifest
+    assert generated_output["provisioning_manifest"] == fake_manifest
+

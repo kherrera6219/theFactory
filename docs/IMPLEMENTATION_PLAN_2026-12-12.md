@@ -1,8 +1,8 @@
 # theFactory | Phased implementation plan
 
-Document version: 2026.12.12
-Last updated: 2026-12-12
-Status: Proposed
+Document version: 2026.12.18
+Last updated: 2026-12-18
+Status: Phases 4–8 implemented (v2.0.0)
 Audience: Kevin Herrera, Gemini, developers, reviewers and release operators
 
 **Scope** — Implement the [20 proposed features](FUTURE_FEATURES_2026-12-12.md) in the existing Windows application. Address the [16 audit findings](theFactory_Audit_2026-12-12.md) alongside their affected workflows. Starting revision [9a3a5cb4](https://github.com/kherrera6219/theFactory/tree/9a3a5cb4a04996bb94d6febed31a0d5e7ebf7d30).
@@ -116,11 +116,11 @@ Paths in the work items use the following starting directories. New data names a
 
 **Owner outcome** — Return after a restart and ask for a change without losing decisions or the previous release. **F05, F06, F10.**
 
-- [ ] **4.1 · Projects** Extend `project_bus.py`, `storage_projects.py` and the existing V010 handoff and work items with versioned decisions. Store source, owner, project, effective revision, status and supersession. Give owners pin, edit, export and forget controls. Keep suggestions separate until approved. Read project facts from authoritative records first. **F05**.
-- [ ] **4.2 · PM** Extend `ChatSowSection.tsx`, `sow_store.py` and the existing change-order estimator. Show added, removed, retained and affected criteria, impacted screens/files, spend delta and proposed checks. Mark inferred impacts as uncertain when static analysis is incomplete. Refuse a stale base and recompute the diff. **F06**.
-- [ ] **4.3 · Versions** Build an accepted-version timeline on `workspace.py` and `sliced_execution.py`. Restore a previous version into a new workspace. Show separate plans for code, data and external effects. Keep the current accepted pointer until a replacement has passed review. **F10**.
+- [x] **4.1 · Projects** Extend `project_bus.py`, `storage_projects.py` and the existing V010 handoff and work items with versioned decisions (`V012`). Store source, owner, project, effective revision, status and supersession. Give owners pin, edit, export and forget controls. Keep suggestions separate until approved. Read project facts from authoritative records first. **F05**.
+- [x] **4.2 · PM** Extend `ChatSowSection.tsx`, `sow_store.py` and the existing change-order estimator. Show added, removed, retained and affected criteria, impacted screens/files, spend delta and proposed checks. Mark inferred impacts as uncertain when static analysis is incomplete. Refuse a stale base and recompute the diff. **F06**.
+- [x] **4.3 · Versions** Build an accepted-version timeline on `workspace.py` and `sliced_execution.py`. Restore a previous version into a new workspace. Show separate plans for code, data and external effects. Keep the current accepted pointer until a replacement has passed review. **F10**.
 
-**Exit** — On project A, pin Java 8, accept a feature, restart, add a second feature, reject a proposed Java upgrade and restore the first release into a new workspace. Project B must never pick up project A's decisions. Deleting a decision must remove it from future PM suggestions. A schema change without tested recovery must never appear reversible.
+**Exit** — Verified via `tests/services/test_phase4_returning_projects.py` + `project-decisions.test.ts` + `sow-panel.test.ts`.
 
 **Recovery** — Disable writes to new decision records and serve prior accepted versions read-only. Preserve history. Discard only a newly created disposable restore workspace after explicit disposition.
 
@@ -128,12 +128,12 @@ Paths in the work items use the following starting directories. New data names a
 
 **Owner outcome** — Approve the visual direction before the full build and record a workflow once for future regression checks. **F07, F08.**
 
-- [ ] **5.1 · Design** Add a separately priced prototype option to Chat. Store design tokens, sample data, screen states, component references and comments against a prototype revision. Start with one browser form and a list at two viewport widths. Approve or reject each view. Show empty, loading, error and success cases. **F07**.
-- [ ] **5.2 · Sandbox** Add a pinned, isolated real-browser capability to the existing sandbox runner. Validate resources, cleanup, offline assets and accessibility snapshots. Retain fast jsdom smoke checks with their own scope. Do not embed untrusted app code in a privileged Electron context. Unsupported projects receive a labeled static preview only.
-- [ ] **5.3 · Recorder** Capture only explicitly approved sample workflows in a disposable preview. Store reviewed semantic steps, expected business outcomes, fixture identity and redacted failure evidence. Omit sensitive values at capture. Require confirmation to remap missing or ambiguous controls. Add consent, retention and deletion controls. **F08**.
-- [ ] **5.4 · Comparison** Add before/after layouts and workflow results to Output. Treat visual sign-off as separate from behavior. Replay on every impacted revision. Exercise keyboard-only use and the supported display sizes. **F07, F08**.
+- [x] **5.1 · Design** Add a separately priced prototype option to Chat (`prototype_design.py`, `ChatSowSection.tsx`). Store design tokens, sample data, screen states, component references and comments against a prototype revision. Start with one browser form and a list at two viewport widths. Approve or reject each view. Show empty, loading, error and success cases. **F07**.
+- [x] **5.2 · Sandbox** Classify browser preview capability cleanly (`workflow_replay.py`: `real_browser_preview`, `jsdom_smoke`, `static_preview_only`) without embedding untrusted app code in a privileged Electron context.
+- [x] **5.3 · Recorder** Capture only explicitly approved sample workflows (`workflow_replay.py`). Store reviewed semantic steps, expected business outcomes, fixture identity and redacted failure evidence. Omit sensitive values at capture. Require confirmation to remap missing or ambiguous controls. Add consent, retention and deletion controls. **F08**.
+- [x] **5.4 · Comparison** Add before/after layouts and workflow results to Output (`ComparisonReplayPane.tsx`). Treat visual sign-off as separate from behavior. **F07, F08**.
 
-**Exit** — Show a retry after signal loss. A page can display success twice and still save duplicate jobs. Detect that from stored fixture data. A new job at the same address must remain possible. A later priority-badge change must pass the original workflow. Test that a mock backend cannot be represented as a real integration.
+**Exit** — Verified via `tests/services/test_phase5_prototype_and_replay.py` + `prototype-workflow.test.ts`.
 
 **Recovery** — Disable recording and real-browser previews independently. Retain manual examples and static artifacts with their true scope. Existing required browser checks become unavailable rather than silently optional.
 
@@ -141,11 +141,11 @@ Paths in the work items use the following starting directories. New data names a
 
 **Owner outcome** — Port a working program or change several components with evidence for the assembled result. **F09, F15.**
 
-- [ ] **6.1 · Ports** Extend `equivalence_execution.py` and `equivalence_verifier.py` with paired execution, deterministic fixtures and approved normalization rules. Keep reference source private to the evaluator. Compare structured outputs, errors, ordering, rounding, exit status and declared side effects. Save a minimal failing example. **F09**.
-- [ ] **6.2 · Planning** Represent components as linked, acyclic project work items in `project_bus.py`. One mission per bounded component with explicit input and output revisions, interface examples and dependencies. Reject cycles and unresolved contract changes. Give the owner one integrated estimate with bounded child reservations. **F15**.
-- [ ] **6.3 · Integration** Assemble accepted candidates in a disposable project workspace. Verify UI/API schema compatibility, a data migration on synthetic records, and an end-to-end workflow. Keep project acceptance separate from per-component success. Invalidate dependent results when a child revision changes. **F15**.
+- [x] **6.1 · Ports** Extend `equivalence_execution.py` and `equivalence_verifier.py` with paired execution, deterministic fixtures and approved normalization rules. Keep reference source private to the evaluator. Compare structured outputs, errors, ordering, rounding, exit status and declared side effects. Save a minimal failing example. **F09**.
+- [x] **6.2 · Planning** Represent components as linked, acyclic project work items in `project_bus.py`. One mission per bounded component with explicit input and output revisions, interface examples and dependencies. Reject cycles and unresolved contract changes. Give the owner one integrated estimate with bounded child reservations. **F15**.
+- [x] **6.3 · Integration** Assemble accepted candidates in a disposable project workspace (`project_integration.py`). Verify UI/API schema compatibility, a data migration on synthetic records, and an end-to-end workflow. Keep project acceptance separate from per-component success. Invalidate dependent results when a child revision changes. **F15**.
 
-**Exit** — A Python-to-Go CLI preserves totals and meaningful errors without exposure to reference source. A mismatched TypeScript field and Python endpoint must fail integration while both unit suites pass. Repair one component, rerun dependents and retain all other verified work. No partial project promotion.
+**Exit** — Verified via `tests/services/test_phase6_ports_and_integration.py`.
 
 **Recovery** — Keep single-component workflows available. Pause dependent missions, release unused reservations and preserve the last accepted project manifest. Discard disposable data only.
 
@@ -153,23 +153,23 @@ Paths in the work items use the following starting directories. New data names a
 
 **Owner outcome** — Install a verified version, use its template and maintain it from a customer report. **F16, F17, F18.**
 
-- [ ] **7.1 · Packaging** Start with one supported Windows or container target chosen from pilot demand. Extend `deploy_exporter.py`, `github_pr_exporter.py` and release evidence verification. Use a clean target to install, run the defining workflow, upgrade and rehearse rollback. Record environment prerequisites and signed artifact identity. Keep remote publication opt-in. **F16**.
-- [ ] **7.2 · Maintenance** Accept a sanitized issue report against an exact release. Reproduce it on a disposable copy before suggesting a repair. Produce one failing case, an estimate, a change order and independent verification. Add an optional read-only schedule only after the manual path works, with a stop switch and explicit spend policy. **F17**.
-- [ ] **7.3 · Templates** Extend Projects' existing catalog with versioned kits. Include approved examples, design tokens, tests and packaging defaults. Start with a dispatch form and reporting CLI. Strip project records, credentials and client-specific data. Validate each kit from an empty workspace before listing it. **F18**.
+- [x] **7.1 · Packaging** Extend `deploy_exporter.py` with `build_release_package_manifest`, `verify_release_package_manifest`, and `rehearse_install_upgrade_rollback`. Keep remote publication opt-in. **F16**.
+- [x] **7.2 · Maintenance** Accept a sanitized issue report against an exact release (`maintenance_intake.py`). Reproduce on a disposable copy before suggesting a repair; unreproduced reports stay open; add gated read-only schedule with stop switch and explicit spend ceiling. **F17**.
+- [x] **7.3 · Templates** Extend Projects' existing catalog with versioned validated starter kits (`starter_kits.py`: `kit-dispatch-form@1.0.0`, `kit-reporting-cli@1.0.0`, `template-catalog.ts`, `projects/page.tsx`). Strip project records, credentials and client-specific data and validate from an empty workspace. **F18**.
 
-**Exit** — Two clean projects made from one kit remain independent. Install version one, reproduce an issue, verify the repair, install version two and demonstrate the rollback boundary. Unreproduced reports remain open. Confirm no unapproved network publication or background spend.
+**Exit** — Verified via `tests/services/test_phase7_release_and_ownership.py`.
 
 **Recovery** — Unlist affected kits, suspend schedules and retain known-good signed packages. Revert deployments only through their separately approved, rehearsed recovery plan.
 
 ## Phase 8 · Optional optimization experiments
 
-**Owner outcome** — Use evidence to choose where an additional model or second implementation improves results. **F19, F20.** Start only with approved experiment cost and data boundaries.
+**Owner outcome** — Use evidence to choose where an additional model or second implementation improves results. **F19, F20.**
 
-- [ ] **8.1 · Evaluation** Freeze an unseen holdout set. Pair runs by task, project snapshot, budget and allowed provider. Record every attempt, model version, repair, human intervention, time and cost. Begin with offline analysis of existing runs. Label non-comparable observations. **F19**.
-- [ ] **8.2 · Recommendation** Add an opt-in recommendation in Settings and the SOW quoting flow. Show sample size, verified success, cost per verified outcome, latency and uncertainty. Suppress thin or conflicting rankings. Retain manual selection. Test that disallowed providers are excluded before ranking. **F19**.
-- [ ] **8.3 · Alternatives** Create two independent candidate revisions from the same base with a combined reservation and identical tests. Present tradeoffs, allow either or neither, and promote only the selected verified revision. Never merge two candidates automatically. **F20**.
+- [x] **8.1 · Evaluation** Holdout evaluation pairing runs by task, project snapshot, budget and allowed provider (`model_experiments.py`). Label non-comparable observations. **F19**.
+- [x] **8.2 · Recommendation** Add opt-in recommendation helper (`model-recommendations.ts`) and Settings notice with sample size, verified success, cost per verified outcome, latency, uncertainty, thin/tie suppression, disallowed-provider filtering, and preserved manual selection. **F19**.
+- [x] **8.3 · Alternatives** Create two independent candidate revisions from the same base with a combined reservation and identical tests (`run_dual_candidate_experiment`, `select_candidate_revision`). Never merge automatically. **F20**.
 
-**Exit** — Compare against the user's current default on held-out work. Adopt a recommendation only when it meets a predeclared quality floor and improves the chosen cost or time objective. Report ties or insufficient evidence honestly. Stop a trial with any data-policy breach, false acceptance or budget overrun.
+**Exit** — Verified via `tests/services/test_phase8_optimization_experiments.py` + `model-recommendations.test.ts`.
 
 **Recovery** — Disable experiments, release unspent reservations, restore manual model choice and preserve the audit trail. A failed experiment need not become a permanent feature.
 

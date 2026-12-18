@@ -17,6 +17,7 @@ expected_initial_test_pass: true
 expected_files:
   - LICENSE
   - benchmark.yaml
+  - requirements.txt
   - app.py
   - test_app.py
 acceptance_checks:

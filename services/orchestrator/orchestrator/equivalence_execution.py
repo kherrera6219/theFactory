@@ -1081,3 +1081,132 @@ async def run_port_dual_equivalence(
         "vector_results": results,
         "reason": "" if status != "skipped" else "all PORT dual-run vectors were skipped",
     }
+
+
+def _normalize_paired_value(value: Any, rules: dict[str, Any]) -> Any:
+    """Apply approved normalization rules to reference/candidate outputs before comparison."""
+    ignore_fields = {str(f) for f in (rules.get("ignore_fields") or []) if str(f or "").strip()}
+    norm_ws = bool(rules.get("normalize_whitespace", False))
+    ignore_order = bool(rules.get("ignore_key_order", False))
+
+    if isinstance(value, dict):
+        items = {
+            k: _normalize_paired_value(v, rules)
+            for k, v in value.items()
+            if str(k) not in ignore_fields
+        }
+        return dict(sorted(items.items())) if ignore_order else items
+    if isinstance(value, list):
+        mapped = [_normalize_paired_value(v, rules) for v in value]
+        if ignore_order:
+            return sorted(mapped, key=lambda x: json.dumps(x, sort_keys=True, default=str))
+        return mapped
+    if isinstance(value, float):
+        return round(value, int(rules.get("float_precision") or 6))
+    if isinstance(value, str) and norm_ws:
+        return " ".join(value.split())
+    return value
+
+
+def _outputs_equivalent(ref_val: Any, cand_val: Any, rules: dict[str, Any]) -> bool:
+    norm_ref = _normalize_paired_value(ref_val, rules)
+    norm_cand = _normalize_paired_value(cand_val, rules)
+    tol = float(rules.get("float_tolerance") or 0.0)
+    if tol > 0.0 and isinstance(norm_ref, (int, float)) and isinstance(norm_cand, (int, float)):
+        return abs(float(norm_ref) - float(norm_cand)) <= tol
+    if tol > 0.0 and isinstance(norm_ref, dict) and isinstance(norm_cand, dict):
+        if set(norm_ref.keys()) != set(norm_cand.keys()):
+            return False
+        return all(_outputs_equivalent(norm_ref[k], norm_cand[k], rules) for k in norm_ref)
+    if tol > 0.0 and isinstance(norm_ref, list) and isinstance(norm_cand, list):
+        return len(norm_ref) == len(norm_cand) and all(
+            _outputs_equivalent(a, b, rules) for a, b in zip(norm_ref, norm_cand, strict=True)
+        )
+    return norm_ref == norm_cand
+
+
+def run_paired_port_equivalence(
+    *,
+    reference_runner: Any,
+    candidate_runner: Any,
+    fixtures: list[dict[str, Any]],
+    normalization_rules: dict[str, Any] | None = None,
+    reference_source_hidden: bool = True,
+    private_reference_sentinel: str = "",
+) -> dict[str, Any]:
+    """Compare a port candidate against a private reference over deterministic fixtures (Phase 6 · F09)."""
+    if not reference_source_hidden:
+        raise ValueError("Reference source must remain hidden from the candidate evaluator context.")
+    rules = dict(normalization_rules or {})
+    results: list[dict[str, Any]] = []
+    passed = 0
+    failed = 0
+    failing_cases: list[tuple[int, dict[str, Any]]] = []
+
+    for idx, fixture in enumerate(fixtures):
+        fix_id = str(fixture.get("id") or f"fixture-{idx + 1}")
+        ref_out = reference_runner(fixture)
+        cand_out = candidate_runner(fixture)
+
+        if private_reference_sentinel and private_reference_sentinel in json.dumps(cand_out, default=str):
+            raise ValueError("Candidate runner output leaked private reference sentinel.")
+
+        reasons: list[str] = []
+        ref_exit = int(ref_out.get("exit_code", 0))
+        cand_exit = int(cand_out.get("exit_code", 0))
+        if ref_exit != cand_exit:
+            reasons.append(f"exit_code reference={ref_exit} != candidate={cand_exit}")
+
+        if not _outputs_equivalent(ref_out.get("output"), cand_out.get("output"), rules):
+            reasons.append("structured output mismatch")
+
+        ref_err = bool(str(ref_out.get("error") or "").strip())
+        cand_err = bool(str(cand_out.get("error") or "").strip())
+        if ref_err != cand_err:
+            reasons.append(f"error semantics reference={ref_err} != candidate={cand_err}")
+
+        ref_fx = _normalize_paired_value(ref_out.get("side_effects") or [], rules)
+        cand_fx = _normalize_paired_value(cand_out.get("side_effects") or [], rules)
+        if ref_fx != cand_fx:
+            reasons.append("declared side_effects mismatch")
+
+        ok = len(reasons) == 0
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+            failing_cases.append(
+                (
+                    len(json.dumps(fixture, sort_keys=True, default=str)),
+                    {
+                        "fixture_id": fix_id,
+                        "input": fixture,
+                        "reference_exit_code": ref_exit,
+                        "candidate_exit_code": cand_exit,
+                        "reasons": reasons,
+                    },
+                )
+            )
+        results.append(
+            {
+                "fixture_id": fix_id,
+                "passed": ok,
+                "reasons": reasons,
+                "reference_exit_code": ref_exit,
+                "candidate_exit_code": cand_exit,
+            }
+        )
+
+    minimal_failing = min(failing_cases, key=lambda pair: pair[0])[1] if failing_cases else None
+    return {
+        "schema_version": "paired_port_equivalence.v1",
+        "status": "passed" if failed == 0 and passed > 0 else "failed",
+        "passed": failed == 0 and passed > 0,
+        "fixtures_total": len(fixtures),
+        "fixtures_passed": passed,
+        "fixtures_failed": failed,
+        "reference_source_exposed": False,
+        "normalization_rules": rules,
+        "minimal_failing_example": minimal_failing,
+        "results": results,
+    }

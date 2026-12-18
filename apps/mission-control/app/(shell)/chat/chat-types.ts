@@ -1,4 +1,5 @@
 import type { MissionOutputFolderStatus } from "../../lib/api-client";
+import type { PrototypeOptionContract } from "../../lib/prototype-workflow";
 
 export type ChatRole = "user" | "pm";
 
@@ -29,6 +30,33 @@ export type RecommendedTargetLanguage = {
   maturity_tier?: string;
 };
 
+export type ChangeOrderDecisionConflict = {
+  decision_id?: string;
+  decision_key: string;
+  pinned_value: string;
+  proposed_value: string;
+  status: string;
+  reason: string;
+};
+
+export type ChangeOrderDiff = {
+  schema_version?: string;
+  base_digest?: string;
+  proposed_digest?: string;
+  added_criteria: string[];
+  removed_criteria: string[];
+  retained_criteria: string[];
+  affected_criteria: string[];
+  impacted_files: string[];
+  impacted_screens: string[];
+  spend_delta_usd?: number | null;
+  proposed_checks: string[];
+  impact_certainty: "verified" | "uncertain";
+  uncertainty_note?: string;
+  decision_conflicts?: ChangeOrderDecisionConflict[];
+  stale_base?: boolean;
+};
+
 export type DisplayFeatureContract = {
   title: string;
   languages: string;
@@ -45,6 +73,8 @@ export type DisplayFeatureContract = {
   baselinePolicy?: BaselinePolicy;
   slices?: SowSlice[];
   targetVersions?: Record<string, string>;
+  changeOrderDiff?: ChangeOrderDiff | null;
+  prototypeOption?: PrototypeOptionContract | null;
   recommendedTargetLanguage?: RecommendedTargetLanguage;
   likelyUsd?: number | null;
   highUsd?: number | null;

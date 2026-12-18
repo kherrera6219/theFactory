@@ -1043,3 +1043,23 @@ def _string_list(value: Any, *, limit: int) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item).strip()[:220] for item in value if str(item).strip()][:limit]
+
+
+def attach_paired_port_equivalence(
+    report: dict[str, Any],
+    paired_result: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach a Phase 6 paired-port equivalence result to ``equivalence_report.v1``."""
+    updated = dict(report or {})
+    updated["paired_port_equivalence"] = paired_result
+    if not bool(paired_result.get("passed")):
+        findings = list(updated.get("findings") or [])
+        minimal = paired_result.get("minimal_failing_example")
+        if isinstance(minimal, dict):
+            findings.append(
+                f"[paired_port] {minimal.get('fixture_id')}: {'; '.join(minimal.get('reasons') or [])}"
+            )
+        updated["findings"] = findings
+        updated["passed"] = False
+        updated["status"] = "failed"
+    return updated

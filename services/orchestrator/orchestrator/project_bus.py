@@ -5,7 +5,9 @@ agents resume project state when a user keeps adding work to the same project.
 """
 from __future__ import annotations
 
+import heapq
 import logging
+import re
 from typing import Any
 
 from .project_identity import resolve_project_id, with_project_identity
@@ -135,6 +137,7 @@ def ensure_project_bus_for_mission(
                 )
 
         bus = sp.load_project_bus(settings, project_id)
+        decision_ctx = build_project_decisions_context(settings, project_id)
         meta["project_id"] = project_id
         meta["project_bus"] = {
             "project_id": project_id,
@@ -149,6 +152,9 @@ def ensure_project_bus_for_mission(
                 for i in (bus.get("open_work_items") or [])[:20]
             ],
             "plan_revision": (bus.get("handoff") or {}).get("plan_revision"),
+            "active_decisions": decision_ctx["active_decisions"],
+            "pending_suggestions": decision_ctx["pending_suggestions"],
+            "current_accepted_version": decision_ctx["current_accepted_version"],
         }
         return meta
     except Exception as exc:  # noqa: BLE001 — bus must not fail the mission
@@ -297,3 +303,219 @@ def _seed_work_items_from_contract(
             sort_order=idx,
             metadata={"seeded_from": "feature_contract"},
         )
+
+
+def build_project_decisions_context(settings: Settings, project_id: str) -> dict[str, Any]:
+    """Read authoritative project decisions and current version, keeping suggestions separate."""
+    from . import storage_projects as sp
+
+    try:
+        active = sp.list_project_decisions(settings, project_id, limit=100)
+        pending = sp.list_project_decisions(
+            settings, project_id, status="suggested", limit=50
+        )
+        versions = sp.list_accepted_versions(settings, project_id, limit=20)
+    except Exception:  # noqa: BLE001 — safe fallback when DB pool is uninitialized in unit tests
+        return {
+            "active_decisions": [],
+            "pending_suggestions": [],
+            "current_accepted_version": None,
+        }
+
+    active_clean = [d for d in active if d.get("status") in {"approved", "pinned"}]
+    pending_clean = [d for d in pending if d.get("status") == "suggested"]
+    current_ver = next((v for v in versions if v.get("is_current")), None)
+    return {
+        "active_decisions": active_clean,
+        "pending_suggestions": pending_clean,
+        "current_accepted_version": current_ver,
+    }
+
+
+def check_decision_conflicts(
+    proposed_contract_or_text: dict[str, Any] | str,
+    active_decisions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Detect conflicts between a proposed contract/upgrade and pinned/approved decisions."""
+    if not active_decisions:
+        return []
+    if isinstance(proposed_contract_or_text, dict):
+        pieces: list[str] = [
+            str(proposed_contract_or_text.get("title") or ""),
+            str(proposed_contract_or_text.get("scope") or ""),
+        ]
+        for key in ("deliverables", "acceptance_criteria", "functional_requirements", "target_languages"):
+            val = proposed_contract_or_text.get(key)
+            if isinstance(val, list):
+                pieces.extend(str(item) for item in val)
+        tv = proposed_contract_or_text.get("target_versions")
+        if isinstance(tv, dict):
+            pieces.extend(f"{k} {v}" for k, v in tv.items())
+        haystack = " ".join(pieces).lower()
+    else:
+        haystack = str(proposed_contract_or_text or "").lower()
+
+    conflicts: list[dict[str, Any]] = []
+    for decision in active_decisions:
+        status = str(decision.get("status") or "").lower()
+        if status not in {"pinned", "approved"}:
+            continue
+        key = str(decision.get("decision_key") or "").strip().lower()
+        expected = str(decision.get("value") or "").strip().lower()
+        if not key or not expected:
+            continue
+
+        # Explicit target_versions mismatch
+        if isinstance(proposed_contract_or_text, dict):
+            tv = proposed_contract_or_text.get("target_versions")
+            if isinstance(tv, dict):
+                for tv_key, tv_val in tv.items():
+                    if str(tv_key).strip().lower() == key and str(tv_val).strip().lower() != expected:
+                        conflicts.append(
+                            {
+                                "decision_id": decision.get("decision_id"),
+                                "decision_key": key,
+                                "pinned_value": decision.get("value"),
+                                "proposed_value": str(tv_val),
+                                "status": status,
+                                "reason": f"Proposed {tv_key}={tv_val} conflicts with {status} decision {key}={decision.get('value')}.",
+                            }
+                        )
+                        continue
+
+        # Textual runtime/version mismatch (e.g., pinned java=8 vs "upgrade to Java 17" / "Java 21")
+        key_tokens = [tok for tok in re.split(r"[_\-\s]+", key) if len(tok) >= 2]
+        if key_tokens and any(tok in haystack for tok in key_tokens):
+            version_match = re.search(
+                rf"(?:{'|'.join(re.escape(t) for t in key_tokens)})\s*(?:=|:|v|version)?\s*(\d+(?:\.\d+)?)",
+                haystack,
+            )
+            if version_match and version_match.group(1).lower() != expected.lstrip("v"):
+                found_ver = version_match.group(1)
+                if not any(c.get("decision_id") == decision.get("decision_id") for c in conflicts):
+                    conflicts.append(
+                        {
+                            "decision_id": decision.get("decision_id"),
+                            "decision_key": key,
+                            "pinned_value": decision.get("value"),
+                            "proposed_value": found_ver,
+                            "status": status,
+                            "reason": f"Proposed {key} {found_ver} conflicts with {status} decision {key}={decision.get('value')}.",
+                        }
+                    )
+    return conflicts
+
+
+class ComponentCycleError(ValueError):
+    """Raised when linked project components contain a dependency cycle."""
+
+
+class UnresolvedContractChangeError(ValueError):
+    """Raised when a dependent component expects an outdated or missing upstream contract revision."""
+
+
+def validate_component_dag(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Topologically order project components while rejecting cycles and contract drift (Phase 6 · F15)."""
+    by_id: dict[str, dict[str, Any]] = {}
+    order_index: dict[str, int] = {}
+    for idx, comp in enumerate(components):
+        cid = str(comp.get("component_id") or "").strip()
+        if not cid:
+            raise ValueError("Every component must define a non-empty component_id")
+        if cid in by_id:
+            raise ValueError(f"Duplicate component_id: {cid!r}")
+        by_id[cid] = dict(comp)
+        order_index[cid] = idx
+
+    in_degree: dict[str, int] = {cid: 0 for cid in by_id}
+    dependents: dict[str, list[str]] = {cid: [] for cid in by_id}
+
+    for cid, comp in by_id.items():
+        raw_deps = comp.get("depends_on") or []
+        seen: set[str] = set()
+        for dep in raw_deps:
+            if isinstance(dep, dict):
+                dep_id = str(dep.get("component_id") or "").strip()
+                expected_rev = str(dep.get("expected_output_revision") or "").strip()
+            else:
+                dep_id = str(dep or "").strip()
+                expected_rev = ""
+            if not dep_id or dep_id not in by_id:
+                raise UnresolvedContractChangeError(
+                    f"Component {cid!r} depends on missing upstream component {dep_id!r}."
+                )
+            upstream_rev = str(by_id[dep_id].get("output_revision") or "").strip()
+            if expected_rev and expected_rev != upstream_rev:
+                raise UnresolvedContractChangeError(
+                    f"Component {cid!r} expects {dep_id!r} revision {expected_rev!r}, "
+                    f"but upstream outputs {upstream_rev!r}."
+                )
+            if dep_id == cid:
+                raise ComponentCycleError(f"Component {cid!r} cannot depend on itself.")
+            if dep_id not in seen:
+                seen.add(dep_id)
+                dependents[dep_id].append(cid)
+                in_degree[cid] += 1
+
+    ready: list[tuple[int, str]] = [
+        (order_index[cid], cid) for cid, deg in in_degree.items() if deg == 0
+    ]
+    heapq.heapify(ready)
+    ordered: list[dict[str, Any]] = []
+
+    while ready:
+        _, current_id = heapq.heappop(ready)
+        ordered.append(by_id[current_id])
+        for child_id in dependents[current_id]:
+            in_degree[child_id] -= 1
+            if in_degree[child_id] == 0:
+                heapq.heappush(ready, (order_index[child_id], child_id))
+
+    if len(ordered) != len(by_id):
+        cycle_nodes = sorted(cid for cid, deg in in_degree.items() if deg > 0)
+        raise ComponentCycleError(f"Cyclic dependency among components: {cycle_nodes}")
+    return ordered
+
+
+def build_integrated_component_plan(
+    components: list[dict[str, Any]],
+    *,
+    budget_cap_usd: float | None = None,
+) -> dict[str, Any]:
+    """Validate component DAG and allocate bounded child spend reservations (Phase 6 · F15)."""
+    ordered = validate_component_dag(components)
+    total_likely = round(
+        sum(float(c.get("estimated_usd") or 0.0) for c in ordered),
+        4,
+    )
+    child_reservations: dict[str, float] = {}
+    for comp in ordered:
+        cid = str(comp["component_id"])
+        est = max(0.0, float(comp.get("estimated_usd") or 0.0))
+        ceiling = comp.get("max_reservation_usd")
+        res = round(float(ceiling) if ceiling is not None else max(est * 1.5, est), 4)
+        child_reservations[cid] = res
+
+    total_reserved = round(sum(child_reservations.values()), 4)
+    if budget_cap_usd is not None:
+        cap = round(float(budget_cap_usd), 4)
+        if total_likely > cap:
+            raise ValueError(
+                f"Component minimum estimates (${total_likely:.2f}) exceed budget_cap_usd (${cap:.2f})."
+            )
+        if total_reserved > cap and total_reserved > 0:
+            scale = cap / total_reserved
+            child_reservations = {
+                cid: round(max(float(next(c.get("estimated_usd") or 0.0 for c in ordered if c["component_id"] == cid)), val * scale), 4)
+                for cid, val in child_reservations.items()
+            }
+            total_reserved = round(sum(child_reservations.values()), 4)
+
+    return {
+        "schema_version": "integrated_component_plan.v1",
+        "ordered_components": ordered,
+        "total_estimated_usd": total_likely,
+        "total_reserved_usd": total_reserved,
+        "budget_cap_usd": budget_cap_usd,
+        "child_reservations": child_reservations,
+    }

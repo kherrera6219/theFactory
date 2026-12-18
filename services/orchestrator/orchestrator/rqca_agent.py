@@ -797,6 +797,27 @@ async def _build_artifact_smoke_report(
     }
 
 
+def _test_filename_for_language(filename: str, language: str = "") -> str:
+    """Return the staged test filename for *language* (Go requires ``*_test.go``)."""
+    lang = str(language or "").strip().lower()
+    if lang == "go":
+        return f"{Path(filename).stem}_test.go"
+    return f"test_{filename}"
+
+
+def _has_makefile_test_target(
+    bundle_tree: Mapping[str, str] | None,
+    bundle_siblings: Mapping[str, str] | None = None,
+) -> bool:
+    """True when staged root siblings or tree entries contain a Makefile with a ``test:`` target."""
+    for mapping in (bundle_tree or {}, bundle_siblings or {}):
+        for rel_path, content in mapping.items():
+            if str(rel_path).replace("\\", "/").lstrip("./").lower() in {"makefile", "gnumakefile"}:
+                if re.search(r"(?m)^test\s*:", str(content or "")):
+                    return True
+    return False
+
+
 # Per-language commands that run the generated test file via the language's
 # test framework so pass/fail reflects assertions, not just "artifact exited 0".
 # "{filename}" and "{test_filename}" are substituted with shell-quoted paths.
@@ -804,9 +825,42 @@ _DEFAULT_TEST_COMMAND_TEMPLATES: dict[str, str] = {
     "python": "python -m unittest discover -s /workspace -p {test_filename}",
     "javascript": "node --test /workspace/{test_filename}",
     "typescript": "node --test /workspace/{test_filename}",
-    # Go `go test` requires GOCACHE and compiling `testing` + stdlib exceeds
-    # the hardened 64MB /tmp tmpfs without a pre-warmed vendored GOCACHE image;
-    # Go therefore uses _LANGUAGE_RUNTIMES["go"] build+run and contract equivalence.
+    "c": (
+        'mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && '
+        'srcs="/tmp/work/{test_filename}"; '
+        'for f in /tmp/work/*.c /tmp/work/src/*.c; do '
+        '[ -f "$f" ] || continue; '
+        'b=$(basename "$f"); '
+        '[ "$b" = "{test_filename}" ] && continue; '
+        'case "$b" in test_*|*_test.c|*_tests.c|*Test.c) continue;; esac; '
+        "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+        'srcs="$srcs $f"; done; '
+        'gcc -Wall -Wextra -I/tmp/work -I/tmp/work/src -o /tmp/a.out $srcs && /tmp/a.out'
+    ),
+    "cpp": (
+        'mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && '
+        'srcs="/tmp/work/{test_filename}"; '
+        'for f in /tmp/work/*.cpp /tmp/work/*.cc /tmp/work/*.cxx /tmp/work/src/*.cpp /tmp/work/src/*.cc; do '
+        '[ -f "$f" ] || continue; '
+        'b=$(basename "$f"); '
+        '[ "$b" = "{test_filename}" ] && continue; '
+        'case "$b" in test_*|*_test.*|*_tests.*|*Test.*) continue;; esac; '
+        "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+        'srcs="$srcs $f"; done; '
+        'g++ -std=c++20 -Wall -Wextra -I/tmp/work -I/tmp/work/src -o /tmp/a.out $srcs && /tmp/a.out'
+    ),
+    "c++": (
+        'mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && '
+        'srcs="/tmp/work/{test_filename}"; '
+        'for f in /tmp/work/*.cpp /tmp/work/*.cc /tmp/work/*.cxx /tmp/work/src/*.cpp /tmp/work/src/*.cc; do '
+        '[ -f "$f" ] || continue; '
+        'b=$(basename "$f"); '
+        '[ "$b" = "{test_filename}" ] && continue; '
+        'case "$b" in test_*|*_test.*|*_tests.*|*Test.*) continue;; esac; '
+        "grep -Eq '^[[:space:]]*int[[:space:]]+main[[:space:]]*\\(' \"$f\" && continue; "
+        'srcs="$srcs $f"; done; '
+        'g++ -std=c++20 -Wall -Wextra -I/tmp/work -I/tmp/work/src -o /tmp/a.out $srcs && /tmp/a.out'
+    ),
     # Both frameworks ship inside the pinned images (verified offline
     # 2026-09-27): minitest is a Ruby bundled gem, Test is a Julia stdlib.
     "ruby": "ruby -I/workspace /workspace/{test_filename}",
@@ -838,6 +892,7 @@ _VENDORED_TEST_RUNTIMES: dict[str, dict[str, Any]] = {
     },
     "csharp": {"image": "thefactory/sandbox-csharp:1", "frameworks": ("xunit", "microsoft.net.test.sdk")},
     "c#": {"image": "thefactory/sandbox-csharp:1", "frameworks": ("xunit", "microsoft.net.test.sdk")},
+    "go": {"image": "thefactory/sandbox-test-go:1", "frameworks": ("testing", "go-test")},
 }
 _VENDORED_TEST_COMMAND = "/opt/factory/run-tests {filename} {test_filename}"
 
@@ -899,6 +954,8 @@ def _select_sandbox_command(
     ``_resolve_test_command``. A testdata default that just launches the
     artifact must not hide pytest (or the language equivalent).
     """
+    if testdata_manifest.get("makefile_test") and testdata_manifest.get("run_command"):
+        return str(testdata_manifest["run_command"]), True
     test_command = _resolve_test_command(
         filename=filename,
         test_filename=test_filename,
@@ -1298,12 +1355,33 @@ async def _run_runtime_qc_core(
             ),
         }
         test_code = ""
-    test_filename = f"test_{filename}" if test_code.strip() else ""
-    test_command = _resolve_test_command(
-        filename=filename,
-        test_filename=test_filename,
-        language=normalized_language,
-        settings=settings,
+    test_filename = (
+        _test_filename_for_language(filename, normalized_language)
+        if test_code.strip()
+        else ""
+    )
+    if normalized_language in {"c", "cpp", "c++"} and _has_makefile_test_target(
+        bundle_tree, bundle_siblings
+    ):
+        testdata_manifest = {
+            **testdata_manifest,
+            "base_image": testdata_manifest.get("base_image")
+            or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image"),
+            "run_command": (
+                "mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && cd /tmp/work && make test"
+            ),
+            "verified_scope": f"{normalized_language}-tests",
+            "makefile_test": True,
+        }
+    test_command = (
+        str(testdata_manifest["run_command"])
+        if testdata_manifest.get("makefile_test")
+        else _resolve_test_command(
+            filename=filename,
+            test_filename=test_filename,
+            language=normalized_language,
+            settings=settings,
+        )
     )
     syntax_command = _SYNTAX_ONLY_COMMANDS.get(normalized_language)
     if artifact_class in {"gui", "library", "server", "interactive"}:
@@ -1574,13 +1652,15 @@ def _stage_rqca_workspace(
     testdata_manifest: dict[str, Any],
     bundle_siblings: dict[str, str] | None,
     bundle_tree: dict[str, str] | None,
+    language: str = "",
 ) -> None:
     """Materialise primary artifact, safe sibling/nested tree files, tests, and fixtures."""
     workspace = Path(tmpdir)
+    resolved_test_name = _test_filename_for_language(filename, language)
     (workspace / filename).write_text(code, encoding="utf-8")
     for sibling_name, sibling_body in (bundle_siblings or {}).items():
         safe_name = Path(sibling_name).name
-        if not safe_name or safe_name in {filename, f"test_{filename}"}:
+        if not safe_name or safe_name in {filename, resolved_test_name, f"test_{filename}"}:
             continue
         (workspace / safe_name).write_text(sibling_body, encoding="utf-8")
     root = workspace.resolve()
@@ -1591,7 +1671,7 @@ def _stage_rqca_workspace(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body, encoding="utf-8")
     if test_code.strip():
-        (workspace / f"test_{filename}").write_text(test_code, encoding="utf-8")
+        (workspace / resolved_test_name).write_text(test_code, encoding="utf-8")
 
     # Materialise any file the derived invocation names. /workspace is
     # mounted read-only inside the sandbox, but it is writable here, before
@@ -1620,7 +1700,9 @@ async def _execute_in_sandbox(
     bundle_tree: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     base_image = str(testdata_manifest.get("base_image") or "python:3.11-slim")
-    test_filename = f"test_{filename}" if test_code.strip() else ""
+    test_filename = (
+        _test_filename_for_language(filename, language) if test_code.strip() else ""
+    )
     run_command, tests_selected = _select_sandbox_command(
         filename=filename,
         test_filename=test_filename,
@@ -1665,6 +1747,7 @@ async def _execute_in_sandbox(
             testdata_manifest=testdata_manifest,
             bundle_siblings=bundle_siblings,
             bundle_tree=bundle_tree,
+            language=language,
         )
 
         if multi_container and testdata_manifest.get("services") and (

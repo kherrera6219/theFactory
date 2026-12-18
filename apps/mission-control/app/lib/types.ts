@@ -704,6 +704,10 @@ export type TemplateRecord = {
   title: string;
   category: string;
   summary: string;
+  version?: string;
+  validated?: boolean;
+  kitType?: "ui" | "cli";
+  prompt?: string;
 };
 
 export type GatewayHealth = {

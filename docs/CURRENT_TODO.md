@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.16
-Last updated: 2026-12-16
+Document version: 2026.12.18
+Last updated: 2026-12-18
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -23,7 +23,7 @@ as current work.
 - [x] `A10` & `A16` (P1–P2) — Enforce atomic pre-call spend reservations (`llm_cost_ledger.py`, `providers.py`), fail-closed `strict` spend caps & cached-QC live ledger refresh (`sow_store.py`, `phases_runtime.py`), shared `_evaluate_runtime_qc_gate` decision helper, and `ASYNC240` async staging extractions (`equivalence_execution.py`, `rqca_agent.py`, `sandbox_exec.py`, `tests/services/test_audit_a08_a10_a16.py`).
 - [x] `A15` — Live-verified `/repo` (`Local Folder` & `Git URL` validation), `/missions/output` (`COMPLETE` vs `Blocked: Preservation` + exports), `/alerts`, and rebuilt Docker Compose + Windows NSIS desktop installer.
 - [x] Supervised Beta Phases 1–3 UI (`F01`–`F04`, `F12`–`F13`) — Added Output `RequirementReceiptsPane` (`requirement-receipts.ts`), `/repo` Preflight Readiness Check (`repo-readiness.ts`), Home quick actions, typed recovery links (`recovery-options.ts`), and the 20-language Maturity Scorecard (`launch-pad.tsx`), with Vitest coverage (`50` files, `286` tests).
-- [ ] Feature Roadmap (`F05`–`F11`, `F14`–`F20`) — Multi-week feature expansion in [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) Phases 4–8 and [20 future features](FUTURE_FEATURES_2026-12-12.md).
+- [x] Feature Roadmap (`F05`–`F10`, `F15`–`F20`) — Implemented [the implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) Phases 4–8 (`V012` project decisions/versions, change-order diff & restore workspaces, prototype options & redacted workflow replay, paired port equivalence & component DAG integration, release rollback rehearsal, sanitized maintenance intake, validated starter kits `kit-dispatch-form@1.0.0`/`kit-reporting-cli@1.0.0`, and holdout/dual-candidate experiments), packaged in `theFactory-MissionControl-Setup-2.0.0.exe`, live-verified UI (`0` errors) and V012 APIs (`200`), and verified `6/7` live strict brownfield benchmark passes (`c_buffer_lib`, `csharp_net_console`, `flask_legacy_py`, `maven_legacy_java8`, `php7_legacy_app`, `port_cli_py_to_go` all `COMPLETE | PRESERVED`; `express_cjs_node` blocked in `mission-098ed162` on offline `require('express')` test edit after passing in `mission-f30f4f42`) alongside `Live Stack Gate` CI fail-closed test alignment (`F11` & `F14` tracked alongside supervised runtime settings).
 
 ## Current Status
 

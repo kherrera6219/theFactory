@@ -8,6 +8,18 @@ import { Panel } from "../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { listOperationsProjects, listProjectAuditEvents } from "../../lib/api-client";
 import { formatDateTime, humanizeState } from "../../lib/format";
+import {
+  createProjectDecision,
+  exportProjectDecisionsBundle,
+  fetchProjectAcceptedVersions,
+  fetchProjectDecisions,
+  formatVersionRestoreSummary,
+  restoreProjectAcceptedVersion,
+  updateProjectDecision,
+  type ProjectAcceptedVersionRecord,
+  type ProjectDecisionRecord,
+  type ProjectVersionRestoreResponse,
+} from "../../lib/project-decisions";
 import { TEMPLATE_CATALOG } from "../../lib/template-catalog";
 import type { OperationsAuditEventRecord, OperationsProjectRecord } from "../../lib/types";
 
@@ -27,6 +39,13 @@ export default function ProjectsPage() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const [activeDecisions, setActiveDecisions] = useState<ProjectDecisionRecord[]>([]);
+  const [suggestedDecisions, setSuggestedDecisions] = useState<ProjectDecisionRecord[]>([]);
+  const [versions, setVersions] = useState<ProjectAcceptedVersionRecord[]>([]);
+  const [decisionStatusMsg, setDecisionStatusMsg] = useState<string | null>(null);
+  const [restoreResult, setRestoreResult] = useState<ProjectVersionRestoreResponse | null>(null);
+  const [newDecisionKey, setNewDecisionKey] = useState("");
+  const [newDecisionValue, setNewDecisionValue] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +99,10 @@ export default function ProjectsPage() {
       setAuditEvents([]);
       setAuditError(null);
       setAuditLoading(false);
+      setActiveDecisions([]);
+      setSuggestedDecisions([]);
+      setVersions([]);
+      setRestoreResult(null);
       return;
     }
     let cancelled = false;
@@ -102,11 +125,81 @@ export default function ProjectsPage() {
         }
       }
     };
+    const loadContinuity = async () => {
+      try {
+        const [decResp, verResp] = await Promise.all([
+          fetchProjectDecisions(selectedProjectId),
+          fetchProjectAcceptedVersions(selectedProjectId),
+        ]);
+        if (!cancelled) {
+          setActiveDecisions(decResp.active_decisions ?? []);
+          setSuggestedDecisions(decResp.pending_suggestions ?? []);
+          setVersions(verResp ?? []);
+        }
+      } catch {
+        if (!cancelled) {
+          setActiveDecisions([]);
+          setSuggestedDecisions([]);
+          setVersions([]);
+        }
+      }
+    };
     void loadAudit();
+    void loadContinuity();
     return () => {
       cancelled = true;
     };
   }, [selectedProjectId]);
+
+  const reloadSelectedContinuity = async (projectId: string) => {
+    try {
+      const [decResp, verResp] = await Promise.all([
+        fetchProjectDecisions(projectId),
+        fetchProjectAcceptedVersions(projectId),
+      ]);
+      setActiveDecisions(decResp.active_decisions ?? []);
+      setSuggestedDecisions(decResp.pending_suggestions ?? []);
+      setVersions(verResp ?? []);
+    } catch {
+      // keep existing UI state on transient refresh error
+    }
+  };
+
+  const handleCreatePinnedDecision = async () => {
+    if (!selectedProjectId || !newDecisionKey.trim() || !newDecisionValue.trim()) return;
+    setDecisionStatusMsg(null);
+    try {
+      await createProjectDecision(selectedProjectId, {
+        decision_key: newDecisionKey.trim(),
+        title: newDecisionKey.trim(),
+        value: newDecisionValue.trim(),
+        status: "pinned",
+        supersede_active: true,
+      });
+      setNewDecisionKey("");
+      setNewDecisionValue("");
+      await reloadSelectedContinuity(selectedProjectId);
+      setDecisionStatusMsg("Pinned decision saved.");
+    } catch (err) {
+      setDecisionStatusMsg(err instanceof Error ? err.message : "Failed to save decision.");
+    }
+  };
+
+  const handleExportDecisions = async () => {
+    if (!selectedProjectId) return;
+    try {
+      const bundle = await exportProjectDecisionsBundle(selectedProjectId);
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${selectedProjectId}-decisions.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDecisionStatusMsg(err instanceof Error ? err.message : "Failed to export decisions.");
+    }
+  };
 
   const selectedProject = sortedProjects.find((project) => project.project_id === selectedProjectId) ?? null;
 
@@ -243,16 +336,207 @@ export default function ProjectsPage() {
         )}
       </Panel>
 
+      <Panel
+        title={selectedProject ? `Project Decisions & Versions: ${selectedProject.project_name ?? selectedProject.project_id}` : "Project Decisions & Versions"}
+      >
+        {!selectedProject ? (
+          <EmptyState title="Select a project above to inspect pinned decisions and accepted releases" compact>
+            Versioned architectural decisions and accepted release checkpoints stay isolated per project.
+          </EmptyState>
+        ) : (
+          <div style={{ display: "grid", gap: "1rem" }}>
+            <div className="inline-actions" style={{ flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                type="text"
+                aria-label="Decision key"
+                placeholder="Key (e.g. java_version)"
+                value={newDecisionKey}
+                onChange={(e) => setNewDecisionKey(e.target.value)}
+              />
+              <input
+                type="text"
+                aria-label="Decision value"
+                placeholder="Pinned value (e.g. 8)"
+                value={newDecisionValue}
+                onChange={(e) => setNewDecisionValue(e.target.value)}
+              />
+              <button type="button" onClick={() => void handleCreatePinnedDecision()}>
+                Pin Decision
+              </button>
+              <button type="button" className="secondary-button" onClick={() => void handleExportDecisions()}>
+                Export Decisions JSON
+              </button>
+              {decisionStatusMsg && <span className="muted">{decisionStatusMsg}</span>}
+            </div>
+
+            <div>
+              <h3>Authoritative Decisions ({activeDecisions.length})</h3>
+              {activeDecisions.length === 0 ? (
+                <p className="muted">No approved or pinned decisions recorded for this project yet.</p>
+              ) : (
+                <ul className="card-list">
+                  {activeDecisions.map((d) => (
+                    <li key={d.decision_id} className="info-card">
+                      <strong>{d.decision_key}</strong>: {d.value}{" "}
+                      <StatusBadge tone={d.status === "pinned" ? "healthy" : "info"}>{d.status}</StatusBadge>
+                      <div className="muted">
+                        Source: {d.source} · Owner: {d.owner}
+                        {d.effective_revision ? ` · Rev: ${d.effective_revision.slice(0, 12)}` : ""}
+                      </div>
+                      <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
+                        {d.status !== "pinned" && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={async () => {
+                              await updateProjectDecision(selectedProject.project_id, d.decision_id, {
+                                status: "pinned",
+                              });
+                              await reloadSelectedContinuity(selectedProject.project_id);
+                            }}
+                          >
+                            Pin
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={async () => {
+                            await updateProjectDecision(selectedProject.project_id, d.decision_id, {
+                              status: "forgotten",
+                            });
+                            await reloadSelectedContinuity(selectedProject.project_id);
+                          }}
+                        >
+                          Forget
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {suggestedDecisions.length > 0 && (
+              <div>
+                <h3>Pending PM Suggestions ({suggestedDecisions.length})</h3>
+                <ul className="card-list">
+                  {suggestedDecisions.map((s) => (
+                    <li key={s.decision_id} className="info-card">
+                      <strong>{s.decision_key}</strong>: {s.value}{" "}
+                      <StatusBadge tone="warning">suggested</StatusBadge>
+                      <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await updateProjectDecision(selectedProject.project_id, s.decision_id, {
+                              status: "approved",
+                            });
+                            await reloadSelectedContinuity(selectedProject.project_id);
+                          }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={async () => {
+                            await updateProjectDecision(selectedProject.project_id, s.decision_id, {
+                              status: "forgotten",
+                            });
+                            await reloadSelectedContinuity(selectedProject.project_id);
+                          }}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div>
+              <h3>Accepted Versions Timeline ({versions.length})</h3>
+              {versions.length === 0 ? (
+                <p className="muted">No accepted version checkpoints stored yet.</p>
+              ) : (
+                <ul className="card-list">
+                  {versions.map((ver) => {
+                    const summary = formatVersionRestoreSummary(ver);
+                    return (
+                      <li key={ver.version_id} className="info-card">
+                        <strong>{ver.version_id}</strong>{" "}
+                        {ver.is_current && <StatusBadge tone="healthy">Current release</StatusBadge>}
+                        <div className="muted">Mission: {ver.mission_id} · Accepted {formatDateTime(ver.accepted_at)}</div>
+                        <div style={{ marginTop: "0.35rem", fontSize: "0.9rem" }}>
+                          <div><strong>Code plan:</strong> {summary.codeLabel}</div>
+                          <div>
+                            <strong>Data plan:</strong>{" "}
+                            <span style={!summary.dataReversible ? { color: "var(--critical, #f87171)" } : undefined}>
+                              {summary.dataLabel}
+                            </span>
+                          </div>
+                          <div><strong>External effects:</strong> {summary.externalLabel}</div>
+                        </div>
+                        <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={async () => {
+                              const restored = await restoreProjectAcceptedVersion(
+                                selectedProject.project_id,
+                                ver.version_id,
+                              );
+                              setRestoreResult(restored);
+                            }}
+                          >
+                            Restore into New Workspace
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {restoreResult && (
+                <SystemMessage tone="info" title={`Restore plan prepared for ${restoreResult.version_id}`}>
+                  Current release pointer preserved.{" "}
+                  {restoreResult.restored_workspace?.workspace_id
+                    ? `Disposable workspace created: ${restoreResult.restored_workspace.workspace_id}`
+                    : restoreResult.code_plan?.note}
+                </SystemMessage>
+              )}
+            </div>
+          </div>
+        )}
+      </Panel>
+
       <Panel title="Template Catalog">
         <ul className="card-list">
           {TEMPLATE_CATALOG.map((template) => (
             <li key={template.id} className="info-card">
               <h3>{template.title}</h3>
               <p>{template.summary}</p>
-              <p className="muted">Category: {template.category}</p>
-              <span className="coming-soon-tag" aria-live="polite">
-                Coming soon
-              </span>
+              <p className="muted">
+                Category: {template.category}
+                {template.version ? ` · v${template.version}` : ""}
+              </p>
+              {template.validated ? (
+                <div className="inline-actions" style={{ alignItems: "center" }}>
+                  <StatusBadge tone="healthy">Validated Kit</StatusBadge>
+                  <Link
+                    href={`/chat?template=${encodeURIComponent(template.id)}`}
+                    className="secondary-button shell-link-button"
+                  >
+                    Start from Kit
+                  </Link>
+                </div>
+              ) : (
+                <span className="coming-soon-tag" aria-live="polite">
+                  Coming soon
+                </span>
+              )}
             </li>
           ))}
         </ul>

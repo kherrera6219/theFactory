@@ -688,6 +688,56 @@ async def _refresh_spend_cap_state(
     return spend_state, changed
 
 
+async def _ensure_workspace_dependencies_provisioned(
+    *,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any] | None,
+    manifest: dict[str, Any] | None,
+    mission_id: str,
+    target_language: str,
+    settings: Any,
+) -> dict[str, Any] | None:
+    """Ensure ``metadata['dependency_provisioning']`` is populated before QC/preservation."""
+    existing = metadata.get("dependency_provisioning")
+    prov_manifest: dict[str, Any] | None = (
+        dict(existing)
+        if isinstance(existing, dict) and str(existing.get("dep_cache_dir") or "").strip()
+        else None
+    )
+    if prov_manifest is None:
+        from ..dependency_provisioner import request_workspace_provisioning
+        from ..workspace import workspace_from_mission_metadata
+
+        ws = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
+        if ws is None:
+            return None
+        declared_deps = (
+            generated_output.get("dependencies")
+            if isinstance(generated_output, dict) and isinstance(generated_output.get("dependencies"), list)
+            else []
+        )
+        prov_manifest = await request_workspace_provisioning(
+            ws.workspace_dir,
+            mission_id=mission_id,
+            workspace_id=ws.workspace_id,
+            language=target_language,
+            data_classification=str(metadata.get("data_classification") or "TIER_1_INTERNAL"),
+            declared_dependencies=[str(d) for d in declared_deps if str(d or "").strip()],
+            execute_fetch=True,
+            settings=settings,
+        )
+
+    if isinstance(prov_manifest, dict):
+        metadata["dependency_provisioning"] = prov_manifest
+        metadata["provisioning_manifest"] = prov_manifest
+        if isinstance(manifest, dict):
+            manifest["provisioning_manifest"] = prov_manifest
+        if isinstance(generated_output, dict):
+            generated_output["provisioning_manifest"] = prov_manifest
+        return prov_manifest
+    return None
+
+
 async def _prepare_runtime_qc(
     *,
     app: Any,
@@ -909,6 +959,15 @@ async def _prepare_runtime_qc(
                 exc,
             )
 
+    await _ensure_workspace_dependencies_provisioned(
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        mission_id=mission.mission_id,
+        target_language=target_language,
+        settings=settings,
+    )
+
     execution = await run_runtime_qc(
         mission_id=mission.mission_id,
         generated_output=generated_output,
@@ -917,6 +976,15 @@ async def _prepare_runtime_qc(
         if isinstance(metadata.get("integration_tests"), dict)
         else None,
         language=target_language,
+        settings=settings,
+    )
+    execution = await _retry_with_corrected_tests(
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        target_language=target_language,
         settings=settings,
     )
     enforcement_enabled = _setting_bool(settings, "rqca_enforcement_enabled", False)
@@ -939,15 +1007,6 @@ async def _prepare_runtime_qc(
                 + str(preservation_report.get("stderr_preview") or preservation_report.get("stdout_preview") or "")
             )[:4000],
         }
-    execution = await _retry_with_corrected_tests(
-        mission=mission,
-        metadata=metadata,
-        generated_output=generated_output,
-        manifest=manifest,
-        execution=execution,
-        target_language=target_language,
-        settings=settings,
-    )
     if (
         execution.get("verdict") == "FAIL"
         and not metadata.get("runtime_qc_repair_attempted")
@@ -1135,6 +1194,15 @@ async def _prepare_runtime_qc(
             generated_output = repaired_output
             metadata["generated_output"] = repaired_output
 
+            await _ensure_workspace_dependencies_provisioned(
+                metadata=metadata,
+                generated_output=generated_output,
+                manifest=manifest,
+                mission_id=mission.mission_id,
+                target_language=target_language,
+                settings=settings,
+            )
+
             execution = await run_runtime_qc(
                 mission_id=mission.mission_id,
                 generated_output=generated_output,
@@ -1145,9 +1213,6 @@ async def _prepare_runtime_qc(
                 language=target_language,
                 settings=settings,
             )
-            if execution.get("verdict") == "PASS":
-                repair_stop_reason = "passed"
-                break
             if (
                 execution.get("verdict") == "FAIL"
                 and execution.get("verified_scope_detail") == "tests"
@@ -1162,9 +1227,46 @@ async def _prepare_runtime_qc(
                     target_language=target_language,
                     settings=settings,
                 )
-                if execution.get("verdict") == "PASS":
-                    repair_stop_reason = "passed"
-                    break
+            if (
+                execution.get("verdict") == "PASS"
+                and isinstance(preservation_report, dict)
+                and preservation_report.get("verdict") == "REGRESSED"
+            ):
+                from ..workspace import sync_generated_output_to_workspace
+
+                await asyncio.to_thread(
+                    sync_generated_output_to_workspace,
+                    mission.mission_id,
+                    metadata,
+                    generated_output,
+                    commit_message=f"mission {mission.mission_id}: rqca repair attempt {attempt}",
+                    settings=settings,
+                )
+                preservation_report = await _evaluate_workspace_preservation(
+                    metadata=metadata,
+                    settings=settings,
+                    enforcement_enabled=enforcement_enabled,
+                )
+                if (
+                    isinstance(preservation_report, dict)
+                    and preservation_report.get("verdict") == "REGRESSED"
+                ):
+                    execution = {
+                        **execution,
+                        "verdict": "FAIL",
+                        "exit_code": preservation_report.get("exit_code") or 1,
+                        "stderr_preview": (
+                            f"Baseline regression in: {', '.join(preservation_report.get('regressed_tests') or [])}\n"
+                            + str(
+                                preservation_report.get("stderr_preview")
+                                or preservation_report.get("stdout_preview")
+                                or ""
+                            )
+                        )[:4000],
+                    }
+            if execution.get("verdict") == "PASS":
+                repair_stop_reason = "passed"
+                break
             if execution.get("verdict") != "FAIL":
                 repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
                 break

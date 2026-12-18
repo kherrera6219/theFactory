@@ -491,6 +491,8 @@ async function ensureBackendConfigured(): Promise<string | null> {
   ensureTlsCertificates(path.join(deployDir, ".local"));
   const sandboxWorkspace = path.join(app.getPath("userData"), "sandbox-workspace");
   fs.mkdirSync(sandboxWorkspace, { recursive: true });
+  const sandboxDeps = path.join(sandboxWorkspace, "dep-cache");
+  fs.mkdirSync(sandboxDeps, { recursive: true });
   // Delivered mission output lives with the user's data, not in the install
   // folder: the uninstaller removes that folder (taking the output with it),
   // and an all-users install under Program Files cannot write there at all.
@@ -509,6 +511,7 @@ async function ensureBackendConfigured(): Promise<string | null> {
     // Runtime QC mounts per-run workspaces from here into the sandbox; it
     // must be a host path Docker Desktop can bind-mount.
     SANDBOX_WORKSPACE_HOST_ROOT: sandboxWorkspace,
+    SANDBOX_DEPS_HOST_ROOT: sandboxDeps,
     MISSION_OUTPUT_HOST_ROOT: missionOutput,
     COMPOSE_PROJECT_DIR: deployDir,
     // Model defaults ship with the release; refresh them like the image tag.

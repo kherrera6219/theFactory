@@ -12,6 +12,7 @@ Separates untrusted project dependency acquisition into two isolated steps:
 from __future__ import annotations
 
 import ast
+import asyncio
 import hashlib
 import hmac
 import json
@@ -21,15 +22,19 @@ import re
 import subprocess
 import tempfile
 import urllib.parse
+import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 from defusedxml import ElementTree as ET
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
+
+from .sandbox_paths import make_workspace_readable
 
 LOGGER = logging.getLogger(__name__)
 
@@ -260,7 +265,7 @@ def build_provision_command(
     pkg_list = [str(p).strip() for p in packages if str(p).strip()]
 
     if lang == "python":
-        cmd = ["pip", "download", "--no-deps", "--dest", f"{cache}/pip"]
+        cmd = ["pip", "download", "--dest", f"{cache}/pip"]
         if only_binary:
             cmd.append("--only-binary=:all:")
         if manifest_file and manifest_file.endswith(".txt"):
@@ -688,8 +693,37 @@ def _sha256_file(path: Path) -> str:
 
 
 def _safe_cache_key(mission_id: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]", "-", str(mission_id or "mission")).strip("-")
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "-", str(mission_id or "mission")).strip("-")
     return cleaned[:96] or "mission"
+
+
+def _unpack_python_wheels(mission_cache_dir: Path) -> int:
+    """Safely extract binary Python ``.whl`` archives into ``site-packages`` without executing code."""
+    pip_dir = mission_cache_dir / "pip"
+    if not pip_dir.is_dir():
+        return 0
+    site_packages = mission_cache_dir / "site-packages"
+    site_packages.mkdir(parents=True, exist_ok=True)
+    target_abs = os.path.realpath(str(site_packages))
+    extracted = 0
+    for wheel in sorted(pip_dir.glob("*.whl")):
+        if not zipfile.is_zipfile(wheel):
+            continue
+        with zipfile.ZipFile(wheel, "r") as zf:
+            for member in zf.infolist():
+                if member.is_dir():
+                    continue
+                rel_posix = member.filename.replace("\\", "/").lstrip("/")
+                if not rel_posix or ".." in Path(rel_posix).parts:
+                    continue
+                dest_path = os.path.realpath(os.path.join(target_abs, *Path(rel_posix).parts))
+                if not dest_path.startswith(target_abs + os.sep):
+                    continue
+                Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, open(dest_path, "wb") as dst:
+                    dst.write(src.read())
+        extracted += 1
+    return extracted
 
 
 _ALLOWED_PM_BIN_MAP: dict[str, str] = {
@@ -729,16 +763,29 @@ def _run_no_exec_command(
     cwd_norm = os.path.normpath(os.path.abspath(str(cwd)))
     if not os.path.isdir(cwd_norm):
         raise FileNotFoundError(f"Working directory does not exist: {cwd_norm}")
-    proc = subprocess.run(  # noqa: S603 - validated allow-listed package manager binary & args
-        safe_cmd,
-        cwd=cwd_norm,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-        shell=False,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(  # noqa: S603 - validated allow-listed package manager binary & args
+            safe_cmd,
+            cwd=cwd_norm,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            shell=False,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        return (
+            127,
+            "",
+            f"package manager binary unavailable in provisioner: {safe_cmd[0]} ({exc})",
+        )
+    except subprocess.TimeoutExpired as exc:
+        return (
+            124,
+            "",
+            f"package manager fetch timed out after {timeout_s:.0f}s: {exc}",
+        )
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
@@ -773,7 +820,10 @@ def _prepare_workspace_provisioning_context(
     if not cache_abs.startswith(root_abs + os.sep):
         raise ValueError("Invalid cache path escapes dep_cache_root")
     mission_cache_dir = Path(cache_abs)
-    mission_cache_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        mission_cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        warnings.append(f"dep cache directory not writable ({exc}); continuing read-only")
 
     mirror = str(
         internal_mirror_url or os.getenv("DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL", "")
@@ -882,7 +932,18 @@ def provision_workspace_dependencies(
         internal_mirror_url or os.getenv("DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL", "")
     ).strip()
 
-    if execute_fetch and policy_ok and deps:
+    all_cached_or_vendored = bool(deps) and all(
+        _is_vendored_satisfaction(str(d["name"]), inferred_lang)
+        or _find_cached_artifact(
+            mission_cache_dir,
+            str(d["name"]),
+            str(d.get("ecosystem") or _ECOSYSTEM_BY_LANGUAGE.get(inferred_lang, "generic")),
+        )
+        is not None
+        for d in deps
+    )
+
+    if execute_fetch and policy_ok and deps and not all_cached_or_vendored:
         run_fetch = fetcher or (lambda cmd, cwd, env: _run_no_exec_command(cmd, cwd=cwd, env=env))
         fetch_cmd = build_provision_command(
             inferred_lang,
@@ -894,6 +955,9 @@ def provision_workspace_dependencies(
         if fetch_cmd:
             clean_env = {
                 **os.environ,
+                "HOME": os.environ.get("HOME") or tempfile.gettempdir(),
+                "PIP_CACHE_DIR": os.environ.get("PIP_CACHE_DIR")
+                or str(Path(tempfile.gettempdir()) / "pip-cache"),
                 "NPM_CONFIG_IGNORE_SCRIPTS": "true",
                 "PIP_ONLY_BINARY": ":all:",
                 "PIP_NO_BUILD_ISOLATION": "1",
@@ -909,6 +973,17 @@ def provision_workspace_dependencies(
                     warnings.append("source distribution skipped (--only-binary=:all:): needs_build")
                 elif stderr.strip():
                     warnings.append(f"provision fetch exited {rc}: {stderr.strip()[:240]}")
+
+    if inferred_lang == "python" and mission_cache_dir.exists():
+        try:
+            _unpack_python_wheels(mission_cache_dir)
+        except OSError as exc:
+            warnings.append(f"python wheel unpack skipped on read-only cache ({exc})")
+    if mission_cache_dir.exists():
+        try:
+            make_workspace_readable(mission_cache_dir, workspace_root=str(mission_cache_dir.parent))
+        except OSError:
+            pass
 
     return _finalize_provisioning_manifest(
         mission_id=mission_id,
@@ -1038,7 +1113,10 @@ def _finalize_provisioning_manifest(
     if not manifest_abs.startswith(cache_abs + os.sep):
         raise ValueError("Invalid manifest path escapes cache directory")
     manifest_path = Path(manifest_abs)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    try:
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        warnings.append(f"provisioning_manifest.json not persisted on read-only cache ({exc})")
     return manifest
 
 
@@ -1048,6 +1126,69 @@ def _provisioner_url(settings: Any = None) -> str:
         or os.getenv("DEPENDENCY_PROVISIONER_URL", "")
     ).strip()
     return raw.rstrip("/") if raw.startswith(("http://", "https://")) else ""
+
+
+async def request_workspace_provisioning(
+    workspace_dir: str | Path,
+    *,
+    mission_id: str,
+    workspace_id: str = "",
+    language: str | None = None,
+    data_classification: str = "TIER_1_INTERNAL",
+    declared_dependencies: Iterable[str] = (),
+    execute_fetch: bool = True,
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Provision dependencies via the dedicated ``dependency-provisioner`` service or locally.
+
+    Prefers ``DEPENDENCY_PROVISIONER_URL`` (over HTTP with ``INTERNAL_SERVICE_API_KEY``)
+    so network egress stays isolated in the provisioner container; falls back to
+    in-process cache resolution when offline or unconfigured.
+    """
+    base_url = _provisioner_url(settings)
+    api_key = _expected_service_key()
+    dep_list = [str(item).strip() for item in declared_dependencies if str(item).strip()]
+    if base_url and api_key:
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(
+                    f"{base_url}/internal/provision",
+                    json={
+                        "workspace_dir": str(workspace_dir),
+                        "mission_id": mission_id,
+                        "workspace_id": workspace_id,
+                        "language": str(language or ""),
+                        "data_classification": str(data_classification or "TIER_1_INTERNAL"),
+                        "declared_dependencies": dep_list,
+                        "execute_fetch": bool(execute_fetch),
+                    },
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    return data
+            LOGGER.warning(
+                "dependency provisioner returned HTTP %s for %s; falling back to local cache scan",
+                resp.status_code,
+                mission_id,
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "dependency provisioner request failed for %s (%s); falling back to local cache scan",
+                mission_id,
+                exc,
+            )
+
+    return await asyncio.to_thread(
+        _provision_workspace_offline,
+        workspace_dir,
+        mission_id=mission_id,
+        workspace_id=workspace_id,
+        language=language,
+        data_classification=data_classification,
+        declared_dependencies=dep_list,
+    )
 
 
 # --- Optional standalone microservice API -----------------------------------
@@ -1136,13 +1277,14 @@ async def provision_endpoint(
     }
     safe_lang = safe_lang_map.get(str(payload.language or "").strip().lower())
     try:
-        return _provision_workspace_offline(
+        return provision_workspace_dependencies(
             safe_ws_dir,
             mission_id=_safe_cache_key(payload.mission_id),
             workspace_id=_safe_cache_key(payload.workspace_id) if payload.workspace_id else "",
             language=safe_lang,
             data_classification=payload.data_classification,
             declared_dependencies=safe_deps,
+            execute_fetch=bool(payload.execute_fetch),
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1158,6 +1300,7 @@ __all__ = [
     "normalize_package_name",
     "offline_sandbox_env",
     "provision_workspace_dependencies",
+    "request_workspace_provisioning",
     "scan_workspace_manifests",
     "validate_registry_url",
 ]

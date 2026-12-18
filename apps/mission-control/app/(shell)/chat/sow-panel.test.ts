@@ -52,4 +52,39 @@ describe("repo-to-chat handoff", () => {
     ]);
     expect(formatSlicesLines(parsed)).toContain("slice-2 | API layer | src/api.py | deps: slice-1");
   });
+
+  it("summarizes change-order diffs, spend deltas, uncertainty, and stale bases", async () => {
+    const { formatSpendDelta, summarizeChangeOrderDiff } = await import("./sow-display");
+    expect(formatSpendDelta(0.25)).toBe("+$0.25");
+    expect(formatSpendDelta(-0.1)).toBe("-$0.10");
+    expect(formatSpendDelta(null)).toBe("Unknown spend delta");
+
+    const summary = summarizeChangeOrderDiff({
+      added_criteria: ["Filter by status"],
+      removed_criteria: [],
+      retained_criteria: ["Preserve pagination"],
+      affected_criteria: ["Preserve pagination"],
+      impacted_files: ["app.py"],
+      impacted_screens: ["/orders"],
+      spend_delta_usd: 0.3,
+      proposed_checks: ["baseline_preservation_gate"],
+      impact_certainty: "uncertain",
+      uncertainty_note: "Partial static index",
+      decision_conflicts: [
+        {
+          decision_key: "java",
+          pinned_value: "8",
+          proposed_value: "17",
+          status: "pinned",
+          reason: "Conflicts with java=8",
+        },
+      ],
+      stale_base: true,
+    });
+    expect(summary.criteriaSummary).toContain("+1 added");
+    expect(summary.impactSummary).toContain("+$0.30");
+    expect(summary.uncertain).toBe(true);
+    expect(summary.hasConflicts).toBe(true);
+    expect(summary.staleBase).toBe(true);
+  });
 });

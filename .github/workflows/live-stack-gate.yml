@@ -52,7 +52,7 @@ jobs:
       - name: Start live Compose stack
         run: |
           docker compose -f deploy/docker-compose.yaml up -d --build \
-            redis postgres qdrant neo4j object-store milvus protocol-bus-mcp sandbox-runner \
+            redis postgres qdrant neo4j object-store milvus protocol-bus-mcp sandbox-runner dependency-provisioner \
             orchestrator api-gateway pod-a-worker pod-b-worker pod-c-worker pod-d-worker audit-worker
 
       - name: Wait for stack readiness
@@ -62,6 +62,9 @@ jobs:
         env:
           LIVE_STACK_ENABLED: "1"
           LIVE_STACK_REQUIRED: "1"
+          GEMINI_API_KEY: ${{ secrets.QUALIFICATION_GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.QUALIFICATION_OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.QUALIFICATION_ANTHROPIC_API_KEY }}
         run: |
           python -m pytest \
             tests/services/test_live_mission_flow_integration.py \

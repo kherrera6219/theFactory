@@ -1977,3 +1977,53 @@ def test_tier23_multifile_run_commands_format_and_prompt_rules() -> None:
     )
     assert filtered == ["base"]
     assert rqca_agent._unmet_dependencies("haskell", filtered) == []
+
+
+def test_c_makefile_and_go_vendored_test_selection(tmp_path: Path, monkeypatch) -> None:
+    """C/C++ Makefile ``test:`` runs under sandbox and Go uses ``*_test.go`` on sandbox-test-go:1."""
+    assert rqca_agent._test_filename_for_language("main.go", "go") == "main_test.go"
+    assert rqca_agent._test_filename_for_language("app.py", "python") == "test_app.py"
+    assert rqca_agent._VENDORED_TEST_RUNTIMES["go"]["image"] == "thefactory/sandbox-test-go:1"
+
+    c_bundle = (
+        "## FILE Makefile\n"
+        "test:\n\t./test_strbuf\n\n"
+        "## FILE src/strbuf.c\n"
+        "int add(int a, int b) { return a + b; }\n"
+    )
+    _code, siblings = rqca_agent._unbundle_source(c_bundle, "strbuf.c")
+    tree = rqca_agent._bundle_tree_files(c_bundle)
+    assert rqca_agent._has_makefile_test_target(tree, siblings) is True
+
+    captured: list[dict[str, object]] = []
+
+    async def _fake_run_in_sandbox(**kwargs: object):
+        captured.append(dict(kwargs))
+        return SimpleNamespace(
+            exit_code=0, stdout="OK\n", stderr="", timed_out=False, infrastructure_error=None
+        )
+
+    monkeypatch.setattr(rqca_agent, "_check_docker_available", lambda _bin: asyncio.sleep(0, result=True))
+    monkeypatch.setattr(rqca_agent, "run_in_sandbox", _fake_run_in_sandbox)
+
+    report = asyncio.run(
+        rqca_agent.run_runtime_qc(
+            mission_id="mission-c-make",
+            generated_output={"filename": "strbuf.c", "generated_code": c_bundle},
+            testdata_manifest={},
+            integration_tests=None,
+            language="c",
+            settings=SimpleNamespace(sandbox_vendored_test_images_enabled=True, docker_bin="docker"),
+        )
+    )
+    assert report["verdict"] == "PASS"
+    assert report["verified_scope_detail"] == "tests"
+    assert captured and "make test" in str(captured[-1]["command"])
+    assert rqca_agent._select_sandbox_command(
+        filename="main.go",
+        test_filename="main_test.go",
+        language="go",
+        settings=SimpleNamespace(sandbox_vendored_test_images_enabled=True),
+        testdata_manifest={},
+    ) == ("/opt/factory/run-tests /workspace/main.go main_test.go", True)
+

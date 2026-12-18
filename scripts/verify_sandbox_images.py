@@ -181,6 +181,20 @@ CASES: dict[str, Case] = {
         ),
         bug=("a + b", "a + b + 1"),
     ),
+    "go": Case(
+        image="thefactory/sandbox-test-go:1",
+        artifact=(
+            "main.go",
+            "package main\n\nimport \"fmt\"\n\nfunc Add(a, b int) int { return a + b }\n"
+            "func main() { fmt.Println(Add(2, 3)) }\n",
+        ),
+        tests=(
+            "main_test.go",
+            "package main\n\nimport \"testing\"\n\n"
+            "func TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 { t.Fatalf(\"want 5\") }\n}\n",
+        ),
+        bug=("return a + b", "return a + b + 1"),
+    ),
 }
 
 

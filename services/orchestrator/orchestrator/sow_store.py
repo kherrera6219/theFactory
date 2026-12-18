@@ -41,6 +41,143 @@ def _safe_sow_path(settings: Any, sow_id: str) -> Path | None:
     return Path(fullpath)
 
 
+class StaleBaseError(ValueError):
+    """Raised when a change-order diff is requested against an outdated SOW digest."""
+
+    def __init__(
+        self,
+        message: str = "Change order base SOW is stale; recompute diff from current base.",
+        *,
+        expected_digest: str = "",
+        actual_digest: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.expected_digest = expected_digest
+        self.actual_digest = actual_digest
+
+
+def _norm_criteria_list(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = (
+            str(item).strip()
+            if not isinstance(item, dict)
+            else str(item.get("text") or item.get("title") or item.get("criterion") or "").strip()
+        )
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def compute_change_order_diff(
+    base_contract: dict[str, Any],
+    proposed_contract: dict[str, Any],
+    *,
+    base_digest: str | None = None,
+    current_base_digest: str | None = None,
+    static_analysis_complete: bool = True,
+    impacted_files: list[str] | None = None,
+    impacted_screens: list[str] | None = None,
+    proposed_checks: list[str] | None = None,
+    active_decisions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute a structured SOW change-order diff and reject stale bases (F06)."""
+    actual_base_digest = str(current_base_digest or sow_digest(base_contract)).strip()
+    if base_digest and str(base_digest).strip() != actual_base_digest:
+        raise StaleBaseError(
+            f"Stale base SOW digest {base_digest!r} != current {actual_base_digest!r}; reload and recompute.",
+            expected_digest=actual_base_digest,
+            actual_digest=str(base_digest).strip(),
+        )
+
+    base_criteria = _norm_criteria_list(base_contract.get("acceptance_criteria"))
+    proposed_criteria = _norm_criteria_list(proposed_contract.get("acceptance_criteria"))
+    base_set = set(base_criteria)
+    proposed_set = set(proposed_criteria)
+
+    added_criteria = [c for c in proposed_criteria if c not in base_set]
+    removed_criteria = [c for c in base_criteria if c not in proposed_set]
+    retained_criteria = [c for c in proposed_criteria if c in base_set]
+
+    base_deliv = set(_norm_criteria_list(base_contract.get("deliverables")))
+    prop_deliv = set(_norm_criteria_list(proposed_contract.get("deliverables")))
+    changed_tokens = {
+        tok
+        for item in (base_deliv ^ prop_deliv) | set(added_criteria) | set(removed_criteria)
+        for tok in item.lower().replace("/", " ").split()
+        if len(tok) >= 4
+    }
+    affected_criteria = [
+        c
+        for c in retained_criteria
+        if any(tok in c.lower() for tok in changed_tokens)
+    ]
+
+    base_est = (
+        base_contract.get("cost_estimate")
+        if isinstance(base_contract.get("cost_estimate"), dict)
+        else {}
+    )
+    prop_est = (
+        proposed_contract.get("cost_estimate")
+        if isinstance(proposed_contract.get("cost_estimate"), dict)
+        else {}
+    )
+    spend_delta_usd: float | None = None
+    if (
+        base_est.get("pricing_known")
+        and prop_est.get("pricing_known")
+        and base_est.get("likely_usd") is not None
+        and prop_est.get("likely_usd") is not None
+    ):
+        spend_delta_usd = round(
+            float(prop_est["likely_usd"]) - float(base_est["likely_usd"]), 4
+        )
+
+    files_list = [str(f).strip() for f in (impacted_files or []) if str(f or "").strip()]
+    if not files_list and isinstance(proposed_contract.get("slices"), list):
+        for sl in proposed_contract["slices"]:
+            if isinstance(sl, dict):
+                for fp in sl.get("files") or []:
+                    s = str(fp or "").strip()
+                    if s and s not in files_list:
+                        files_list.append(s)
+
+    screens_list = [str(s).strip() for s in (impacted_screens or []) if str(s or "").strip()]
+    checks_list = [str(c).strip() for c in (proposed_checks or []) if str(c or "").strip()]
+    if not checks_list:
+        checks_list = ["baseline_preservation_gate", "runtime_qc"]
+        if added_criteria or affected_criteria:
+            checks_list.append("acceptance_integration_tests")
+
+    from .project_bus import check_decision_conflicts
+
+    conflicts = check_decision_conflicts(proposed_contract, list(active_decisions or []))
+
+    return {
+        "schema_version": "change_order_diff.v1",
+        "base_digest": actual_base_digest,
+        "proposed_digest": sow_digest(proposed_contract),
+        "added_criteria": added_criteria,
+        "removed_criteria": removed_criteria,
+        "retained_criteria": retained_criteria,
+        "affected_criteria": affected_criteria,
+        "impacted_files": files_list,
+        "impacted_screens": screens_list,
+        "spend_delta_usd": spend_delta_usd,
+        "proposed_checks": checks_list,
+        "impact_certainty": "verified" if static_analysis_complete else "uncertain",
+        "uncertainty_note": (
+            ""
+            if static_analysis_complete
+            else "Static analysis was incomplete; inferred impacted files and checks are uncertain."
+        ),
+        "decision_conflicts": conflicts,
+    }
+
+
 def sow_digest(document: dict[str, Any]) -> str:
     payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -73,6 +210,12 @@ def attach_cost_estimate(
     model: str | None = None,
     change_order: bool = False,
     prior_cost: dict[str, Any] | None = None,
+    base_contract: dict[str, Any] | None = None,
+    base_digest: str | None = None,
+    static_analysis_complete: bool = True,
+    impacted_files: list[str] | None = None,
+    impacted_screens: list[str] | None = None,
+    active_decisions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     contract = dict(feature_contract)
     resolved_type = mission_type or str(contract.get("engagement_type") or "BUILD_NEW")
@@ -104,6 +247,16 @@ def attach_cost_estimate(
         "estimated_minutes_low": estimate["estimated_minutes_low"],
         "estimated_minutes_high": estimate["estimated_minutes_high"],
     }
+    if change_order and isinstance(base_contract, dict):
+        contract["change_order_diff"] = compute_change_order_diff(
+            base_contract,
+            contract,
+            base_digest=base_digest,
+            static_analysis_complete=static_analysis_complete,
+            impacted_files=impacted_files,
+            impacted_screens=impacted_screens,
+            active_decisions=active_decisions,
+        )
     return contract
 
 

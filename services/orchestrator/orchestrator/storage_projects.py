@@ -11,6 +11,10 @@ from .settings import Settings
 from .storage_core import _json_to_dict, _json_to_list, _to_iso, get_connection
 
 ALLOWED_WORK_STATUSES = frozenset({"open", "in_progress", "blocked", "done"})
+ALLOWED_DECISION_STATUSES = frozenset(
+    {"suggested", "approved", "pinned", "superseded", "forgotten"}
+)
+ALLOWED_DECISION_SOURCES = frozenset({"owner", "pm_suggestion", "mission", "import"})
 
 
 def upsert_project(
@@ -320,6 +324,440 @@ def load_project_bus(settings: Settings, project_id: str) -> dict[str, Any]:
 def resolve_project_id_for_mission(metadata: dict[str, Any] | None, mission_id: str) -> str:
     """Resolve the normalized project_id for a mission from metadata or mission_id."""
     return resolve_project_id(metadata, mission_id=mission_id)
+
+
+def _ensure_project_row(cur: Any, project_id: str) -> None:
+    """Guarantee parent ``projects`` row exists before FK-constrained child inserts."""
+    cur.execute(
+        """
+        INSERT INTO projects (project_id, project_name, status, created_at, updated_at)
+        VALUES (%s, %s, 'active', NOW(), NOW())
+        ON CONFLICT (project_id) DO NOTHING
+        """,
+        (project_id, project_id),
+    )
+
+
+def upsert_project_decision(
+    settings: Settings,
+    *,
+    project_id: str,
+    decision_key: str,
+    title: str,
+    value: str,
+    rationale: str | None = None,
+    source: str = "owner",
+    owner: str = "operator",
+    effective_revision: str | None = None,
+    status: str = "approved",
+    supersedes_decision_id: str | None = None,
+    supersede_active: bool = False,
+    decision_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create or supersede a versioned project decision strictly scoped to *project_id*."""
+    pid = normalize_project_id(project_id)
+    safe_status = status if status in ALLOWED_DECISION_STATUSES else "approved"
+    safe_source = source if source in ALLOWED_DECISION_SOURCES else "owner"
+    key = str(decision_key or "").strip()[:160]
+    if not key:
+        raise ValueError("decision_key is required")
+    did = str(decision_id or f"dec-{uuid.uuid4()}").strip()[:160]
+    meta = metadata if isinstance(metadata, dict) else {}
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            _ensure_project_row(cur, pid)
+            prior_id = supersedes_decision_id
+            if supersede_active and safe_status in {"approved", "pinned"}:
+                cur.execute(
+                    """
+                    SELECT decision_id
+                    FROM project_decisions
+                    WHERE project_id = %s
+                      AND decision_key = %s
+                      AND status IN ('approved', 'pinned')
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                    """,
+                    (pid, key),
+                )
+                prev_row = cur.fetchone()
+                if prev_row and not prior_id:
+                    prior_id = str(prev_row[0])
+                cur.execute(
+                    """
+                    UPDATE project_decisions
+                    SET status = 'superseded',
+                        updated_at = NOW()
+                    WHERE project_id = %s
+                      AND decision_key = %s
+                      AND status IN ('approved', 'pinned')
+                      AND decision_id <> %s
+                    """,
+                    (pid, key, did),
+                )
+
+            cur.execute(
+                """
+                INSERT INTO project_decisions (
+                    decision_id, project_id, decision_key, title, value, rationale,
+                    source, owner, effective_revision, status, supersedes_decision_id,
+                    metadata_json, created_at, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, NOW(), NOW())
+                ON CONFLICT (decision_id) DO UPDATE SET
+                    title = EXCLUDED.title,
+                    value = EXCLUDED.value,
+                    rationale = COALESCE(EXCLUDED.rationale, project_decisions.rationale),
+                    effective_revision = COALESCE(
+                        EXCLUDED.effective_revision, project_decisions.effective_revision
+                    ),
+                    status = EXCLUDED.status,
+                    supersedes_decision_id = COALESCE(
+                        EXCLUDED.supersedes_decision_id,
+                        project_decisions.supersedes_decision_id
+                    ),
+                    metadata_json = project_decisions.metadata_json || EXCLUDED.metadata_json,
+                    updated_at = NOW()
+                RETURNING
+                    decision_id, project_id, decision_key, title, value, rationale,
+                    source, owner, effective_revision, status, supersedes_decision_id,
+                    metadata_json, created_at, updated_at
+                """,
+                (
+                    did,
+                    pid,
+                    key,
+                    str(title or key).strip()[:300],
+                    str(value or "").strip()[:2000],
+                    rationale,
+                    safe_source,
+                    str(owner or "operator").strip()[:160],
+                    effective_revision,
+                    safe_status,
+                    prior_id,
+                    json.dumps(meta),
+                ),
+            )
+            row = cur.fetchone()
+    return _row_to_decision(row)
+
+
+def list_project_decisions(
+    settings: Settings,
+    project_id: str,
+    *,
+    include_suggested: bool = False,
+    include_forgotten: bool = False,
+    include_superseded: bool = False,
+    status: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """List decisions scoped strictly to *project_id*."""
+    pid = normalize_project_id(project_id)
+    limit = max(1, min(int(limit), 500))
+    if status and status in ALLOWED_DECISION_STATUSES:
+        allowed_statuses = [status]
+    else:
+        allowed_statuses = ["approved", "pinned"]
+        if include_suggested:
+            allowed_statuses.append("suggested")
+        if include_superseded:
+            allowed_statuses.append("superseded")
+        if include_forgotten:
+            allowed_statuses.append("forgotten")
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT decision_id, project_id, decision_key, title, value, rationale,
+                       source, owner, effective_revision, status, supersedes_decision_id,
+                       metadata_json, created_at, updated_at
+                FROM project_decisions
+                WHERE project_id = %s
+                  AND status = ANY(%s)
+                ORDER BY (status = 'pinned') DESC, updated_at DESC, created_at DESC
+                LIMIT %s
+                """,
+                (pid, allowed_statuses, limit),
+            )
+            rows = cur.fetchall()
+    return [_row_to_decision(row) for row in rows]
+
+
+def update_project_decision_status(
+    settings: Settings,
+    project_id: str,
+    decision_id: str,
+    *,
+    status: str,
+    value: str | None = None,
+    title: str | None = None,
+    rationale: str | None = None,
+    effective_revision: str | None = None,
+    owner: str | None = None,
+) -> dict[str, Any] | None:
+    """Pin, approve, forget, or supersede-edit an existing project decision."""
+    if status not in ALLOWED_DECISION_STATUSES:
+        raise ValueError(f"Unsupported decision status: {status!r}")
+    pid = normalize_project_id(project_id)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT decision_id, project_id, decision_key, title, value, rationale,
+                       source, owner, effective_revision, status, supersedes_decision_id,
+                       metadata_json, created_at, updated_at
+                FROM project_decisions
+                WHERE project_id = %s AND decision_id = %s
+                """,
+                (pid, decision_id),
+            )
+            existing_row = cur.fetchone()
+    if not existing_row:
+        return None
+    existing = _row_to_decision(existing_row)
+
+    # Editing an approved/pinned value creates a new revision superseding the old one.
+    if (
+        value is not None
+        and str(value).strip() != str(existing.get("value") or "").strip()
+        and existing.get("status") in {"approved", "pinned"}
+        and status in {"approved", "pinned"}
+    ):
+        return upsert_project_decision(
+            settings,
+            project_id=pid,
+            decision_key=str(existing["decision_key"]),
+            title=str(title if title is not None else existing["title"]),
+            value=str(value),
+            rationale=rationale if rationale is not None else existing.get("rationale"),
+            source=str(existing.get("source") or "owner"),
+            owner=str(owner or existing.get("owner") or "operator"),
+            effective_revision=effective_revision or existing.get("effective_revision"),
+            status=status,
+            supersedes_decision_id=str(existing["decision_id"]),
+            supersede_active=True,
+            metadata=existing.get("metadata") if isinstance(existing.get("metadata"), dict) else {},
+        )
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE project_decisions
+                SET status = %s,
+                    title = COALESCE(%s, title),
+                    value = COALESCE(%s, value),
+                    rationale = COALESCE(%s, rationale),
+                    effective_revision = COALESCE(%s, effective_revision),
+                    owner = COALESCE(%s, owner),
+                    updated_at = NOW()
+                WHERE project_id = %s AND decision_id = %s
+                RETURNING
+                    decision_id, project_id, decision_key, title, value, rationale,
+                    source, owner, effective_revision, status, supersedes_decision_id,
+                    metadata_json, created_at, updated_at
+                """,
+                (
+                    status,
+                    title,
+                    value,
+                    rationale,
+                    effective_revision,
+                    owner,
+                    pid,
+                    decision_id,
+                ),
+            )
+            row = cur.fetchone()
+    return _row_to_decision(row) if row else None
+
+
+def export_project_decisions(settings: Settings, project_id: str) -> dict[str, Any]:
+    """Return a sanitized, self-contained decision export payload for *project_id*."""
+    pid = normalize_project_id(project_id)
+    active = list_project_decisions(settings, pid, limit=500)
+    suggested = list_project_decisions(settings, pid, status="suggested", limit=200)
+    history = list_project_decisions(settings, pid, status="superseded", limit=500)
+    return {
+        "schema_version": "project_decisions_export.v1",
+        "project_id": pid,
+        "exported_at": datetime.now(UTC).isoformat(),
+        "active_decisions": active,
+        "suggested_decisions": suggested,
+        "superseded_history": history,
+    }
+
+
+def record_accepted_version(
+    settings: Settings,
+    *,
+    project_id: str,
+    mission_id: str,
+    workspace_id: str | None = None,
+    git_commit: str | None = None,
+    bundle_digest: str | None = None,
+    sow_digest: str | None = None,
+    promote_current: bool = False,
+    code_plan: dict[str, Any] | None = None,
+    data_plan: dict[str, Any] | None = None,
+    external_effects: dict[str, Any] | list[Any] | None = None,
+    accepted_by: str = "operator",
+    version_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Record an accepted project version; move ``is_current`` only when ``promote_current=True``."""
+    pid = normalize_project_id(project_id)
+    vid = str(version_id or f"ver-{uuid.uuid4()}").strip()[:160]
+    code_json = code_plan if isinstance(code_plan, dict) else {}
+    data_json = data_plan if isinstance(data_plan, dict) else {}
+    if isinstance(external_effects, dict):
+        ext_json = external_effects
+    elif isinstance(external_effects, list):
+        ext_json = {"effects": list(external_effects), "reversible": False}
+    else:
+        ext_json = {}
+    meta = metadata if isinstance(metadata, dict) else {}
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            _ensure_project_row(cur, pid)
+            if promote_current:
+                cur.execute(
+                    """
+                    UPDATE project_accepted_versions
+                    SET is_current = FALSE
+                    WHERE project_id = %s AND is_current = TRUE
+                    """,
+                    (pid,),
+                )
+            cur.execute(
+                """
+                INSERT INTO project_accepted_versions (
+                    version_id, project_id, mission_id, workspace_id, git_commit,
+                    bundle_digest, sow_digest, is_current, code_plan_json,
+                    data_plan_json, external_effects_json, metadata_json,
+                    accepted_by, accepted_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, NOW())
+                RETURNING
+                    version_id, project_id, mission_id, workspace_id, git_commit,
+                    bundle_digest, sow_digest, is_current, code_plan_json,
+                    data_plan_json, external_effects_json, metadata_json,
+                    accepted_by, accepted_at
+                """,
+                (
+                    vid,
+                    pid,
+                    str(mission_id),
+                    workspace_id,
+                    git_commit,
+                    bundle_digest,
+                    sow_digest,
+                    bool(promote_current),
+                    json.dumps(code_json),
+                    json.dumps(data_json),
+                    json.dumps(ext_json),
+                    json.dumps(meta),
+                    str(accepted_by or "operator").strip()[:160],
+                ),
+            )
+            row = cur.fetchone()
+    return _row_to_accepted_version(row)
+
+
+def list_accepted_versions(
+    settings: Settings,
+    project_id: str,
+    *,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List accepted versions for *project_id* ordered newest-first."""
+    pid = normalize_project_id(project_id)
+    limit = max(1, min(int(limit), 200))
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT version_id, project_id, mission_id, workspace_id, git_commit,
+                       bundle_digest, sow_digest, is_current, code_plan_json,
+                       data_plan_json, external_effects_json, metadata_json,
+                       accepted_by, accepted_at
+                FROM project_accepted_versions
+                WHERE project_id = %s
+                ORDER BY is_current DESC, accepted_at DESC
+                LIMIT %s
+                """,
+                (pid, limit),
+            )
+            rows = cur.fetchall()
+    return [_row_to_accepted_version(row) for row in rows]
+
+
+def get_accepted_version(
+    settings: Settings,
+    project_id: str,
+    version_id: str,
+) -> dict[str, Any] | None:
+    """Return one accepted version row scoped to *project_id*."""
+    pid = normalize_project_id(project_id)
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT version_id, project_id, mission_id, workspace_id, git_commit,
+                       bundle_digest, sow_digest, is_current, code_plan_json,
+                       data_plan_json, external_effects_json, metadata_json,
+                       accepted_by, accepted_at
+                FROM project_accepted_versions
+                WHERE project_id = %s AND version_id = %s
+                """,
+                (pid, version_id),
+            )
+            row = cur.fetchone()
+    return _row_to_accepted_version(row) if row else None
+
+
+def _row_to_decision(row: Any) -> dict[str, Any]:
+    return {
+        "decision_id": row[0],
+        "project_id": row[1],
+        "decision_key": row[2],
+        "title": row[3],
+        "value": row[4],
+        "rationale": row[5],
+        "source": row[6],
+        "owner": row[7],
+        "effective_revision": row[8],
+        "status": row[9],
+        "supersedes_decision_id": row[10],
+        "metadata": _json_to_dict(row[11]),
+        "created_at": _to_iso(row[12]),
+        "updated_at": _to_iso(row[13]),
+    }
+
+
+def _row_to_accepted_version(row: Any) -> dict[str, Any]:
+    return {
+        "version_id": row[0],
+        "project_id": row[1],
+        "mission_id": row[2],
+        "workspace_id": row[3],
+        "git_commit": row[4],
+        "bundle_digest": row[5],
+        "sow_digest": row[6],
+        "is_current": bool(row[7]),
+        "code_plan": _json_to_dict(row[8]),
+        "data_plan": _json_to_dict(row[9]),
+        "external_effects": _json_to_dict(row[10]),
+        "metadata": _json_to_dict(row[11]),
+        "accepted_by": row[12],
+        "accepted_at": _to_iso(row[13]),
+    }
 
 
 def _row_to_project(row: Any) -> dict[str, Any]:

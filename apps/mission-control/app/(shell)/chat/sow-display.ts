@@ -1,4 +1,38 @@
-import type { BaselinePolicy, SowSlice } from "./chat-types";
+import type { BaselinePolicy, ChangeOrderDiff, SowSlice } from "./chat-types";
+
+export function formatSpendDelta(deltaUsd?: number | null): string {
+  if (typeof deltaUsd !== "number" || Number.isNaN(deltaUsd)) return "Unknown spend delta";
+  if (deltaUsd === 0) return "$0.00 (no net delta)";
+  const sign = deltaUsd > 0 ? "+" : "-";
+  return `${sign}$${Math.abs(deltaUsd).toFixed(2)}`;
+}
+
+export function summarizeChangeOrderDiff(diff?: ChangeOrderDiff | null): {
+  criteriaSummary: string;
+  impactSummary: string;
+  uncertain: boolean;
+  hasConflicts: boolean;
+  staleBase: boolean;
+} {
+  if (!diff) {
+    return {
+      criteriaSummary: "",
+      impactSummary: "",
+      uncertain: false,
+      hasConflicts: false,
+      staleBase: false,
+    };
+  }
+  const criteriaSummary = `+${diff.added_criteria.length} added · -${diff.removed_criteria.length} removed · ${diff.retained_criteria.length} retained (${diff.affected_criteria.length} affected)`;
+  const impactSummary = `${diff.impacted_files.length} file(s), ${diff.impacted_screens.length} screen(s) · ${formatSpendDelta(diff.spend_delta_usd)}`;
+  return {
+    criteriaSummary,
+    impactSummary,
+    uncertain: diff.impact_certainty === "uncertain",
+    hasConflicts: Array.isArray(diff.decision_conflicts) && diff.decision_conflicts.length > 0,
+    staleBase: Boolean(diff.stale_base),
+  };
+}
 
 export function formatFactoryTime(fc: {
   cost_estimate?: { estimated_minutes_low?: number; estimated_minutes_high?: number } | null;

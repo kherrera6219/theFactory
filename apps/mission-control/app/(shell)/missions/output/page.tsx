@@ -8,6 +8,7 @@ import { OutputHeader } from './components/OutputHeader';
 import { FileTreePane } from './components/FileTreePane';
 import { CodeViewerPane } from './components/CodeViewerPane';
 import { ArtifactMetaPane } from './components/ArtifactMetaPane';
+import { ComparisonReplayPane } from './components/ComparisonReplayPane';
 import { RequirementReceiptsPane } from './components/RequirementReceiptsPane';
 import { EmptyState, SystemMessage } from '../../../components/status';
 import {
@@ -313,6 +314,7 @@ function OutputPageContent() {
             chainTrace={chainTrace}
             loading={loading}
           />
+          <ComparisonReplayPane mission={mission} />
           <ArtifactMetaPane artifact={activeArtifact} chainTrace={chainTrace} loading={loading} />
         </div>
       </div>
