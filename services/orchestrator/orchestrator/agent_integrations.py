@@ -23,6 +23,9 @@ _POD_TOPICS: Final[dict[str, str]] = {
 _GEMINI_TIERED_SENTINELS: Final[frozenset[str]] = frozenset(
     {"", "auto", "tiered", "gemini-4-tiered"}
 )
+_LEGACY_GEMINI_TIERED_ALIASES: Final[frozenset[str]] = frozenset(
+    {"gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"}
+)
 _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
     "gemini_carbon_deep": {
         "provider": "gemini",
@@ -421,7 +424,10 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     # provider should not silently cascade to a different one on failure.
     vault_provider = str(vault.get("llm_provider") or "").strip().lower()
     vault_model = str(vault.get("llm_model") or "").strip()
-    if vault_provider == "gemini" and vault_model.lower() in _GEMINI_TIERED_SENTINELS:
+    if vault_provider == "gemini" and (
+        vault_model.lower() in _GEMINI_TIERED_SENTINELS
+        or vault_model.lower() in _LEGACY_GEMINI_TIERED_ALIASES
+    ):
         profile_key = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id, "gemini_neon_build")
         profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
         recommendation = dict(profile)

@@ -135,3 +135,18 @@ def test_adaptive_thinking_and_calibrated_eta_and_score() -> None:
     )
     assert 0 <= score["score"] < 60
     assert score["thinking_vs_output_ratio"] == 0.15
+
+
+def test_legacy_gemini_4_argon_vault_override_routes_to_tiered_fleet() -> None:
+    from orchestrator.agent_integrations import _llm_recommendation_for_agent
+    from orchestrator.agent_registry import AGENT_REGISTRY
+    from orchestrator.llm_delegation.config import current_vault_secrets
+
+    by_id = {a.agent_id: a for a in AGENT_REGISTRY}
+    tok = current_vault_secrets.set({"llm_provider": "gemini", "llm_model": "gemini-4-argon"})
+    try:
+        assert _llm_recommendation_for_agent(by_id["AGENT-02-CEO"])["model"] == "gemini-4-carbon"
+        assert _llm_recommendation_for_agent(by_id["AGENT-15-JAVASCRIPT"])["model"] == "gemini-4-neon"
+        assert _llm_recommendation_for_agent(by_id["AGENT-06-IS"])["model"] == "gemini-4-hydrogen"
+    finally:
+        current_vault_secrets.reset(tok)
