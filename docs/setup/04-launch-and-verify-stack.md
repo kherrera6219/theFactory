@@ -81,17 +81,26 @@ INT_KEY="$(grep -E '^INTERNAL_SERVICE_API_KEY=' .env | cut -d= -f2-)"
 curl -fsS -H "x-api-key: $INT_KEY" http://127.0.0.1:8101/internal/operations/agent-integrations | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'version':d.get('llm_strategy_version'),'models':d.get('llm_model_counts')}, indent=2))"
 ```
 
-Expected output for default `GEMINI_MODEL=gemini-4-tiered`:
+Expected output for default `GEMINI_MODEL=gemini-4-tiered` across the 43-agent fleet:
 ```json
 {
-  "llm_strategy_version": "2026-12-12",
-  "llm_provider_counts": { "gemini": 41 },
+  "llm_strategy_version": "2026-12-18",
+  "llm_provider_counts": { "gemini": 43 },
   "llm_model_counts": {
-    "gemini-4-carbon": 4,
+    "gemini-4-carbon": 5,
     "gemini-4-hydrogen": 11,
-    "gemini-4-neon": 26
+    "gemini-4-neon": 27
   }
 }
+```
+
+### Verify All 6 Always-On Data Stores & Protocol Bus Lanes
+
+All six data stores stay always-on in Condensed mode (`db_ready`, `redis_healthy`, `qdrant_ready`, `milvus_ready`, `neo4j_ready`, `object_storage_ready`), and `AGENT-03-BROKER` subscribes to `lanes=['delta', 'rho', 'sigma']` (`ProtocolBusConsumer`):
+
+```powershell
+docker exec thefactory-app-orchestrator-1 python -c "import urllib.request, json; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=10).read()); print({k: d.get(k) for k in ('ok','db_ready','redis_healthy','qdrant_ready','milvus_ready','neo4j_ready','object_storage_ready','agents_total')})"
+docker logs --tail 40 thefactory-app-orchestrator-1 2>&1 | Select-String "ProtocolBusConsumer"
 ```
 
 Inspect active topology status at any time:

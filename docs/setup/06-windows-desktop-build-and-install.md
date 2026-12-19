@@ -1,11 +1,11 @@
 # Step 06 — Building, Installing and Upgrading the Windows Desktop Application
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.18  
+Last updated: 2026-12-18  
 Status: Canonical  
 Audience: Windows operators, release engineers, and desktop maintainers
 
-theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 42, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-0.1.0.exe`).
+theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 42, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-2.1.0.exe`).
 
 > **Prerequisite:** Install and start **Docker Desktop (WSL 2 Linux containers)** before running the installed desktop application. See [`../ELECTRON_INSTALLER.md`](../ELECTRON_INSTALLER.md) for architecture details and preload sandbox rules.
 
@@ -13,13 +13,13 @@ theFactory ships a native Windows desktop shell (**theFactory Mission Control**)
 
 ## 1. Rebuild Local Docker Images Used by the Desktop App
 
-The Electron desktop app manages its Compose project under `thefactory-app` using `v0.1.0` / `latest` image tags (`THEFACTORY_IMAGE_TAG=v0.1.0`). When building from a fresh GitHub checkout so the desktop app launches your exact local code rather than remote pulls, build the core images first:
+The Electron desktop app manages its Compose project under `thefactory-app` using `v2.1.0` / `latest` image tags (`THEFACTORY_IMAGE_TAG=v2.1.0`). When building from a fresh GitHub checkout so the desktop app launches your exact local code rather than remote pulls, build the core images first:
 
 ```powershell
 # From repository root:
-docker build -f services/orchestrator/Dockerfile -t ghcr.io/kherrera6219/thefactory-orchestrator:v0.1.0 -t ghcr.io/kherrera6219/thefactory-orchestrator:latest .
-docker build -f services/api-gateway/Dockerfile -t ghcr.io/kherrera6219/thefactory-api-gateway:v0.1.0 -t ghcr.io/kherrera6219/thefactory-api-gateway:latest .
-docker build -f apps/mission-control/Dockerfile -t ghcr.io/kherrera6219/thefactory-mission-control:v0.1.0 -t ghcr.io/kherrera6219/thefactory-mission-control:latest apps/mission-control
+docker build -f services/orchestrator/Dockerfile -t ghcr.io/kherrera6219/thefactory-orchestrator:v2.1.0 -t ghcr.io/kherrera6219/thefactory-orchestrator:latest .
+docker build -f services/api-gateway/Dockerfile -t ghcr.io/kherrera6219/thefactory-api-gateway:v2.1.0 -t ghcr.io/kherrera6219/thefactory-api-gateway:latest .
+docker build -f apps/mission-control/Dockerfile -t ghcr.io/kherrera6219/thefactory-mission-control:v2.1.0 -t ghcr.io/kherrera6219/thefactory-mission-control:latest apps/mission-control
 docker compose --env-file .env -f deploy/docker-compose.yaml build pod-a-worker pod-b-worker pod-c-worker pod-d-worker audit-worker sandbox-runner dependency-provisioner protocol-bus-mcp dashboard
 ```
 
@@ -41,7 +41,7 @@ What this executes:
 
 Verify the artifact:
 ```powershell
-Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-0.1.0.exe" | Select-Object FullName, Length, LastWriteTime
+Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe" | Select-Object FullName, Length, LastWriteTime
 ```
 
 ---
@@ -49,14 +49,14 @@ Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-0
 ## 3. Install on Windows (Per-User Default vs. Silent Upgrade)
 
 ### Interactive Install (Recommended for Workstation Users)
-Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-0.1.0.exe`.
+Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe`.
 - Choose **Only for me** (`%LOCALAPPDATA%\Programs\theFactory Mission Control\`) so no UAC prompt is required when the app generates local TLS certificates or updates resources.
 - Review the prerequisite check page (confirms Docker Desktop + WSL 2).
 - Complete setup and launch **theFactory Mission Control**.
 
 ### Automated / Silent Per-User Install (PowerShell)
 ```powershell
-$setup = "C:\software\Holygrail\theFactory\apps\mission-control\dist\installers\theFactory-MissionControl-Setup-0.1.0.exe"
+$setup = "C:\software\Holygrail\theFactory\apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe"
 Start-Process -FilePath $setup -ArgumentList "/CURRENTUSER /S" -Wait
 ```
 
@@ -94,7 +94,7 @@ if (Test-Path $uninstaller) {
 
 # 3. Rebuild & reinstall silently per-user
 npm --prefix apps/mission-control run electron:package
-Start-Process -FilePath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-0.1.0.exe" -ArgumentList "/CURRENTUSER /S" -Wait
+Start-Process -FilePath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe" -ArgumentList "/CURRENTUSER /S" -Wait
 ```
 
 On first start after reinstall, Mission Control verifies Docker Desktop, refreshes `GEMINI_MODEL=gemini-4-tiered` / release defaults in `backend.env` (keeping your API keys and generated secrets untouched), mints TLS certs if needed, and starts the `thefactory-app` stack cleanly.

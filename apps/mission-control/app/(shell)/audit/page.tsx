@@ -296,7 +296,7 @@ export default function AuditPage() {
 
         {/* Loading skeletons */}
         {loading && (
-          <ul aria-label="Loading audit entries">
+          <ul aria-label="Loading audit entries" style={{ listStyle: "none", padding: 0, margin: 0 }}>
             {Array.from({ length: 5 }, (_, i) => (
               <li key={`skel-${i}`} className="audit-entry-skeleton">
                 <span className="skeleton-line" style={{ width: "60%" }} />

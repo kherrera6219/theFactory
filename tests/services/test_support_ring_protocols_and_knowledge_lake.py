@@ -263,22 +263,36 @@ def test_phase2_delta_handler_isolates_support_verdicts(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 def test_phase3_milvus_search_knowledge(monkeypatch) -> None:
+    class _FakeSearchResult:
+        """Mimic pymilvus SearchResult/ExtraList which is iterable/indexable but not a dict list subclass."""
+
+        def __init__(self, rows: list[list[dict[str, Any]]]) -> None:
+            self._rows = rows
+
+        def __bool__(self) -> bool:
+            return bool(self._rows)
+
+        def __getitem__(self, idx: int) -> list[dict[str, Any]]:
+            return self._rows[idx]
+
     class _FakeClient:
-        def search(self, **kwargs: Any) -> list[list[dict[str, Any]]]:
+        def search(self, **kwargs: Any) -> _FakeSearchResult:
             assert kwargs["collection_name"] == "knowledge"
-            return [
+            return _FakeSearchResult(
                 [
-                    {
-                        "distance": 0.91,
-                        "entity": {
-                            "mission_id": "__knowledge_lake__",
-                            "knowledge_id": "docs.python.fastapi",
-                            "content": '{"language":"python","combined_text":"FastAPI docs"}',
-                            "created_at": "2026-12-18T00:00:00+00:00",
-                        },
-                    }
+                    [
+                        {
+                            "distance": 0.91,
+                            "entity": {
+                                "mission_id": "__knowledge_lake__",
+                                "knowledge_id": "docs.python.fastapi",
+                                "content": '{"language":"python","combined_text":"FastAPI docs"}',
+                                "created_at": "2026-12-18T00:00:00+00:00",
+                            },
+                        }
+                    ]
                 ]
-            ]
+            )
 
     settings = SimpleNamespace(
         milvus_enabled=True,

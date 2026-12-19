@@ -7,7 +7,9 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-18) - Support Ring, 6-Lane Protocol Bus, Shared Knowledge Lake & Full 6-Database Integration
+## Start here (2026-12-18) - `v2.1.0` Release: Support Ring, 6-Lane Protocol Bus, Shared Knowledge Lake & Full 6-Database Integration
+
+- **Version Bump & Clean Desktop Reinstall (`v2.1.0`):** Bumped `pyproject.toml`, `apps/mission-control/package.json` + `package-lock.json`, `shell-footer.tsx`, `settings/page.tsx`, `.env.example` (`HW_TARGET_PROFILE=`), and all canonical docs (`AGENTS.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/PROTOCOL_ENVELOPES.md`, `docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md`, `docs/setup/*`, `docs/CURRENT_TODO.md`) to **`v2.1.0`**, rebuilt and cleanly reinstalled `theFactory-MissionControl-Setup-2.1.0.exe` per-user with `.local` TLS certs preserved, and tagged local images for `v2.1.0`.
 
 - **Full 6-Database System Preserved (Zero Removals):** PostgreSQL, Redis, Qdrant, Milvus, Neo4j, and SeaweedFS/S3 all remain always-on and actively wired into the 43-agent pipeline.
 - **Phase 1 — Personas, Portable HW Profiles, Active Accountant & Digest-Chained Support Audit Ledger:** Added dedicated `master_instruction` for `DESIGNER`/`AUDIO` and refreshed `SECURITY`/`IS`/`HW` (`agent_personas.py`); replaced universal `AW1` default in `hw_agent.py` with portable profiles (`browser_60fps`, `container_standard`, `systems_native`, `mobile_constrained`, explicit `HW_TARGET_PROFILE=aw1` supported); activated `AGENT-04-ACCOUNTANT` delivery cost-efficiency reporting & `>=75%` budget warnings (`llm_cost_ledger.py`); added unit-test-safe `record_support_agent_action` (`audit_events.py`) persisting Support Ring steps into digest-chained `agent_action_events`; added 8 `EventType` literals (`models.py`).

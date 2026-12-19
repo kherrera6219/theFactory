@@ -1,40 +1,31 @@
 # Knowledge Lake and Embeddings
 
-Document version: 2026.08.18
-Last updated: 2026-08-18
+Document version: 2026.12.18
+Last updated: 2026-12-18
 Status: Canonical
 Audience: Developers and operators
 
 ## Overview
 
-The **Knowledge Lake** is a PostgreSQL-backed shared documentation store that the IS Agent
-(AGENT-06-IS) populates during the FETCH phase of Mission Flow v2.  Language specialists read from
-it during the BUILD phase to get library/API context injected into their prompts.
+The **Knowledge Lake** is a shared multi-store memory and evidence plane backed by **all six always-on data stores** (`PostgreSQL`, `Redis`, `Qdrant`, `Milvus`, `Neo4j`, `SeaweedFS/S3`):
 
-**Current content (2026-08-18):** a static Phase-8 bootstrap seed
-(`is_agent._BOOTSTRAP_DOCS`) — 42 one-liners for Python, JavaScript,
-TypeScript, and Java. There is no crawler and no 14-language docs window.
-Go, Rust, C#, and the other routed languages get nothing. Retrieval
-plumbing is real; the lake is not stocked.
-
-**Key design decisions:**
-
-- PostgreSQL (`mission_knowledge` table) is the **single source of truth** — all reads and writes go
-  there first.
-- Qdrant is an **optional semantic mirror** — when a real embedding provider is configured, indexed
-  chunks are also written to Qdrant so vector similarity search can be layered on top.  Qdrant
-  failures never fail the PostgreSQL write.
-- When no real embedding provider is configured (the compose default), the system falls back to
-  PostgreSQL keyword overlap search.  No stale hash vectors are written to Qdrant.
+- **PostgreSQL (`mission_knowledge` table)** is the **single source of truth** — all docs and lessons are written there first alongside the digest-chained `agent_action_events` audit ledger.
+- **Qdrant + Milvus dual-mirroring** — when a real embedding provider is configured (`gemini` or `openai` with a valid API key), `index_documentation(...)` and `index_mission_lesson(...)` mirror chunks to both **Qdrant** and **Milvus** (`milvus_store.search_knowledge`), and `_vector_search(...)` falls back transparently from Qdrant to Milvus when Qdrant is disabled, empty, or failing.
+- **Active Support Ring reads & writes** — `AGENT-06-IS` (`standards_research.py`), `AGENT-05-SECURITY` (`security_engineering.py`), and `AGENT-42-DESIGNER` (`experience_design.py`) read relevant docs/lessons via `query_agent_context(...)` and write back resolved `standards`, `security_spec`, and `qc_repair_lesson` entries via `index_mission_lesson(...)`.
+- **Neo4j & SeaweedFS/S3** — `project_bus.load_project_graph_summary(...)` queries `neo4j_store.list_mission_graph(...)` for returning projects, and `visual_qc._save_screenshots(...)` mirrors rendered Chromium JPEGs/PNGs to SeaweedFS via `object_store.put_object(...)` (`object_storage_refs`).
+- When no real embedding provider is configured, semantic writes are skipped and `_keyword_search(...)` uses PostgreSQL keyword overlap cleanly.
 
 ## Code Locations
 
 | File | Role |
 |------|------|
-| `services/orchestrator/orchestrator/knowledge_lake.py` | Public API — module-level functions, not a class |
+| `services/orchestrator/orchestrator/knowledge_lake.py` | Public API — `index_documentation`, `index_mission_lesson`, `query_agent_context`, `search_hybrid`, Qdrant→Milvus fallback |
 | `services/orchestrator/orchestrator/knowledge_embeddings.py` | Vector generation — Gemini, OpenAI, and deterministic (SHA-256) providers |
 | `services/orchestrator/orchestrator/storage_logicnodes.py` | Storage layer — `upsert_knowledge`, `list_knowledge` against `mission_knowledge` table |
-| `services/orchestrator/orchestrator/qdrant_store.py` | Qdrant helpers — `ensure_collection`, `upsert_knowledge`, `_request_json` |
+| `services/orchestrator/orchestrator/qdrant_store.py` | Primary vector store helpers |
+| `services/orchestrator/orchestrator/milvus_store.py` | Mirrored vector fallback (`upsert_knowledge`, `list_knowledge`, `search_knowledge`) |
+| `services/orchestrator/orchestrator/neo4j_store.py` | Structural mission graph (`list_mission_graph`, consumed by `project_bus.load_project_graph_summary`) |
+| `services/orchestrator/orchestrator/object_store.py` | SeaweedFS/S3 artifact & screenshot store (`put_object`, called by `visual_qc._save_screenshots`) |
 
 ## Architecture
 

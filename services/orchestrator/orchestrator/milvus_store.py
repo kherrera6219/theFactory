@@ -127,7 +127,8 @@ def milvus_ready(settings: Settings) -> bool:
     was_cached = cache_key in _COLLECTION_CACHE
     try:
         ensure_collection(settings)
-        # Keep readiness live after cache warmup by probing the existing collection.
+        # Keep readiness live after cache warmup by probing the existing collection
+        # and verifying its load state when the client supports get_load_state.
         if was_cached:
             client = _client(settings)
             timeout = _rpc_timeout(settings)
@@ -137,6 +138,17 @@ def milvus_ready(settings: Settings) -> bool:
             if not client.has_collection(**has_kwargs):
                 _COLLECTION_CACHE.discard(cache_key)
                 return False
+            get_load_state = getattr(client, "get_load_state", None)
+            if callable(get_load_state):
+                load_kwargs: dict[str, Any] = {"collection_name": settings.milvus_collection}
+                if timeout is not None:
+                    load_kwargs["timeout"] = timeout
+                state_info = get_load_state(**load_kwargs)
+                state_val = state_info.get("state") if isinstance(state_info, dict) else state_info
+                state_str = str(getattr(state_val, "name", state_val) or "").strip().lower()
+                if state_str in {"notload", "notexist", "unloaded"}:
+                    _COLLECTION_CACHE.discard(cache_key)
+                    return False
     except Exception:
         _COLLECTION_CACHE.discard(cache_key)
         _CLIENT_CACHE.pop(cache_key, None)
@@ -226,15 +238,13 @@ def search_knowledge(
     if timeout is not None:
         search_kwargs["timeout"] = timeout
     raw_results = client.search(**search_kwargs)
-    hits = raw_results[0] if isinstance(raw_results, list) and raw_results else []
-    if not isinstance(hits, list):
-        return []
-
+    hits = raw_results[0] if raw_results else []
     records: list[dict[str, Any]] = []
     for hit in hits:
-        if not isinstance(hit, dict):
+        if not (isinstance(hit, dict) or hasattr(hit, "get")):
             continue
-        entity = hit.get("entity") if isinstance(hit.get("entity"), dict) else hit
+        raw_entity = hit.get("entity")
+        entity = raw_entity if isinstance(raw_entity, dict) else dict(hit)
         record = _payload_to_record(entity)
         score = hit.get("distance")
         if score is None:

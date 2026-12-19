@@ -722,7 +722,7 @@ export default function SettingsPage() {
           agent by job (<strong>Carbon</strong> for CEO, Security, Compliance &amp; RQCA;{" "}
           <strong>Neon</strong> for PM, Coding Specialists, Pod Managers &amp; Tester;{" "}
           <strong>Hydrogen</strong> for Pod Audits, Knowledge, VC, Deploy &amp; Ops). Selecting a
-          single model pins all 41 agents to that model. This setting is stored in the vault and
+          single model pins all 43 agents to that model. This setting is stored in the vault and
           overrides <code>LLM_PROVIDER</code> / <code>*_MODEL</code> defaults; leave unset to keep
           the runtime&apos;s <code>.env</code> configuration.
         </p>
@@ -861,7 +861,7 @@ export default function SettingsPage() {
             <p className="mono-id">
               {isElectron()
                 ? (appVersion ?? "…")
-                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "2.0.0")}
+                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "2.1.0")}
             </p>
           </div>
         </div>

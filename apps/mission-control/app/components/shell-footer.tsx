@@ -6,7 +6,7 @@ import Link from "next/link";
 import { getGatewayHealth } from "../lib/api-client";
 import { electronGetAppVersion, isElectron } from "../lib/electron-bridge";
 
-const DEFAULT_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "2.0.0";
+const DEFAULT_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? "2.1.0";
 
 export function ShellFooter() {
   const [appVersion, setAppVersion] = useState<string>(DEFAULT_VERSION);

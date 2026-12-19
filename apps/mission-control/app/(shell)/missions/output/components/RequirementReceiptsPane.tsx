@@ -280,20 +280,21 @@ export function RequirementReceiptsPane({
                     gap: '0.2rem',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.4rem' }}>
-                    <span style={{ fontWeight: 500 }}>{item.text}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.4rem', minWidth: 0 }}>
+                    <span style={{ fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere' }}>{item.text}</span>
                     <span
                       style={{
                         fontSize: '0.72rem',
                         fontWeight: 600,
                         color: badge.color,
                         whiteSpace: 'nowrap',
+                        flexShrink: 0,
                       }}
                     >
                       {badge.label}
                     </span>
                   </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', overflowWrap: 'anywhere' }}>
                     {item.evidence}
                   </span>
                 </li>
