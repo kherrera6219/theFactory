@@ -307,7 +307,8 @@ def _normalize_pm_feature_contract(
             clarifying_questions,
         ),
         "assumptions": _string_list(raw.get("assumptions"), limit=10, max_length=1000),
-        "out_of_scope": _string_list(raw.get("out_of_scope"), limit=10, max_length=1000),
+        "out_of_scope": _string_list(raw.get("out_of_scope"), limit=10, max_length=1000)
+        or ["Anything not explicitly specified in the approved Statement of Work."],
         "deliverables": deliverables,
         "engagement_type": resolved_engagement,
         "baseline_policy": baseline_policy,

@@ -1093,6 +1093,42 @@ export default function ChatPage() {
               error={error}
             />
 
+            {contract && !clarificationPrompt && !thinking && (
+              <div className="sow-ready-banner" role="status" aria-label="Statement of Work ready">
+                <div>
+                  <strong>Statement of Work Ready</strong>
+                  <div className="muted" style={{ fontSize: "0.82rem" }}>
+                    {contract.title}
+                    {contract.pricingKnown && contract.likelyUsd != null
+                      ? ` · Likely $${contract.likelyUsd.toFixed(2)}`
+                      : ""}
+                  </div>
+                </div>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    onClick={() => void confirmAndLaunch()}
+                    disabled={
+                      launching ||
+                      Boolean(contract.changeOrderDiff?.stale_base) ||
+                      (contract.outOfScope.length === 0 && !contract.degraded)
+                    }
+                  >
+                    {launching ? "Launching..." : "Accept SOW & Start Mission"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      document.getElementById("chat-sow-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
+                  >
+                    View SOW
+                  </button>
+                </div>
+              </div>
+            )}
+
             {qcBlockerContext && (
               <div className="warning-box" role="status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
                 <span>

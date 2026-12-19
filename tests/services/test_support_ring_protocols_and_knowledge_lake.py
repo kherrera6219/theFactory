@@ -539,3 +539,42 @@ def test_build_mission_charter_normalizes_very_high_and_unknown_risk_levels() ->
     short = _charter("very_high", summary="x")
     assert len(short["target_outcome"]) >= 3
     assert short["risk_level"] == "high"
+
+
+def test_pm_followup_clears_clarification_loop_and_populates_out_of_scope() -> None:
+    text_mod = importlib.import_module("orchestrator.llm_delegation.text")
+    norm_mod = importlib.import_module("orchestrator.llm_delegation.normalizers")
+
+    contract = {
+        "intake_status": "needs_clarification",
+        "clarifying_questions": ["Which framework?"],
+        "clarifying_questions_structured": [{"id": "q1", "question": "Which framework?", "options": ["A", "B"]}],
+        "ambiguity_score": 0.9,
+        "summary": "Build app",
+    }
+    resolved = text_mod._apply_pm_product_clarification_policy(
+        contract=contract,
+        prompt="Build app",
+        conversation_context={"answered_questions": [{"question": "Q", "answer": "A"}], "turn_count": 2},
+    )
+    assert resolved["intake_status"] == "ready"
+    assert resolved["clarifying_questions"] == []
+    assert resolved["clarifying_questions_structured"] == []
+    assert resolved["ambiguity_score"] <= 0.35
+
+    normalized = norm_mod._normalize_pm_feature_contract(
+        raw={
+            "title": "Test App",
+            "summary": "Build a clean CLI",
+            "intake_status": "ready",
+            "out_of_scope": [],
+            "functional_requirements": ["Run CLI"],
+            "acceptance_criteria": ["Exits 0"],
+        },
+        provider="gemini",
+        model="gemini-4-neon",
+        route="primary",
+        prompt="Build a clean CLI",
+        requested_target_language="python",
+    )
+    assert len(normalized["out_of_scope"]) >= 1

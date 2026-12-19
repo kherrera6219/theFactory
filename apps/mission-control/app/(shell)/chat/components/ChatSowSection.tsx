@@ -58,8 +58,18 @@ export function ChatSowSection({
     return null;
   }
 
+  const staleBase = Boolean(contract.changeOrderDiff?.stale_base);
+  const missingOutOfScope = contract.outOfScope.length === 0 && !contract.degraded;
+  const launchBlockedReason = hasClarificationPrompt
+    ? "Answer the clarifying questions in the chat panel above before launching."
+    : staleBase
+    ? "Reload and recompute the stale change-order diff before launching."
+    : missingOutOfScope
+    ? "Add at least one Out of Scope exclusion via Edit before launching."
+    : null;
+
   return (
-    <>
+    <div id="chat-sow-panel">
       <Panel title={continuationContext?.changeOrder ? "Change order" : "Statement of Work"}>
         {!editingContract && (
           <>
@@ -385,42 +395,44 @@ export function ChatSowSection({
                 </ul>
               </div>
             )}
-            <div className="inline-actions">
-              <button
-                type="button"
-                onClick={() => void confirmAndLaunch()}
-                disabled={
-                  launching ||
-                  hasClarificationPrompt ||
-                  Boolean(contract.changeOrderDiff?.stale_base) ||
-                  (contract.outOfScope.length === 0 && !contract.degraded)
-                }
-              >
-                {launching
-                  ? "Launching..."
-                  : hasClarificationPrompt
-                  ? "Clarification required above before launch"
-                  : "Accept SOW and start"}
-              </button>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => {
-                  setEditTitle(contract.title);
-                  setEditLanguages(contract.languages || "Auto-detect");
-                  setEditScope(contract.scope);
-                  setEditFunctionalReqs((contract.functionalRequirements ?? []).join("\n"));
-                  setEditAcceptance((contract.acceptance ?? []).join("\n"));
-                  setEditDeliverables((contract.deliverables ?? []).join("\n"));
-                  setEditOutOfScope((contract.outOfScope ?? []).join("\n"));
-                  setEditAssumptions((contract.assumptions ?? []).join("\n"));
-                  setEditBaselinePolicy(contract.baselinePolicy ?? "preserve_existing_behaviour");
-                  setEditSlicesText(formatSlicesLines(contract.slices));
-                  setEditingContract(true);
-                }}
-              >
-                Edit
-              </button>
+            <div className="sow-sticky-actions">
+              {launchBlockedReason && (
+                <div className="muted" role="status" style={{ fontSize: "0.82rem" }}>
+                  {launchBlockedReason}
+                </div>
+              )}
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  onClick={() => void confirmAndLaunch()}
+                  disabled={launching || Boolean(launchBlockedReason)}
+                >
+                  {launching
+                    ? "Launching..."
+                    : hasClarificationPrompt
+                    ? "Clarification required above before launch"
+                    : "Accept SOW and start"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setEditTitle(contract.title);
+                    setEditLanguages(contract.languages || "Auto-detect");
+                    setEditScope(contract.scope);
+                    setEditFunctionalReqs((contract.functionalRequirements ?? []).join("\n"));
+                    setEditAcceptance((contract.acceptance ?? []).join("\n"));
+                    setEditDeliverables((contract.deliverables ?? []).join("\n"));
+                    setEditOutOfScope((contract.outOfScope ?? []).join("\n"));
+                    setEditAssumptions((contract.assumptions ?? []).join("\n"));
+                    setEditBaselinePolicy(contract.baselinePolicy ?? "preserve_existing_behaviour");
+                    setEditSlicesText(formatSlicesLines(contract.slices));
+                    setEditingContract(true);
+                  }}
+                >
+                  Edit
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -660,6 +672,6 @@ export function ChatSowSection({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

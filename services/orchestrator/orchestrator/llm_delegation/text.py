@@ -729,10 +729,16 @@ def _apply_pm_product_clarification_policy(
         )
     )
     if is_followup_or_finalize:
-        contract["clarifying_questions_structured"] = _build_structured_clarifying_questions(
-            contract.get("clarifying_questions_structured"),
-            list(contract.get("clarifying_questions") or []),
-        )
+        # Once the operator has answered clarifications or requested finalization,
+        # never re-enter a clarification deadlock with lingering questions or high ambiguity.
+        contract["intake_status"] = "ready"
+        contract["clarifying_questions"] = []
+        contract["clarifying_questions_structured"] = []
+        try:
+            current_ambiguity = float(contract.get("ambiguity_score") or 0.2)
+        except (TypeError, ValueError):
+            current_ambiguity = 0.2
+        contract["ambiguity_score"] = min(current_ambiguity, 0.35)
         contract["conversational_reply"] = _synthesize_pm_conversational_reply(contract)
         return contract
 
