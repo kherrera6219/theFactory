@@ -118,7 +118,7 @@ def test_all_41_agents_live_health_probes_and_telemetry() -> None:
             assert probe["rss_bytes"] >= 0
             latencies.append(probe["latency_ms"])
 
-    assert len(latencies) + synthesized_probes == 41
+    assert len(latencies) + synthesized_probes == 43
     assert len(latencies) > 0 and synthesized_probes > 0
 
     # 2. Verify operations snapshot distinguishes live probes from synthesized heartbeats
@@ -140,9 +140,9 @@ def test_all_41_agents_live_health_probes_and_telemetry() -> None:
         recent_events=[],
         agent_heartbeats=[],
     )
-    assert snapshot["total_agents"] == 41
+    assert snapshot["total_agents"] == 43
     agents = snapshot["agents"]
-    assert len(agents) == 41
+    assert len(agents) == 43
 
     for agent_record in agents:
         if agent_record["runtime_class"] == "synthesized_heartbeat":

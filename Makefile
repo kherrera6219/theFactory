@@ -1,5 +1,5 @@
 
-.PHONY: check-env force-stop topology sandbox-images
+.PHONY: check-env force-stop topology sandbox-images sandbox-browser
 check-env:
 	@python scripts/check_env.py
 
@@ -10,7 +10,10 @@ force-stop:
 # (deploy/sandbox-images). Built from locally cached, digest-pinned bases.
 sandbox-images:
 	docker compose -f deploy/docker-compose.yaml --profile sandbox-images build \
-		sandbox-test-python sandbox-test-java sandbox-test-kotlin sandbox-test-scala sandbox-test-php sandbox-test-r sandbox-test-node sandbox-csharp sandbox-zig sandbox-mathematica sandbox-test-go
+		sandbox-test-python sandbox-test-java sandbox-test-kotlin sandbox-test-scala sandbox-test-php sandbox-test-r sandbox-test-node sandbox-csharp sandbox-zig sandbox-mathematica sandbox-test-go sandbox-browser
+
+sandbox-browser:
+	docker compose -f deploy/docker-compose.yaml --profile sandbox-browser build sandbox-browser
 
 # Report the running topology and the correct paired commands for it.
 topology:

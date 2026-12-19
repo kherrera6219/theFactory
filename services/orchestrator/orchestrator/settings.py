@@ -95,6 +95,10 @@ class Settings:
     mission_equivalence_contract_oracle_enabled: bool = True
     mission_behavioural_enforcement_enabled: bool = False
     sandbox_vendored_test_images_enabled: bool = True
+    visual_qc_enabled: bool = True
+    visual_qc_enforcement_enabled: bool = False
+    audio_design_enabled: bool = True
+    sandbox_browser_image: str = "thefactory/sandbox-browser:1"
     # Defaults to True (was False): a mission with a required security-
     # compliance check failure (e.g. a hard-coded secret) must not silently
     # proceed to delivery. Operators can still opt out for staged rollouts.
@@ -438,6 +442,15 @@ def load_settings() -> Settings:
         ),
         sandbox_vendored_test_images_enabled=_as_bool(
             os.getenv("SANDBOX_VENDORED_TEST_IMAGES_ENABLED", "true"), True
+        ),
+        visual_qc_enabled=_as_bool(os.getenv("VISUAL_QC_ENABLED", "true"), True),
+        visual_qc_enforcement_enabled=_as_bool(
+            os.getenv("VISUAL_QC_ENFORCEMENT_ENABLED", "false"), False
+        ),
+        audio_design_enabled=_as_bool(os.getenv("AUDIO_DESIGN_ENABLED", "true"), True),
+        sandbox_browser_image=(
+            os.getenv("SANDBOX_BROWSER_IMAGE", "thefactory/sandbox-browser:1").strip()
+            or "thefactory/sandbox-browser:1"
         ),
         mission_security_compliance_enforcement_enabled=_as_bool(
             os.getenv("MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED", "true"), True

@@ -4,3 +4,4 @@
 deploy/sandbox-images/*/run-tests text eol=lf
 deploy/sandbox-images/*/run-program text eol=lf
 deploy/sandbox-images/*/browser-smoke text eol=lf
+deploy/sandbox-images/*/visual-qc text eol=lf

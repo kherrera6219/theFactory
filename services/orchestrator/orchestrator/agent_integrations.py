@@ -177,6 +177,8 @@ _GEMINI_AGENT_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-39-DEPABS": "gemini_neon_build",
     "AGENT-40-TESTDATA": "gemini_hydrogen_fast",
     "AGENT-41-RQCA": "gemini_carbon_deep",
+    "AGENT-42-DESIGNER": "gemini_carbon_deep",
+    "AGENT-43-AUDIO": "gemini_neon_build",
 }
 
 
@@ -230,6 +232,8 @@ _AGENT_LLM_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-39-DEPABS": "openai_codegen",
     "AGENT-40-TESTDATA": "gemini_ops_fast",
     "AGENT-41-RQCA": "openai_audit",
+    "AGENT-42-DESIGNER": "openai_deep_audit",
+    "AGENT-43-AUDIO": "openai_codegen",
 }
 
 

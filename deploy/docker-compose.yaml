@@ -379,6 +379,13 @@ services:
       context: ./sandbox-images/go
     entrypoint: ["true"]
 
+  sandbox-browser:
+    profiles: ["sandbox-images", "sandbox-browser"]
+    image: thefactory/sandbox-browser:1
+    build:
+      context: ./sandbox-images/browser
+    entrypoint: ["true"]
+
   docker-proxy:
     image: tecnativa/docker-socket-proxy:0.1.1
     environment:
@@ -558,6 +565,10 @@ services:
       RQCA_AGENT_ENABLED: ${RQCA_AGENT_ENABLED:-true}
       RQCA_ENFORCEMENT_ENABLED: ${RQCA_ENFORCEMENT_ENABLED:-true}
       SANDBOX_VENDORED_TEST_IMAGES_ENABLED: ${SANDBOX_VENDORED_TEST_IMAGES_ENABLED:-true}
+      VISUAL_QC_ENABLED: ${VISUAL_QC_ENABLED:-true}
+      VISUAL_QC_ENFORCEMENT_ENABLED: ${VISUAL_QC_ENFORCEMENT_ENABLED:-false}
+      AUDIO_DESIGN_ENABLED: ${AUDIO_DESIGN_ENABLED:-true}
+      SANDBOX_BROWSER_IMAGE: ${SANDBOX_BROWSER_IMAGE:-thefactory/sandbox-browser:1}
       PORT_TWO_PHASE_ENABLED: ${PORT_TWO_PHASE_ENABLED:-true}
       # Sandbox workspaces are created under SANDBOX_WORKSPACE_ROOT inside this
       # container, then bind-mounted into throwaway sibling containers by the

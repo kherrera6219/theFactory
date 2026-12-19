@@ -220,6 +220,7 @@ def test_surgical_repair_partial_html_preserves_original_filename_and_metadata(
         rqca_agent_enabled=True,
         rqca_enforcement_enabled=True,
         runtime_qc_max_repair_attempts=2,
+        visual_qc_enabled=False,
     )
 
     _, allowed, report = asyncio.run(

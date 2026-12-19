@@ -644,6 +644,10 @@ async def _execute_sliced_specialist_codegen(
             _slice_ctx["port_source_logicnodes"] = port_source_logicnodes
             _slice_ctx["port_source_language"] = metadata.get("port_source_language", "")
             _slice_ctx["port_target_language"] = metadata.get("port_target_language", "")
+        if isinstance(metadata.get("visual_design_brief"), dict):
+            _slice_ctx["visual_design_brief"] = metadata["visual_design_brief"]
+        if isinstance(metadata.get("audio_design_brief"), dict):
+            _slice_ctx["audio_design_brief"] = metadata["audio_design_brief"]
         out = await _pkg().generate_code_from_contract(
             mission_context=_slice_ctx,
             specialist_agent_id=specialist_agent_id,
@@ -873,6 +877,10 @@ async def _execute_single_shot_specialist_codegen(
     )
     if knowledge_context:
         _codegen_context["knowledge_context"] = knowledge_context
+    if isinstance(metadata.get("visual_design_brief"), dict):
+        _codegen_context["visual_design_brief"] = metadata["visual_design_brief"]
+    if isinstance(metadata.get("audio_design_brief"), dict):
+        _codegen_context["audio_design_brief"] = metadata["audio_design_brief"]
     generated_output = await _pkg().generate_code_from_contract(
         mission_context=_codegen_context,
         specialist_agent_id=specialist_agent_id,
@@ -1261,6 +1269,106 @@ async def _prepare_specialist_plan(
             ),
         )
 
+    _pre_output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
+    _pre_target_lang = (
+        str(metadata.get("port_target_language") or "").strip()
+        or mission.requested_target_language
+        or "python"
+    )
+    if _pre_output_mode != "ANALYZE_ONLY":
+        from ..experience_design import (
+            detect_experience_scope,
+            generate_audio_design_brief,
+            generate_visual_design_brief,
+        )
+
+        _exp_scope = detect_experience_scope(
+            prompt=str(getattr(mission, "prompt", "") or ""),
+            target_language=_pre_target_lang,
+            mission_type=str(metadata.get("mission_type") or "BUILD_NEW"),
+            feature_contract=(
+                metadata.get("feature_contract")
+                if isinstance(metadata.get("feature_contract"), dict)
+                else None
+            ),
+            mission_contract=(
+                metadata.get("mission_contract")
+                if isinstance(metadata.get("mission_contract"), dict)
+                else None
+            ),
+        )
+        metadata["experience_scope"] = _exp_scope
+        if (
+            _exp_scope.get("needs_visual_design")
+            and _setting_bool(settings, "visual_qc_enabled", True)
+            and not isinstance(metadata.get("visual_design_brief"), dict)
+        ):
+            visual_brief = await generate_visual_design_brief(
+                mission_id=mission_id,
+                prompt=str(getattr(mission, "prompt", "") or ""),
+                target_language=_pre_target_lang,
+                feature_contract=(
+                    metadata.get("feature_contract")
+                    if isinstance(metadata.get("feature_contract"), dict)
+                    else None
+                ),
+                mission_contract=(
+                    metadata.get("mission_contract")
+                    if isinstance(metadata.get("mission_contract"), dict)
+                    else None
+                ),
+                scope=_exp_scope,
+            )
+            metadata["visual_design_brief"] = visual_brief
+            append_chain_event(
+                metadata,
+                event_type="MISSION_VISUAL_DESIGN_READY",
+                agent_id="AGENT-42-DESIGNER",
+                details={
+                    "experience_kind": visual_brief.get("experience_kind"),
+                    "source": visual_brief.get("source"),
+                    "user_story_count": len(visual_brief.get("user_stories") or []),
+                    "user_journey_count": len(visual_brief.get("user_journeys") or []),
+                },
+            )
+        if (
+            _exp_scope.get("needs_audio_design")
+            and _setting_bool(settings, "audio_design_enabled", True)
+            and not isinstance(metadata.get("audio_design_brief"), dict)
+        ):
+            audio_brief = await generate_audio_design_brief(
+                mission_id=mission_id,
+                prompt=str(getattr(mission, "prompt", "") or ""),
+                target_language=_pre_target_lang,
+                feature_contract=(
+                    metadata.get("feature_contract")
+                    if isinstance(metadata.get("feature_contract"), dict)
+                    else None
+                ),
+                mission_contract=(
+                    metadata.get("mission_contract")
+                    if isinstance(metadata.get("mission_contract"), dict)
+                    else None
+                ),
+                scope=_exp_scope,
+                visual_brief=(
+                    metadata.get("visual_design_brief")
+                    if isinstance(metadata.get("visual_design_brief"), dict)
+                    else None
+                ),
+            )
+            metadata["audio_design_brief"] = audio_brief
+            append_chain_event(
+                metadata,
+                event_type="MISSION_AUDIO_DESIGN_READY",
+                agent_id="AGENT-43-AUDIO",
+                details={
+                    "experience_kind": audio_brief.get("experience_kind"),
+                    "source": audio_brief.get("source"),
+                    "sfx_cue_count": len(audio_brief.get("sfx_catalog") or []),
+                },
+            )
+
     specialist_plan = await _pkg().generate_specialist_plan(
         mission_context={
             **_mission_context(mission, metadata),
@@ -1271,6 +1379,16 @@ async def _prepare_specialist_plan(
             "mission_contract": metadata.get("mission_contract"),
             "ceo_delegation": metadata.get("ceo_delegation"),
             "pod_manager_delegation": metadata.get("pod_manager_delegation"),
+            **(
+                {"visual_design_brief": metadata["visual_design_brief"]}
+                if isinstance(metadata.get("visual_design_brief"), dict)
+                else {}
+            ),
+            **(
+                {"audio_design_brief": metadata["audio_design_brief"]}
+                if isinstance(metadata.get("audio_design_brief"), dict)
+                else {}
+            ),
         },
         requested_target_language=mission.requested_target_language,
         specialist_agent_id=specialist_agent_id,

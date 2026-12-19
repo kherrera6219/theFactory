@@ -1,0 +1,393 @@
+#!/usr/bin/env node
+// Usage: visual-qc [page.html]
+//
+// Runs a generated browser app (classic scripts OR ES modules) in headless
+// Chromium inside the hardened offline sandbox (--network=none --read-only
+// --user=65534:65534 --memory=512m). Captures initial and post-interaction
+// JPEG screenshots, verifies canvas non-blankness and color variety, checks
+// layout overflow/clipping, verifies user-journey button transitions, and
+// collects Web Audio SFX/music + mute-control telemetry.
+//
+// Emits a single line: "VISUAL_QC_RESULT <json>"
+'use strict';
+
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+
+process.env.HOME = '/tmp';
+process.env.TMPDIR = '/tmp';
+process.env.XDG_CONFIG_HOME = '/tmp';
+process.env.XDG_CACHE_HOME = '/tmp';
+
+function finish(code, payload) {
+  process.stdout.write(`VISUAL_QC_RESULT ${JSON.stringify(payload)}\n`);
+  process.exit(code);
+}
+
+let playwright;
+const pwCandidates = [
+  '/opt/factory/browser/node_modules/playwright-core',
+  'playwright-core',
+  'playwright',
+  '/ms-playwright/node_modules/playwright',
+];
+let lastPwErr = null;
+for (const modPath of pwCandidates) {
+  try {
+    playwright = require(modPath);
+    break;
+  } catch (err) {
+    lastPwErr = err;
+  }
+}
+if (!playwright) {
+  finish(3, { verdict: 'UNSUPPORTED', reason: `playwright unavailable: ${String(lastPwErr && lastPwErr.message || lastPwErr)}` });
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+};
+
+const root = process.cwd();
+const requestedPage = process.argv[2] || 'index.html';
+const candidates = [
+  requestedPage,
+  path.join('dist', path.basename(requestedPage)),
+  'index.html',
+  path.join('dist', 'index.html'),
+];
+let pageRel = null;
+for (const cand of candidates) {
+  const full = path.resolve(root, cand);
+  if (full.startsWith(root + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+    pageRel = path.relative(root, full).split(path.sep).join('/');
+    break;
+  }
+}
+if (!pageRel) {
+  finish(1, { verdict: 'FAIL', errors: [`HTML entrypoint not found: ${requestedPage}`] });
+}
+
+const serveRoot = pageRel.startsWith('dist/') ? path.join(root, 'dist') : root;
+const servePage = pageRel.startsWith('dist/') ? pageRel.slice(5) : pageRel;
+
+function startStaticServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        let relPath = decodeURIComponent(reqUrl.pathname || '/');
+        if (relPath === '/' || !relPath) relPath = `/${servePage}`;
+        const target = path.resolve(serveRoot, `.${relPath}`);
+        if (!target.startsWith(serveRoot + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          res.writeHead(404);
+          res.end('not found');
+          return;
+        }
+        const ext = path.extname(target).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+        fs.createReadStream(target).pipe(res);
+      } catch (_err) {
+        res.writeHead(400);
+        res.end('bad request');
+      }
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+async function main() {
+  const { server, port } = await startStaticServer();
+  let browser = null;
+  const consoleErrors = [];
+  const pageErrors = [];
+  const failedRequests = [];
+  try {
+    browser = await playwright.chromium.launch({
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--single-process',
+        '--no-zygote',
+        '--disable-extensions',
+        '--disable-background-networking',
+        '--disable-sync',
+        '--disable-default-apps',
+        '--no-first-run',
+        '--js-flags=--max-old-space-size=128',
+      ],
+    });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+
+    await page.addInitScript(() => {
+      const metrics = {
+        contexts: 0,
+        oscillators: 0,
+        bufferSources: 0,
+        gains: 0,
+        oscillatorStarts: 0,
+        bufferStarts: 0,
+        resumes: 0,
+        mediaPlays: 0,
+        errors: [],
+      };
+      window.__FACTORY_AUDIO_METRICS = metrics;
+
+      function wrapContext(Ctor) {
+        if (!Ctor || Ctor.__factoryWrapped) return Ctor;
+        function Wrapped() {
+          metrics.contexts += 1;
+          const instance = new Ctor(...arguments);
+          const origOsc = instance.createOscillator && instance.createOscillator.bind(instance);
+          if (origOsc) {
+            instance.createOscillator = function () {
+              metrics.oscillators += 1;
+              const node = origOsc();
+              const origStart = node.start && node.start.bind(node);
+              if (origStart) {
+                node.start = function () {
+                  metrics.oscillatorStarts += 1;
+                  return origStart(...arguments);
+                };
+              }
+              return node;
+            };
+          }
+          const origBuf = instance.createBufferSource && instance.createBufferSource.bind(instance);
+          if (origBuf) {
+            instance.createBufferSource = function () {
+              metrics.bufferSources += 1;
+              const node = origBuf();
+              const origStart = node.start && node.start.bind(node);
+              if (origStart) {
+                node.start = function () {
+                  metrics.bufferStarts += 1;
+                  return origStart(...arguments);
+                };
+              }
+              return node;
+            };
+          }
+          const origGain = instance.createGain && instance.createGain.bind(instance);
+          if (origGain) {
+            instance.createGain = function () {
+              metrics.gains += 1;
+              return origGain();
+            };
+          }
+          const origResume = instance.resume && instance.resume.bind(instance);
+          if (origResume) {
+            instance.resume = function () {
+              metrics.resumes += 1;
+              return origResume().catch(() => {});
+            };
+          }
+          return instance;
+        }
+        Wrapped.prototype = Ctor.prototype;
+        Wrapped.__factoryWrapped = true;
+        return Wrapped;
+      }
+
+      if (window.AudioContext) window.AudioContext = wrapContext(window.AudioContext);
+      if (window.webkitAudioContext) window.webkitAudioContext = wrapContext(window.webkitAudioContext);
+      if (window.HTMLMediaElement && window.HTMLMediaElement.prototype.play) {
+        const origPlay = window.HTMLMediaElement.prototype.play;
+        window.HTMLMediaElement.prototype.play = function () {
+          metrics.mediaPlays += 1;
+          try {
+            const p = origPlay.apply(this, arguments);
+            return p && typeof p.catch === 'function' ? p.catch(() => {}) : p;
+          } catch (err) {
+            metrics.errors.push(String(err && err.message || err).slice(0, 160));
+            return Promise.resolve();
+          }
+        };
+      }
+    });
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text().slice(0, 240));
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err && err.message || err).slice(0, 240));
+    });
+    page.on('requestfailed', (req) => {
+      failedRequests.push(`${req.url()} (${req.failure()?.errorText || 'failed'})`.slice(0, 200));
+    });
+
+    await page.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(`http://127.0.0.1:${port}/`) || url.startsWith('data:') || url.startsWith('blob:')) {
+        return route.continue();
+      }
+      return route.abort();
+    });
+
+    await page.goto(`http://127.0.0.1:${port}/${servePage}`, { waitUntil: 'load', timeout: 15000 });
+    await page.waitForTimeout(700);
+
+    const initialBuf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false });
+    const initialMetrics = await page.evaluate(() => {
+      const text = (document.body?.innerText || '').trim().slice(0, 600);
+      const htmlLen = document.body?.innerHTML?.length || 0;
+      const canvases = Array.from(document.querySelectorAll('canvas'));
+      const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="range"]'));
+      const muteControlDetected = buttons.some((el) => {
+        const label = `${el.innerText || ''} ${el.getAttribute('aria-label') || ''} ${el.id || ''} ${el.className || ''}`.toLowerCase();
+        return /mute|sound|audio|sfx|music|volume/.test(label);
+      });
+      return { textLen: text.length, textSample: text.slice(0, 200), htmlLen, canvasCount: canvases.length, buttonCount: buttons.length, muteControlDetected };
+    });
+
+    // Execute primary user journey interaction (Start / Play / Launch CTA + inputs + canvas click)
+    const clickedLabels = [];
+    const ctaClicked = await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button, [role="button"], a[href]'));
+      const target = buttons.find((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0 || el.disabled) return false;
+        const txt = `${el.innerText || ''} ${el.getAttribute('aria-label') || ''}`.toLowerCase();
+        return /start|play|launch|begin|enter|new game|deploy|submit|continue/.test(txt);
+      }) || buttons.find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && !el.disabled;
+      });
+      if (target) {
+        const label = (target.innerText || target.getAttribute('aria-label') || target.tagName).trim().slice(0, 60);
+        target.click();
+        return label;
+      }
+      return null;
+    });
+    if (ctaClicked) clickedLabels.push(ctaClicked);
+    await page.waitForTimeout(600);
+    await page.keyboard.press('Enter').catch(() => {});
+    await page.keyboard.press('Space').catch(() => {});
+    await page.keyboard.press('ArrowRight').catch(() => {});
+    const canvasEl = await page.$('canvas');
+    if (canvasEl) {
+      const box = await canvasEl.boundingBox();
+      if (box && box.width > 20 && box.height > 20) {
+        await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5).catch(() => {});
+      }
+    }
+    await page.waitForTimeout(700);
+
+    const activeBuf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false });
+    const postMetrics = await page.evaluate(() => {
+      const docEl = document.documentElement;
+      const body = document.body;
+      const overflowPx = Math.max(0, (docEl.scrollWidth || 0) - window.innerWidth);
+      const clippedButtons = [];
+      for (const el of Array.from(document.querySelectorAll('button, [role="button"]')).slice(0, 30)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && (r.right > window.innerWidth + 4 || r.left < -4)) {
+          clippedButtons.push((el.innerText || el.getAttribute('aria-label') || el.id || 'button').trim().slice(0, 40));
+        }
+      }
+      const canvases = Array.from(document.querySelectorAll('canvas'));
+      let canvasNonBlank = false;
+      let distinctColors = 0;
+      for (const c of canvases) {
+        try {
+          const sample = document.createElement('canvas');
+          sample.width = 64;
+          sample.height = 40;
+          const sctx = sample.getContext('2d');
+          sctx.drawImage(c, 0, 0, 64, 40);
+          const data = sctx.getImageData(0, 0, 64, 40).data;
+          const colors = new Set();
+          for (let i = 0; i < data.length; i += 16) {
+            const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+            colors.add(key);
+          }
+          if (colors.size > distinctColors) distinctColors = colors.size;
+          if (colors.size > 2) canvasNonBlank = true;
+        } catch (_err) {
+          // tainted or non-2d canvas
+        }
+      }
+      const text = (body?.innerText || '').trim().slice(0, 600);
+      const htmlLen = body?.innerHTML?.length || 0;
+      const buttons = Array.from(document.querySelectorAll('button, [role="button"], input[type="range"]'));
+      const muteControlDetected = buttons.some((el) => {
+        const label = `${el.innerText || ''} ${el.getAttribute('aria-label') || ''} ${el.id || ''} ${el.className || ''}`.toLowerCase();
+        return /mute|sound|audio|sfx|music|volume/.test(label);
+      });
+      return {
+        overflowPx,
+        clippedButtons,
+        canvasCount: canvases.length,
+        canvasNonBlank,
+        distinctColors,
+        textSample: text.slice(0, 200),
+        htmlLen,
+        muteControlDetected,
+        audio: window.__FACTORY_AUDIO_METRICS || {},
+      };
+    });
+
+    const journeyChanged =
+      clickedLabels.length > 0 &&
+      (postMetrics.htmlLen !== initialMetrics.htmlLen ||
+        postMetrics.textSample !== initialMetrics.textSample ||
+        !initialBuf.equals(activeBuf));
+
+    const audio = {
+      ...(postMetrics.audio || {}),
+      muteControlDetected: Boolean(initialMetrics.muteControlDetected || postMetrics.muteControlDetected),
+    };
+
+    finish(pageErrors.length > 0 ? 1 : 0, {
+      verdict: pageErrors.length > 0 ? 'FAIL' : 'PASS',
+      page: pageRel,
+      viewport: '1280x800',
+      overflowPx: postMetrics.overflowPx,
+      clippedButtons: postMetrics.clippedButtons,
+      canvasCount: postMetrics.canvasCount,
+      canvasNonBlank: postMetrics.canvasNonBlank,
+      distinctColors: postMetrics.distinctColors,
+      clickedLabels,
+      journeyChanged,
+      consoleErrors: consoleErrors.slice(0, 10),
+      pageErrors: pageErrors.slice(0, 10),
+      failedRequests: failedRequests.slice(0, 10),
+      audio,
+      screenshots: [
+        { label: 'initial', mime_type: 'image/jpeg', base64: initialBuf.toString('base64') },
+        { label: 'active', mime_type: 'image/jpeg', base64: activeBuf.toString('base64') },
+      ],
+    });
+  } catch (err) {
+    finish(1, { verdict: 'FAIL', errors: [String(err && err.stack || err).slice(0, 600)] });
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    server.close();
+  }
+}
+
+main();

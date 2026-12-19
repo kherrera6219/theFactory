@@ -153,7 +153,7 @@ class AgentReport:
 
 class BaseAgent(abc.ABC):
     """
-    Abstract base class for all 41 theFactory agents.
+    Abstract base class for all 43 theFactory agents.
 
     Subclasses must implement execute(), validate(), and report(). The
     definition property exposes the immutable AgentDefinition config record.
@@ -458,6 +458,16 @@ _SUPPORT_ROLE_SPECS: dict[str, dict[str, str]] = {
         "domain": "runtime_qc",
         "protocol": "delta",
     },
+    "DESIGNER": {
+        "action_kind": "ui_ux_visual_design_qc",
+        "domain": "experience_design",
+        "protocol": "omega",
+    },
+    "AUDIO": {
+        "action_kind": "audio_sfx_music_design",
+        "domain": "audio_design",
+        "protocol": "beta",
+    },
 }
 
 
@@ -465,7 +475,7 @@ class SupportAgent(BaseAgent):
     """Support ring agents.
 
     Covers: BROKER, ACCOUNTANT, SECURITY, IS, VC, COMPLIANCE, HW, TESTER, DEPLOY,
-    DEPABS, TESTDATA, RQCA.
+    DEPABS, TESTDATA, RQCA, DESIGNER, AUDIO.
     """
 
     def capabilities(self) -> dict[str, Any]:

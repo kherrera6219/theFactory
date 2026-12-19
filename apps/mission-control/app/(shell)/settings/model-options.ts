@@ -23,7 +23,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
     label: "Gemini 4 Tiered (Carbon / Neon / Hydrogen)",
     provider: "gemini",
     model: "gemini-4-tiered",
-    endpoint: "Role-tiered: Carbon (4) · Neon (26) · Hydrogen (11)",
+    endpoint: "Role-tiered: Carbon (5) · Neon (27) · Hydrogen (11)",
     effort: "high",
   },
   {
@@ -81,6 +81,7 @@ const GEMINI_CARBON_AGENT_IDS = new Set([
   "AGENT-05-SECURITY",
   "AGENT-08-COMPLIANCE",
   "AGENT-41-RQCA",
+  "AGENT-42-DESIGNER",
 ]);
 
 const GEMINI_HYDROGEN_AGENT_IDS = new Set([
@@ -145,6 +146,8 @@ export const STATIC_AGENT_SLOTS: Array<{
   ["AGENT-39-DEPABS", "Dependency Absorption Agent"],
   ["AGENT-40-TESTDATA", "Database and Test Data Agent"],
   ["AGENT-41-RQCA", "Runtime QC Agent"],
+  ["AGENT-42-DESIGNER", "Frontend UI/UX & Graphics Agent"],
+  ["AGENT-43-AUDIO", "Sound, SFX & Music Agent"],
 ].map(([agentId, name]) => ({
   agentId,
   name,

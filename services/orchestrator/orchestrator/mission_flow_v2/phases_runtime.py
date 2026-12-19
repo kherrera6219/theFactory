@@ -1533,7 +1533,263 @@ async def _prepare_runtime_qc(
                 mission.mission_id,
                 metadata,
             ) or updated
-    return updated or mission, not blocked, runtime_qc_report
+    visual_blocked = False
+    if (
+        not blocked
+        and _setting_bool(settings, "visual_qc_enabled", True)
+        and isinstance(generated_output, dict)
+        and (
+            isinstance(metadata.get("visual_design_brief"), dict)
+            or isinstance(metadata.get("audio_design_brief"), dict)
+            or str(target_language or "").lower() in {"javascript", "typescript"}
+        )
+    ):
+        updated, visual_blocked = await _maybe_run_visual_audio_qc_and_polish(
+            app=app,
+            settings=settings,
+            mission=updated or mission,
+            metadata=metadata,
+            generated_output=generated_output,
+            manifest=manifest,
+            execution=execution,
+            target_language=target_language,
+        )
+    return updated or mission, not (blocked or visual_blocked), runtime_qc_report
+
+
+async def _maybe_run_visual_audio_qc_and_polish(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    target_language: str,
+) -> tuple[Any, bool]:
+    """Run AGENT-42-DESIGNER / AGENT-43-AUDIO visual, UX journey, and audio QC with 1 polish pass."""
+    from pathlib import Path
+
+    from ..file_tree import parse_file_tree
+    from ..rqca_repair import merge_repaired_files
+    from ..visual_qc import _find_browser_page_in_output, run_visual_audio_qc
+
+    visual_brief = (
+        metadata.get("visual_design_brief")
+        if isinstance(metadata.get("visual_design_brief"), dict)
+        else None
+    )
+    audio_brief = (
+        metadata.get("audio_design_brief")
+        if isinstance(metadata.get("audio_design_brief"), dict)
+        else None
+    )
+    if not visual_brief and not audio_brief and _find_browser_page_in_output(generated_output) is None:
+        return mission, False
+
+    browser_smoke_audio = (
+        (execution.get("browser_smoke") or {}).get("audio")
+        if isinstance(execution.get("browser_smoke"), dict)
+        else None
+    )
+    delivery_root = Path(getattr(settings, "delivery_dir", "output"))
+    try:
+        report = await run_visual_audio_qc(
+            mission_id=mission.mission_id,
+            generated_output=generated_output,
+            language=target_language,
+            settings=settings,
+            visual_brief=visual_brief,
+            audio_brief=audio_brief,
+            browser_smoke_audio=browser_smoke_audio if isinstance(browser_smoke_audio, dict) else None,
+            output_dir=delivery_root,
+        )
+    except Exception as exc:
+        LOGGER.warning("visual/audio QC skipped for %s: %s", mission.mission_id, exc)
+        return mission, False
+
+    # Bounded 1-pass visual, UX journey, and audio polish repair when functional QC is already green.
+    # For missions without an experience design brief, only auto-repair hard rendering defects
+    # (blank canvas, severe overflow, or page errors) so simple HTML snippets do not pay extra codegen turns.
+    metrics = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    has_experience_brief = bool(visual_brief or audio_brief)
+    has_hard_render_defect = bool(
+        (report.get("capture_mode") == "chromium_live" and int(metrics.get("canvasCount") or 0) > 0 and not metrics.get("canvasNonBlank"))
+        or int(metrics.get("overflowPx") or 0) > 32
+        or bool(metrics.get("pageErrors"))
+    )
+    if (
+        report.get("needs_visual_repair")
+        and (has_experience_brief or has_hard_render_defect)
+        and not metadata.get("visual_qc_repair_attempted")
+        and str(generated_output.get("generated_code") or "").strip()
+    ):
+        metadata["visual_qc_repair_attempted"] = True
+        original_output = copy.deepcopy(generated_output)
+        current_code = str(generated_output.get("generated_code") or "")
+        specialist_agent_id = _validate_agent_id(
+            metadata.get("assigned_specialist_agent_id"),
+            fallback=resolve_specialist_agent_id(target_language),
+        )
+        try:
+            repaired = await _pkg().generate_code_from_contract(
+                mission_context={
+                    **_mission_context(mission, metadata),
+                    "feature_contract": metadata.get("feature_contract"),
+                    "specialist_plan": metadata.get("specialist_plan"),
+                    "visual_design_brief": visual_brief,
+                    "audio_design_brief": audio_brief,
+                    "visual_qc_feedback": {
+                        "visual_score": report.get("visual_score"),
+                        "ux_journey_score": report.get("ux_journey_score"),
+                        "modernity_grade": report.get("modernity_grade"),
+                        "audio_verdict": report.get("audio_verdict"),
+                        "layout_defects": report.get("layout_defects") or [],
+                        "journey_findings": report.get("journey_findings") or [],
+                        "visual_upgrade_actions": report.get("visual_upgrade_actions") or [],
+                        "audio_findings": report.get("audio_findings") or [],
+                        "previous_code": current_code[:80000],
+                    },
+                },
+                specialist_agent_id=specialist_agent_id,
+                mission_contract=(
+                    metadata.get("mission_contract")
+                    if isinstance(metadata.get("mission_contract"), dict)
+                    else {}
+                ),
+                logicnodes=[],
+                target_language=target_language,
+            )
+        except Exception as exc:
+            LOGGER.warning("visual polish repair failed for %s: %s", mission.mission_id, exc)
+            repaired = None
+
+        if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
+            merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))
+            candidate = dict(original_output)
+            candidate["generated_code"] = merged_code
+            candidate["code"] = merged_code
+            candidate["code_length_chars"] = len(merged_code)
+            parsed_tree = parse_file_tree(merged_code)
+            if parsed_tree:
+                candidate["files"] = [
+                    {"path": item["path"], "content": item["content"]}
+                    for item in parsed_tree
+                ]
+                candidate["file_count"] = len(parsed_tree)
+            # Re-verify functional Runtime QC so visual polish cannot regress working behavior.
+            recheck = await run_runtime_qc(
+                mission_id=mission.mission_id,
+                generated_output=candidate,
+                testdata_manifest=manifest,
+                integration_tests=(
+                    metadata.get("integration_tests")
+                    if isinstance(metadata.get("integration_tests"), dict)
+                    else None
+                ),
+                language=target_language,
+                settings=settings,
+            )
+            if recheck.get("verdict") == "FAIL":
+                LOGGER.warning(
+                    "visual polish repair regressed functional QC for %s; rolling back",
+                    mission.mission_id,
+                )
+                metadata["visual_qc_repair_rolled_back"] = True
+                metadata["generated_output"] = original_output
+            else:
+                generated_output = candidate
+                metadata["generated_output"] = candidate
+                metadata["visual_qc_repair_rolled_back"] = False
+                try:
+                    from ..workspace import sync_generated_output_to_workspace
+
+                    await asyncio.to_thread(
+                        sync_generated_output_to_workspace,
+                        mission.mission_id,
+                        metadata,
+                        candidate,
+                        commit_message=f"mission {mission.mission_id}: visual/ux/audio polish",
+                        settings=settings,
+                    )
+                    mission_for_export = await asyncio.to_thread(
+                        _pkg().storage.update_mission_metadata,
+                        settings,
+                        mission.mission_id,
+                        metadata,
+                    ) or mission
+                    mission_for_export.metadata = metadata
+                    refreshed = await _ensure_verified_build_artifact(
+                        app=app,
+                        settings=settings,
+                        mission=mission_for_export,
+                    )
+                    if isinstance(getattr(refreshed, "metadata", None), dict):
+                        metadata = with_chain_defaults(
+                            refreshed.metadata,
+                            getattr(mission, "requested_target_language", target_language),
+                        )
+                except Exception as exc:
+                    LOGGER.warning("post-polish workspace sync failed for %s: %s", mission.mission_id, exc)
+                report = await run_visual_audio_qc(
+                    mission_id=mission.mission_id,
+                    generated_output=candidate,
+                    language=target_language,
+                    settings=settings,
+                    visual_brief=visual_brief,
+                    audio_brief=audio_brief,
+                    browser_smoke_audio=(
+                        (recheck.get("browser_smoke") or {}).get("audio")
+                        if isinstance(recheck.get("browser_smoke"), dict)
+                        else None
+                    ),
+                    output_dir=delivery_root,
+                )
+
+    metadata["visual_qc_report"] = report
+    v_verdict = str(report.get("verdict") or "WARN").upper()
+    event_type = (
+        "MISSION_VISUAL_QC_PASSED"
+        if v_verdict == "PASS"
+        else "MISSION_VISUAL_QC_BLOCKED"
+        if v_verdict == "FAIL"
+        else "MISSION_VISUAL_QC_WARNED"
+    )
+    append_chain_event(
+        metadata,
+        event_type=event_type,
+        agent_id="AGENT-42-DESIGNER",
+        details={
+            "verdict": v_verdict,
+            "visual_score": report.get("visual_score"),
+            "ux_journey_score": report.get("ux_journey_score"),
+            "modernity_grade": report.get("modernity_grade"),
+            "capture_mode": report.get("capture_mode"),
+            "audio_verdict": report.get("audio_verdict"),
+        },
+    )
+    if audio_brief:
+        append_chain_event(
+            metadata,
+            event_type="MISSION_AUDIO_QC_VERIFIED",
+            agent_id="AGENT-43-AUDIO",
+            details={
+                "audio_verdict": report.get("audio_verdict"),
+                "mute_control_detected": bool(report.get("mute_control_detected")),
+            },
+        )
+    updated = await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata,
+        settings,
+        mission.mission_id,
+        metadata,
+    )
+    should_block = bool(
+        _setting_bool(settings, "visual_qc_enforcement_enabled", False)
+        and v_verdict == "FAIL"
+    )
+    return updated or mission, should_block
 
 
 def _verify_rir_module_signatures(mission_id: str) -> None:

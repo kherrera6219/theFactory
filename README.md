@@ -25,7 +25,7 @@
 ---
 
 > **Key Capabilities:**
-> - **Conversational SOW-to-App Manufacturing**: Describe what you want in plain language in PM Studio Chat, align on a structured Statement of Work (SOW) with cost estimates and acceptance criteria, and let 41 coordinated specialist agents design, build, test, and package the complete multi-file application.
+> - **Conversational SOW-to-App Manufacturing**: Describe what you want in plain language in PM Studio Chat, align on a structured Statement of Work (SOW) with cost estimates and acceptance criteria, and let 43 coordinated specialist agents design, build, test, and package the complete multi-file application.
 > - **Existing Repository Imports & Preflight Checks**: Import an existing codebase via ZIP archive, local folder, or Git URL into an isolated Git workspace with preflight language readiness checks, AST symbol indexing, baseline preservation tests (ensuring existing behavior never silently regresses), and cross-language porting support.
 > - **Autonomous Sandbox Verification & Multi-Turn Self-Repair**: Every generated build runs in unprivileged, offline (`--network=none`, `--read-only`) Docker sandboxes with vendored test runners and contract-oracle behavioral verification. Failed builds automatically research root causes and run targeted repairs—or return cleanly to PM Chat with selectable recovery options when your input is needed.
 > - **20 Supported Languages**: Dedicated specialists, syntax validation, and offline test runners across Dynamic (`Python`, `JavaScript`, `TypeScript`, `Ruby`, `PHP`), Systems (`C`, `C++`, `Rust`, `Go`, `Zig`), Enterprise (`Java`, `C#`, `Scala`, `Kotlin`), and Mathematical/Functional (`R`, `MATLAB`, `Julia`, `Mathematica`, `Haskell`, `OCaml`) ecosystems ([Language Maturity Matrix](docs/LANGUAGE_MATURITY.md)).
@@ -40,7 +40,7 @@
 2. [High-Level Architecture](#high-level-architecture)
 3. [The Six Redis Protocol Lanes](#the-six-redis-protocol-lanes)
 4. [The 7-Phase Smelt Cycle](#the-7-phase-smelt-cycle)
-5. [The 41-Agent Registry & Paradigm Pods](#the-41-agent-registry--paradigm-pods)
+5. [The 43-Agent Registry & Paradigm Pods](#the-43-agent-registry--paradigm-pods)
 6. [20 Supported Languages & Offline Test Runners](#20-supported-languages--offline-test-runners)
 7. [Hardened Sandbox & Security Model](#hardened-sandbox--security-model)
 8. [Zero-Trust Multi-Tenant OIDC & mTLS](#zero-trust-multi-tenant-oidc--mtls)
@@ -63,7 +63,7 @@ theFactory is not an inline autocomplete widget, chat tab, or "vibe coding" assi
 |---|---|---|
 | **Execution Flow** | Single prompt-to-code loop without state guarantees | Formal 11-phase state machine (Mission Flow v2) with idempotent recovery |
 | **Contract Governance** | Vague chat prompts with no boundary agreements | Split-screen PM Studio with structured clarification option pills, full SOW editor, and loss-free SOW-to-codegen pipeline |
-| **Agent Architecture** | 1 general-purpose model attempting everything | 41 certified specialists organized into 4 paradigm pods and support rings with fast-path SOW routing |
+| **Agent Architecture** | 1 general-purpose model attempting everything | 43 certified specialists organized into 4 paradigm pods and support rings with fast-path SOW routing |
 | **Sandbox Isolation** | Code executes directly on user host or privileged VM | Non-root sandbox (`--user=65534`, `--pids-limit=256`, `--network=none`) |
 | **Quality Verification** | Assumes code is functional if LLM generates it | Multi-turn surgical file-level self-repair, contract-driven boundary/adversarial testdata, and polyglot behavioral equivalence |
 | **Inter-Service Bus** | Unstructured REST calls or tight couplings | 6 typed Redis protocol streams with W3C distributed tracing context and out-of-band vault transit |
@@ -149,9 +149,9 @@ Every mission progresses through the factory's deterministic **Smelt Cycle (MVP 
 
 ---
 
-## The 41-Agent Registry & Paradigm Pods
+## The 43-Agent Registry & Paradigm Pods
 
-theFactory organizes its autonomous workforce into an audited **41-agent registry**. Every agent runs real health probes measuring process RSS memory, round-trip probe latency, and contract integrity:
+theFactory organizes its autonomous workforce into an audited **43-agent registry**. Every agent runs real health probes measuring process RSS memory, round-trip probe latency, and contract integrity:
 
 ```
 ├── Executive & Interface
@@ -179,7 +179,9 @@ theFactory organizes its autonomous workforce into an audited **41-agent registr
 │   ├── AGENT-11-DEPLOY       (Deployment & Containerization Engineer)
 │   ├── AGENT-39-DEPABS       (Dependency Absorption Specialist)
 │   ├── AGENT-40-TESTDATA     (Mock Data & Boundary Vector Generator)
-│   └── AGENT-41-RQCA         (Runtime Quality Control & Verdict Authority)
+│   ├── AGENT-41-RQCA         (Runtime Quality Control & Verdict Authority)
+│   ├── AGENT-42-DESIGNER     (UI/UX, User Stories, User Journeys, Graphics & Visual QC)
+│   └── AGENT-43-AUDIO        (Procedural Web Audio SFX, Adaptive Music & Mix UX)
 └── Language Specialists (19 Specialists covering 20 Languages)
     ├── Pod A: AGENT-14-PYTHON, AGENT-15-JAVASCRIPT, AGENT-16-RUBY, AGENT-17-PHP
     ├── Pod B: AGENT-20-C, AGENT-21-CPP, AGENT-22-RUST, AGENT-23-ZIG, AGENT-36-GO
@@ -295,8 +297,8 @@ python scripts/manage_topology.py --mode dedicated --dry-run
 
 theFactory provides seamless provider flexibility with strict data leakage guards:
 
-- **Cloud Multi-Provider (41-Agent Fleet Defaults)**:
-  - **Google Gemini (`gemini-4-tiered` default)**: Role-tiered routing across all 41 agents — **`gemini-4-carbon`** (`4` agents: `AGENT-02-CEO`, `AGENT-05-SECURITY`, `AGENT-08-COMPLIANCE`, `AGENT-41-RQCA`, `32K` max output), **`gemini-4-neon`** (`26` agents: `AGENT-01-PM`, `AGENT-10-TESTER`, `AGENT-39-DEPABS`, 4 Pod Managers, and all 19 Language Specialists, `65K` max output), and **`gemini-4-hydrogen`** (`11` agents: 4 Pod Audits, `AGENT-03-BROKER`, `AGENT-04-ACCOUNTANT`, `AGENT-06-IS`, `AGENT-07-VC`, `AGENT-09-HW`, `AGENT-11-DEPLOY`, `AGENT-40-TESTDATA`, `65K` max output) — with 180s general / 600s codegen timeouts, blended SOW estimation, Vault migration from `gemini-4-argon`, and explicit single-model overrides (`Gemini 4 Carbon`, `Neon`, or `Hydrogen`) in Mission Control Settings.
+- **Cloud Multi-Provider (43-Agent Fleet Defaults)**:
+  - **Google Gemini (`gemini-4-tiered` default)**: Role-tiered routing across all 43 agents — **`gemini-4-carbon`** (`5` agents: `AGENT-02-CEO`, `AGENT-05-SECURITY`, `AGENT-08-COMPLIANCE`, `AGENT-41-RQCA`, `AGENT-42-DESIGNER`, `32K` max output), **`gemini-4-neon`** (`27` agents: `AGENT-01-PM`, `AGENT-10-TESTER`, `AGENT-39-DEPABS`, `AGENT-43-AUDIO`, 4 Pod Managers, and all 19 Language Specialists, `65K` max output), and **`gemini-4-hydrogen`** (`11` agents: 4 Pod Audits, `AGENT-03-BROKER`, `AGENT-04-ACCOUNTANT`, `AGENT-06-IS`, `AGENT-07-VC`, `AGENT-09-HW`, `AGENT-11-DEPLOY`, `AGENT-40-TESTDATA`, `65K` max output) — with 180s general / 600s codegen timeouts, blended SOW estimation, Vault migration from `gemini-4-argon`, and explicit single-model overrides (`Gemini 4 Carbon`, `Neon`, or `Hydrogen`) in Mission Control Settings.
   - **Anthropic Claude**: Full support for `claude-opus-5-5` (with `claude-ops-5.5` and `claude-opus-5.5` compatibility aliases, plus legacy `claude-opus-4-8` support).
   - **OpenAI GPT**: Support for `gpt-6.1-terrea` (and legacy `gpt-5.6`).
 - **100% Air-Gapped Local LLMs**:
@@ -354,7 +356,7 @@ make up-full-dedicated
 | `python scripts/manage_topology.py` | CLI orchestrator for switching between condensed and dedicated topologies. |
 | `python scripts/preload_desktop_images.py` | Scan Docker Desktop cache and pre-warm backend images ahead of time. |
 | `python scripts/test_20_languages_verification.py` | Execute automated functional verification across all 20 language toolchains. |
-| `python scripts/test_all_agents_validation.py` | Validate operational lifecycle and health telemetry for all 41 agents. |
+| `python scripts/test_all_agents_validation.py` | Validate operational lifecycle and health telemetry for all 43 agents. |
 
 ---
 
@@ -497,7 +499,7 @@ Sidebar pages:
 3. **Missions** (`/missions`): launch form and the latest missions.
 4. **Projects** (`/projects`): per-project audit timeline.
 5. **Mission History** (`/missions/history`): every mission with In progress / Blocked / Complete / Failed filters, search by name, prompt, ID, type or language, and CSV/JSON export.
-6. **Agents** (`/agents`): the 41-agent roster; synthesized agents are labelled as such and show work only for missions that are actually moving.
+6. **Agents** (`/agents`): the 43-agent roster; synthesized agents are labelled as such and show work only for missions that are actually moving.
 7. **Protocol Bus** (`/protocol-bus`): per-lane bus counters and mission-state events (agent heartbeats hidden by default).
 8. **Alerts** (`/alerts`): operational alerts; the completion-blocked alert links each affected mission.
 9. **Performance** (`/performance`): delivered per day/week, delivery rate, median and p90 duration, slowest pipeline steps, and LLM spend.
@@ -566,7 +568,7 @@ All generated files, documentation, and test suites are presented in Mission Con
 - **Signed CycloneDX 1.5 SBOM & ZIP Archive**: Download the complete multi-file `.zip` bundle with `manifest.json` (`/v1/missions/{id}/artifact?format=zip`) or export an authenticated `ECDSA-P256-SHA256`-signed CycloneDX 1.5 Software Bill of Materials (`/v1/missions/{id}/export/sbom`, backed by `cryptography==50.0.2` and `shared_runtime/crypto_signing.py`).
 
 ### 7. Delivery, Archival & Audit Ledger
-Once approved, the **Audit Worker (`AGENT-13` through `AGENT-41-RQCA`)** finalizes the mission:
+Once approved, the **Audit Worker (`AGENT-13` through `AGENT-43-AUDIO`)** finalizes the mission:
 
 - **Immutable Evidence Packaging**: All artifacts, SOW contracts, test execution outputs, and inter-agent messages are packaged into a timestamped evidence bundle.
 - **Cryptographic Provenance**: Every deliverable is hashed with SHA-256 and recorded into the local audit ledger and S3/SeaweedFS Object Lock storage.

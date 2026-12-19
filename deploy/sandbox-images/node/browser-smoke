@@ -114,6 +114,72 @@ function anything() {
 let contexts = 0;
 let drawCalls = 0;
 let frames = 0;
+const audioMetrics = {
+  contexts: 0,
+  oscillators: 0,
+  bufferSources: 0,
+  gains: 0,
+  oscillatorStarts: 0,
+  bufferStarts: 0,
+  resumes: 0,
+  mediaPlays: 0,
+  muteControlDetected: false,
+  errors: [],
+};
+function fakeAudioNode(kind) {
+  const store = {};
+  const target = function () {};
+  return new Proxy(target, {
+    get(_t, key) {
+      if (key === Symbol.toPrimitive) return () => 0;
+      if (key === 'then') return undefined;
+      if (key in store) return store[key];
+      if (key === 'start') {
+        return () => {
+          if (kind === 'oscillator') audioMetrics.oscillatorStarts += 1;
+          if (kind === 'buffer') audioMetrics.bufferStarts += 1;
+        };
+      }
+      if (key === 'stop' || key === 'disconnect') return () => {};
+      if (key === 'connect') return (dest) => dest || fakeAudioNode('generic');
+      if (key === 'resume' || key === 'suspend' || key === 'close') {
+        return () => {
+          if (key === 'resume') audioMetrics.resumes += 1;
+          return Promise.resolve();
+        };
+      }
+      if (key === 'createOscillator') {
+        return () => {
+          audioMetrics.oscillators += 1;
+          return fakeAudioNode('oscillator');
+        };
+      }
+      if (key === 'createBufferSource') {
+        return () => {
+          audioMetrics.bufferSources += 1;
+          return fakeAudioNode('buffer');
+        };
+      }
+      if (key === 'createGain') {
+        return () => {
+          audioMetrics.gains += 1;
+          return fakeAudioNode('gain');
+        };
+      }
+      if (key === 'state') return 'running';
+      if (key === 'currentTime') return 0;
+      if (key === 'sampleRate') return 44100;
+      return anything();
+    },
+    set(_t, key, value) {
+      store[key] = value;
+      return true;
+    },
+    apply() {
+      return anything();
+    },
+  });
+}
 const pixelOperations = new Set([
   'drawImage', 'fill', 'fillRect', 'fillText', 'putImageData',
   'stroke', 'strokeRect', 'strokeText',
@@ -182,10 +248,14 @@ const dom = new JSDOM(html, {
     };
     window.HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
     window.AudioContext = function AudioContext() {
-      return anything();
+      audioMetrics.contexts += 1;
+      return fakeAudioNode('context');
     };
     window.webkitAudioContext = window.AudioContext;
-    window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+    window.HTMLMediaElement.prototype.play = () => {
+      audioMetrics.mediaPlays += 1;
+      return Promise.resolve();
+    };
     window.HTMLMediaElement.prototype.pause = () => {};
     if (!window.matchMedia) {
       window.matchMedia = (query) => ({
@@ -261,6 +331,11 @@ window.addEventListener('load', async () => {
     errors.push(`smoke driver error: ${String((err && err.stack) || err).slice(0, 600)}`);
   }
   const canvases = document.querySelectorAll('canvas').length;
+  const audioControls = Array.from(document.querySelectorAll('button, [role="button"], input[type="range"]'));
+  audioMetrics.muteControlDetected = audioControls.some((el) => {
+    const label = `${el.textContent || ''} ${el.getAttribute('aria-label') || ''} ${el.id || ''} ${el.className || ''}`.toLowerCase();
+    return /mute|sound|audio|sfx|music|volume/.test(label);
+  });
   if (canvases > 0 && drawCalls === 0) {
     errors.push(`the page has ${canvases} canvas element(s) but nothing was ever drawn on them`);
   }
@@ -270,6 +345,7 @@ window.addEventListener('load', async () => {
     warnings: warnings.slice(0, 20),
     console_errors: consoleErrors.slice(0, 20),
     stats: { frames, clicks, canvases, contexts, draw_calls: drawCalls, scripts_loaded: scriptsLoaded },
+    audio: audioMetrics,
   };
   for (const message of result.errors) process.stdout.write(`ERROR ${message}\n`);
   for (const message of result.console_errors) process.stdout.write(`console.error ${message}\n`);

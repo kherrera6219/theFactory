@@ -481,6 +481,26 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="AI-driven browser and CLI runtime quality control in ephemeral sandbox environments",
         category="support",
     ),
+    AgentDefinition(
+        index=42,
+        agent_id="AGENT-42-DESIGNER",
+        short_code="DESIGNER",
+        name="Frontend UI/UX & Graphics Agent",
+        tier="Support Ring",
+        pod="Support Ring",
+        role="User stories, user journeys, UI/UX design systems, modern visual art direction, Canvas/SVG/CSS graphics specification, and multimodal screenshot visual/UX QC",
+        category="support",
+    ),
+    AgentDefinition(
+        index=43,
+        agent_id="AGENT-43-AUDIO",
+        short_code="AUDIO",
+        name="Sound, SFX & Music Agent",
+        tier="Support Ring",
+        pod="Support Ring",
+        role="Procedural Web Audio synthesis, journey-mapped SFX palettes, adaptive background music, volume/mute UX, and runtime audio verification",
+        category="support",
+    ),
 )
 
 

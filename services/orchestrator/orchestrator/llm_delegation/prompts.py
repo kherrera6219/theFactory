@@ -206,11 +206,22 @@ def _build_specialist_prompt(
         max_length=160,
     )
     criteria_block = "\n".join(f"  - {item}" for item in criteria) or "  - (none listed)"
+    from ..experience_design import format_experience_briefs_for_prompt
+
+    experience_block = format_experience_briefs_for_prompt(
+        mission_context.get("visual_design_brief")
+        if isinstance(mission_context.get("visual_design_brief"), dict)
+        else None,
+        mission_context.get("audio_design_brief")
+        if isinstance(mission_context.get("audio_design_brief"), dict)
+        else None,
+    )
     return (
         f"You are {specialist_agent_id}, delegated by {pod_manager_agent_id}.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         f"{_language_context(language)}"
         f"{risk_context}{style_context}"
+        f"{experience_block}"
         "Plan the implementation of THIS mission's deliverable. Do not plan "
         "Refined-IR extraction, LogicNode fusion, PEP-theory work, or async "
         "framework design unless the operator request is about those things.\n"
@@ -826,6 +837,42 @@ def _build_codegen_prompt(
             "Wolfram functions (`StringSplit`, `StringTrim`, `StringMatchQ`, `ToExpression`, "
             "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or `TestReport`.\n"
         )
+    from ..experience_design import format_experience_briefs_for_prompt
+
+    experience_block = format_experience_briefs_for_prompt(
+        mission_context.get("visual_design_brief")
+        if isinstance(mission_context.get("visual_design_brief"), dict)
+        else None,
+        mission_context.get("audio_design_brief")
+        if isinstance(mission_context.get("audio_design_brief"), dict)
+        else None,
+    )
+    visual_feedback_block = ""
+    vqf = mission_context.get("visual_qc_feedback")
+    if isinstance(vqf, dict) and vqf:
+        vf_lines = [
+            "\nVisual, UX Journey & Audio Polish Pass (AGENT-42-DESIGNER / AGENT-43-AUDIO):",
+            "Your code ALREADY passed functional tests. Upgrade ONLY visual polish, layout, user-journey UX, and audio/SFX/music without breaking existing functionality or exports. Return complete changed files only:",
+        ]
+        if vqf.get("visual_score") is not None:
+            vf_lines.append(
+                f"- Current scores: visual={vqf.get('visual_score')}/100, "
+                f"ux_journey={vqf.get('ux_journey_score')}/100, "
+                f"modernity_grade={vqf.get('modernity_grade')}, "
+                f"audio_verdict={vqf.get('audio_verdict')}"
+            )
+        for key, label in (
+            ("layout_defects", "Layout Defects"),
+            ("journey_findings", "User Journey / UX Findings"),
+            ("visual_upgrade_actions", "Required Visual Upgrades"),
+            ("audio_findings", "Audio / SFX / Music Findings"),
+        ):
+            vals = vqf.get(key)
+            if isinstance(vals, list) and vals:
+                vf_lines.append(f"- {label}: " + "; ".join(str(x)[:220] for x in vals[:6]))
+        if vqf.get("previous_code"):
+            vf_lines.append(f"- Current code:\n{str(vqf['previous_code'])[:80000]}")
+        visual_feedback_block = "\n".join(vf_lines) + "\n\n"
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
@@ -840,8 +887,10 @@ def _build_codegen_prompt(
         f"{risk_context}"
         f"{hw_context}"
         f"{port_source_context}"
+        f"{experience_block}"
         f"{imported_excerpt}"
         f"{repair_block}"
+        f"{visual_feedback_block}"
         f"{sow_context_block}"
         f"Acceptance criteria:\n{acceptance}\n\n"
         f"Contract requirements:\n{chr(10).join(requirements) or '- primary_operation'}\n\n"

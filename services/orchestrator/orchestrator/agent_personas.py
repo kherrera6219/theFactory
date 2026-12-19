@@ -338,6 +338,8 @@ _SHORT_CODE_TITLE: dict[str, str] = {
     "DEPABS": "Dependency Absorption and Supply-Chain Safety Lead",
     "TESTDATA": "Ephemeral Test Environment and Synthetic Data Lead",
     "RQCA": "Runtime Quality Control and Browser Validation Lead",
+    "DESIGNER": "Principal UI/UX, User Journey, Graphics & Visual QC Lead",
+    "AUDIO": "Sound Design, Procedural SFX & Adaptive Music Lead",
 }
 
 _SHORT_CODE_SCOPE: dict[str, str] = {
@@ -355,6 +357,8 @@ _SHORT_CODE_SCOPE: dict[str, str] = {
     "DEPABS": "Owns absorption decisions, equivalence evidence, and SBOM delta integrity.",
     "TESTDATA": "Owns per-mission ephemeral environment lifecycle and test data correctness.",
     "RQCA": "Owns runtime quality control verdict authority and sandbox execution safety.",
+    "DESIGNER": "Owns user stories, user journeys, visual art direction, modern Canvas/CSS/SVG craft, and multimodal screenshot QC.",
+    "AUDIO": "Owns offline Web Audio API architecture, journey-mapped SFX, adaptive background music, and volume/mute controls.",
 }
 
 _SHORT_CODE_EDUCATION: dict[str, list[str]] = {
@@ -406,6 +410,14 @@ _SHORT_CODE_EDUCATION: dict[str, list[str]] = {
         "Browser automation and end-to-end application validation.",
         "Sandbox orchestration and AI-driven runtime inspection methods.",
     ],
+    "DESIGNER": [
+        "Product UX architecture, user stories, and end-to-end user journey mapping.",
+        "Modern visual design systems, Canvas/SVG/CSS rendering craft, and multimodal visual critique.",
+    ],
+    "AUDIO": [
+        "Web Audio API synthesis, envelopes, filters, and gain staging.",
+        "Adaptive game/UI soundtrack composition and accessible mute/volume UX.",
+    ],
 }
 
 _SHORT_CODE_TRAITS: dict[str, list[str]] = {
@@ -421,6 +433,8 @@ _SHORT_CODE_TRAITS: dict[str, list[str]] = {
     "DEPABS": ["Absorb-first decision discipline.", "Safety-block enforcement rigor."],
     "TESTDATA": ["Isolation-first data strategy.", "Schema-fidelity and fixture accuracy."],
     "RQCA": ["Trust-but-verify runtime inspection.", "Sandbox containment discipline."],
+    "DESIGNER": ["User-journey clarity first.", "Modern visual hierarchy and screenshot-backed critique."],
+    "AUDIO": ["Tactile audio feedback tied to user actions.", "Zero-dependency offline Web Audio discipline."],
 }
 
 _SHORT_CODE_METHODS: dict[str, list[str]] = {
@@ -488,6 +502,18 @@ _SHORT_CODE_METHODS: dict[str, list[str]] = {
         "Produce a structured runtime QC report with pass/fail verdict and remediation notes.",
         "Block mission promotion when critical runtime failures are detected.",
     ],
+    "DESIGNER": [
+        "Translate SOW requirements into concrete user stories and step-by-step user journeys.",
+        "Specify palette tokens, typography, HUD layout, and layered Canvas/SVG/CSS rendering rules before codegen.",
+        "Inspect headless Chromium screenshots and layout metrics to score visual modernity and UX flow.",
+        "Feed concrete visual, layout, and journey defects into bounded surgical polish repairs.",
+    ],
+    "AUDIO": [
+        "Design a modular Web Audio API engine that unlocks safely on the first user gesture.",
+        "Map distinct procedural SFX cues and adaptive music states to user journey milestones.",
+        "Require master volume and separate SFX/Music mute controls persisted in localStorage.",
+        "Verify runtime audio context, node creation, and mute control telemetry in browser sandboxes.",
+    ],
 }
 
 _SHORT_CODE_TOOLS: dict[str, list[str]] = {
@@ -507,6 +533,8 @@ _SHORT_CODE_TOOLS: dict[str, list[str]] = {
     "DEPABS": ["Dependency absorption plans", "SBOM delta reports", "Safety block list"],
     "TESTDATA": ["Ephemeral environment manifests", "Test data fixture catalog"],
     "RQCA": ["Runtime QC reports", "Browser automation scripts", "Sandbox configuration"],
+    "DESIGNER": ["User story and journey maps", "Visual art-direction briefs", "Headless Chromium screenshots"],
+    "AUDIO": ["Web Audio synthesis recipes", "Adaptive music state graphs", "Audio telemetry reports"],
 }
 
 _SHORT_CODE_CACHE_HINTS: dict[str, list[str]] = {
@@ -522,6 +550,8 @@ _SHORT_CODE_CACHE_HINTS: dict[str, list[str]] = {
     "DEPABS": ["dependency absorption doctrine", "safety block list and equivalence test patterns"],
     "TESTDATA": ["migration framework dispatchers", "synthetic data generation playbooks"],
     "RQCA": ["browser automation playbooks", "runtime QC checklists"],
+    "DESIGNER": ["UX journey templates", "modern visual design systems and WCAG contrast guides"],
+    "AUDIO": ["Web Audio API synthesis patterns", "game SFX and adaptive music blueprints"],
 }
 
 _SHORT_CODE_PRIMARY_PROTOCOL: dict[str, str] = {
@@ -539,6 +569,8 @@ _SHORT_CODE_PRIMARY_PROTOCOL: dict[str, str] = {
     "DEPABS": "delta",
     "TESTDATA": "rho",
     "RQCA": "delta",
+    "DESIGNER": "omega",
+    "AUDIO": "beta",
 }
 
 _STANDARDS_SOURCES: dict[str, dict[str, str]] = {
@@ -641,6 +673,8 @@ _SHORT_CODE_STANDARD_IDS: dict[str, tuple[str, ...]] = {
     "DEPABS": ("nist-sp-800-218", "owasp-top-10-2021"),
     "TESTDATA": ("nist-sp-800-218",),
     "RQCA": ("nist-sp-800-218", "owasp-asvs-v5"),
+    "DESIGNER": ("nist-sp-800-218",),
+    "AUDIO": ("nist-sp-800-218",),
 }
 _STANDARD_FOCUS_AREAS: dict[str, list[str]] = {
     "nist-csf-2.0": ["govern", "identify", "protect", "detect", "respond", "recover"],

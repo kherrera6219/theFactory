@@ -596,6 +596,8 @@ def test_support_ring_distinct_action_kinds_and_fail_verdict() -> None:
         ("AGENT-39-DEPABS", "dependency_sbom_absorption"),
         ("AGENT-40-TESTDATA", "synthetic_fixture_seed"),
         ("AGENT-41-RQCA", "sandbox_runtime_qc"),
+        ("AGENT-42-DESIGNER", "ui_ux_visual_design_qc"),
+        ("AGENT-43-AUDIO", "audio_sfx_music_design"),
     ]
     for agent_id, expected_kind in support_ids:
         agent = make_agent(agent_id)

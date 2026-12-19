@@ -1093,8 +1093,8 @@ def test_internal_operations_endpoints(monkeypatch) -> None:
     )
     assert agents.status_code == 200
     payload = agents.json()
-    assert payload["total_agents"] == 41
-    assert len(payload["agents"]) == 41
+    assert payload["total_agents"] == 43
+    assert len(payload["agents"]) == 43
     assert payload["runtime"]["consumer_running"] is True
     assert payload["runtime"]["langgraph_enabled"] is False
     assert payload["runtime"]["langgraph_checkpointer"] == "none"
@@ -1118,7 +1118,7 @@ def test_internal_operations_endpoints(monkeypatch) -> None:
     master_instructions = {
         record["persona_profile"]["master_instruction"] for record in payload["agents"]
     }
-    assert len(master_instructions) == 41
+    assert len(master_instructions) == 43
     assert all(record["persona_profile"]["standards_alignment"] for record in payload["agents"])
     assert all(record["persona_profile"]["evidence_sources"] for record in payload["agents"])
     evidence_urls = [
@@ -1145,7 +1145,7 @@ def test_internal_operations_endpoints(monkeypatch) -> None:
     integrations = client.get("/internal/operations/agent-integrations", headers=headers)
     assert integrations.status_code == 200
     integration_payload = integrations.json()
-    assert integration_payload["total_agents"] == 41
+    assert integration_payload["total_agents"] == 43
     assert integration_payload["persona_profile_framework"] == "8-part-v1"
     assert "job_role" in integration_payload["persona_profile_sections"]
     assert "redis" in integration_payload["data_systems"]
@@ -1158,7 +1158,7 @@ def test_internal_operations_endpoints(monkeypatch) -> None:
     assert integration_payload["planned_data_plane"] == []
     assert "openai" not in integration_payload["llm_provider_counts"]
     assert "anthropic" not in integration_payload["llm_provider_counts"]
-    assert integration_payload["llm_provider_counts"]["gemini"] == 41
+    assert integration_payload["llm_provider_counts"]["gemini"] == 43
     assert any(record["agent_id"] == "AGENT-01-PM" for record in integration_payload["agents"])
     assert all("llm_recommendation" in record for record in integration_payload["agents"])
     assert all("persona_profile" in record for record in integration_payload["agents"])

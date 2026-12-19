@@ -31,6 +31,82 @@ const STATUS_BADGE: Record<ReceiptStatus, { label: string; color: string }> = {
   unverified: { label: 'Unverified', color: 'var(--color-text-muted)' },
 };
 
+interface VisualAudioSummary {
+  verdict: string;
+  visualScore: number | null;
+  uxJourneyScore: number | null;
+  modernityGrade: string | null;
+  captureMode: string | null;
+  audioVerdict: string | null;
+  muteControlDetected: boolean | null;
+  userStoryCount: number;
+  userJourneyCount: number;
+  findings: string[];
+  hasAudioAgent: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
+function asNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function extractVisualAudioSummary(mission: MissionRecord | null): VisualAudioSummary | null {
+  const meta = asRecord(mission?.metadata);
+  if (!meta) return null;
+  const report = asRecord(meta.visual_qc_report);
+  const brief = asRecord(meta.visual_design_brief);
+  const audioBrief = asRecord(meta.audio_design_brief);
+  if (!report && !brief) return null;
+
+  const briefStories = Array.isArray(brief?.user_stories) ? brief.user_stories.length : 0;
+  const briefJourneys = Array.isArray(brief?.user_journeys) ? brief.user_journeys.length : 0;
+  const findings = [
+    ...asStringArray(report?.layout_defects),
+    ...asStringArray(report?.journey_findings),
+    ...asStringArray(report?.audio_findings),
+  ].slice(0, 6);
+
+  return {
+    verdict: typeof report?.verdict === 'string' ? report.verdict.toUpperCase() : 'PLANNED',
+    visualScore: asNumberOrNull(report?.visual_score),
+    uxJourneyScore: asNumberOrNull(report?.ux_journey_score),
+    modernityGrade: typeof report?.modernity_grade === 'string' ? report.modernity_grade : null,
+    captureMode: typeof report?.capture_mode === 'string' ? report.capture_mode : null,
+    audioVerdict: typeof report?.audio_verdict === 'string' ? report.audio_verdict.toUpperCase() : null,
+    muteControlDetected:
+      typeof report?.mute_control_detected === 'boolean' ? report.mute_control_detected : null,
+    userStoryCount: asNumberOrNull(report?.user_story_count) ?? briefStories,
+    userJourneyCount: asNumberOrNull(report?.user_journey_count) ?? briefJourneys,
+    findings,
+    hasAudioAgent: Boolean(report?.audio_agent_id || audioBrief),
+  };
+}
+
+function verdictColor(verdict: string | null): string {
+  switch ((verdict || '').toUpperCase()) {
+    case 'PASS':
+      return '#22c55e';
+    case 'WARN':
+    case 'PLANNED':
+      return '#eab308';
+    case 'FAIL':
+    case 'MISSING':
+      return '#ef4444';
+    default:
+      return 'var(--color-text-muted)';
+  }
+}
+
 export function RequirementReceiptsPane({
   missionId,
   mission,
@@ -38,6 +114,7 @@ export function RequirementReceiptsPane({
   loading = false,
 }: RequirementReceiptsPaneProps) {
   const receipts = buildRequirementReceipts(mission, chainTrace);
+  const experience = extractVisualAudioSummary(mission);
 
   if (loading && !mission && !chainTrace) {
     return (
@@ -181,6 +258,85 @@ export function RequirementReceiptsPane({
               );
             })}
           </ul>
+        )}
+
+        {experience && (
+          <div
+            data-testid="visual-audio-qc-card"
+            style={{
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '0.55rem 0.65rem',
+              background: 'var(--color-surface-offset)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.4rem',
+              fontSize: '0.76rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+              <span style={{ fontWeight: 600, fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Visual, UX Journey &amp; Audio QC
+              </span>
+              <span style={{ fontWeight: 600, fontSize: '0.72rem', color: verdictColor(experience.verdict) }}>
+                {experience.verdict}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
+              {experience.visualScore !== null && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                  Visual: {experience.visualScore}/100
+                </span>
+              )}
+              {experience.uxJourneyScore !== null && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                  UX Journey: {experience.uxJourneyScore}/100
+                </span>
+              )}
+              {experience.modernityGrade && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                  Grade: {experience.modernityGrade.replace(/_/g, ' ')}
+                </span>
+              )}
+              {experience.captureMode && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                  Capture: {experience.captureMode.replace(/_/g, ' ')}
+                </span>
+              )}
+              {experience.audioVerdict && experience.audioVerdict !== 'NOT_APPLICABLE' && (
+                <span
+                  style={{
+                    border: '1px solid var(--color-border)',
+                    borderRadius: '999px',
+                    padding: '0.1rem 0.45rem',
+                    color: verdictColor(experience.audioVerdict),
+                  }}
+                >
+                  Audio: {experience.audioVerdict}
+                </span>
+              )}
+              {experience.hasAudioAgent && experience.muteControlDetected !== null && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                  Mute Control: {experience.muteControlDetected ? 'Yes' : 'Missing'}
+                </span>
+              )}
+              {(experience.userStoryCount > 0 || experience.userJourneyCount > 0) && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                  {experience.userStoryCount} stories · {experience.userJourneyCount} journeys
+                </span>
+              )}
+            </div>
+            {experience.findings.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+                {experience.findings.map((finding, idx) => (
+                  <li key={`${idx}-${finding.slice(0, 24)}`}>{finding}</li>
+                ))}
+              </ul>
+            )}
+            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+              Reviewed by AGENT-42-DESIGNER{experience.hasAudioAgent ? ' · Audio by AGENT-43-AUDIO' : ''}
+            </div>
+          </div>
         )}
 
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', paddingTop: '0.2rem' }}>

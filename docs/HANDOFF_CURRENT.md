@@ -7,7 +7,15 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-18) - `v2.0.0` Live Stack, UI, V012 API & 6/7 Brownfield Benchmark Verification
+## Start here (2026-12-18) - 43-Agent Experience Design (`AGENT-42-DESIGNER`, `AGENT-43-AUDIO`), User Journeys & Visual/Audio QC
+
+- **Added `AGENT-42-DESIGNER` (`gemini-4-carbon`) & `AGENT-43-AUDIO` (`gemini-4-neon`)** to Support Ring (`41 -> 43` agents, `5 Carbon / 27 Neon / 11 Hydrogen` role-tiered routing; zero new containers in condensed mode).
+- **Pre-build Creative Briefs (`services/orchestrator/orchestrator/experience_design.py`):** Task-activated solely for UI/web/dashboard/game missions (`detect_experience_scope`) — generates `visual_design_brief` (User Stories, User Journeys, art direction, palette/typography/HUD, layered rendering rules) and `audio_design_brief` (offline procedural Web Audio API SFX catalog, adaptive music, `DynamicsCompressorNode`, HUD mute/volume persisted to `localStorage`), injected into specialist planning & codegen prompts via `llm_delegation/prompts.py` and `mission_flow_v2/phases_build.py`.
+- **Headless Chromium Sandbox & Audio Telemetry (`deploy/sandbox-images/browser/`, `deploy/sandbox-images/node/browser-smoke`):** Added digest-pinned `thefactory/sandbox-browser:1` (`mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5`) running offline under unmodified `SANDBOX_SECURITY_FLAGS` (`visual-qc` script captures `initial` + `active` JPEGs, canvas non-blankness/colors, overflow, clipped buttons, CTA journey changes, and Web Audio metrics) plus Web Audio instrumentation inside `browser-smoke`.
+- **Multimodal Visual/UX/Audio QC & 1-Pass Polish (`services/orchestrator/orchestrator/visual_qc.py`, `mission_flow_v2/phases_runtime.py`):** Persists screenshots to `<delivery_dir>/.visual-qc/<mission_id>/` (stripping base64 from DB metadata), passes bracket-delimited `data:image/jpeg;base64,...` images through `_call_with_agent_system` (multimodal `AGENT-42-DESIGNER`), enforces deterministic floors, runs 1 bounded polish pass (rolling back cleanly if functional Runtime QC regresses), and surfaces the **Visual, UX Journey & Audio QC** scorecard inside `RequirementReceiptsPane.tsx` on `/missions/output`.
+- **Enforcement Flags (`settings.py`, `deploy/docker-compose.yaml`):** `VISUAL_QC_ENABLED=true`, `VISUAL_QC_ENFORCEMENT_ENABLED=false` (warn-by-default), `AUDIO_DESIGN_ENABLED=true`, `SANDBOX_BROWSER_IMAGE=thefactory/sandbox-browser:1`.
+
+## Earlier (2026-12-18) - `v2.0.0` Live Stack, UI, V012 API & 6/7 Brownfield Benchmark Verification
 
 1. **Desktop App & Live Docker Stack Verification (`theFactory-MissionControl-Setup-2.0.0.exe`):**
    - Uninstalled prior version (`0.1.0`), packaged and installed `theFactory-MissionControl-Setup-2.0.0.exe` cleanly on Windows, and rebuilt the live `thefactory-app` Docker Compose stack (`http://127.0.0.1:8100` API Gateway, `:8101` Orchestrator, `:3100` Mission Control).

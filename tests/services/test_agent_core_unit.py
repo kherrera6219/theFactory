@@ -362,21 +362,23 @@ def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-4-tiered")
 
-    # 1. Default env tiered mode preserves per-agent role distribution (4/26/11).
+    # 1. Default env tiered mode preserves per-agent role distribution (5/27/11).
     snapshot = agent_integrations.build_agent_integrations_snapshot()
     assert snapshot["llm_model_counts"] == {
-        "gemini-4-carbon": 4,
+        "gemini-4-carbon": 5,
         "gemini-4-hydrogen": 11,
-        "gemini-4-neon": 26,
+        "gemini-4-neon": 27,
     }
     by_id = {r["agent_id"]: r["llm_recommendation"]["model"] for r in snapshot["agents"]}
     assert by_id["AGENT-02-CEO"] == "gemini-4-carbon"
     assert by_id["AGENT-41-RQCA"] == "gemini-4-carbon"
+    assert by_id["AGENT-42-DESIGNER"] == "gemini-4-carbon"
     assert by_id["AGENT-05-SECURITY"] == "gemini-4-carbon"
     assert by_id["AGENT-08-COMPLIANCE"] == "gemini-4-carbon"
     assert by_id["AGENT-01-PM"] == "gemini-4-neon"
     assert by_id["AGENT-10-TESTER"] == "gemini-4-neon"
     assert by_id["AGENT-15-JAVASCRIPT"] == "gemini-4-neon"
+    assert by_id["AGENT-43-AUDIO"] == "gemini-4-neon"
     assert by_id["AGENT-03-BROKER"] == "gemini-4-hydrogen"
     assert by_id["AGENT-13-PODA-AUDIT"] == "gemini-4-hydrogen"
 
@@ -389,12 +391,12 @@ def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
     finally:
         cfg.current_vault_secrets.reset(token)
     assert vault_tiered["llm_model_counts"] == {
-        "gemini-4-carbon": 4,
+        "gemini-4-carbon": 5,
         "gemini-4-hydrogen": 11,
-        "gemini-4-neon": 26,
+        "gemini-4-neon": 27,
     }
 
-    # 3. Explicit single-model pin still overrides all 41 agents when requested.
+    # 3. Explicit single-model pin still overrides all 43 agents when requested.
     token = cfg.current_vault_secrets.set(
         {"llm_provider": "gemini", "llm_model": "gemini-4-carbon"}
     )
@@ -402,4 +404,4 @@ def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
         vault_pinned = agent_integrations.build_agent_integrations_snapshot()
     finally:
         cfg.current_vault_secrets.reset(token)
-    assert vault_pinned["llm_model_counts"] == {"gemini-4-carbon": 41}
+    assert vault_pinned["llm_model_counts"] == {"gemini-4-carbon": 43}

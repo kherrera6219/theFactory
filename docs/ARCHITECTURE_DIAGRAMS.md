@@ -20,7 +20,7 @@ For the detailed runtime, identity, approval, artifact, and telemetry flows, see
 | Container view | Shows the main runtime services and relationships inside the platform |
 | Mission lifecycle state view | Shows canonical mission-state progression and the optional v2 path |
 | Mission runtime sequence | Shows the end-to-end mission execution path |
-| Multi-agent topology view | Shows the 41-agent hierarchy and delegation structure |
+| Multi-agent topology view | Shows the 43-agent hierarchy and delegation structure |
 | Data and knowledge plane view | Shows streams, persistence, vector stores, graph store, and artifacts |
 | Deployment profile view | Shows the base stack and overlay-based runtime modes |
 | Security and trust-boundary view | Shows auth boundaries, service keys, and TLS-protected internal paths |
@@ -270,10 +270,12 @@ flowchart TB
         D38["AGENT-38-OCAML\nOCaml"]
     end
 
-    subgraph Quality["Support Capability Expansion (3)"]
+    subgraph Quality["Support Capability Expansion (5)"]
         Q39["AGENT-39-DEPABS"]
         Q40["AGENT-40-TESTDATA"]
         Q41["AGENT-41-RQCA"]
+        Q42["AGENT-42-DESIGNER\nUI/UX, Journeys & Visual QC"]
+        Q43["AGENT-43-AUDIO\nProcedural SFX & Adaptive Music"]
     end
 
     PM --> CEO
