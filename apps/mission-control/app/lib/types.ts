@@ -148,6 +148,7 @@ export type FeatureContract = {
   out_of_scope?: string[];
   deliverables?: Array<string | { name: string; artifact_hint?: string }>;
   engagement_type?: string;
+  build_tier?: "prototype_mvp" | "full_v1" | "enterprise_grade";
   baseline_policy?: "preserve_existing_behaviour" | "update_behaviour" | "greenfield";
   slices?: Array<{
     id: string;

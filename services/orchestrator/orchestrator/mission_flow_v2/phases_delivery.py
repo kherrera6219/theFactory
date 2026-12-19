@@ -147,93 +147,118 @@ async def _prepare_delivery_summary(
         feature_contract=metadata.get("feature_contract") or {},
     )
 
-    # S2-02: Security threat analysis — run once at delivery.
+    # Run independent delivery analyses concurrently (Security, VC, Tester, Compliance).
+    _delivery_tasks: list[tuple[str, Any]] = []
     if not isinstance(metadata.get("security_analysis"), dict):
-        security_analysis = await generate_security_analysis(
-            mission_id=mission.mission_id,
-            mission_context=mission_context,
-            generated_output=generated_output,
-            mission_contract=mission_contract,
+        _delivery_tasks.append(
+            (
+                "security",
+                generate_security_analysis(
+                    mission_id=mission.mission_id,
+                    mission_context={
+                        **mission_context,
+                        "standards_dossier": metadata.get("standards_dossier"),
+                        "security_architecture_spec": metadata.get("security_architecture_spec"),
+                    },
+                    generated_output=generated_output,
+                    mission_contract=mission_contract,
+                ),
+            )
         )
-        metadata["security_analysis"] = security_analysis
-        append_chain_event(
-            metadata,
-            event_type="MISSION_SECURITY_ANALYSIS_COMPLETE",
-            agent_id="AGENT-05-SECURITY",
-            details={
-                "risk_level": security_analysis.get("risk_level"),
-                "deployment_safe": security_analysis.get("deployment_safe"),
-                "threat_count": len(security_analysis.get("threats") or []),
-                "passed": security_analysis.get("passed"),
-                "source": security_analysis.get("source"),
-            },
-        )
-
-    # S2-03: VC commit strategy — generate once at delivery.
     if not isinstance(metadata.get("vc_commit_strategy"), dict):
-        vc_commit_strategy = await generate_vc_commit_strategy(
-            mission_id=mission.mission_id,
-            mission_context=mission_context,
-            generated_output=generated_output,
-            delivery_summary=delivery_summary,
+        _delivery_tasks.append(
+            (
+                "vc",
+                generate_vc_commit_strategy(
+                    mission_id=mission.mission_id,
+                    mission_context=mission_context,
+                    generated_output=generated_output,
+                    delivery_summary=delivery_summary,
+                ),
+            )
         )
-        metadata["vc_commit_strategy"] = vc_commit_strategy
-        append_chain_event(
-            metadata,
-            event_type="MISSION_VC_COMMIT_STRATEGY_READY",
-            agent_id="AGENT-07-VC",
-            details={
-                "conventional_type": vc_commit_strategy.get("conventional_type"),
-                "branch_name": vc_commit_strategy.get("branch_name"),
-                "source": vc_commit_strategy.get("source"),
-            },
-        )
-
-    # S2-04: Integration tests — generate once at delivery.
     if not isinstance(metadata.get("integration_tests"), dict):
-        integration_tests = await generate_integration_tests(
-            mission_id=mission.mission_id,
-            mission_context=mission_context,
-            generated_output=generated_output,
-            mission_contract=mission_contract,
+        _delivery_tasks.append(
+            (
+                "tests",
+                generate_integration_tests(
+                    mission_id=mission.mission_id,
+                    mission_context=mission_context,
+                    generated_output=generated_output,
+                    mission_contract=mission_contract,
+                ),
+            )
         )
-        metadata["integration_tests"] = integration_tests
-        append_chain_event(
-            metadata,
-            event_type="MISSION_INTEGRATION_TESTS_GENERATED",
-            agent_id="AGENT-10-TESTER",
-            details={
-                "test_filename": integration_tests.get("test_filename"),
-                "test_case_count": len(integration_tests.get("test_cases") or []),
-                "framework": integration_tests.get("framework"),
-                "source": integration_tests.get("source"),
-            },
-        )
-
-    # Compliance assessment — run once at delivery, unconditionally, mirroring
-    # Security/VC/Tester above. Previously AGENT-08-COMPLIANCE only activated
-    # on a literal "COMPLIANCE" substring in the CEO's delegation rationale
-    # (_extract_support_agent_flags in base.py), which essentially never fired
-    # for ordinary prompts (findings §6.3, 2026-06-30 battery).
     if not isinstance(metadata.get("compliance_assessment"), dict):
-        compliance_assessment = await generate_compliance_assessment(
-            mission_id=mission.mission_id,
-            mission_context=mission_context,
-            generated_output=generated_output,
-            mission_contract=mission_contract,
+        _delivery_tasks.append(
+            (
+                "compliance",
+                generate_compliance_assessment(
+                    mission_id=mission.mission_id,
+                    mission_context={
+                        **mission_context,
+                        "standards_dossier": metadata.get("standards_dossier"),
+                    },
+                    generated_output=generated_output,
+                    mission_contract=mission_contract,
+                ),
+            )
         )
-        metadata["compliance_assessment"] = compliance_assessment
-        append_chain_event(
-            metadata,
-            event_type="MISSION_COMPLIANCE_ASSESSMENT_COMPLETE",
-            agent_id="AGENT-08-COMPLIANCE",
-            details={
-                "compliance_status": compliance_assessment.get("compliance_status"),
-                "passed": compliance_assessment.get("passed"),
-                "note_count": len(compliance_assessment.get("regulatory_notes") or []),
-                "source": compliance_assessment.get("source"),
-            },
-        )
+    if _delivery_tasks:
+        _delivery_results = await asyncio.gather(*(coro for _k, coro in _delivery_tasks))
+        for (_task_key, _), _task_res in zip(_delivery_tasks, _delivery_results, strict=True):
+            if _task_key == "security":
+                metadata["security_analysis"] = _task_res
+                append_chain_event(
+                    metadata,
+                    event_type="MISSION_SECURITY_ANALYSIS_COMPLETE",
+                    agent_id="AGENT-05-SECURITY",
+                    details={
+                        "risk_level": _task_res.get("risk_level"),
+                        "deployment_safe": _task_res.get("deployment_safe"),
+                        "threat_count": len(_task_res.get("threats") or []),
+                        "passed": _task_res.get("passed"),
+                        "source": _task_res.get("source"),
+                    },
+                )
+            elif _task_key == "vc":
+                metadata["vc_commit_strategy"] = _task_res
+                append_chain_event(
+                    metadata,
+                    event_type="MISSION_VC_COMMIT_STRATEGY_READY",
+                    agent_id="AGENT-07-VC",
+                    details={
+                        "conventional_type": _task_res.get("conventional_type"),
+                        "branch_name": _task_res.get("branch_name"),
+                        "source": _task_res.get("source"),
+                    },
+                )
+            elif _task_key == "tests":
+                metadata["integration_tests"] = _task_res
+                append_chain_event(
+                    metadata,
+                    event_type="MISSION_INTEGRATION_TESTS_GENERATED",
+                    agent_id="AGENT-10-TESTER",
+                    details={
+                        "test_filename": _task_res.get("test_filename"),
+                        "test_case_count": len(_task_res.get("test_cases") or []),
+                        "framework": _task_res.get("framework"),
+                        "source": _task_res.get("source"),
+                    },
+                )
+            elif _task_key == "compliance":
+                metadata["compliance_assessment"] = _task_res
+                append_chain_event(
+                    metadata,
+                    event_type="MISSION_COMPLIANCE_ASSESSMENT_COMPLETE",
+                    agent_id="AGENT-08-COMPLIANCE",
+                    details={
+                        "compliance_status": _task_res.get("compliance_status"),
+                        "passed": _task_res.get("passed"),
+                        "note_count": len(_task_res.get("regulatory_notes") or []),
+                        "source": _task_res.get("source"),
+                    },
+                )
 
     # S2-08: Write pm_clarification into chain trace if present and not already written.
     pm_clarification = metadata.get("pm_clarification")
@@ -277,6 +302,75 @@ async def _prepare_delivery_summary(
         except Exception as exc:
             LOGGER.warning(
                 "failed to write MIGRATION_NOTES.md into workspace for %s: %s",
+                mission.mission_id,
+                type(exc).__name__,
+            )
+
+    # Tiered Standard Documentation Pack (prototype_mvp / full_v1 / enterprise_grade).
+    if (
+        bool(getattr(settings, "documentation_pack_enabled", True))
+        and str(metadata.get("output_mode") or "").strip().upper() != "ANALYZE_ONLY"
+        and not isinstance(metadata.get("documentation_pack"), dict)
+        and isinstance(generated_output, dict)
+    ):
+        try:
+            from ..documentation_pack import generate_documentation_pack
+            from ..file_tree import parse_file_tree, serialize_file_tree
+
+            build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+            docs_pack = generate_documentation_pack(
+                mission_id=mission.mission_id,
+                metadata=metadata,
+                generated_output=generated_output,
+                build_tier=build_tier,
+            )
+            new_doc_files = docs_pack.get("files") if isinstance(docs_pack.get("files"), dict) else {}
+            if new_doc_files:
+                if ws is not None:
+                    await asyncio.to_thread(
+                        ws.write_files,
+                        new_doc_files,
+                        message=f"mission {mission.mission_id}: add documentation pack ({build_tier})",
+                    )
+                bundle_code = str(generated_output.get("generated_code") or "")
+                existing_tree = parse_file_tree(bundle_code) if bundle_code else []
+                if existing_tree:
+                    combined_items = [
+                        *existing_tree,
+                        *({"path": p, "content": c} for p, c in new_doc_files.items()),
+                    ]
+                    generated_output["generated_code"] = serialize_file_tree(combined_items)
+                    generated_output["code"] = generated_output["generated_code"]
+                raw_files = generated_output.get("files")
+                if isinstance(raw_files, list):
+                    existing_paths = {
+                        str(f.get("path") or "").lower()
+                        for f in raw_files
+                        if isinstance(f, dict)
+                    }
+                    for rel_path, content in new_doc_files.items():
+                        if rel_path.lower() not in existing_paths:
+                            raw_files.append({"path": rel_path, "content": content})
+                metadata["generated_output"] = generated_output
+            metadata["documentation_pack"] = {
+                "schema_version": docs_pack.get("schema_version"),
+                "build_tier": docs_pack.get("build_tier"),
+                "generated_paths": docs_pack.get("generated_paths") or [],
+                "skipped_existing_paths": docs_pack.get("skipped_existing_paths") or [],
+            }
+            append_chain_event(
+                metadata,
+                event_type="MISSION_DOCS_GENERATED",
+                agent_id="AGENT-06-IS",
+                details={
+                    "build_tier": build_tier,
+                    "generated_count": len(docs_pack.get("generated_paths") or []),
+                    "generated_paths": (docs_pack.get("generated_paths") or [])[:10],
+                },
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "documentation pack generation failed for %s: %s",
                 mission.mission_id,
                 type(exc).__name__,
             )

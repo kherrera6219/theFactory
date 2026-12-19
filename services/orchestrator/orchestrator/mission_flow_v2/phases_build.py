@@ -741,6 +741,9 @@ async def _execute_sliced_specialist_codegen(
         storage_module=_pkg().storage,
         codegen_fn=_slice_codegen,
         agent_id=specialist_agent_id,
+        max_parallel_workers=max(
+            1, min(6, int(getattr(settings, "max_parallel_slice_workers", 3) or 1))
+        ),
     )
     if slice_outcome.get("no_output"):
         # Report an empty result; _prepare_specialist_plan fails the mission.
@@ -1276,61 +1279,178 @@ async def _prepare_specialist_plan(
         or "python"
     )
     if _pre_output_mode != "ANALYZE_ONLY":
+        from ..build_tiers import resolve_build_tier
         from ..experience_design import (
             detect_experience_scope,
             generate_audio_design_brief,
             generate_visual_design_brief,
         )
+        from ..security_engineering import (
+            detect_security_scope,
+            generate_security_architecture_spec,
+        )
+        from ..standards_research import (
+            detect_standards_scope,
+            generate_standards_dossier,
+        )
 
-        _exp_scope = detect_experience_scope(
-            prompt=str(getattr(mission, "prompt", "") or ""),
+        _fc = (
+            metadata.get("feature_contract")
+            if isinstance(metadata.get("feature_contract"), dict)
+            else None
+        )
+        _mc = (
+            metadata.get("mission_contract")
+            if isinstance(metadata.get("mission_contract"), dict)
+            else None
+        )
+        _prompt_text = str(getattr(mission, "prompt", "") or "")
+        _mtype = str(metadata.get("mission_type") or "BUILD_NEW")
+        _build_tier = resolve_build_tier(
+            _prompt_text,
+            depth_mode=str(metadata.get("depth_mode") or getattr(mission, "depth_mode", "") or ""),
+            feature_contract=_fc,
+        )
+        metadata["build_tier"] = _build_tier
+
+        # Step 1: AGENT-06-IS Industry Standards Dossier (feeds security, specialist, compliance).
+        _std_scope = detect_standards_scope(
+            prompt=_prompt_text,
             target_language=_pre_target_lang,
-            mission_type=str(metadata.get("mission_type") or "BUILD_NEW"),
-            feature_contract=(
-                metadata.get("feature_contract")
-                if isinstance(metadata.get("feature_contract"), dict)
-                else None
-            ),
-            mission_contract=(
-                metadata.get("mission_contract")
-                if isinstance(metadata.get("mission_contract"), dict)
+            build_tier=_build_tier,
+            mission_type=_mtype,
+            feature_contract=_fc,
+            mission_contract=_mc,
+        )
+        metadata["standards_scope"] = _std_scope
+        if (
+            _std_scope.get("needs_standards_research")
+            and _setting_bool(settings, "standards_research_enabled", True)
+            and not isinstance(metadata.get("standards_dossier"), dict)
+        ):
+            dossier = await generate_standards_dossier(
+                mission_id=mission_id,
+                prompt=_prompt_text,
+                target_language=_pre_target_lang,
+                build_tier=_build_tier,
+                mission_type=_mtype,
+                feature_contract=_fc,
+                mission_contract=_mc,
+                scope=_std_scope,
+                settings=settings,
+            )
+            metadata["standards_dossier"] = dossier
+            append_chain_event(
+                metadata,
+                event_type="MISSION_STANDARDS_RESEARCHED",
+                agent_id="AGENT-06-IS",
+                details={
+                    "build_tier": _build_tier,
+                    "source": dossier.get("source"),
+                    "domains": dossier.get("domains") or [],
+                    "standard_count": len(dossier.get("standards") or []),
+                },
+            )
+
+        # Step 2: Run AGENT-05-SECURITY spec and AGENT-42-DESIGNER visual brief concurrently.
+        _sec_scope = detect_security_scope(
+            prompt=_prompt_text,
+            target_language=_pre_target_lang,
+            build_tier=_build_tier,
+            mission_type=_mtype,
+            feature_contract=_fc,
+            standards_dossier=(
+                metadata.get("standards_dossier")
+                if isinstance(metadata.get("standards_dossier"), dict)
                 else None
             ),
         )
+        metadata["security_scope"] = _sec_scope
+        _exp_scope = detect_experience_scope(
+            prompt=_prompt_text,
+            target_language=_pre_target_lang,
+            mission_type=_mtype,
+            feature_contract=_fc,
+            mission_contract=_mc,
+        )
         metadata["experience_scope"] = _exp_scope
-        if (
+
+        _need_sec = bool(
+            _sec_scope.get("needs_security_spec")
+            and _setting_bool(settings, "security_engineering_enabled", True)
+            and not isinstance(metadata.get("security_architecture_spec"), dict)
+        )
+        _need_vis = bool(
             _exp_scope.get("needs_visual_design")
             and _setting_bool(settings, "visual_qc_enabled", True)
             and not isinstance(metadata.get("visual_design_brief"), dict)
-        ):
-            visual_brief = await generate_visual_design_brief(
-                mission_id=mission_id,
-                prompt=str(getattr(mission, "prompt", "") or ""),
-                target_language=_pre_target_lang,
-                feature_contract=(
-                    metadata.get("feature_contract")
-                    if isinstance(metadata.get("feature_contract"), dict)
-                    else None
-                ),
-                mission_contract=(
-                    metadata.get("mission_contract")
-                    if isinstance(metadata.get("mission_contract"), dict)
-                    else None
-                ),
-                scope=_exp_scope,
+        )
+        _pre_tasks: list[tuple[str, Any]] = []
+        if _need_sec:
+            _pre_tasks.append(
+                (
+                    "security",
+                    generate_security_architecture_spec(
+                        mission_id=mission_id,
+                        prompt=_prompt_text,
+                        target_language=_pre_target_lang,
+                        build_tier=_build_tier,
+                        mission_type=_mtype,
+                        standards_dossier=(
+                            metadata.get("standards_dossier")
+                            if isinstance(metadata.get("standards_dossier"), dict)
+                            else None
+                        ),
+                        feature_contract=_fc,
+                        mission_contract=_mc,
+                        scope=_sec_scope,
+                    ),
+                )
             )
-            metadata["visual_design_brief"] = visual_brief
-            append_chain_event(
-                metadata,
-                event_type="MISSION_VISUAL_DESIGN_READY",
-                agent_id="AGENT-42-DESIGNER",
-                details={
-                    "experience_kind": visual_brief.get("experience_kind"),
-                    "source": visual_brief.get("source"),
-                    "user_story_count": len(visual_brief.get("user_stories") or []),
-                    "user_journey_count": len(visual_brief.get("user_journeys") or []),
-                },
+        if _need_vis:
+            _pre_tasks.append(
+                (
+                    "visual",
+                    generate_visual_design_brief(
+                        mission_id=mission_id,
+                        prompt=_prompt_text,
+                        target_language=_pre_target_lang,
+                        feature_contract=_fc,
+                        mission_contract=_mc,
+                        scope=_exp_scope,
+                    ),
+                )
             )
+        if _pre_tasks:
+            _pre_results = await asyncio.gather(*(coro for _k, coro in _pre_tasks))
+            for (_key, _), _res in zip(_pre_tasks, _pre_results, strict=True):
+                if _key == "security" and isinstance(_res, dict):
+                    metadata["security_architecture_spec"] = _res
+                    append_chain_event(
+                        metadata,
+                        event_type="MISSION_SECURITY_SPEC_READY",
+                        agent_id="AGENT-05-SECURITY",
+                        details={
+                            "build_tier": _build_tier,
+                            "source": _res.get("source"),
+                            "needs_crypto_controls": bool(_sec_scope.get("needs_crypto_controls")),
+                        },
+                    )
+                elif _key == "visual" and isinstance(_res, dict):
+                    metadata["visual_design_brief"] = _res
+                    append_chain_event(
+                        metadata,
+                        event_type="MISSION_VISUAL_DESIGN_READY",
+                        agent_id="AGENT-42-DESIGNER",
+                        details={
+                            "experience_kind": _res.get("experience_kind"),
+                            "source": _res.get("source"),
+                            "user_story_count": len(_res.get("user_stories") or []),
+                            "user_journey_count": len(_res.get("user_journeys") or []),
+                        },
+                    )
+
+        # Step 3: AGENT-43-AUDIO brief (consumes visual journey cues).
         if (
             _exp_scope.get("needs_audio_design")
             and _setting_bool(settings, "audio_design_enabled", True)
@@ -1338,18 +1458,10 @@ async def _prepare_specialist_plan(
         ):
             audio_brief = await generate_audio_design_brief(
                 mission_id=mission_id,
-                prompt=str(getattr(mission, "prompt", "") or ""),
+                prompt=_prompt_text,
                 target_language=_pre_target_lang,
-                feature_contract=(
-                    metadata.get("feature_contract")
-                    if isinstance(metadata.get("feature_contract"), dict)
-                    else None
-                ),
-                mission_contract=(
-                    metadata.get("mission_contract")
-                    if isinstance(metadata.get("mission_contract"), dict)
-                    else None
-                ),
+                feature_contract=_fc,
+                mission_contract=_mc,
                 scope=_exp_scope,
                 visual_brief=(
                     metadata.get("visual_design_brief")

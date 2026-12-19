@@ -175,11 +175,20 @@ EventType = Literal[
     "MISSION_VISUAL_QC_WARNED",
     "MISSION_VISUAL_QC_BLOCKED",
     "MISSION_AUDIO_QC_VERIFIED",
-    # Sliced execution events (Phase 7)
+    # Standards, security engineering, and documentation pack events
+    "MISSION_STANDARDS_RESEARCHED",
+    "MISSION_SECURITY_SPEC_READY",
+    "MISSION_SECURITY_QC_PASSED",
+    "MISSION_SECURITY_QC_WARNED",
+    "MISSION_SECURITY_QC_BLOCKED",
+    "MISSION_DOCS_GENERATED",
+    # Sliced execution events (Phase 7 + DAG-wave parallelism)
     "MISSION_SLICE_STARTED",
     "MISSION_SLICE_VERIFIED",
     "MISSION_SLICE_REGRESSED",
     "MISSION_SLICE_PAUSED",
+    "MISSION_SLICE_WAVE_STARTED",
+    "MISSION_SLICE_WAVE_COMPLETE",
     # Agent events
     "AGENT_ACTIVATED",
     "AGENT_COMPLETED",

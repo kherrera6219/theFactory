@@ -107,6 +107,47 @@ function verdictColor(verdict: string | null): string {
   }
 }
 
+interface GovernanceSummary {
+  buildTierLabel: string | null;
+  standardsCount: number;
+  securityVerdict: string | null;
+  highCriticalCount: number;
+  docsPaths: string[];
+  hasStandards: boolean;
+  hasSecurity: boolean;
+  hasDocs: boolean;
+}
+
+const BUILD_TIER_LABELS: Record<string, string> = {
+  prototype_mvp: 'Prototype / MVP',
+  full_v1: 'Full Working v1',
+  enterprise_grade: 'Enterprise-Grade',
+};
+
+function extractGovernanceSummary(mission: MissionRecord | null): GovernanceSummary | null {
+  const meta = asRecord(mission?.metadata);
+  if (!meta) return null;
+  const dossier = asRecord(meta.standards_dossier);
+  const secSpec = asRecord(meta.security_architecture_spec);
+  const secQc = asRecord(meta.security_qc_report);
+  const docsPack = asRecord(meta.documentation_pack);
+  const rawTier = typeof meta.build_tier === 'string' ? meta.build_tier.toLowerCase() : null;
+  if (!dossier && !secSpec && !secQc && !docsPack && !rawTier) return null;
+
+  const standardsCount = Array.isArray(dossier?.standards) ? dossier.standards.length : 0;
+  const docsPaths = asStringArray(docsPack?.generated_paths);
+  return {
+    buildTierLabel: rawTier ? (BUILD_TIER_LABELS[rawTier] ?? rawTier) : null,
+    standardsCount,
+    securityVerdict: typeof secQc?.verdict === 'string' ? secQc.verdict.toUpperCase() : null,
+    highCriticalCount: asNumberOrNull(secQc?.high_critical_count) ?? 0,
+    docsPaths,
+    hasStandards: Boolean(dossier),
+    hasSecurity: Boolean(secSpec || secQc),
+    hasDocs: Boolean(docsPack),
+  };
+}
+
 export function RequirementReceiptsPane({
   missionId,
   mission,
@@ -115,6 +156,7 @@ export function RequirementReceiptsPane({
 }: RequirementReceiptsPaneProps) {
   const receipts = buildRequirementReceipts(mission, chainTrace);
   const experience = extractVisualAudioSummary(mission);
+  const governance = extractGovernanceSummary(mission);
 
   if (loading && !mission && !chainTrace) {
     return (
@@ -335,6 +377,72 @@ export function RequirementReceiptsPane({
             )}
             <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
               Reviewed by AGENT-42-DESIGNER{experience.hasAudioAgent ? ' · Audio by AGENT-43-AUDIO' : ''}
+            </div>
+          </div>
+        )}
+
+        {governance && (
+          <div
+            data-testid="standards-security-docs-card"
+            style={{
+              border: '1px solid var(--color-border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '0.55rem 0.65rem',
+              background: 'var(--color-surface-offset)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.4rem',
+              fontSize: '0.76rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+              <span style={{ fontWeight: 600, fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Standards, Security &amp; Documentation
+              </span>
+              {governance.buildTierLabel && (
+                <span style={{ fontWeight: 600, fontSize: '0.72rem', color: 'var(--color-accent, #38bdf8)' }}>
+                  {governance.buildTierLabel}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
+              {governance.hasStandards && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                  Standards: {governance.standardsCount}
+                </span>
+              )}
+              {governance.securityVerdict && (
+                <span
+                  style={{
+                    border: '1px solid var(--color-border)',
+                    borderRadius: '999px',
+                    padding: '0.1rem 0.45rem',
+                    color: verdictColor(governance.securityVerdict),
+                  }}
+                >
+                  Security QC: {governance.securityVerdict}
+                  {governance.highCriticalCount > 0 ? ` (${governance.highCriticalCount} high/crit)` : ''}
+                </span>
+              )}
+              {governance.hasDocs && (
+                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                  Docs: {governance.docsPaths.length}
+                </span>
+              )}
+            </div>
+            {governance.docsPaths.length > 0 && (
+              <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                Bundled: {governance.docsPaths.slice(0, 6).join(', ')}
+                {governance.docsPaths.length > 6 ? ` (+${governance.docsPaths.length - 6} more)` : ''}
+              </div>
+            )}
+            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+              {[
+                governance.hasStandards ? 'Standards by AGENT-06-IS' : null,
+                governance.hasSecurity ? 'Security by AGENT-05-SECURITY' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'Tiered documentation generated at delivery'}
             </div>
           </div>
         )}

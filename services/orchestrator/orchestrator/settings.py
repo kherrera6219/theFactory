@@ -99,6 +99,14 @@ class Settings:
     visual_qc_enforcement_enabled: bool = False
     audio_design_enabled: bool = True
     sandbox_browser_image: str = "thefactory/sandbox-browser:1"
+    # Build-tier standards research, security/crypto engineering, docs pack, and
+    # DAG-wave parallel slice execution.
+    standards_research_enabled: bool = True
+    standards_web_research_enabled: bool = False
+    security_engineering_enabled: bool = True
+    security_qc_enforcement_enabled: bool = False
+    documentation_pack_enabled: bool = True
+    max_parallel_slice_workers: int = 3
     # Defaults to True (was False): a mission with a required security-
     # compliance check failure (e.g. a hard-coded secret) must not silently
     # proceed to delivery. Operators can still opt out for staged rollouts.
@@ -451,6 +459,24 @@ def load_settings() -> Settings:
         sandbox_browser_image=(
             os.getenv("SANDBOX_BROWSER_IMAGE", "thefactory/sandbox-browser:1").strip()
             or "thefactory/sandbox-browser:1"
+        ),
+        standards_research_enabled=_as_bool(
+            os.getenv("STANDARDS_RESEARCH_ENABLED", "true"), True
+        ),
+        standards_web_research_enabled=_as_bool(
+            os.getenv("STANDARDS_WEB_RESEARCH_ENABLED", "false"), False
+        ),
+        security_engineering_enabled=_as_bool(
+            os.getenv("SECURITY_ENGINEERING_ENABLED", "true"), True
+        ),
+        security_qc_enforcement_enabled=_as_bool(
+            os.getenv("SECURITY_QC_ENFORCEMENT_ENABLED", "false"), False
+        ),
+        documentation_pack_enabled=_as_bool(
+            os.getenv("DOCUMENTATION_PACK_ENABLED", "true"), True
+        ),
+        max_parallel_slice_workers=max(
+            1, min(6, int(os.getenv("MAX_PARALLEL_SLICE_WORKERS", "3")))
         ),
         mission_security_compliance_enforcement_enabled=_as_bool(
             os.getenv("MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED", "true"), True

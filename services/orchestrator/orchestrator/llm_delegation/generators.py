@@ -264,7 +264,17 @@ async def generate_pm_feature_contract(
     if str(user_intent or "").strip().lower() == "finalize_plan":
         normalized["intake_status"] = "ready"
         normalized["ambiguity_score"] = min(float(normalized.get("ambiguity_score", 0.0)), 0.35)
+    from ..build_tiers import attach_build_tier_to_feature_contract
     from ..sow_store import attach_cost_estimate
+
+    attach_build_tier_to_feature_contract(
+        normalized,
+        prompt=prompt,
+        depth_mode=depth_mode,
+        mission_type=mission_type,
+        conversation_context=conversation_context,
+        user_intent=user_intent,
+    )
 
     return attach_cost_estimate(
         normalized,

@@ -106,6 +106,77 @@ def topological_sort_slices(slices: list[dict[str, Any]]) -> list[dict[str, Any]
     return [normalized[idx] for idx in ordered_indices]
 
 
+def _normalized_slice_files(slice_spec: dict[str, Any]) -> set[str]:
+    files = slice_spec.get("files") or []
+    result: set[str] = set()
+    for item in files:
+        cleaned = str(item or "").strip().replace("\\", "/").lstrip("/").lower()
+        if cleaned:
+            result.add(cleaned)
+    return result
+
+
+def group_slices_into_waves(ordered_slices: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Group topologically ordered slices into dependency-safe parallel waves.
+
+    Two slices share a wave only when:
+    1. Every ``depends_on`` ID completed in a strictly earlier wave.
+    2. Their normalized target ``files`` sets are strictly disjoint.
+    Slices declaring zero target files serialize alone so parallel workers can
+    never race on an undeclared file.
+    """
+    pending = list(ordered_slices)
+    known_ids = {str(s.get("id") or "") for s in pending if s.get("id")}
+    completed_ids: set[str] = set()
+    waves: list[list[dict[str, Any]]] = []
+
+    while pending:
+        wave: list[dict[str, Any]] = []
+        claimed_files: set[str] = set()
+        remaining: list[dict[str, Any]] = []
+
+        for spec in pending:
+            deps = [
+                str(d).strip()
+                for d in (spec.get("depends_on") or [])
+                if str(d).strip() in known_ids
+            ]
+            deps_ready = all(dep in completed_ids for dep in deps)
+            if not deps_ready:
+                remaining.append(spec)
+                continue
+
+            slice_files = _normalized_slice_files(spec)
+            if not slice_files:
+                if not wave:
+                    wave.append(spec)
+                else:
+                    remaining.append(spec)
+                continue
+
+            if wave and not _normalized_slice_files(wave[0]):
+                remaining.append(spec)
+                continue
+
+            if slice_files.isdisjoint(claimed_files):
+                wave.append(spec)
+                claimed_files.update(slice_files)
+            else:
+                remaining.append(spec)
+
+        if not wave:
+            wave.append(remaining.pop(0))
+
+        waves.append(wave)
+        for spec in wave:
+            sid = str(spec.get("id") or "")
+            if sid:
+                completed_ids.add(sid)
+        pending = remaining
+
+    return waves
+
+
 def _append_slice_event(
     metadata: dict[str, Any],
     *,
@@ -206,8 +277,15 @@ async def execute_mission_slices(
     event_emitter: Callable[..., Any] | None = None,
     agent_id: str = "AGENT-PM",
     max_repair_attempts: int = 2,
+    max_parallel_workers: int = 1,
 ) -> dict[str, Any]:
-    """Execute brownfield mission slices in topological order with crash-safe checkpoints."""
+    """Execute mission slices in dependency-safe waves with crash-safe checkpoints.
+
+    When ``max_parallel_workers > 1``, disjoint slices whose dependencies are
+    already committed generate code concurrently (bounded by a semaphore), then
+    commit and preservation-gate sequentially in deterministic order so Git
+    workspaces never race.
+    """
     raw_slices = extract_mission_slices(metadata)
     if not raw_slices:
         return {"sliced": False, "slices_completed": [], "paused": False, "regressed": False}
@@ -234,59 +312,41 @@ async def execute_mission_slices(
         charter = {}
         metadata["mission_charter"] = charter
 
-    for slice_spec in ordered_slices:
-        slice_id = str(slice_spec.get("id") or "")
-        slice_title = str(slice_spec.get("title") or slice_id)
-        if slice_id in completed_ids:
-            continue
+    pending_slices = [
+        s for s in ordered_slices if str(s.get("id") or "") not in completed_ids
+    ]
+    bounded_workers = max(1, min(6, int(max_parallel_workers or 1)))
+    waves = (
+        group_slices_into_waves(pending_slices)
+        if bounded_workers > 1 and len(pending_slices) > 1
+        else [[s] for s in pending_slices]
+    )
+    total_waves = len(waves)
 
-        metadata["active_slice"] = dict(slice_spec)
-        charter["checkpoint"] = {
-            "last_completed_slice_id": last_completed_id,
-            "active_slice_id": slice_id,
-            "updated_at": _utc_now(),
-        }
-        start_details = {"title": slice_title, "files": list(slice_spec.get("files") or [])}
-        _append_slice_event(
-            metadata,
-            event_type="MISSION_SLICE_STARTED",
-            agent_id=agent_id,
-            slice_id=slice_id,
-            details=start_details,
-        )
-        if event_emitter is not None:
-            await _maybe_await(event_emitter("MISSION_SLICE_STARTED", slice_id, start_details))
-
-        await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
-
-        aim = metadata.get("application_intelligence_map")
-        context_pack = await asyncio.to_thread(
-            build_specialist_context_pack,
-            ws=ws,
-            source_code=str(metadata.get("source_code") or ""),
-            slice_spec=slice_spec,
-            aim=aim if isinstance(aim, dict) else None,
-            query=str(slice_spec.get("description") or slice_title),
-        )
-
+    async def _run_slice_codegen(
+        slice_spec: dict[str, Any],
+        context_pack: dict[str, Any],
+        worker_label: str,
+    ) -> tuple[dict[str, str], float]:
         generated_files: dict[str, str] = {}
         total_cost = 0.0
+        tagged_spec = {**slice_spec, "_worker_id": worker_label}
         if codegen_fn is not None:
             codegen_res = await _maybe_await(
                 codegen_fn(
-                    slice_spec=slice_spec,
+                    slice_spec=tagged_spec,
                     context_pack=context_pack,
                     ws=ws,
                     metadata=metadata,
                 )
             )
-            generated_files, cost = _extract_files_and_cost(codegen_res)
+            c_files, cost = _extract_files_and_cost(codegen_res)
+            generated_files.update(c_files)
             total_cost += cost
-
         if harness_fn is not None:
             harness_res = await _maybe_await(
                 harness_fn(
-                    slice_spec=slice_spec,
+                    slice_spec=tagged_spec,
                     context_pack=context_pack,
                     ws=ws,
                     metadata=metadata,
@@ -295,81 +355,182 @@ async def execute_mission_slices(
             h_files, h_cost = _extract_files_and_cost(harness_res)
             generated_files.update(h_files)
             total_cost += h_cost
+        return generated_files, total_cost
 
-        if codegen_fn is not None and not generated_files:
-            # Nothing was written, so the preservation gate would compare an
-            # unchanged workspace and report PRESERVED -- every empty slice of
-            # "Dungeon Chomp" (2026-11-23) was recorded as verified. Stop here.
-            no_output_details = {
-                "title": slice_title,
-                "verdict": "NO_OUTPUT",
-                "reason": "code generation returned no files for this slice",
-                "expected_files": list(slice_spec.get("files") or []),
+    for wave_idx, wave in enumerate(waves, start=1):
+        wave_results: dict[str, tuple[dict[str, str], float]] = {}
+        is_parallel_wave = len(wave) > 1 and bounded_workers > 1
+        wave_slice_ids = [str(s.get("id") or "") for s in wave]
+        worker_count = min(len(wave), bounded_workers) if is_parallel_wave else 1
+
+        if is_parallel_wave:
+            metadata["slice_wave_progress"] = {
+                "wave_index": wave_idx,
+                "total_waves": total_waves,
+                "active_workers": worker_count,
+                "active_slice_ids": wave_slice_ids,
+                "status": "running",
+                "updated_at": _utc_now(),
+            }
+            wave_start_details = {
+                "wave_index": wave_idx,
+                "total_waves": total_waves,
+                "worker_count": worker_count,
+                "slice_ids": wave_slice_ids,
             }
             _append_slice_event(
                 metadata,
-                event_type="MISSION_SLICE_REGRESSED",
+                event_type="MISSION_SLICE_WAVE_STARTED",
                 agent_id=agent_id,
-                slice_id=slice_id,
-                details=no_output_details,
+                slice_id=f"wave-{wave_idx}",
+                details=wave_start_details,
             )
             if event_emitter is not None:
                 await _maybe_await(
-                    event_emitter("MISSION_SLICE_REGRESSED", slice_id, no_output_details)
+                    event_emitter("MISSION_SLICE_WAVE_STARTED", f"wave-{wave_idx}", wave_start_details)
+                )
+            for s in wave:
+                sid = str(s.get("id") or "")
+                _append_slice_event(
+                    metadata,
+                    event_type="MISSION_SLICE_STARTED",
+                    agent_id=agent_id,
+                    slice_id=sid,
+                    details={
+                        "title": str(s.get("title") or sid),
+                        "files": list(s.get("files") or []),
+                        "wave_index": wave_idx,
+                    },
                 )
             await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
-            return {
-                "sliced": True,
-                "slices_completed": list(completed_list),
-                "paused": False,
-                "regressed": False,
-                "no_output": True,
-                "failed_slice_id": slice_id,
-                "verdict": "NO_OUTPUT",
-            }
 
-        commit_sha = ""
-        committed_files = list(generated_files.keys()) or list(slice_spec.get("files") or [])
-        if ws is not None and generated_files:
-            commit_sha = await asyncio.to_thread(
-                ws.write_files,
-                generated_files,
-                message=f"mission {mission_id}: slice {slice_id}",
-            )
-        elif ws is not None:
-            commit_sha = str(getattr(ws, "current_head", lambda: "")() or "")
-
-        gate = await _run_preservation_check(
-            preservation_fn=preservation_fn,
-            slice_spec=slice_spec,
-            ws=ws,
-            metadata=metadata,
-        )
-        verdict = str(gate.get("verdict") or "PRESERVED").upper()
-
-        attempts = 0
-        while verdict == "REGRESSED" and attempts < max_repair_attempts and repair_fn is not None:
-            attempts += 1
-            repair_res = await _maybe_await(
-                repair_fn(
-                    slice_spec=slice_spec,
-                    gate_result=gate,
-                    attempt=attempts,
+            aim = metadata.get("application_intelligence_map")
+            context_packs: dict[str, dict[str, Any]] = {}
+            for s in wave:
+                sid = str(s.get("id") or "")
+                context_packs[sid] = await asyncio.to_thread(
+                    build_specialist_context_pack,
                     ws=ws,
-                    metadata=metadata,
+                    source_code=str(metadata.get("source_code") or ""),
+                    slice_spec=s,
+                    aim=aim if isinstance(aim, dict) else None,
+                    query=str(s.get("description") or s.get("title") or sid),
                 )
-            )
-            r_files, r_cost = _extract_files_and_cost(repair_res)
-            total_cost += r_cost
-            if r_files:
-                generated_files.update(r_files)
-                committed_files = list(dict.fromkeys([*committed_files, *r_files.keys()]))
-                if ws is not None:
-                    commit_sha = await asyncio.to_thread(
-                        ws.write_files,
-                        r_files,
-                        message=f"mission {mission_id}: slice {slice_id} repair-{attempts}",
+
+            sem = asyncio.Semaphore(worker_count)
+
+            async def _worker(
+                idx: int,
+                spec: dict[str, Any],
+                _sem: asyncio.Semaphore = sem,
+                _packs: dict[str, dict[str, Any]] = context_packs,
+                _wcount: int = worker_count,
+            ) -> tuple[str, dict[str, str], float]:
+                sid = str(spec.get("id") or "")
+                async with _sem:
+                    files, cost = await _run_slice_codegen(
+                        spec,
+                        _packs[sid],
+                        f"{agent_id}#worker-{(idx % _wcount) + 1}",
                     )
+                    return sid, files, cost
+
+            raw_outcomes = await asyncio.gather(
+                *(_worker(i, spec) for i, spec in enumerate(wave)),
+                return_exceptions=True,
+            )
+            for spec, outcome in zip(wave, raw_outcomes, strict=True):
+                sid = str(spec.get("id") or "")
+                if isinstance(outcome, BaseException):
+                    LOGGER.warning("parallel slice worker failed for %s (%s): %s", mission_id, sid, outcome)
+                    wave_results[sid] = ({}, 0.0)
+                else:
+                    _osid, files, cost = outcome
+                    wave_results[sid] = (files, cost)
+
+        for slice_spec in wave:
+            slice_id = str(slice_spec.get("id") or "")
+            slice_title = str(slice_spec.get("title") or slice_id)
+            if slice_id in completed_ids:
+                continue
+
+            metadata["active_slice"] = dict(slice_spec)
+            charter["checkpoint"] = {
+                "last_completed_slice_id": last_completed_id,
+                "active_slice_id": slice_id,
+                "updated_at": _utc_now(),
+            }
+            if slice_id in wave_results:
+                generated_files, total_cost = wave_results[slice_id]
+            else:
+                start_details = {"title": slice_title, "files": list(slice_spec.get("files") or [])}
+                _append_slice_event(
+                    metadata,
+                    event_type="MISSION_SLICE_STARTED",
+                    agent_id=agent_id,
+                    slice_id=slice_id,
+                    details=start_details,
+                )
+                if event_emitter is not None:
+                    await _maybe_await(event_emitter("MISSION_SLICE_STARTED", slice_id, start_details))
+
+                await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+
+                aim = metadata.get("application_intelligence_map")
+                context_pack = await asyncio.to_thread(
+                    build_specialist_context_pack,
+                    ws=ws,
+                    source_code=str(metadata.get("source_code") or ""),
+                    slice_spec=slice_spec,
+                    aim=aim if isinstance(aim, dict) else None,
+                    query=str(slice_spec.get("description") or slice_title),
+                )
+                generated_files, total_cost = await _run_slice_codegen(
+                    slice_spec,
+                    context_pack,
+                    agent_id,
+                )
+
+            if codegen_fn is not None and not generated_files:
+                no_output_details = {
+                    "title": slice_title,
+                    "verdict": "NO_OUTPUT",
+                    "reason": "code generation returned no files for this slice",
+                    "expected_files": list(slice_spec.get("files") or []),
+                }
+                _append_slice_event(
+                    metadata,
+                    event_type="MISSION_SLICE_REGRESSED",
+                    agent_id=agent_id,
+                    slice_id=slice_id,
+                    details=no_output_details,
+                )
+                if event_emitter is not None:
+                    await _maybe_await(
+                        event_emitter("MISSION_SLICE_REGRESSED", slice_id, no_output_details)
+                    )
+                await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+                return {
+                    "sliced": True,
+                    "slices_completed": list(completed_list),
+                    "paused": False,
+                    "regressed": False,
+                    "no_output": True,
+                    "failed_slice_id": slice_id,
+                    "verdict": "NO_OUTPUT",
+                }
+
+            commit_sha = ""
+            committed_files = list(generated_files.keys()) or list(slice_spec.get("files") or [])
+            if ws is not None and generated_files:
+                commit_sha = await asyncio.to_thread(
+                    ws.write_files,
+                    generated_files,
+                    message=f"mission {mission_id}: slice {slice_id}",
+                )
+            elif ws is not None:
+                commit_sha = str(getattr(ws, "current_head", lambda: "")() or "")
+
             gate = await _run_preservation_check(
                 preservation_fn=preservation_fn,
                 slice_spec=slice_spec,
@@ -378,103 +539,162 @@ async def execute_mission_slices(
             )
             verdict = str(gate.get("verdict") or "PRESERVED").upper()
 
-        if audit_fn is not None and verdict != "REGRESSED":
-            audit_res = await _maybe_await(
-                audit_fn(
+            attempts = 0
+            while verdict == "REGRESSED" and attempts < max_repair_attempts and repair_fn is not None:
+                attempts += 1
+                repair_res = await _maybe_await(
+                    repair_fn(
+                        slice_spec=slice_spec,
+                        gate_result=gate,
+                        attempt=attempts,
+                        ws=ws,
+                        metadata=metadata,
+                    )
+                )
+                r_files, r_cost = _extract_files_and_cost(repair_res)
+                total_cost += r_cost
+                if r_files:
+                    generated_files.update(r_files)
+                    committed_files = list(dict.fromkeys([*committed_files, *r_files.keys()]))
+                    if ws is not None:
+                        commit_sha = await asyncio.to_thread(
+                            ws.write_files,
+                            r_files,
+                            message=f"mission {mission_id}: slice {slice_id} repair-{attempts}",
+                        )
+                gate = await _run_preservation_check(
+                    preservation_fn=preservation_fn,
                     slice_spec=slice_spec,
-                    gate_result=gate,
                     ws=ws,
                     metadata=metadata,
                 )
-            )
-            if isinstance(audit_res, dict) and str(audit_res.get("verdict") or "").upper() == "FAIL":
-                verdict = "REGRESSED"
-                gate = {**gate, "audit": audit_res, "verdict": "REGRESSED"}
+                verdict = str(gate.get("verdict") or "PRESERVED").upper()
 
-        if verdict == "REGRESSED":
-            regress_details = {"title": slice_title, "verdict": verdict, "commit_sha": commit_sha, "gate": gate}
-            _append_slice_event(
-                metadata,
-                event_type="MISSION_SLICE_REGRESSED",
-                agent_id=agent_id,
-                slice_id=slice_id,
-                details=regress_details,
-            )
-            if event_emitter is not None:
-                await _maybe_await(event_emitter("MISSION_SLICE_REGRESSED", slice_id, regress_details))
-            await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
-            return {
-                "sliced": True,
-                "slices_completed": list(completed_list),
-                "paused": False,
-                "regressed": True,
-                "failed_slice_id": slice_id,
+            if audit_fn is not None and verdict != "REGRESSED":
+                audit_res = await _maybe_await(
+                    audit_fn(
+                        slice_spec=slice_spec,
+                        gate_result=gate,
+                        ws=ws,
+                        metadata=metadata,
+                    )
+                )
+                if isinstance(audit_res, dict) and str(audit_res.get("verdict") or "").upper() == "FAIL":
+                    verdict = "REGRESSED"
+                    gate = {**gate, "audit": audit_res, "verdict": "REGRESSED"}
+
+            if verdict == "REGRESSED":
+                regress_details = {"title": slice_title, "verdict": verdict, "commit_sha": commit_sha, "gate": gate}
+                _append_slice_event(
+                    metadata,
+                    event_type="MISSION_SLICE_REGRESSED",
+                    agent_id=agent_id,
+                    slice_id=slice_id,
+                    details=regress_details,
+                )
+                if event_emitter is not None:
+                    await _maybe_await(event_emitter("MISSION_SLICE_REGRESSED", slice_id, regress_details))
+                await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+                return {
+                    "sliced": True,
+                    "slices_completed": list(completed_list),
+                    "paused": False,
+                    "regressed": True,
+                    "failed_slice_id": slice_id,
+                    "verdict": verdict,
+                    "gate": gate,
+                }
+
+            diff_stat = await asyncio.to_thread(_compute_diff_stat, ws)
+            record = {
+                "id": slice_id,
+                "title": slice_title,
+                "files": committed_files,
+                "commit_sha": commit_sha,
+                "diff_stat": diff_stat,
                 "verdict": verdict,
-                "gate": gate,
+                "verified_at": _utc_now(),
+                "cost_usd": round(total_cost, 6),
             }
-
-        diff_stat = await asyncio.to_thread(_compute_diff_stat, ws)
-        record = {
-            "id": slice_id,
-            "title": slice_title,
-            "files": committed_files,
-            "commit_sha": commit_sha,
-            "diff_stat": diff_stat,
-            "verdict": verdict,
-            "verified_at": _utc_now(),
-            "cost_usd": round(total_cost, 6),
-        }
-        completed_list.append(record)
-        completed_ids.add(slice_id)
-        last_completed_id = slice_id
-        charter["checkpoint"] = {
-            "last_completed_slice_id": slice_id,
-            "active_slice_id": None,
-            "workspace_commit_sha": commit_sha,
-            "updated_at": _utc_now(),
-        }
-        verify_details = {
-            "title": slice_title,
-            "verdict": verdict,
-            "commit_sha": commit_sha,
-            "files": committed_files,
-        }
-        _append_slice_event(
-            metadata,
-            event_type="MISSION_SLICE_VERIFIED",
-            agent_id=agent_id,
-            slice_id=slice_id,
-            details=verify_details,
-        )
-        if event_emitter is not None:
-            await _maybe_await(event_emitter("MISSION_SLICE_VERIFIED", slice_id, verify_details))
-        await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
-
-        should_pause = bool(
-            slice_spec.get("pause_after_slice")
-            or metadata.get("pause_after_slice") == slice_id
-            or metadata.get("pause_requested") is True
-        )
-        if should_pause:
-            metadata["slice_paused"] = True
-            pause_details = {"paused_after_slice_id": slice_id, "commit_sha": commit_sha}
+            completed_list.append(record)
+            completed_ids.add(slice_id)
+            last_completed_id = slice_id
+            charter["checkpoint"] = {
+                "last_completed_slice_id": slice_id,
+                "active_slice_id": None,
+                "workspace_commit_sha": commit_sha,
+                "updated_at": _utc_now(),
+            }
+            verify_details = {
+                "title": slice_title,
+                "verdict": verdict,
+                "commit_sha": commit_sha,
+                "files": committed_files,
+            }
             _append_slice_event(
                 metadata,
-                event_type="MISSION_SLICE_PAUSED",
+                event_type="MISSION_SLICE_VERIFIED",
                 agent_id=agent_id,
                 slice_id=slice_id,
-                details=pause_details,
+                details=verify_details,
             )
             if event_emitter is not None:
-                await _maybe_await(event_emitter("MISSION_SLICE_PAUSED", slice_id, pause_details))
+                await _maybe_await(event_emitter("MISSION_SLICE_VERIFIED", slice_id, verify_details))
             await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
-            return {
-                "sliced": True,
-                "slices_completed": list(completed_list),
-                "paused": True,
-                "paused_after_slice_id": slice_id,
-                "regressed": False,
+
+            should_pause = bool(
+                slice_spec.get("pause_after_slice")
+                or metadata.get("pause_after_slice") == slice_id
+                or metadata.get("pause_requested") is True
+            )
+            if should_pause:
+                metadata["slice_paused"] = True
+                pause_details = {"paused_after_slice_id": slice_id, "commit_sha": commit_sha}
+                _append_slice_event(
+                    metadata,
+                    event_type="MISSION_SLICE_PAUSED",
+                    agent_id=agent_id,
+                    slice_id=slice_id,
+                    details=pause_details,
+                )
+                if event_emitter is not None:
+                    await _maybe_await(event_emitter("MISSION_SLICE_PAUSED", slice_id, pause_details))
+                await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+                return {
+                    "sliced": True,
+                    "slices_completed": list(completed_list),
+                    "paused": True,
+                    "paused_after_slice_id": slice_id,
+                    "regressed": False,
+                }
+
+        if is_parallel_wave:
+            wave_done_details = {
+                "wave_index": wave_idx,
+                "total_waves": total_waves,
+                "worker_count": worker_count,
+                "slice_ids": wave_slice_ids,
             }
+            metadata["slice_wave_progress"] = {
+                "wave_index": wave_idx,
+                "total_waves": total_waves,
+                "active_workers": 0,
+                "active_slice_ids": [],
+                "status": "completed",
+                "updated_at": _utc_now(),
+            }
+            _append_slice_event(
+                metadata,
+                event_type="MISSION_SLICE_WAVE_COMPLETE",
+                agent_id=agent_id,
+                slice_id=f"wave-{wave_idx}",
+                details=wave_done_details,
+            )
+            if event_emitter is not None:
+                await _maybe_await(
+                    event_emitter("MISSION_SLICE_WAVE_COMPLETE", f"wave-{wave_idx}", wave_done_details)
+                )
+            await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
 
     metadata.pop("active_slice", None)
     metadata["slice_paused"] = False

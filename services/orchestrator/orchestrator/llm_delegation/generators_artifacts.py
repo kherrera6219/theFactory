@@ -706,18 +706,26 @@ async def generate_compliance_assessment(
     contract_summary = _clean_text(
         str((mission_contract or {}).get("contract_summary") or ""), max_length=300
     )
+    from ..standards_research import format_standards_dossier_for_prompt
+
+    standards_block = format_standards_dossier_for_prompt(
+        mission_context.get("standards_dossier")
+        if isinstance(mission_context.get("standards_dossier"), dict)
+        else None
+    )
 
     prompt = (
         "You are AGENT-08-COMPLIANCE assessing regulatory and governance compliance.\n"
         f"Recommended model: {provider}/{model}\n"
         "Review the mission output for data-handling/privacy considerations, "
-        "third-party dependency licensing considerations, and audit-trail/"
-        "documentation completeness. This is not a security vulnerability scan.\n"
+        "third-party dependency licensing considerations, researched industry "
+        "standards alignment, and audit-trail/documentation completeness. This is not a security vulnerability scan.\n"
         "Return only JSON. No markdown.\n\n"
         f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
         f"Language: {language}\n"
         f"Contract summary: {contract_summary}\n"
         f"Dependencies: {', '.join(dependencies) or 'none declared'}\n\n"
+        f"{standards_block}"
         "Required JSON keys:\n"
         "{\n"
         '  "schema_version": "compliance_assessment.v1",\n'

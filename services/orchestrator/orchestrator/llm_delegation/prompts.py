@@ -207,7 +207,19 @@ def _build_specialist_prompt(
     )
     criteria_block = "\n".join(f"  - {item}" for item in criteria) or "  - (none listed)"
     from ..experience_design import format_experience_briefs_for_prompt
+    from ..security_engineering import format_security_spec_for_prompt
+    from ..standards_research import format_standards_dossier_for_prompt
 
+    standards_block = format_standards_dossier_for_prompt(
+        mission_context.get("standards_dossier")
+        if isinstance(mission_context.get("standards_dossier"), dict)
+        else None
+    )
+    security_block = format_security_spec_for_prompt(
+        mission_context.get("security_architecture_spec")
+        if isinstance(mission_context.get("security_architecture_spec"), dict)
+        else None
+    )
     experience_block = format_experience_briefs_for_prompt(
         mission_context.get("visual_design_brief")
         if isinstance(mission_context.get("visual_design_brief"), dict)
@@ -221,6 +233,8 @@ def _build_specialist_prompt(
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         f"{_language_context(language)}"
         f"{risk_context}{style_context}"
+        f"{standards_block}"
+        f"{security_block}"
         f"{experience_block}"
         "Plan the implementation of THIS mission's deliverable. Do not plan "
         "Refined-IR extraction, LogicNode fusion, PEP-theory work, or async "
@@ -448,6 +462,7 @@ def _build_pm_feature_contract_prompt(
         '  "out_of_scope": ["explicitly not in this run"],\n'
         '  "deliverables": [{"name": "artifact name", "artifact_hint": "snake.py"}],\n'
         '  "engagement_type": "BUILD_NEW | PORT | IMPORT_MODERNIZE | DEBUG_REPAIR | ANALYZE_ONLY",\n'
+        '  "build_tier": "prototype_mvp | full_v1 | enterprise_grade",\n'
         '  "baseline_policy": "preserve_existing_behaviour | update_behaviour | greenfield",\n'
         '  "target_versions": {"runtime": "e.g. python 3.12"},\n'
         '  "slices": [{"id": "slice-1", "title": "short slice title", "description": "what changes", "files": ["path/to/file.py"], "acceptance_criteria": ["slice check"], "depends_on": []}],\n'
@@ -468,6 +483,11 @@ def _build_pm_feature_contract_prompt(
         "- If the user_intent is finalize_plan, produce the best complete contract using explicit "
         "assumptions and recommended defaults. Only set needs_clarification for a hard blocker "
         "that makes execution impossible.\n"
+        "- Build maturity tier: if the user has not stated whether they want a Working Prototype / MVP "
+        "(prototype_mvp), Full Working v1 (full_v1), or Enterprise-Grade application (enterprise_grade) "
+        "and user_intent is not finalize_plan, include a structured choice question with id=\"build_tier\" "
+        "offering those 3 options (recommending Full Working v1) so AGENT-06-IS standards research, "
+        "AGENT-05-SECURITY crypto/security engineering, and bundled documentation match their target.\n"
         "- For interactive applications, frontend experiences, games, dashboards, or tools, ask "
         "clarifying questions for high-impact product choices even when execution is technically "
         "possible. Important choices include visual direction, interaction model, game/app scope, "
@@ -838,7 +858,19 @@ def _build_codegen_prompt(
             "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or `TestReport`.\n"
         )
     from ..experience_design import format_experience_briefs_for_prompt
+    from ..security_engineering import format_security_spec_for_prompt
+    from ..standards_research import format_standards_dossier_for_prompt
 
+    standards_block = format_standards_dossier_for_prompt(
+        mission_context.get("standards_dossier")
+        if isinstance(mission_context.get("standards_dossier"), dict)
+        else None
+    )
+    security_block = format_security_spec_for_prompt(
+        mission_context.get("security_architecture_spec")
+        if isinstance(mission_context.get("security_architecture_spec"), dict)
+        else None
+    )
     experience_block = format_experience_briefs_for_prompt(
         mission_context.get("visual_design_brief")
         if isinstance(mission_context.get("visual_design_brief"), dict)
@@ -847,6 +879,24 @@ def _build_codegen_prompt(
         if isinstance(mission_context.get("audio_design_brief"), dict)
         else None,
     )
+    security_feedback_block = ""
+    sqf = mission_context.get("security_qc_feedback")
+    if isinstance(sqf, dict) and sqf:
+        sf_lines = [
+            "\nSecurity & Cryptography Bug Repair Pass (AGENT-05-SECURITY — REQUIRED):",
+            "Fix every HIGH/CRITICAL security or cryptography defect below WITHOUT breaking existing functionality, tests, or exports. Return complete changed files only:",
+            f"- Security Verdict: {sqf.get('verdict')} ({sqf.get('high_critical_count', 0)} HIGH/CRITICAL)",
+        ]
+        for finding in (sqf.get("findings") or [])[:8]:
+            if isinstance(finding, dict):
+                loc = f" in {finding.get('file')}" if finding.get("file") else ""
+                sf_lines.append(
+                    f"- [{finding.get('severity', 'HIGH')}] {finding.get('rule', '')}{loc}: "
+                    f"{str(finding.get('message') or '')[:200]} -> FIX: {str(finding.get('remediation') or '')[:200]}"
+                )
+        if sqf.get("previous_code"):
+            sf_lines.append(f"- Current code:\n{str(sqf['previous_code'])[:80000]}")
+        security_feedback_block = "\n".join(sf_lines) + "\n\n"
     visual_feedback_block = ""
     vqf = mission_context.get("visual_qc_feedback")
     if isinstance(vqf, dict) and vqf:
@@ -887,9 +937,12 @@ def _build_codegen_prompt(
         f"{risk_context}"
         f"{hw_context}"
         f"{port_source_context}"
+        f"{standards_block}"
+        f"{security_block}"
         f"{experience_block}"
         f"{imported_excerpt}"
         f"{repair_block}"
+        f"{security_feedback_block}"
         f"{visual_feedback_block}"
         f"{sow_context_block}"
         f"Acceptance criteria:\n{acceptance}\n\n"

@@ -1533,9 +1533,34 @@ async def _prepare_runtime_qc(
                 mission.mission_id,
                 metadata,
             ) or updated
+    security_blocked = False
+    build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    if (
+        not blocked
+        and _setting_bool(settings, "security_engineering_enabled", True)
+        and isinstance(generated_output, dict)
+        and (
+            isinstance(metadata.get("security_architecture_spec"), dict)
+            or build_tier in {"full_v1", "enterprise_grade"}
+            or str(metadata.get("mission_type") or "").strip().upper() == "SECURITY_HARDEN"
+        )
+    ):
+        updated, security_blocked = await _maybe_run_security_qc_and_repair(
+            app=app,
+            settings=settings,
+            mission=updated or mission,
+            metadata=metadata,
+            generated_output=generated_output,
+            manifest=manifest,
+            target_language=target_language,
+        )
+        if isinstance(metadata.get("generated_output"), dict):
+            generated_output = metadata["generated_output"]
+
     visual_blocked = False
     if (
         not blocked
+        and not security_blocked
         and _setting_bool(settings, "visual_qc_enabled", True)
         and isinstance(generated_output, dict)
         and (
@@ -1554,7 +1579,208 @@ async def _prepare_runtime_qc(
             execution=execution,
             target_language=target_language,
         )
-    return updated or mission, not (blocked or visual_blocked), runtime_qc_report
+    return updated or mission, not (blocked or security_blocked or visual_blocked), runtime_qc_report
+
+
+async def _maybe_run_security_qc_and_repair(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    manifest: dict[str, Any],
+    target_language: str,
+) -> tuple[Any, bool]:
+    """Run AGENT-05-SECURITY static/crypto + LLM audit with 1 bounded repair pass."""
+    from ..file_tree import parse_file_tree
+    from ..rqca_repair import merge_repaired_files
+    from ..security_engineering import run_security_qc_audit
+
+    security_spec = (
+        metadata.get("security_architecture_spec")
+        if isinstance(metadata.get("security_architecture_spec"), dict)
+        else None
+    )
+    standards_dossier = (
+        metadata.get("standards_dossier")
+        if isinstance(metadata.get("standards_dossier"), dict)
+        else None
+    )
+    build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    try:
+        report = await run_security_qc_audit(
+            mission_id=mission.mission_id,
+            generated_output=generated_output,
+            language=target_language,
+            security_spec=security_spec,
+            standards_dossier=standards_dossier,
+            mission_context=_mission_context(mission, metadata),
+            mission_contract=(
+                metadata.get("mission_contract")
+                if isinstance(metadata.get("mission_contract"), dict)
+                else {}
+            ),
+        )
+    except Exception as exc:
+        LOGGER.warning("security/crypto QC skipped for %s: %s", mission.mission_id, exc)
+        return mission, False
+
+    if (
+        report.get("needs_security_repair")
+        and not metadata.get("security_qc_repair_attempted")
+        and str(generated_output.get("generated_code") or "").strip()
+    ):
+        metadata["security_qc_repair_attempted"] = True
+        original_output = copy.deepcopy(generated_output)
+        current_code = str(generated_output.get("generated_code") or "")
+        specialist_agent_id = _validate_agent_id(
+            metadata.get("assigned_specialist_agent_id"),
+            fallback=resolve_specialist_agent_id(target_language),
+        )
+        try:
+            repaired = await _pkg().generate_code_from_contract(
+                mission_context={
+                    **_mission_context(mission, metadata),
+                    "feature_contract": metadata.get("feature_contract"),
+                    "specialist_plan": metadata.get("specialist_plan"),
+                    "standards_dossier": standards_dossier,
+                    "security_architecture_spec": security_spec,
+                    "security_qc_feedback": {
+                        "verdict": report.get("verdict"),
+                        "high_critical_count": report.get("high_critical_count", 0),
+                        "findings": report.get("findings") or [],
+                        "remediation_actions": report.get("remediation_actions") or [],
+                        "previous_code": current_code[:80000],
+                    },
+                },
+                specialist_agent_id=specialist_agent_id,
+                mission_contract=(
+                    metadata.get("mission_contract")
+                    if isinstance(metadata.get("mission_contract"), dict)
+                    else {}
+                ),
+                logicnodes=[],
+                target_language=target_language,
+            )
+        except Exception as exc:
+            LOGGER.warning("security bug repair failed for %s: %s", mission.mission_id, exc)
+            repaired = None
+
+        if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
+            merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))
+            candidate = dict(original_output)
+            candidate["generated_code"] = merged_code
+            candidate["code"] = merged_code
+            candidate["code_length_chars"] = len(merged_code)
+            parsed_tree = parse_file_tree(merged_code)
+            if parsed_tree:
+                candidate["files"] = [
+                    {"path": item["path"], "content": item["content"]}
+                    for item in parsed_tree
+                ]
+                candidate["file_count"] = len(parsed_tree)
+            recheck = await run_runtime_qc(
+                mission_id=mission.mission_id,
+                generated_output=candidate,
+                testdata_manifest=manifest,
+                integration_tests=(
+                    metadata.get("integration_tests")
+                    if isinstance(metadata.get("integration_tests"), dict)
+                    else None
+                ),
+                language=target_language,
+                settings=settings,
+            )
+            if recheck.get("verdict") == "FAIL":
+                LOGGER.warning(
+                    "security bug repair regressed functional QC for %s; rolling back",
+                    mission.mission_id,
+                )
+                metadata["security_qc_repair_rolled_back"] = True
+                metadata["generated_output"] = original_output
+            else:
+                generated_output = candidate
+                metadata["generated_output"] = candidate
+                metadata["security_qc_repair_rolled_back"] = False
+                try:
+                    from ..workspace import sync_generated_output_to_workspace
+
+                    await asyncio.to_thread(
+                        sync_generated_output_to_workspace,
+                        mission.mission_id,
+                        metadata,
+                        candidate,
+                        commit_message=f"mission {mission.mission_id}: security/crypto hardening",
+                        settings=settings,
+                    )
+                    mission_for_export = await asyncio.to_thread(
+                        _pkg().storage.update_mission_metadata,
+                        settings,
+                        mission.mission_id,
+                        metadata,
+                    ) or mission
+                    mission_for_export.metadata = metadata
+                    refreshed = await _ensure_verified_build_artifact(
+                        app=app,
+                        settings=settings,
+                        mission=mission_for_export,
+                    )
+                    if isinstance(getattr(refreshed, "metadata", None), dict):
+                        metadata = with_chain_defaults(
+                            refreshed.metadata,
+                            getattr(mission, "requested_target_language", target_language),
+                        )
+                except Exception as exc:
+                    LOGGER.warning("post-security-repair workspace sync failed for %s: %s", mission.mission_id, exc)
+                report = await run_security_qc_audit(
+                    mission_id=mission.mission_id,
+                    generated_output=candidate,
+                    language=target_language,
+                    security_spec=security_spec,
+                    standards_dossier=standards_dossier,
+                    mission_context=_mission_context(mission, metadata),
+                    mission_contract=(
+                        metadata.get("mission_contract")
+                        if isinstance(metadata.get("mission_contract"), dict)
+                        else {}
+                    ),
+                )
+
+    metadata["security_qc_report"] = report
+    s_verdict = str(report.get("verdict") or "WARN").upper()
+    event_type = (
+        "MISSION_SECURITY_QC_PASSED"
+        if s_verdict == "PASS"
+        else "MISSION_SECURITY_QC_BLOCKED"
+        if s_verdict == "FAIL"
+        else "MISSION_SECURITY_QC_WARNED"
+    )
+    append_chain_event(
+        metadata,
+        event_type=event_type,
+        agent_id="AGENT-05-SECURITY",
+        details={
+            "verdict": s_verdict,
+            "high_critical_count": report.get("high_critical_count", 0),
+            "source": report.get("source"),
+            "build_tier": build_tier,
+        },
+    )
+    updated = await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata,
+        settings,
+        mission.mission_id,
+        metadata,
+    )
+    should_block = bool(
+        s_verdict == "FAIL"
+        and (
+            _setting_bool(settings, "security_qc_enforcement_enabled", False)
+            or build_tier == "enterprise_grade"
+        )
+    )
+    return updated or mission, should_block
 
 
 async def _maybe_run_visual_audio_qc_and_polish(

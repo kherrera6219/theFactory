@@ -242,6 +242,20 @@ export function MissionProgressPanel({
   const hasCommittedSlices =
     Array.isArray(mission?.metadata?.slices_completed) &&
     mission.metadata.slices_completed.length > 0;
+  const rawWave =
+    mission?.metadata?.slice_wave_progress &&
+    typeof mission.metadata.slice_wave_progress === "object" &&
+    !Array.isArray(mission.metadata.slice_wave_progress)
+      ? (mission.metadata.slice_wave_progress as Record<string, unknown>)
+      : null;
+  const waveStatus = typeof rawWave?.status === "string" ? rawWave.status : null;
+  const waveIndex = typeof rawWave?.wave_index === "number" ? rawWave.wave_index : null;
+  const waveTotal = typeof rawWave?.total_waves === "number" ? rawWave.total_waves : null;
+  const waveWorkers = typeof rawWave?.active_workers === "number" ? rawWave.active_workers : 0;
+  const waveActiveLabel =
+    !settled && waveStatus === "running" && waveIndex !== null && waveTotal !== null && waveWorkers > 1
+      ? `Wave ${waveIndex}/${waveTotal} · ${waveWorkers} parallel sub-agents coding`
+      : null;
   const transportLabel =
     transportMode === "stream"
       ? `${streamEventsSeen} stream event${streamEventsSeen === 1 ? "" : "s"}`
@@ -264,6 +278,14 @@ export function MissionProgressPanel({
               </span>
               <h2>{missionDisplayState(mission)}</h2>
               <p className="muted">{effectiveActivity.detail}</p>
+              {waveActiveLabel && (
+                <p
+                  data-testid="slice-wave-progress-pill"
+                  style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: "var(--color-accent, #38bdf8)" }}
+                >
+                  {waveActiveLabel}
+                </p>
+              )}
             </div>
             <div
               className="mission-progress-percent"
