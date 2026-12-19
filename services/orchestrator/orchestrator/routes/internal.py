@@ -186,15 +186,18 @@ async def create_pm_feature_contract(
     finally:
         current_vault_secrets.reset(token_vault)
 
-    mission_charter = build_mission_charter(
-        mission_id=str(payload.get("mission_id") or "preview"),
-        prompt=prompt,
-        requested_target_language=requested_target_language,
-        feature_contract=feature_contract,
-        mission_type=mission_type,
-        depth_mode=depth_mode,
-        output_mode=output_mode,
-    )
+    try:
+        mission_charter = build_mission_charter(
+            mission_id=str(payload.get("mission_id") or "preview"),
+            prompt=prompt,
+            requested_target_language=requested_target_language,
+            feature_contract=feature_contract,
+            mission_type=mission_type,
+            depth_mode=depth_mode,
+            output_mode=output_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "feature_contract": feature_contract,
         "mission_charter": mission_charter,

@@ -443,6 +443,26 @@ def _build_pm_planning_package(
     }
 
 
+def _normalize_charter_risk_level(raw: Any, *, build_tier: str = "") -> str:
+    """Map PM-emitted complexity/risk labels onto mission_charter.v1's enum."""
+    normalized = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if normalized in {"low", "medium", "high", "enterprise"}:
+        return normalized
+    if normalized in {"regulated", "enterprise_grade"}:
+        return "enterprise"
+    if normalized in {"very_high", "critical", "extreme", "severe", "elevated"}:
+        return (
+            "enterprise"
+            if str(build_tier or "").strip().lower() == "enterprise_grade"
+            else "high"
+        )
+    if normalized in {"moderate", "normal", "standard"}:
+        return "medium"
+    if normalized in {"minimal", "trivial", "simple"}:
+        return "low"
+    return "medium"
+
+
 def build_mission_charter(
     *,
     mission_id: str,
@@ -492,7 +512,11 @@ def build_mission_charter(
         "data_classification": "TIER_1_INTERNAL",
         "source_type": "direct_input",
         "target_outcome": objective,
-        "risk_level": str((feature_contract.get("risk_assessment") or {}).get("complexity") or "medium").lower(),
+        "risk_level": _normalize_charter_risk_level(
+            (feature_contract.get("risk_assessment") or {}).get("complexity")
+            or feature_contract.get("estimated_complexity"),
+            build_tier=str(feature_contract.get("build_tier") or ""),
+        ),
         "human_approval_required": approval_required,
         "approval_gates_required": gates,
         "expected_artifacts": ["mission_contract", "logic_clusters", "generated_output"],

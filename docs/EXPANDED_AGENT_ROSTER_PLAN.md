@@ -1,5 +1,10 @@
 # theFactory | Phased expansion from 43 to 70 agents
 
+Document version: 2026.12.18
+Last updated: 2026-12-18
+Status: Proposal
+Audience: Maintainers, operators, and AI coding agents
+
 **Proposal · December 18, 2026 · Reference checkout d101c3f3 and local v2.1.0 handoff**
 
 The first release target is **48 registered roles**. Give theFactory a technical plan before expensive work, independent proof at acceptance, and enough expertise to modernize a small application across operating systems. Expand further only when benchmarks show a benefit. The IDs below are reserved in this proposal only.

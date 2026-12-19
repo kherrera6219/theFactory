@@ -512,3 +512,30 @@ def test_phase4_testdata_boundary_vectors_and_dep_hygiene() -> None:
     assert hygiene["agent_id"] == "AGENT-39-DEPABS"
     assert hygiene["passed"] is False
     assert len(hygiene["unpinned_dependencies"]) == 2
+
+
+def test_build_mission_charter_normalizes_very_high_and_unknown_risk_levels() -> None:
+    mf_base = importlib.import_module("orchestrator.mission_flow_v2.base")
+
+    def _charter(complexity: str, *, build_tier: str = "full_v1", summary: str = "Build a complex platform") -> dict[str, Any]:
+        return mf_base.build_mission_charter(
+            mission_id="mission-risk-1",
+            prompt="Build a complex platform",
+            requested_target_language="typescript",
+            feature_contract={
+                "summary": summary,
+                "build_tier": build_tier,
+                "risk_assessment": {"complexity": complexity},
+            },
+            mission_type="BUILD_NEW",
+            depth_mode="STANDARD",
+            output_mode="FULL_BUILD",
+        )
+
+    assert _charter("very_high")["risk_level"] == "high"
+    assert _charter("very_high", build_tier="enterprise_grade")["risk_level"] == "enterprise"
+    assert _charter("critical")["risk_level"] == "high"
+    assert _charter("unexpected_llm_label")["risk_level"] == "medium"
+    short = _charter("very_high", summary="x")
+    assert len(short["target_outcome"]) >= 3
+    assert short["risk_level"] == "high"
