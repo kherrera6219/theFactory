@@ -1,7 +1,7 @@
 # Step 05 — First Mission and Operator Workflows
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.18  
+Last updated: 2026-12-18  
 Status: Canonical  
 Audience: Operators, QA reviewers, and product teams
 
@@ -15,7 +15,7 @@ With the stack healthy at `http://localhost:3100`, this step guides you through 
 2. If `OPERATOR_SESSION_BYPASS` is `false`, unlock the console using the `MISSION_CONTROL_ADMIN_KEY` value from your `.env`.
 3. Navigate to **`Settings`** (`http://localhost:3100/settings`):
    - **Section 1 (Runtime):** Confirms `Agent topology`, `Knowledge embeddings`, and gateway connectivity.
-   - **Section 2 (API Key Vault Slots):** Displays all 41 agents with their live resolved model (`gemini-4-carbon`, `gemini-4-neon`, or `gemini-4-hydrogen`). You can optionally store per-agent or bulk API keys in the encrypted vault and click **Test** to run a live provider preflight check (`x-goog-api-key` / `x-api-key`).
+   - **Section 2 (API Key Vault Slots):** Displays all 43 agents with their live resolved model (`gemini-4-carbon`, `gemini-4-neon`, or `gemini-4-hydrogen`). You can optionally store per-agent or bulk API keys in the encrypted vault and click **Test** to run a live provider preflight check (`x-goog-api-key` / `x-api-key`).
    - **Section 3 (Primary LLM Provider):** Choose between:
      - **`Gemini 4 Tiered (Carbon / Neon / Hydrogen)`** *(Recommended default)*
      - Single-model pins: **`Gemini 4 Carbon`**, **`Gemini 4 Neon`**, **`Gemini 4 Hydrogen`**, **`ChatGPT 6.1 Terrea`**, **`Claude Opus 5.5`**.
@@ -29,15 +29,15 @@ With the stack healthy at `http://localhost:3100`, this step guides you through 
 1. Go to **`Chat`** (`http://localhost:3100/chat`).
 2. Enter a clear product prompt (you can also attach PNG/JPEG diagrams or PDF specifications — Base64 Data URIs pass directly to multimodal LLMs). Example:
    > *"Build a TypeScript CLI expense tracker with CSV export, category summaries, and full Vitest unit tests."*
-3. Review any **PM Clarifying Questions** (select option pills or accept recommended defaults) and then inspect the drafted **Statement of Work (SOW)**:
+3. Review any **PM Clarifying Questions** — including the **Build Maturity Tier** choice (**Working Prototype / MVP**, **Full Working v1**, or **Enterprise-Grade**) — select option pills or accept recommended defaults, and inspect the drafted **Statement of Work (SOW)**:
    - Scope summary, deliverables, functional/non-functional requirements, acceptance criteria, target language + maturity tier badge (`Tier 1`, `Tier 2`, or `Tier 3`), and **Cost Estimate + 4× Spend Cap**.
    - Optionally click **Edit Feature Contract** to adjust requirements before approval.
-4. Click **Accept SOW & Start Mission** to trigger the 11-phase Mission Flow v2 pipeline.
+4. Click **Accept SOW & Start Mission** to trigger the 11-phase Mission Flow v2 pipeline (`AGENT-06-IS` industry standards research, `AGENT-05-SECURITY` pre-build crypto/security spec & repair audit, `AGENT-42-DESIGNER` / `AGENT-43-AUDIO` briefs & visual/audio QC for UI/game builds, and bounded parallel DAG-wave slice execution).
 5. Watch live phase progression on **`Missions`** → **`Mission Detail`**:
    - Phase stepper (`INTAKE` → `RUNNING` → `GATING` → `VERIFIED` → `COMPLETE`)
-   - Live `MissionProgressPanel` showing current slice progress (`1 of N`..`N of N`), elapsed timer, and event timeline
+   - Live `MissionProgressPanel` showing current slice progress (`1 of N`..`N of N`), active parallel sub-agent waves (`Wave X/Y · N parallel sub-agents coding`), elapsed timer, and event timeline
    - Token & cost ledger breakdown by agent in `CostPanel`
-6. Once the mission reaches **`COMPLETE`**, click **`Output`** (`/missions/output`) or the **Delivery Panel** to inspect files, copy code, or download:
+6. Once the mission reaches **`COMPLETE`**, click **`Output`** (`/missions/output`) to inspect the **Visual, UX Journey & Audio QC** and **Standards, Security & Documentation** scorecards (plus tiered Markdown docs bundled in the output), copy code, or download:
    - **`Download ZIP`** (SHA-256 verified bundle),
    - **`Download .patch`** (git unified diff),
    - **`Download SBOM`** (`ECDSA-P256-SHA256`-signed CycloneDX `1.5` BOM).

@@ -70,7 +70,7 @@ theFactory is not an inline autocomplete widget, chat tab, or "vibe coding" assi
 | **Data Integrity** | Vector-only semantic search prone to hallucinations | Reciprocal Rank Fusion (RRF) combining dense vectors and sparse lexical search |
 | **Security & Identity** | Static API keys or developer-mode defaults | Strict multi-tenant OIDC claim validation and inter-service mutual TLS |
 | **Audit Readiness** | Missing or ephemeral chat histories | Digitally signed cryptographic audit ledgers, SHA-256 `.zip` bundles, unified `.patch` diffs, and `ECDSA-P256-SHA256`-signed CycloneDX 1.5 SBOMs |
-| **Deployment Modes** | Monolithic local dev only | Dynamic switching between lightweight condensed and 41-container dedicated stacks |
+| **Deployment Modes** | Monolithic local dev only | Dynamic switching between lightweight condensed and 43-agent dedicated stacks |
 
 ---
 

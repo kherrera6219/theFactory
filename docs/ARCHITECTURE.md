@@ -1,7 +1,7 @@
 # Architecture — theFactory
 
-Document version: 2026.11.13  
-Last updated: 2026-11-13  
+Document version: 2026.12.18  
+Last updated: 2026-12-18  
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
@@ -15,7 +15,7 @@ Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
 - [Runtime Topology](#runtime-topology)
 - [Service Responsibilities](#service-responsibilities)
 - [Mission Lifecycle](#mission-lifecycle)
-- [41-Agent Model](#41-agent-model)
+- [43-Agent Model](#43-agent-model)
 - [Language Extraction Engine](#language-extraction-engine)
 - [Data Plane](#data-plane)
 - [Event Bus Architecture](#event-bus-architecture)
@@ -29,7 +29,7 @@ Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
 
 ## System Overview
 
-theFactory is a **41-agent multi-agent software refinery** built on a microservice architecture. Missions (software build requests) enter through the API Gateway, are delegated through an agent hierarchy, processed by language-specialist pod workers, and completed with audit evidence.
+theFactory is a **43-agent multi-agent software refinery** built on a microservice architecture. Missions (software build requests) enter through the API Gateway, are delegated through an agent hierarchy, processed by language-specialist pod workers (with dependency-safe parallel DAG waves), and completed with audit evidence and tier-matched documentation.
 
 The system is organized into three planes:
 
@@ -60,7 +60,7 @@ The system is organized into three planes:
 ║         ORCHESTRATOR :8101             ║ │
 ║  FastAPI · LangGraph StateGraph        ║ │
 ║  Postgres checkpointer (optional)      ║ │
-║  41-agent registry + persona profiles  ║ │
+║  43-agent registry + persona profiles  ║ │
 ║  Qdrant/Milvus/Neo4j/S3 adapter plane  ║ │
 ║  Operations APIs · OTEL traces         ║ │
 ╚══════════╤═════════════════════════════╝ │
@@ -104,7 +104,7 @@ The system is organized into three planes:
 - **Mission state machine:** `QUEUED → RUNNING → VERIFIED → COMPLETE | FAILED`
 - **Lifecycle engines:** shipped defaults currently execute mission-flow v2 first, with optional LangGraph and legacy fallback
 - **Project identity:** every mission now carries a durable `project_id` resolved at intake and persisted on the mission record
-- **Agent registry:** Canonical 41-agent dataset with runtime telemetry + 8-part persona profiles
+- **Agent registry:** Canonical 43-agent dataset with runtime telemetry + 8-part persona profiles
 - **Pod assignment:** Routes missions to pod streams based on `requested_target_language`
 - **Build/package artifacts:** source-bundle missions package a durable Postgres-backed build artifact at `VERIFIED` with digest, manifest, build log, and retrieval metadata
 - **Durable review approvals:** Builder and repo review approvals persist as orchestrator-backed approval records rather than local filesystem receipts
@@ -190,20 +190,27 @@ QUEUED ──► RUNNING ──► VERIFIED ──► COMPLETE
 
 ---
 
-## 41-Agent Model
+## 43-Agent Model
 
 ### Tier Structure
 
 | Tier | Agents | Count |
 |------|--------|-------|
-| Interface | AGENT-01-PM (Project Manager) | 1 |
+| Interface | AGENT-01-PM (Project Manager — intake, SOW & build maturity tier) | 1 |
 | Executive | AGENT-02-CEO (Chief Executor) | 1 |
-| Support Ring | AGENT-03 through AGENT-14 — Broker, Accountant, Security, IS, VC, Compliance, HW, Tester, Deploy, DEPABS, TESTDATA, RQCA | 12 |
+| Support Ring | AGENT-03 through AGENT-11 + AGENT-39..43 — Broker, Accountant, Security/Crypto, IS/Standards, VC, Compliance, HW, Tester, Deploy, DEPABS, TESTDATA, RQCA, DESIGNER (UI/UX, User Stories/Journeys, Visual QC), AUDIO (Procedural Web Audio SFX/Music) | 14 |
 | Pod A (Dynamic) | Manager, Audit, Python, JS, Ruby, PHP Specialists | 6 |
 | Pod B (Systems) | Manager, Audit, C, C++, Rust, Zig, Go Specialists | 7 |
 | Pod C (Enterprise) | Manager, Audit, Java, C#, Scala, Kotlin Specialists | 6 |
 | Pod D (Mathematical & Functional) | Manager, Audit, MATLAB, R, Julia, Mathematica, Haskell, OCaml Specialists | 8 |
-| **Total** | | **41** |
+| **Total** | | **43** |
+
+### Quality, Standards & Parallel Execution Upgrades (`2026-12-18`)
+
+- **Build Maturity Tiers (`build_tiers.py`):** Operators choose **Working Prototype / MVP** (`SPRINT`), **Full Working v1** (`PRODUCTION`), or **Enterprise-Grade** (`REGULATED`) during PM intake.
+- **Industry Standards & Security Engineering (`standards_research.py`, `security_engineering.py`):** `AGENT-06-IS` compiles domain-specific standards dossiers (OWASP ASVS, WCAG 2.2 AA, OpenAPI 3.1, RFC 7807/9457, NIST SP 800-63B/800-57, PCI-DSS v4.0, HIPAA, 12-Factor). `AGENT-05-SECURITY` emits pre-build threat/auth/crypto architecture specs, audits generated bundles statically + via LLM, runs a bounded 1-pass repair (rolling back if functional QC regresses), and blocks delivery on `enterprise_grade` or `SECURITY_QC_ENFORCEMENT_ENABLED=true`.
+- **Experience Design & Visual/Audio QC (`experience_design.py`, `visual_qc.py`):** Task-activated on UI/web/dashboard/game missions. `AGENT-42-DESIGNER` authors user stories, user journeys, and art direction and grades live headless Chromium screenshots from digest-pinned `thefactory/sandbox-browser:1` under unmodified `SANDBOX_SECURITY_FLAGS`. `AGENT-43-AUDIO` designs offline procedural Web Audio SFX/music and mute controls verified by `browser-smoke` and `visual-qc`.
+- **Tiered Documentation Pack (`documentation_pack.py`) & DAG-Wave Parallel Sub-Agents (`sliced_execution.py`):** Grounded Markdown docs (`README.md`, `docs/ARCHITECTURE.md`, `docs/USER_GUIDE.md`/`API.md`, `docs/SECURITY.md`, `docs/STANDARDS_COMPLIANCE.md`, `docs/RUNBOOK.md`) ship matched to `build_tier`. Disjoint dependency-ready slices run in bounded parallel waves (`MAX_PARALLEL_SLICE_WORKERS=3`) with sequential Git commits, while independent pre-build and delivery analyses execute concurrently.
 
 ### Agent Runtime State Model
 

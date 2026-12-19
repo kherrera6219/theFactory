@@ -226,7 +226,12 @@ async def capture_visual_audio_telemetry(
                 timeout_seconds=45,
                 memory_mb=512,
                 docker_bin=docker_bin,
-                env_vars={"HOME": "/tmp", "TMPDIR": "/tmp", "XDG_CONFIG_HOME": "/tmp", "XDG_CACHE_HOME": "/tmp"},
+                env_vars={
+                    "HOME": "/tmp",  # nosec B108 — container-internal tmpfs mount
+                    "TMPDIR": "/tmp",  # nosec B108 — container-internal tmpfs mount
+                    "XDG_CONFIG_HOME": "/tmp",  # nosec B108 — container-internal tmpfs mount
+                    "XDG_CACHE_HOME": "/tmp",  # nosec B108 — container-internal tmpfs mount
+                },
             )
             parsed = parse_visual_qc_result(result.stdout)
             if not result.infrastructure_error and parsed:

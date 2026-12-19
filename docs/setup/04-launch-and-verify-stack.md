@@ -1,11 +1,11 @@
 # Step 04 — Launching the Stack, Health Checks and Topology Management
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.18  
+Last updated: 2026-12-18  
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
 
-This step builds and starts the containerized theFactory control plane, verifies readiness and the 41-agent Gemini 4 tier distribution, and shows how to inspect topologies or stop safely without wiping persistent data.
+This step builds and starts the containerized theFactory control plane, verifies readiness and the 43-agent Gemini 4 tier distribution, and shows how to inspect topologies or stop safely without wiping persistent data.
 
 ---
 
@@ -25,7 +25,7 @@ make up-condensed
 
 ---
 
-## 2. Launch Option B — Full-Dedicated 41-Container Fleet *(High Isolation)*
+## 2. Launch Option B — Full-Dedicated 43-Agent Fleet *(High Isolation)*
 
 Use Full-Dedicated mode only when testing isolated per-agent containers (requires 32–64 GB RAM):
 
@@ -49,7 +49,7 @@ All host-published bindings default to loopback (`127.0.0.1`) so services are no
 |---|---|---|---|
 | **Mission Control UI** | `http://localhost:3100` | Next.js 16 Operator UI & PM Chat | `GET /api/health` |
 | **API Gateway** | `http://127.0.0.1:8100` | Public/authenticated mission intake & SSE proxy | `GET /readyz` |
-| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & 41-agent state machine | `GET /livez` |
+| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & 43-agent state machine | `GET /livez` |
 | **Protocol Bus MCP** | `http://127.0.0.1:8102` | Redis 6-lane protocol bus server | `GET /health` |
 | **Dashboard (Legacy/Ops)** | `http://127.0.0.1:8180` | Telemetry overview service | Container healthcheck |
 | **PostgreSQL / PgBouncer** | `127.0.0.1:5433` (direct) / `127.0.0.1:5432` (pooled) | System-of-record DB (`ulr`) + TLS `verify-full` | Container healthcheck |
@@ -58,7 +58,7 @@ All host-published bindings default to loopback (`127.0.0.1`) so services are no
 | **SeaweedFS Object Store** | `127.0.0.1:9000` | S3-compatible artifact & legal-hold store | Container healthcheck |
 | **Jaeger Tracing UI** | `http://127.0.0.1:16686` | Distributed OpenTelemetry traces across all services | Browser / `:16686` |
 
-### Verify Gateway Readiness & Live 41-Agent Model Distribution
+### Verify Gateway Readiness & Live 43-Agent Model Distribution
 
 **Windows (PowerShell):**
 ```powershell
