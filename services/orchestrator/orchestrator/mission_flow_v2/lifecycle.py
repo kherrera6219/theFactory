@@ -171,6 +171,24 @@ async def _advance_verified_to_complete(
             MissionState.verified,
             "MISSION_COMPLETION_BLOCKED",
         )
+        # Ensure blocked VERIFIED missions are still captured in Neo4j graph storage.
+        if _setting_bool(settings, "neo4j_enabled", False):
+            try:
+                from datetime import UTC, datetime
+
+                from .. import neo4j_store as _neo4j
+
+                await asyncio.to_thread(
+                    _neo4j.upsert_audit_report,
+                    settings,
+                    mission_id,
+                    f"blocked-{details.get('gate', 'completion')}",
+                    "BLOCKED",
+                    dict(details) if isinstance(details, dict) else {"reason": str(details)},
+                    datetime.now(UTC).isoformat(),
+                )
+            except Exception as neo_exc:  # noqa: BLE001
+                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
         redis_ready = bool(getattr(app.state, "redis_ready", False))
         redis_client = getattr(app.state, "redis", None)
         if redis_ready and redis_client is not None:
@@ -424,6 +442,24 @@ async def _advance_verified_to_complete(
             MissionState.verified,
             "MISSION_COMPLETION_BLOCKED",
         )
+        # Ensure blocked VERIFIED missions are still captured in Neo4j graph storage.
+        if _setting_bool(settings, "neo4j_enabled", False):
+            try:
+                from datetime import UTC, datetime
+
+                from .. import neo4j_store as _neo4j
+
+                await asyncio.to_thread(
+                    _neo4j.upsert_audit_report,
+                    settings,
+                    mission_id,
+                    f"blocked-{details.get('gate', 'completion')}",
+                    "BLOCKED",
+                    dict(details) if isinstance(details, dict) else {"reason": str(details)},
+                    datetime.now(UTC).isoformat(),
+                )
+            except Exception as neo_exc:  # noqa: BLE001
+                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
         if not spend_cap_paused:
             await asyncio.to_thread(
                 _pkg().storage.insert_mission_event,

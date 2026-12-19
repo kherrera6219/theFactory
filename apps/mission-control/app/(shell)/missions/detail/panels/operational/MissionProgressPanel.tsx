@@ -17,7 +17,7 @@ import {
 } from '../../../../../lib/mission-progress';
 import { completionBlockReason, missionDisplayState } from '../../../../../lib/mission-status';
 import { buildSliceTimelineItems } from '../../../../../lib/slice-delivery';
-import type { MissionSlicePlanItem, MissionChainEvent, MissionChainTrace, MissionEvent, MissionRecord } from '../../../../../lib/types';
+import type { LlmUsageSummary, MissionSlicePlanItem, MissionChainEvent, MissionChainTrace, MissionEvent, MissionRecord } from '../../../../../lib/types';
 
 type MissionProgressPanelProps = {
   mission: MissionRecord | null;
@@ -32,6 +32,7 @@ type MissionProgressPanelProps = {
   activeAgentCount: number;
   buildArtifactCount: number;
   plannedSlices?: MissionSlicePlanItem[] | null;
+  tokenUsage?: LlmUsageSummary | null;
 };
 
 function latestChainEvent(chainTrace: MissionChainTrace | null): MissionChainEvent | null {
@@ -182,6 +183,7 @@ export function MissionProgressPanel({
   activeAgentCount,
   buildArtifactCount,
   plannedSlices,
+  tokenUsage,
 }: MissionProgressPanelProps) {
   const missionState = normalizeState(mission?.state);
   const eta = ETA_BY_STATE[missionState] ?? "varies by mission size";
@@ -252,6 +254,49 @@ export function MissionProgressPanel({
   const waveIndex = typeof rawWave?.wave_index === "number" ? rawWave.wave_index : null;
   const waveTotal = typeof rawWave?.total_waves === "number" ? rawWave.total_waves : null;
   const waveWorkers = typeof rawWave?.active_workers === "number" ? rawWave.active_workers : 0;
+  const rawLiveExec =
+    mission?.metadata?.live_execution &&
+    typeof mission.metadata.live_execution === "object" &&
+    !Array.isArray(mission.metadata.live_execution)
+      ? (mission.metadata.live_execution as Record<string, unknown>)
+      : null;
+  const liveFilesTotal = typeof rawLiveExec?.files_total === "number" ? rawLiveExec.files_total : null;
+  const liveFilesDone = typeof rawLiveExec?.files_completed === "number" ? rawLiveExec.files_completed : null;
+  const liveCurrentFiles = Array.isArray(rawLiveExec?.current_files)
+    ? rawLiveExec.current_files.filter((x): x is string => typeof x === "string")
+    : [];
+  const liveMode = typeof rawLiveExec?.mode === "string" ? rawLiveExec.mode : null;
+  const liveWorkers = typeof rawLiveExec?.active_workers === "number" ? rawLiveExec.active_workers : 0;
+  const liveMaxWorkers = typeof rawLiveExec?.max_workers === "number" ? rawLiveExec.max_workers : 3;
+  const liveEstRemainingS =
+    typeof rawLiveExec?.estimated_remaining_seconds === "number"
+      ? rawLiveExec.estimated_remaining_seconds
+      : null;
+  const effectiveWorkers = Math.max(liveWorkers, waveWorkers, activeAgentCount > 0 ? activeAgentCount : 0);
+  const workforceBadge =
+    settled
+      ? `${tokenUsage?.by_agent?.length ?? 0} agents participated · 43 registered`
+      : effectiveWorkers > 1
+        ? `Team · ${effectiveWorkers}/${liveMaxWorkers} active workers`
+        : "Solo · 1 active agent";
+  const rawPromo =
+    mission?.metadata?.file_promotion_summary &&
+    typeof mission.metadata.file_promotion_summary === "object" &&
+    !Array.isArray(mission.metadata.file_promotion_summary)
+      ? (mission.metadata.file_promotion_summary as Record<string, unknown>)
+      : null;
+  const promoSummary = rawPromo
+    ? `${Number(rawPromo.generated ?? 0)} generated · ${Number(rawPromo.validated ?? 0)} validated · ${Number(rawPromo.integrated ?? 0)} integrated`
+    : null;
+  const lastUsageTs =
+    tokenUsage?.activations && tokenUsage.activations.length > 0
+      ? tokenUsage.activations[tokenUsage.activations.length - 1]?.created_at ?? null
+      : null;
+  const engagedAgents = tokenUsage?.by_agent?.length ?? 0;
+  const topAgent = tokenUsage?.by_agent && tokenUsage.by_agent.length > 0 ? tokenUsage.by_agent[0] : null;
+  const totalTokensLive = tokenUsage?.total_tokens ?? 0;
+  const thinkingTokensLive = tokenUsage?.total_thinking_tokens ?? 0;
+  const estCostLive = tokenUsage?.estimated_cost_usd;
   const waveActiveLabel =
     !settled && waveStatus === "running" && waveIndex !== null && waveTotal !== null && waveWorkers > 1
       ? `Wave ${waveIndex}/${waveTotal} · ${waveWorkers} parallel sub-agents coding`
@@ -278,6 +323,13 @@ export function MissionProgressPanel({
               </span>
               <h2>{missionDisplayState(mission)}</h2>
               <p className="muted">{effectiveActivity.detail}</p>
+              <p
+                data-testid="workforce-mode-badge"
+                style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: effectiveWorkers > 1 ? "var(--success, #34d399)" : "var(--ink-muted)" }}
+              >
+                {workforceBadge}
+                {!settled && engagedAgents > 0 ? ` · ${engagedAgents} engaged` : ""}
+              </p>
               {waveActiveLabel && (
                 <p
                   data-testid="slice-wave-progress-pill"
@@ -324,6 +376,36 @@ export function MissionProgressPanel({
                   {completedSlices} of {slices.length}{' '}
                   {hasCommittedSlices || !settled ? 'committed' : 'delivered'}
                   {activeSlice ? ` · ${activeSlice.title}` : ''}
+                </dd>
+              </div>
+            )}
+            {!settled && liveFilesTotal !== null && liveFilesDone !== null && (
+              <div>
+                <dt>Files in slice</dt>
+                <dd data-testid="live-slice-files">
+                  {liveFilesDone}/{liveFilesTotal} done ({Math.max(0, liveFilesTotal - liveFilesDone)} left)
+                  {liveMode ? ` · ${liveMode}` : ''}
+                  {liveCurrentFiles.length > 0 ? ` · ${liveCurrentFiles.join(', ')}` : ''}
+                  {liveEstRemainingS !== null ? ` · ETA ~${formatDuration(liveEstRemainingS)}` : ''}
+                </dd>
+              </div>
+            )}
+            {promoSummary && (
+              <div>
+                <dt>File checks</dt>
+                <dd>{promoSummary}</dd>
+              </div>
+            )}
+            {tokenUsage && (totalTokensLive > 0 || tokenUsage.call_count > 0) && (
+              <div>
+                <dt>Live token ticker</dt>
+                <dd data-testid="live-token-ticker" style={{ fontVariantNumeric: "tabular-nums" }}>
+                  {totalTokensLive.toLocaleString()} tokens
+                  {thinkingTokensLive > 0 ? ` (${thinkingTokensLive.toLocaleString()} thinking)` : ''}
+                  {` · ${tokenUsage.call_count} call${tokenUsage.call_count === 1 ? '' : 's'}`}
+                  {estCostLive != null ? ` · $${estCostLive.toFixed(4)}` : ''}
+                  {topAgent ? ` · ${topAgent.agent_id} (${topAgent.model})` : ''}
+                  {!settled && lastUsageTs ? ` · last ${formatDuration(secondsSince(lastUsageTs, clock))} ago` : ''}
                 </dd>
               </div>
             )}

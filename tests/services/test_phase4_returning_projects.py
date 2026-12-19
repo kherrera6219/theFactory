@@ -232,7 +232,9 @@ def test_v012_migration_discovers_cleanly() -> None:
     scripts = migrations._load_migrations(migrations._migration_dir())
     names = [s.name for s in scripts]
     assert "V012_project_decisions_and_versions.sql" in names
-    assert [s.version for s in scripts][-1] == "012"
+    versions = [s.version for s in scripts]
+    assert "012" in versions
+    assert versions[-1] == "013"
 
 
 def test_phase4_exit_flow_decisions_isolation_conflicts_forget_and_versions(

@@ -7,15 +7,134 @@ callers must still apply containment checks before writing to disk.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from typing import Any
 
+LOGGER = logging.getLogger(__name__)
+
 FILE_MARKER = re.compile(r"^## FILE:?\s+(.+)$", re.MULTILINE)
 _REDACTED_PLACEHOLDER_MARKER = "[REDACTED-"
-_MAX_FILES = 80
+_MAX_FILES = 250
 _MAX_PATH = 240
-_MAX_CONTENT_CHARS = 200_000
+# Raised from 200k to 2M chars to eliminate silent mid-expression truncation of
+# large generated files (e.g. GameSimulation.ts / HudController.ts at exactly 200,000 chars).
+_MAX_CONTENT_CHARS = 2_000_000
+
+
+def _apply_content_ceiling(path: str, content: str) -> str:
+    """Guard against runaway blobs without silently damaging normal source files."""
+    if len(content) > _MAX_CONTENT_CHARS:
+        LOGGER.error(
+            "file_tree: content exceeded safety ceiling for %s (%d chars > %d); refusing silent cut",
+            path,
+            len(content),
+            _MAX_CONTENT_CHARS,
+        )
+    return content
+
+
+_BRACE_LANG_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php")
+_TRAILING_INCOMPLETE_RE = re.compile(
+    r"(?:\b(?:const|let|var|return|import|export|if|else|for|while|new|typeof|await|yield)\s*|"
+    r"[,(+\-*/&|=?:]|=>|\.\s*)$"
+)
+
+
+def detect_truncated_source(path: str, content: str) -> list[str]:
+    """Deterministic zero-token check for truncated or structurally broken source files."""
+    issues: list[str] = []
+    text = str(content or "")
+    stripped = text.rstrip()
+    if not stripped:
+        return ["empty_file"]
+    if _REDACTED_PLACEHOLDER_MARKER in text:
+        issues.append("contains_redacted_placeholder")
+    lower_path = str(path or "").lower()
+    if not lower_path.endswith(_BRACE_LANG_EXTS):
+        if lower_path.endswith(".json"):
+            import json as _json
+
+            try:
+                _json.loads(stripped)
+            except Exception as exc:  # noqa: BLE001
+                issues.append(f"invalid_json:{exc}")
+        return issues
+
+    # Scan delimiters while skipping strings, template literals, and comments.
+    brace = 0
+    paren = 0
+    bracket = 0
+    in_str: str | None = None
+    in_line_comment = False
+    in_block_comment = False
+    escaped = False
+    i = 0
+    n = len(stripped)
+    while i < n:
+        ch = stripped[i]
+        nxt = stripped[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket -= 1
+        i += 1
+
+    if in_str is not None:
+        issues.append(f"unclosed_string:{in_str}")
+    if in_block_comment:
+        issues.append("unclosed_block_comment")
+    if brace != 0:
+        issues.append(f"unbalanced_braces:{brace}")
+    if paren != 0:
+        issues.append(f"unbalanced_parens:{paren}")
+    if bracket != 0:
+        issues.append(f"unbalanced_brackets:{bracket}")
+
+    last_line = stripped.splitlines()[-1].strip() if stripped.splitlines() else ""
+    if last_line and not last_line.startswith(("//", "/*", "*")) and _TRAILING_INCOMPLETE_RE.search(last_line):
+        issues.append(f"abrupt_eof:{last_line[-40:]}")
+    return issues
 
 
 def sanitize_rel_path(path: Any) -> str:
@@ -42,7 +161,7 @@ def parse_file_tree(text: str, *, max_files: int = _MAX_FILES) -> list[dict[str,
             continue
         start = match.end()
         end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
-        content = source[start:end].lstrip("\r\n")[:_MAX_CONTENT_CHARS]
+        content = _apply_content_ceiling(path, source[start:end].lstrip("\r\n"))
         files.append({"path": path, "content": content})
     return files
 
@@ -57,7 +176,7 @@ def serialize_file_tree(
     limit = _MAX_FILES if max_files is None else max(1, int(max_files))
     for item in files[:limit]:
         path = sanitize_rel_path(item.get("path"))
-        content = str(item.get("content") or "")[:_MAX_CONTENT_CHARS]
+        content = _apply_content_ceiling(path, str(item.get("content") or ""))
         chunks.append(f"## FILE {path}\n{content.rstrip()}\n")
     return "\n".join(chunks).rstrip() + ("\n" if chunks else "")
 
@@ -80,7 +199,7 @@ def normalize_codegen_files(raw_files: Any) -> list[dict[str, str]]:
         if path in seen:
             continue
         seen.add(path)
-        files.append({"path": path, "content": content[:_MAX_CONTENT_CHARS]})
+        files.append({"path": path, "content": _apply_content_ceiling(path, content)})
     return files
 
 

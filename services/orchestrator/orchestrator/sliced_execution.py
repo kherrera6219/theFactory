@@ -30,6 +30,59 @@ async def _maybe_await(value: Any) -> Any:
     return value
 
 
+def auto_subdivide_oversized_slices(
+    slices: list[dict[str, Any]],
+    *,
+    max_files_per_slice: int = 4,
+) -> list[dict[str, Any]]:
+    """Split any slice declaring > ``max_files_per_slice`` files into parallel sub-slices.
+
+    Each sub-slice inherits the parent's ``depends_on`` and owns a strictly disjoint
+    subset of files so ``group_slices_into_waves`` can run them concurrently across
+    bounded workers while avoiding provider output-cap JSON truncation. Downstream
+    ``depends_on`` references to a split parent are remapped to all its sub-slices.
+    """
+    cap = max(1, int(max_files_per_slice or 4))
+    result: list[dict[str, Any]] = []
+    remap: dict[str, list[str]] = {}
+    for raw in slices:
+        if not isinstance(raw, dict):
+            continue
+        sid = str(raw.get("id") or "slice").strip()
+        files = [str(f).strip() for f in (raw.get("files") or []) if str(f).strip()]
+        if len(files) <= cap:
+            result.append(dict(raw))
+            continue
+        chunks = [files[i : i + cap] for i in range(0, len(files), cap)]
+        part_ids: list[str] = []
+        for part_idx, chunk in enumerate(chunks, start=1):
+            pid = f"{sid}-part-{part_idx}"
+            part_ids.append(pid)
+            sub = dict(raw)
+            sub["id"] = pid
+            sub["title"] = f"{raw.get('title') or sid} (part {part_idx}/{len(chunks)})"
+            sub["files"] = chunk
+            sub["_parent_slice_id"] = sid
+            result.append(sub)
+        remap[sid] = part_ids
+    if not remap:
+        return result
+    for spec in result:
+        deps = spec.get("depends_on")
+        if not isinstance(deps, list) or not deps:
+            continue
+        expanded: list[str] = []
+        seen: set[str] = set()
+        for d in deps:
+            d_str = str(d).strip()
+            for target in remap.get(d_str, [d_str]):
+                if target not in seen:
+                    seen.add(target)
+                    expanded.append(target)
+        spec["depends_on"] = expanded
+    return result
+
+
 def extract_mission_slices(metadata: dict[str, Any]) -> list[dict[str, Any]]:
     """Return ordered raw slice dicts from charter, feature contract, or metadata."""
     candidates: list[Any] = []
@@ -290,7 +343,9 @@ async def execute_mission_slices(
     if not raw_slices:
         return {"sliced": False, "slices_completed": [], "paused": False, "regressed": False}
 
-    ordered_slices = topological_sort_slices(raw_slices)
+    ordered_slices = topological_sort_slices(
+        auto_subdivide_oversized_slices(raw_slices, max_files_per_slice=4)
+    )
     completed_list = metadata.setdefault("slices_completed", [])
     if not isinstance(completed_list, list):
         completed_list = []

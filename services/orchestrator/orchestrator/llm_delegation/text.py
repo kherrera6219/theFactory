@@ -32,7 +32,7 @@ _SECRET_LIKE_PATTERN = re.compile(
 # Hard cap on the string length fed to the redaction regexes. Inputs are
 # uncontrolled (LLM output, mission context) and the email pattern can backtrack
 # super-linearly, so we bound the scan length before any regex runs (ReDoS guard).
-_MAX_CLEAN_INPUT_CHARS = 50000
+_MAX_CLEAN_INPUT_CHARS = 120_000
 
 
 def _clean_text(value: Any, *, max_length: int = 160, preserve_newlines: bool = False) -> str:
@@ -42,6 +42,65 @@ def _clean_text(value: Any, *, max_length: int = 160, preserve_newlines: bool = 
     text = _EMAIL_PATTERN.sub("[redacted-email]", text)
     text = _SECRET_LIKE_PATTERN.sub("[redacted-secret]", text)
     return text[:max_length]
+
+
+def _clean_prompt_with_truncation_notice(
+    value: Any,
+    *,
+    max_length: int = 64_000,
+) -> tuple[str, bool, int]:
+    """Sanitize a user prompt while reporting whether length clamping occurred."""
+    raw = str(value or "")
+    original_chars = len(raw)
+    cleaned = _clean_text(raw, max_length=max_length, preserve_newlines=True)
+    was_truncated = len(raw.strip()) > max_length or (
+        original_chars > _MAX_CLEAN_INPUT_CHARS
+    )
+    return cleaned, was_truncated, original_chars
+
+
+_FENCED_BLOCK_RE = re.compile(r"```[A-Za-z0-9_+-]*\r?\n([\s\S]*?)```")
+_JSON_CONTENT_FIELD_RE = re.compile(
+    r'"(?:content|code|generated_code)"\s*:\s*"((?:\\.|[^"\\])*)"'
+)
+
+
+def extract_recovered_file_content(raw_text: str, target_path: str = "") -> str | None:
+    """Best-effort recovery of source code from a reply whose JSON wrapper broke.
+
+    Only returns recovered text when it looks substantial (> 100 chars).
+    """
+    text = str(raw_text or "").strip()
+    if len(text) < 100:
+        return None
+    # 1. Try unescaping the largest quoted JSON "content"/"code" field
+    best_json_body = ""
+    for match in _JSON_CONTENT_FIELD_RE.finditer(text):
+        raw_escaped = match.group(1)
+        try:
+            unescaped = json.loads(f'"{raw_escaped}"')
+        except Exception:  # noqa: BLE001
+            unescaped = (
+                raw_escaped.replace("\\n", "\n")
+                .replace("\\t", "\t")
+                .replace('\\"', '"')
+                .replace("\\\\", "\\")
+            )
+        if len(unescaped) > len(best_json_body):
+            best_json_body = unescaped
+    if len(best_json_body.strip()) >= 100:
+        return best_json_body
+    # 2. Try the largest markdown fenced code block
+    fences = [m.group(1) for m in _FENCED_BLOCK_RE.finditer(text) if len(m.group(1).strip()) >= 100]
+    if fences:
+        return max(fences, key=len)
+    # 3. For raw non-JSON source replies (not starting with '{' or '['), return as-is if it looks like code
+    if not text.lstrip().startswith(("{", "[")):
+        code_markers = ("import ", "export ", "function ", "class ", "const ", "def ", "package ", "<!doctype", "<html")
+        lowered = text.lower()
+        if any(marker in lowered for marker in code_markers):
+            return text
+    return None
 
 
 # Everything _CONTROL_CHAR_PATTERN covers except tab, newline and carriage

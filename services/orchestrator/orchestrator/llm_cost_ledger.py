@@ -96,27 +96,56 @@ def _insert_usage_sync(
     call_succeeded: bool,
     routing_source: str | None,
     created_at: datetime,
+    thinking_tokens: int = 0,
+    duration_ms: int = 0,
+    phase_category: str = "general",
+    reasoning_effort: str | None = None,
 ) -> None:
-    """Synchronous DB write — called via asyncio.to_thread."""
+    """Synchronous DB write — called via asyncio.to_thread.
+
+    Falls back gracefully to the pre-V013 column list if the migration has not
+    yet been applied to a running database.
+    """
     with db_connect(settings) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO llm_usage_events
-                    (mission_id, agent_id, provider, model,
-                     input_tokens, output_tokens, total_tokens,
-                     estimated_cost_usd, pricing_known,
-                     call_succeeded, routing_source, created_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """,
-                (
-                    mission_id, agent_id, provider, model,
-                    input_tokens, output_tokens, total,
-                    cost, pricing_known,
-                    call_succeeded, routing_source,
-                    created_at,
-                ),
-            )
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO llm_usage_events
+                        (mission_id, agent_id, provider, model,
+                         input_tokens, output_tokens, total_tokens,
+                         estimated_cost_usd, pricing_known,
+                         call_succeeded, routing_source, created_at,
+                         thinking_tokens, duration_ms, phase_category, reasoning_effort)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    """,
+                    (
+                        mission_id, agent_id, provider, model,
+                        input_tokens, output_tokens, total,
+                        cost, pricing_known,
+                        call_succeeded, routing_source, created_at,
+                        int(thinking_tokens or 0), int(duration_ms or 0),
+                        str(phase_category or "general"), reasoning_effort,
+                    ),
+                )
+            except Exception:  # noqa: BLE001
+                conn.rollback()
+                cur.execute(
+                    """
+                    INSERT INTO llm_usage_events
+                        (mission_id, agent_id, provider, model,
+                         input_tokens, output_tokens, total_tokens,
+                         estimated_cost_usd, pricing_known,
+                         call_succeeded, routing_source, created_at)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    """,
+                    (
+                        mission_id, agent_id, provider, model,
+                        input_tokens, output_tokens, total,
+                        cost, pricing_known,
+                        call_succeeded, routing_source, created_at,
+                    ),
+                )
 
 
 async def record_llm_usage(
@@ -130,19 +159,37 @@ async def record_llm_usage(
     output_tokens: int,
     call_succeeded: bool = True,
     routing_source: str | None = None,
+    thinking_tokens: int = 0,
+    duration_ms: int = 0,
+    phase_category: str = "general",
+    reasoning_effort: str | None = None,
 ) -> None:
     """Persist one LLM call event. Never raises — cost tracking must not break mission flow."""
     try:
         total = input_tokens + output_tokens
         cost, pricing_known = _estimate_cost(provider, model, input_tokens, output_tokens)
-        await asyncio.to_thread(
-            _insert_usage_sync,
-            settings, mission_id, agent_id, provider, model,
-            input_tokens, output_tokens, total,
-            cost, pricing_known,
-            call_succeeded, routing_source,
-            datetime.now(UTC),
-        )
+        if thinking_tokens or duration_ms or phase_category != "general" or reasoning_effort is not None:
+            await asyncio.to_thread(
+                _insert_usage_sync,
+                settings, mission_id, agent_id, provider, model,
+                input_tokens, output_tokens, total,
+                cost, pricing_known,
+                call_succeeded, routing_source,
+                datetime.now(UTC),
+                int(thinking_tokens or 0),
+                int(duration_ms or 0),
+                str(phase_category or "general"),
+                reasoning_effort,
+            )
+        else:
+            await asyncio.to_thread(
+                _insert_usage_sync,
+                settings, mission_id, agent_id, provider, model,
+                input_tokens, output_tokens, total,
+                cost, pricing_known,
+                call_succeeded, routing_source,
+                datetime.now(UTC),
+            )
     except Exception:  # noqa: BLE001
         pass  # Cost tracking failure must never break mission flow
 
@@ -151,24 +198,47 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
     """Synchronous DB read — called via asyncio.to_thread."""
     with db_connect(settings) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    agent_id, provider, model,
-                    SUM(input_tokens)::int   AS input_tokens,
-                    SUM(output_tokens)::int  AS output_tokens,
-                    SUM(total_tokens)::int   AS total_tokens,
-                    SUM(estimated_cost_usd)  AS cost_usd,
-                    BOOL_AND(pricing_known)  AS pricing_known,
-                    COUNT(*)::int            AS call_count
-                FROM llm_usage_events
-                WHERE mission_id = %s
-                GROUP BY agent_id, provider, model
-                ORDER BY SUM(total_tokens) DESC
-                """,
-                (mission_id,),
-            )
-            return cur.fetchall()
+            try:
+                cur.execute(
+                    """
+                    SELECT
+                        agent_id, provider, model,
+                        SUM(input_tokens)::int            AS input_tokens,
+                        SUM(output_tokens)::int           AS output_tokens,
+                        SUM(total_tokens)::int            AS total_tokens,
+                        SUM(estimated_cost_usd)           AS cost_usd,
+                        BOOL_AND(pricing_known)           AS pricing_known,
+                        COUNT(*)::int                     AS call_count,
+                        COALESCE(SUM(thinking_tokens), 0)::int AS thinking_tokens,
+                        COALESCE(SUM(duration_ms), 0)::int     AS duration_ms
+                    FROM llm_usage_events
+                    WHERE mission_id = %s
+                    GROUP BY agent_id, provider, model
+                    ORDER BY SUM(total_tokens) DESC
+                    """,
+                    (mission_id,),
+                )
+                return cur.fetchall()
+            except Exception:  # noqa: BLE001
+                conn.rollback()
+                cur.execute(
+                    """
+                    SELECT
+                        agent_id, provider, model,
+                        SUM(input_tokens)::int   AS input_tokens,
+                        SUM(output_tokens)::int  AS output_tokens,
+                        SUM(total_tokens)::int   AS total_tokens,
+                        SUM(estimated_cost_usd)  AS cost_usd,
+                        BOOL_AND(pricing_known)  AS pricing_known,
+                        COUNT(*)::int            AS call_count
+                    FROM llm_usage_events
+                    WHERE mission_id = %s
+                    GROUP BY agent_id, provider, model
+                    ORDER BY SUM(total_tokens) DESC
+                    """,
+                    (mission_id,),
+                )
+                return cur.fetchall()
 
 
 def _fetch_routing_sources_sync(settings: Any, mission_id: str) -> list[str]:
@@ -261,24 +331,34 @@ async def get_mission_token_usage(
 
     by_agent: list[dict[str, Any]] = []
     by_provider: dict[str, dict[str, Any]] = {}
-    total_input = total_output = total_tokens = 0
+    total_input = total_output = total_tokens = total_thinking = total_duration_ms = 0
     total_cost: float | None = 0.0
     unknown_pricing = 0
     call_count = 0
 
     for row in rows:
-        agent_id, provider, model, inp, out, tot, cost, pricing_known, calls = row
+        if len(row) >= 11:
+            agent_id, provider, model, inp, out, tot, cost, pricing_known, calls, think_tok, dur_ms = row[:11]
+        else:
+            agent_id, provider, model, inp, out, tot, cost, pricing_known, calls = row[:9]
+            think_tok = 0
+            dur_ms = 0
         by_agent.append({
             "agent_id": agent_id,
             "provider": provider,
             "model": model,
             "input_tokens": inp or 0,
             "output_tokens": out or 0,
+            "thinking_tokens": think_tok or 0,
+            "duration_ms": dur_ms or 0,
+            "call_count": calls or 0,
             "cost_usd": float(cost) if cost is not None else None,
         })
         total_input += inp or 0
         total_output += out or 0
         total_tokens += tot or 0
+        total_thinking += think_tok or 0
+        total_duration_ms += dur_ms or 0
         call_count += calls or 0
         if not pricing_known:
             unknown_pricing += 1
@@ -303,6 +383,8 @@ async def get_mission_token_usage(
         "mission_id": mission_id,
         "total_input_tokens": total_input,
         "total_output_tokens": total_output,
+        "total_thinking_tokens": total_thinking,
+        "total_duration_ms": total_duration_ms,
         "total_tokens": total_tokens,
         "estimated_cost_usd": round(total_cost, 6) if total_cost is not None else None,
         "unknown_pricing_count": unknown_pricing,
@@ -552,4 +634,51 @@ def build_cost_efficiency_report(
         "budget_status": budget,
         "top_spenders": top_spenders,
         "recommendations": recommendations,
+    }
+
+
+def compute_planning_effectiveness_score(
+    *,
+    mission_id: str,
+    planned_files: int,
+    delivered_files: int,
+    missing_files: int,
+    truncated_files: int,
+    rework_tokens: int = 0,
+    total_tokens: int = 0,
+    thinking_tokens: int = 0,
+    output_tokens: int = 0,
+    estimated_minutes_high: float | None = None,
+    actual_minutes: float | None = None,
+) -> dict[str, Any]:
+    """Compute AGENT-04-ACCOUNTANT's Planning Effectiveness Score (0..100)."""
+    planned = max(1, int(planned_files or 1))
+    coverage_ratio = min(1.0, max(0.0, (delivered_files - missing_files) / planned))
+    integrity_penalty = min(35.0, (missing_files * 8.0) + (truncated_files * 12.0))
+    rework_pct = round((rework_tokens / total_tokens) * 100.0, 2) if total_tokens > 0 else 0.0
+    rework_penalty = min(25.0, rework_pct * 0.6)
+    eta_overrun_ratio = None
+    eta_penalty = 0.0
+    if estimated_minutes_high and estimated_minutes_high > 0 and actual_minutes is not None:
+        eta_overrun_ratio = round(actual_minutes / estimated_minutes_high, 2)
+        if eta_overrun_ratio > 1.0:
+            eta_penalty = min(20.0, (eta_overrun_ratio - 1.0) * 10.0)
+    raw_score = 100.0 - ((1.0 - coverage_ratio) * 20.0) - integrity_penalty - rework_penalty - eta_penalty
+    score = round(max(0.0, min(100.0, raw_score)), 1)
+    thinking_vs_output = (
+        round(thinking_tokens / output_tokens, 2) if output_tokens > 0 else None
+    )
+    return {
+        "schema_version": "1.0.0",
+        "agent_id": "AGENT-04-ACCOUNTANT",
+        "mission_id": mission_id,
+        "score": score,
+        "planned_files": planned_files,
+        "delivered_files": delivered_files,
+        "missing_files": missing_files,
+        "truncated_files": truncated_files,
+        "rework_token_pct": rework_pct,
+        "thinking_vs_output_ratio": thinking_vs_output,
+        "eta_overrun_ratio": eta_overrun_ratio,
+        "measured_fields": ["planned_files", "delivered_files", "missing_files", "truncated_files", "thinking_tokens"],
     }

@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.18
-Last updated: 2026-12-18
+Document version: 2026.12.19
+Last updated: 2026-12-19
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 

@@ -5,6 +5,7 @@ from typing import Any
 
 from ..hw_agent import build_hw_context_block
 from .text import (
+    _clean_prompt_with_truncation_notice,
     _clean_text,
     _format_knowledge_context,
     _format_upstream_risks,
@@ -262,7 +263,14 @@ def _build_mission_contract_prompt(
     recommended_provider: str,
     recommended_model: str,
 ) -> str:
-    safe_prompt = _clean_text(prompt, max_length=12000, preserve_newlines=True)
+    safe_prompt, _prompt_truncated, _orig_chars = _clean_prompt_with_truncation_notice(
+        prompt, max_length=64_000
+    )
+    if _prompt_truncated:
+        safe_prompt += (
+            f"\n\n[NOTE: Specification truncated from {_orig_chars} to 64000 chars; "
+            "flag any missing trailing section in risk_notes.]"
+        )
     safe_mission_type = _clean_text(mission_type or "BUILD_NEW", max_length=48).upper()
     safe_output_mode = _clean_text(output_mode or "FULL_BUILD", max_length=48).upper()
     safe_language = _clean_text(requested_target_language or "auto", max_length=32).lower()
@@ -339,7 +347,14 @@ def _build_pm_feature_contract_prompt(
     workspace_chunks: list[dict[str, Any]] | None = None,
     language_maturity_summary: str | None = None,
 ) -> str:
-    safe_prompt = _clean_text(prompt, max_length=12000, preserve_newlines=True)
+    safe_prompt, _prompt_truncated, _orig_chars = _clean_prompt_with_truncation_notice(
+        prompt, max_length=64_000
+    )
+    if _prompt_truncated:
+        safe_prompt += (
+            f"\n\n[NOTE: Specification truncated from {_orig_chars} to 64000 chars; "
+            "flag any missing trailing section in risk_notes.]"
+        )
     safe_user_intent = _clean_text(user_intent or "draft", max_length=32).lower()
 
     docs_context = ""
@@ -354,10 +369,10 @@ def _build_pm_feature_contract_prompt(
             if extracted:
                 docs_context += (
                     f"\n## Attached Document: {att.get('filename')}\n"
-                    f"{extracted[:12000]}"
+                    f"{extracted[:32000]}"
                 )
-                if len(extracted) > 12000:
-                    docs_context += "..."
+                if len(extracted) > 32000:
+                    docs_context += f"\n...[truncated from {len(extracted)} chars]"
                 docs_context += "\n"
         docs_context += "\n"
 
@@ -506,6 +521,19 @@ def _build_pm_feature_contract_prompt(
         "- Clarifying questions must be concrete and decision-shaped (e.g. \"No GUI library was "
         "named — should the desktop window use pygame or tkinter?\"), never generic (\"What "
         "features would you like?\").\n"
+        "- Slice planning, branching DAG & modularity rules (CRITICAL for speed and quality):\n"
+        "  * Plan slices as a BRANCHING dependency DAG so parallel workers run concurrently, NOT a linear chain.\n"
+        "    Wave 0: shared contracts, types, constants, and build configs (<= 4 files, depends_on: []).\n"
+        "    Wave 1+: 2-3 INDEPENDENT subsystem slices that each depend ONLY on Wave 0 (e.g., core simulation, "
+        "audio engine, procedural graphics/renderer, content/data, UI/HUD) with strictly disjoint file lists.\n"
+        "    Final Wave: app integration, entry point wiring, automated tests, and packaging.\n"
+        "  * Keep EVERY slice small: 2-4 files per slice max (never 6+ files in one slice) so replies fit comfortably "
+        "within provider output caps without JSON truncation.\n"
+        "  * Enforce modular source files: target < 450 lines per code file (never > 1,200 lines). Split large "
+        "subsystems into cohesive modules instead of one monolith.\n"
+        "  * Packaging completeness: for browser/Vite/TypeScript/web apps ALWAYS explicitly include index.html, "
+        "src/main.ts (or equivalent entry point), package.json, and tsconfig.json in the slice plan (plus Electron "
+        "main/preload/scripts if desktop output is requested).\n"
     )
 
 

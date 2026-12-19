@@ -665,6 +665,20 @@ export default function SettingsPage() {
                   {selectedModelOption.provider} / {selectedModelOption.endpoint} / effort {selectedModelOption.effort}
                 </p>
               )}
+              {selectedSlotCanChooseModel && selectedModel === "gemini-4-argon" && (
+                <div className="warning-box" role="alert" style={{ marginTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.82rem" }}>
+                    Global override <code>gemini-4-argon</code> disables Gemini 4 Tiered routing (5 Carbon / 27 Neon / 11 Hydrogen).
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setSelectedModel(modelOptionFor("gemini-4-tiered").model)}
+                  >
+                    Switch to Gemini 4 Tiered
+                  </button>
+                </div>
+              )}
               <label htmlFor="vault-secret" style={{ display: "block", marginTop: "12px" }}>
                 New secret
               </label>
@@ -861,7 +875,7 @@ export default function SettingsPage() {
             <p className="mono-id">
               {isElectron()
                 ? (appVersion ?? "…")
-                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "2.1.0")}
+                : (process.env.NEXT_PUBLIC_APP_VERSION ?? "2.2.0")}
             </p>
           </div>
         </div>

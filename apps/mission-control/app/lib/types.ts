@@ -1145,6 +1145,8 @@ export type LlmUsageSummary = {
   mission_id: string;
   total_input_tokens: number;
   total_output_tokens: number;
+  total_thinking_tokens?: number;
+  total_duration_ms?: number;
   total_tokens: number;
   estimated_cost_usd: number | null;
   unknown_pricing_count: number;
@@ -1162,6 +1164,9 @@ export type LlmUsageSummary = {
     model: string;
     input_tokens: number;
     output_tokens: number;
+    thinking_tokens?: number;
+    duration_ms?: number;
+    call_count?: number;
     cost_usd: number | null;
   }>;
   routing_sources?: string[];

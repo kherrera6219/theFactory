@@ -42,7 +42,7 @@ export function ChatSidebar({
                   type="button"
                   className={`chat-history-item${activeSessionId === s.id ? " active" : ""}`}
                   onClick={() => loadSession(s)}
-                  title={s.title}
+                  title={s.lastPreview ? `${s.title} — ${s.lastPreview}` : s.title}
                 >
                   <span className="chat-history-item-title">{s.title}</span>
                   {s.lastPreview ? (

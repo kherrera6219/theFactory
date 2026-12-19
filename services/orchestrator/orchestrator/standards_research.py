@@ -364,10 +364,24 @@ async def generate_standards_dossier(
     )
     fallback = _fallback_standards_dossier(mission_id=mission_id, scope=resolved_scope)
 
+    research_mode = str(getattr(settings, "research_mode", "") or "").strip().lower()
+    if research_mode not in {"offline", "restricted", "standard", "enterprise"}:
+        research_mode = (
+            "restricted"
+            if settings is not None and bool(getattr(settings, "standards_web_research_enabled", False))
+            else "offline"
+        )
+    fallback["research_mode"] = research_mode
     fetched_refs: list[dict[str, str]] = []
-    if settings is not None and bool(getattr(settings, "standards_web_research_enabled", False)):
+    if settings is not None and (
+        research_mode in {"restricted", "standard", "enterprise"}
+        or bool(getattr(settings, "standards_web_research_enabled", False))
+    ):
         fetched_refs = await _fetch_optional_web_references(fallback["standards"])
         fallback["fetched_references"] = fetched_refs
+    fallback["source_attribution"] = (
+        "fetched_external_references+catalog" if fetched_refs else "internal_catalog_only"
+    )
 
     try:
         from . import llm_delegation

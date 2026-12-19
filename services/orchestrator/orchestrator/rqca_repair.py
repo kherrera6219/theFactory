@@ -225,7 +225,20 @@ def build_surgical_repair_context(
         for item in files:
             if item["path"] not in primary_set and item["path"] not in related_set:
                 prioritized.append(item)
-        previous_code = serialize_file_tree(prioritized)[:_MAX_SURGICAL_CODE_CHARS]
+        full_serialized = serialize_file_tree(prioritized)
+        # Keep repair payloads focused when multi-slice bundles exceed 45k chars:
+        # send the top 2 failing files in full and rely on symbol_index_summary
+        # for the rest so autonomous repair never hits the provider output cap.
+        if len(full_serialized) > 45_000 and len(primary_paths) > 2:
+            focused_paths = set(primary_paths[:2])
+            focused = [item for item in files if item["path"] in focused_paths]
+            previous_code = serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS]
+            primary_paths = primary_paths[:2]
+        elif len(full_serialized) > 45_000 and primary_set:
+            focused = [item for item in files if item["path"] in primary_set]
+            previous_code = serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS]
+        else:
+            previous_code = full_serialized[:_MAX_SURGICAL_CODE_CHARS]
     else:
         previous_code = str(generated_code or "")[:_MAX_SURGICAL_CODE_CHARS]
 

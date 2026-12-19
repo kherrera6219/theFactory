@@ -103,6 +103,7 @@ class Settings:
     # DAG-wave parallel slice execution.
     standards_research_enabled: bool = True
     standards_web_research_enabled: bool = False
+    research_mode: str = "offline"  # offline | restricted | standard | enterprise
     security_engineering_enabled: bool = True
     security_qc_enforcement_enabled: bool = False
     documentation_pack_enabled: bool = True
@@ -465,6 +466,16 @@ def load_settings() -> Settings:
         ),
         standards_web_research_enabled=_as_bool(
             os.getenv("STANDARDS_WEB_RESEARCH_ENABLED", "false"), False
+        ),
+        research_mode=(
+            os.getenv("RESEARCH_MODE", "").strip().lower()
+            if os.getenv("RESEARCH_MODE", "").strip().lower()
+            in {"offline", "restricted", "standard", "enterprise"}
+            else (
+                "restricted"
+                if _as_bool(os.getenv("STANDARDS_WEB_RESEARCH_ENABLED", "false"), False)
+                else "offline"
+            )
         ),
         security_engineering_enabled=_as_bool(
             os.getenv("SECURITY_ENGINEERING_ENABLED", "true"), True

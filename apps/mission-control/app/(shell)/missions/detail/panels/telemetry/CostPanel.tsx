@@ -133,6 +133,9 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
           <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
             {tokenUsage.total_input_tokens.toLocaleString()} in /{' '}
             {tokenUsage.total_output_tokens.toLocaleString()} out
+            {(tokenUsage.total_thinking_tokens ?? 0) > 0
+              ? ` · ${(tokenUsage.total_thinking_tokens ?? 0).toLocaleString()} thinking`
+              : ''}
           </p>
         </div>
 
@@ -177,7 +180,10 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                 <tr>
                   <th scope="col">Provider/Model</th>
                   <th scope="col" style={{ textAlign: 'right' }}>
-                    Tokens (In / Out)
+                    Tokens (In / Out / Think)
+                  </th>
+                  <th scope="col" style={{ textAlign: 'right' }}>
+                    Calls / Time
                   </th>
                   <th scope="col" style={{ textAlign: 'right' }}>
                     Cost (USD)
@@ -225,7 +231,10 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                 <tr>
                   <th scope="col">Agent ID</th>
                   <th scope="col" style={{ textAlign: 'right' }}>
-                    Tokens (In / Out)
+                    Tokens (In / Out / Think)
+                  </th>
+                  <th scope="col" style={{ textAlign: 'right' }}>
+                    Calls / Time
                   </th>
                   <th scope="col" style={{ textAlign: 'right' }}>
                     Cost (USD)
@@ -247,6 +256,17 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                       <span>{(agent.input_tokens + agent.output_tokens).toLocaleString()}</span>
                       <span className="muted" style={{ display: 'block', fontSize: '0.8rem' }}>
                         {agent.input_tokens.toLocaleString()} / {agent.output_tokens.toLocaleString()}
+                        {(agent.thinking_tokens ?? 0) > 0
+                          ? ` / ${(agent.thinking_tokens ?? 0).toLocaleString()} think`
+                          : ''}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <span>{agent.call_count ?? '—'}</span>
+                      <span className="muted" style={{ display: 'block', fontSize: '0.8rem' }}>
+                        {(agent.duration_ms ?? 0) > 0
+                          ? `${((agent.duration_ms ?? 0) / 1000).toFixed(1)}s`
+                          : 'n/a'}
                       </span>
                     </td>
                     <td

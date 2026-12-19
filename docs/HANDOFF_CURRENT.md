@@ -1,13 +1,24 @@
 # Current Handoff
 
-Document version: 2026.12.18
-Last updated: 2026-12-18
+Document version: 2026.12.19
+Last updated: 2026-12-19
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-18) - `v2.1.0` Release: Support Ring, 6-Lane Protocol Bus, Shared Knowledge Lake & Full 6-Database Integration
+## Start here (2026-12-19) - `v2.2.0` Release: Zero-Truncation, Deterministic Slice Gates, Parallel Recovery, Live Telemetry & Qdrant UUID Fix
+
+Following the **Sovereigns of the Arcane** `v2.1.0` full-stack stress test ([baseline](evidence/sovereigns_benchmark_baseline.md), `mission-dda61970-fdef-442b-8085-87164f2a657b`: `3h20m17s`, `47` calls, `2.20M` tokens, `$2.9271`, blocked by silent `200,000`-char truncation & missing files):
+
+- **Phase 1 — Zero-Truncation & Deterministic Slice Gates:** Raised PM prompt cap `12k → 64k` / attachment `12k → 32k` with explicit truncation warning (`llm_delegation/{text,prompts}.py`); eliminated silent `200,000`-char slicing in `file_tree.py` (`_MAX_FILES=250`, `_MAX_CONTENT_CHARS=2_000_000`, `detect_truncated_source()`); added zero-token `slice_quality_gate.py` (inventory, truncation, ownership, `check_browser_bundle`, modularity thresholds with declarative allowlist, 3-state `generated → validated → integrated` promotion); added raw/fenced code recovery on unparsed codegen (`extract_recovered_file_content`); converted per-file slice recovery to bounded parallel workers (`phases_build.py`); focused surgical repair on top 2 failing files when payload `> 45k` chars (`rqca_repair.py`).
+- **Phase 2 — Branching DAG & Token-Aware Slicing:** Added branching DAG / `<= 4`-file / modularity / entrypoint completeness rules to PM contract prompt and `auto_subdivide_oversized_slices(max_files_per_slice=4)` in `sliced_execution.py`.
+- **Phase 3 — Live Progress, Telemetry & Auto-Recovery:** Added `V013_llm_usage_telemetry.sql` (`thinking_tokens`, `duration_ms`, `phase_category`, `reasoning_effort` on `llm_usage_events`), `live_execution` per-file persistence (`phases_build.py`), `10s` heartbeat poll even while SSE is open + `focus`/`visibilitychange` sync + manual **`Refresh`** button (`missions/detail/page.tsx`), `Solo`/`Team` workforce badge + live per-file progress + live token/thinking ticker (`MissionProgressPanel.tsx`), and thinking/duration columns (`CostPanel.tsx`).
+- **Phase 4 — Tiered Routing, Adaptive Reasoning & ETA:** Added `select_adaptive_thinking_level()` (`minimal|low|medium|high`) threaded into Gemini `thinkingConfig`, compact symbol-index earlier-slice context (`phases_build.py`: verbatim for contracts & `<= 2500`-char helpers, symbol summary for larger files), calibrated `sow_estimator.py` duration scaling, `compute_planning_effectiveness_score()` (`llm_cost_ledger.py`), and `gemini-4-argon` global-override warning with 1-click **Switch to Gemini 4 Tiered** (`settings/page.tsx`).
+- **Phase 5 — 6-Database Integrity & Research Modes:** Fixed Qdrant `HTTP 400` using deterministic RFC-4122 UUID v5 `_point_id()` (`qdrant_store.py`), added Neo4j `upsert_audit_report` sync on blocked `VERIFIED` missions (`lifecycle.py`), added `RESEARCH_MODE` (`offline|restricted|standard|enterprise`) + `source_attribution` (`settings.py`, `standards_research.py`).
+- **Phase 6 — UI Fixes & QC Hardening:** Fixed Chat history sidebar grid clipping & added 2-line clamp (`ChatSidebar.tsx`, `globals.css`); eliminated dual scrollbars, blank bottom void & disappearing footer (`position: relative`, `html:has(.shell)` overflow lock, `.shell-main` scroll, pinned `.shell-footer`); hardened cached QC against bypassing failed security/visual gates and failed closed on security audit exceptions for `enterprise_grade` / enforced builds (`phases_runtime.py`).
+
+## Earlier (2026-12-18) - `v2.1.0` Release: Support Ring, 6-Lane Protocol Bus, Shared Knowledge Lake & Full 6-Database Integration
 
 - **Version Bump & Clean Desktop Reinstall (`v2.1.0`):** Bumped `pyproject.toml`, `apps/mission-control/package.json` + `package-lock.json`, `shell-footer.tsx`, `settings/page.tsx`, `.env.example` (`HW_TARGET_PROFILE=`), and all canonical docs (`AGENTS.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/PROTOCOL_ENVELOPES.md`, `docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md`, `docs/setup/*`, `docs/CURRENT_TODO.md`) to **`v2.1.0`**, rebuilt and cleanly reinstalled `theFactory-MissionControl-Setup-2.1.0.exe` per-user with `.local` TLS certs preserved, and tagged local images for `v2.1.0`.
 

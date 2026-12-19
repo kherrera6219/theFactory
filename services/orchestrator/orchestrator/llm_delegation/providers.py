@@ -49,6 +49,7 @@ from .text import (
     _extract_decision_payload,
     _extract_gemini_text,
     _extract_openai_text,
+    extract_recovered_file_content,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -631,19 +632,26 @@ async def _call_gemini(
         "thinkingConfig": {"thinkingLevel": _GEMINI_THINKING_LEVEL},
     }
     if "codegen" in str(call_context or "").lower():
-        # Thinking tokens share the output budget. With high-effort thinking and
-        # no explicit limit, a 4-file slice stopped at MAX_TOKENS mid-JSON
-        # (2026-11-25). Codegen asks for the full model-supported budget and
-        # lighter thinking (32,768 max for Carbon vs 65,536 for Neon/Hydrogen).
-        from .config import LLM_CODEGEN_MAX_OUTPUT_TOKENS, LLM_CODEGEN_THINKING_LEVEL
+        # Thinking tokens share the output budget. Use adaptive reasoning effort
+        # when set per-slice/file, falling back to LLM_CODEGEN_THINKING_LEVEL.
+        from .config import (
+            LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+            LLM_CODEGEN_THINKING_LEVEL,
+            current_thinking_level,
+        )
 
         model_caps = get_model_capabilities("gemini", model)
         max_output_tokens = min(
             int(LLM_CODEGEN_MAX_OUTPUT_TOKENS),
             int(model_caps.max_output_tokens or LLM_CODEGEN_MAX_OUTPUT_TOKENS),
         )
+        effective_thinking = (
+            current_thinking_level.get() or LLM_CODEGEN_THINKING_LEVEL
+        ).strip().lower()
+        if effective_thinking not in {"minimal", "low", "medium", "high"}:
+            effective_thinking = LLM_CODEGEN_THINKING_LEVEL
         payload["generationConfig"] = {
-            "thinkingConfig": {"thinkingLevel": LLM_CODEGEN_THINKING_LEVEL},
+            "thinkingConfig": {"thinkingLevel": effective_thinking},
             "maxOutputTokens": max_output_tokens,
         }
     # Search grounding is a server-side tool: the model decides whether to
@@ -740,6 +748,18 @@ async def _call_gemini(
         if not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
             _LAST_REPLY_TRUNCATED.set(True)
     if not isinstance(parsed, dict):
+        # Attempt raw/fenced code recovery for single-file codegen replies before
+        # discarding paid tokens.
+        if is_codegen and text:
+            recovered = extract_recovered_file_content(text)
+            if recovered:
+                LOGGER.info(
+                    "%s gemini recovered raw/fenced source (%d chars) after JSON parse failure",
+                    call_context,
+                    len(recovered),
+                )
+                parsed = {"generated_code": recovered, "code": recovered, "_recovered_from_raw": True}
+    if not isinstance(parsed, dict):
         # Callers fall back to deterministic output on None; without this line
         # a fallback left no trace of why.
         candidate = (body.get("candidates") or [{}])[0] if isinstance(body, dict) else {}
@@ -759,6 +779,7 @@ async def _call_gemini(
         meta = body.get("usageMetadata") or {}
         parsed["__input_tokens__"] = int(meta.get("promptTokenCount", 0) or 0)
         parsed["__output_tokens__"] = int(meta.get("candidatesTokenCount", 0) or 0)
+        parsed["__thinking_tokens__"] = int(meta.get("thoughtsTokenCount", 0) or 0)
         if grounding_requested:
             parsed["__grounding_sources__"] = _extract_gemini_grounding_sources(body)
     return parsed
@@ -887,6 +908,10 @@ async def _call_provider(
             except Exception:
                 LOGGER.warning("failed to release mission spend reservation", exc_info=True)
         elapsed_seconds = time.perf_counter() - started
+        if isinstance(result, dict) and (
+            "__input_tokens__" in result or "__output_tokens__" in result
+        ):
+            result["__duration_ms__"] = int(round(elapsed_seconds * 1000))
         try:
             _record_provider_health(
                 provider=normalized or "openai",
@@ -1005,6 +1030,8 @@ async def _call_with_recommendation(
             int(parsed.pop("__input_tokens__", 0) or 0),
             int(parsed.pop("__output_tokens__", 0) or 0),
             True, "primary",
+            thinking_tokens=int(parsed.pop("__thinking_tokens__", 0) or 0),
+            duration_ms=int(parsed.pop("__duration_ms__", 0) or 0),
         )
         return parsed, provider, model, "primary"
 

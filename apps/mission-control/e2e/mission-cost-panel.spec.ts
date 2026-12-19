@@ -130,10 +130,12 @@ test("mission-cost-panel details and cost distribution", async ({ page }) => {
 
   // Verify elements in the CostPanel are fully populated
   await expect(page.getByText("Token Usage & Cost Analysis")).toBeVisible();
-  await expect(page.getByText("$1.7450")).toBeVisible();
-  await expect(page.getByText("154,000")).toBeVisible();
-  await expect(page.getByText("120,000 in / 34,000 out")).toBeVisible();
-  await expect(page.locator(".cost-analysis-panel").getByText("14", { exact: true })).toBeVisible();
+  const costPanel = page.locator(".cost-analysis-panel");
+  await expect(costPanel.getByText("$1.7450")).toBeVisible();
+  await expect(costPanel.getByText("154,000")).toBeVisible();
+  await expect(costPanel.getByText("120,000 in / 34,000 out")).toBeVisible();
+  await expect(costPanel.getByText("14", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("live-token-ticker")).toContainText("$1.7450");
 
   // Verify provider breakdown (provider/model can appear in both provider and
   // agent breakdown sections, so assert the first match).

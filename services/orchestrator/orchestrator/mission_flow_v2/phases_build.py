@@ -583,22 +583,46 @@ async def _knowledge_context_for(
     return knowledge_context or None
 
 
-_EARLIER_SLICE_FILE_MAX_CHARS = 20_000
-_EARLIER_SLICE_BUDGET_CHARS = 90_000
+_EARLIER_SLICE_FILE_MAX_CHARS = 12_000
+_EARLIER_SLICE_BUDGET_CHARS = 32_000
+_CONTRACT_FILE_HINTS = (
+    "types.ts", "types.d.ts", "constants.ts", "schema.ts", "interfaces.ts",
+    "package.json", "tsconfig.json", "vite.config.", "index.html",
+)
 
 
 def _earlier_slice_files_for_prompt(
     files: dict[str, str], *, exclude: set[str]
 ) -> dict[str, str]:
-    """Earlier slices' files for a later slice's prompt, per-file and total bounded."""
+    """Earlier slices' context: full bounded source for contracts/configs, compact symbol summaries for implementations.
+
+    Slashes repeated input tokens (~81% of total spend on the v2.1.0 benchmark)
+    while preserving full cross-file type/export/API compatibility.
+    """
+    from ..file_tree import serialize_file_tree
+    from ..rqca_repair import summarize_bundle_symbols
+
     selected: dict[str, str] = {}
     budget = _EARLIER_SLICE_BUDGET_CHARS
+    impl_items: list[dict[str, str]] = []
     for path, content in files.items():
         if path in exclude or budget <= 0:
             continue
-        excerpt = content[: min(_EARLIER_SLICE_FILE_MAX_CHARS, budget)]
-        selected[path] = excerpt
-        budget -= len(excerpt)
+        low = path.lower().replace("\\", "/")
+        is_contract = any(hint in low for hint in _CONTRACT_FILE_HINTS)
+        # Keep contracts/configs and tiny helper files verbatim; summarize large
+        # implementation files into symbol indexes to slash repeated input tokens.
+        if is_contract or len(content) <= 2_500:
+            excerpt = content[: min(_EARLIER_SLICE_FILE_MAX_CHARS, budget)]
+            selected[path] = excerpt
+            budget -= len(excerpt)
+        else:
+            impl_items.append({"path": path, "content": content})
+    if impl_items and budget > 400:
+        bundle = serialize_file_tree(impl_items)
+        sym_summary = summarize_bundle_symbols(bundle, max_chars=min(10_000, budget))
+        if sym_summary:
+            selected["__earlier_slices_symbol_index__"] = sym_summary
     return selected
 
 
@@ -650,52 +674,117 @@ async def _execute_sliced_specialist_codegen(
         target_lang=target_lang,
     )
 
+    async def _persist_live_execution(
+        *,
+        slice_spec: dict[str, Any],
+        files_total: int,
+        files_completed: int,
+        current_files: list[str],
+        mode: str,
+        active_workers: int,
+        retry_count: int = 0,
+        last_file: str | None = None,
+        avg_s_per_file: float | None = None,
+    ) -> None:
+        from datetime import UTC, datetime
+
+        remaining = max(0, files_total - files_completed)
+        est_rem = int(round(remaining * avg_s_per_file / max(1, active_workers))) if avg_s_per_file else None
+        metadata["live_execution"] = {
+            "slice_id": str(slice_spec.get("id") or ""),
+            "slice_title": str(slice_spec.get("title") or slice_spec.get("id") or ""),
+            "files_total": files_total,
+            "files_completed": files_completed,
+            "files_remaining": remaining,
+            "current_files": list(current_files)[:6],
+            "mode": mode,
+            "active_workers": max(1, int(active_workers)),
+            "max_workers": max(1, min(6, int(getattr(settings, "max_parallel_slice_workers", 3) or 1))),
+            "active_agents": [specialist_agent_id] * max(1, int(active_workers)),
+            "retry_count": retry_count,
+            "last_file_completed": last_file,
+            "last_activity_at": datetime.now(UTC).isoformat(),
+            "avg_seconds_per_file": round(avg_s_per_file, 1) if avg_s_per_file else None,
+            "estimated_remaining_seconds": est_rem,
+        }
+        try:
+            await asyncio.to_thread(
+                _pkg().storage.merge_mission_metadata_fields,
+                settings,
+                mission_id,
+                {
+                    "live_execution": metadata["live_execution"],
+                    **(
+                        {"file_promotion_states": metadata["file_promotion_states"],
+                         "file_promotion_summary": metadata["file_promotion_summary"]}
+                        if "file_promotion_states" in metadata
+                        else {}
+                    ),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("live_execution persist skipped for %s: %s", mission_id, exc)
+
     async def _generate_slice_files(
         slice_spec: dict[str, Any],
         context_pack: dict[str, Any],
         metadata: dict[str, Any],
         prior_files: dict[str, str] | None = None,
+        task_kind: str = "codegen",
     ) -> tuple[dict[str, str], dict[str, Any]]:
-        _slice_ctx: dict[str, Any] = {
-            **_mission_context(mission, metadata),
-            "feature_contract": metadata.get("feature_contract"),
-            "mission_contract": mission_contract,
-            "specialist_plan": normalized_plan,
-            "active_slice": slice_spec,
-            "context_pack": context_pack,
-        }
-        if prior_files:
-            # Files already written for this slice, so a per-file retry stays
-            # consistent with them (names, globals, load order).
-            _slice_ctx["slice_files_already_written"] = {
-                path: content[:20000] for path, content in prior_files.items()
-            }
-        if all_slice_files:
-            # The context pack shows a slice its own target files and import
-            # neighbours; plain browser scripts have no imports, so hand later
-            # slices the earlier slices' files directly (bounded).
-            _slice_ctx["files_from_earlier_slices"] = _earlier_slice_files_for_prompt(
-                all_slice_files, exclude=set(slice_spec.get("files") or [])
-            )
-        if aim_summary:
-            _slice_ctx["application_intelligence_map"] = aim_summary
-        if knowledge_context:
-            _slice_ctx["knowledge_context"] = knowledge_context
-        if port_source_logicnodes:
-            _slice_ctx["port_source_logicnodes"] = port_source_logicnodes
-            _slice_ctx["port_source_language"] = metadata.get("port_source_language", "")
-            _slice_ctx["port_target_language"] = metadata.get("port_target_language", "")
-        if isinstance(metadata.get("visual_design_brief"), dict):
-            _slice_ctx["visual_design_brief"] = metadata["visual_design_brief"]
-        if isinstance(metadata.get("audio_design_brief"), dict):
-            _slice_ctx["audio_design_brief"] = metadata["audio_design_brief"]
-        out = await _pkg().generate_code_from_contract(
-            mission_context=_slice_ctx,
-            specialist_agent_id=specialist_agent_id,
-            mission_contract=mission_contract,
-            logicnodes=list(port_source_logicnodes) if port_source_logicnodes else [],
-            target_language=target_lang,
+        from ..llm_delegation.config import (
+            current_phase_category,
+            current_thinking_level,
+            select_adaptive_thinking_level,
         )
+
+        target_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
+        thinking_level = select_adaptive_thinking_level(target_files, task_kind=task_kind)
+        tok_think = current_thinking_level.set(thinking_level)
+        tok_phase = current_phase_category.set(task_kind)
+        try:
+            _slice_ctx: dict[str, Any] = {
+                **_mission_context(mission, metadata),
+                "feature_contract": metadata.get("feature_contract"),
+                "mission_contract": mission_contract,
+                "specialist_plan": normalized_plan,
+                "active_slice": slice_spec,
+                "context_pack": context_pack,
+            }
+            if prior_files:
+                # Files already written for this slice, so a per-file retry stays
+                # consistent with them (names, globals, load order).
+                _slice_ctx["slice_files_already_written"] = {
+                    path: content[:12000] for path, content in prior_files.items()
+                }
+            if all_slice_files:
+                # Compact symbol/export summaries for implementation files + bounded
+                # contracts to avoid repeating full source trees on every call.
+                _slice_ctx["files_from_earlier_slices"] = _earlier_slice_files_for_prompt(
+                    all_slice_files, exclude=set(slice_spec.get("files") or [])
+                )
+            if aim_summary:
+                _slice_ctx["application_intelligence_map"] = aim_summary
+            if knowledge_context:
+                _slice_ctx["knowledge_context"] = knowledge_context
+            if port_source_logicnodes:
+                _slice_ctx["port_source_logicnodes"] = port_source_logicnodes
+                _slice_ctx["port_source_language"] = metadata.get("port_source_language", "")
+                _slice_ctx["port_target_language"] = metadata.get("port_target_language", "")
+            if isinstance(metadata.get("visual_design_brief"), dict):
+                _slice_ctx["visual_design_brief"] = metadata["visual_design_brief"]
+            if isinstance(metadata.get("audio_design_brief"), dict):
+                _slice_ctx["audio_design_brief"] = metadata["audio_design_brief"]
+            out = await _pkg().generate_code_from_contract(
+                mission_context=_slice_ctx,
+                specialist_agent_id=specialist_agent_id,
+                mission_contract=mission_contract,
+                logicnodes=list(port_source_logicnodes) if port_source_logicnodes else [],
+                target_language=target_lang,
+            )
+        finally:
+            current_thinking_level.reset(tok_think)
+            current_phase_category.reset(tok_phase)
         output = dict(out) if isinstance(out, dict) else {}
         code_text = str(output.get("code") or output.get("generated_code") or "")
         parsed_entries = parse_file_bundle(code_text) if code_text else []
@@ -726,52 +815,185 @@ async def _execute_sliced_specialist_codegen(
         ws: Any,
         metadata: dict[str, Any],
     ) -> dict[str, Any]:
+        import time as _time
+
+        from ..broker_throttle import effective_parallel_workers
+        from ..slice_quality_gate import record_file_promotion_states, validate_slice_files
+
         nonlocal last_slice_output
+        slice_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
+        t_start = _time.monotonic()
+        await _persist_live_execution(
+            slice_spec=slice_spec,
+            files_total=len(slice_files) or 1,
+            files_completed=0,
+            current_files=slice_files[:4],
+            mode="slice",
+            active_workers=1,
+        )
         parsed, last_slice_output = await _generate_slice_files(
             slice_spec, context_pack, metadata
         )
-        slice_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
+        if parsed:
+            record_file_promotion_states(metadata, {p: "generated" for p in parsed})
+
+        # Deterministic zero-token gate: find missing or truncated files BEFORE committing.
+        gate = validate_slice_files(
+            slice_id=str(slice_spec.get("id") or ""),
+            expected_files=slice_files,
+            generated_files=parsed,
+            accumulated_files=all_slice_files,
+        )
+        record_file_promotion_states(metadata, gate["file_states"])
+
+        files_needing_recovery: list[str] = []
         if not parsed and len(slice_files) > 1:
-            # A multi-file slice can exceed the model's output limit in one
-            # reply ("Dungeon Chomp" rerun 2026-11-25: 4 files, 96k chars,
-            # finish=MAX_TOKENS, unparseable). Generate its files one at a time.
+            files_needing_recovery = list(slice_files)
+        else:
+            for missing_path in gate["missing_files"]:
+                if missing_path not in files_needing_recovery:
+                    files_needing_recovery.append(missing_path)
+            for trunc_path in gate["truncated_files"]:
+                if trunc_path in slice_files and trunc_path not in files_needing_recovery:
+                    files_needing_recovery.append(trunc_path)
+
+        if files_needing_recovery:
+            base_workers = max(
+                1, min(6, int(getattr(settings, "max_parallel_slice_workers", 3) or 1))
+            )
+            recovery_workers = min(
+                len(files_needing_recovery),
+                effective_parallel_workers(base_workers, agent_target=specialist_agent_id),
+            )
             LOGGER.warning(
-                "mission %s slice %s returned no files; retrying its %d files one at a time",
+                "mission %s slice %s recovering %d missing/truncated file(s) with %d parallel worker(s): %s",
                 mission_id,
                 slice_spec.get("id"),
-                len(slice_files),
+                len(files_needing_recovery),
+                recovery_workers,
+                files_needing_recovery,
             )
-            for file_path in slice_files:
-                others = [f for f in slice_files if f != file_path]
-                file_spec = {
-                    **slice_spec,
-                    "id": f"{slice_spec.get('id')}:{file_path}",
-                    "files": [file_path],
-                    "title": f"{slice_spec.get('title') or slice_spec.get('id')} — {file_path}",
-                    "description": (
-                        f"{slice_spec.get('description') or ''}\n"
-                        f"Generate ONLY {file_path} in this reply. The other files of this "
-                        f"slice ({', '.join(others)}) are generated separately; keep names, "
-                        "globals and load order consistent with any already written."
-                    ).strip(),
-                }
-                file_parsed, file_output = await _generate_slice_files(
-                    file_spec, context_pack, metadata, prior_files=parsed
-                )
-                if file_output:
-                    last_slice_output = file_output
-                for path, content in file_parsed.items():
-                    # A per-file reply may still name a placeholder; keep the
-                    # requested path when it returned a single file.
-                    key = file_path if len(file_parsed) == 1 else path
-                    parsed[key] = content
+            sem = asyncio.Semaphore(recovery_workers)
+            in_flight: list[str] = []
+            completed_count = len(slice_files) - len(files_needing_recovery)
+            rec_lock = asyncio.Lock()
+
+            async def _recover_one(file_path: str) -> None:
+                nonlocal last_slice_output, completed_count
+                async with sem:
+                    async with rec_lock:
+                        in_flight.append(file_path)
+                        await _persist_live_execution(
+                            slice_spec=slice_spec,
+                            files_total=len(slice_files) or 1,
+                            files_completed=max(0, completed_count),
+                            current_files=list(in_flight),
+                            mode="per_file_parallel" if recovery_workers > 1 else "repair",
+                            active_workers=max(1, len(in_flight)),
+                            retry_count=len(files_needing_recovery),
+                        )
+                    try:
+                        others = [f for f in slice_files if f != file_path]
+                        reason = (
+                            f"Previous attempt was truncated/broken ({', '.join(gate['truncated_files'][file_path])}). "
+                            if file_path in gate["truncated_files"]
+                            else "Previous attempt omitted this file. "
+                        )
+                        file_spec = {
+                            **slice_spec,
+                            "id": f"{slice_spec.get('id')}:{file_path}",
+                            "files": [file_path],
+                            "title": f"{slice_spec.get('title') or slice_spec.get('id')} — {file_path}",
+                            "description": (
+                                f"{reason}{slice_spec.get('description') or ''}\n"
+                                f"Generate ONLY {file_path} in this reply (complete, valid, modular — target < 450 lines). "
+                                f"Sibling files ({', '.join(others)}) are handled separately; keep exports and types compatible."
+                            ).strip(),
+                        }
+                        file_parsed, file_output = await _generate_slice_files(
+                            file_spec,
+                            context_pack,
+                            metadata,
+                            prior_files=parsed,
+                            task_kind="repair" if file_path in gate["truncated_files"] else "retry",
+                        )
+                        async with rec_lock:
+                            if file_output:
+                                last_slice_output = file_output
+                            for path, content in file_parsed.items():
+                                key = file_path if len(file_parsed) == 1 else path
+                                parsed[key] = content
+                            record_file_promotion_states(
+                                metadata, {file_path: "generated"} if file_path in parsed else {}
+                            )
+                            completed_count += 1
+                            elapsed = max(0.1, _time.monotonic() - t_start)
+                            avg_s = elapsed / max(1, completed_count)
+                            await _persist_live_execution(
+                                slice_spec=slice_spec,
+                                files_total=len(slice_files) or 1,
+                                files_completed=min(len(slice_files) or 1, completed_count),
+                                current_files=[p for p in in_flight if p != file_path],
+                                mode="per_file_parallel" if recovery_workers > 1 else "repair",
+                                active_workers=max(1, len(in_flight) - 1),
+                                retry_count=len(files_needing_recovery),
+                                last_file=file_path,
+                                avg_s_per_file=avg_s,
+                            )
+                    finally:
+                        async with rec_lock:
+                            if file_path in in_flight:
+                                in_flight.remove(file_path)
+
+            await asyncio.gather(*(_recover_one(fp) for fp in files_needing_recovery))
             if parsed:
                 last_slice_output = {
                     **last_slice_output,
                     "per_file_retry": True,
+                    "recovery_workers": recovery_workers,
                     "file_count": len(parsed),
                 }
+            # Re-run deterministic gate after recovery and persist final 3-state map.
+            gate = validate_slice_files(
+                slice_id=str(slice_spec.get("id") or ""),
+                expected_files=slice_files,
+                generated_files=parsed,
+                accumulated_files=all_slice_files,
+            )
+            record_file_promotion_states(metadata, gate["file_states"])
+
+        metadata.setdefault("slice_quality_gates", []).append(gate)
         all_slice_files.update(parsed)
+        await _persist_live_execution(
+            slice_spec=slice_spec,
+            files_total=len(slice_files) or len(parsed) or 1,
+            files_completed=len(parsed),
+            current_files=[],
+            mode="slice",
+            active_workers=1,
+            last_file=sorted(parsed.keys())[-1] if parsed else None,
+            avg_s_per_file=(_time.monotonic() - t_start) / max(1, len(parsed)),
+        )
+        # Org-chart audit trail: Pod Manager owns the deterministic pre-commit slice gate.
+        try:
+            await asyncio.to_thread(
+                _pkg().storage.record_support_agent_action,
+                settings,
+                mission_id=mission_id,
+                agent_id=str(metadata.get("assigned_pod_manager_agent_id") or "AGENT-12-PODA-MGR"),
+                event_type="MISSION_SLICE_GATE_EVALUATED",
+                status="SUCCESS" if gate["passed"] else "WARNING",
+                payload_summary={
+                    "slice_id": gate["slice_id"],
+                    "passed": gate["passed"],
+                    "missing_files": gate["missing_files"],
+                    "truncated_files": list(gate["truncated_files"].keys()),
+                    "severe_modularity_files": gate["severe_modularity_files"],
+                    "file_promotion_summary": metadata.get("file_promotion_summary"),
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return {"files": parsed, "output": last_slice_output}
 
     slice_outcome = await execute_mission_slices(

@@ -124,6 +124,14 @@ def estimate_mission_cost(
     high = round(raw * HIGH_OVERHEAD, 6) if pricing_known else None
     cap = round(likely * CAP_MULTIPLE_OF_LIKELY, 6) if likely is not None else None
     low_m, high_m = _MINUTES.get(str(mission_type or "BUILD_NEW").upper(), (8, 20))
+    # Scale duration realistically by deliverable count and bounded parallel
+    # waves so a 30-40 file build does not quote an 18-44m single-file runtime.
+    extra_files = max(0, files - 1)
+    effective_parallel = 2.0 if files >= 6 else 1.0
+    file_minutes_low = (extra_files * 0.9) / effective_parallel
+    file_minutes_high = (extra_files * 2.1) / effective_parallel
+    est_low = int(round((low_m + file_minutes_low) * scale))
+    est_high = int(round((high_m + file_minutes_high) * scale))
     return {
         "likely_usd": likely,
         "high_usd": high,
@@ -131,8 +139,8 @@ def estimate_mission_cost(
         "pricing_known": pricing_known,
         "provider": provider,
         "model": model,
-        "estimated_minutes_low": int(round(low_m * scale)),
-        "estimated_minutes_high": int(round(high_m * scale)),
+        "estimated_minutes_low": est_low,
+        "estimated_minutes_high": max(est_low + 5, est_high),
         "basis": (
             f"{mission_type} / {complexity} / {files} file(s) / {len(calls)} calls / "
             f"{provider}:{model} / overhead {LIKELY_OVERHEAD}×–{HIGH_OVERHEAD}×"

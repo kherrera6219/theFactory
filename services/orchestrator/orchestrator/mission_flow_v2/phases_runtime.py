@@ -783,6 +783,9 @@ async def _prepare_runtime_qc(
                 spend_state=spend_state,
                 spend_cap_hit=metadata.get("spend_cap_hit") is True,
             )
+            # Cached runtime QC must never bypass a blocked security/visual gate.
+            if metadata.get("security_qc_blocked") is True or metadata.get("visual_qc_blocked") is True:
+                ready = False
             return mission, ready, cached_report
 
     generated_output = metadata.get("generated_output")
@@ -1623,6 +1626,13 @@ async def _maybe_run_security_qc_and_repair(
             ),
         )
     except Exception as exc:
+        enforced = build_tier == "enterprise_grade" or _setting_bool(
+            settings, "security_qc_enforcement_enabled", False
+        )
+        if enforced:
+            LOGGER.error("security/crypto QC failed closed for %s: %s", mission.mission_id, exc)
+            metadata["security_qc_blocked"] = True
+            return mission, True
         LOGGER.warning("security/crypto QC skipped for %s: %s", mission.mission_id, exc)
         return mission, False
 

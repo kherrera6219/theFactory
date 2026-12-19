@@ -109,7 +109,14 @@ a {
   width: 100%;
 }
 
+html:has(.shell),
+body:has(.shell) {
+  height: 100%;
+  overflow: hidden;
+}
+
 .shell {
+  position: relative;
   height: 100vh;
   overflow: hidden;
   display: grid;
@@ -190,10 +197,10 @@ a {
 }
 
 .shell-main-column {
+  position: relative;
   min-width: 0;
   height: 100vh;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -235,8 +242,10 @@ a {
 }
 
 .shell-main {
-  flex: 1 0 auto;
+  position: relative;
+  flex: 1 1 0;
   min-height: 0;
+  overflow-y: auto;
   overflow-x: clip;
   padding-bottom: 24px;
 }
@@ -1326,7 +1335,7 @@ dd {
 /* ── Chat history sidebar ────────────────────────────────────── */
 .chat-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 248px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -1367,13 +1376,22 @@ dd {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+}
+
+.chat-history-list > li {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .chat-history-item {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
   text-align: left;
   margin-top: 0;
   background: transparent;
@@ -1398,30 +1416,38 @@ dd {
 }
 
 .chat-history-item-title {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm, 0.8125rem);
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
 
 .chat-history-item-preview {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
   margin-top: 2px;
   color: var(--ink-muted);
   font-size: var(--text-xs, 0.6875rem);
   line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .chat-history-item-meta {
   display: block;
   font-size: var(--text-xs, 0.6875rem);
   color: var(--ink-muted);
-  margin-top: 1px;
+  margin-top: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 /* ── Mission name field ──────────────────────────────────────── */
@@ -1868,6 +1894,7 @@ dd {
 }
 
 .file-input-label {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -3897,7 +3924,7 @@ dl.signal-grid {
 
 /* App-wide shell footer pinned to bottom of viewport on short pages. */
 .shell-footer {
-  margin-top: auto;
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

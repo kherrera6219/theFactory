@@ -123,6 +123,7 @@ function MissionDetailPageContent() {
   const [activeAgents, setActiveAgents] = useState<OperationsAgentRecord[]>([]);
   const [auditReports, setAuditReports] = useState<OperationsAuditReportRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [pausedMonitor, setPausedMonitor] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -145,9 +146,12 @@ function MissionDetailPageContent() {
   // overwrite state for the mission actually being viewed.
   const detailsRequestIdRef = useRef(0);
 
-  const loadDetails = useCallback(async () => {
+  const loadDetails = useCallback(async (opts?: { manual?: boolean }) => {
     if (!missionId) {
       return;
+    }
+    if (opts?.manual) {
+      setRefreshing(true);
     }
     const requestId = ++detailsRequestIdRef.current;
     try {
@@ -184,6 +188,7 @@ function MissionDetailPageContent() {
     } finally {
       if (detailsRequestIdRef.current === requestId) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
   }, [missionId]);
@@ -268,7 +273,26 @@ function MissionDetailPageContent() {
       void loadDetails();
     });
 
+    // Keep a periodic heartbeat poll running even when SSE is connected so token
+    // spend, active_workers, and live_execution per-file progress never freeze
+    // between state transitions (observed ~50m stale dashboard in v2.1.0).
+    const heartbeatId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadDetails();
+      }
+    }, 10_000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadDetails();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
     return () => {
+      window.clearInterval(heartbeatId);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
       eventSource.close();
       if (closeFallback) {
         closeFallback();
@@ -667,6 +691,16 @@ function MissionDetailPageContent() {
                 Continue with PM
               </Link>
             )}
+            <button
+              type="button"
+              className="secondary-button"
+              data-testid="mission-detail-refresh"
+              disabled={refreshing}
+              onClick={() => void loadDetails({ manual: true })}
+              title="Refresh mission status, file progress, and token spend now"
+            >
+              {refreshing ? "Refreshing…" : "Refresh"}
+            </button>
             {/* A finished mission has nothing to pause or cancel: show its state
                 instead of disabled controls that still looked clickable. */}
             {isTerminal ? null : (
@@ -799,6 +833,7 @@ function MissionDetailPageContent() {
           activeAgentCount={activeAgents.length}
           buildArtifactCount={buildArtifacts.length}
           plannedSlices={missionCharter?.slices ?? featureContract?.slices}
+          tokenUsage={tokenUsage}
         />
       </ErrorBoundary>
 

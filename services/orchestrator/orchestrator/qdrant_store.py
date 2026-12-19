@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -152,6 +153,11 @@ def qdrant_ready(settings: Settings) -> bool:
     return True
 
 
+def _point_id(mission_id: str, knowledge_id: str) -> str:
+    """Return a deterministic RFC-4122 UUID v5 accepted by Qdrant."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{mission_id}:{knowledge_id}"))
+
+
 def upsert_knowledge(
     settings: Settings,
     mission_id: str,
@@ -161,7 +167,7 @@ def upsert_knowledge(
 ) -> None:
     ensure_collection(settings)
 
-    point_id = f"{mission_id}:{knowledge_id}"
+    point_id = _point_id(mission_id, knowledge_id)
     vector = _vector_for_content(settings, mission_id, knowledge_id, content)
     payload = {
         "mission_id": mission_id,

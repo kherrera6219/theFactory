@@ -52,10 +52,52 @@ current_grounding_enabled: ContextVar[bool] = ContextVar(
     "current_grounding_enabled",
     default=False,
 )
+# Per-call adaptive reasoning effort (minimal | low | medium | high) and telemetry tags.
+current_thinking_level: ContextVar[str | None] = ContextVar(
+    "current_thinking_level",
+    default=None,
+)
+current_phase_category: ContextVar[str] = ContextVar(
+    "current_phase_category",
+    default="general",
+)
+
+_HIGH_THINKING_FILE_TOKENS = (
+    "simulation", "combat", "tactical", "pathfind", "ai.", "ai/",
+    "crypto", "security", "auth", "cipher", "engine", "solver", "parser",
+)
+_MINIMAL_THINKING_FILES = (
+    "package.json", "tsconfig.json", "vite.config", ".eslintrc", ".prettierrc",
+    "index.html", ".gitignore", "dockerfile",
+)
+_LOW_THINKING_EXTS = (".md", ".txt", ".css", ".scss", ".svg", ".toml", ".yaml", ".yml")
+
+
+def select_adaptive_thinking_level(
+    target_files: list[str] | None = None,
+    *,
+    task_kind: str = "codegen",
+) -> str:
+    """Choose Gemini thinkingLevel based on task & file complexity."""
+    kind = str(task_kind or "codegen").strip().lower()
+    if kind in {"architecture", "planning", "security", "repair", "qc_research", "audit"}:
+        return "high"
+    files = [str(f or "").strip().lower().replace("\\", "/") for f in (target_files or []) if str(f or "").strip()]
+    if not files:
+        return LLM_CODEGEN_THINKING_LEVEL
+    if any(any(tok in f for tok in _HIGH_THINKING_FILE_TOKENS) for f in files):
+        return "high"
+    if all(any(f.endswith(name) or f"/{name}" in f for name in _MINIMAL_THINKING_FILES) for f in files):
+        return "minimal"
+    if all(f.endswith(_LOW_THINKING_EXTS) for f in files):
+        return "low"
+    return "medium"
 
 # Lazy import to avoid circular — resolved at call time.
 def _record_usage_event(  # noqa: PLR0913
-    settings, mission_id, agent_id, provider, model, inp, out, succeeded, route
+    settings, mission_id, agent_id, provider, model, inp, out, succeeded, route,
+    *, thinking_tokens: int = 0, duration_ms: int = 0,
+    phase_category: str | None = None, reasoning_effort: str | None = None,
 ):
     """Fire-and-forget token usage recording. Never raises."""
     if not settings:
@@ -64,6 +106,8 @@ def _record_usage_event(  # noqa: PLR0913
         mission_id = current_mission_id.get() or ""
     if not agent_id:
         agent_id = current_agent_id.get() or ""
+    eff_phase = phase_category or current_phase_category.get() or "general"
+    eff_reasoning = reasoning_effort or current_thinking_level.get()
 
     # Prometheus token/cost metrics are independent of the per-mission DB
     # ledger and must be recorded even when mission_id is unknown.
@@ -88,6 +132,10 @@ def _record_usage_event(  # noqa: PLR0913
             provider=provider, model=model,
             input_tokens=inp, output_tokens=out,
             call_succeeded=succeeded, routing_source=route,
+            thinking_tokens=int(thinking_tokens or 0),
+            duration_ms=int(duration_ms or 0),
+            phase_category=eff_phase,
+            reasoning_effort=eff_reasoning,
         )
         try:
             loop = _asyncio.get_running_loop()
