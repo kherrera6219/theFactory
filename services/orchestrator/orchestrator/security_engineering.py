@@ -277,6 +277,7 @@ async def generate_security_architecture_spec(
     feature_contract: dict[str, Any] | None = None,
     mission_contract: dict[str, Any] | None = None,
     scope: dict[str, Any] | None = None,
+    settings: Any = None,
 ) -> dict[str, Any]:
     """Generate a pre-build Security & Cryptography Architecture Spec via AGENT-05-SECURITY."""
     resolved_scope = scope or detect_security_scope(
@@ -305,8 +306,22 @@ async def generate_security_architecture_spec(
             ensure_ascii=True,
         )[:1500]
         contract_summary = str((mission_contract or {}).get("contract_summary") or "")[:600]
+        kl_context = ""
+        if settings is not None:
+            import asyncio
+
+            from .knowledge_lake import query_agent_context
+
+            kl_context = await asyncio.to_thread(
+                query_agent_context,
+                settings=settings,
+                language=target_language,
+                query=f"security crypto {prompt[:160]}",
+                categories=["security_spec", "qc_repair_lesson", "standards"],
+            )
         llm_prompt = (
-            "You are AGENT-05-SECURITY, Principal Security & Cryptography Architect.\n"
+            (f"Knowledge Lake security lessons:\n{kl_context}\n\n" if kl_context else "")
+            + "You are AGENT-05-SECURITY, Principal Security & Cryptography Architect.\n"
             "Design the pre-build security, auth, and encryption architecture BEFORE code is written.\n"
             "Return ONLY a JSON object with keys:\n"
             "  threat_model_summary (string),\n"

@@ -134,12 +134,22 @@ async def _send_rho_traffic_control(
     """
     import asyncio  # noqa: PLC0415
 
+    from ..broker_throttle import record_rho_throttle  # noqa: PLC0415
     from ..protocol_bus_emissions import (  # noqa: PLC0415
         EMISSION_KEY,
         PBLA_TRAFFIC_TELEMETRY,
     )
     from ..protocol_bus_producer import send_rho_control  # noqa: PLC0415
     from ..settings import load_settings  # noqa: PLC0415
+
+    try:
+        record_rho_throttle(
+            rate_limit_action=rate_limit_action,
+            agent_target=agent_target,
+            metadata=metadata,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
     try:
         await asyncio.to_thread(

@@ -982,3 +982,88 @@ async def _llm_generate_replacement(
             language, library, exc,
         )
         return {"filename": "", "replacement_code": "", "error": str(exc)}
+
+
+def run_dependency_hygiene_check(
+    generated_output: dict[str, Any] | None,
+    *,
+    language: str,
+) -> dict[str, Any]:
+    """Zero-LLM dependency hygiene check (AGENT-39-DEPABS).
+
+    Flags unpinned version specs (``*``, ``latest``, unpinned requirements lines)
+    and missing manifest files when third-party dependencies are declared.
+    """
+    from .file_tree import parse_file_tree
+
+    lang = str(language or "python").strip().lower()
+    files: dict[str, str] = {}
+    if isinstance(generated_output, dict):
+        raw_files = generated_output.get("files")
+        if isinstance(raw_files, list):
+            for item in raw_files:
+                if isinstance(item, dict) and item.get("path"):
+                    files[str(item["path"]).replace("\\", "/")] = str(item.get("content") or "")
+        bundle = str(generated_output.get("generated_code") or "")
+        if bundle:
+            for item in parse_file_tree(bundle):
+                p = str(item.get("path") or "").replace("\\", "/")
+                if p and p not in files:
+                    files[p] = str(item.get("content") or "")
+
+    unpinned: list[dict[str, str]] = []
+    manifests_found: list[str] = []
+    for path, content in sorted(files.items()):
+        base = path.rsplit("/", 1)[-1].lower()
+        if base in {"requirements.txt", "package.json", "pyproject.toml", "cargo.toml", "go.mod", "pom.xml"}:
+            manifests_found.append(path)
+        if base == "requirements.txt":
+            for raw_line in content.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith(("#", "-")):
+                    continue
+                if not re.search(r"==|~=|>=|<=|!=|@|<|>", line):
+                    unpinned.append({"file": path, "dependency": line, "reason": "No version pin specified"})
+        elif base == "package.json":
+            try:
+                parsed = json.loads(content)
+            except ValueError:
+                parsed = {}
+            if isinstance(parsed, dict):
+                for section in ("dependencies", "devDependencies"):
+                    deps = parsed.get(section)
+                    if isinstance(deps, dict):
+                        for dep_name, dep_ver in deps.items():
+                            ver = str(dep_ver or "").strip().lower()
+                            if ver in {"*", "latest", "x", ""}:
+                                unpinned.append(
+                                    {
+                                        "file": path,
+                                        "dependency": f"{dep_name}:{dep_ver}",
+                                        "reason": f"Unpinned version spec '{dep_ver}'",
+                                    }
+                                )
+        elif base == "cargo.toml":
+            for m in re.finditer(r'(?m)^\s*([a-zA-Z0-9_-]+)\s*=\s*"(\*|latest)"', content):
+                unpinned.append(
+                    {
+                        "file": path,
+                        "dependency": f"{m.group(1)}={m.group(2)}",
+                        "reason": f"Wildcard version '{m.group(2)}'",
+                    }
+                )
+
+    declared_deps = _string_list((generated_output or {}).get("dependencies") if isinstance(generated_output, dict) else [])
+    missing_manifest = bool(declared_deps) and not manifests_found
+    findings_count = len(unpinned) + (1 if missing_manifest else 0)
+    return {
+        "schema_version": "dependency_hygiene.v1",
+        "agent_id": "AGENT-39-DEPABS",
+        "language": lang,
+        "manifests_found": manifests_found,
+        "declared_dependencies": declared_deps,
+        "missing_manifest": missing_manifest,
+        "unpinned_dependencies": unpinned,
+        "findings_count": findings_count,
+        "passed": findings_count == 0,
+    }

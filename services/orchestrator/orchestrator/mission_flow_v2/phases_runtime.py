@@ -1767,6 +1767,57 @@ async def _maybe_run_security_qc_and_repair(
             "build_tier": build_tier,
         },
     )
+    from ..audit_events import record_support_agent_action
+
+    await record_support_agent_action(
+        app,
+        mission_id=mission.mission_id,
+        mission=mission,
+        agent_id="AGENT-05-SECURITY",
+        event_type=event_type,
+        status="SUCCESS" if s_verdict == "PASS" else ("FAILED" if s_verdict == "FAIL" else "WARNING"),
+        payload_summary={
+            "verdict": s_verdict,
+            "high_critical_count": report.get("high_critical_count", 0),
+            "build_tier": build_tier,
+        },
+    )
+    try:
+        from ..protocol_bus_producer import send_delta_audit
+
+        await asyncio.to_thread(
+            send_delta_audit,
+            settings=settings,
+            sender="AGENT-05-SECURITY",
+            recipient="broadcast",
+            audit_result=s_verdict.lower(),
+            verification_method="security_qc",
+            tolerance_score=1.0 if s_verdict == "PASS" else (0.5 if s_verdict == "WARN" else 0.0),
+            findings={
+                "mission_id": mission.mission_id,
+                "high_critical_count": report.get("high_critical_count", 0),
+                "build_tier": build_tier,
+            },
+            correlation_id=f"delta-{mission.mission_id}-security-qc",
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Delta security QC dispatch skipped for %s: %s", mission.mission_id, type(exc).__name__)
+    if metadata.get("security_qc_repair_attempted") and not metadata.get("security_qc_repair_rolled_back") and s_verdict == "PASS":
+        try:
+            from .. import knowledge_lake
+
+            await asyncio.to_thread(
+                knowledge_lake.index_mission_lesson,
+                settings=settings,
+                mission_id=mission.mission_id,
+                category="qc_repair_lesson",
+                topic="security-repair",
+                language=target_language,
+                summary=f"Resolved security QC findings on {target_language} ({build_tier}) via bounded repair.",
+                details={"verdict": s_verdict, "build_tier": build_tier},
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Knowledge Lake security repair lesson skipped for %s: %s", mission.mission_id, type(exc).__name__)
     updated = await asyncio.to_thread(
         _pkg().storage.update_mission_metadata,
         settings,
@@ -1995,12 +2046,62 @@ async def _maybe_run_visual_audio_qc_and_polish(
             "audio_verdict": report.get("audio_verdict"),
         },
     )
+    from ..audit_events import record_support_agent_action
+
+    await record_support_agent_action(
+        app,
+        mission_id=mission.mission_id,
+        mission=mission,
+        agent_id="AGENT-42-DESIGNER",
+        event_type=event_type,
+        status="SUCCESS" if v_verdict == "PASS" else ("FAILED" if v_verdict == "FAIL" else "WARNING"),
+        payload_summary={
+            "verdict": v_verdict,
+            "visual_score": report.get("visual_score"),
+            "ux_journey_score": report.get("ux_journey_score"),
+            "capture_mode": report.get("capture_mode"),
+        },
+    )
+    try:
+        from ..protocol_bus_producer import send_delta_audit
+
+        _v_score = float(report.get("visual_score") or (100 if v_verdict == "PASS" else 50)) / 100.0
+        await asyncio.to_thread(
+            send_delta_audit,
+            settings=settings,
+            sender="AGENT-42-DESIGNER",
+            recipient="broadcast",
+            audit_result=v_verdict.lower(),
+            verification_method="visual_qc",
+            tolerance_score=max(0.0, min(1.0, _v_score)),
+            findings={
+                "mission_id": mission.mission_id,
+                "visual_score": report.get("visual_score"),
+                "ux_journey_score": report.get("ux_journey_score"),
+                "audio_verdict": report.get("audio_verdict"),
+            },
+            correlation_id=f"delta-{mission.mission_id}-visual-qc",
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Delta visual QC dispatch skipped for %s: %s", mission.mission_id, type(exc).__name__)
     if audio_brief:
         append_chain_event(
             metadata,
             event_type="MISSION_AUDIO_QC_VERIFIED",
             agent_id="AGENT-43-AUDIO",
             details={
+                "audio_verdict": report.get("audio_verdict"),
+                "mute_control_detected": bool(report.get("mute_control_detected")),
+            },
+        )
+        await record_support_agent_action(
+            app,
+            mission_id=mission.mission_id,
+            mission=mission,
+            agent_id="AGENT-43-AUDIO",
+            event_type="MISSION_AUDIO_QC_VERIFIED",
+            status="SUCCESS" if str(report.get("audio_verdict") or "").upper() in {"PASS", "VERIFIED", ""} else "WARNING",
+            payload_summary={
                 "audio_verdict": report.get("audio_verdict"),
                 "mute_control_detected": bool(report.get("mute_control_detected")),
             },

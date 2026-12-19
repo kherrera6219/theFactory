@@ -248,3 +248,65 @@ async def generate_testdata_manifest(
         "generated_at": datetime.now(UTC).isoformat(),
     }
     return _clamp_manifest(manifest)
+
+
+def generate_boundary_test_vectors(
+    *,
+    language: str,
+    prompt: str,
+    feature_contract: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate zero-container boundary & adversarial test vectors (AGENT-40-TESTDATA)."""
+    lang = str(language or "python").strip().lower()
+    contract = feature_contract if isinstance(feature_contract, dict) else {}
+    title = str(contract.get("title") or prompt or "application")[:120]
+    vectors: list[dict[str, Any]] = [
+        {
+            "id": "vec-empty",
+            "category": "empty_null",
+            "description": "Empty string, whitespace-only, empty collection, and null/None input",
+            "samples": ["", "   ", None, [], {}],
+            "expected_behavior": "Reject cleanly with validation error or return safe empty result without crashing.",
+        },
+        {
+            "id": "vec-boundary-numeric",
+            "category": "boundary",
+            "description": "Zero, negative, maximum integer, floating-point NaN/Infinity extremes",
+            "samples": [0, -1, 1, 2147483647, -2147483648, 1e12],
+            "expected_behavior": "Handle numeric bounds without overflow, division-by-zero, or silent truncation.",
+        },
+        {
+            "id": "vec-unicode",
+            "category": "unicode_encoding",
+            "description": "Multi-byte UTF-8, emoji, RTL text, and combining characters",
+            "samples": ["café", "日本語テスト", "🚀✨", "\u202eRTL"],
+            "expected_behavior": "Preserve UTF-8 fidelity without encoding errors or layout breakage.",
+        },
+        {
+            "id": "vec-injection",
+            "category": "adversarial_security",
+            "description": "SQL, HTML/XSS, command, and path-traversal payloads",
+            "samples": [
+                "' OR '1'='1",
+                "<script>alert(1)</script>",
+                "../../etc/passwd",
+                "$(id)",
+            ],
+            "expected_behavior": "Treat strictly as inert data; never execute, interpolate into SQL, or escape root path.",
+        },
+        {
+            "id": "vec-oversized",
+            "category": "overflow_dos",
+            "description": "Large input string and deeply nested payload boundary",
+            "samples": ["A" * 10000, {"nested": {"depth": 10}}],
+            "expected_behavior": "Enforce explicit size/depth limits without hanging or exhausting memory.",
+        },
+    ]
+    return {
+        "schema_version": "testdata_boundary_vectors.v1",
+        "agent_id": "AGENT-40-TESTDATA",
+        "language": lang,
+        "target_title": title,
+        "vector_count": len(vectors),
+        "vectors": vectors,
+    }

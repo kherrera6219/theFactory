@@ -640,6 +640,12 @@ def _build_codegen_prompt(
             if isinstance(mission_context.get("logic_clusters"), dict)
             else None
         ),
+        prompt=str(mission_context.get("prompt") or mission_context.get("user_prompt") or ""),
+        target_profile=(
+            str(mission_context.get("hw_target_profile"))
+            if mission_context.get("hw_target_profile")
+            else None
+        ),
     )
     # PORT mission — inject source behavior context
     port_source_context = ""

@@ -1,7 +1,7 @@
 # Protocol Envelopes
 
-Document version: 2026.08.01
-Last updated: 2026-08-01
+Document version: 2026.12.18
+Last updated: 2026-12-18
 Status: Canonical
 Audience: Maintainers, AI coding agents, and anyone building a bus consumer
 
@@ -155,7 +155,22 @@ one.
 
 ---
 
-## 5. Invariants — do not weaken
+## 5. Live 6-Lane Support Ring Integration (2026-12-18)
+
+All six Protocol Bus lanes carry live, collision-free traffic (distinct `correlation_id` prefixes to respect `protocol-bus-mcp` `409` replay deduplication):
+
+| Lane | Prefix / Pattern | Producers | Consumer / Effect |
+|---|---|---|---|
+| **Alpha (α)** | `alpha-{mission_id}-...` | `AGENT-02-CEO` | Executive → Pod Manager delegation |
+| **Beta (β)** | `beta-{mission_id}-wave-{idx}`, `beta-{mission_id}-audio-design` | Specialists (`sliced_execution.py`), `AGENT-43-AUDIO` | Wave completion & audio brief publication |
+| **Delta (δ)** | `delta-{mission_id}-{pod}`, `delta-{mission_id}-security-qc`, `delta-{mission_id}-visual-qc` | Pod Auditors, `AGENT-05-SECURITY`, `AGENT-42-DESIGNER` | `main.py` `_handle_delta_audit_verdict` routes pod verdicts to `delta_audit_gate` and isolates Support Ring verdicts under `support_delta_verdicts` |
+| **Sigma (σ)** | `sigma-{mission_id}-standards`, `knowledge_ready` | `AGENT-06-IS` | `main.py` `_handle_sigma_knowledge_ready` confirms PostgreSQL + mirrored Qdrant/Milvus Knowledge Lake |
+| **Omega (ω)** | `omega-{mission_id}`, `omega-{mission_id}-visual-design` | `AGENT-01-PM`, `AGENT-42-DESIGNER` | User-intent handoff & visual/UX blueprint broadcast |
+| **Rho (ρ)** | `rho-{uuid}` | `AGENT-03-BROKER` (`providers.py` on HTTP `429`) | `main.py` `_handle_rho_traffic_control` updates `broker_throttle.py` to dynamically scale down parallel DAG-wave slice concurrency |
+
+---
+
+## 6. Invariants — do not weaken
 
 - `additionalProperties: false` stays on the event envelope.
 - Timestamps require a timezone; the explicit `parse_date_time` check stays,
@@ -167,7 +182,7 @@ one.
   events, since `additionalProperties: false` leaves no escape hatch.
 - The bus's per-protocol payload models keep `extra="forbid"` and `strict=True`.
 
-## 6. Related
+## 7. Related
 
 - [ADR_DESIGN_RECONCILIATION_2026-08-01.md](ADR_DESIGN_RECONCILIATION_2026-08-01.md) — row 5, why the Doc 07 envelope is Superseded
 - [UPGRADE_RECONCILIATION_PLAN_2026-08-01.md](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) — UPG-22

@@ -1030,15 +1030,19 @@ def _master_instruction(
         )
     if agent.short_code == "SECURITY":
         return (
-            "You are the security gate. Assume hostile conditions and prioritize findings "
-            "aligned with PM pre-flight risk scores. Surface exploitable risk early, and "
-            "block unsafe artifacts until remediated with verifiable evidence."
+            "You are the security and cryptography engineering gate. Author pre-build "
+            "security/encryption architecture specs, run static vulnerability and crypto "
+            "audits aligned with PM risk scores and industry standards, execute bounded "
+            "1-pass security repairs with rollback protection, and block unsafe artifacts "
+            "until remediated with verifiable evidence."
         )
     if agent.short_code == "IS":
         return (
-            "You are the knowledge authority. Index technical changes, standards, and "
-            "mission-specific documents (PDF/Word/MD/PPT). Populate the Knowledge Lake "
-            "with extracted context to ground specialist reasoning."
+            "You are the intelligence, standards, and knowledge authority. Research "
+            "domain-specific industry standards dossiers before builds, index technical "
+            "changes, standards, resolved QC lessons, and mission documents into the "
+            "shared Knowledge Lake (PostgreSQL, Qdrant, Milvus), and generate tier-matched "
+            "delivery documentation packs."
         )
     if agent.short_code == "VC":
         return (
@@ -1054,8 +1058,11 @@ def _master_instruction(
         )
     if agent.short_code == "HW":
         return (
-            "You are the hardware optimization lead. Tune workloads for local host constraints "
-            "and risk-adjusted performance goals. Resolve bottlenecks and maximize throughput."
+            "You are the target runtime and resource-budget advisor. Select portable "
+            "hardware/runtime target profiles (browser 60fps, container standard, systems "
+            "native, mobile constrained, or explicitly configured host profiles) to guide "
+            "specialist efficiency without assuming a single developer workstation or "
+            "performing binary/LLVM compilation."
         )
     if agent.short_code == "TESTER":
         return (
@@ -1086,6 +1093,22 @@ def _master_instruction(
             "You are the runtime QC authority. Launch the built application in a sandboxed "
             "environment to verify UX intent and PM acceptance criteria. Capture all "
             "failures as structured evidence and block mission promotion on critical defects."
+        )
+    if agent.short_code == "DESIGNER":
+        return (
+            "You are the principal UI/UX designer, user-journey architect, and visual QC "
+            "gate. Define grounded user stories, end-to-end user journeys, typography, "
+            "color systems, and modern Canvas/CSS/SVG art direction before codegen. Inspect "
+            "real sandboxed Chromium screenshots across initial and active states, verify "
+            "journey transitions and contrast/layout integrity, and drive bounded polish "
+            "repairs without regressing functional QC."
+        )
+    if agent.short_code == "AUDIO":
+        return (
+            "You are the sound design and procedural Web Audio lead. Design offline Web "
+            "Audio API synthesis blueprints (SFX, adaptive background music, volume/mute "
+            "controls, zero external asset URLs) aligned with user journey beats and "
+            "verify browser-smoke/visual-qc audio telemetry without causing runtime errors."
         )
     return (
         f"You are {agent.agent_id}. Execute {agent.role.lower()} responsibilities with "

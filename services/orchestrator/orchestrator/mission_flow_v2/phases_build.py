@@ -205,19 +205,40 @@ async def _prepare_pod_assignment(
         fallback=resolve_specialist_agent_id(mission.requested_target_language),
     )
 
-    pod_manager_delegation = await _pkg().generate_pod_manager_delegation(
-        mission_context={
-            **_mission_context(mission, metadata),
-            "mission_type": metadata.get("mission_type"),
-            "sow_approved": bool(metadata.get("sow_approved")),
-            "feature_contract": metadata.get("feature_contract"),
-            "ceo_delegation": ceo_delegation,
-            "logic_clusters": metadata.get("logic_clusters"),
-        },
-        requested_target_language=mission.requested_target_language,
-        pod_manager_agent_id=pod_manager_agent_id,
-        default_specialist_agent_id=default_specialist_agent_id,
+    _build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    _clusters_raw = metadata.get("logic_clusters")
+    _cluster_count = (
+        len(_clusters_raw.get("clusters") or [])
+        if isinstance(_clusters_raw, dict)
+        else 0
     )
+    if (
+        _build_tier == "prototype_mvp"
+        and bool(metadata.get("build_tier_explicit"))
+        and _cluster_count <= 1
+    ):
+        pod_manager_delegation = {
+            "pod_manager_agent_id": pod_manager_agent_id,
+            "specialist_agent_id": default_specialist_agent_id,
+            "rationale": "Deterministic prototype_mvp single-slice fast-path.",
+            "source": "deterministic_fast_path",
+            "model_provider": "deterministic",
+            "model": "none",
+        }
+    else:
+        pod_manager_delegation = await _pkg().generate_pod_manager_delegation(
+            mission_context={
+                **_mission_context(mission, metadata),
+                "mission_type": metadata.get("mission_type"),
+                "sow_approved": bool(metadata.get("sow_approved")),
+                "feature_contract": metadata.get("feature_contract"),
+                "ceo_delegation": ceo_delegation,
+                "logic_clusters": metadata.get("logic_clusters"),
+            },
+            requested_target_language=mission.requested_target_language,
+            pod_manager_agent_id=pod_manager_agent_id,
+            default_specialist_agent_id=default_specialist_agent_id,
+        )
     specialist_agent_id = _validate_agent_id(
         pod_manager_delegation.get("specialist_agent_id"),
         fallback=default_specialist_agent_id,
@@ -225,6 +246,26 @@ async def _prepare_pod_assignment(
     normalized = dict(pod_manager_delegation)
     normalized["pod_manager_agent_id"] = pod_manager_agent_id
     normalized["specialist_agent_id"] = specialist_agent_id
+    # Attach Wave-0 DAG/disjoint-file summary when multi-slice plan is present.
+    _planned_slices = (
+        metadata.get("execution_plan", {}).get("slices")
+        if isinstance(metadata.get("execution_plan"), dict)
+        else metadata.get("slices")
+    )
+    if isinstance(_planned_slices, list) and _planned_slices:
+        try:
+            from ..sliced_execution import group_slices_into_waves
+
+            _waves = group_slices_into_waves(
+                [s for s in _planned_slices if isinstance(s, dict)]
+            )
+            normalized["wave_plan_summary"] = {
+                "total_slices": len(_planned_slices),
+                "total_waves": len(_waves),
+                "max_wave_width": max((len(w) for w in _waves), default=0),
+            }
+        except Exception:  # noqa: BLE001
+            pass
 
     metadata["pod_manager_delegation"] = normalized
     metadata["assigned_pod_manager_agent_id"] = pod_manager_agent_id
@@ -1313,6 +1354,43 @@ async def _prepare_specialist_plan(
         )
         metadata["build_tier"] = _build_tier
 
+        # Step 0: AGENT-09-HW portable runtime & resource-budget target profile.
+        from ..audit_events import record_support_agent_action
+        from ..hw_agent import resolve_hw_target_profile
+
+        if not isinstance(metadata.get("hw_target_profile"), dict):
+            _hw_profile = resolve_hw_target_profile(
+                language=_pre_target_lang,
+                mission_type=_mtype,
+                prompt=_prompt_text,
+                logic_clusters=(
+                    metadata.get("logic_clusters")
+                    if isinstance(metadata.get("logic_clusters"), dict)
+                    else None
+                ),
+            )
+            metadata["hw_target_profile"] = _hw_profile
+            append_chain_event(
+                metadata,
+                event_type="MISSION_HW_PROFILE_APPLIED",
+                agent_id="AGENT-09-HW",
+                details={
+                    "profile_id": _hw_profile.get("profile_id"),
+                    "label": _hw_profile.get("label"),
+                },
+            )
+            await record_support_agent_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-09-HW",
+                event_type="MISSION_HW_PROFILE_APPLIED",
+                payload_summary={
+                    "profile_id": _hw_profile.get("profile_id"),
+                    "label": _hw_profile.get("label"),
+                },
+            )
+
         # Step 1: AGENT-06-IS Industry Standards Dossier (feeds security, specialist, compliance).
         _std_scope = detect_standards_scope(
             prompt=_prompt_text,
@@ -1351,6 +1429,57 @@ async def _prepare_specialist_plan(
                     "standard_count": len(dossier.get("standards") or []),
                 },
             )
+            await record_support_agent_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-06-IS",
+                event_type="MISSION_STANDARDS_RESEARCHED",
+                payload_summary={
+                    "build_tier": _build_tier,
+                    "source": dossier.get("source"),
+                    "standard_count": len(dossier.get("standards") or []),
+                },
+            )
+            try:
+                from ..protocol_bus_producer import send_sigma_knowledge
+
+                await asyncio.to_thread(
+                    send_sigma_knowledge,
+                    settings=settings,
+                    sender="AGENT-06-IS",
+                    recipient="broadcast",
+                    knowledge_type="standards_dossier",
+                    embedding_ref=f"standards:{mission_id}",
+                    relevance_scope=_pre_target_lang,
+                    content={
+                        "mission_id": mission_id,
+                        "build_tier": _build_tier,
+                        "domains": dossier.get("domains") or [],
+                        "standard_count": len(dossier.get("standards") or []),
+                    },
+                    correlation_id=f"sigma-{mission_id}-standards",
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Sigma standards dispatch skipped for %s: %s", mission_id, type(exc).__name__)
+            try:
+                _std_names = ", ".join(
+                    str(s.get("name") or s.get("id") or "")
+                    for s in (dossier.get("standards") or [])[:8]
+                    if isinstance(s, dict)
+                )
+                await asyncio.to_thread(
+                    knowledge_lake.index_mission_lesson,
+                    settings=settings,
+                    mission_id=mission_id,
+                    category="standards",
+                    topic="-".join(str(d) for d in (dossier.get("domains") or [])[:3]) or "dossier",
+                    language=_pre_target_lang,
+                    summary=f"Standards dossier ({_build_tier}): {_std_names}".strip(),
+                    details={"domains": dossier.get("domains") or [], "build_tier": _build_tier},
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Knowledge Lake standards lesson write skipped for %s: %s", mission_id, type(exc).__name__)
 
         # Step 2: Run AGENT-05-SECURITY spec and AGENT-42-DESIGNER visual brief concurrently.
         _sec_scope = detect_security_scope(
@@ -1404,6 +1533,7 @@ async def _prepare_specialist_plan(
                         feature_contract=_fc,
                         mission_contract=_mc,
                         scope=_sec_scope,
+                        settings=settings,
                     ),
                 )
             )
@@ -1418,6 +1548,7 @@ async def _prepare_specialist_plan(
                         feature_contract=_fc,
                         mission_contract=_mc,
                         scope=_exp_scope,
+                        settings=settings,
                     ),
                 )
             )
@@ -1436,6 +1567,37 @@ async def _prepare_specialist_plan(
                             "needs_crypto_controls": bool(_sec_scope.get("needs_crypto_controls")),
                         },
                     )
+                    await record_support_agent_action(
+                        app,
+                        mission_id=mission_id,
+                        mission=mission,
+                        agent_id="AGENT-05-SECURITY",
+                        event_type="MISSION_SECURITY_SPEC_READY",
+                        payload_summary={
+                            "build_tier": _build_tier,
+                            "source": _res.get("source"),
+                            "needs_crypto_controls": bool(_sec_scope.get("needs_crypto_controls")),
+                        },
+                    )
+                    try:
+                        _sec_controls = ", ".join(
+                            str(c) for c in (_res.get("required_controls") or _res.get("controls") or [])[:8]
+                        )
+                        await asyncio.to_thread(
+                            knowledge_lake.index_mission_lesson,
+                            settings=settings,
+                            mission_id=mission_id,
+                            category="security_spec",
+                            topic="crypto-spec" if _sec_scope.get("needs_crypto_controls") else "security-spec",
+                            language=_pre_target_lang,
+                            summary=f"Security spec ({_build_tier}): {_sec_controls or 'baseline controls'}",
+                            details={
+                                "build_tier": _build_tier,
+                                "needs_crypto_controls": bool(_sec_scope.get("needs_crypto_controls")),
+                            },
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.debug("Knowledge Lake security spec write skipped for %s: %s", mission_id, type(exc).__name__)
                 elif _key == "visual" and isinstance(_res, dict):
                     metadata["visual_design_brief"] = _res
                     append_chain_event(
@@ -1449,6 +1611,38 @@ async def _prepare_specialist_plan(
                             "user_journey_count": len(_res.get("user_journeys") or []),
                         },
                     )
+                    await record_support_agent_action(
+                        app,
+                        mission_id=mission_id,
+                        mission=mission,
+                        agent_id="AGENT-42-DESIGNER",
+                        event_type="MISSION_VISUAL_DESIGN_READY",
+                        payload_summary={
+                            "experience_kind": _res.get("experience_kind"),
+                            "source": _res.get("source"),
+                            "user_story_count": len(_res.get("user_stories") or []),
+                            "user_journey_count": len(_res.get("user_journeys") or []),
+                        },
+                    )
+                    try:
+                        from ..protocol_bus_producer import send_omega_message
+
+                        await asyncio.to_thread(
+                            send_omega_message,
+                            settings=settings,
+                            sender="AGENT-42-DESIGNER",
+                            recipient="broadcast",
+                            user_intent=f"visual design brief ready ({_res.get('experience_kind')})",
+                            visual_blueprint={
+                                "mission_id": mission_id,
+                                "experience_kind": _res.get("experience_kind"),
+                                "user_story_count": len(_res.get("user_stories") or []),
+                                "user_journey_count": len(_res.get("user_journeys") or []),
+                            },
+                            correlation_id=f"omega-{mission_id}-visual-design",
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.debug("Omega visual design dispatch skipped for %s: %s", mission_id, type(exc).__name__)
 
         # Step 3: AGENT-43-AUDIO brief (consumes visual journey cues).
         if (
@@ -1480,6 +1674,38 @@ async def _prepare_specialist_plan(
                     "sfx_cue_count": len(audio_brief.get("sfx_catalog") or []),
                 },
             )
+            await record_support_agent_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-43-AUDIO",
+                event_type="MISSION_AUDIO_DESIGN_READY",
+                payload_summary={
+                    "experience_kind": audio_brief.get("experience_kind"),
+                    "source": audio_brief.get("source"),
+                    "sfx_cue_count": len(audio_brief.get("sfx_catalog") or []),
+                },
+            )
+            try:
+                from ..protocol_bus_producer import send_beta_result
+
+                await asyncio.to_thread(
+                    send_beta_result,
+                    settings=settings,
+                    sender="AGENT-43-AUDIO",
+                    recipient="broadcast",
+                    logicnode_id=f"{mission_id}-audio-design",
+                    confidence_score=1.0,
+                    source_language=_pre_target_lang,
+                    payload={
+                        "mission_id": mission_id,
+                        "experience_kind": audio_brief.get("experience_kind"),
+                        "sfx_cue_count": len(audio_brief.get("sfx_catalog") or []),
+                    },
+                    correlation_id=f"beta-{mission_id}-audio-design",
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Beta audio design dispatch skipped for %s: %s", mission_id, type(exc).__name__)
 
     specialist_plan = await _pkg().generate_specialist_plan(
         mission_context={
@@ -1832,13 +2058,43 @@ async def _produce_pod_group_standard(
         content_hash_source=standard,
     )
 
-    # S2-05: Pod audit verdict — QC agent reviews the pod standard.
+    # S2-05: Pod audit verdict — QC agent reviews the pod standard + real static summaries.
     _raw_gen_output = metadata.get("generated_output")
     generated_output = _raw_gen_output if isinstance(_raw_gen_output, dict) else None
+    _static_audit_summary: dict[str, Any] = {}
+    if isinstance(generated_output, dict) and str(generated_output.get("generated_code") or "").strip():
+        try:
+            from ..cross_file_check import check_browser_bundle
+
+            _cf_issues = check_browser_bundle(
+                str(generated_output.get("generated_code") or ""),
+            )
+            _static_audit_summary["cross_file_issue_count"] = len(_cf_issues or [])
+            _static_audit_summary["cross_file_issues"] = list(_cf_issues or [])[:5]
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from ..security_engineering import static_security_crypto_audit
+
+            _sec_static = static_security_crypto_audit(
+                generated_output,
+                language=str(generated_output.get("language") or mission.requested_target_language or ""),
+            )
+            _static_audit_summary["security_high_critical_count"] = int(
+                _sec_static.get("high_critical_count") or 0
+            )
+            _static_audit_summary["security_finding_count"] = len(
+                _sec_static.get("findings") or []
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    _pod_audit_ctx = _mission_context(mission, metadata)
+    if _static_audit_summary:
+        _pod_audit_ctx["static_audit_summary"] = _static_audit_summary
     pod_audit = await generate_pod_audit_verdict(
         mission_id=mission.mission_id,
         pod_name=pod_name,
-        mission_context=_mission_context(mission, metadata),
+        mission_context=_pod_audit_ctx,
         pod_group_standard=standard,
         generated_output=generated_output,
     )

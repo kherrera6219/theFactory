@@ -435,37 +435,83 @@ async def _handle_delta_audit_verdict(message: dict[str, Any]) -> None:
         return
 
     audit_result = str(content.get("audit_result") or "").strip().lower()
+    verification_method = str(content.get("verification_method") or "").strip().lower()
     findings = content.get("findings") if isinstance(content.get("findings"), dict) else {}
+    corr_id = str(correlation.get("correlation_id") or "")
     mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
     if mission is None:
         LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
         return
 
     metadata = dict(mission.metadata) if isinstance(mission.metadata, dict) else {}
-    metadata[DELTA_AUDIT_GATE_KEY] = {
+    verdict_record = {
         "audit_result": audit_result,
         "passed": audit_result in _DELTA_PASS_RESULTS,
         "pod": findings.get("pod"),
         "verification_method": content.get("verification_method"),
         "tolerance_score": content.get("tolerance_score"),
         "consumed_at": datetime.now(UTC).isoformat(),
-        "correlation_id": correlation.get("correlation_id"),
+        "correlation_id": corr_id or None,
     }
+    # Keep non-pod-audit Support Ring verdicts (security-qc / visual-qc) isolated
+    # so they never clobber the pod-audit DELTA_AUDIT_GATE_KEY used by EDCP-02a.
+    support_kind: str | None = None
+    if corr_id.endswith("-security-qc") or verification_method == "security_qc":
+        support_kind = "security_qc"
+    elif corr_id.endswith("-visual-qc") or verification_method == "visual_qc":
+        support_kind = "visual_qc"
+    if support_kind is not None:
+        support_verdicts = (
+            dict(metadata["support_delta_verdicts"])
+            if isinstance(metadata.get("support_delta_verdicts"), dict)
+            else {}
+        )
+        support_verdicts[support_kind] = verdict_record
+        metadata["support_delta_verdicts"] = support_verdicts
+    else:
+        metadata[DELTA_AUDIT_GATE_KEY] = verdict_record
     await asyncio.to_thread(storage.update_mission_metadata, settings, mission_id, metadata)
     LOGGER.info(
-        "Delta audit verdict consumed: mission=%s result=%s passed=%s",
+        "Delta audit verdict consumed: mission=%s kind=%s result=%s passed=%s",
         mission_id,
+        support_kind or "pod_audit",
         audit_result or "<empty>",
-        metadata[DELTA_AUDIT_GATE_KEY]["passed"],
+        verdict_record["passed"],
+    )
+
+
+async def _handle_rho_traffic_control(message: dict[str, Any]) -> None:
+    """Rho lane handler: apply AGENT-03-BROKER rate-limit/throttle directives."""
+    from .broker_throttle import record_rho_throttle  # noqa: PLC0415
+
+    payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+    action = str(payload.get("rate_limit_action") or "").strip()
+    target = str(payload.get("agent_target") or "global").strip() or "global"
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    if not action:
+        LOGGER.debug("Rho traffic-control message without rate_limit_action; ignoring")
+        return
+    result = record_rho_throttle(
+        rate_limit_action=action,
+        agent_target=target,
+        metadata=meta,
+    )
+    LOGGER.info(
+        "Rho traffic-control consumed: target=%s action=%s active=%s max_workers=%s",
+        target,
+        action,
+        result.get("active"),
+        result.get("max_workers"),
     )
 
 
 async def protocol_bus_consumer_loop(app: FastAPI) -> None:
     """Run the Protocol Bus consumer, restarting it if the Redis client rotates.
 
-    Subscribes the orchestrator to the Sigma lane (knowledge-ready events). The
-    consumer is resilient: it waits for the async Redis client to be ready and
-    restarts on transient failures without crashing the lifespan.
+    Subscribes the orchestrator to the Sigma (knowledge-ready), Delta (audit
+    verdicts), and Rho (traffic-control throttling) lanes. The consumer is
+    resilient: it waits for the async Redis client to be ready and restarts on
+    transient failures without crashing the lifespan.
     """
     from .protocol_bus_consumer import ProtocolBusConsumer  # noqa: PLC0415
 
@@ -480,6 +526,8 @@ async def protocol_bus_consumer_loop(app: FastAPI) -> None:
         # _advance_verified_to_complete refuses COMPLETE without a consumed
         # verdict, so a down consumer blocks rather than silently completes.
         "delta": _handle_delta_audit_verdict,
+        # Rho activates AGENT-03-BROKER concurrency backoff on HTTP 429 bursts.
+        "rho": _handle_rho_traffic_control,
     }
 
     while True:

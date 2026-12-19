@@ -270,7 +270,122 @@ def index_documentation(
         payload=payload,
         created_at=created_at,
     )
+    _mirror_to_milvus(
+        settings=settings,
+        knowledge_id=knowledge_id,
+        payload=payload,
+        created_at=created_at,
+    )
     return True
+
+
+def index_mission_lesson(
+    *,
+    settings: Any,
+    mission_id: str,
+    category: str,
+    topic: str,
+    language: str,
+    summary: str,
+    details: dict[str, Any] | None = None,
+) -> bool:
+    """Persist a reusable Support Ring lesson into PostgreSQL + Qdrant + Milvus.
+
+    Used to feed Standards Dossiers (AGENT-06-IS), Security Specs
+    (AGENT-05-SECURITY), and resolved QC repair lessons (AGENT-41-RQCA /
+    AGENT-05-SECURITY) back into the shared Knowledge Lake.
+    """
+    import hashlib
+    from datetime import UTC, datetime
+
+    cat = str(category or "lesson").strip().lower().replace(" ", "_")
+    lang = str(language or "general").strip().lower()
+    slug = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(topic or mission_id))[:48].strip("_") or "item"
+    knowledge_id = f"lesson.{cat}.{lang}.{mission_id[:16]}.{slug}"
+    combined_text = str(summary or "").strip()
+    if not combined_text:
+        return False
+    payload = {
+        "language": lang,
+        "category": cat,
+        "kind": "mission_lesson",
+        "mission_id": mission_id,
+        "topic": slug,
+        "combined_text": combined_text[:4000],
+        "details": details if isinstance(details, dict) else {},
+        "hash": hashlib.sha256(combined_text.encode("utf-8")).hexdigest()[:16],
+    }
+    created_at = datetime.now(UTC).isoformat()
+    try:
+        upsert_knowledge(
+            settings,
+            _KNOWLEDGE_LAKE_ID,
+            knowledge_id,
+            payload,
+            created_at,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("knowledge_lake.index_mission_lesson failed for %s: %s", knowledge_id, exc)
+        return False
+
+    _mirror_to_qdrant(
+        settings=settings,
+        knowledge_id=knowledge_id,
+        payload=payload,
+        created_at=created_at,
+    )
+    _mirror_to_milvus(
+        settings=settings,
+        knowledge_id=knowledge_id,
+        payload=payload,
+        created_at=created_at,
+    )
+    return True
+
+
+def query_agent_context(
+    *,
+    settings: Any,
+    language: str,
+    query: str,
+    categories: list[str] | None = None,
+    top_k: int = 4,
+    max_chars: int = 1800,
+) -> str:
+    """Return compact Knowledge Lake guidance (docs + lessons) for Support Ring agents."""
+    if settings is None or not str(query or "").strip():
+        return ""
+    try:
+        hits = query_documentation(
+            settings=settings,
+            language=str(language or "general"),
+            concept=str(query),
+            top_k=max(1, min(int(top_k or 4), 10)),
+            hybrid=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("knowledge_lake.query_agent_context error: %s", exc)
+        return ""
+    allowed_cats = {c.strip().lower() for c in categories} if categories else None
+    lines: list[str] = []
+    for item in hits:
+        if not isinstance(item, dict):
+            continue
+        content = item.get("content") if isinstance(item.get("content"), dict) else {}
+        if allowed_cats is not None:
+            cat = str(content.get("category") or content.get("kind") or "").strip().lower()
+            if cat and cat not in allowed_cats and content.get("kind") != "documentation":
+                continue
+        text = str(content.get("combined_text") or "").strip()
+        if not text:
+            continue
+        kid = str(item.get("knowledge_id") or "")
+        snippet = text[:420] + ("..." if len(text) > 420 else "")
+        lines.append(f"- [{kid}] {snippet}")
+    merged = "\n".join(lines)
+    if len(merged) > max_chars:
+        merged = merged[:max_chars] + "..."
+    return merged
 
 
 def get_language_context(
@@ -472,9 +587,12 @@ def _embedding_key_available(settings: Any) -> bool:
 
 
 def _semantic_search_enabled(settings: Any) -> bool:
-    """True only when a real embedding provider, Qdrant, and a valid API key are all available."""
+    """True when a real embedding provider, API key, and Qdrant or Milvus are available."""
+    vector_backend_enabled = _qdrant_enabled(settings) or bool(
+        getattr(settings, "milvus_enabled", False)
+    )
     return (
-        _qdrant_enabled(settings)
+        vector_backend_enabled
         and _embedding_provider(settings) in {"gemini", "openai"}
         and _embedding_key_available(settings)
     )
@@ -530,7 +648,7 @@ def _mirror_to_qdrant(
     enabled. Never raises — Qdrant is a secondary index, not the source of
     truth, so a mirror failure must not fail the PostgreSQL write.
     """
-    if not _semantic_search_enabled(settings):
+    if not (_qdrant_enabled(settings) and _semantic_search_enabled(settings)):
         return
     try:
         from .qdrant_store import upsert_knowledge as qdrant_upsert
@@ -539,6 +657,25 @@ def _mirror_to_qdrant(
         LOGGER.debug("knowledge_lake: mirrored %s to Qdrant", knowledge_id)
     except Exception as exc:
         LOGGER.warning("knowledge_lake: Qdrant mirror failed for %s: %s", knowledge_id, exc)
+
+
+def _mirror_to_milvus(
+    *,
+    settings: Any,
+    knowledge_id: str,
+    payload: dict[str, Any],
+    created_at: str,
+) -> None:
+    """Best-effort mirror of a knowledge chunk to Milvus for redundant vector search."""
+    if not (bool(getattr(settings, "milvus_enabled", False)) and _semantic_search_enabled(settings)):
+        return
+    try:
+        from .milvus_store import upsert_knowledge as milvus_upsert
+
+        milvus_upsert(settings, _KNOWLEDGE_LAKE_ID, knowledge_id, payload, created_at)
+        LOGGER.debug("knowledge_lake: mirrored %s to Milvus", knowledge_id)
+    except Exception as exc:
+        LOGGER.warning("knowledge_lake: Milvus mirror failed for %s: %s", knowledge_id, exc)
 
 
 def _protocol_bus_url(settings: Any) -> str | None:
@@ -567,6 +704,57 @@ def _protocol_bus_api_key(settings: Any) -> str:
     )
 
 
+def _milvus_vector_search(
+    *,
+    settings: Any,
+    language_key: str,
+    concept_key: str,
+    top_k: int,
+) -> list[dict[str, Any]]:
+    """Fallback vector search over mirrored Milvus knowledge collection."""
+    if not getattr(settings, "milvus_enabled", False):
+        return []
+    try:
+        from .knowledge_embeddings import vector_for_content
+        from .milvus_store import search_knowledge as milvus_search
+
+        vec_size = int(getattr(settings, "milvus_vector_size", 0) or getattr(settings, "qdrant_vector_size", 768))
+        query_vector = vector_for_content(
+            settings,
+            mission_id=_KNOWLEDGE_LAKE_ID,
+            knowledge_id=f"query.{language_key}.{concept_key}",
+            content={"combined_text": concept_key},
+            vector_size=vec_size,
+            task_type="RETRIEVAL_QUERY",
+        )
+        rows = milvus_search(
+            settings,
+            query_vector,
+            mission_id=_KNOWLEDGE_LAKE_ID,
+            top_k=max(top_k * 2, top_k),
+        )
+        filtered: list[dict[str, Any]] = []
+        for item in rows:
+            content = item.get("content") if isinstance(item.get("content"), dict) else {}
+            item_lang = str(content.get("language") or "").strip().lower()
+            if language_key and item_lang and item_lang != language_key:
+                continue
+            filtered.append(
+                {
+                    "knowledge_id": str(item.get("knowledge_id", "")),
+                    "content": content,
+                    "score": float(item.get("score", 0.0)),
+                    "backend": "milvus",
+                }
+            )
+            if len(filtered) >= top_k:
+                break
+        return filtered
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("knowledge_lake._milvus_vector_search error: %s", exc)
+        return []
+
+
 def _vector_search(
     *,
     settings: Any,
@@ -574,62 +762,67 @@ def _vector_search(
     concept_key: str,
     top_k: int,
 ) -> list[dict[str, Any]]:
-    """Query Qdrant /query endpoint with a deterministic concept vector."""
-    try:
-        from .knowledge_embeddings import vector_for_content
-        from .qdrant_store import _request_json, ensure_collection
+    """Query Qdrant /points/search, falling back to Milvus when disabled/empty/failing."""
+    if getattr(settings, "qdrant_enabled", False):
+        try:
+            from .knowledge_embeddings import vector_for_content
+            from .qdrant_store import _request_json, ensure_collection
 
-        ensure_collection(settings)
-        query_vector = vector_for_content(
-            settings,
-            mission_id=_KNOWLEDGE_LAKE_ID,
-            knowledge_id=f"query.{language_key}.{concept_key}",
-            content={"combined_text": concept_key},
-            vector_size=settings.qdrant_vector_size,
-            task_type="RETRIEVAL_QUERY",
-        )
-        response = _request_json(
-            settings,
-            "POST",
-            f"/collections/{settings.qdrant_collection}/points/search",
-            payload={
-                "vector": query_vector,
-                "limit": top_k,
-                "with_payload": True,
-                "filter": {
-                    "must": [
-                        {"key": "mission_id", "match": {"value": _KNOWLEDGE_LAKE_ID}},
-                        {"key": "content.language", "match": {"value": language_key}},
-                    ]
+            ensure_collection(settings)
+            query_vector = vector_for_content(
+                settings,
+                mission_id=_KNOWLEDGE_LAKE_ID,
+                knowledge_id=f"query.{language_key}.{concept_key}",
+                content={"combined_text": concept_key},
+                vector_size=settings.qdrant_vector_size,
+                task_type="RETRIEVAL_QUERY",
+            )
+            response = _request_json(
+                settings,
+                "POST",
+                f"/collections/{settings.qdrant_collection}/points/search",
+                payload={
+                    "vector": query_vector,
+                    "limit": top_k,
+                    "with_payload": True,
+                    "filter": {
+                        "must": [
+                            {"key": "mission_id", "match": {"value": _KNOWLEDGE_LAKE_ID}},
+                            {"key": "content.language", "match": {"value": language_key}},
+                        ]
+                    },
                 },
-            },
-        )
-        results = response.get("result", [])
-        if not isinstance(results, list) or not results:
-            return []
+            )
+            results = response.get("result", [])
+            if isinstance(results, list) and results:
+                output: list[dict[str, Any]] = []
+                for hit in results:
+                    if not isinstance(hit, dict):
+                        continue
+                    payload = hit.get("payload") or {}
+                    content = payload.get("content") or {}
+                    if isinstance(content, str):
+                        import json as _json
+                        try:
+                            content = _json.loads(content)
+                        except Exception:
+                            content = {}
+                    output.append({
+                        "knowledge_id": str(payload.get("knowledge_id", "")),
+                        "content": content,
+                        "score": float(hit.get("score", 0.0)),
+                    })
+                if output:
+                    return output
+        except Exception as exc:
+            LOGGER.debug("knowledge_lake._vector_search Qdrant error: %s", exc)
 
-        output: list[dict[str, Any]] = []
-        for hit in results:
-            if not isinstance(hit, dict):
-                continue
-            payload = hit.get("payload") or {}
-            content = payload.get("content") or {}
-            if isinstance(content, str):
-                import json as _json
-                try:
-                    content = _json.loads(content)
-                except Exception:
-                    content = {}
-            output.append({
-                "knowledge_id": str(payload.get("knowledge_id", "")),
-                "content": content,
-                "score": float(hit.get("score", 0.0)),
-            })
-        return output
-
-    except Exception as exc:
-        LOGGER.debug("knowledge_lake._vector_search error: %s", exc)
-        return []
+    return _milvus_vector_search(
+        settings=settings,
+        language_key=language_key,
+        concept_key=concept_key,
+        top_k=top_k,
+    )
 
 
 def _keyword_search(

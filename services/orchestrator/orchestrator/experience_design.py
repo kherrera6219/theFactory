@@ -439,6 +439,7 @@ async def generate_visual_design_brief(
     feature_contract: dict[str, Any] | None = None,
     mission_contract: dict[str, Any] | None = None,
     scope: dict[str, Any] | None = None,
+    settings: Any = None,
 ) -> dict[str, Any]:
     """Generate User Stories, User Journeys, and Visual/Graphics Brief via AGENT-42-DESIGNER."""
     resolved_scope = scope or detect_experience_scope(
@@ -469,8 +470,22 @@ async def generate_visual_design_brief(
             },
             ensure_ascii=True,
         )[:3000]
+        kl_context = ""
+        if settings is not None:
+            import asyncio
+
+            from .knowledge_lake import query_agent_context
+
+            kl_context = await asyncio.to_thread(
+                query_agent_context,
+                settings=settings,
+                language=target_language,
+                query=f"ux design visual {prompt[:160]}",
+                categories=["qc_repair_lesson", "documentation"],
+            )
         llm_prompt = (
-            "You are AGENT-42-DESIGNER, Principal UI/UX, User Journey, Graphics & Visual QC Lead.\n"
+            (f"Knowledge Lake context:\n{kl_context}\n\n" if kl_context else "")
+            + "You are AGENT-42-DESIGNER, Principal UI/UX, User Journey, Graphics & Visual QC Lead.\n"
             "Return ONLY a JSON object with keys:\n"
             "  art_direction_summary (string),\n"
             "  user_stories (array of {id, persona, goal, benefit, states, acceptance_criteria}),\n"

@@ -278,10 +278,13 @@ def _save_screenshots(
     *,
     output_dir: Path | None,
     mission_id: str,
-) -> tuple[list[str], list[tuple[str, str, str]]]:
-    """Persist JPEGs under ``<output_dir>/.visual-qc/<mission_id>/`` and return safe paths + inline tuples."""
+    settings: Any = None,
+) -> tuple[list[str], list[tuple[str, str, str]], list[dict[str, Any]]]:
+    """Persist JPEGs under ``<output_dir>/.visual-qc/<mission_id>/`` and mirror to SeaweedFS/S3."""
     saved_paths: list[str] = []
     inline_items: list[tuple[str, str, str]] = []
+    object_refs: list[dict[str, Any]] = []
+    safe_mission = re.sub(r"[^a-zA-Z0-9_-]", "", mission_id)
     for idx, item in enumerate(screenshots[:3]):
         if not isinstance(item, dict):
             continue
@@ -297,17 +300,32 @@ def _save_screenshots(
         if not raw_bytes or len(raw_bytes) > _MAX_SCREENSHOT_BYTES:
             continue
         inline_items.append((label, mime, b64))
+        ext = ".png" if "png" in mime else ".jpg"
         if output_dir is not None:
-            dest_dir = output_dir / ".visual-qc" / re.sub(r"[^a-zA-Z0-9_-]", "", mission_id)
+            dest_dir = output_dir / ".visual-qc" / safe_mission
             try:
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                ext = ".png" if "png" in mime else ".jpg"
                 dest = dest_dir / f"{label}{ext}"
                 dest.write_bytes(raw_bytes)
                 saved_paths.append(str(dest))
             except OSError as exc:
                 LOGGER.warning("could not persist visual QC screenshot %s: %s", label, exc)
-    return saved_paths, inline_items
+        if settings is not None and bool(getattr(settings, "object_storage_enabled", False)):
+            try:
+                from .object_store import put_object
+
+                obj_key = f"visual-qc/{safe_mission}/{label}{ext}"
+                ref = put_object(
+                    settings,
+                    obj_key,
+                    raw_bytes,
+                    content_type=mime,
+                    metadata={"mission_id": mission_id, "label": label},
+                )
+                object_refs.append({"label": label, **ref})
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("could not mirror visual QC screenshot %s to object storage: %s", label, type(exc).__name__)
+    return saved_paths, inline_items, object_refs
 
 
 def _deterministic_evaluation(
@@ -437,13 +455,15 @@ async def review_visual_and_audio_quality(
     audio_brief: dict[str, Any] | None = None,
     generated_output: dict[str, Any] | None = None,
     output_dir: Path | None = None,
+    settings: Any = None,
 ) -> dict[str, Any]:
     """Grade screenshots, UX journeys, and audio telemetry via AGENT-42-DESIGNER."""
-    saved_paths, inline_images = await asyncio.to_thread(
+    saved_paths, inline_images, object_refs = await asyncio.to_thread(
         _save_screenshots,
         telemetry.get("screenshots") if isinstance(telemetry.get("screenshots"), list) else [],
         output_dir=output_dir,
         mission_id=mission_id,
+        settings=settings,
     )
     det = _deterministic_evaluation(
         telemetry=telemetry,
@@ -542,6 +562,7 @@ async def review_visual_and_audio_quality(
         "capture_mode": telemetry.get("capture_mode") or "static_audit",
         "page": telemetry.get("page"),
         "screenshot_files": saved_paths,
+        "object_storage_refs": object_refs,
         "user_story_count": len((visual_brief or {}).get("user_stories") or []),
         "user_journey_count": len((visual_brief or {}).get("user_journeys") or []),
         "mute_control_detected": bool(audio.get("muteControlDetected")),
@@ -579,6 +600,7 @@ async def run_visual_audio_qc(
         audio_brief=audio_brief,
         generated_output=generated_output,
         output_dir=output_dir,
+        settings=settings,
     )
 
 

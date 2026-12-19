@@ -199,3 +199,54 @@ def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict
 
     records.sort(key=lambda item: item.get("created_at", ""), reverse=True)
     return records[:query_limit]
+
+
+def search_knowledge(
+    settings: Settings,
+    query_vector: list[float],
+    *,
+    mission_id: str | None = None,
+    top_k: int = 5,
+) -> list[dict[str, Any]]:
+    """Cosine vector search over the mirrored Milvus knowledge collection."""
+    if not settings.milvus_enabled or not query_vector:
+        return []
+    ensure_collection(settings)
+    client = _client(settings)
+    timeout = _rpc_timeout(settings)
+    limit = max(1, min(int(top_k or 5), 50))
+    search_kwargs: dict[str, Any] = {
+        "collection_name": settings.milvus_collection,
+        "data": [query_vector],
+        "limit": limit,
+        "output_fields": ["mission_id", "knowledge_id", "content", "created_at"],
+    }
+    if mission_id:
+        search_kwargs["filter"] = f'mission_id == "{_escape_filter_value(mission_id)}"'
+    if timeout is not None:
+        search_kwargs["timeout"] = timeout
+    raw_results = client.search(**search_kwargs)
+    hits = raw_results[0] if isinstance(raw_results, list) and raw_results else []
+    if not isinstance(hits, list):
+        return []
+
+    records: list[dict[str, Any]] = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        entity = hit.get("entity") if isinstance(hit.get("entity"), dict) else hit
+        record = _payload_to_record(entity)
+        score = hit.get("distance")
+        if score is None:
+            score = hit.get("score", 0.0)
+        records.append(
+            {
+                "mission_id": record["mission_id"],
+                "knowledge_id": record["knowledge_id"],
+                "content": record["content"],
+                "created_at": record["created_at"],
+                "score": float(score or 0.0),
+                "backend": "milvus",
+            }
+        )
+    return records

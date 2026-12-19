@@ -452,3 +452,104 @@ async def release_mission_spend_reservation(mission_id: str, reservation_id: str
         inflight_map.pop(reservation_id, None)
         if not inflight_map:
             _INFLIGHT_RESERVATIONS.pop(mid, None)
+
+
+# ---------------------------------------------------------------------------
+# AGENT-04-ACCOUNTANT budget warnings & cost-efficiency reporting
+# ---------------------------------------------------------------------------
+
+def evaluate_mission_budget_status(
+    usage_summary: dict[str, Any] | None,
+    *,
+    cap_usd: float | None = None,
+    warn_threshold_pct: float = 75.0,
+) -> dict[str, Any]:
+    """Evaluate mission spend against its cap and flag warnings at >= 75%."""
+    usage = usage_summary if isinstance(usage_summary, dict) else {}
+    raw_cost = usage.get("estimated_cost_usd")
+    spent_usd = float(raw_cost) if raw_cost is not None else 0.0
+    effective_cap = float(cap_usd) if cap_usd is not None and float(cap_usd) > 0 else None
+    pct_used = round((spent_usd / effective_cap) * 100.0, 2) if effective_cap else None
+    warning = bool(pct_used is not None and pct_used >= float(warn_threshold_pct))
+    exceeded = bool(pct_used is not None and pct_used >= 100.0)
+    status = "exceeded" if exceeded else ("warning" if warning else "ok")
+    return {
+        "agent_id": "AGENT-04-ACCOUNTANT",
+        "spent_usd": round(spent_usd, 6),
+        "cap_usd": round(effective_cap, 6) if effective_cap is not None else None,
+        "pct_used": pct_used,
+        "warn_threshold_pct": float(warn_threshold_pct),
+        "warning": warning,
+        "exceeded": exceeded,
+        "status": status,
+        "unknown_pricing_count": int(usage.get("unknown_pricing_count") or 0),
+    }
+
+
+def build_cost_efficiency_report(
+    *,
+    mission_id: str,
+    usage_summary: dict[str, Any] | None,
+    cap_usd: float | None = None,
+    estimated_cost_usd: float | None = None,
+) -> dict[str, Any]:
+    """Build AGENT-04-ACCOUNTANT delivery cost-efficiency summary."""
+    usage = usage_summary if isinstance(usage_summary, dict) else {}
+    budget = evaluate_mission_budget_status(usage, cap_usd=cap_usd)
+    by_agent = [row for row in (usage.get("by_agent") or []) if isinstance(row, dict)]
+    by_agent_sorted = sorted(
+        by_agent,
+        key=lambda r: float(r.get("cost_usd") or 0.0),
+        reverse=True,
+    )
+    top_spenders = [
+        {
+            "agent_id": str(r.get("agent_id") or "unknown"),
+            "provider": str(r.get("provider") or ""),
+            "model": str(r.get("model") or ""),
+            "cost_usd": round(float(r.get("cost_usd") or 0.0), 6)
+            if r.get("cost_usd") is not None
+            else None,
+            "input_tokens": int(r.get("input_tokens") or 0),
+            "output_tokens": int(r.get("output_tokens") or 0),
+        }
+        for r in by_agent_sorted[:5]
+    ]
+    total_cost = budget["spent_usd"]
+    total_tokens = int(usage.get("total_tokens") or 0)
+    call_count = int(usage.get("call_count") or 0)
+    cost_per_1k_tokens = (
+        round((total_cost / total_tokens) * 1000.0, 6) if total_tokens > 0 else 0.0
+    )
+    variance_usd = (
+        round(total_cost - float(estimated_cost_usd), 6)
+        if estimated_cost_usd is not None
+        else None
+    )
+    recommendations: list[str] = []
+    if budget["exceeded"]:
+        recommendations.append("Mission exceeded configured budget cap; review retry/repair loops.")
+    elif budget["warning"]:
+        recommendations.append(
+            f"Mission reached {budget['pct_used']}% of cap; consider smaller slice scope or Hydrogen routing for helper steps."
+        )
+    if int(usage.get("unknown_pricing_count") or 0) > 0:
+        recommendations.append("One or more model calls lacked pricing metadata; update _PRICING table.")
+    if call_count >= 20 and total_tokens > 0:
+        recommendations.append("High call count observed; check whether slice batching or cached context can reduce turns.")
+    return {
+        "schema_version": "1.0.0",
+        "agent_id": "AGENT-04-ACCOUNTANT",
+        "mission_id": mission_id,
+        "total_cost_usd": total_cost,
+        "estimated_sow_cost_usd": (
+            round(float(estimated_cost_usd), 6) if estimated_cost_usd is not None else None
+        ),
+        "variance_usd": variance_usd,
+        "total_tokens": total_tokens,
+        "call_count": call_count,
+        "cost_per_1k_tokens_usd": cost_per_1k_tokens,
+        "budget_status": budget,
+        "top_spenders": top_spenders,
+        "recommendations": recommendations,
+    }

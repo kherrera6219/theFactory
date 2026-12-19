@@ -147,6 +147,88 @@ async def _prepare_delivery_summary(
         feature_contract=metadata.get("feature_contract") or {},
     )
 
+    # Phase 4 pre-analysis gates: AGENT-08-COMPLIANCE license scan & AGENT-40-TESTDATA boundary vectors.
+    from ..audit_events import record_support_agent_action as _record_sa
+
+    _deliv_build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    _deliv_output_mode = str(metadata.get("output_mode") or "").strip().upper()
+    _deliv_lang = str(
+        (generated_output or {}).get("language")
+        or mission.requested_target_language
+        or "python"
+    ).strip().lower()
+
+    _license_scan: dict[str, Any] | None = None
+    if _deliv_output_mode != "ANALYZE_ONLY" and isinstance(generated_output, dict):
+        try:
+            from ..compliance_scanner import scan_license_compliance
+
+            _license_scan = scan_license_compliance(generated_output, build_tier=_deliv_build_tier)
+            metadata["license_compliance_report"] = _license_scan
+            append_chain_event(
+                metadata,
+                event_type="MISSION_LICENSE_COMPLIANCE_CHECKED",
+                agent_id="AGENT-08-COMPLIANCE",
+                details={
+                    "build_tier": _deliv_build_tier,
+                    "manifests_scanned": _license_scan.get("manifests_scanned") or [],
+                    "conflict_count": _license_scan.get("conflict_count", 0),
+                    "passed": bool(_license_scan.get("passed", True)),
+                },
+            )
+            await _record_sa(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-08-COMPLIANCE",
+                event_type="MISSION_LICENSE_COMPLIANCE_CHECKED",
+                status="SUCCESS" if _license_scan.get("passed", True) else "WARNING",
+                payload_summary={
+                    "conflict_count": _license_scan.get("conflict_count", 0),
+                    "passed": bool(_license_scan.get("passed", True)),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("license compliance scan skipped for %s: %s", mission.mission_id, type(exc).__name__)
+
+    _boundary_vectors: dict[str, Any] | None = None
+    if _deliv_build_tier in {"full_v1", "enterprise_grade"} and _deliv_output_mode != "ANALYZE_ONLY":
+        try:
+            from ..testdata_agent import generate_boundary_test_vectors
+
+            _boundary_vectors = generate_boundary_test_vectors(
+                language=_deliv_lang,
+                prompt=str(mission_context.get("prompt") or mission_context.get("user_prompt") or ""),
+                feature_contract=(
+                    metadata.get("feature_contract")
+                    if isinstance(metadata.get("feature_contract"), dict)
+                    else None
+                ),
+            )
+            metadata["boundary_test_vectors"] = _boundary_vectors
+            append_chain_event(
+                metadata,
+                event_type="MISSION_TESTDATA_VECTORS_READY",
+                agent_id="AGENT-40-TESTDATA",
+                details={
+                    "language": _deliv_lang,
+                    "vector_count": _boundary_vectors.get("vector_count", 0),
+                },
+            )
+            await _record_sa(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-40-TESTDATA",
+                event_type="MISSION_TESTDATA_VECTORS_READY",
+                payload_summary={
+                    "language": _deliv_lang,
+                    "vector_count": _boundary_vectors.get("vector_count", 0),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("boundary test vectors skipped for %s: %s", mission.mission_id, type(exc).__name__)
+
     # Run independent delivery analyses concurrently (Security, VC, Tester, Compliance).
     _delivery_tasks: list[tuple[str, Any]] = []
     if not isinstance(metadata.get("security_analysis"), dict):
@@ -183,7 +265,10 @@ async def _prepare_delivery_summary(
                 "tests",
                 generate_integration_tests(
                     mission_id=mission.mission_id,
-                    mission_context=mission_context,
+                    mission_context={
+                        **mission_context,
+                        **({"boundary_test_vectors": _boundary_vectors} if _boundary_vectors else {}),
+                    },
                     generated_output=generated_output,
                     mission_contract=mission_contract,
                 ),
@@ -198,6 +283,7 @@ async def _prepare_delivery_summary(
                     mission_context={
                         **mission_context,
                         "standards_dossier": metadata.get("standards_dossier"),
+                        **({"license_scan": _license_scan} if _license_scan else {}),
                     },
                     generated_output=generated_output,
                     mission_contract=mission_contract,
@@ -205,6 +291,8 @@ async def _prepare_delivery_summary(
             )
         )
     if _delivery_tasks:
+        from ..audit_events import record_support_agent_action
+
         _delivery_results = await asyncio.gather(*(coro for _k, coro in _delivery_tasks))
         for (_task_key, _), _task_res in zip(_delivery_tasks, _delivery_results, strict=True):
             if _task_key == "security":
@@ -221,6 +309,17 @@ async def _prepare_delivery_summary(
                         "source": _task_res.get("source"),
                     },
                 )
+                await record_support_agent_action(
+                    app,
+                    mission_id=mission.mission_id,
+                    mission=mission,
+                    agent_id="AGENT-05-SECURITY",
+                    event_type="MISSION_SECURITY_ANALYSIS_COMPLETE",
+                    payload_summary={
+                        "risk_level": _task_res.get("risk_level"),
+                        "passed": _task_res.get("passed"),
+                    },
+                )
             elif _task_key == "vc":
                 metadata["vc_commit_strategy"] = _task_res
                 append_chain_event(
@@ -231,6 +330,17 @@ async def _prepare_delivery_summary(
                         "conventional_type": _task_res.get("conventional_type"),
                         "branch_name": _task_res.get("branch_name"),
                         "source": _task_res.get("source"),
+                    },
+                )
+                await record_support_agent_action(
+                    app,
+                    mission_id=mission.mission_id,
+                    mission=mission,
+                    agent_id="AGENT-07-VC",
+                    event_type="MISSION_VC_COMMIT_STRATEGY_READY",
+                    payload_summary={
+                        "conventional_type": _task_res.get("conventional_type"),
+                        "branch_name": _task_res.get("branch_name"),
                     },
                 )
             elif _task_key == "tests":
@@ -246,7 +356,31 @@ async def _prepare_delivery_summary(
                         "source": _task_res.get("source"),
                     },
                 )
+                await record_support_agent_action(
+                    app,
+                    mission_id=mission.mission_id,
+                    mission=mission,
+                    agent_id="AGENT-10-TESTER",
+                    event_type="MISSION_INTEGRATION_TESTS_GENERATED",
+                    payload_summary={
+                        "test_filename": _task_res.get("test_filename"),
+                        "test_case_count": len(_task_res.get("test_cases") or []),
+                    },
+                )
             elif _task_key == "compliance":
+                if (
+                    isinstance(_task_res, dict)
+                    and _deliv_build_tier == "enterprise_grade"
+                    and isinstance(_license_scan, dict)
+                    and _license_scan.get("has_conflicts")
+                ):
+                    _task_res = dict(_task_res)
+                    _task_res["passed"] = False
+                    _notes = list(_task_res.get("regulatory_notes") or [])
+                    _notes.append(
+                        f"License compliance scan found {_license_scan.get('conflict_count', 0)} conflict(s) on enterprise_grade build."
+                    )
+                    _task_res["regulatory_notes"] = _notes
                 metadata["compliance_assessment"] = _task_res
                 append_chain_event(
                     metadata,
@@ -257,6 +391,17 @@ async def _prepare_delivery_summary(
                         "passed": _task_res.get("passed"),
                         "note_count": len(_task_res.get("regulatory_notes") or []),
                         "source": _task_res.get("source"),
+                    },
+                )
+                await record_support_agent_action(
+                    app,
+                    mission_id=mission.mission_id,
+                    mission=mission,
+                    agent_id="AGENT-08-COMPLIANCE",
+                    event_type="MISSION_COMPLIANCE_ASSESSMENT_COMPLETE",
+                    payload_summary={
+                        "compliance_status": _task_res.get("compliance_status"),
+                        "passed": _task_res.get("passed"),
                     },
                 )
 
@@ -270,13 +415,74 @@ async def _prepare_delivery_summary(
             details={"clarification_length": len(str(pm_clarification))},
         )
 
-    # S2-08: Write llm_usage_summary from cost ledger into metadata at delivery.
+    # S2-08: Write llm_usage_summary from cost ledger into metadata at delivery
+    # and emit AGENT-04-ACCOUNTANT cost-efficiency report + >=75% budget warning.
     try:
-        from ..llm_cost_ledger import get_mission_token_usage as _get_token_usage  # noqa: PLC0415
+        from ..audit_events import record_support_agent_action
+        from ..llm_cost_ledger import build_cost_efficiency_report
+        from ..llm_cost_ledger import get_mission_token_usage as _get_token_usage
         llm_usage_summary = await _get_token_usage(
             settings=settings, mission_id=mission.mission_id
         )
         metadata["llm_usage_summary"] = llm_usage_summary
+        _cap_raw = metadata.get("max_spend_usd") or getattr(settings, "mission_default_spend_cap_usd", None)
+        _sow_est = (
+            (metadata.get("sow_estimate") or {}).get("estimated_cost_usd")
+            if isinstance(metadata.get("sow_estimate"), dict)
+            else None
+        )
+        _cost_report = build_cost_efficiency_report(
+            mission_id=mission.mission_id,
+            usage_summary=llm_usage_summary,
+            cap_usd=float(_cap_raw) if _cap_raw is not None else None,
+            estimated_cost_usd=float(_sow_est) if _sow_est is not None else None,
+        )
+        metadata["cost_efficiency_report"] = _cost_report
+        _budget_info = _cost_report.get("budget_status") or {}
+        if _budget_info.get("warning"):
+            append_chain_event(
+                metadata,
+                event_type="MISSION_BUDGET_WARNING",
+                agent_id="AGENT-04-ACCOUNTANT",
+                details={
+                    "spent_usd": _budget_info.get("spent_usd"),
+                    "cap_usd": _budget_info.get("cap_usd"),
+                    "pct_used": _budget_info.get("pct_used"),
+                    "status": _budget_info.get("status"),
+                },
+            )
+            await record_support_agent_action(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-04-ACCOUNTANT",
+                event_type="MISSION_BUDGET_WARNING",
+                status="WARNING",
+                payload_summary=_budget_info,
+            )
+        append_chain_event(
+            metadata,
+            event_type="MISSION_COST_EFFICIENCY_REPORTED",
+            agent_id="AGENT-04-ACCOUNTANT",
+            details={
+                "total_cost_usd": _cost_report.get("total_cost_usd"),
+                "total_tokens": _cost_report.get("total_tokens"),
+                "call_count": _cost_report.get("call_count"),
+                "budget_status": _budget_info.get("status"),
+            },
+        )
+        await record_support_agent_action(
+            app,
+            mission_id=mission.mission_id,
+            mission=mission,
+            agent_id="AGENT-04-ACCOUNTANT",
+            event_type="MISSION_COST_EFFICIENCY_REPORTED",
+            payload_summary={
+                "total_cost_usd": _cost_report.get("total_cost_usd"),
+                "total_tokens": _cost_report.get("total_tokens"),
+                "budget_status": _budget_info.get("status"),
+            },
+        )
     except Exception as exc:
         LOGGER.debug("failed to fetch llm_usage_summary for %s: %s", mission.mission_id, exc)
 
@@ -368,12 +574,198 @@ async def _prepare_delivery_summary(
                     "generated_paths": (docs_pack.get("generated_paths") or [])[:10],
                 },
             )
+            from ..audit_events import record_support_agent_action
+
+            await record_support_agent_action(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-06-IS",
+                event_type="MISSION_DOCS_GENERATED",
+                payload_summary={
+                    "build_tier": build_tier,
+                    "generated_count": len(docs_pack.get("generated_paths") or []),
+                },
+            )
         except Exception as exc:
             LOGGER.warning(
                 "documentation pack generation failed for %s: %s",
                 mission.mission_id,
                 type(exc).__name__,
             )
+
+    # AGENT-11-DEPLOY: deploy scaffold (Dockerfile, .dockerignore, .env.example) for full_v1 / enterprise_grade.
+    if (
+        _deliv_build_tier in {"full_v1", "enterprise_grade"}
+        and _deliv_output_mode != "ANALYZE_ONLY"
+        and not isinstance(metadata.get("deploy_scaffold"), dict)
+        and isinstance(generated_output, dict)
+    ):
+        try:
+            from ..deploy_exporter import generate_deploy_scaffold
+            from ..file_tree import parse_file_tree, serialize_file_tree
+
+            scaffold = generate_deploy_scaffold(
+                mission_id=mission.mission_id,
+                language=_deliv_lang,
+                generated_output=generated_output,
+                hw_target_profile=(
+                    metadata.get("hw_target_profile")
+                    if isinstance(metadata.get("hw_target_profile"), dict)
+                    else None
+                ),
+                build_tier=_deliv_build_tier,
+            )
+            new_deploy_files = scaffold.get("files") if isinstance(scaffold.get("files"), dict) else {}
+            if new_deploy_files:
+                if ws is not None:
+                    await asyncio.to_thread(
+                        ws.write_files,
+                        new_deploy_files,
+                        message=f"mission {mission.mission_id}: add deploy scaffold ({_deliv_build_tier})",
+                    )
+                bundle_code = str(generated_output.get("generated_code") or "")
+                existing_tree = parse_file_tree(bundle_code) if bundle_code else []
+                if existing_tree:
+                    combined = [
+                        *existing_tree,
+                        *({"path": p, "content": c} for p, c in new_deploy_files.items()),
+                    ]
+                    generated_output["generated_code"] = serialize_file_tree(combined)
+                    generated_output["code"] = generated_output["generated_code"]
+                raw_files = generated_output.get("files")
+                if isinstance(raw_files, list):
+                    existing_lower = {
+                        str(f.get("path") or "").lower() for f in raw_files if isinstance(f, dict)
+                    }
+                    for rel_path, content in new_deploy_files.items():
+                        if rel_path.lower() not in existing_lower:
+                            raw_files.append({"path": rel_path, "content": content})
+                metadata["generated_output"] = generated_output
+            metadata["deploy_scaffold"] = {
+                "schema_version": scaffold.get("schema_version"),
+                "agent_id": scaffold.get("agent_id"),
+                "target_profile": scaffold.get("target_profile"),
+                "generated_paths": scaffold.get("generated_paths") or [],
+                "skipped_existing_paths": scaffold.get("skipped_existing_paths") or [],
+            }
+            append_chain_event(
+                metadata,
+                event_type="MISSION_DEPLOY_ARTIFACTS_GENERATED",
+                agent_id="AGENT-11-DEPLOY",
+                details={
+                    "build_tier": _deliv_build_tier,
+                    "target_profile": scaffold.get("target_profile"),
+                    "generated_paths": scaffold.get("generated_paths") or [],
+                },
+            )
+            await _record_sa(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-11-DEPLOY",
+                event_type="MISSION_DEPLOY_ARTIFACTS_GENERATED",
+                payload_summary={
+                    "build_tier": _deliv_build_tier,
+                    "generated_count": len(scaffold.get("generated_paths") or []),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("deploy scaffold skipped for %s: %s", mission.mission_id, type(exc).__name__)
+
+    # AGENT-39-DEPABS: zero-LLM dependency hygiene check on full_v1 / enterprise_grade.
+    if (
+        _deliv_build_tier in {"full_v1", "enterprise_grade"}
+        and _deliv_output_mode != "ANALYZE_ONLY"
+        and not isinstance(metadata.get("dependency_hygiene_report"), dict)
+        and isinstance(generated_output, dict)
+    ):
+        try:
+            from ..dependency_absorption import run_dependency_hygiene_check
+
+            _dep_hygiene = run_dependency_hygiene_check(generated_output, language=_deliv_lang)
+            metadata["dependency_hygiene_report"] = _dep_hygiene
+            append_chain_event(
+                metadata,
+                event_type="MISSION_DEP_HYGIENE_CHECKED",
+                agent_id="AGENT-39-DEPABS",
+                details={
+                    "findings_count": _dep_hygiene.get("findings_count", 0),
+                    "missing_manifest": bool(_dep_hygiene.get("missing_manifest")),
+                    "passed": bool(_dep_hygiene.get("passed", True)),
+                },
+            )
+            await _record_sa(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-39-DEPABS",
+                event_type="MISSION_DEP_HYGIENE_CHECKED",
+                status="SUCCESS" if _dep_hygiene.get("passed", True) else "WARNING",
+                payload_summary={
+                    "findings_count": _dep_hygiene.get("findings_count", 0),
+                    "passed": bool(_dep_hygiene.get("passed", True)),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("dependency hygiene check skipped for %s: %s", mission.mission_id, type(exc).__name__)
+
+    # AGENT-07-VC: diff-grounded CHANGELOG.md entry, PR body, and stray-file audit.
+    if _deliv_output_mode != "ANALYZE_ONLY" and not isinstance(metadata.get("vc_changelog"), dict):
+        try:
+            from ..file_tree import parse_file_tree, serialize_file_tree
+            from ..github_pr_exporter import generate_vc_changelog
+
+            _vc_cl = generate_vc_changelog(mission.mission_id, metadata, ws=ws)
+            metadata["vc_changelog"] = _vc_cl
+            cl_md = str(_vc_cl.get("changelog_md") or "")
+            if cl_md and isinstance(generated_output, dict):
+                raw_files = generated_output.get("files")
+                has_cl = isinstance(raw_files, list) and any(
+                    isinstance(f, dict) and str(f.get("path") or "").lower() == "changelog.md"
+                    for f in raw_files
+                )
+                if not has_cl:
+                    if ws is not None:
+                        await asyncio.to_thread(
+                            ws.write_files,
+                            {"CHANGELOG.md": cl_md},
+                            message=f"mission {mission.mission_id}: add CHANGELOG.md",
+                        )
+                    bundle_code = str(generated_output.get("generated_code") or "")
+                    existing_tree = parse_file_tree(bundle_code) if bundle_code else []
+                    if existing_tree and not any(
+                        str(it.get("path") or "").lower() == "changelog.md" for it in existing_tree
+                    ):
+                        existing_tree.append({"path": "CHANGELOG.md", "content": cl_md})
+                        generated_output["generated_code"] = serialize_file_tree(existing_tree)
+                        generated_output["code"] = generated_output["generated_code"]
+                    if isinstance(raw_files, list):
+                        raw_files.append({"path": "CHANGELOG.md", "content": cl_md})
+                    metadata["generated_output"] = generated_output
+            append_chain_event(
+                metadata,
+                event_type="MISSION_CHANGELOG_GENERATED",
+                agent_id="AGENT-07-VC",
+                details={
+                    "file_count": _vc_cl.get("file_count", 0),
+                    "stray_file_count": len(_vc_cl.get("stray_files") or []),
+                },
+            )
+            await _record_sa(
+                app,
+                mission_id=mission.mission_id,
+                mission=mission,
+                agent_id="AGENT-07-VC",
+                event_type="MISSION_CHANGELOG_GENERATED",
+                status="WARNING" if _vc_cl.get("stray_files") else "SUCCESS",
+                payload_summary={
+                    "file_count": _vc_cl.get("file_count", 0),
+                    "stray_file_count": len(_vc_cl.get("stray_files") or []),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("VC changelog generation skipped for %s: %s", mission.mission_id, type(exc).__name__)
 
     if isinstance(metadata.get("github_pr_export"), dict) and metadata["github_pr_export"].get(
         "enabled"

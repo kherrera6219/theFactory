@@ -357,11 +357,14 @@ async def execute_mission_slices(
             total_cost += h_cost
         return generated_files, total_cost
 
+    from .broker_throttle import effective_parallel_workers
+
     for wave_idx, wave in enumerate(waves, start=1):
         wave_results: dict[str, tuple[dict[str, str], float]] = {}
-        is_parallel_wave = len(wave) > 1 and bounded_workers > 1
+        wave_worker_limit = effective_parallel_workers(bounded_workers, agent_target=agent_id)
+        is_parallel_wave = len(wave) > 1 and wave_worker_limit > 1
         wave_slice_ids = [str(s.get("id") or "") for s in wave]
-        worker_count = min(len(wave), bounded_workers) if is_parallel_wave else 1
+        worker_count = min(len(wave), wave_worker_limit) if is_parallel_wave else 1
 
         if is_parallel_wave:
             metadata["slice_wave_progress"] = {
@@ -694,6 +697,23 @@ async def execute_mission_slices(
                 await _maybe_await(
                     event_emitter("MISSION_SLICE_WAVE_COMPLETE", f"wave-{wave_idx}", wave_done_details)
                 )
+            if settings is not None:
+                try:
+                    from .protocol_bus_producer import send_beta_result
+
+                    await asyncio.to_thread(
+                        send_beta_result,
+                        settings=settings,
+                        sender=agent_id,
+                        recipient="broadcast",
+                        logicnode_id=f"{mission_id}-wave-{wave_idx}",
+                        confidence_score=1.0,
+                        source_language=str(metadata.get("requested_target_language") or "unknown"),
+                        payload=wave_done_details,
+                        correlation_id=f"beta-{mission_id}-wave-{wave_idx}",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.debug("Beta wave dispatch skipped for %s wave %s: %s", mission_id, wave_idx, type(exc).__name__)
             await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
 
     metadata.pop("active_slice", None)

@@ -1659,7 +1659,8 @@ def test_pod_audit_does_not_score_routing_stubs() -> None:
     )
 
 
-def test_codegen_prompt_includes_hw_context_for_systems_language() -> None:
+def test_codegen_prompt_includes_hw_context_for_systems_language(monkeypatch) -> None:
+    monkeypatch.delenv("HW_TARGET_PROFILE", raising=False)
     prompt = llm_delegation._build_codegen_prompt(
         mission_context={
             "mission_id": "mission-1",
@@ -1677,8 +1678,29 @@ def test_codegen_prompt_includes_hw_context_for_systems_language() -> None:
         recommended_provider="openai",
         recommended_model="gpt-5.5",
     )
-    assert "Runtime hardware context (AW1)" in prompt
-    assert "Intel i7-14700F" in prompt
+    assert "Runtime hardware context (Systems Native)" in prompt
+    assert "Profile: systems_native" in prompt
+
+    monkeypatch.setenv("HW_TARGET_PROFILE", "aw1")
+    aw1_prompt = llm_delegation._build_codegen_prompt(
+        mission_context={
+            "mission_id": "mission-1",
+            "mission_type": "BUILD_NEW",
+            "logic_clusters": {"clusters": [{"domain": "memory_management"}]},
+        },
+        mission_contract={
+            "contract_summary": "Build fast parser",
+            "acceptance_criteria": ["Parses input"],
+            "logicnode_requirements": [],
+        },
+        logicnodes=[],
+        target_language="rust",
+        specialist_agent_id="AGENT-22-RUST",
+        recommended_provider="openai",
+        recommended_model="gpt-5.5",
+    )
+    assert "Runtime hardware context (AW1)" in aw1_prompt
+    assert "Intel i7-14700F" in aw1_prompt
 
 
 def _game_codegen_prompt(mission_context: dict) -> str:

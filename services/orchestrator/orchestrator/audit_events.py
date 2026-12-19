@@ -140,3 +140,47 @@ async def record_audit_event(
             exc,
         )
         return None
+
+
+async def record_support_agent_action(
+    app: Any,
+    *,
+    mission_id: str,
+    agent_id: str,
+    event_type: str,
+    status: str = "SUCCESS",
+    payload_summary: dict[str, Any] | None = None,
+    mission: MissionRecord | None = None,
+    object_type: str = "support_agent_step",
+) -> dict[str, Any] | None:
+    """Persist a Support Ring action into digest-chained ``agent_action_events``.
+
+    Unit-test safe: returns ``None`` cleanly when ``app`` / ``settings`` is
+    absent or PostgreSQL is unreachable, never breaking mission execution.
+    """
+    state = getattr(app, "state", None)
+    settings = getattr(state, "settings", None)
+    if app is None or settings is None:
+        return None
+    try:
+        return await record_audit_event(
+            app,
+            mission_id=mission_id,
+            mission=mission,
+            agent_id=agent_id,
+            service_name="orchestrator",
+            event_type=event_type,
+            status=status,
+            object_type=object_type,
+            object_id=mission_id,
+            payload_summary=payload_summary or {},
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug(
+            "support agent audit event skipped (%s/%s for %s): %s",
+            agent_id,
+            event_type,
+            mission_id,
+            type(exc).__name__,
+        )
+        return None

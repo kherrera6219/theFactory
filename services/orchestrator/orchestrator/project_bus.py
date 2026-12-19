@@ -16,6 +16,45 @@ from .settings import Settings
 LOGGER = logging.getLogger(__name__)
 
 
+def load_project_graph_summary(
+    settings: Settings,
+    mission_ids: list[str],
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Query Neo4j mission graphs for prior missions of a returning project."""
+    if not getattr(settings, "neo4j_enabled", False) or not mission_ids:
+        return {"enabled": False, "edges": [], "node_labels": {}}
+    try:
+        from .neo4j_store import list_mission_graph
+
+        edges: list[dict[str, Any]] = []
+        label_counts: dict[str, int] = {}
+        per_mission_limit = max(1, min(int(limit or 20), 50))
+        for mid in mission_ids[:5]:
+            rows = list_mission_graph(settings, str(mid), per_mission_limit)
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                labels = row.get("target_labels") if isinstance(row.get("target_labels"), list) else []
+                for lbl in labels:
+                    label_counts[str(lbl)] = label_counts.get(str(lbl), 0) + 1
+                edges.append(
+                    {
+                        "mission_id": str(mid),
+                        "relation_type": str(row.get("relation_type") or ""),
+                        "target_labels": labels,
+                    }
+                )
+        return {
+            "enabled": True,
+            "edges": edges[:per_mission_limit],
+            "node_labels": label_counts,
+        }
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("project_bus.load_project_graph_summary skipped: %s", type(exc).__name__)
+        return {"enabled": True, "edges": [], "node_labels": {}, "error": type(exc).__name__}
+
+
 def ensure_project_bus_for_mission(
     settings: Settings,
     *,
@@ -138,6 +177,15 @@ def ensure_project_bus_for_mission(
 
         bus = sp.load_project_bus(settings, project_id)
         decision_ctx = build_project_decisions_context(settings, project_id)
+        prior_mission_ids: list[str] = []
+        last_mid = str((bus.get("handoff") or {}).get("last_mission_id") or "").strip()
+        if last_mid and last_mid != mission_id:
+            prior_mission_ids.append(last_mid)
+        graph_summary = (
+            load_project_graph_summary(settings, prior_mission_ids, limit=20)
+            if prior_mission_ids
+            else {"enabled": False, "edges": [], "node_labels": {}}
+        )
         meta["project_id"] = project_id
         meta["project_bus"] = {
             "project_id": project_id,
@@ -155,6 +203,7 @@ def ensure_project_bus_for_mission(
             "active_decisions": decision_ctx["active_decisions"],
             "pending_suggestions": decision_ctx["pending_suggestions"],
             "current_accepted_version": decision_ctx["current_accepted_version"],
+            "graph_summary": graph_summary,
         }
         return meta
     except Exception as exc:  # noqa: BLE001 — bus must not fail the mission

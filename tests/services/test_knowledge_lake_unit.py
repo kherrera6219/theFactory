@@ -110,8 +110,19 @@ def test_semantic_search_disabled_when_deterministic_provider(monkeypatch) -> No
 
 def test_semantic_search_disabled_when_qdrant_off(monkeypatch) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    settings = _settings(knowledge_embedding_provider="gemini", qdrant_enabled=False)
+    settings = _settings(
+        knowledge_embedding_provider="gemini",
+        qdrant_enabled=False,
+        milvus_enabled=False,
+    )
     assert knowledge_lake._semantic_search_enabled(settings) is False
+    # With Milvus enabled, semantic search stays active via mirrored fallback.
+    settings_milvus = _settings(
+        knowledge_embedding_provider="gemini",
+        qdrant_enabled=False,
+        milvus_enabled=True,
+    )
+    assert knowledge_lake._semantic_search_enabled(settings_milvus) is True
 
 
 def test_semantic_search_enabled_with_openai_and_dedicated_key(monkeypatch) -> None:
