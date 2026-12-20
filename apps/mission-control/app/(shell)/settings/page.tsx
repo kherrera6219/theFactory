@@ -261,7 +261,7 @@ export default function SettingsPage() {
       {
         slotId: "KNOWLEDGE-EMBEDDING-API-KEY",
         provider: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.provider ?? "gemini",
-        model: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.model ?? "gemini-embedding-001",
+        model: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.model ?? "gemini-embedding-2",
         title: "Knowledge Embedding Key",
         status: !vaultLoaded ? "loading" : (slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.status ?? "missing"),
         lastRotatedAt: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.last_rotated_at ?? null,

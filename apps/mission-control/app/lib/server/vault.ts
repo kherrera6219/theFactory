@@ -19,6 +19,7 @@ type VaultModel =
   | "gemini-4-hydrogen"
   | "gemini-4-argon"
   | "gemini-3.8-flash"
+  | "gemini-embedding-2"
   | "gemini-embedding-001"
   | "text-embedding-3-large"
   | "text-embedding-3-small";
@@ -152,6 +153,7 @@ function normalizeModel(value: string | undefined, provider: VaultProvider): Vau
   if (SUPERSEDED_GEMINI_MODELS.has(candidate)) return CURRENT_GEMINI_MODEL;
   if (candidate === "gemini-4-argon") return "gemini-4-argon";
   if (candidate === "gemini-3.8-flash") return "gemini-3.8-flash";
+  if (candidate === "gemini-embedding-2") return "gemini-embedding-2";
   if (candidate === "gemini-embedding-001") return "gemini-embedding-001";
   if (candidate === "text-embedding-3-large") return "text-embedding-3-large";
   if (candidate === "text-embedding-3-small") return "text-embedding-3-small";

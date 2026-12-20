@@ -110,7 +110,7 @@ proceeds regardless of the result.
 
 | Provider | Env var | Model | Notes |
 |----------|---------|-------|-------|
-| `gemini` | `GEMINI_API_KEY` or `KNOWLEDGE_EMBEDDING_API_KEY` | `gemini-embedding-001` | Uses Gemini embedContent API; supports `task_type` (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY) |
+| `gemini` | `GEMINI_API_KEY` or `KNOWLEDGE_EMBEDDING_API_KEY` | `gemini-embedding-2` | Uses Gemini embedContent API (8,192-token input; legacy `gemini-embedding-001` also compatible); supports `task_type` (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY) |
 | `openai` | `OPENAI_API_KEY` or `KNOWLEDGE_EMBEDDING_API_KEY` | `text-embedding-3-large` | Uses OpenAI /v1/embeddings; `dimensions` parameter passed directly |
 | `deterministic` | — | SHA-256 hash | No API call; produces vectors that are stable but semantically meaningless (not suitable for similarity search) |
 

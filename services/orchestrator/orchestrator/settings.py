@@ -54,8 +54,8 @@ class Settings:
     milvus_timeout_seconds: float = 3.0
     knowledge_embedding_provider: str = "gemini"
     # Empty by default so knowledge_embeddings._default_model() selects the
-    # correct per-provider model (gemini → gemini-embedding-001,
-    # openai → text-embedding-3-small). An explicit env var still overrides.
+    # correct per-provider model (gemini → gemini-embedding-2,
+    # openai → text-embedding-3-large). An explicit env var still overrides.
     knowledge_embedding_model: str = ""
     # Dedicated embedding API key. When set, overrides GEMINI_API_KEY /
     # OPENAI_API_KEY for embedding calls, allowing separate quota management.

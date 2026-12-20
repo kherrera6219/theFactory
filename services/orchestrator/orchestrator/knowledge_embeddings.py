@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 DEFAULT_EMBEDDING_PROVIDER = "deterministic"
 DEFAULT_EMBEDDING_MODEL = "deterministic-hash-v1"
 OPENAI_EMBEDDING_MODEL = "text-embedding-3-large"
-GEMINI_EMBEDDING_MODEL = "gemini-embedding-001"
+GEMINI_EMBEDDING_MODEL = "gemini-embedding-2"
 
 
 def embedding_config(settings: Any, *, vector_size: int) -> dict[str, Any]:

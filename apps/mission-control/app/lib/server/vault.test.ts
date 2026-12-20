@@ -61,7 +61,7 @@ describe("vault backend", () => {
       "knowledge-embedding-api-key",
       "gemini",
       "AIza-test-123456",
-      "gemini-embedding-001",
+      "gemini-embedding-2",
     );
 
     const [slot] = await vault.listVaultSlots();
@@ -69,9 +69,18 @@ describe("vault backend", () => {
     expect(slot).toMatchObject({
       slot_id: "KNOWLEDGE-EMBEDDING-API-KEY",
       provider: "gemini",
-      model: "gemini-embedding-001",
+      model: "gemini-embedding-2",
       status: "set",
     });
+
+    await vault.upsertVaultSlot(
+      "knowledge-embedding-api-key",
+      "gemini",
+      "AIza-test-123456",
+      "gemini-embedding-001",
+    );
+    const [legacySlot] = await vault.listVaultSlots();
+    expect(legacySlot.model).toBe("gemini-embedding-001");
   });
 
   it("returns null when no ACTIVE-LLM-ROUTE slot is configured", async () => {
