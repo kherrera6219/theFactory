@@ -713,8 +713,8 @@ services:
       nofile:
         soft: 65536
         hard: 65536
-    mem_limit: 1g
-    cpus: 1.0
+    mem_limit: 2g
+    cpus: 2.0
 
   api-gateway:
     <<: [*common-service, *runtime-service-hardening, *readonly-service-hardening]

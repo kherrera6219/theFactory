@@ -1048,3 +1048,95 @@ def test_builder_preview_endpoint_covers_short_request_and_provider_fallbacks(mo
         )
         assert gemini.status_code == 200
         assert gemini.json()["source"] == "gemini-fallback"
+
+
+def test_proxy_get_internal_handles_302_redirects_and_empty_body(monkeypatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _RedirectClient:
+        def __init__(self, responses: dict[str, Any]) -> None:
+            self._responses = responses
+
+        async def __aenter__(self) -> "_RedirectClient":
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        async def get(self, url: str, **kwargs: Any) -> Any:
+            calls.append((url, kwargs))
+            return self._responses[url]
+
+    monkeypatch.setattr(api_gateway_main, "_require_internal_service_api_key", lambda: "internal-key")
+    monkeypatch.setattr(api_gateway_main, "ORCHESTRATOR_URL", "http://orchestrator:8001")
+
+    internal_url = "http://orchestrator:8001/internal/missions/m1/build-artifacts/generated-code-output"
+    obj_url = "http://object-store:9000/mission-audit-artifacts/m1/output.json?X-Amz-Signature=abc"
+    external_url = "https://cdn.example.com/presigned/output.json"
+
+    # 1. Internal object-store 302 redirect is fetched server-side without JSONDecodeError.
+    responses_internal = {
+        internal_url: SimpleNamespace(
+            status_code=302,
+            headers={"location": obj_url},
+            content=b"",
+            json=lambda: (_ for _ in ()).throw(AssertionError("should not call json() on 302")),
+        ),
+        obj_url: SimpleNamespace(
+            status_code=200,
+            headers={"content-type": "application/json", "content-disposition": 'attachment; filename="output.json"'},
+            content=b'{"artifact_id":"generated-code-output"}',
+        ),
+    }
+    monkeypatch.setattr(
+        api_gateway_main,
+        "_create_internal_client",
+        lambda timeout=4.0: _RedirectClient(responses_internal),
+    )
+    proxied = asyncio.run(
+        api_gateway_main._proxy_get_internal("/internal/missions/m1/build-artifacts/generated-code-output")
+    )
+    assert proxied.status_code == 200
+    assert proxied.body == b'{"artifact_id":"generated-code-output"}'
+    assert proxied.headers.get("content-disposition") == 'attachment; filename="output.json"'
+    assert calls[-1][1].get("follow_redirects") is False
+
+    # 2. Non-internal 302 redirect returns 302 with Location header instead of crashing.
+    responses_external = {
+        internal_url: SimpleNamespace(
+            status_code=302,
+            headers={"location": external_url},
+            content=b"",
+            json=lambda: (_ for _ in ()).throw(AssertionError("should not call json() on 302")),
+        ),
+    }
+    monkeypatch.setattr(
+        api_gateway_main,
+        "_create_internal_client",
+        lambda timeout=4.0: _RedirectClient(responses_external),
+    )
+    ext_resp = asyncio.run(
+        api_gateway_main._proxy_get_internal("/internal/missions/m1/build-artifacts/generated-code-output")
+    )
+    assert ext_resp.status_code == 302
+    assert ext_resp.headers.get("location") == external_url
+
+    # 3. Empty 200/204 body returns empty Response instead of JSONDecodeError.
+    responses_empty = {
+        internal_url: SimpleNamespace(
+            status_code=204,
+            headers={},
+            content=b"",
+            json=lambda: (_ for _ in ()).throw(AssertionError("should not call json() on empty body")),
+        ),
+    }
+    monkeypatch.setattr(
+        api_gateway_main,
+        "_create_internal_client",
+        lambda timeout=4.0: _RedirectClient(responses_empty),
+    )
+    empty_resp = asyncio.run(
+        api_gateway_main._proxy_get_internal("/internal/missions/m1/build-artifacts/generated-code-output")
+    )
+    assert empty_resp.status_code == 204
+    assert empty_resp.body == b""

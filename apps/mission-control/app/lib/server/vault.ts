@@ -278,7 +278,9 @@ function readLocalVaultFile(): Map<string, VaultEntry> {
     for (const [slotId, entry] of Object.entries(data.entries ?? {})) {
       try {
         const secret = decryptSecret(entry.secret, VAULT_ENCRYPTION_KEY);
-        map.set(slotId, { ...entry, secret });
+        const provider = normalizeProvider(String(entry.provider ?? "operator"));
+        const model = normalizeModel(entry.model, provider);
+        map.set(slotId, { ...entry, provider, model, secret });
       } catch {
         // Entry encrypted with a different key — skip silently
       }

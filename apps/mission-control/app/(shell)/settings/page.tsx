@@ -61,7 +61,7 @@ type SlotRow = {
   provider: string;
   model: string;
   title: string;
-  status: "set" | "expiring" | "expired" | "missing";
+  status: "set" | "expiring" | "expired" | "missing" | "loading";
   lastRotatedAt: string | null;
   maskedPreview: string | null;
   expiresAt: string | null;
@@ -72,6 +72,7 @@ type SlotRow = {
 
 // FIX #2 / #6: Consistent status description + tone mapping
 function describeVaultStatus(status: SlotRow["status"]): string {
+  if (status === "loading") return "Checking…";
   if (status === "expiring") return "Expiring";
   if (status === "expired") return "Expired";
   if (status === "set") return "Set";
@@ -79,6 +80,7 @@ function describeVaultStatus(status: SlotRow["status"]): string {
 }
 
 function vaultStatusTone(status: SlotRow["status"]): "healthy" | "warning" | "critical" | "neutral" {
+  if (status === "loading") return "neutral";
   if (status === "set") return "healthy";
   if (status === "expiring") return "warning";
   if (status === "expired") return "critical";
@@ -140,6 +142,7 @@ export default function SettingsPage() {
 
   const [snapshot, setSnapshot] = useState<OperationsAgentIntegrationsSnapshot | null>(null);
   const [vaultSlots, setVaultSlots] = useState<VaultSlotRecord[]>([]);
+  const [vaultLoaded, setVaultLoaded] = useState(false);
   const [selectedSlotId, setSelectedSlotId] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<ModelOption["model"]>(DEFAULT_MODEL_OPTION.model);
   const [slotSecretInput, setSlotSecretInput] = useState("");
@@ -170,31 +173,41 @@ export default function SettingsPage() {
 
   async function loadVaultAndAgents() {
     setSlotError(null);
-    setOrchestratorOffline(false);
-    const [integrationsResult, vaultResult] = await Promise.allSettled([
-      getOperationsAgentIntegrations(),
-      fetchJson<VaultListResponse>("/api/vault", { method: "GET" }),
-    ]);
 
-    if (integrationsResult.status === "fulfilled") {
-      setSnapshot(integrationsResult.value);
-    } else {
-      // Only mark offline for actual network/connection failures (503, fetch error).
-      // Auth errors (401/403) mean the backend IS reachable — don't hide the page.
-      const reason = integrationsResult.reason;
-      const is503 = reason && typeof reason === "object" && "statusCode" in reason && reason.statusCode === 503;
-      const isFetchError = reason instanceof Error && (reason.message === "Failed to fetch" || reason.message.includes("NetworkError") || reason.message.includes("ECONNREFUSED"));
-      if (is503 || isFetchError) {
-        setOrchestratorOffline(true);
-      }
-    }
+    const vaultRequest = fetchJson<VaultListResponse>("/api/vault", { method: "GET" })
+      .then((vaultPayload) => {
+        setVaultSlots(Array.isArray(vaultPayload.slots) ? vaultPayload.slots : []);
+        setVaultLoaded(true);
+      })
+      .catch((reason: unknown) => {
+        setVaultLoaded(true);
+        setSlotError(reason instanceof Error ? reason.message : "Unable to load vault metadata.");
+      });
 
-    if (vaultResult.status === "fulfilled") {
-      const vaultPayload = vaultResult.value;
-      setVaultSlots(Array.isArray(vaultPayload.slots) ? vaultPayload.slots : []);
-    } else {
-      setSlotError(vaultResult.reason instanceof Error ? vaultResult.reason.message : "Unable to load vault metadata.");
-    }
+    const integrationsRequest = getOperationsAgentIntegrations()
+      .then((value) => {
+        setSnapshot(value);
+        setOrchestratorOffline(false);
+      })
+      .catch((reason: unknown) => {
+        // Only mark offline for actual network/gateway failures (502/503/504, fetch error).
+        // Auth errors (401/403) mean the backend IS reachable — don't hide the page.
+        const statusCode =
+          reason && typeof reason === "object" && "statusCode" in reason
+            ? Number((reason as { statusCode?: unknown }).statusCode)
+            : NaN;
+        const isGatewayOrServiceDown = statusCode === 502 || statusCode === 503 || statusCode === 504;
+        const isFetchError =
+          reason instanceof Error &&
+          (reason.message === "Failed to fetch" ||
+            reason.message.includes("NetworkError") ||
+            reason.message.includes("ECONNREFUSED"));
+        if (isGatewayOrServiceDown || isFetchError) {
+          setOrchestratorOffline(true);
+        }
+      });
+
+    await Promise.allSettled([vaultRequest, integrationsRequest]);
   }
 
   useEffect(() => {
@@ -221,18 +234,14 @@ export default function SettingsPage() {
       const existing = slotMap.get(slotId.toUpperCase());
       return {
         slotId,
-        // Provider/model come from the LIVE snapshot when one is available, not
-        // from the vault slot. A slot's stored provider/model is metadata about
-        // the key recorded when the slot was written, and nothing refreshes it
-        // when routing defaults change — so preferring it showed a stale model
-        // indefinitely. It reported the fleet on an older Flash pin long after
-        // routing had moved on, with only the one agent lacking a slot
-        // showing the truth. The slot still supplies key status, rotation, and
-        // masked preview below, which is what it is actually authoritative for.
-        provider: snapshot ? agent.provider : (existing?.provider ?? agent.provider),
-        model: snapshot ? agent.model : (existing?.model ?? agent.model),
+        // Provider/model always come from the live routing snapshot when available,
+        // or the current static roster when offline — never from stale slot metadata
+        // recorded when a key was originally saved. The slot only supplies key status,
+        // rotation, and masked preview below.
+        provider: agent.provider,
+        model: agent.model,
         title: `${agent.agentId} (${agent.name})`,
-        status: existing?.status ?? ("missing" as const),
+        status: !vaultLoaded ? ("loading" as const) : (existing?.status ?? ("missing" as const)),
         lastRotatedAt: existing?.last_rotated_at ?? null,
         maskedPreview: existing?.masked_preview ?? null,
         expiresAt: existing?.expires_at ?? null,
@@ -246,7 +255,7 @@ export default function SettingsPage() {
         provider: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.provider ?? "gemini",
         model: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.model ?? "gemini-embedding-001",
         title: "Knowledge Embedding Key",
-        status: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.status ?? "missing",
+        status: !vaultLoaded ? "loading" : (slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.status ?? "missing"),
         lastRotatedAt: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.last_rotated_at ?? null,
         maskedPreview: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.masked_preview ?? null,
         expiresAt: slotMap.get("KNOWLEDGE-EMBEDDING-API-KEY")?.expires_at ?? null,
@@ -257,7 +266,7 @@ export default function SettingsPage() {
         provider: "github",
         model: "repo-scope",
         title: "GitHub Personal Access Token",
-        status: slotMap.get("GITHUB-TOKEN")?.status ?? "missing",
+        status: !vaultLoaded ? "loading" : (slotMap.get("GITHUB-TOKEN")?.status ?? "missing"),
         lastRotatedAt: slotMap.get("GITHUB-TOKEN")?.last_rotated_at ?? null,
         maskedPreview: slotMap.get("GITHUB-TOKEN")?.masked_preview ?? null,
         expiresAt: slotMap.get("GITHUB-TOKEN")?.expires_at ?? null,
@@ -266,7 +275,7 @@ export default function SettingsPage() {
     ];
 
     return [...agentRows, ...extraSlots].sort((left, right) => left.slotId.localeCompare(right.slotId));
-  }, [snapshot, vaultSlots]);
+  }, [snapshot, vaultLoaded, vaultSlots]);
 
   useEffect(() => {
     if (!selectedSlotId && rows.length > 0) {

@@ -151,6 +151,42 @@ describe("vault backend", () => {
     }
   });
 
+  it("normalizes legacy gemini-3.8-flash and gemini-4-argon models when reading local encrypted vault", async () => {
+    const tempFile = join(tmpdir(), `vault-migrate-test-${Date.now()}.json`);
+    process.env.MISSION_CONTROL_ADMIN_KEY = "b".repeat(64);
+    process.env.VAULT_DATA_PATH = tempFile;
+
+    try {
+      const vault = await importVaultModule();
+      await vault.upsertVaultSlot("agent-01-pm-api-key", "gemini", "AIza-test-123456", "gemini-4-tiered");
+      await vault.upsertVaultSlot("active-llm-route", "gemini", "active-route", "gemini-4-tiered");
+
+      // Simulate legacy on-disk model names saved by earlier releases.
+      const disk = JSON.parse(readFileSync(tempFile, "utf8")) as {
+        version: number;
+        entries: Record<string, { model?: string }>;
+      };
+      disk.entries["AGENT-01-PM-API-KEY"].model = "gemini-3.8-flash";
+      disk.entries["ACTIVE-LLM-ROUTE"].model = "gemini-4-argon";
+      const { writeFileSync } = await import("node:fs");
+      writeFileSync(tempFile, JSON.stringify(disk, null, 2), "utf8");
+
+      const reloaded = await importVaultModule();
+      const slots = await reloaded.listVaultSlots();
+      const agentSlot = slots.find((slot) => slot.slot_id === "AGENT-01-PM-API-KEY");
+      const routeSlot = slots.find((slot) => slot.slot_id === "ACTIVE-LLM-ROUTE");
+
+      expect(agentSlot?.model).toBe("gemini-4-tiered");
+      expect(routeSlot?.model).toBe("gemini-4-tiered");
+      expect(await reloaded.getActiveLlmRoute()).toEqual({
+        provider: "gemini",
+        model: "gemini-4-tiered",
+      });
+    } finally {
+      if (existsSync(tempFile)) rmSync(tempFile);
+    }
+  });
+
   it("uses HashiCorp Vault KV when Vault env is configured", async () => {
     process.env.VAULT_ADDR = "http://vault:8200";
     process.env.VAULT_TOKEN = "root-token";

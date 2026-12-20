@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -2271,6 +2272,25 @@ def _create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=timeout)
 
 
+def _is_internal_object_store_url(location: str) -> bool:
+    """Return True when a redirect target points at the internal object store."""
+    parsed = urlparse(location)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    target_host = parsed.hostname.lower()
+    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    configured = (os.getenv("OBJECT_STORAGE_ENDPOINT") or "").strip()
+    if configured:
+        cfg_parsed = urlparse(configured)
+        cfg_host = (cfg_parsed.hostname or "").lower()
+        cfg_port = cfg_parsed.port or (443 if cfg_parsed.scheme == "https" else 80)
+        if cfg_host and target_host == cfg_host and target_port == cfg_port:
+            return True
+
+    return target_host == "object-store" and target_port == 9000
+
+
 async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
     internal_key = _require_internal_service_api_key()
     proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
@@ -2298,12 +2318,33 @@ async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None
             status_code=response.status_code,
             detail=str(detail or "orchestrator rejected request"),
         )
-    if response.status_code >= 400:
+    if response.status_code >= 500:
         raise HTTPException(status_code=502, detail="orchestrator internal query failed")
     resp_headers = getattr(response, "headers", None) or {}
+    if 300 <= response.status_code < 400:
+        location = str(resp_headers.get("location") or "").strip()
+        if location and _is_internal_object_store_url(location):
+            try:
+                async with _create_internal_client(timeout=proxy_timeout) as client:
+                    obj_resp = await client.get(location, follow_redirects=False)
+            except httpx.RequestError as exc:
+                LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
+                raise HTTPException(status_code=502, detail="object store unavailable") from exc
+            obj_headers = getattr(obj_resp, "headers", None) or {}
+            forward_headers: dict[str, str] = {}
+            if "content-disposition" in obj_headers:
+                forward_headers["Content-Disposition"] = str(obj_headers["content-disposition"])
+            return Response(
+                content=getattr(obj_resp, "content", b""),
+                status_code=obj_resp.status_code,
+                media_type=obj_headers.get("content-type") or "application/octet-stream",
+                headers=forward_headers,
+            )
+        redirect_headers = {"Location": location} if location else {}
+        return Response(status_code=response.status_code, headers=redirect_headers)
     content_type = str(resp_headers.get("content-type") or "").lower()
     if content_type and "application/json" not in content_type and hasattr(response, "content"):
-        forward_headers: dict[str, str] = {}
+        forward_headers = {}
         if "content-disposition" in resp_headers:
             forward_headers["Content-Disposition"] = str(resp_headers["content-disposition"])
         return Response(
@@ -2312,6 +2353,8 @@ async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None
             media_type=resp_headers.get("content-type"),
             headers=forward_headers,
         )
+    if hasattr(response, "content") and not response.content:
+        return Response(status_code=response.status_code)
     return response.json()
 
 
