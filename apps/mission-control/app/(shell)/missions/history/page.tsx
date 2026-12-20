@@ -234,32 +234,50 @@ export default function MissionHistoryPage() {
               mission{filtered.length !== 1 ? "s" : ""}
             </p>
             <div className="table-wrap" style={{ overflowX: "auto" }}>
-              <table className="data-table" style={{ fontSize: "0.81rem", tableLayout: "auto" }}>
+              <table className="data-table" style={{ fontSize: "0.8rem", tableLayout: "fixed", width: "100%" }}>
                 <caption className="sr-only">Mission archive with state, type, depth, and creation date</caption>
+                <colgroup>
+                  <col />
+                  <col style={{ width: "136px" }} />
+                  <col style={{ width: "116px" }} />
+                  <col style={{ width: "118px" }} />
+                  <col style={{ width: "66px" }} />
+                  <col style={{ width: "136px" }} />
+                  <col style={{ width: "76px" }} />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th scope="col" style={{ padding: "0.45rem 0.5rem" }}>Mission</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>ID</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>State</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Type</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Depth</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Created</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>Actions</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Mission</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>ID</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>State</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Type</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Depth</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Created</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleMissions.map((m) => {
+                    const titleText = missionTitle(m);
+                    const typeText = m.mission_type ?? "—";
                     return (
                       <tr key={m.mission_id}>
-                        <td className="mission-title-cell" style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", padding: "0.45rem 0.5rem" }}>
+                        <td
+                          className="mission-title-cell"
+                          title={titleText}
+                          style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0.45rem 0.45rem" }}
+                        >
                           <Link href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}>
-                            {missionTitle(m)}
+                            {titleText}
                           </Link>
                         </td>
-                        <td style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>
+                        <td
+                          title={m.mission_id}
+                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                        >
                           <CopyId id={m.mission_id} display={shortMissionId(m.mission_id)} />
                         </td>
-                        <td style={{ padding: "0.45rem 0.45rem" }}>
+                        <td style={{ padding: "0.45rem 0.35rem" }}>
                           <span className={`state-pill ${missionStateTone(m)}`}>
                             {missionDisplayState(m)}
                           </span>
@@ -275,14 +293,20 @@ export default function MissionHistoryPage() {
                             </span>
                           )}
                         </td>
-                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{m.mission_type ?? "—"}</td>
-                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{m.depth_mode ?? "—"}</td>
-                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{formatDateTime(m.created_at)}</td>
-                        <td style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>
+                        <td
+                          className="muted"
+                          title={typeText}
+                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                        >
+                          {typeText}
+                        </td>
+                        <td className="muted" style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>{m.depth_mode ?? "—"}</td>
+                        <td className="muted" style={{ padding: "0.45rem 0.35rem", whiteSpace: "normal" }}>{formatDateTime(m.created_at)}</td>
+                        <td style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>
                           <Link
                             href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}
                             className="secondary-button shell-link-button"
-                            style={{ padding: "0.28rem 0.55rem", whiteSpace: "nowrap" }}
+                            style={{ padding: "0.26rem 0.5rem", whiteSpace: "nowrap" }}
                           >
                             Open
                           </Link>
