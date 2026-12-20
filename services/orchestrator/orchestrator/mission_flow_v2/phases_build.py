@@ -583,12 +583,42 @@ async def _knowledge_context_for(
     return knowledge_context or None
 
 
-_EARLIER_SLICE_FILE_MAX_CHARS = 12_000
-_EARLIER_SLICE_BUDGET_CHARS = 32_000
+_EARLIER_SLICE_FILE_MAX_CHARS = 16_000
+_EARLIER_SLICE_BUDGET_CHARS = 56_000
 _CONTRACT_FILE_HINTS = (
-    "types.ts", "types.d.ts", "constants.ts", "schema.ts", "interfaces.ts",
+    "types.ts", "types.d.ts", ".d.ts",
+    "/types/", "/contracts/", "/interfaces/", "/models/", "/schemas/",
+    "constants.ts", "schema.ts", "interfaces.ts",
+    "types.py", "models.py", "schemas.py", "contracts.py",
+    "types.go", "types.rs",
     "package.json", "tsconfig.json", "vite.config.", "index.html",
 )
+_HEAVY_SOURCE_EXTS = (
+    ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs",
+    ".java", ".cs", ".cpp", ".c", ".kt", ".scala",
+)
+_LIGHTWEIGHT_PATH_HINTS = (
+    "/types/", "/contracts/", "/interfaces/", "/schemas/",
+    "package.json", "tsconfig.json", "vite.config.", "index.html",
+)
+
+
+def _should_direct_parallel_slice(slice_files: list[str], target_lang: str) -> bool:
+    """Return True for multi-file implementation slices better generated in parallel per file."""
+    del target_lang
+    clean = [str(f).strip() for f in slice_files if str(f).strip()]
+    if len(clean) < 3:
+        return False
+    heavy = 0
+    for rel in clean:
+        norm = "/" + rel.lower().replace("\\", "/").lstrip("/")
+        if norm.endswith((".md", ".json", ".d.ts", ".css", ".html")):
+            continue
+        if any(hint in norm for hint in _LIGHTWEIGHT_PATH_HINTS):
+            continue
+        if norm.endswith(_HEAVY_SOURCE_EXTS):
+            heavy += 1
+    return heavy >= 2
 
 
 def _earlier_slice_files_for_prompt(
@@ -596,31 +626,39 @@ def _earlier_slice_files_for_prompt(
 ) -> dict[str, str]:
     """Earlier slices' context: full bounded source for contracts/configs, compact symbol summaries for implementations.
 
-    Slashes repeated input tokens (~81% of total spend on the v2.1.0 benchmark)
-    while preserving full cross-file type/export/API compatibility.
+    Iterates contract files FIRST (including directory matches like ``src/types/*.ts``)
+    so downstream slices always receive authoritative type definitions verbatim, then
+    small helper files, then summarizes remaining implementation files.
     """
     from ..file_tree import serialize_file_tree
     from ..rqca_repair import summarize_bundle_symbols
 
     selected: dict[str, str] = {}
     budget = _EARLIER_SLICE_BUDGET_CHARS
+    contract_items: list[tuple[str, str]] = []
+    helper_items: list[tuple[str, str]] = []
     impl_items: list[dict[str, str]] = []
     for path, content in files.items():
-        if path in exclude or budget <= 0:
+        if path in exclude:
             continue
-        low = path.lower().replace("\\", "/")
-        is_contract = any(hint in low for hint in _CONTRACT_FILE_HINTS)
-        # Keep contracts/configs and tiny helper files verbatim; summarize large
-        # implementation files into symbol indexes to slash repeated input tokens.
-        if is_contract or len(content) <= 2_500:
-            excerpt = content[: min(_EARLIER_SLICE_FILE_MAX_CHARS, budget)]
-            selected[path] = excerpt
-            budget -= len(excerpt)
+        low = "/" + path.lower().replace("\\", "/").lstrip("/")
+        if any(hint in low for hint in _CONTRACT_FILE_HINTS):
+            contract_items.append((path, content))
+        elif len(content) <= 2_500:
+            helper_items.append((path, content))
         else:
             impl_items.append({"path": path, "content": content})
+
+    for path, content in (*contract_items, *helper_items):
+        if budget <= 0:
+            break
+        excerpt = content[: min(_EARLIER_SLICE_FILE_MAX_CHARS, budget)]
+        selected[path] = excerpt
+        budget -= len(excerpt)
+
     if impl_items and budget > 400:
         bundle = serialize_file_tree(impl_items)
-        sym_summary = summarize_bundle_symbols(bundle, max_chars=min(10_000, budget))
+        sym_summary = summarize_bundle_symbols(bundle, max_chars=min(12_000, budget))
         if sym_summary:
             selected["__earlier_slices_symbol_index__"] = sym_summary
     return selected
@@ -771,6 +809,10 @@ async def _execute_sliced_specialist_codegen(
                 _slice_ctx["port_source_logicnodes"] = port_source_logicnodes
                 _slice_ctx["port_source_language"] = metadata.get("port_source_language", "")
                 _slice_ctx["port_target_language"] = metadata.get("port_target_language", "")
+            if isinstance(metadata.get("standards_dossier"), dict):
+                _slice_ctx["standards_dossier"] = metadata["standards_dossier"]
+            if isinstance(metadata.get("security_architecture_spec"), dict):
+                _slice_ctx["security_architecture_spec"] = metadata["security_architecture_spec"]
             if isinstance(metadata.get("visual_design_brief"), dict):
                 _slice_ctx["visual_design_brief"] = metadata["visual_design_brief"]
             if isinstance(metadata.get("audio_design_brief"), dict):
@@ -799,17 +841,32 @@ async def _execute_sliced_specialist_codegen(
             for entry in parsed_entries:
                 if isinstance(entry, dict) and entry.get("path") and entry.get("content") is not None:
                     parsed[str(entry["path"])] = str(entry["content"])
+        from ..workspace import _is_synthetic_generated_placeholder
+
+        # Filter out synthetic root placeholders (e.g. ``generated.typescript``)
+        # whenever multiple slice files are expected or any real file was returned.
+        slice_expected = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
+        if parsed and (len(slice_expected) > 1 or any(not _is_synthetic_generated_placeholder(p) for p in parsed)):
+            parsed = {
+                p: c for p, c in parsed.items() if not _is_synthetic_generated_placeholder(p)
+            }
         # parse_file_bundle wraps header-less text as a single placeholder
         # "inline_source.txt" entry; committing that would put the slice's code
         # in a .txt file no toolchain builds. Treat it as un-bundled instead.
         if list(parsed) == ["inline_source.txt"]:
             parsed = {}
         if not parsed and code_text:
-            fallback_name = str(
-                output.get("filename")
-                or (slice_spec.get("files") or [_default_entry_filename(target_lang)])[0]
-            )
-            parsed = {fallback_name: code_text}
+            if len(slice_expected) > 1:
+                # Leave parsed empty so per-file parallel recovery runs cleanly
+                # instead of writing a root-level ``generated.typescript`` blob.
+                parsed = {}
+            else:
+                fallback_name = str(
+                    output.get("filename")
+                    or (slice_expected or [_default_entry_filename(target_lang)])[0]
+                )
+                if not _is_synthetic_generated_placeholder(fallback_name):
+                    parsed = {fallback_name: code_text}
         return parsed, output
 
     async def _slice_codegen(
@@ -827,39 +884,59 @@ async def _execute_sliced_specialist_codegen(
         nonlocal last_slice_output
         slice_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
         t_start = _time.monotonic()
-        await _persist_live_execution(
-            slice_spec=slice_spec,
-            files_total=len(slice_files) or 1,
-            files_completed=0,
-            current_files=slice_files[:4],
-            mode="slice",
-            active_workers=1,
+        base_workers = max(
+            1, min(6, int(getattr(settings, "max_parallel_slice_workers", 3) or 1))
         )
-        parsed, last_slice_output = await _generate_slice_files(
-            slice_spec, context_pack, metadata
+        direct_parallel = (
+            _should_direct_parallel_slice(slice_files, target_lang)
+            and effective_parallel_workers(base_workers, agent_target=specialist_agent_id) > 1
         )
-        if parsed:
-            record_file_promotion_states(metadata, {p: "generated" for p in parsed})
-
-        # Deterministic zero-token gate: find missing or truncated files BEFORE committing.
-        gate = validate_slice_files(
-            slice_id=str(slice_spec.get("id") or ""),
-            expected_files=slice_files,
-            generated_files=parsed,
-            accumulated_files=all_slice_files,
-        )
-        record_file_promotion_states(metadata, gate["file_states"])
-
-        files_needing_recovery: list[str] = []
-        if not parsed and len(slice_files) > 1:
+        if direct_parallel:
+            parsed = {}
+            last_slice_output = {}
             files_needing_recovery = list(slice_files)
+            recovery_task_kind = "codegen"
+            gate = validate_slice_files(
+                slice_id=str(slice_spec.get("id") or ""),
+                expected_files=slice_files,
+                generated_files=parsed,
+                accumulated_files=all_slice_files,
+            )
         else:
-            for missing_path in gate["missing_files"]:
-                if missing_path not in files_needing_recovery:
-                    files_needing_recovery.append(missing_path)
-            for trunc_path in gate["truncated_files"]:
-                if trunc_path in slice_files and trunc_path not in files_needing_recovery:
-                    files_needing_recovery.append(trunc_path)
+            await _persist_live_execution(
+                slice_spec=slice_spec,
+                files_total=len(slice_files) or 1,
+                files_completed=0,
+                current_files=slice_files[:4],
+                mode="slice",
+                active_workers=1,
+            )
+            parsed, last_slice_output = await _generate_slice_files(
+                slice_spec, context_pack, metadata
+            )
+            if parsed:
+                record_file_promotion_states(metadata, {p: "generated" for p in parsed})
+
+            # Deterministic zero-token gate: find missing or truncated files BEFORE committing.
+            gate = validate_slice_files(
+                slice_id=str(slice_spec.get("id") or ""),
+                expected_files=slice_files,
+                generated_files=parsed,
+                accumulated_files=all_slice_files,
+            )
+            record_file_promotion_states(metadata, gate["file_states"])
+
+            files_needing_recovery = []
+            if not parsed and len(slice_files) > 1:
+                files_needing_recovery = list(slice_files)
+            else:
+                for missing_path in gate["missing_files"]:
+                    if missing_path not in files_needing_recovery:
+                        files_needing_recovery.append(missing_path)
+                for trunc_path in gate["truncated_files"]:
+                    if trunc_path in slice_files and trunc_path not in files_needing_recovery:
+                        files_needing_recovery.append(trunc_path)
+            recovery_task_kind = ""
 
         if files_needing_recovery:
             base_workers = max(
@@ -919,7 +996,10 @@ async def _execute_sliced_specialist_codegen(
                             context_pack,
                             metadata,
                             prior_files=parsed,
-                            task_kind="repair" if file_path in gate["truncated_files"] else "retry",
+                            task_kind=(
+                                recovery_task_kind
+                                or ("repair" if file_path in gate["truncated_files"] else "retry")
+                            ),
                         )
                         async with rec_lock:
                             if file_output:
@@ -1000,6 +1080,120 @@ async def _execute_sliced_specialist_codegen(
             pass
         return {"files": parsed, "output": last_slice_output}
 
+    async def _wave_ts_gate(
+        *,
+        wave_index: int,
+        total_waves: int,
+        wave_slice_ids: list[str],
+        wave_files: list[str],
+        ws: Any,
+        metadata: dict[str, Any],
+    ) -> None:
+        if target_lang != "typescript" or len(all_slice_files) < 4:
+            return
+        from ..file_tree import serialize_file_tree
+        from ..rqca_agent import _maybe_typescript_compile_check
+        from ..rqca_repair import (
+            build_surgical_repair_context,
+            count_diagnostic_errors,
+            extract_failing_files,
+        )
+
+        bundle_items = [{"path": p, "content": c} for p, c in all_slice_files.items()]
+        bundle_code = serialize_file_tree(bundle_items)
+        probe_out: dict[str, Any] = {
+            "generated_code": bundle_code,
+            "filename": "vite.config.ts" if "vite.config.ts" in all_slice_files else next(iter(all_slice_files)),
+            "language": target_lang,
+            "provisioning_manifest": metadata.get("provisioning_manifest"),
+        }
+        res = await _maybe_typescript_compile_check(
+            mission_id=mission_id,
+            generated_output=probe_out,
+            language=target_lang,
+            settings=settings,
+        )
+        if not isinstance(res, dict) or res.get("verdict") != "FAIL":
+            return
+        wave_set = set(wave_files)
+        all_items = [{"path": p, "content": c} for p, c in all_slice_files.items()]
+        failing = extract_failing_files(
+            str(res.get("stderr_preview") or ""),
+            str(res.get("stdout_preview") or ""),
+            all_items,
+        )
+        wave_failing = [p for p in failing if p in wave_set][:4]
+        if not wave_failing:
+            return
+        before_errs = count_diagnostic_errors(
+            str(res.get("stderr_preview") or ""),
+            str(res.get("stdout_preview") or ""),
+            res.get("exit_code"),
+        )
+        repair_ctx = build_surgical_repair_context(
+            execution=res,
+            generated_code=bundle_code,
+            attempt=1,
+            max_attempts=1,
+        )
+        repair_spec = {
+            "id": f"wave-{wave_index}-ts-repair",
+            "title": f"Wave {wave_index}/{total_waves} TypeScript Incremental Repair",
+            "files": wave_failing,
+            "description": (
+                "Fix the TypeScript compiler errors reported at the end of wave "
+                f"{wave_index} ({', '.join(wave_slice_ids)}) while preserving exports and contracts.\n"
+                f"Diagnostics:\n{repair_ctx.get('stdout_preview') or repair_ctx.get('stderr_preview') or ''}"
+            )[:6000],
+        }
+        rep_parsed, _ = await _generate_slice_files(
+            repair_spec,
+            {},
+            metadata,
+            prior_files={p: all_slice_files[p] for p in wave_failing if p in all_slice_files},
+            task_kind="repair",
+        )
+        if not rep_parsed:
+            return
+        candidate = dict(all_slice_files)
+        for p, c in rep_parsed.items():
+            if p in wave_set and c.strip():
+                candidate[p] = c
+        cand_code = serialize_file_tree([{"path": p, "content": c} for p, c in candidate.items()])
+        res_after = await _maybe_typescript_compile_check(
+            mission_id=mission_id,
+            generated_output={**probe_out, "generated_code": cand_code},
+            language=target_lang,
+            settings=settings,
+        )
+        after_errs = (
+            0
+            if res_after is None
+            else count_diagnostic_errors(
+                str(res_after.get("stderr_preview") or ""),
+                str(res_after.get("stdout_preview") or ""),
+                res_after.get("exit_code"),
+            )
+        )
+        if after_errs < before_errs:
+            updated_wave_files = {p: candidate[p] for p in wave_failing if p in candidate}
+            all_slice_files.update(updated_wave_files)
+            if ws is not None and updated_wave_files:
+                await asyncio.to_thread(
+                    ws.write_files,
+                    updated_wave_files,
+                    message=f"mission {mission_id}: wave {wave_index} ts gate repair ({before_errs}->{after_errs} errors)",
+                )
+            LOGGER.info(
+                "mission %s wave %d/%d ts gate reduced errors %d -> %d (%s)",
+                mission_id,
+                wave_index,
+                total_waves,
+                before_errs,
+                after_errs,
+                wave_failing,
+            )
+
     slice_outcome = await execute_mission_slices(
         mission_id=mission_id,
         metadata=metadata,
@@ -1007,6 +1201,7 @@ async def _execute_sliced_specialist_codegen(
         settings=settings,
         storage_module=_pkg().storage,
         codegen_fn=_slice_codegen,
+        wave_gate_fn=_wave_ts_gate if target_lang == "typescript" else None,
         agent_id=specialist_agent_id,
         max_parallel_workers=max(
             1, min(6, int(getattr(settings, "max_parallel_slice_workers", 3) or 1))

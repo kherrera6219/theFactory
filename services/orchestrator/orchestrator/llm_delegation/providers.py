@@ -577,6 +577,23 @@ async def _call_anthropic(
     return parsed
 
 
+def _extract_gemini_cached_tokens(usage_meta: Any) -> int:
+    """Defensively extract cached input token counts across Gemini REST schema variants."""
+    if not isinstance(usage_meta, dict):
+        return 0
+    details = usage_meta.get("cacheTokensDetails")
+    detail_sum = 0
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict):
+                detail_sum += int(item.get("tokenCount") or 0)
+    return max(
+        int(usage_meta.get("cachedContentTokenCount") or 0),
+        int(usage_meta.get("totalCachedTokens") or 0),
+        detail_sum,
+    )
+
+
 async def _call_gemini(
     model: str,
     prompt: str,
@@ -627,9 +644,9 @@ async def _call_gemini(
     if not gemini_parts:
         gemini_parts.append({"text": prompt})
 
-    payload: dict[str, Any] = {"contents": [{"parts": gemini_parts}]}
+    payload: dict[str, Any] = {"contents": [{"role": "user", "parts": gemini_parts}]}
     if system_prompt:
-        payload["system_instruction"] = {"parts": [{"text": system_prompt}]}
+        payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
     # Gemini 3.x sets thinking via generationConfig.thinkingConfig.thinkingLevel
     # (camelCase REST fields; valid levels: minimal | low | medium | high). The
     # earlier flat snake_case "thinking_level" was rejected with HTTP 400.
@@ -698,9 +715,7 @@ async def _call_gemini(
     is_codegen = "codegen" in str(call_context or "").lower()
     raw_text, finish_reason = _gemini_raw_text(body)
     _initial_meta = body.get("usageMetadata") if isinstance(body, dict) else None
-    _accum_cached_tokens = int(
-        (_initial_meta or {}).get("cachedContentTokenCount", 0) or 0
-    ) if isinstance(_initial_meta, dict) else 0
+    _accum_cached_tokens = _extract_gemini_cached_tokens(_initial_meta)
     if is_codegen and not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
         # The model caps one reply (32,768 tokens for gemini-4-argon) whatever
         # maxOutputTokens says, and reports CONTINUATION / MAX_TOKENS. Ask it to
@@ -742,7 +757,7 @@ async def _call_gemini(
             more_text, finish_reason = _gemini_raw_text(more_body)
             _more_meta = more_body.get("usageMetadata") if isinstance(more_body, dict) else None
             if isinstance(_more_meta, dict):
-                _accum_cached_tokens += int(_more_meta.get("cachedContentTokenCount", 0) or 0)
+                _accum_cached_tokens += _extract_gemini_cached_tokens(_more_meta)
             combined += more_text
             parsed = _extract_decision_payload(combined)
             LOGGER.info(
@@ -789,13 +804,22 @@ async def _call_gemini(
         )
     if isinstance(parsed, dict):
         meta = body.get("usageMetadata") or {}
-        parsed["__input_tokens__"] = int(meta.get("promptTokenCount", 0) or 0)
-        parsed["__output_tokens__"] = int(meta.get("candidatesTokenCount", 0) or 0)
-        parsed["__thinking_tokens__"] = int(meta.get("thoughtsTokenCount", 0) or 0)
-        parsed["__cached_input_tokens__"] = max(
-            int(meta.get("cachedContentTokenCount", 0) or 0),
+        prompt_tokens = int(meta.get("promptTokenCount", 0) or 0)
+        cached_tokens = max(
+            _extract_gemini_cached_tokens(meta),
             _accum_cached_tokens,
         )
+        parsed["__input_tokens__"] = prompt_tokens
+        parsed["__output_tokens__"] = int(meta.get("candidatesTokenCount", 0) or 0)
+        parsed["__thinking_tokens__"] = int(meta.get("thoughtsTokenCount", 0) or 0)
+        parsed["__cached_input_tokens__"] = cached_tokens
+        if prompt_tokens >= 4096 and cached_tokens == 0:
+            LOGGER.info(
+                "%s gemini prompt_tokens=%d cached=0 usage_keys=%s",
+                call_context,
+                prompt_tokens,
+                sorted(meta.keys()) if isinstance(meta, dict) else [],
+            )
         if grounding_requested:
             parsed["__grounding_sources__"] = _extract_gemini_grounding_sources(body)
     return parsed
@@ -1137,6 +1161,7 @@ async def _call_with_agent_system(
     call_context: str,
     agent_id: str,
     max_tokens: int | None = None,
+    extra_system_prompt: str | None = None,
 ) -> tuple[dict[str, Any] | None, str, str, str]:
     """Call the recommendation helper with persona system prompt when supported."""
     # PII redaction and OWASP LLM01 prompt-injection scanning happen at the
@@ -1150,7 +1175,10 @@ async def _call_with_agent_system(
             "call_context": call_context,
         }
         if _accepts_kwarg(call_with_recommendation, "system_prompt"):
-            kwargs["system_prompt"] = _system_prompt_for_agent(agent_id)
+            base_sys = _system_prompt_for_agent(agent_id) or ""
+            extra_sys = str(extra_system_prompt or "").strip()
+            combined_sys = f"{base_sys}\n\n{extra_sys}".strip() if extra_sys else base_sys
+            kwargs["system_prompt"] = combined_sys or None
         if max_tokens is not None and _accepts_kwarg(call_with_recommendation, "max_tokens"):
             kwargs["max_tokens"] = max_tokens
         return await call_with_recommendation(**kwargs)

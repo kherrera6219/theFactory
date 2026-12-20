@@ -1136,8 +1136,27 @@ def _merge_browser_smoke_pass(smoke: dict[str, Any], report: dict[str, Any]) -> 
     }
 
 
+_TS_EXTERNAL_DEPS_STUB_SCRIPT = (
+    "const fs=require('fs'),path=require('path');"
+    "if(fs.existsSync('package.json')){"
+    "let pkg={};try{pkg=JSON.parse(fs.readFileSync('package.json','utf8'));}catch{}"
+    "const names=new Set([...Object.keys(pkg.dependencies||{}),...Object.keys(pkg.devDependencies||{})]);"
+    "const lines=[];"
+    "for(const n of names){"
+    "if(!n||n.startsWith('@types/')||n.startsWith('.')||n.includes('\\\\'))continue;"
+    "const ok=[path.join('node_modules',n),path.join('/node_modules',n),path.join('/deps/node_modules',n)].some(p=>fs.existsSync(p));"
+    "if(!ok){lines.push(`declare module ${JSON.stringify(n)};`);lines.push(`declare module ${JSON.stringify(n+'/*')};`);}"
+    "}"
+    "if(lines.length){fs.writeFileSync('__thefactory_external_deps.d.ts',lines.join('\\n')+'\\n');}"
+    "}"
+)
+
+
 _TS_COMPILE_CHECK_COMMAND = (
     "mkdir -p /tmp/tscw && cp -R /workspace/. /tmp/tscw/ && cd /tmp/tscw && "
+    "if [ -d /deps/node_modules ] && [ ! -e node_modules ]; then ln -s /deps/node_modules node_modules; "
+    "elif [ -d /node_modules ] && [ ! -e node_modules ]; then ln -s /node_modules node_modules; fi && "
+    f"node -e {_TS_EXTERNAL_DEPS_STUB_SCRIPT!r} >/dev/null 2>&1 || true; "
     "if [ -f tsconfig.json ]; then /node_modules/.bin/tsc -p tsconfig.json --noEmit --skipLibCheck; "
     "else "
     "srcs=$(find . -maxdepth 4 -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -name 'test_*' | tr '\\n' ' '); "
@@ -1153,6 +1172,7 @@ async def _maybe_typescript_compile_check(
     generated_output: dict[str, Any],
     language: str,
     settings: Any,
+    testdata_manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Run ``tsc --noEmit`` in the vendored Node image for multi-file TypeScript bundles."""
     normalized_language = str(language or generated_output.get("language") or "").lower()
@@ -1170,17 +1190,30 @@ async def _maybe_typescript_compile_check(
         return None
     filename = str(generated_output.get("filename") or "output.ts")
     code, bundle_siblings = _unbundle_source(bundle, filename)
+    ts_manifest: dict[str, Any] = {
+        "base_image": _BROWSER_SMOKE_IMAGE,
+        "run_command": _TS_COMPILE_CHECK_COMMAND,
+        "verified_scope": "typescript-typecheck",
+    }
+    prov = (
+        testdata_manifest.get("provisioning_manifest")
+        if isinstance(testdata_manifest, dict)
+        and isinstance(testdata_manifest.get("provisioning_manifest"), dict)
+        else (
+            generated_output.get("provisioning_manifest")
+            if isinstance(generated_output.get("provisioning_manifest"), dict)
+            else None
+        )
+    )
+    if prov is not None:
+        ts_manifest["provisioning_manifest"] = prov
     raw = await _execute_in_sandbox(
         docker_bin=docker_bin,
         mission_id=mission_id,
         filename=filename,
         code=code,
         test_code="",
-        testdata_manifest={
-            "base_image": _BROWSER_SMOKE_IMAGE,
-            "run_command": _TS_COMPILE_CHECK_COMMAND,
-            "verified_scope": "typescript-typecheck",
-        },
+        testdata_manifest=ts_manifest,
         language="typescript",
         settings=settings,
         bundle_siblings=bundle_siblings,
@@ -1220,6 +1253,7 @@ async def run_runtime_qc(
         generated_output=generated_output,
         language=language,
         settings=settings,
+        testdata_manifest=testdata_manifest,
     )
     if ts_compile is not None:
         return ts_compile

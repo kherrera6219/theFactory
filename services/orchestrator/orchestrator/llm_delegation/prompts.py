@@ -540,7 +540,7 @@ def _build_pm_feature_contract_prompt(
     )
 
 
-def _build_codegen_prompt(
+def _build_codegen_prompt_parts(
     *,
     mission_context: dict[str, Any],
     mission_contract: dict[str, Any],
@@ -549,7 +549,8 @@ def _build_codegen_prompt(
     specialist_agent_id: str,
     recommended_provider: str,
     recommended_model: str,
-) -> str:
+) -> tuple[str, str]:
+    """Return ``(stable_mission_prefix, dynamic_task_prompt)`` for prefix caching."""
     feature_contract = (
         mission_context.get("feature_contract")
         if isinstance(mission_context.get("feature_contract"), dict)
@@ -714,7 +715,7 @@ def _build_codegen_prompt(
     tree_manifest_for_repair: list[Any] = []
     if isinstance(repair_ctx, dict) and repair_ctx:
         repair_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
-        repair_stdout = str(repair_ctx.get("stdout_preview") or "")[:2000]
+        repair_stdout = str(repair_ctx.get("stdout_preview") or "")[:6000]
         repair_cmd = str(repair_ctx.get("command") or "")
         repair_exit = repair_ctx.get("exit_code")
         # Bounded upstream by rqca_repair._MAX_SURGICAL_CODE_CHARS.
@@ -971,10 +972,10 @@ def _build_codegen_prompt(
             vf_lines.append(f"- Current code:\n{str(vqf['previous_code'])[:80000]}")
         visual_feedback_block = "\n".join(vf_lines) + "\n\n"
     # Prompt-cache-optimized ordering: place ALL stable mission-wide sections
-    # FIRST so automatic prefix caching (Gemini/OpenAI/Anthropic) hits across
-    # parallel slices, retries, and repair passes, and push all dynamic per-call
-    # context (slice assignment, repair errors, QC feedback, runtime JSON) LAST.
-    return (
+    # FIRST (sent inside systemInstruction for Gemini/Anthropic/OpenAI prefix
+    # caching) and keep dynamic per-call context (slice assignment, repair errors,
+    # QC feedback, runtime JSON) in the user prompt turn.
+    stable_prefix = (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         "Return only JSON. No markdown, prose, or code fences.\n\n"
@@ -1003,7 +1004,9 @@ def _build_codegen_prompt(
         '  "description": "one sentence",\n'
         '  "dependencies": ["package names"],\n'
         '  "usage_example": "one short usage example"\n'
-        "}\n\n"
+        "}"
+    )
+    dynamic_prompt = (
         f"{tree_instruction}"
         f"{slice_block}"
         f"{imported_excerpt}"
@@ -1012,6 +1015,30 @@ def _build_codegen_prompt(
         f"{visual_feedback_block}"
         f"Safe mission context: {_safe_context_json(mission_context)}"
     )
+    return stable_prefix, dynamic_prompt
+
+
+def _build_codegen_prompt(
+    *,
+    mission_context: dict[str, Any],
+    mission_contract: dict[str, Any],
+    logicnodes: list[dict[str, Any]],
+    target_language: str,
+    specialist_agent_id: str,
+    recommended_provider: str,
+    recommended_model: str,
+) -> str:
+    """Backward-compatible single-string wrapper around ``_build_codegen_prompt_parts``."""
+    stable_prefix, dynamic_prompt = _build_codegen_prompt_parts(
+        mission_context=mission_context,
+        mission_contract=mission_contract,
+        logicnodes=logicnodes,
+        target_language=target_language,
+        specialist_agent_id=specialist_agent_id,
+        recommended_provider=recommended_provider,
+        recommended_model=recommended_model,
+    )
+    return f"{stable_prefix}\n\n{dynamic_prompt}"
 
 
 def _build_logic_clusters_prompt(

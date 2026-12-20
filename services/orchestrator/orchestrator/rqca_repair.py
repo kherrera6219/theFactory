@@ -12,8 +12,46 @@ from .file_tree import parse_file_tree, sanitize_rel_path, serialize_file_tree
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _TEMP_PATH_RE = re.compile(r"/(?:tmp|var/folders)/[A-Za-z0-9_./-]+")
+_DIAGNOSTIC_ERROR_RE = re.compile(
+    r"(?:error\s+TS\d+|error\[E\d+\]|\bSyntaxError:|\bTypeError:|\bReferenceError:"
+    r"|\bAssertionError\b|^\s*FAIL\b|^\s*E\s+|\berror:)",
+    re.MULTILINE,
+)
+_CONTRACT_PATH_HINTS = (
+    "/types/",
+    "/contracts/",
+    "/interfaces/",
+    "/models/",
+    "/schemas/",
+    "types.ts",
+    "types.d.ts",
+    ".d.ts",
+    "constants.ts",
+    "schema.ts",
+    "interfaces.ts",
+    "package.json",
+    "tsconfig.json",
+    "vite.config.",
+)
 # Raised from 120k to 260k so full multi-slice apps (~220k chars) stay intact during repair.
 _MAX_SURGICAL_CODE_CHARS = 260_000
+
+
+def _is_contract_path(rel_path: str) -> bool:
+    """Return True for shared type/interface/config files that repairs should see verbatim."""
+    norm = "/" + str(rel_path or "").strip().lower().replace("\\", "/").lstrip("/")
+    return any(hint in norm for hint in _CONTRACT_PATH_HINTS)
+
+
+def count_diagnostic_errors(stderr: str, stdout: str, exit_code: Any = None) -> int:
+    """Count distinct compiler/runtime error lines for monotonic repair comparisons."""
+    combined = f"{stderr or ''}\n{stdout or ''}"
+    matches = [line.strip() for line in _DIAGNOSTIC_ERROR_RE.findall(combined) if line.strip()]
+    if matches:
+        return len(matches)
+    if exit_code in (None, 0):
+        return 0
+    return 1
 
 
 def summarize_bundle_symbols(
@@ -116,7 +154,7 @@ def build_qc_research_dossier(
 ) -> dict[str, Any]:
     """Assemble deterministic evidence for agent QC blocker research."""
     stderr = str(execution.get("stderr_preview") or "")[:4000]
-    stdout = str(execution.get("stdout_preview") or "")[:2000]
+    stdout = str(execution.get("stdout_preview") or "")[:6000]
     files = parse_file_tree(generated_code)
     symbol_index = build_bundle_symbol_index(generated_code)
     failing_paths = extract_failing_files(stderr, stdout, files)
@@ -190,7 +228,7 @@ def build_surgical_repair_context(
 ) -> dict[str, Any]:
     """Construct a surgical repair context keeping failing + related files unclipped."""
     stderr = str(execution.get("stderr_preview") or "")[:4000]
-    stdout = str(execution.get("stdout_preview") or "")[:2000]
+    stdout = str(execution.get("stdout_preview") or "")[:6000]
     files = parse_file_tree(generated_code)
     all_paths = [item["path"] for item in files]
     failing_paths = extract_failing_files(stderr, stdout, files)
@@ -226,17 +264,26 @@ def build_surgical_repair_context(
             if item["path"] not in primary_set and item["path"] not in related_set:
                 prioritized.append(item)
         full_serialized = serialize_file_tree(prioritized)
-        # Keep repair payloads focused when multi-slice bundles exceed 45k chars:
-        # send the top 2 failing files in full and rely on symbol_index_summary
-        # for the rest so autonomous repair never hits the provider output cap.
-        if len(full_serialized) > 45_000 and len(primary_paths) > 2:
-            focused_paths = set(primary_paths[:2])
-            focused = [item for item in files if item["path"] in focused_paths]
+        # Keep repair payloads focused when multi-slice bundles exceed 90k chars:
+        # send up to 4 primary failing files plus referenced contract files in full
+        # and rely on symbol_index_summary for the rest so repairs see exact types
+        # without overflowing the provider output cap.
+        if len(full_serialized) > 90_000 and primary_set:
+            focused_order: list[str] = list(primary_paths[:4])
+            focused_set = set(focused_order)
+            for rel_p in related_paths:
+                if _is_contract_path(rel_p) and rel_p not in focused_set:
+                    focused_order.append(rel_p)
+                    focused_set.add(rel_p)
+            for item in files:
+                p = item["path"]
+                if p not in focused_set and _is_contract_path(p):
+                    focused_order.append(p)
+                    focused_set.add(p)
+            by_path = {item["path"]: item for item in files}
+            focused = [by_path[p] for p in focused_order if p in by_path]
             previous_code = serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS]
-            primary_paths = primary_paths[:2]
-        elif len(full_serialized) > 45_000 and primary_set:
-            focused = [item for item in files if item["path"] in primary_set]
-            previous_code = serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS]
+            primary_paths = primary_paths[:4]
         else:
             previous_code = full_serialized[:_MAX_SURGICAL_CODE_CHARS]
     else:

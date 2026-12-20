@@ -1162,6 +1162,22 @@ def sync_generated_output_to_workspace(
     if not files_to_write:
         return ws
 
+    # Purge any stale root-level synthetic placeholder (e.g. ``generated.typescript``)
+    # left behind by an earlier run once real files are being committed.
+    if any(not _is_synthetic_generated_placeholder(p) for p in files_to_write):
+        stale_placeholders: list[str] = []
+        try:
+            for entry in os.listdir(ws.workspace_dir):
+                if _is_synthetic_generated_placeholder(entry):
+                    candidate = ws.workspace_dir / entry
+                    if candidate.is_file():
+                        candidate.unlink()
+                        stale_placeholders.append(entry)
+        except OSError:
+            stale_placeholders = []
+        if stale_placeholders:
+            _run_git(ws.workspace_dir, ["rm", "-f", "--ignore-unmatch", "--", *stale_placeholders], check=False)
+
     head_sha = ws.write_files(
         files_to_write,
         message=commit_message or f"mission {mission_id}: specialist codegen",

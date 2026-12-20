@@ -33,7 +33,7 @@ from .normalizers import (
     _normalize_pod_group_standard,
 )
 from .prompts import (
-    _build_codegen_prompt,
+    _build_codegen_prompt_parts,
     _build_logic_clusters_prompt,
     _build_mission_contract_prompt,
     _build_pm_feature_contract_prompt,
@@ -352,7 +352,7 @@ async def generate_code_from_contract(
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
-    prompt = _build_codegen_prompt(
+    stable_prefix, dynamic_prompt = _build_codegen_prompt_parts(
         mission_context=mission_context,
         mission_contract=mission_contract,
         logicnodes=logicnodes or [],
@@ -364,17 +364,18 @@ async def generate_code_from_contract(
     try:
         parsed, resolved_provider, resolved_model, llm_route = await _call_with_agent_system(
             recommendation=recommendation,
-            prompt=prompt,
+            prompt=dynamic_prompt,
             call_context=f"specialist codegen {specialist_agent_id}",
             agent_id=specialist_agent_id,
             max_tokens=16384,
+            extra_system_prompt=stable_prefix,
         )
     except TypeError as exc:
-        if "max_tokens" not in str(exc):
+        if "max_tokens" not in str(exc) and "extra_system_prompt" not in str(exc):
             raise
         parsed, resolved_provider, resolved_model, llm_route = await _call_with_agent_system(
             recommendation=recommendation,
-            prompt=prompt,
+            prompt=f"{stable_prefix}\n\n{dynamic_prompt}",
             call_context=f"specialist codegen {specialist_agent_id}",
             agent_id=specialist_agent_id,
         )

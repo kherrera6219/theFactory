@@ -327,6 +327,7 @@ async def execute_mission_slices(
     preservation_fn: Callable[..., Any] | None = None,
     audit_fn: Callable[..., Any] | None = None,
     repair_fn: Callable[..., Any] | None = None,
+    wave_gate_fn: Callable[..., Any] | None = None,
     event_emitter: Callable[..., Any] | None = None,
     agent_id: str = "AGENT-PM",
     max_repair_attempts: int = 2,
@@ -725,6 +726,24 @@ async def execute_mission_slices(
                     "paused_after_slice_id": slice_id,
                     "regressed": False,
                 }
+
+        if wave_gate_fn is not None and total_waves > 1 and wave_idx < total_waves:
+            try:
+                wave_files: list[str] = []
+                for s in wave:
+                    wave_files.extend(str(f) for f in (s.get("files") or []) if str(f).strip())
+                await _maybe_await(
+                    wave_gate_fn(
+                        wave_index=wave_idx,
+                        total_waves=total_waves,
+                        wave_slice_ids=wave_slice_ids,
+                        wave_files=wave_files,
+                        ws=ws,
+                        metadata=metadata,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("wave gate failed for %s wave %s: %s", mission_id, wave_idx, exc)
 
         if is_parallel_wave:
             wave_done_details = {
