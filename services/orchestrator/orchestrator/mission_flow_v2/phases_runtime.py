@@ -1025,7 +1025,7 @@ async def _prepare_runtime_qc(
         from ..rqca_repair import (
             build_qc_research_dossier,
             build_surgical_repair_context,
-            count_diagnostic_errors,
+            execution_error_count,
             is_duplicate_error_signature,
             merge_repaired_files,
         )
@@ -1060,11 +1060,7 @@ async def _prepare_runtime_qc(
         seen_signatures.append(initial_sig)
         original_generated_output = copy.deepcopy(generated_output)
         original_execution = copy.deepcopy(execution)
-        initial_error_count = count_diagnostic_errors(
-            str(original_execution.get("stderr_preview") or ""),
-            str(original_execution.get("stdout_preview") or ""),
-            original_execution.get("exit_code"),
-        )
+        initial_error_count = execution_error_count(original_execution)
         initial_file_count = len(
             parse_file_tree(str(original_generated_output.get("generated_code") or ""))
         )
@@ -1309,11 +1305,7 @@ async def _prepare_runtime_qc(
                 repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
                 break
 
-            attempt_error_count = count_diagnostic_errors(
-                str(execution.get("stderr_preview") or ""),
-                str(execution.get("stdout_preview") or ""),
-                execution.get("exit_code"),
-            )
+            attempt_error_count = execution_error_count(execution)
             if (
                 parsed_tree
                 and len(parsed_tree) >= initial_file_count

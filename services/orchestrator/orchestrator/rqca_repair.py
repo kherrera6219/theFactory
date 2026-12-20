@@ -17,6 +17,12 @@ _DIAGNOSTIC_ERROR_RE = re.compile(
     r"|\bAssertionError\b|^\s*FAIL\b|^\s*E\s+|\berror:)",
     re.MULTILINE,
 )
+_TS_FILE_ERR_RE = re.compile(r"^([^\s(][^(]*?)\(\d+,\d+\):\s*error\s+TS\d+", re.MULTILINE)
+_PY_FILE_ERR_RE = re.compile(r'File\s+"([^"]+)",\s*line\s+\d+')
+_COLON_FILE_ERR_RE = re.compile(
+    r"^([^\s:][^:]*?\.(?:rs|go|c|cc|cpp|h|hpp|java|kt|scala|cs|js|jsx|ts|tsx)):\d+(?::\d+)?:\s*error(?:\[E\d+\])?:",
+    re.MULTILINE,
+)
 _CONTRACT_PATH_HINTS = (
     "/types/",
     "/contracts/",
@@ -43,15 +49,55 @@ def _is_contract_path(rel_path: str) -> bool:
     return any(hint in norm for hint in _CONTRACT_PATH_HINTS)
 
 
+def summarize_diagnostics(stderr: str, stdout: str, exit_code: Any = None) -> dict[str, Any]:
+    """Compute exact untruncated error count and per-file breakdown from full outputs."""
+    full_stderr = str(stderr or "")
+    full_stdout = str(stdout or "")
+    combined = f"{full_stderr}\n{full_stdout}"
+    matches = [line.strip() for line in _DIAGNOSTIC_ERROR_RE.findall(combined) if line.strip()]
+    error_count = len(matches)
+    if error_count == 0 and exit_code not in (None, 0):
+        error_count = 1
+
+    counts_by_file: dict[str, int] = {}
+    for pat in (_TS_FILE_ERR_RE, _COLON_FILE_ERR_RE):
+        for raw_path in pat.findall(combined):
+            clean = sanitize_rel_path(str(raw_path).replace("\\", "/").lstrip("./"))
+            if clean:
+                counts_by_file[clean] = counts_by_file.get(clean, 0) + 1
+    if not counts_by_file:
+        for raw_path in _PY_FILE_ERR_RE.findall(combined):
+            clean = sanitize_rel_path(str(raw_path).replace("\\", "/").lstrip("./"))
+            if clean and not clean.startswith("<"):
+                counts_by_file[clean] = counts_by_file.get(clean, 0) + 1
+
+    sorted_files = dict(
+        sorted(counts_by_file.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
+    )
+    return {
+        "error_count": error_count,
+        "errors_by_file": sorted_files,
+        "total_output_chars": len(full_stderr) + len(full_stdout),
+    }
+
+
 def count_diagnostic_errors(stderr: str, stdout: str, exit_code: Any = None) -> int:
     """Count distinct compiler/runtime error lines for monotonic repair comparisons."""
-    combined = f"{stderr or ''}\n{stdout or ''}"
-    matches = [line.strip() for line in _DIAGNOSTIC_ERROR_RE.findall(combined) if line.strip()]
-    if matches:
-        return len(matches)
-    if exit_code in (None, 0):
+    return int(summarize_diagnostics(stderr, stdout, exit_code=exit_code)["error_count"])
+
+
+def execution_error_count(execution: dict[str, Any] | None) -> int:
+    """Prefer untruncated ``diagnostic_error_count`` from sandbox execution when present."""
+    if not isinstance(execution, dict):
         return 0
-    return 1
+    raw = execution.get("diagnostic_error_count")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return raw
+    return count_diagnostic_errors(
+        str(execution.get("stderr_preview") or ""),
+        str(execution.get("stdout_preview") or ""),
+        execution.get("exit_code"),
+    )
 
 
 def summarize_bundle_symbols(

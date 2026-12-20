@@ -1088,14 +1088,29 @@ async def _execute_sliced_specialist_codegen(
         wave_files: list[str],
         ws: Any,
         metadata: dict[str, Any],
-    ) -> None:
+    ) -> dict[str, Any]:
+        base_record: dict[str, Any] = {
+            "wave_index": wave_index,
+            "total_waves": total_waves,
+            "slice_ids": list(wave_slice_ids),
+            "wave_files": list(wave_files),
+            "gate": "wave_ts_typecheck",
+        }
         if target_lang != "typescript" or len(all_slice_files) < 4:
-            return
+            return {
+                **base_record,
+                "status": "NOT_EXECUTED",
+                "reason": "insufficient_typescript_files" if target_lang == "typescript" else "non_typescript_target",
+            }
+        ts_count = sum(1 for p in all_slice_files if p.lower().endswith((".ts", ".tsx")))
+        if ts_count == 0 and "tsconfig.json" not in all_slice_files:
+            return {**base_record, "status": "NOT_EXECUTED", "reason": "no_typescript_or_tsconfig"}
+
         from ..file_tree import serialize_file_tree
         from ..rqca_agent import _maybe_typescript_compile_check
         from ..rqca_repair import (
             build_surgical_repair_context,
-            count_diagnostic_errors,
+            execution_error_count,
             extract_failing_files,
         )
 
@@ -1113,8 +1128,32 @@ async def _execute_sliced_specialist_codegen(
             language=target_lang,
             settings=settings,
         )
-        if not isinstance(res, dict) or res.get("verdict") != "FAIL":
-            return
+        if res is None:
+            return {
+                **base_record,
+                "status": "PASS",
+                "error_count_before": 0,
+                "error_count_after": 0,
+                "errors_by_file": {},
+                "partial_repair_retained": False,
+                "repaired_files": [],
+            }
+        if res.get("execution_type") != "docker_live":
+            return {
+                **base_record,
+                "status": "BLOCKED",
+                "reason": f"sandbox_unavailable:{res.get('execution_type') or 'unknown'}",
+            }
+        if res.get("verdict") != "FAIL":
+            return {
+                **base_record,
+                "status": "BLOCKED",
+                "reason": f"unexpected_verdict:{res.get('verdict')}",
+            }
+
+        before_errs = execution_error_count(res)
+        errors_by_file = res.get("diagnostic_errors_by_file") if isinstance(res.get("diagnostic_errors_by_file"), dict) else {}
+        stubbed = res.get("external_deps_stubbed") if isinstance(res.get("external_deps_stubbed"), list) else []
         wave_set = set(wave_files)
         all_items = [{"path": p, "content": c} for p, c in all_slice_files.items()]
         failing = extract_failing_files(
@@ -1122,14 +1161,24 @@ async def _execute_sliced_specialist_codegen(
             str(res.get("stdout_preview") or ""),
             all_items,
         )
-        wave_failing = [p for p in failing if p in wave_set][:4]
-        if not wave_failing:
-            return
-        before_errs = count_diagnostic_errors(
-            str(res.get("stderr_preview") or ""),
-            str(res.get("stdout_preview") or ""),
-            res.get("exit_code"),
-        )
+        # Prioritize files with the highest untruncated error counts when available.
+        ranked_failing = sorted(
+            [p for p in dict.fromkeys([*errors_by_file.keys(), *failing]) if p in wave_set],
+            key=lambda p: -int(errors_by_file.get(p, 0)),
+        )[:4]
+        if not ranked_failing:
+            return {
+                **base_record,
+                "status": "FAIL",
+                "reason": "errors_outside_wave_files",
+                "error_count_before": before_errs,
+                "error_count_after": before_errs,
+                "errors_by_file": errors_by_file,
+                "partial_repair_retained": False,
+                "repaired_files": [],
+                "external_deps_stubbed": stubbed,
+            }
+
         repair_ctx = build_surgical_repair_context(
             execution=res,
             generated_code=bundle_code,
@@ -1139,7 +1188,7 @@ async def _execute_sliced_specialist_codegen(
         repair_spec = {
             "id": f"wave-{wave_index}-ts-repair",
             "title": f"Wave {wave_index}/{total_waves} TypeScript Incremental Repair",
-            "files": wave_failing,
+            "files": ranked_failing,
             "description": (
                 "Fix the TypeScript compiler errors reported at the end of wave "
                 f"{wave_index} ({', '.join(wave_slice_ids)}) while preserving exports and contracts.\n"
@@ -1150,11 +1199,22 @@ async def _execute_sliced_specialist_codegen(
             repair_spec,
             {},
             metadata,
-            prior_files={p: all_slice_files[p] for p in wave_failing if p in all_slice_files},
+            prior_files={p: all_slice_files[p] for p in ranked_failing if p in all_slice_files},
             task_kind="repair",
         )
         if not rep_parsed:
-            return
+            return {
+                **base_record,
+                "status": "FAIL",
+                "reason": "repair_returned_empty",
+                "error_count_before": before_errs,
+                "error_count_after": before_errs,
+                "errors_by_file": errors_by_file,
+                "partial_repair_retained": False,
+                "repaired_files": [],
+                "external_deps_stubbed": stubbed,
+            }
+
         candidate = dict(all_slice_files)
         for p, c in rep_parsed.items():
             if p in wave_set and c.strip():
@@ -1166,18 +1226,23 @@ async def _execute_sliced_specialist_codegen(
             language=target_lang,
             settings=settings,
         )
-        after_errs = (
-            0
+        after_errs = 0 if res_after is None else execution_error_count(res_after)
+        after_by_file = (
+            {}
             if res_after is None
-            else count_diagnostic_errors(
-                str(res_after.get("stderr_preview") or ""),
-                str(res_after.get("stdout_preview") or ""),
-                res_after.get("exit_code"),
+            else (
+                res_after.get("diagnostic_errors_by_file")
+                if isinstance(res_after.get("diagnostic_errors_by_file"), dict)
+                else {}
             )
         )
+        partial_retained = False
+        repaired_files: list[str] = []
         if after_errs < before_errs:
-            updated_wave_files = {p: candidate[p] for p in wave_failing if p in candidate}
+            updated_wave_files = {p: candidate[p] for p in ranked_failing if p in candidate}
             all_slice_files.update(updated_wave_files)
+            repaired_files = sorted(updated_wave_files.keys())
+            partial_retained = after_errs > 0
             if ws is not None and updated_wave_files:
                 await asyncio.to_thread(
                     ws.write_files,
@@ -1191,8 +1256,20 @@ async def _execute_sliced_specialist_codegen(
                 total_waves,
                 before_errs,
                 after_errs,
-                wave_failing,
+                repaired_files,
             )
+
+        status = "PASS" if after_errs == 0 else "FAIL"
+        return {
+            **base_record,
+            "status": status,
+            "error_count_before": before_errs,
+            "error_count_after": after_errs,
+            "errors_by_file": after_by_file,
+            "partial_repair_retained": partial_retained,
+            "repaired_files": repaired_files,
+            "external_deps_stubbed": stubbed,
+        }
 
     slice_outcome = await execute_mission_slices(
         mission_id=mission_id,

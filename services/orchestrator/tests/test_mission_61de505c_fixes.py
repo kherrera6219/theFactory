@@ -20,11 +20,17 @@ from orchestrator.mission_flow_v2.phases_build import (
     _earlier_slice_files_for_prompt,
     _should_direct_parallel_slice,
 )
-from orchestrator.rqca_agent import _TS_COMPILE_CHECK_COMMAND, _maybe_typescript_compile_check
+from orchestrator.rqca_agent import (
+    _TS_COMPILE_CHECK_COMMAND,
+    _extract_stubbed_deps_from_stderr,
+    _maybe_typescript_compile_check,
+)
 from orchestrator.rqca_repair import (
     build_qc_research_dossier,
     build_surgical_repair_context,
     count_diagnostic_errors,
+    execution_error_count,
+    summarize_diagnostics,
 )
 from orchestrator.sliced_execution import execute_mission_slices
 from orchestrator.workspace import MissionWorkspace, sync_generated_output_to_workspace
@@ -74,8 +80,119 @@ def test_should_direct_parallel_slice_classifies_heavy_vs_lightweight() -> None:
 def test_ts_compile_check_command_links_deps_and_stubs_external_packages() -> None:
     assert "/deps/node_modules" in _TS_COMPILE_CHECK_COMMAND
     assert "__thefactory_external_deps.d.ts" in _TS_COMPILE_CHECK_COMMAND
+    assert "__thefactory_tsconfig.json" in _TS_COMPILE_CHECK_COMMAND
+    assert "__THEFACTORY_STUBBED_DEPS__=" in _TS_COMPILE_CHECK_COMMAND
     assert "declare module" in _TS_COMPILE_CHECK_COMMAND
     assert "@types/" in _TS_COMPILE_CHECK_COMMAND
+
+    cleaned, deps = _extract_stubbed_deps_from_stderr(
+        "__THEFACTORY_STUBBED_DEPS__=electron,phaser,vite\nsome real stderr\n"
+    )
+    assert deps == ["electron", "phaser", "vite"]
+    assert cleaned == "some real stderr"
+
+
+def test_maybe_typescript_compile_check_marks_external_stubs_honestly() -> None:
+    async def fake_exec(**kwargs):
+        return {
+            "execution_type": "docker_live",
+            "exit_code": 2,
+            "verdict": "FAIL",
+            "external_deps_stubbed": ["phaser", "vite"],
+            "diagnostic_error_count": 42,
+        }
+
+    with (
+        patch("orchestrator.rqca_agent._vendored_test_runtime", return_value={"image": "img"}),
+        patch("orchestrator.rqca_agent._check_docker_available", new=AsyncMock(return_value=True)),
+        patch("orchestrator.rqca_agent._execute_in_sandbox", side_effect=fake_exec),
+    ):
+        res = asyncio.run(
+            _maybe_typescript_compile_check(
+                mission_id="m-stub",
+                generated_output={
+                    "filename": "vite.config.ts",
+                    "language": "typescript",
+                    "generated_code": (
+                        "## FILE tsconfig.json\n{\"include\":[\"src\"]}\n"
+                        "## FILE src/a.ts\nexport const a = 1;\n"
+                        "## FILE src/b.ts\nexport const b = 2;\n"
+                    ),
+                },
+                language="typescript",
+                settings=SimpleNamespace(docker_bin="docker"),
+            )
+        )
+    assert res is not None
+    assert res["verified_scope_detail"] == "typecheck_with_external_stubs"
+    assert res["external_deps_stubbed"] == ["phaser", "vite"]
+    assert "not proven" in str(res["not_exercised_note"])
+
+
+def test_summarize_diagnostics_counts_full_untruncated_errors() -> None:
+    # Build >10,000 chars of TS diagnostics (well past any 2k/6k preview slice).
+    lines = [f"src/scenes/BattleScene.ts({i},1): error TS2339: prop_{i} missing." for i in range(1, 201)]
+    lines += [f"src/data/creatures.ts({i},1): error TS2322: bad_{i}." for i in range(1, 133)]
+    full_stdout = "\n".join(lines)
+    assert len(full_stdout) > 10_000
+    summary = summarize_diagnostics("", full_stdout, exit_code=2)
+    assert summary["error_count"] == 332
+    assert summary["errors_by_file"]["src/scenes/BattleScene.ts"] == 200
+    assert summary["errors_by_file"]["src/data/creatures.ts"] == 132
+    # execution_error_count prefers untruncated diagnostic_error_count over preview
+    assert execution_error_count({"diagnostic_error_count": 332, "stdout_preview": full_stdout[:500]}) == 332
+    assert execution_error_count({"stdout_preview": full_stdout[:500], "exit_code": 2}) < 20
+
+
+def test_execute_mission_slices_records_explicit_wave_gate_verdicts() -> None:
+    async def fake_codegen(*, slice_spec, context_pack, ws, metadata):
+        return {"files": {slice_spec["files"][0]: "export const ok = 1;\n"}}
+
+    async def gate_pass(**kwargs):
+        return {"status": "PASS", "error_count_before": 0, "error_count_after": 0}
+
+    async def gate_fail(**kwargs):
+        return {"status": "FAIL", "error_count_before": 12, "error_count_after": 7}
+
+    async def gate_boom(**kwargs):
+        raise RuntimeError("sandbox crashed")
+
+    # PASS
+    m1 = {"mission_charter": {"slices": [
+        {"id": "s1", "title": "S1", "files": ["src/a.ts"], "depends_on": []},
+        {"id": "s2", "title": "S2", "files": ["src/b.ts"], "depends_on": ["s1"]},
+    ]}}
+    asyncio.run(execute_mission_slices(mission_id="m1", metadata=m1, codegen_fn=fake_codegen, wave_gate_fn=gate_pass, max_parallel_workers=2))
+    assert m1["slice_wave_gates"][0]["status"] == "PASS"
+
+    # FAIL
+    m2 = {"mission_charter": {"slices": [
+        {"id": "s1", "title": "S1", "files": ["src/a.ts"], "depends_on": []},
+        {"id": "s2", "title": "S2", "files": ["src/b.ts"], "depends_on": ["s1"]},
+    ]}}
+    asyncio.run(execute_mission_slices(mission_id="m2", metadata=m2, codegen_fn=fake_codegen, wave_gate_fn=gate_fail, max_parallel_workers=2))
+    assert m2["slice_wave_gates"][0]["status"] == "FAIL"
+    assert m2["slice_wave_gates"][0]["error_count_after"] == 7
+
+    # BLOCKED on exception (never silently swallowed)
+    m3 = {"mission_charter": {"slices": [
+        {"id": "s1", "title": "S1", "files": ["src/a.ts"], "depends_on": []},
+        {"id": "s2", "title": "S2", "files": ["src/b.ts"], "depends_on": ["s1"]},
+    ]}}
+    asyncio.run(execute_mission_slices(mission_id="m3", metadata=m3, codegen_fn=fake_codegen, wave_gate_fn=gate_boom, max_parallel_workers=2))
+    assert m3["slice_wave_gates"][0]["status"] == "BLOCKED"
+    assert "RuntimeError" in m3["slice_wave_gates"][0]["reason"]
+
+    # NOT_EXECUTED when gate returns None
+    async def gate_none(**kwargs):
+        return None
+
+    m4 = {"mission_charter": {"slices": [
+        {"id": "s1", "title": "S1", "files": ["src/a.ts"], "depends_on": []},
+        {"id": "s2", "title": "S2", "files": ["src/b.ts"], "depends_on": ["s1"]},
+    ]}}
+    asyncio.run(execute_mission_slices(mission_id="m4", metadata=m4, codegen_fn=fake_codegen, wave_gate_fn=gate_none, max_parallel_workers=2))
+    assert m4["slice_wave_gates"][0]["status"] == "NOT_EXECUTED"
 
 
 def test_maybe_typescript_compile_check_propagates_provisioning_manifest() -> None:

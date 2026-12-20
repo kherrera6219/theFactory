@@ -1136,18 +1136,31 @@ def _merge_browser_smoke_pass(smoke: dict[str, Any], report: dict[str, Any]) -> 
     }
 
 
+_TS_STUBBED_DEPS_SENTINEL = "__THEFACTORY_STUBBED_DEPS__="
 _TS_EXTERNAL_DEPS_STUB_SCRIPT = (
     "const fs=require('fs'),path=require('path');"
+    "const stripJsonc=s=>s.replace(/\\/\\*[\\s\\S]*?\\*\\//g,'').replace(/(^|[^:])\\/\\/.*$/gm,'$1').replace(/,\\s*([}\\]])/g,'$1');"
     "if(fs.existsSync('package.json')){"
     "let pkg={};try{pkg=JSON.parse(fs.readFileSync('package.json','utf8'));}catch{}"
     "const names=new Set([...Object.keys(pkg.dependencies||{}),...Object.keys(pkg.devDependencies||{})]);"
-    "const lines=[];"
-    "for(const n of names){"
+    "const stubbed=[];const lines=[];"
+    "for(const n of [...names].sort()){"
     "if(!n||n.startsWith('@types/')||n.startsWith('.')||n.includes('\\\\'))continue;"
     "const ok=[path.join('node_modules',n),path.join('/node_modules',n),path.join('/deps/node_modules',n)].some(p=>fs.existsSync(p));"
-    "if(!ok){lines.push(`declare module ${JSON.stringify(n)};`);lines.push(`declare module ${JSON.stringify(n+'/*')};`);}"
+    "if(!ok){stubbed.push(n);lines.push('declare module '+JSON.stringify(n)+';');lines.push('declare module '+JSON.stringify(n+'/*')+';');}"
     "}"
-    "if(lines.length){fs.writeFileSync('__thefactory_external_deps.d.ts',lines.join('\\n')+'\\n');}"
+    "if(stubbed.length){"
+    "fs.writeFileSync('__thefactory_external_deps.d.ts',lines.join('\\n')+'\\n');"
+    "fs.writeFileSync('__thefactory_stubbed_deps.txt',stubbed.join(','));"
+    "if(fs.existsSync('tsconfig.json')){"
+    "let cfg={};try{cfg=JSON.parse(stripJsonc(fs.readFileSync('tsconfig.json','utf8')));}catch{}"
+    "const ext={extends:'./tsconfig.json'};"
+    "if(Array.isArray(cfg.include)){ext.include=[...cfg.include,'__thefactory_external_deps.d.ts'];}"
+    "if(Array.isArray(cfg.files)){ext.files=[...cfg.files,'__thefactory_external_deps.d.ts'];}"
+    "if(!ext.include&&!ext.files){ext.include=['src','tests','vite.config.ts','__thefactory_external_deps.d.ts'];}"
+    "fs.writeFileSync('__thefactory_tsconfig.json',JSON.stringify(ext,null,2)+'\\n');"
+    "}"
+    "}"
     "}"
 )
 
@@ -1157,13 +1170,33 @@ _TS_COMPILE_CHECK_COMMAND = (
     "if [ -d /deps/node_modules ] && [ ! -e node_modules ]; then ln -s /deps/node_modules node_modules; "
     "elif [ -d /node_modules ] && [ ! -e node_modules ]; then ln -s /node_modules node_modules; fi && "
     f"node -e {_TS_EXTERNAL_DEPS_STUB_SCRIPT!r} >/dev/null 2>&1 || true; "
-    "if [ -f tsconfig.json ]; then /node_modules/.bin/tsc -p tsconfig.json --noEmit --skipLibCheck; "
+    "if [ -f __thefactory_stubbed_deps.txt ]; then echo \"__THEFACTORY_STUBBED_DEPS__=$(cat __thefactory_stubbed_deps.txt)\" >&2; fi; "
+    "if [ -f __thefactory_tsconfig.json ]; then /node_modules/.bin/tsc -p __thefactory_tsconfig.json --noEmit --skipLibCheck; "
+    "elif [ -f tsconfig.json ]; then /node_modules/.bin/tsc -p tsconfig.json --noEmit --skipLibCheck; "
     "else "
     "srcs=$(find . -maxdepth 4 -type f \\( -name '*.ts' -o -name '*.tsx' \\) ! -name 'test_*' | tr '\\n' ' '); "
     "[ -n \"$srcs\" ] && /node_modules/.bin/tsc --noEmit --skipLibCheck --target ES2022 --module ESNext "
     "--moduleResolution bundler --lib ES2022,DOM,DOM.Iterable $srcs; "
     "fi"
 )
+
+
+def _extract_stubbed_deps_from_stderr(stderr_text: str) -> tuple[str, list[str]]:
+    """Extract and strip ``__THEFACTORY_STUBBED_DEPS__=...`` sentinel lines from stderr."""
+    if _TS_STUBBED_DEPS_SENTINEL not in str(stderr_text or ""):
+        return stderr_text, []
+    cleaned_lines: list[str] = []
+    stubbed: list[str] = []
+    for line in str(stderr_text).splitlines():
+        if line.strip().startswith(_TS_STUBBED_DEPS_SENTINEL):
+            raw_list = line.strip()[len(_TS_STUBBED_DEPS_SENTINEL):]
+            for item in raw_list.split(","):
+                name = item.strip()
+                if name and name not in stubbed:
+                    stubbed.append(name)
+        else:
+            cleaned_lines.append(line)
+    return "\n".join(cleaned_lines), stubbed
 
 
 async def _maybe_typescript_compile_check(
@@ -1224,14 +1257,24 @@ async def _maybe_typescript_compile_check(
     exit_code = raw.get("exit_code")
     if exit_code == 0 and raw.get("verdict") != "TIMEOUT":
         return None
-    return {
+    stubbed = raw.get("external_deps_stubbed")
+    has_stubs = isinstance(stubbed, list) and bool(stubbed)
+    result: dict[str, Any] = {
         **raw,
         "verdict": "FAIL",
         "passed": False,
         "verified_scope": "typescript-typecheck",
-        "verified_scope_detail": "typecheck",
-        "not_exercised_note": None,
+        "verified_scope_detail": (
+            "typecheck_with_external_stubs" if has_stubs else "typecheck"
+        ),
+        "not_exercised_note": (
+            f"External packages stubbed for offline typecheck ({', '.join(stubbed)}); "
+            "runtime compatibility of stubbed packages is not proven here."
+            if has_stubs
+            else None
+        ),
     }
+    return result
 
 
 async def run_runtime_qc(
@@ -1925,25 +1968,29 @@ async def _execute_in_sandbox(
     # Wolfram evaluates an undefined symbol to itself instead of erroring, so
     # Python source produced Syntax::sntxf messages and exit 0. Treating that as
     # a pass would assert a verification that never happened.
+    full_stdout = stdout_bytes.decode("utf-8", errors="replace")
+    full_stderr_raw = stderr_bytes.decode("utf-8", errors="replace")
+    full_stderr, external_deps_stubbed = _extract_stubbed_deps_from_stderr(full_stderr_raw)
+
     matched_failure_pattern: str | None = None
     raw_patterns = testdata_manifest.get("failure_patterns") or []
     if isinstance(raw_patterns, (list, tuple)):
-        combined_output = (
-            stdout_bytes.decode("utf-8", errors="replace")
-            + stderr_bytes.decode("utf-8", errors="replace")
-        )
+        combined_output = full_stdout + full_stderr
         for pattern in raw_patterns:
             if str(pattern) and str(pattern) in combined_output:
                 matched_failure_pattern = str(pattern)
                 break
 
+    from .rqca_repair import summarize_diagnostics
+
+    diag = summarize_diagnostics(full_stderr, full_stdout, exit_code=exit_code)
     verdict, passed, not_exercised_note = _sandbox_verdict(
         exit_matched=exit_matched,
         exercised=exercised,
         syntax_only=syntax_only,
         matched_failure_pattern=matched_failure_pattern,
     )
-    return {
+    report: dict[str, Any] = {
         "schema_version": RQCA_SCHEMA_VERSION,
         "mission_id": mission_id,
         "verdict": verdict,
@@ -1951,8 +1998,12 @@ async def _execute_in_sandbox(
         "execution_type": "docker_live",
         "exit_code": exit_code,
         "expected_exit_code": expected_exit_code,
-        "stdout_preview": stdout_bytes.decode("utf-8", errors="replace")[:2000],
-        "stderr_preview": stderr_bytes.decode("utf-8", errors="replace")[:1000],
+        "stdout_preview": full_stdout[:6000],
+        "stderr_preview": full_stderr[:4000],
+        "stdout_total_chars": len(full_stdout),
+        "stderr_total_chars": len(full_stderr),
+        "diagnostic_error_count": diag["error_count"],
+        "diagnostic_errors_by_file": diag["errors_by_file"],
         "base_image": base_image,
         # Recorded so a surprising verdict can be traced to a third-party
         # toolchain image rather than assumed to be a defect in the artifact.
@@ -1983,6 +2034,9 @@ async def _execute_in_sandbox(
         "completed_at": datetime.now(UTC).isoformat(),
         "source": "live_execution",
     }
+    if external_deps_stubbed:
+        report["external_deps_stubbed"] = external_deps_stubbed
+    return report
 
 
 def _dry_run_report(

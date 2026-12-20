@@ -728,11 +728,11 @@ async def execute_mission_slices(
                 }
 
         if wave_gate_fn is not None and total_waves > 1 and wave_idx < total_waves:
+            wave_files: list[str] = []
+            for s in wave:
+                wave_files.extend(str(f) for f in (s.get("files") or []) if str(f).strip())
             try:
-                wave_files: list[str] = []
-                for s in wave:
-                    wave_files.extend(str(f) for f in (s.get("files") or []) if str(f).strip())
-                await _maybe_await(
+                gate_res = await _maybe_await(
                     wave_gate_fn(
                         wave_index=wave_idx,
                         total_waves=total_waves,
@@ -742,8 +742,73 @@ async def execute_mission_slices(
                         metadata=metadata,
                     )
                 )
+                if isinstance(gate_res, dict):
+                    wave_gate_record = {
+                        "wave_index": wave_idx,
+                        "total_waves": total_waves,
+                        "slice_ids": list(wave_slice_ids),
+                        **gate_res,
+                        "status": str(gate_res.get("status") or "PASS").upper(),
+                        "evaluated_at": _utc_now(),
+                    }
+                else:
+                    wave_gate_record = {
+                        "wave_index": wave_idx,
+                        "total_waves": total_waves,
+                        "slice_ids": list(wave_slice_ids),
+                        "status": "NOT_EXECUTED",
+                        "reason": "no_gate_result_returned",
+                        "evaluated_at": _utc_now(),
+                    }
             except Exception as exc:  # noqa: BLE001
-                LOGGER.warning("wave gate failed for %s wave %s: %s", mission_id, wave_idx, exc)
+                LOGGER.warning("wave gate blocked for %s wave %s: %s", mission_id, wave_idx, exc)
+                wave_gate_record = {
+                    "wave_index": wave_idx,
+                    "total_waves": total_waves,
+                    "slice_ids": list(wave_slice_ids),
+                    "status": "BLOCKED",
+                    "reason": f"wave_gate_exception: {type(exc).__name__}: {exc}",
+                    "evaluated_at": _utc_now(),
+                }
+            if wave_gate_record["status"] not in {"PASS", "FAIL", "BLOCKED", "NOT_EXECUTED"}:
+                wave_gate_record["status"] = "BLOCKED"
+            metadata.setdefault("slice_wave_gates", []).append(wave_gate_record)
+            _append_slice_event(
+                metadata,
+                event_type="MISSION_WAVE_GATE_EVALUATED",
+                agent_id="AGENT-41-RQCA",
+                slice_id=f"wave-{wave_idx}",
+                details=wave_gate_record,
+            )
+            if event_emitter is not None:
+                await _maybe_await(
+                    event_emitter("MISSION_WAVE_GATE_EVALUATED", f"wave-{wave_idx}", wave_gate_record)
+                )
+            if storage_module is not None and callable(getattr(storage_module, "record_support_agent_action", None)):
+                try:
+                    audit_status = (
+                        "SUCCESS"
+                        if wave_gate_record["status"] == "PASS"
+                        else ("WARNING" if wave_gate_record["status"] in {"FAIL", "NOT_EXECUTED"} else "BLOCKED")
+                    )
+                    await asyncio.to_thread(
+                        storage_module.record_support_agent_action,
+                        settings,
+                        mission_id=mission_id,
+                        agent_id="AGENT-41-RQCA",
+                        event_type="MISSION_WAVE_GATE_EVALUATED",
+                        status=audit_status,
+                        payload_summary={
+                            "wave_index": wave_idx,
+                            "status": wave_gate_record["status"],
+                            "reason": wave_gate_record.get("reason"),
+                            "error_count_before": wave_gate_record.get("error_count_before"),
+                            "error_count_after": wave_gate_record.get("error_count_after"),
+                        },
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
 
         if is_parallel_wave:
             wave_done_details = {
