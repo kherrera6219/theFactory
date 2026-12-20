@@ -1039,7 +1039,6 @@ async def _prepare_runtime_qc(
             settings, "runtime_qc_max_repair_attempts", 4
         )
         max_attempts = max(1, int(max_attempts_raw or 4))
-        seen_signatures: list[str] = []
         previous_errors: list[str] = []
         repair_attempts_run = 0
         repair_stop_reason = ""
@@ -1050,6 +1049,10 @@ async def _prepare_runtime_qc(
             else []
         )
         has_fresh_decision = _has_unconsumed_operator_decision(metadata)
+        persisted_sigs = [
+            str(s) for s in (metadata.get("runtime_qc_seen_signatures") or []) if str(s).strip()
+        ]
+        seen_signatures: list[str] = [] if has_fresh_decision else list(persisted_sigs)
 
         _, initial_sig = is_duplicate_error_signature(
             str(execution.get("stderr_preview") or ""),
@@ -1439,6 +1442,9 @@ async def _prepare_runtime_qc(
                 enforcement_enabled=enforcement_enabled,
             )
 
+        metadata["runtime_qc_seen_signatures"] = list(
+            dict.fromkeys([*persisted_sigs, *seen_signatures])
+        )[-20:]
         metadata["runtime_qc_repair_attempts"] = repair_attempts_run
         if repair_attempts_run > 0:
             execution = {

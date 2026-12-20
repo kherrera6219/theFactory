@@ -231,12 +231,16 @@ def attach_behavioural_report(
     else:
         enriched["behavioural_evidence_state"] = "unavailable"
     enriched["behavioural_enforcement_enabled"] = enforce
-    if enforce and b_status == "failed":
-        enriched["blocking"] = True
+    if b_status == "failed":
+        # Never report overall PASS when an executed behavioural vector failed.
         enriched["passed"] = False
-        enriched["status"] = "blocked"
         enriched["risk_level"] = "high"
-        enriched["blocked_by"] = "behavioural"
+        if enforce:
+            enriched["blocking"] = True
+            enriched["status"] = "blocked"
+            enriched["blocked_by"] = "behavioural"
+        else:
+            enriched["status"] = "failed"
     elif enforce and require_evidence and b_status != "passed":
         enriched["blocking"] = True
         enriched["passed"] = False

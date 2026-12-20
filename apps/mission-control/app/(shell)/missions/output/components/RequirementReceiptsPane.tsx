@@ -556,6 +556,82 @@ export function RequirementReceiptsPane({
           );
         })()}
 
+        {(() => {
+          const meta = asRecord(mission?.metadata);
+          const waveGates: unknown[] = Array.isArray(meta?.slice_wave_gates) ? (meta.slice_wave_gates as unknown[]) : [];
+          const rqc = asRecord(meta?.runtime_qc_report);
+          const eqv = asRecord(meta?.equivalence_report);
+          const behav = asRecord(eqv?.behavioural);
+          const stubbedDeps = asStringArray(rqc?.external_deps_stubbed);
+          const isStubbedScope = rqc?.verified_scope_detail === 'typecheck_with_external_stubs' || stubbedDeps.length > 0;
+          const partialRetained = rqc?.repair_partial_progress === true;
+          const errBefore = typeof rqc?.repair_error_count_before === 'number' ? rqc.repair_error_count_before : null;
+          const errAfter = typeof rqc?.repair_error_count_after === 'number' ? rqc.repair_error_count_after : null;
+          const behavFailed = String(behav?.status ?? '').toLowerCase() === 'failed';
+          const rqcDryRun = String(rqc?.verdict ?? '').toUpperCase() === 'DRY_RUN';
+          if (waveGates.length === 0 && !isStubbedScope && !partialRetained && !behavFailed && !rqcDryRun) {
+            return null;
+          }
+          return (
+            <div
+              data-testid="wave-gates-and-evidence-card"
+              style={{
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '0.55rem 0.65rem',
+                background: 'rgba(148, 163, 184, 0.04)',
+                display: 'grid',
+                gap: '0.35rem',
+                fontSize: '0.72rem',
+              }}
+            >
+              <strong style={{ fontSize: '0.76rem' }}>Wave Gates &amp; Evidence Honesty</strong>
+              {(behavFailed || rqcDryRun) && (
+                <div style={{ color: '#ef4444', fontWeight: 600 }}>
+                  {behavFailed ? 'Behavioral equivalence FAILED' : ''}
+                  {behavFailed && rqcDryRun ? ' · ' : ''}
+                  {rqcDryRun ? 'Runtime QC was DRY_RUN (not executed live)' : ''}
+                </div>
+              )}
+              {isStubbedScope && (
+                <div style={{ color: '#eab308' }}>
+                  Offline typecheck stubbed external package(s): {stubbedDeps.length > 0 ? stubbedDeps.join(', ') : 'external deps'} (runtime compatibility not proven by stub).
+                </div>
+              )}
+              {partialRetained && errBefore !== null && errAfter !== null && (
+                <div style={{ color: '#38bdf8' }}>
+                  Partial repair progress retained: {errBefore} → {errAfter} errors
+                </div>
+              )}
+              {waveGates.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                  {waveGates.map((raw: unknown, idx: number) => {
+                    const g = asRecord(raw);
+                    const status = String(g?.status ?? 'NOT_EXECUTED').toUpperCase();
+                    const wIdx = typeof g?.wave_index === 'number' ? g.wave_index : idx + 1;
+                    const before = typeof g?.error_count_before === 'number' ? g.error_count_before : null;
+                    const after = typeof g?.error_count_after === 'number' ? g.error_count_after : null;
+                    return (
+                      <span
+                        key={`wave-${wIdx}-${idx}`}
+                        style={{
+                          border: '1px solid var(--color-border)',
+                          borderRadius: '999px',
+                          padding: '0.1rem 0.45rem',
+                          color: verdictColor(status),
+                        }}
+                      >
+                        Wave {wIdx}: {status}
+                        {before !== null && after !== null ? ` (${before}→${after})` : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', paddingTop: '0.2rem' }}>
           {receipts.blocked ? (
             <Link

@@ -1,8 +1,8 @@
 # Combined Work Queue
 
-Document version: 2026.12.12
-Last updated: 2026-12-12
-Status: Canonical execution order
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Canonical execution order (agent roster frozen at 70 pending Phases 1–3 regression evidence)
 Audience: Maintainers and AI coding agents
 
 One ordered, de-duplicated queue merged from `PRODUCTION_COMPLETION_PLAN.md`,

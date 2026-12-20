@@ -783,63 +783,136 @@ def run_independent_requirement_validation(
     reqs_raw = list(fc.get("acceptance_criteria") or mc.get("acceptance_criteria") or [])
     if not reqs_raw:
         reqs_raw = list(fc.get("functional_requirements") or mc.get("functional_requirements") or [])
+    reqs_clean = [str(req or "").strip() for req in reqs_raw if str(req or "").strip()]
+    if not reqs_clean:
+        return {
+            "schema_version": "requirement_validation_report.v1",
+            "mission_id": mission_id,
+            "agent_id": "AGENT-60-VALIDATOR",
+            "artifact_digest": digest,
+            "stale_evidence_invalidated": stale_invalidated,
+            "verdict": "NOT_EXECUTED",
+            "passed": False,
+            "blocking": False,
+            "reason": "no_acceptance_criteria_provided",
+            "total_requirements": 0,
+            "verified_count": 0,
+            "unverified_mandatory": [],
+            "matrix": [],
+            "validated_at": datetime.now(UTC).isoformat(),
+        }
 
-    # Build searchable lowercase corpus of delivered code & filenames.
-    bundle_chunks: list[str] = []
-    if isinstance(generated_output, dict):
-        for f in generated_output.get("files") or []:
-            if isinstance(f, dict):
-                bundle_chunks.append(f"{f.get('path', '')}\n{f.get('content', '')}")
-        if not bundle_chunks:
-            bundle_chunks.append(str(generated_output.get("generated_code") or ""))
-    bundle_lower = "\n".join(bundle_chunks).lower()
+    # Build separate searchable corpora: NEVER let README/docs satisfy code coverage,
+    # and require actual test files for test-suite criteria.
+    doc_exts = (".md", ".txt", ".rst", ".adoc")
+    impl_chunks: list[str] = []
+    test_chunks: list[str] = []
+    for f_path, f_content in _iter_output_files(generated_output):
+        norm = "/" + f_path.lower().replace("\\", "/").lstrip("/")
+        base = norm.rsplit("/", 1)[-1]
+        is_doc = norm.endswith(doc_exts) or "/docs/" in norm or base.startswith("readme")
+        if is_doc:
+            continue
+        is_test = (
+            "/tests/" in norm
+            or "/test/" in norm
+            or "/__tests__/" in norm
+            or base.startswith("test_")
+            or ".test." in base
+            or ".spec." in base
+            or "_test." in base
+        )
+        if is_test:
+            test_chunks.append(f"{f_path}\n{f_content}")
+        else:
+            impl_chunks.append(f"{f_path}\n{f_content}")
+    impl_lower = "\n".join(impl_chunks).lower()
+    test_lower = "\n".join(test_chunks).lower()
 
-    rqc_passed = bool((runtime_qc_report or {}).get("passed"))
+    rqc = runtime_qc_report if isinstance(runtime_qc_report, dict) else {}
+    rqc_passed = bool(rqc.get("passed"))
+    rqc_scope_detail = str(rqc.get("verified_scope_detail") or "").strip().lower()
+    rqc_stubbed = bool(rqc.get("external_deps_stubbed")) or rqc_scope_detail == "typecheck_with_external_stubs"
+    rqc_real_exec = rqc_passed and rqc_scope_detail not in {
+        "dry_run", "started_only", "syntax_only", "typecheck_with_external_stubs",
+    } and not rqc_stubbed
     sqc_verdict = str((security_qc_report or {}).get("verdict") or "").upper()
     vqc_verdict = str((visual_qc_report or {}).get("verdict") or "").upper()
 
     matrix: list[dict[str, Any]] = []
     unverified_mandatory: list[str] = []
-    for idx, req in enumerate(reqs_raw[:20], start=1):
-        req_text = str(req or "").strip()
-        if not req_text:
-            continue
+    # Evaluate EVERY criterion (no [:20] cap).
+    for idx, req_text in enumerate(reqs_clean, start=1):
         req_lower = req_text.lower()
-        tokens = [
-            tok for tok in re.findall(r"[a-z0-9_]{4,}", req_lower) if tok not in _STOPWORDS
-        ]
-        matched_tokens = [tok for tok in set(tokens) if tok in bundle_lower]
-        coverage = (len(matched_tokens) / len(set(tokens))) if tokens else 1.0
+        tokens = list(
+            dict.fromkeys(
+                tok for tok in re.findall(r"[a-z0-9_]{4,}", req_lower) if tok not in _STOPWORDS
+            )
+        )
+        matched_impl = [tok for tok in tokens if tok in impl_lower]
+        coverage = (len(matched_impl) / len(tokens)) if tokens else 0.0
+        matched_test = [tok for tok in tokens if tok in test_lower]
+        test_coverage = (len(matched_test) / len(tokens)) if tokens else 0.0
 
         evidence_sources: list[str] = []
         status = "unverified"
-        if "security" in req_lower or "encrypt" in req_lower or "secret" in req_lower:
+        is_security = any(k in req_lower for k in ("security", "encrypt", "secret", "auth"))
+        is_visual = any(k in req_lower for k in ("visual", "contrast", "layout"))
+        is_testing = bool(
+            re.search(r"\b(?:test|tests|testing|soak|pytest|vitest|jest|suite|unit|integration)\b", req_lower)
+        )
+        is_build = any(k in req_lower for k in ("compile", "typecheck", "tsc", "build"))
+
+        if is_security:
             if sqc_verdict == "PASS":
                 evidence_sources.append(f"security_qc:{digest[:12]}")
                 status = "verified"
             elif sqc_verdict == "FAIL":
                 evidence_sources.append(f"security_qc_fail:{digest[:12]}")
                 status = "failed"
-        elif "visual" in req_lower or "contrast" in req_lower or "layout" in req_lower:
+        elif is_visual:
             if vqc_verdict == "PASS":
                 evidence_sources.append(f"visual_qc:{digest[:12]}")
                 status = "verified"
             elif vqc_verdict == "FAIL":
                 evidence_sources.append(f"visual_qc_fail:{digest[:12]}")
                 status = "failed"
-        elif "test" in req_lower or "compile" in req_lower or "typecheck" in req_lower or "build" in req_lower:
-            if rqc_passed:
-                evidence_sources.append(f"runtime_qc:{digest[:12]}")
+        elif is_testing:
+            # Browser smoke alone cannot certify a test-suite or soak criterion.
+            if rqc_passed and rqc_scope_detail == "tests" and not rqc_stubbed and test_lower and test_coverage >= 0.30:
+                evidence_sources.append(f"runtime_qc_tests:{digest[:12]}")
+                evidence_sources.append(f"test_coverage({test_coverage:.0%}):{digest[:12]}")
                 status = "verified"
+            elif rqc and not rqc_passed:
+                evidence_sources.append(f"runtime_qc_fail:{digest[:12]}")
+                status = "failed"
             else:
-                status = "failed" if runtime_qc_report else "unverified"
-        else:
-            if coverage >= 0.45 and rqc_passed:
-                evidence_sources.append(f"code_coverage({coverage:.0%}):{digest[:12]}")
+                if rqc_passed and rqc_scope_detail != "tests":
+                    evidence_sources.append(f"insufficient_scope({rqc_scope_detail or 'unknown'}):{digest[:12]}")
+                if test_lower:
+                    evidence_sources.append(f"test_coverage({test_coverage:.0%}):{digest[:12]}")
+                status = "unverified"
+        elif is_build:
+            if rqc_passed and not rqc_stubbed:
                 evidence_sources.append(f"runtime_qc:{digest[:12]}")
                 status = "verified"
-            elif coverage >= 0.45:
-                evidence_sources.append(f"code_coverage({coverage:.0%}):{digest[:12]}")
+            elif rqc_stubbed:
+                evidence_sources.append(f"typecheck_with_external_stubs:{digest[:12]}")
+                status = "unverified"
+            elif rqc and not rqc_passed:
+                evidence_sources.append(f"runtime_qc_fail:{digest[:12]}")
+                status = "failed"
+            else:
+                status = "unverified"
+        else:
+            if impl_lower and coverage >= 0.45 and rqc_real_exec:
+                evidence_sources.append(f"impl_coverage({coverage:.0%}):{digest[:12]}")
+                evidence_sources.append(f"runtime_qc:{digest[:12]}")
+                status = "verified"
+            elif impl_lower and coverage >= 0.45:
+                evidence_sources.append(f"impl_coverage({coverage:.0%}):{digest[:12]}")
+                if rqc_stubbed:
+                    evidence_sources.append(f"typecheck_with_external_stubs:{digest[:12]}")
                 status = "unverified"
             else:
                 status = "unverified"

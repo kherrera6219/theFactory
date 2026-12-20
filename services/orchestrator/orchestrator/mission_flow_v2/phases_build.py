@@ -1107,7 +1107,7 @@ async def _execute_sliced_specialist_codegen(
             return {**base_record, "status": "NOT_EXECUTED", "reason": "no_typescript_or_tsconfig"}
 
         from ..file_tree import serialize_file_tree
-        from ..rqca_agent import _maybe_typescript_compile_check
+        from ..rqca_agent import run_typescript_compile_check
         from ..rqca_repair import (
             build_surgical_repair_context,
             execution_error_count,
@@ -1122,13 +1122,26 @@ async def _execute_sliced_specialist_codegen(
             "language": target_lang,
             "provisioning_manifest": metadata.get("provisioning_manifest"),
         }
-        res = await _maybe_typescript_compile_check(
+        res = await run_typescript_compile_check(
             mission_id=mission_id,
             generated_output=probe_out,
             language=target_lang,
             settings=settings,
         )
-        if res is None:
+        init_status = str(res.get("status") or "BLOCKED").upper()
+        if init_status == "NOT_EXECUTED":
+            return {
+                **base_record,
+                "status": "NOT_EXECUTED",
+                "reason": res.get("reason") or "typescript_check_not_executed",
+            }
+        if init_status == "BLOCKED":
+            return {
+                **base_record,
+                "status": "BLOCKED",
+                "reason": res.get("reason") or "typescript_check_blocked",
+            }
+        if init_status == "PASS":
             return {
                 **base_record,
                 "status": "PASS",
@@ -1137,18 +1150,8 @@ async def _execute_sliced_specialist_codegen(
                 "errors_by_file": {},
                 "partial_repair_retained": False,
                 "repaired_files": [],
-            }
-        if res.get("execution_type") != "docker_live":
-            return {
-                **base_record,
-                "status": "BLOCKED",
-                "reason": f"sandbox_unavailable:{res.get('execution_type') or 'unknown'}",
-            }
-        if res.get("verdict") != "FAIL":
-            return {
-                **base_record,
-                "status": "BLOCKED",
-                "reason": f"unexpected_verdict:{res.get('verdict')}",
+                "external_deps_stubbed": list(res.get("external_deps_stubbed") or []),
+                "verified_scope_detail": res.get("verified_scope_detail"),
             }
 
         before_errs = execution_error_count(res)
@@ -1215,21 +1218,48 @@ async def _execute_sliced_specialist_codegen(
                 "external_deps_stubbed": stubbed,
             }
 
-        candidate = dict(all_slice_files)
-        for p, c in rep_parsed.items():
-            if p in wave_set and c.strip():
-                candidate[p] = c
+        # Extra-1 parity: evaluate and commit the EXACT SAME file set.
+        ranked_set = set(ranked_failing)
+        updated_wave_files = {
+            p: c for p, c in rep_parsed.items() if p in ranked_set and c.strip()
+        }
+        if not updated_wave_files:
+            return {
+                **base_record,
+                "status": "FAIL",
+                "reason": "repair_modified_no_target_files",
+                "error_count_before": before_errs,
+                "error_count_after": before_errs,
+                "errors_by_file": errors_by_file,
+                "partial_repair_retained": False,
+                "repaired_files": [],
+                "external_deps_stubbed": stubbed,
+            }
+        candidate = {**all_slice_files, **updated_wave_files}
         cand_code = serialize_file_tree([{"path": p, "content": c} for p, c in candidate.items()])
-        res_after = await _maybe_typescript_compile_check(
+        res_after = await run_typescript_compile_check(
             mission_id=mission_id,
             generated_output={**probe_out, "generated_code": cand_code},
             language=target_lang,
             settings=settings,
         )
-        after_errs = 0 if res_after is None else execution_error_count(res_after)
+        after_status = str(res_after.get("status") or "BLOCKED").upper()
+        if after_status in {"BLOCKED", "NOT_EXECUTED"}:
+            return {
+                **base_record,
+                "status": "BLOCKED",
+                "reason": f"post_repair_check_not_live:{res_after.get('reason') or after_status}",
+                "error_count_before": before_errs,
+                "error_count_after": before_errs,
+                "errors_by_file": errors_by_file,
+                "partial_repair_retained": False,
+                "repaired_files": [],
+                "external_deps_stubbed": stubbed,
+            }
+        after_errs = 0 if after_status == "PASS" else execution_error_count(res_after)
         after_by_file = (
             {}
-            if res_after is None
+            if after_status == "PASS"
             else (
                 res_after.get("diagnostic_errors_by_file")
                 if isinstance(res_after.get("diagnostic_errors_by_file"), dict)
@@ -1239,7 +1269,6 @@ async def _execute_sliced_specialist_codegen(
         partial_retained = False
         repaired_files: list[str] = []
         if after_errs < before_errs:
-            updated_wave_files = {p: candidate[p] for p in ranked_failing if p in candidate}
             all_slice_files.update(updated_wave_files)
             repaired_files = sorted(updated_wave_files.keys())
             partial_retained = after_errs > 0
@@ -1259,16 +1288,15 @@ async def _execute_sliced_specialist_codegen(
                 repaired_files,
             )
 
-        status = "PASS" if after_errs == 0 else "FAIL"
         return {
             **base_record,
-            "status": status,
+            "status": "PASS" if after_errs == 0 else "FAIL",
             "error_count_before": before_errs,
             "error_count_after": after_errs,
             "errors_by_file": after_by_file,
             "partial_repair_retained": partial_retained,
             "repaired_files": repaired_files,
-            "external_deps_stubbed": stubbed,
+            "external_deps_stubbed": list(res_after.get("external_deps_stubbed") or stubbed),
         }
 
     slice_outcome = await execute_mission_slices(

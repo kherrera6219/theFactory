@@ -546,6 +546,11 @@ export default function SettingsPage() {
       {/* SECTION 2 — Vault */}
       <Panel
         title={SECTION(2, "API Key Vault Slots")}
+        description={
+          isElectron()
+            ? "Each key is encrypted at rest in the local OS vault and injected at runtime only."
+            : "Browser preview: API keys for the desktop app live in the encrypted Windows vault inside %APPDATA% and appear as Missing here when opened in a standalone browser."
+        }
         actions={
           <button type="button" className="secondary-button" onClick={() => void loadVaultAndAgents()}>
             Refresh

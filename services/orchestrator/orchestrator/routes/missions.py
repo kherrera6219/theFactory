@@ -329,6 +329,18 @@ async def update_mission_state(
     if record is None:
         raise HTTPException(status_code=409, detail="state transition rejected")
 
+    from ..llm_delegation.config import clear_mission_terminal, mark_mission_terminal
+
+    if payload.new_state.value in {"FAILED", "CANCELLED"}:
+        mark_mission_terminal(record.mission_id)
+        active_tasks = getattr(app.state, "active_mission_tasks", None)
+        if isinstance(active_tasks, dict):
+            task = active_tasks.pop(record.mission_id, None)
+            if task is not None and hasattr(task, "cancel"):
+                task.cancel()
+    elif payload.new_state.value in {"QUEUED", "RUNNING", "VERIFIED"}:
+        clear_mission_terminal(record.mission_id)
+
     if redis_ready and redis_client is not None and app.state.protocol_ready:
         try:
             await _main.emit_state_event(
@@ -581,6 +593,18 @@ async def clarify_mission(
     )
     if record is None:
         raise HTTPException(status_code=409, detail="state transition rejected")
+
+    from ..llm_delegation.config import clear_mission_terminal, mark_mission_terminal
+
+    if payload.new_state.value in {"FAILED", "CANCELLED"}:
+        mark_mission_terminal(record.mission_id)
+        active_tasks = getattr(app.state, "active_mission_tasks", None)
+        if isinstance(active_tasks, dict):
+            task = active_tasks.pop(record.mission_id, None)
+            if task is not None and hasattr(task, "cancel"):
+                task.cancel()
+    elif payload.new_state.value in {"QUEUED", "RUNNING", "VERIFIED"}:
+        clear_mission_terminal(record.mission_id)
 
     if redis_ready and redis_client is not None and app.state.protocol_ready:
         try:

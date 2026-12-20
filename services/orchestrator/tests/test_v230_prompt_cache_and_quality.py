@@ -161,7 +161,11 @@ def test_deploy_scaffold_generates_vite_dockerfile_for_ts_app() -> None:
 
 def test_workspace_skips_synthetic_generated_placeholder_when_real_files_exist(tmp_path: Path) -> None:
     assert workspace._is_synthetic_generated_placeholder("generated.typescript") is True
-    assert workspace._is_synthetic_generated_placeholder("generated.py") is True
+    assert workspace._is_synthetic_generated_placeholder("generated.python") is True
+    # GAP-01: real source/config extensions must NEVER be treated as synthetic placeholders.
+    assert workspace._is_synthetic_generated_placeholder("generated.py") is False
+    assert workspace._is_synthetic_generated_placeholder("generated.go") is False
+    assert workspace._is_synthetic_generated_placeholder("generated.ts") is False
     assert workspace._is_synthetic_generated_placeholder("src/generated.ts") is False
     assert workspace._is_synthetic_generated_placeholder("src/main.ts") is False
 

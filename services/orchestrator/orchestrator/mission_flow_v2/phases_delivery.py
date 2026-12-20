@@ -1044,10 +1044,15 @@ async def _prepare_equivalence_report(
             behavioural = dual_report
 
     if behavioural:
+        mission_type_upper = str(metadata.get("mission_type") or "").strip().upper()
+        b_failed = str(behavioural.get("status") or "").strip().lower() == "failed"
+        enforce_behavioural = _setting_bool(
+            settings, "mission_behavioural_enforcement_enabled", False
+        ) or (mission_type_upper in {"PORT", "IMPORT_MODERNIZE"} and b_failed)
         report = attach_behavioural_report(
             report,
             behavioural,
-            enforce=_setting_bool(settings, "mission_behavioural_enforcement_enabled", False),
+            enforce=enforce_behavioural,
         )
         if not _chain_event_exists(metadata, "MISSION_BEHAVIOURAL_EQUIVALENCE_RECORDED"):
             append_chain_event(

@@ -43,6 +43,15 @@ _POD_MANAGER_BY_LANGUAGE: dict[str, str] = {
     "mathematica": "AGENT-30-PODD-MGR",
     "haskell": "AGENT-30-PODD-MGR",
     "ocaml": "AGENT-30-PODD-MGR",
+    # Pod E (read-only legacy discovery)
+    "cobol": "AGENT-61-PODE-MGR",
+    "fortran": "AGENT-61-PODE-MGR",
+    "vb": "AGENT-61-PODE-MGR",
+    "pascal": "AGENT-61-PODE-MGR",
+    "rpg": "AGENT-61-PODE-MGR",
+    "assembly": "AGENT-61-PODE-MGR",
+    "ada": "AGENT-61-PODE-MGR",
+    "mainframe": "AGENT-61-PODE-MGR",
 }
 
 _SPECIALIST_BY_LANGUAGE: dict[str, str] = {
@@ -66,6 +75,43 @@ _SPECIALIST_BY_LANGUAGE: dict[str, str] = {
     "go": "AGENT-36-GO",
     "haskell": "AGENT-37-HASKELL",
     "ocaml": "AGENT-38-OCAML",
+    # Pod E legacy dialect analysts
+    "cobol": "AGENT-63-COBOL",
+    "fortran": "AGENT-64-FORTRAN",
+    "vb": "AGENT-65-VB",
+    "pascal": "AGENT-66-PASCAL",
+    "rpg": "AGENT-67-RPG",
+    "assembly": "AGENT-68-ASSEMBLY",
+    "ada": "AGENT-69-ADA",
+    "mainframe": "AGENT-70-MAINFRAME",
+}
+
+_LEGACY_SUFFIX_MAP: dict[str, str] = {
+    ".cob": "cobol",
+    ".cbl": "cobol",
+    ".cpy": "cobol",
+    ".f": "fortran",
+    ".f77": "fortran",
+    ".f90": "fortran",
+    ".f95": "fortran",
+    ".for": "fortran",
+    ".vb": "vb",
+    ".bas": "vb",
+    ".frm": "vb",
+    ".cls": "vb",
+    ".pas": "pascal",
+    ".dpr": "pascal",
+    ".dfm": "pascal",
+    ".pp": "pascal",
+    ".rpg": "rpg",
+    ".rpgle": "rpg",
+    ".sqlrpgle": "rpg",
+    ".asm": "assembly",
+    ".s": "assembly",
+    ".adb": "ada",
+    ".ads": "ada",
+    ".jcl": "mainframe",
+    ".proc": "mainframe",
 }
 
 
@@ -73,27 +119,73 @@ def _detect_source_language_from_bundle(
     source_code: str | None,
     prompt: str,
 ) -> str:
-    """Detect source language from file extensions in source bundle or prompt hints."""
+    """Detect source language (modern or Pod E legacy) from extensions, syntax, or prompt."""
+    import re
+
+    from .expanded_roles import detect_legacy_source_dialects
+
     if isinstance(source_code, str) and source_code.strip():
         ext_counts: dict[str, int] = {}
-        import re
         for match in re.finditer(r"^## FILE .+?(\.[a-zA-Z0-9]+)$", source_code, re.MULTILINE):
             ext = match.group(1).lower()
-            lang = _LANGUAGE_BY_SUFFIX.get(ext)
+            lang = _LEGACY_SUFFIX_MAP.get(ext) or _LANGUAGE_BY_SUFFIX.get(ext)
             if lang:
                 ext_counts[lang] = ext_counts.get(lang, 0) + 1
         if ext_counts:
             return max(ext_counts, key=lambda k: ext_counts[k])
 
-    # Fall back to prompt hints
+    # Unify with Pod E legacy dialect detection before modern prompt heuristics.
+    legacy_dialects = detect_legacy_source_dialects(
+        source_code=source_code if isinstance(source_code, str) else None,
+        prompt=prompt,
+    )
+    if legacy_dialects:
+        return legacy_dialects[0]
+
     prompt_lower = str(prompt or "").lower()
-    for lang in (
-        "python", "javascript", "typescript", "rust", "go", "cpp", "c",
-        "java", "csharp", "kotlin", "scala", "ruby", "php", "zig",
-        "haskell", "ocaml", "julia", "r", "matlab",
-    ):
-        if lang in prompt_lower:
-            return lang
+    # Check legacy aliases before modern languages so COBOL/Delphi/VB6 never match "c".
+    alias_patterns: tuple[tuple[str, str], ...] = (
+        (r"\bcobol\b", "cobol"),
+        (r"\bfortran\b", "fortran"),
+        (r"\b(?:vb6|vb\.net|visual\s+basic)\b", "vb"),
+        (r"\b(?:delphi|object\s+pascal|pascal)\b", "pascal"),
+        (r"\b(?:rpgle|rpg)\b", "rpg"),
+        (r"\b(?:assembly|x86\s+asm|nasm|masm)\b", "assembly"),
+        (r"\bada\b", "ada"),
+        (r"\b(?:jcl|mainframe)\b", "mainframe"),
+        (r"c\+\+|\bcpp\b", "cpp"),
+        (r"c#|\bcsharp\b", "csharp"),
+        (r"\btypescript\b", "typescript"),
+        (r"\bjavascript\b", "javascript"),
+        (r"\bpython\b", "python"),
+        (r"\bkotlin\b", "kotlin"),
+        (r"\bscala\b", "scala"),
+        (r"\bhaskell\b", "haskell"),
+        (r"\bocaml\b", "ocaml"),
+        (r"\bmatlab\b", "matlab"),
+        (r"\bmathematica\b", "mathematica"),
+        (r"\bjulia\b", "julia"),
+        (r"\brust\b", "rust"),
+        (r"\bruby\b", "ruby"),
+        (r"\bjava\b", "java"),
+        (r"\bphp\b", "php"),
+        (r"\bzig\b", "zig"),
+        (r"\bgolang\b|\bgo\b", "go"),
+        (r"\bc\b", "c"),
+        (r"\br\b", "r"),
+    )
+    # Match the earliest mentioned source language in the prompt so
+    # "Port Go CLI tool to Rust" selects "go" (source) instead of "rust" (target),
+    # and check legacy/multi-char patterns at each position before single letters.
+    best_match: tuple[int, int, str] | None = None
+    for idx, (pattern, lang) in enumerate(alias_patterns):
+        m = re.search(pattern, prompt_lower)
+        if m is not None:
+            cand = (m.start(), idx, lang)
+            if best_match is None or cand < best_match:
+                best_match = cand
+    if best_match is not None:
+        return best_match[2]
     return "python"
 
 

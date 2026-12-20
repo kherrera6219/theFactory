@@ -102,6 +102,11 @@ function tryBundleTsModule(absTarget, reqPathname) {
   const key = absTarget;
   if (bundledTsCache.has(key)) return bundledTsCache.get(key);
   try {
+    const nodePaths = [
+      '/deps/node_modules',
+      '/node_modules',
+      path.join(serveRoot, 'node_modules'),
+    ].filter((p) => fs.existsSync(p));
     const out = esbuild.buildSync({
       entryPoints: [absTarget],
       bundle: true,
@@ -109,6 +114,7 @@ function tryBundleTsModule(absTarget, reqPathname) {
       format: 'esm',
       platform: 'browser',
       target: 'es2022',
+      nodePaths,
       loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl' },
       absWorkingDir: serveRoot,
       logLevel: 'silent',

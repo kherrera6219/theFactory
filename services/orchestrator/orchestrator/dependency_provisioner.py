@@ -99,8 +99,8 @@ _VENDORED_TEST_PACKAGES: dict[str, frozenset[str]] = {
     "php": frozenset({"phpunit", "phpunit/phpunit"}),
     "r": frozenset({"testthat"}),
     "python": frozenset({"pytest"}),
-    "javascript": frozenset({"vitest"}),
-    "typescript": frozenset({"vitest"}),
+    "javascript": frozenset({"vitest", "esbuild", "jsdom", "typescript"}),
+    "typescript": frozenset({"vitest", "esbuild", "jsdom", "typescript"}),
     "csharp": frozenset(
         {"xunit", "xunit.runner.visualstudio", "microsoft.net.test.sdk"}
     ),
@@ -726,6 +726,45 @@ def _unpack_python_wheels(mission_cache_dir: Path) -> int:
     return extracted
 
 
+def _unpack_npm_packages(mission_cache_dir: Path, ws: Path, warnings: list[str]) -> int:
+    """Install ``package.json`` deps into ``mission_cache_dir/node_modules`` with zero lifecycle scripts."""
+    npm_dir = mission_cache_dir / "npm"
+    npm_dir.mkdir(parents=True, exist_ok=True)
+    # Copy only package.json / lockfile into a staging subdir inside cache so the
+    # source workspace is never mutated.
+    stage_dir = mission_cache_dir / "_npm_stage"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    for fname in ("package.json", "package-lock.json"):
+        src = ws / fname
+        if src.is_file():
+            (stage_dir / fname).write_bytes(src.read_bytes())
+    if not (stage_dir / "package.json").is_file():
+        return 0
+    cmd = (
+        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", str(npm_dir)]
+        if (stage_dir / "package-lock.json").is_file()
+        else ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--cache", str(npm_dir)]
+    )
+    clean_env = {
+        **os.environ,
+        "HOME": str(mission_cache_dir),
+        "NPM_CONFIG_IGNORE_SCRIPTS": "true",
+    }
+    rc, _stdout, stderr = _run_no_exec_command(cmd, cwd=stage_dir, env=clean_env, timeout_s=120.0)
+    staged_nm = stage_dir / "node_modules"
+    target_nm = mission_cache_dir / "node_modules"
+    if rc == 0 and staged_nm.is_dir():
+        if target_nm.exists():
+            import shutil
+
+            shutil.rmtree(target_nm, ignore_errors=True)
+        staged_nm.rename(target_nm)
+        return 1
+    if rc != 0 and stderr.strip():
+        warnings.append(f"npm node_modules install exited {rc}: {stderr.strip()[:220]}")
+    return 0
+
+
 _ALLOWED_PM_BIN_MAP: dict[str, str] = {
     "pip": "pip",
     "python": "python",
@@ -979,6 +1018,18 @@ def provision_workspace_dependencies(
             _unpack_python_wheels(mission_cache_dir)
         except OSError as exc:
             warnings.append(f"python wheel unpack skipped on read-only cache ({exc})")
+    if (
+        inferred_lang in {"javascript", "typescript"}
+        and execute_fetch
+        and policy_ok
+        and mission_cache_dir.exists()
+        and (ws / "package.json").is_file()
+        and not (mission_cache_dir / "node_modules").is_dir()
+    ):
+        try:
+            _unpack_npm_packages(mission_cache_dir, ws, warnings)
+        except OSError as exc:
+            warnings.append(f"npm offline unpack skipped ({exc})")
     if mission_cache_dir.exists():
         try:
             make_workspace_readable(mission_cache_dir, workspace_root=str(mission_cache_dir.parent))

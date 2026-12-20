@@ -881,6 +881,17 @@ async def _call_provider(
     if normalized not in {"ollama", "vllm", "local"}:
         active_mission_id = str(current_mission_id.get() or "").strip()
         if active_mission_id:
+            from .config import is_mission_terminal
+
+            if is_mission_terminal(active_mission_id):
+                LOGGER.warning(
+                    "%s aborted %s/%s call because mission %s is terminal",
+                    call_context,
+                    _safe_provider_log_name(normalized),
+                    model,
+                    active_mission_id,
+                )
+                return None
             from ..llm_cost_ledger import (
                 estimate_call_cost_usd,
                 has_mission_spend_policy,

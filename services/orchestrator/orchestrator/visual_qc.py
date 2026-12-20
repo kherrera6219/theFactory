@@ -219,6 +219,12 @@ async def capture_visual_audio_telemetry(
         try:
             stage_path = Path(tmp_dir_obj.name)
             await asyncio.to_thread(_stage_bundle_to_dir, stage_path, files)
+            prov_manifest = (
+                generated_output.get("provisioning_manifest")
+                if isinstance(generated_output.get("provisioning_manifest"), dict)
+                else None
+            )
+            deps_dir = str((prov_manifest or {}).get("dep_cache_dir") or "").strip() or None
             result = await run_in_sandbox(
                 workspace_dir=stage_path,
                 base_image=browser_image,
@@ -226,6 +232,7 @@ async def capture_visual_audio_telemetry(
                 timeout_seconds=45,
                 memory_mb=512,
                 docker_bin=docker_bin,
+                deps_dir=deps_dir,
                 env_vars={
                     "HOME": "/tmp",  # nosec B108 — container-internal tmpfs mount
                     "TMPDIR": "/tmp",  # nosec B108 — container-internal tmpfs mount

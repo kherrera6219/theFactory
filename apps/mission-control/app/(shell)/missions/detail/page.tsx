@@ -800,9 +800,16 @@ function MissionDetailPageContent() {
               const meta = (mission.metadata as Record<string, unknown> | undefined) ?? {};
               const sec = meta.security_qc_report as Record<string, unknown> | undefined;
               const vis = meta.visual_qc_report as Record<string, unknown> | undefined;
+              const rqc = meta.runtime_qc_report as Record<string, unknown> | undefined;
+              const eqv = meta.equivalence_report as Record<string, unknown> | undefined;
+              const behav = eqv?.behavioural as Record<string, unknown> | undefined;
+              const stubbed = Array.isArray(rqc?.external_deps_stubbed) ? (rqc.external_deps_stubbed as string[]) : [];
               const warns: string[] = [];
               if (String(sec?.verdict ?? "").toUpperCase() === "FAIL") warns.push("Security QC reported FAIL");
               if (String(vis?.verdict ?? "").toUpperCase() === "FAIL") warns.push("Visual/UX/Audio QC reported FAIL");
+              if (String(behav?.status ?? "").toLowerCase() === "failed") warns.push("Behavioral equivalence reported FAILED");
+              if (String(rqc?.verdict ?? "").toUpperCase() === "DRY_RUN") warns.push("Runtime QC was DRY_RUN (not live)");
+              if (stubbed.length > 0) warns.push(`Typecheck stubbed external deps (${stubbed.join(", ")})`);
               if (warns.length === 0) return null;
               return (
                 <p className="warning-box" role="status" style={{ marginTop: "0.4rem", padding: "0.35rem 0.6rem", fontSize: "0.82rem" }}>

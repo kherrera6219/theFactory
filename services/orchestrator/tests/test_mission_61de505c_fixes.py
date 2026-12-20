@@ -267,12 +267,14 @@ def test_count_diagnostic_errors_and_expanded_surgical_context() -> None:
 
 def test_sync_generated_output_purges_stale_generated_typescript(tmp_path: Path) -> None:
     ws = MissionWorkspace.create_from_files(
-        {"generated.typescript": "stale blob"},
+        {"README.md": "# project\n"},
         workspace_id="ws-purge-test",
         display_name="purge-test",
         settings=SimpleNamespace(workspace_root=str(tmp_path)),
     )
     ws.branch("m-purge")
+    # Write a NON-baseline synthetic placeholder (baseline files are preserved under GAP-01).
+    (ws.workspace_dir / "generated.typescript").write_text("stale blob", encoding="utf-8")
     metadata: dict = {
         "workspace": {
             "workspace_id": ws.workspace_id,

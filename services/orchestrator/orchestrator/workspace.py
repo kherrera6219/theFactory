@@ -1073,13 +1073,32 @@ def ensure_mission_workspace(
     return bind_mission_workspace(mission_id, metadata, settings=settings)
 
 
-_SYNTHETIC_GENERATED_RE = re.compile(r"^generated\.[a-z0-9_+-]+$", re.IGNORECASE)
+_SYNTHETIC_GENERATED_RE = re.compile(
+    r"^generated\.(?:typescript|javascript|python|csharp|haskell|ocaml|kotlin|scala|matlab|julia|mathematica|ruby|rust|java|php|cpp|zig|txt)$",
+    re.IGNORECASE,
+)
 
 
 def _is_synthetic_generated_placeholder(rel_path: str) -> bool:
-    """Return True for root-level fallback placeholders like ``generated.typescript``."""
+    """Return True ONLY for non-extension fallback placeholder names like ``generated.typescript``.
+
+    Never matches real source/config extensions such as ``generated.go``, ``generated.ts``,
+    ``generated.js``, ``generated.py``, or ``generated.json``.
+    """
     norm = str(rel_path or "").strip().replace("\\", "/").lstrip("./")
     return bool(norm) and "/" not in norm and bool(_SYNTHETIC_GENERATED_RE.match(norm))
+
+
+def _baseline_file_set(ws: MissionWorkspace) -> set[str]:
+    """Return all relative file paths present in the workspace ``baseline`` commit."""
+    proc = _run_git(ws.workspace_dir, ["ls-tree", "-r", "--name-only", "baseline"], check=False)
+    if proc.returncode != 0:
+        return set()
+    return {
+        line.strip().replace("\\", "/").lstrip("./")
+        for line in str(proc.stdout or "").splitlines()
+        if line.strip()
+    }
 
 
 def sync_generated_output_to_workspace(
@@ -1119,6 +1138,12 @@ def sync_generated_output_to_workspace(
 
     from .file_tree import parse_file_tree
 
+    baseline_files = _baseline_file_set(ws)
+    tracked_placeholders = {
+        str(p).strip().replace("\\", "/").lstrip("./")
+        for p in (metadata.get("synthetic_placeholder_files") or [])
+        if str(p).strip()
+    }
     files_to_write: dict[str, str | bytes] = {}
     raw_files = generated_output.get("files")
     if isinstance(raw_files, list):
@@ -1151,32 +1176,44 @@ def sync_generated_output_to_workspace(
                 try:
                     clean = validate_workspace_rel_path(fallback_name)
                     files_to_write[clean] = raw_code
+                    if _is_synthetic_generated_placeholder(clean) and clean not in baseline_files:
+                        tracked_placeholders.add(clean)
                 except WorkspaceSecurityError:
                     pass
 
     if len(files_to_write) > 1 and any(not _is_synthetic_generated_placeholder(p) for p in files_to_write):
         files_to_write = {
-            p: c for p, c in files_to_write.items() if not _is_synthetic_generated_placeholder(p)
+            p: c
+            for p, c in files_to_write.items()
+            if p in baseline_files or not _is_synthetic_generated_placeholder(p)
         }
 
     if not files_to_write:
         return ws
 
-    # Purge any stale root-level synthetic placeholder (e.g. ``generated.typescript``)
-    # left behind by an earlier run once real files are being committed.
+    # Purge ONLY non-baseline root-level synthetic placeholders (e.g. ``generated.typescript``)
+    # that were created by theFactory — NEVER delete imported customer baseline files.
     if any(not _is_synthetic_generated_placeholder(p) for p in files_to_write):
         stale_placeholders: list[str] = []
         try:
             for entry in os.listdir(ws.workspace_dir):
-                if _is_synthetic_generated_placeholder(entry):
+                if entry in baseline_files:
+                    continue
+                if _is_synthetic_generated_placeholder(entry) or entry in tracked_placeholders:
                     candidate = ws.workspace_dir / entry
                     if candidate.is_file():
                         candidate.unlink()
                         stale_placeholders.append(entry)
+                        tracked_placeholders.discard(entry)
         except OSError:
             stale_placeholders = []
         if stale_placeholders:
             _run_git(ws.workspace_dir, ["rm", "-f", "--ignore-unmatch", "--", *stale_placeholders], check=False)
+
+    if tracked_placeholders:
+        metadata["synthetic_placeholder_files"] = sorted(tracked_placeholders)
+    elif "synthetic_placeholder_files" in metadata:
+        metadata["synthetic_placeholder_files"] = []
 
     head_sha = ws.write_files(
         files_to_write,

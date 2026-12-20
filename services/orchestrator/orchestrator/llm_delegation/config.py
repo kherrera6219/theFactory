@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from contextvars import ContextVar
 from typing import Any
 
@@ -11,6 +12,34 @@ from ..agent_registry import AGENT_REGISTRY
 from ..mission_flow import POD_MANAGER_BY_LANGUAGE, SPECIALIST_BY_LANGUAGE
 
 LOGGER = logging.getLogger(__name__)
+
+_TERMINAL_MISSION_LOCK = threading.Lock()
+_TERMINAL_MISSION_IDS: set[str] = set()
+
+
+def mark_mission_terminal(mission_id: str) -> None:
+    """Record a mission as FAILED/CANCELLED so in-flight LLM calls abort immediately."""
+    mid = str(mission_id or "").strip()
+    if mid:
+        with _TERMINAL_MISSION_LOCK:
+            _TERMINAL_MISSION_IDS.add(mid)
+
+
+def clear_mission_terminal(mission_id: str) -> None:
+    """Clear terminal state marker when a mission is explicitly resumed/requeued."""
+    mid = str(mission_id or "").strip()
+    if mid:
+        with _TERMINAL_MISSION_LOCK:
+            _TERMINAL_MISSION_IDS.discard(mid)
+
+
+def is_mission_terminal(mission_id: str) -> bool:
+    """Return True if *mission_id* was marked terminal (FAILED/CANCELLED)."""
+    mid = str(mission_id or "").strip()
+    if not mid:
+        return False
+    with _TERMINAL_MISSION_LOCK:
+        return mid in _TERMINAL_MISSION_IDS
 
 LLM_SAFETY_BLOCK_ENABLED = (
     os.getenv("LLM_SAFETY_BLOCK_ENABLED", "false").strip().lower()

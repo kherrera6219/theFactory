@@ -234,32 +234,32 @@ export default function MissionHistoryPage() {
               mission{filtered.length !== 1 ? "s" : ""}
             </p>
             <div className="table-wrap" style={{ overflowX: "auto" }}>
-              <table className="data-table" style={{ fontSize: "0.86rem" }}>
+              <table className="data-table" style={{ fontSize: "0.81rem", tableLayout: "auto" }}>
                 <caption className="sr-only">Mission archive with state, type, depth, and creation date</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Mission</th>
-                    <th scope="col">ID</th>
-                    <th scope="col">State</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Depth</th>
-                    <th scope="col">Created</th>
-                    <th scope="col" style={{ whiteSpace: "nowrap" }}>Actions</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.5rem" }}>Mission</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>ID</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>State</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Type</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Depth</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Created</th>
+                    <th scope="col" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleMissions.map((m) => {
                     return (
                       <tr key={m.mission_id}>
-                        <td className="mission-title-cell" style={{ maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        <td className="mission-title-cell" style={{ maxWidth: "180px", overflow: "hidden", textOverflow: "ellipsis", padding: "0.45rem 0.5rem" }}>
                           <Link href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}>
                             {missionTitle(m)}
                           </Link>
                         </td>
-                        <td>
+                        <td style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>
                           <CopyId id={m.mission_id} display={shortMissionId(m.mission_id)} />
                         </td>
-                        <td>
+                        <td style={{ padding: "0.45rem 0.45rem" }}>
                           <span className={`state-pill ${missionStateTone(m)}`}>
                             {missionDisplayState(m)}
                           </span>
@@ -275,13 +275,14 @@ export default function MissionHistoryPage() {
                             </span>
                           )}
                         </td>
-                        <td className="muted">{m.mission_type ?? "—"}</td>
-                        <td className="muted">{m.depth_mode ?? "—"}</td>
-                        <td className="muted">{formatDateTime(m.created_at)}</td>
-                        <td>
+                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{m.mission_type ?? "—"}</td>
+                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{m.depth_mode ?? "—"}</td>
+                        <td className="muted" style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>{formatDateTime(m.created_at)}</td>
+                        <td style={{ padding: "0.45rem 0.45rem", whiteSpace: "nowrap" }}>
                           <Link
                             href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}
                             className="secondary-button shell-link-button"
+                            style={{ padding: "0.28rem 0.55rem", whiteSpace: "nowrap" }}
                           >
                             Open
                           </Link>

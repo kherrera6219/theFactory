@@ -1029,17 +1029,20 @@ async def _maybe_browser_smoke(
         return None
     filename = str(generated_output.get("filename") or f"output.{normalized_language}")
     code, bundle_siblings = _unbundle_source(bundle, filename)
+    smoke_manifest: dict[str, Any] = {
+        "base_image": _BROWSER_SMOKE_IMAGE,
+        "run_command": _BROWSER_SMOKE_COMMAND.format(page=shlex.quote(page)),
+        "verified_scope": "browser-smoke",
+    }
+    if isinstance(generated_output.get("provisioning_manifest"), dict):
+        smoke_manifest["provisioning_manifest"] = generated_output["provisioning_manifest"]
     raw = await _execute_in_sandbox(
         docker_bin=docker_bin,
         mission_id=mission_id,
         filename=filename,
         code=code,
         test_code="",
-        testdata_manifest={
-            "base_image": _BROWSER_SMOKE_IMAGE,
-            "run_command": _BROWSER_SMOKE_COMMAND.format(page=shlex.quote(page)),
-            "verified_scope": "browser-smoke",
-        },
+        testdata_manifest=smoke_manifest,
         language=normalized_language,
         settings=settings,
         bundle_siblings=bundle_siblings,
@@ -1199,28 +1202,28 @@ def _extract_stubbed_deps_from_stderr(stderr_text: str) -> tuple[str, list[str]]
     return "\n".join(cleaned_lines), stubbed
 
 
-async def _maybe_typescript_compile_check(
+async def run_typescript_compile_check(
     *,
     mission_id: str,
     generated_output: dict[str, Any],
     language: str,
     settings: Any,
     testdata_manifest: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
-    """Run ``tsc --noEmit`` in the vendored Node image for multi-file TypeScript bundles."""
+) -> dict[str, Any]:
+    """Run ``tsc --noEmit`` and always return an explicit status: PASS, FAIL, BLOCKED, or NOT_EXECUTED."""
     normalized_language = str(language or generated_output.get("language") or "").lower()
     if normalized_language != "typescript":
-        return None
+        return {"status": "NOT_EXECUTED", "reason": "non_typescript_target", "execution_type": "not_run"}
     if _vendored_test_runtime("typescript", settings) is None:
-        return None
+        return {"status": "NOT_EXECUTED", "reason": "typescript_runtime_unavailable", "execution_type": "not_run"}
     bundle = str(generated_output.get("generated_code") or "")
     bundle_tree = _bundle_tree_files(bundle)
     ts_files = [p for p in bundle_tree if p.lower().endswith((".ts", ".tsx"))]
     if len(ts_files) <= 1 and "tsconfig.json" not in bundle_tree:
-        return None
+        return {"status": "NOT_EXECUTED", "reason": "insufficient_typescript_files", "execution_type": "not_run"}
     docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
     if not await _check_docker_available(docker_bin):
-        return None
+        return {"status": "BLOCKED", "reason": "docker_unavailable", "execution_type": "docker_unavailable"}
     filename = str(generated_output.get("filename") or "output.ts")
     code, bundle_siblings = _unbundle_source(bundle, filename)
     ts_manifest: dict[str, Any] = {
@@ -1253,16 +1256,20 @@ async def _maybe_typescript_compile_check(
         bundle_tree=bundle_tree,
     )
     if raw.get("execution_type") != "docker_live":
-        return None
-    exit_code = raw.get("exit_code")
-    if exit_code == 0 and raw.get("verdict") != "TIMEOUT":
-        return None
+        return {
+            **raw,
+            "status": "BLOCKED",
+            "reason": f"non_live_execution:{raw.get('execution_type') or 'unknown'}",
+        }
     stubbed = raw.get("external_deps_stubbed")
     has_stubs = isinstance(stubbed, list) and bool(stubbed)
-    result: dict[str, Any] = {
+    exit_code = raw.get("exit_code")
+    passed = exit_code == 0 and raw.get("verdict") != "TIMEOUT"
+    return {
         **raw,
-        "verdict": "FAIL",
-        "passed": False,
+        "status": "PASS" if passed else "FAIL",
+        "verdict": "PASS" if passed else "FAIL",
+        "passed": passed,
         "verified_scope": "typescript-typecheck",
         "verified_scope_detail": (
             "typecheck_with_external_stubs" if has_stubs else "typecheck"
@@ -1274,6 +1281,26 @@ async def _maybe_typescript_compile_check(
             else None
         ),
     }
+
+
+async def _maybe_typescript_compile_check(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    language: str,
+    settings: Any,
+    testdata_manifest: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Short-circuit helper for ``run_runtime_qc``: returns a report dict only on FAIL."""
+    result = await run_typescript_compile_check(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        language=language,
+        settings=settings,
+        testdata_manifest=testdata_manifest,
+    )
+    if result.get("status") != "FAIL":
+        return None
     return result
 
 
