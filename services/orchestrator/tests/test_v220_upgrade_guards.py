@@ -150,3 +150,29 @@ def test_legacy_gemini_4_argon_vault_override_routes_to_tiered_fleet() -> None:
         assert _llm_recommendation_for_agent(by_id["AGENT-06-IS"])["model"] == "gemini-4-hydrogen"
     finally:
         current_vault_secrets.reset(tok)
+
+
+def test_per_agent_vault_override_honored_and_tiered_sentinel_ignored() -> None:
+    import json
+
+    from orchestrator.agent_integrations import _llm_recommendation_for_agent
+    from orchestrator.agent_registry import AGENT_REGISTRY
+    from orchestrator.llm_delegation.config import current_vault_secrets
+
+    by_id = {a.agent_id: a for a in AGENT_REGISTRY}
+    routes = {
+        "AGENT-13-PODA-AUDIT": {"provider": "gemini", "model": "gemini-4-carbon"},
+        "AGENT-06-IS": {"provider": "gemini", "model": "gemini-4-tiered"},
+    }
+    tok = current_vault_secrets.set({"agent_routes_json": json.dumps(routes)})
+    try:
+        overridden = _llm_recommendation_for_agent(by_id["AGENT-13-PODA-AUDIT"])
+        assert overridden["provider"] == "gemini"
+        assert overridden["model"] == "gemini-4-carbon"
+        assert overridden["profile"] == "agent_vault_override"
+        # Tiered sentinel is ignored -> keeps default role-tiered routing.
+        assert _llm_recommendation_for_agent(by_id["AGENT-06-IS"])["model"] == "gemini-4-hydrogen"
+        # Non-overridden agents stay on Gemini 4 Tiered.
+        assert _llm_recommendation_for_agent(by_id["AGENT-15-JAVASCRIPT"])["model"] == "gemini-4-neon"
+    finally:
+        current_vault_secrets.reset(tok)

@@ -407,12 +407,58 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
 
 
 def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
+    import json
     import os
     try:
         from .llm_delegation.config import current_vault_secrets
         vault = current_vault_secrets.get() or {}
     except Exception:
         vault = {}
+
+    # Per-agent vault override: explicit operator selection saved on an
+    # AGENT-*-API-KEY slot takes precedence over both global ACTIVE-LLM-ROUTE
+    # and .env defaults. Tiered sentinel values are ignored so the agent keeps
+    # following its role-tiered Gemini 4 default.
+    agent_routes: dict[str, Any] = {}
+    raw_agent_routes = vault.get("agent_routes")
+    if isinstance(raw_agent_routes, dict):
+        agent_routes = raw_agent_routes
+    else:
+        raw_agent_routes_json = vault.get("agent_routes_json")
+        if isinstance(raw_agent_routes_json, str) and raw_agent_routes_json.strip():
+            try:
+                parsed_routes = json.loads(raw_agent_routes_json)
+                if isinstance(parsed_routes, dict):
+                    agent_routes = parsed_routes
+            except ValueError:
+                agent_routes = {}
+
+    if agent_routes:
+        agent_route = agent_routes.get(agent.agent_id)
+        if not isinstance(agent_route, dict):
+            upper_id = agent.agent_id.upper()
+            for route_key, route_val in agent_routes.items():
+                if str(route_key).upper() == upper_id and isinstance(route_val, dict):
+                    agent_route = route_val
+                    break
+        if isinstance(agent_route, dict):
+            agent_provider = str(agent_route.get("provider") or "").strip().lower()
+            agent_model = str(agent_route.get("model") or "").strip()
+            if (
+                agent_provider in {"openai", "anthropic", "gemini"}
+                and agent_model
+                and agent_model.lower() not in _GEMINI_TIERED_SENTINELS
+                and agent_model.lower() not in _LEGACY_GEMINI_TIERED_ALIASES
+            ):
+                return {
+                    "provider": agent_provider,
+                    "model": agent_model,
+                    "mode": "thinking",
+                    "thinking_level": "high",
+                    "profile": "agent_vault_override",
+                    "rank": "primary",
+                    "reason": "Operator-selected per-agent model override (Mission Control Settings).",
+                }
 
     # Vault-path override: the operator's Settings > "Primary LLM Provider"
     # selection (persisted to the ACTIVE-LLM-ROUTE vault slot and forwarded

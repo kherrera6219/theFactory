@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const listVaultSlots = vi.fn();
 const upsertVaultSlot = vi.fn();
+const updateVaultSlotMetadata = vi.fn();
 const deleteVaultSlot = vi.fn();
 
 vi.mock("../../lib/server/vault", () => ({
   listVaultSlots,
   upsertVaultSlot,
+  updateVaultSlotMetadata,
   deleteVaultSlot,
 }));
 
@@ -30,6 +32,7 @@ describe("vault route", () => {
   afterEach(() => {
     listVaultSlots.mockReset();
     upsertVaultSlot.mockReset();
+    updateVaultSlotMetadata.mockReset();
     deleteVaultSlot.mockReset();
     vi.resetModules();
     if (ORIGINAL_BYPASS === undefined) {
@@ -93,14 +96,39 @@ describe("vault route", () => {
     expect(response.status).toBe(400);
   });
 
-  it("rejects GET/POST/DELETE requests without vault authorization", async () => {
+  it("PATCH updates provider/model metadata for an authorized caller without requiring secret", async () => {
+    updateVaultSlotMetadata.mockResolvedValue({
+      slot_id: "AGENT-13-PODA-AUDIT-API-KEY",
+      provider: "gemini",
+      model: "gemini-4-carbon",
+      status: "set",
+    });
+    const { PATCH } = await import("./route");
+
+    const response = await PATCH(
+      request("PATCH", {
+        slot_id: "AGENT-13-PODA-AUDIT-API-KEY",
+        provider: "gemini",
+        model: "gemini-4-carbon",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(updateVaultSlotMetadata).toHaveBeenCalledWith(
+      "AGENT-13-PODA-AUDIT-API-KEY",
+      "gemini",
+      "gemini-4-carbon",
+    );
+  });
+
+  it("rejects GET/POST/PATCH/DELETE requests without vault authorization", async () => {
     // Regression: isAuthorizedVaultRequest existed but was never wired into
     // these route handlers -- any unauthenticated caller could list,
     // overwrite, or delete every vault secret (including OPERATOR-API-KEY).
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
-    const { GET, POST, DELETE } = await import("./route");
+    const { GET, POST, PATCH, DELETE } = await import("./route");
 
     const getResponse = await GET(request("GET"));
     expect(getResponse.status).toBe(401);
@@ -115,6 +143,16 @@ describe("vault route", () => {
     );
     expect(postResponse.status).toBe(401);
     expect(upsertVaultSlot).not.toHaveBeenCalled();
+
+    const patchResponse = await PATCH(
+      request("PATCH", {
+        slot_id: "AGENT-01-PM-API-KEY",
+        provider: "gemini",
+        model: "gemini-4-carbon",
+      }),
+    );
+    expect(patchResponse.status).toBe(401);
+    expect(updateVaultSlotMetadata).not.toHaveBeenCalled();
 
     const deleteResponse = await DELETE(request("DELETE", { slot_id: "AGENT-01-PM-API-KEY" }));
     expect(deleteResponse.status).toBe(401);

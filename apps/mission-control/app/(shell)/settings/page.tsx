@@ -232,14 +232,22 @@ export default function SettingsPage() {
     const agentRows = agentSource.map((agent) => {
       const slotId = `${agent.agentId}-API-KEY`;
       const existing = slotMap.get(slotId.toUpperCase());
+      const hasExplicitSlotModel =
+        Boolean(
+          existing &&
+            existing.status !== "missing" &&
+            existing.model &&
+            existing.model !== "gemini-4-tiered" &&
+            ["gemini", "openai", "anthropic"].includes(existing.provider),
+        );
       return {
         slotId,
-        // Provider/model always come from the live routing snapshot when available,
-        // or the current static roster when offline — never from stale slot metadata
-        // recorded when a key was originally saved. The slot only supplies key status,
-        // rotation, and masked preview below.
-        provider: agent.provider,
-        model: agent.model,
+        // Prefer an explicit operator-saved per-agent provider/model from a set
+        // slot (so changing an agent's model in Settings sticks immediately).
+        // Missing slots and "gemini-4-tiered" pins follow the live routing
+        // snapshot (or the current static Gemini 4 Tiered roster when offline).
+        provider: hasExplicitSlotModel && existing?.provider ? existing.provider : agent.provider,
+        model: hasExplicitSlotModel && existing?.model ? existing.model : agent.model,
         title: `${agent.agentId} (${agent.name})`,
         status: !vaultLoaded ? ("loading" as const) : (existing?.status ?? ("missing" as const)),
         lastRotatedAt: existing?.last_rotated_at ?? null,
@@ -313,10 +321,38 @@ export default function SettingsPage() {
   async function saveVaultSlot() {
     if (!selectedSlot) { setSlotError("Select a slot before saving."); return; }
     const secret = slotSecretInput.trim();
-    if (secret.length < 8) { setSlotError("Secret must contain at least 8 characters."); return; }
-    setSlotLoading(true); setSlotError(null); setSlotMessage(null);
     const provider = selectedSlotCanChooseModel ? selectedModelOption.provider : selectedSlot.provider;
     const model = selectedSlotCanChooseModel ? selectedModelOption.model : selectedSlot.model;
+    const isModelOnlyUpdate =
+      secret.length === 0 &&
+      !applyToAllAgents &&
+      selectedSlotCanChooseModel &&
+      (selectedSlot.status === "set" || selectedSlot.status === "expiring");
+
+    if (isModelOnlyUpdate) {
+      setSlotLoading(true); setSlotError(null); setSlotMessage(null);
+      try {
+        await fetchJson<VaultMutationResponse>("/api/vault", {
+          method: "PATCH",
+          body: JSON.stringify({
+            slot_id: selectedSlot.slotId,
+            provider,
+            model,
+          }),
+        });
+        setSlotMessage(`Updated model for ${selectedSlot.slotId}.`);
+        setTimeout(() => { setSlotMessage(null); setEditPanelOpen(false); }, 2000);
+        await loadVaultAndAgents();
+      } catch (requestError) {
+        setSlotError(requestError instanceof Error ? requestError.message : "Unable to update slot model.");
+      } finally {
+        setSlotLoading(false);
+      }
+      return;
+    }
+
+    if (secret.length < 8) { setSlotError("Secret must contain at least 8 characters."); return; }
+    setSlotLoading(true); setSlotError(null); setSlotMessage(null);
     const targets =
       applyToAllAgents && AGENT_SLOT_PATTERN.test(selectedSlot.slotId)
         ? rows.filter((row) => AGENT_SLOT_PATTERN.test(row.slotId))
@@ -697,7 +733,11 @@ export default function SettingsPage() {
                 value={slotSecretInput}
                 onChange={(event) => setSlotSecretInput(event.target.value)}
                 autoComplete="off"
-                placeholder={`Paste new secret for ${selectedSlot.slotId}`}
+                placeholder={
+                  selectedSlotCanChooseModel && (selectedSlot.status === "set" || selectedSlot.status === "expiring")
+                    ? "Leave blank to keep saved key, or paste a new secret"
+                    : `Paste new secret for ${selectedSlot.slotId}`
+                }
                 style={{ width: "100%", marginTop: "6px" }}
               />
               {/^AGENT-.+-API-KEY$/i.test(selectedSlot.slotId) ? (

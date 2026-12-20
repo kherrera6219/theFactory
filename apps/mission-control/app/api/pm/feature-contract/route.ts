@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
-import { getActiveLlmRoute, getVaultSecret } from "../../../lib/server/vault";
+import { getMissionVaultContext, getVaultSecret } from "../../../lib/server/vault";
 
 export const runtime = "nodejs";
 
@@ -41,22 +41,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const geminiKey = await getVaultSecret("GEMINI-API-KEY");
-    const openaiKey = await getVaultSecret("OPENAI-API-KEY");
-    const anthropicKey = await getVaultSecret("ANTHROPIC-API-KEY");
-    const activeRoute = await getActiveLlmRoute();
+    const vaultContext = await getMissionVaultContext();
 
     const modifiedPayload = {
       ...payload,
       prompt,
-      vault: {
-        gemini_api_key: geminiKey || "",
-        openai_api_key: openaiKey || "",
-        anthropic_api_key: anthropicKey || "",
-        ...(activeRoute
-          ? { llm_provider: activeRoute.provider, llm_model: activeRoute.model }
-          : {}),
-      },
+      vault: vaultContext,
     };
 
     const upstream = await fetch(`${API_BASE_URL}/v1/pm/feature-contract`, {

@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 
 import { isAuthorizedVaultRequest } from "./auth";
 import { parseJsonObject, readTrimmedString } from "../../lib/server/request-validation";
-import { deleteVaultSlot, listVaultSlots, upsertVaultSlot } from "../../lib/server/vault";
+import {
+  deleteVaultSlot,
+  listVaultSlots,
+  updateVaultSlotMetadata,
+  upsertVaultSlot,
+} from "../../lib/server/vault";
 
 export const runtime = "nodejs";
 
@@ -41,6 +46,34 @@ export async function POST(request: Request) {
   } catch (error) {
     return NextResponse.json(
       { detail: error instanceof Error ? error.message : "Unable to write vault record." },
+      { status: 400 },
+    );
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!isAuthorizedVaultRequest(request)) {
+    return unauthorizedVaultResponse();
+  }
+  try {
+    const payload = await parseJsonObject(request);
+    if (!payload) {
+      return NextResponse.json({ detail: "Invalid JSON payload." }, { status: 400 });
+    }
+    const slotId = readTrimmedString(payload, "slot_id");
+    const provider = readTrimmedString(payload, "provider");
+    const model = readTrimmedString(payload, "model");
+    if (!slotId || !provider) {
+      return NextResponse.json(
+        { detail: "slot_id and provider are required." },
+        { status: 400 },
+      );
+    }
+    const saved = await updateVaultSlotMetadata(slotId, provider, model);
+    return NextResponse.json({ slot: saved });
+  } catch (error) {
+    return NextResponse.json(
+      { detail: error instanceof Error ? error.message : "Unable to update vault metadata." },
       { status: 400 },
     );
   }

@@ -282,4 +282,46 @@ describe("vault backend", () => {
     expect(removed).toBe(true);
     expect(fetchMock).toHaveBeenCalled();
   });
+
+  it("updates slot provider/model metadata without overwriting the saved secret", async () => {
+    const tempFile = join(tmpdir(), `vault-meta-test-${Date.now()}.json`);
+    process.env.MISSION_CONTROL_ADMIN_KEY = "c".repeat(64);
+    process.env.VAULT_DATA_PATH = tempFile;
+
+    try {
+      const vault = await importVaultModule();
+      await vault.upsertVaultSlot("agent-13-poda-audit-api-key", "gemini", "AIza-keep-me-99999", "gemini-4-hydrogen");
+
+      const updated = await vault.updateVaultSlotMetadata("agent-13-poda-audit-api-key", "gemini", "gemini-4-carbon");
+      expect(updated.provider).toBe("gemini");
+      expect(updated.model).toBe("gemini-4-carbon");
+      expect(await vault.getVaultSecret("AGENT-13-PODA-AUDIT-API-KEY")).toBe("AIza-keep-me-99999");
+
+      await expect(
+        vault.updateVaultSlotMetadata("missing-slot-api-key", "gemini", "gemini-4-carbon"),
+      ).rejects.toThrow(/does not exist/i);
+    } finally {
+      if (existsSync(tempFile)) rmSync(tempFile);
+    }
+  });
+
+  it("builds mission vault context from AGENT-*-API-KEY slots and excludes tiered sentinels from agent_routes_json", async () => {
+    const vault = await importVaultModule();
+    await vault.upsertVaultSlot("AGENT-13-PODA-AUDIT-API-KEY", "gemini", "AIza-agent-key-1", "gemini-4-carbon");
+    await vault.upsertVaultSlot("AGENT-01-PM-API-KEY", "gemini", "AIza-agent-key-2", "gemini-4-tiered");
+    await vault.upsertVaultSlot("AGENT-02-CEO-API-KEY", "anthropic", "sk-ant-agent-key-3", "claude-opus-5-5");
+
+    const ctx = await vault.getMissionVaultContext();
+    // listVaultSlots() sorts by slot_id, so AGENT-01-PM-API-KEY is selected first.
+    expect(ctx.gemini_api_key).toBe("AIza-agent-key-2");
+    expect(ctx.anthropic_api_key).toBe("sk-ant-agent-key-3");
+    expect(ctx.openai_api_key).toBe("");
+
+    const parsed = JSON.parse(ctx.agent_routes_json ?? "{}") as Record<string, { provider: string; model: string }>;
+    expect(parsed).toEqual({
+      "AGENT-13-PODA-AUDIT": { provider: "gemini", model: "gemini-4-carbon" },
+      "AGENT-02-CEO": { provider: "anthropic", model: "claude-opus-5-5" },
+    });
+    expect(parsed).not.toHaveProperty("AGENT-01-PM");
+  });
 });

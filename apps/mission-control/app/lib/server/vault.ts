@@ -357,6 +357,28 @@ function localUpsertVaultSlot(
   return toSlotRecord(entry, "local-encrypted");
 }
 
+function localUpdateVaultSlotMetadata(
+  slotId: string,
+  provider: string,
+  model?: string,
+): VaultSlotRecord {
+  const normalizedSlot = normalizeSlotId(slotId);
+  const existing = getLocalVaultMemory().get(normalizedSlot);
+  if (!existing || isExpired(existing)) {
+    throw new Error("Vault slot does not exist.");
+  }
+  const normalizedProvider = normalizeProvider(provider);
+  const entry: VaultEntry = {
+    ...existing,
+    provider: normalizedProvider,
+    model: normalizeModel(model, normalizedProvider),
+    updatedAt: new Date().toISOString(),
+  };
+  getLocalVaultMemory().set(normalizedSlot, entry);
+  writeLocalVaultFile(getLocalVaultMemory());
+  return toSlotRecord(entry, "local-encrypted");
+}
+
 function localDeleteVaultSlot(slotId: string): boolean {
   const normalizedSlot = normalizeSlotId(slotId);
   const removed = getLocalVaultMemory().delete(normalizedSlot);
@@ -402,6 +424,27 @@ function memoryUpsertVaultSlot(
     updatedAt,
     expiresAt: addSeconds(updatedAt, ttlSeconds),
     ttlSeconds,
+  };
+  vaultMemory.set(normalizedSlot, entry);
+  return toSlotRecord(entry, "memory");
+}
+
+function memoryUpdateVaultSlotMetadata(
+  slotId: string,
+  provider: string,
+  model?: string,
+): VaultSlotRecord {
+  const normalizedSlot = normalizeSlotId(slotId);
+  const existing = vaultMemory.get(normalizedSlot);
+  if (!existing || isExpired(existing)) {
+    throw new Error("Vault slot does not exist.");
+  }
+  const normalizedProvider = normalizeProvider(provider);
+  const entry: VaultEntry = {
+    ...existing,
+    provider: normalizedProvider,
+    model: normalizeModel(model, normalizedProvider),
+    updatedAt: new Date().toISOString(),
   };
   vaultMemory.set(normalizedSlot, entry);
   return toSlotRecord(entry, "memory");
@@ -612,6 +655,47 @@ async function vaultUpsertVaultSlot(
   );
 }
 
+async function vaultUpdateVaultSlotMetadata(
+  slotId: string,
+  provider: string,
+  model?: string,
+): Promise<VaultSlotRecord> {
+  const normalizedSlot = normalizeSlotId(slotId);
+  const existing = await vaultReadEntry(normalizedSlot);
+  if (!existing || isExpired(existing)) {
+    throw new Error("Vault slot does not exist.");
+  }
+  const normalizedProvider = normalizeProvider(provider);
+  const normalizedModel = normalizeModel(model, normalizedProvider);
+  const updatedAt = new Date().toISOString();
+  const token = await resolveVaultToken();
+  await vaultFetchJson(vaultEntryDataPath(normalizedSlot), {
+    method: "POST",
+    headers: vaultHeaders(token, true),
+    body: JSON.stringify({
+      data: {
+        slot_id: normalizedSlot,
+        provider: normalizedProvider,
+        model: normalizedModel,
+        secret: existing.secret,
+        created_at: existing.createdAt,
+        updated_at: updatedAt,
+        expires_at: existing.expiresAt,
+        ttl_seconds: existing.ttlSeconds,
+      },
+    }),
+  });
+  return toSlotRecord(
+    {
+      ...existing,
+      provider: normalizedProvider,
+      model: normalizedModel,
+      updatedAt,
+    },
+    "hashicorp-vault",
+  );
+}
+
 async function vaultDeleteVaultSlot(slotId: string): Promise<boolean> {
   const token = await resolveVaultToken();
   const response = await fetch(vaultApiUrl(vaultEntryMetadataPath(normalizeSlotId(slotId))), {
@@ -676,6 +760,17 @@ export async function upsertVaultSlot(
   if (backend === "local-encrypted") return localUpsertVaultSlot(slotId, provider, secret, model);
   if (backend === "hashicorp-vault") return vaultUpsertVaultSlot(slotId, provider, secret, model);
   return memoryUpsertVaultSlot(slotId, provider, secret, model);
+}
+
+export async function updateVaultSlotMetadata(
+  slotId: string,
+  provider: string,
+  model?: string,
+): Promise<VaultSlotRecord> {
+  const backend = getVaultBackend();
+  if (backend === "local-encrypted") return localUpdateVaultSlotMetadata(slotId, provider, model);
+  if (backend === "hashicorp-vault") return vaultUpdateVaultSlotMetadata(slotId, provider, model);
+  return memoryUpdateVaultSlotMetadata(slotId, provider, model);
 }
 
 export async function deleteVaultSlot(slotId: string): Promise<boolean> {
@@ -906,4 +1001,66 @@ export async function getActiveLlmRoute(): Promise<ActiveLlmRoute | null> {
     return null;
   }
   return { provider: routeSlot.provider, model: routeSlot.model };
+}
+
+export type MissionVaultContext = {
+  gemini_api_key: string;
+  openai_api_key: string;
+  anthropic_api_key: string;
+  llm_provider?: "openai" | "anthropic" | "gemini";
+  llm_model?: string;
+  agent_routes_json?: string;
+};
+
+const AGENT_API_KEY_SLOT_PATTERN = /^AGENT-.+-API-KEY$/i;
+
+/** Resolves provider keys (including per-agent AGENT-*-API-KEY fallbacks),
+ * optional global active route, and explicit per-agent model overrides to
+ * forward with mission/PM requests. */
+export async function getMissionVaultContext(): Promise<MissionVaultContext> {
+  const slots = await listVaultSlots();
+  const activeAgentSlots = slots.filter(
+    (slot) =>
+      AGENT_API_KEY_SLOT_PATTERN.test(slot.slot_id) &&
+      (slot.status === "set" || slot.status === "expiring"),
+  );
+
+  const resolveProviderKey = async (provider: "gemini" | "openai" | "anthropic"): Promise<string> => {
+    const direct = await getVaultSecret(`${provider.toUpperCase()}-API-KEY`);
+    if (direct) return direct;
+    const candidate = activeAgentSlots.find((slot) => slot.provider === provider);
+    if (!candidate) return "";
+    return (await getVaultSecret(candidate.slot_id)) || "";
+  };
+
+  const [geminiKey, openaiKey, anthropicKey, activeRoute] = await Promise.all([
+    resolveProviderKey("gemini"),
+    resolveProviderKey("openai"),
+    resolveProviderKey("anthropic"),
+    getActiveLlmRoute(),
+  ]);
+
+  const agentRoutes: Record<string, { provider: string; model: string }> = {};
+  for (const slot of activeAgentSlots) {
+    if (
+      (slot.provider === "gemini" || slot.provider === "openai" || slot.provider === "anthropic") &&
+      slot.model &&
+      slot.model !== "gemini-4-tiered"
+    ) {
+      const agentId = slot.slot_id.replace(/-API-KEY$/i, "");
+      agentRoutes[agentId] = { provider: slot.provider, model: slot.model };
+    }
+  }
+
+  return {
+    gemini_api_key: geminiKey,
+    openai_api_key: openaiKey,
+    anthropic_api_key: anthropicKey,
+    ...(activeRoute
+      ? { llm_provider: activeRoute.provider, llm_model: activeRoute.model }
+      : {}),
+    ...(Object.keys(agentRoutes).length > 0
+      ? { agent_routes_json: JSON.stringify(agentRoutes) }
+      : {}),
+  };
 }
