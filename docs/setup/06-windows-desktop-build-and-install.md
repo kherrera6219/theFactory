@@ -1,11 +1,11 @@
 # Step 06 — Building, Installing and Upgrading the Windows Desktop Application
 
-Document version: 2026.12.18  
-Last updated: 2026-12-18  
+Document version: 2026.12.20  
+Last updated: 2026-12-20  
 Status: Canonical  
 Audience: Windows operators, release engineers, and desktop maintainers
 
-theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 42, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-2.1.0.exe`).
+theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 42, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-2.4.0.exe`).
 
 > **Prerequisite:** Install and start **Docker Desktop (WSL 2 Linux containers)** before running the installed desktop application. See [`../ELECTRON_INSTALLER.md`](../ELECTRON_INSTALLER.md) for architecture details and preload sandbox rules.
 
@@ -13,14 +13,12 @@ theFactory ships a native Windows desktop shell (**theFactory Mission Control**)
 
 ## 1. Rebuild Local Docker Images Used by the Desktop App
 
-The Electron desktop app manages its Compose project under `thefactory-app` using `v2.1.0` / `latest` image tags (`THEFACTORY_IMAGE_TAG=v2.1.0`). When building from a fresh GitHub checkout so the desktop app launches your exact local code rather than remote pulls, build the core images first:
+The Electron desktop app manages its Compose project under `thefactory-app` using `v2.4.0` image tags (`FACTORY_IMAGE_TAG=v2.4.0`). When building from a fresh GitHub checkout so the desktop app launches your exact local code rather than remote pulls, build the 7 app images first:
 
 ```powershell
 # From repository root:
-docker build -f services/orchestrator/Dockerfile -t ghcr.io/kherrera6219/thefactory-orchestrator:v2.1.0 -t ghcr.io/kherrera6219/thefactory-orchestrator:latest .
-docker build -f services/api-gateway/Dockerfile -t ghcr.io/kherrera6219/thefactory-api-gateway:v2.1.0 -t ghcr.io/kherrera6219/thefactory-api-gateway:latest .
-docker build -f apps/mission-control/Dockerfile -t ghcr.io/kherrera6219/thefactory-mission-control:v2.1.0 -t ghcr.io/kherrera6219/thefactory-mission-control:latest apps/mission-control
-docker compose --env-file .env -f deploy/docker-compose.yaml build pod-a-worker pod-b-worker pod-c-worker pod-d-worker audit-worker sandbox-runner dependency-provisioner protocol-bus-mcp dashboard
+$env:FACTORY_IMAGE_TAG = "v2.4.0"
+docker compose -f deploy/docker-compose.yaml -f deploy/docker-compose.installer.yaml build orchestrator api-gateway pod-a-worker audit-worker protocol-bus-mcp dashboard mission-control
 ```
 
 ---
@@ -41,7 +39,7 @@ What this executes:
 
 Verify the artifact:
 ```powershell
-Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe" | Select-Object FullName, Length, LastWriteTime
+Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.4.0.exe" | Select-Object FullName, Length, LastWriteTime
 ```
 
 ---

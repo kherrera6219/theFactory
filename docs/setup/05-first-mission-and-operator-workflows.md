@@ -1,7 +1,7 @@
 # Step 05 — First Mission and Operator Workflows
 
-Document version: 2026.12.18  
-Last updated: 2026-12-18  
+Document version: 2026.12.20  
+Last updated: 2026-12-20  
 Status: Canonical  
 Audience: Operators, QA reviewers, and product teams
 
@@ -15,10 +15,10 @@ With the stack healthy at `http://localhost:3100`, this step guides you through 
 2. If `OPERATOR_SESSION_BYPASS` is `false`, unlock the console using the `MISSION_CONTROL_ADMIN_KEY` value from your `.env`.
 3. Navigate to **`Settings`** (`http://localhost:3100/settings`):
    - **Section 1 (Runtime):** Confirms `Agent topology`, `Knowledge embeddings`, and gateway connectivity.
-   - **Section 2 (API Key Vault Slots):** Displays all 43 agents with their live resolved model (`gemini-4-carbon`, `gemini-4-neon`, or `gemini-4-hydrogen`). You can optionally store per-agent or bulk API keys in the encrypted vault and click **Test** to run a live provider preflight check (`x-goog-api-key` / `x-api-key`).
+   - **Section 2 (API Key Vault Slots):** Displays all **72** vault slots (**70** agents + `KNOWLEDGE-EMBEDDING-API-KEY` + `GITHUB-TOKEN`) with each agent's live resolved Gemini 4 model (`gemini-4-carbon`, `gemini-4-neon`, `gemini-4-helium`, or `gemini-4-hydrogen`). You can optionally store per-agent or bulk API keys in the encrypted vault and click **Test** to run a live provider preflight check (`x-goog-api-key` / `x-api-key`).
    - **Section 3 (Primary LLM Provider):** Choose between:
-     - **`Gemini 4 Tiered (Carbon / Neon / Hydrogen)`** *(Recommended default)*
-     - Single-model pins: **`Gemini 4 Carbon`**, **`Gemini 4 Neon`**, **`Gemini 4 Hydrogen`**, **`ChatGPT 6.1 Terrea`**, **`Claude Opus 5.5`**.
+     - **`Gemini 4 Tiered (Carbon / Neon / Helium / Hydrogen)`** *(Recommended default — `13 / 38 / 7 / 12`)*
+     - Opt-in presets (**`OpenAI Tiered`**, **`Claude Tiered`**) or any of the 12 individual model pins.
 
 > **Vault Out-of-Band Security:** API keys entered in Settings are encrypted on disk (AES-256-GCM using `MISSION_CONTROL_ADMIN_KEY`) and injected per mission into Redis (`mission-vault:<id>`) at runtime — they never enter `missions.metadata_json`, PostgreSQL, or Redis intake streams.
 

@@ -6,6 +6,34 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-20
+
+### Added
+- **43 → 70 Agent Expansion (Phases 0–6 of `docs/EXPANDED_AGENT_ROSTER_PLAN.md`):** Registered 27 new roles (`AGENT-44-ARCHITECT`..`AGENT-60-VALIDATOR` plus read-only Pod E `AGENT-61-PODE-MGR`, `AGENT-62-PODE-AUDIT`, and 8 legacy dialect analysts `AGENT-63-COBOL`..`AGENT-70-MAINFRAME`) with frozen `RoleContract` dataclasses, `LegacyAnalystAgent`, heartbeat synthesis, `EXPANDED_ROSTER_ENABLED` / `POD_E_LEGACY_ANALYSIS_ENABLED` flags, and `_VAULT_MAX_BYTES = 24576`.
+- **Deterministic zero-idle activation (`services/orchestrator/orchestrator/expanded_roles.py`):** Routes purely deterministically with zero LLM tokens for unselected roles (simple single-file CLI/calculator controls activate 0 expanded roles); wired into `phases_build.py`, `prompts.py` (stable prefix for prompt caching), and `phases_runtime.py` (`AGENT-60-VALIDATOR` digest-bound requirement-to-evidence matrix with stale-digest invalidation).
+- **Full 8-part persona, protocol & 4-tier Gemini 4 parity (`08b9aa4f`):** Added bespoke education/traits/methods/tools/cache hints/standards/`master_instruction` for all 27 new agents + `"legacy_analyst"` category, role-specific protocols and concrete pub/sub topics, Knowledge Lake bindings (`qdrant` + `milvus`, selective `neo4j` / `object_storage`), generalized `support_delta_verdicts` isolation in `main.py`, live non-blocking audit/bus/Knowledge Lake emissions, and **4-tier Gemini 4 routing (`13 gemini-4-carbon / 38 gemini-4-neon / 7 gemini-4-helium / 12 gemini-4-hydrogen`)** with matched OpenAI/Claude catalog presets.
+
+### Fixed
+- **Dark-theme KPI text contrast (`CostPanel.tsx`):** Updated non-accent KPI headings to `var(--color-text-primary, #f8fafc)` for crisp readability on dark cards.
+- **Missing primary protocols on 6 original support agents (`agent_integrations.py`):** Added `"delta"` to `SECURITY`, `COMPLIANCE`, `TESTER`, `DEPABS`, `RQCA` and `"beta"` to `AUDIO` so all 70 agents satisfy `primary in protocols`.
+
+## [2.3.0] - 2026-12-20
+
+### Added
+- **Unified Prompt Caching & Cache-Aware Accounting (`V014_llm_prompt_cache_telemetry.sql`):** Tracked `cached_input_tokens`, `cache_write_tokens`, and `uncached_cost_usd` across Gemini/OpenAI/Anthropic; added `_CACHE_MULTIPLIERS` & `estimate_cost_with_cache_breakdown()` (`llm_cost_ledger.py`), stable-prefix-first `_build_codegen_prompt` ordering, and **Prompt Cache Savings** KPI card (`CostPanel.tsx`).
+- **12-Model 4-Tier Catalog, Tiered Presets & Pod Auditor Auto-Escalation:** Added Gemini 4 (`carbon`, `neon`, `helium`, `hydrogen`), OpenAI GPT-6 (`6.3-astra`, `6.2-sol`, `6.1-terra`, `6-luna`), and Anthropic Claude 5 (`fable-5-2`, `opus-5-5`, `sonnet-5-5`, `haiku-5-5`) plus `Gemini / OpenAI / Claude Tiered` + `Custom` presets and automatic economy→flagship audit escalation.
+
+### Fixed
+- **6 live `mission-ea92df3e` bundle defects:** Raised security audit inspection `4K → 64K` chars, fixed Vite/TS `Dockerfile` generation, skipped stray root `generated.<ext>` placeholders, added pinned `esbuild@0.25.0` TS bundling & WCAG `<3:1` contrast detection in `thefactory/sandbox-browser:1`, added surgical polish diff prompts & phase category tags, guarded empty-baseline recovery in PM Chat, and compacted Milvus dynamic payloads `< 48 KB`.
+
+## [2.2.0] - 2026-12-19
+
+### Added
+- **Zero-Truncation, Deterministic Slice Gates & Live Telemetry (`85a9129b`):** Raised PM prompt cap `12k → 64k` / attachment `12k → 32k`, eliminated `200,000`-char silent truncation in `file_tree.py`, added `slice_quality_gate.py`, branching DAG / `auto_subdivide_oversized_slices(max_files_per_slice=4)`, parallel per-file recovery, `V013_llm_usage_telemetry.sql`, live `live_execution` progress/token ticker + `Refresh` button, `select_adaptive_thinking_level()`, `RESEARCH_MODE`, and `gemini-embedding-2` Knowledge Lake upgrade.
+
+### Fixed
+- Qdrant UUID v5 `_point_id()` fix + live backfill (`238/238`), Chat history sidebar clipping & pinned-footer layout, cached-QC/security-audit fail-closed hardening, per-agent vault overrides (`PATCH /api/vault`), and `api-gateway` `302` internal object-store redirects.
+
 ### Live Human-User Browser & Brownfield UI Validation + Remediation (2026-12-11)
 
 #### Added

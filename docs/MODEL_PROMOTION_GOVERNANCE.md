@@ -1,7 +1,7 @@
 # Model Promotion Governance
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20  
+Last updated: 2026-12-20  
 Status: Canonical  
 Audience: Maintainers, AI operators, and release reviewers
 
@@ -13,9 +13,9 @@ Prevent release promotion when runtime-default LLM routes use preview, experimen
 
 - Release promotion requires a machine-readable agent model inventory.
 - `deploy/promotion-policy.json` blocks lifecycle stages `preview`, `experimental`, and `rolling`.
-- All 41 agents default to **Gemini 4 Role-Tiered Routing (`gemini-4-tiered`)**: `gemini-4-carbon` (`4` deep-reasoning agents), `gemini-4-neon` (`26` coding, testing, PM, and pod-manager agents), and `gemini-4-hydrogen` (`11` fast operational, audit, knowledge, and packaging agents).
+- All **70 agents** default to **Gemini 4 4-Tier Role-Tiered Routing (`gemini-4-tiered`)**: `gemini-4-carbon` (`13` T1 flagship agents), `gemini-4-neon` (`38` T2 advanced agents), `gemini-4-helium` (`7` T3 production agents), and `gemini-4-hydrogen` (`12` T4 economy agents).
 - Deprecated `gemini-4-argon` is no longer assigned as a default and migrates forward to `gemini-4-tiered` on Vault reads (`apps/mission-control/app/lib/server/vault.ts`).
-- Mission Control exposes six operator-selectable model routes: `gemini-4-tiered`, `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gpt-6.1-terrea`, and `claude-opus-5-5` (`claude-ops-5.5` / `claude-opus.5.5` compatibility aliases). Single-model routes may be selected for operator testing or comparison.
+- Mission Control exposes 3 Tiered presets (`gemini-4-tiered`, `openai-tiered`, `claude-tiered`) plus 12 approved individual models (`gemini-4-{carbon,neon,helium,hydrogen}`, `gpt-6.{3-astra,2-sol,1-terra}`, `gpt-6-luna`, `claude-{fable-5-2,opus-5-5,sonnet-5-5,haiku-5-5}`). Default fleet stays 100% Gemini 4.
 - `allowlist_models` in `deploy/promotion-policy.json` is empty; no preview waivers are active.
 - Preview routes may only be promoted if added to the policy allowlist.
 
@@ -36,5 +36,5 @@ Prevent release promotion when runtime-default LLM routes use preview, experimen
 1. Confirm every default primary and fallback model is production-approved or explicitly allowlisted with a current provider-doc reference.
 2. Confirm weekly qualification evidence is current and passing.
 3. Confirm release attestation verification is passing in CI.
-4. Confirm the Mission Control model catalog still contains only the approved six routes (`gemini-4-tiered`, `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gpt-6.1-terrea`, `claude-opus-5-5`).
+4. Confirm the Mission Control model catalog still contains only the approved 3 Tiered presets + 12 models.
 5. Only then allow `main` or release-tag promotion.

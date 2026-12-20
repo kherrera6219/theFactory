@@ -58,7 +58,7 @@ All host-published bindings default to loopback (`127.0.0.1`) so services are no
 | **SeaweedFS Object Store** | `127.0.0.1:9000` | S3-compatible artifact & legal-hold store | Container healthcheck |
 | **Jaeger Tracing UI** | `http://127.0.0.1:16686` | Distributed OpenTelemetry traces across all services | Browser / `:16686` |
 
-### Verify Gateway Readiness & Live 43-Agent Model Distribution
+### Verify Gateway Readiness & Live 70-Agent Model Distribution
 
 **Windows (PowerShell):**
 ```powershell
@@ -81,15 +81,16 @@ INT_KEY="$(grep -E '^INTERNAL_SERVICE_API_KEY=' .env | cut -d= -f2-)"
 curl -fsS -H "x-api-key: $INT_KEY" http://127.0.0.1:8101/internal/operations/agent-integrations | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'version':d.get('llm_strategy_version'),'models':d.get('llm_model_counts')}, indent=2))"
 ```
 
-Expected output for default `GEMINI_MODEL=gemini-4-tiered` across the 43-agent fleet:
+Expected output for default `GEMINI_MODEL=gemini-4-tiered` across the 70-agent fleet:
 ```json
 {
-  "llm_strategy_version": "2026-12-18",
-  "llm_provider_counts": { "gemini": 43 },
+  "llm_strategy_version": "2026-12-20",
+  "llm_provider_counts": { "gemini": 70 },
   "llm_model_counts": {
-    "gemini-4-carbon": 5,
-    "gemini-4-hydrogen": 11,
-    "gemini-4-neon": 27
+    "gemini-4-carbon": 13,
+    "gemini-4-helium": 7,
+    "gemini-4-hydrogen": 12,
+    "gemini-4-neon": 38
   }
 }
 ```

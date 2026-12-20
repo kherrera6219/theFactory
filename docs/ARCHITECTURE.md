@@ -1,7 +1,7 @@
 # Architecture — theFactory
 
-Document version: 2026.12.18  
-Last updated: 2026-12-18  
+Document version: 2026.12.20  
+Last updated: 2026-12-20  
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
@@ -15,7 +15,7 @@ Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
 - [Runtime Topology](#runtime-topology)
 - [Service Responsibilities](#service-responsibilities)
 - [Mission Lifecycle](#mission-lifecycle)
-- [43-Agent Model](#43-agent-model)
+- [70-Agent Model](#70-agent-model)
 - [Language Extraction Engine](#language-extraction-engine)
 - [Data Plane](#data-plane)
 - [Event Bus Architecture](#event-bus-architecture)
@@ -29,7 +29,7 @@ Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
 
 ## System Overview
 
-theFactory is a **43-agent multi-agent software refinery** built on a microservice architecture. Missions (software build requests) enter through the API Gateway, are delegated through an agent hierarchy, processed by language-specialist pod workers (with dependency-safe parallel DAG waves), and completed with audit evidence and tier-matched documentation.
+theFactory is a **70-agent multi-agent software refinery** built on a microservice architecture. Missions (software build requests) enter through the API Gateway, are delegated through an agent hierarchy (with deterministic zero-idle activation of expanded roles), processed by language-specialist pod workers (with dependency-safe parallel DAG waves), and completed with audit evidence and tier-matched documentation.
 
 The system is organized into three planes:
 
@@ -60,7 +60,7 @@ The system is organized into three planes:
 ║         ORCHESTRATOR :8101             ║ │
 ║  FastAPI · LangGraph StateGraph        ║ │
 ║  Postgres checkpointer (optional)      ║ │
-║  43-agent registry + persona profiles  ║ │
+║  70-agent registry + persona profiles  ║ │
 ║  Qdrant/Milvus/Neo4j/S3 adapter plane  ║ │
 ║  Operations APIs · OTEL traces         ║ │
 ╚══════════╤═════════════════════════════╝ │
@@ -104,7 +104,7 @@ The system is organized into three planes:
 - **Mission state machine:** `QUEUED → RUNNING → VERIFIED → COMPLETE | FAILED`
 - **Lifecycle engines:** shipped defaults currently execute mission-flow v2 first, with optional LangGraph and legacy fallback
 - **Project identity:** every mission now carries a durable `project_id` resolved at intake and persisted on the mission record
-- **Agent registry:** Canonical 43-agent dataset with runtime telemetry + 8-part persona profiles
+- **Agent registry:** Canonical 70-agent dataset with frozen `RoleContract` schemas, runtime telemetry, and full 8-part persona profiles
 - **Pod assignment:** Routes missions to pod streams based on `requested_target_language`
 - **Build/package artifacts:** source-bundle missions package a durable Postgres-backed build artifact at `VERIFIED` with digest, manifest, build log, and retrieval metadata
 - **Durable review approvals:** Builder and repo review approvals persist as orchestrator-backed approval records rather than local filesystem receipts
@@ -190,7 +190,7 @@ QUEUED ──► RUNNING ──► VERIFIED ──► COMPLETE
 
 ---
 
-## 43-Agent Model
+## 70-Agent Model
 
 ### Tier Structure
 
@@ -198,12 +198,20 @@ QUEUED ──► RUNNING ──► VERIFIED ──► COMPLETE
 |------|--------|-------|
 | Interface | AGENT-01-PM (Project Manager — intake, SOW & build maturity tier) | 1 |
 | Executive | AGENT-02-CEO (Chief Executor) | 1 |
-| Support Ring | AGENT-03 through AGENT-11 + AGENT-39..43 — Broker, Accountant, Security/Crypto, IS/Standards, VC, Compliance, HW, Tester, Deploy, DEPABS, TESTDATA, RQCA, DESIGNER (UI/UX, User Stories/Journeys, Visual QC), AUDIO (Procedural Web Audio SFX/Music) | 14 |
+| Support Ring (Core + Expanded) | AGENT-03..11 + AGENT-39..60 — Broker, Accountant, Security/Crypto, IS/Standards, VC, Compliance, HW, Tester, Deploy, DEPABS, TESTDATA, RQCA, DESIGNER, AUDIO, ARCHITECT, DATABASE, MIGRATION, DATA-MIGRATION, PLATFORM, PERFORMANCE, REVIEWER, DOCUMENTATION, ACCESSIBILITY, LOCALIZATION, NETWORK, SRE, PRIVACY, GAME, MOBILE, INTEGRATION, VALIDATOR | 31 |
 | Pod A (Dynamic) | Manager, Audit, Python, JS, Ruby, PHP Specialists | 6 |
 | Pod B (Systems) | Manager, Audit, C, C++, Rust, Zig, Go Specialists | 7 |
 | Pod C (Enterprise) | Manager, Audit, Java, C#, Scala, Kotlin Specialists | 6 |
 | Pod D (Mathematical & Functional) | Manager, Audit, MATLAB, R, Julia, Mathematica, Haskell, OCaml Specialists | 8 |
-| **Total** | | **43** |
+| Pod E (Read-Only Legacy Discovery) | Manager, Audit, COBOL, Fortran, VB6/VBA, Pascal/Delphi, RPG/RPGLE, Assembly, Ada, Mainframe JCL/CICS Analysts | 10 |
+| **Total** | | **70** |
+
+### Expanded Roster, Prompt Caching & 4-Tier Gemini 4 Routing (`v2.2.0`–`v2.4.0`, `2026-12-20`)
+
+- **Zero-Idle Activation (`expanded_roles.py`):** `plan_expanded_role_activations()` deterministically selects only relevant roles (unselected roles receive no prompt, no tokens, and no worker; simple 1-file CLI/calculator missions activate 0 new roles). Gated by `EXPANDED_ROSTER_ENABLED` and `POD_E_LEGACY_ANALYSIS_ENABLED`.
+- **4-Tier Gemini 4 Default Routing (`13 / 38 / 7 / 12`):** `gemini-4-carbon` (`13` T1 flagship incl. `AGENT-68-ASSEMBLY`), `gemini-4-neon` (`38` T2 advanced), `gemini-4-helium` (`7` T3 production), `gemini-4-hydrogen` (`12` T4 economy). OpenAI and Claude 4-tier catalogs remain available as dormant opt-in presets.
+- **Unified Prompt Caching & Live Telemetry (`V013` / `V014`):** Stable-prefix-first `_build_codegen_prompt` ordering injects `specialty_briefs` and `pod_e_analysis` before dynamic slice/repair sections; `llm_usage_events` tracks `thinking_tokens`, `duration_ms`, `phase_category`, `reasoning_effort`, `cached_input_tokens`, `cache_write_tokens`, and `uncached_cost_usd`.
+- **Generalized Protocol Bus Isolation (`main.py`):** Non-pod-audit Delta verdicts (`security_qc`, `visual_qc`, `requirement_validation`, `code_review`, `pod_e_traceability`, etc.) isolate under `support_delta_verdicts` and never clobber the EDCP-02a pod-audit gate. All 70 agents satisfy `primary in protocols`.
 
 ### Quality, Standards & Parallel Execution Upgrades (`2026-12-18`)
 

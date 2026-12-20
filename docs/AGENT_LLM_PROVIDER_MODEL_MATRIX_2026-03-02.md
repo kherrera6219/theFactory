@@ -1,88 +1,102 @@
 # Agent LLM Provider Model Matrix
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20  
+Last updated: 2026-12-20  
 Status: Canonical runtime matrix  
 Audience: Architects, developers, AI operators, and release reviewers
 
-This document is the current model-routing source of truth for the 41-agent runtime (`services/orchestrator/orchestrator/agent_integrations.py`, `llm_cost_ledger.py`, `sow_estimator.py`, `capabilities.py`). Older phase plans and archived evidence may mention 35-agent, 38-agent, or superseded `gemini-4-argon` / `gemini-3.x` defaults; those references are historical.
+This document is the current model-routing source of truth for the **70-agent runtime** (`services/orchestrator/orchestrator/agent_integrations.py`, `llm_cost_ledger.py`, `sow_estimator.py`, `capabilities.py`). Older phase plans and archived evidence mentioning 35/38/41/43 agents or superseded `gemini-4-argon` / `gemini-3.x` defaults are historical.
 
 ---
 
-## Current Default — Gemini 4 Role-Tiered Routing (`gemini-4-tiered`)
+## Current Default — Gemini 4 4-Tier Role-Tiered Routing (`gemini-4-tiered`, 100% Gemini)
 
-Because deprecated `gemini-4-argon` silently routes server-side to Carbon, **theFactory routes all 41 agents across three Gemini 4 models by job responsibility**:
+All **70 agents** default to **Gemini 4** (`PROVIDERS: {'gemini': 70}`) across four calibrated tiers, with **Unified Prompt Caching (`V014`)** (Gemini `0.05×` cached input read rate):
 
-| Tier / Model ID | Assigned Count | Thinking Level | Max Output Tokens | Pricing (USD per 1M in / out) | Assigned Jobs |
+| Tier / Model ID | Count | Thinking Level | Max Output Tokens | Pricing (USD per 1M in / out) | Assigned Jobs |
 |---|---:|---|---:|---|---|
-| **`gemini-4-carbon`** | **4** | `high` | `32,768` | `$4.00 / $20.00` | Executive contract/delegation (`CEO`), security threat analysis (`SECURITY`), legal compliance (`COMPLIANCE`), autonomous QC diagnosis (`RQCA`) |
-| **`gemini-4-neon`** | **26** | `high` *(codegen: `medium`)* | `65,536` | `$3.00 / $15.00` | Live chat PM (`PM`), integration tester (`TESTER`), dependency absorption (`DEPABS`), Pod A–D Managers, and all 19 Language Specialists |
-| **`gemini-4-hydrogen`** | **11** | `low` | `65,536` | `$1.50 / $7.50` | Pod A–D QC/Auditors, API Broker (`BROKER`), Accountant (`ACCOUNTANT`), Knowledge Lake (`IS`), Version Control (`VC`), Hardware (`HW`), Deployment (`DEPLOY`), Test Data (`TESTDATA`) |
+| **T1 — `gemini-4-carbon`** | **13** | `high` | `32,768` | `$4.00 / $20.00` | `CEO`, `SECURITY`, `COMPLIANCE`, `RQCA`, `DESIGNER`, `ARCHITECT`, `MIGRATION`, `REVIEWER`, `PRIVACY`, `VALIDATOR`, `PODE-MGR`, `PODE-AUDIT`, `ASSEMBLY` |
+| **T2 — `gemini-4-neon`** | **38** | `high` *(codegen: `medium`)* | `65,536` | `$3.00 / $15.00` | `PM`, `TESTER`, `DEPABS`, `AUDIO`, Pods A–D Managers, 19 Language Specialists, `DATABASE`, `DATA-MIGRATION`, `PERFORMANCE`, `NETWORK`, `SRE`, `GAME`, `COBOL`, `FORTRAN`, `RPG`, `ADA`, `MAINFRAME` |
+| **T3 — `gemini-4-helium`** | **7** | `medium` | `65,536` | `$2.00 / $10.00` | `PLATFORM`, `ACCESSIBILITY`, `LOCALIZATION`, `MOBILE`, `INTEGRATION`, `VB`, `PASCAL` |
+| **T4 — `gemini-4-hydrogen`** | **12** | `low` | `65,536` | `$1.50 / $7.50` | Pods A–D QC/Auditors *(auto-escalate to Carbon on `FAIL`/`WARN`)*, `BROKER`, `ACCOUNTANT`, `IS`, `VC`, `HW`, `DEPLOY`, `TESTDATA`, `DOCUMENTATION` |
 
 ---
 
 ## Operator-Selectable Model Catalog (Mission Control Settings)
 
-Mission Control **Settings → Primary LLM Provider** (`apps/mission-control/app/(shell)/settings/model-options.ts`) and Gateway **Builder Preview** expose six approved routes (stored in `ACTIVE-LLM-ROUTE`). Choosing **Gemini 4 Tiered** applies the role split above; choosing any single model pins all 41 agents to that route.
+Mission Control **Settings → Primary LLM Provider** (`apps/mission-control/app/(shell)/settings/model-options.ts`) exposes 3 Tiered presets plus 12 individual models across Gemini, OpenAI, and Anthropic (OpenAI/Claude remain dormant unless selected by the operator):
 
-| UI Label | Provider Key | Model ID | Route / Endpoint | Notes |
-|---|---|---|---|---|
-| **Gemini 4 Tiered (Carbon / Neon / Hydrogen)** *(Default)* | `gemini` | `gemini-4-tiered` | Role-tiered (`4 Carbon · 26 Neon · 11 Hydrogen`) | Default `GEMINI_MODEL` across `.env.example`, Compose, Gateway, and Vault migration |
-| **Gemini 4 Carbon** | `gemini` | `gemini-4-carbon` | `POST /v1beta/models/gemini-4-carbon:generateContent` | Highest reasoning depth; 32,768 max output |
-| **Gemini 4 Neon** | `gemini` | `gemini-4-neon` | `POST /v1beta/models/gemini-4-neon:generateContent` | Balanced coding/agentic workflow model; 65,536 max output |
-| **Gemini 4 Hydrogen** | `gemini` | `gemini-4-hydrogen` | `POST /v1beta/models/gemini-4-hydrogen:generateContent` | Fast low-cost workhorse; 65,536 max output |
-| **ChatGPT 6.1 Terrea** | `openai` | `gpt-6.1-terrea` | `POST /v1/responses` | High reasoning effort; legacy `gpt-5.6` accepted |
-| **Claude Opus 5.5** | `anthropic` | `claude-opus-5-5` | `POST /v1/messages` | Aliases `claude-ops-5.5` / `claude-opus.5.5`; legacy `claude-opus-4-8` supported |
+| Tier | Google Gemini (Default) | OpenAI GPT-6 (Opt-In) | Anthropic Claude 5 (Opt-In) |
+|---|---|---|---|
+| **Preset** | `gemini-4-tiered` *(13 / 38 / 7 / 12)* | `openai-tiered` *(13 / 38 / 7 / 12)* | `claude-tiered` *(13 / 38 / 7 / 12)* |
+| **T1 — Flagship (13)** | `gemini-4-carbon` | `gpt-6.3-astra` | `claude-fable-5-2` |
+| **T2 — Advanced (38)** | `gemini-4-neon` | `gpt-6.2-sol` | `claude-opus-5-5` |
+| **T3 — Production (7)** | `gemini-4-helium` | `gpt-6.1-terra` | `claude-sonnet-5-5` |
+| **T4 — Economy (12)** | `gemini-4-hydrogen` | `gpt-6-luna` | `claude-haiku-5-5` |
 
-> Superseded Gemini pins (`gemini-3.5-flash`, `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-3.8-flash`, `gemini-4-argon`) stored in legacy Vault entries automatically migrate forward to `gemini-4-tiered` on read (`apps/mission-control/app/lib/server/vault.ts`).
+> Superseded Gemini pins (`gemini-3.5-flash`–`3.8-flash`, `gemini-4-argon`) migrate forward to `gemini-4-tiered` on Vault read (`apps/mission-control/app/lib/server/vault.ts`). Knowledge Lake embeddings default to `gemini-embedding-2` (independent slot).
 
 ---
 
-## Per-Agent Defaults (`GEMINI_MODEL=gemini-4-tiered`)
+## Per-Agent Defaults (`GEMINI_MODEL=gemini-4-tiered`, All 70 Agents)
 
-| Agent ID | Agent | Provider | Assigned Model | Thinking Level |
+| Agent ID | Role | Tier | Gemini 4 Model | Primary Protocol |
 |---|---|---|---|---|
-| `AGENT-01-PM` | PM Agent | Gemini | `gemini-4-neon` | high |
-| `AGENT-02-CEO` | CEO Agent | Gemini | `gemini-4-carbon` | high |
-| `AGENT-03-BROKER` | API Broker | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-04-ACCOUNTANT` | Accountant | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-05-SECURITY` | Security Agent | Gemini | `gemini-4-carbon` | high |
-| `AGENT-06-IS` | IS Agent | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-07-VC` | Version Control Agent | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-08-COMPLIANCE` | Compliance Agent | Gemini | `gemini-4-carbon` | high |
-| `AGENT-09-HW` | Hardware-Mapping Injector | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-10-TESTER` | System Integration Tester | Gemini | `gemini-4-neon` | high |
-| `AGENT-11-DEPLOY` | Deployment Agent | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-12-PODA-MGR` | Pod A Sub-Manager | Gemini | `gemini-4-neon` | high |
-| `AGENT-13-PODA-AUDIT` | Pod A QC/Audit | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-14-PYTHON` | Python Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-15-JAVASCRIPT` | JavaScript Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-16-RUBY` | Ruby Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-17-PHP` | PHP Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-18-PODB-MGR` | Pod B Sub-Manager | Gemini | `gemini-4-neon` | high |
-| `AGENT-19-PODB-AUDIT` | Pod B QC/Audit | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-20-C` | C Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-21-CPP` | C++ Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-22-RUST` | Rust Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-23-ZIG` | Zig Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-24-PODC-MGR` | Pod C Sub-Manager | Gemini | `gemini-4-neon` | high |
-| `AGENT-25-PODC-AUDIT` | Pod C QC/Audit | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-26-JAVA` | Java Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-27-CSHARP` | C# Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-28-SCALA` | Scala Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-29-KOTLIN` | Kotlin Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-30-PODD-MGR` | Pod D Sub-Manager | Gemini | `gemini-4-neon` | high |
-| `AGENT-31-PODD-AUDIT` | Pod D QC/Audit | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-32-MATLAB` | MATLAB Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-33-R` | R Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-34-JULIA` | Julia Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-35-MATHEMATICA` | Mathematica Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-36-GO` | Go Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-37-HASKELL` | Haskell Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-38-OCAML` | OCaml Specialist | Gemini | `gemini-4-neon` | high / medium codegen |
-| `AGENT-39-DEPABS` | Dependency Absorption Agent | Gemini | `gemini-4-neon` | high |
-| `AGENT-40-TESTDATA` | Database and Test Data Agent | Gemini | `gemini-4-hydrogen` | low |
-| `AGENT-41-RQCA` | Runtime QC Agent | Gemini | `gemini-4-carbon` | high |
+| `AGENT-01-PM` | PM Agent | T2 | `gemini-4-neon` | OMEGA |
+| `AGENT-02-CEO` | CEO Agent | T1 | `gemini-4-carbon` | ALPHA |
+| `AGENT-03-BROKER` | API Broker | T4 | `gemini-4-hydrogen` | RHO |
+| `AGENT-04-ACCOUNTANT` | Accountant | T4 | `gemini-4-hydrogen` | RHO |
+| `AGENT-05-SECURITY` | Security Agent | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-06-IS` | IS Agent | T4 | `gemini-4-hydrogen` | SIGMA |
+| `AGENT-07-VC` | Version Control Agent | T4 | `gemini-4-hydrogen` | RHO |
+| `AGENT-08-COMPLIANCE` | Compliance Agent | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-09-HW` | Hardware-Mapping Injector | T4 | `gemini-4-hydrogen` | RHO |
+| `AGENT-10-TESTER` | System Integration Tester | T2 | `gemini-4-neon` | DELTA |
+| `AGENT-11-DEPLOY` | Deployment Agent | T4 | `gemini-4-hydrogen` | OMEGA |
+| `AGENT-12-PODA-MGR` | Pod A Sub-Manager | T2 | `gemini-4-neon` | ALPHA |
+| `AGENT-13-PODA-AUDIT` | Pod A QC/Audit | T4 | `gemini-4-hydrogen` | DELTA |
+| `AGENT-14-PYTHON`..`AGENT-17-PHP` | Pod A Specialists (4) | T2 | `gemini-4-neon` | BETA |
+| `AGENT-18-PODB-MGR` | Pod B Sub-Manager | T2 | `gemini-4-neon` | ALPHA |
+| `AGENT-19-PODB-AUDIT` | Pod B QC/Audit | T4 | `gemini-4-hydrogen` | DELTA |
+| `AGENT-20-C`..`AGENT-23-ZIG`, `AGENT-36-GO` | Pod B Specialists (5) | T2 | `gemini-4-neon` | BETA |
+| `AGENT-24-PODC-MGR` | Pod C Sub-Manager | T2 | `gemini-4-neon` | ALPHA |
+| `AGENT-25-PODC-AUDIT` | Pod C QC/Audit | T4 | `gemini-4-hydrogen` | DELTA |
+| `AGENT-26-JAVA`..`AGENT-29-KOTLIN` | Pod C Specialists (4) | T2 | `gemini-4-neon` | BETA |
+| `AGENT-30-PODD-MGR` | Pod D Sub-Manager | T2 | `gemini-4-neon` | ALPHA |
+| `AGENT-31-PODD-AUDIT` | Pod D QC/Audit | T4 | `gemini-4-hydrogen` | DELTA |
+| `AGENT-32-MATLAB`..`AGENT-35-MATHEMATICA`, `AGENT-37-HASKELL`, `AGENT-38-OCAML` | Pod D Specialists (6) | T2 | `gemini-4-neon` | BETA |
+| `AGENT-39-DEPABS` | Dependency Absorption Agent | T2 | `gemini-4-neon` | DELTA |
+| `AGENT-40-TESTDATA` | Database and Test Data Agent | T4 | `gemini-4-hydrogen` | RHO |
+| `AGENT-41-RQCA` | Runtime QC Agent | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-42-DESIGNER` | Frontend UI/UX & Graphics Agent | T1 | `gemini-4-carbon` | OMEGA |
+| `AGENT-43-AUDIO` | Sound, SFX & Music Agent | T2 | `gemini-4-neon` | BETA |
+| `AGENT-44-ARCHITECT` | Principal Systems Architect | T1 | `gemini-4-carbon` | ALPHA |
+| `AGENT-45-DATABASE` | Database Architect Agent | T2 | `gemini-4-neon` | BETA |
+| `AGENT-46-MIGRATION` | Application Migration Agent | T1 | `gemini-4-carbon` | BETA |
+| `AGENT-47-DATA-MIGRATION` | Data Migration & Reconciliation Agent | T2 | `gemini-4-neon` | DELTA |
+| `AGENT-48-PLATFORM` | Cross-Platform Portability Agent | T3 | `gemini-4-helium` | BETA |
+| `AGENT-49-PERFORMANCE` | Performance Engineering Agent | T2 | `gemini-4-neon` | DELTA |
+| `AGENT-50-REVIEWER` | Independent Code Reviewer Agent | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-51-DOCUMENTATION` | Technical Documentation & Runbook Agent | T4 | `gemini-4-hydrogen` | SIGMA |
+| `AGENT-52-ACCESSIBILITY` | Accessibility (WCAG) Specialist Agent | T3 | `gemini-4-helium` | OMEGA |
+| `AGENT-53-LOCALIZATION` | Localization (i18n/RTL) Agent | T3 | `gemini-4-helium` | OMEGA |
+| `AGENT-54-NETWORK` | Network & Disconnected Systems Agent | T2 | `gemini-4-neon` | BETA |
+| `AGENT-55-SRE` | Site Reliability Engineering (SRE) Agent | T2 | `gemini-4-neon` | RHO |
+| `AGENT-56-PRIVACY` | Data Privacy & Governance Agent | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-57-GAME` | Game Simulation & Systems Design Agent | T2 | `gemini-4-neon` | BETA |
+| `AGENT-58-MOBILE` | Mobile Experience & Lifecycle Agent | T3 | `gemini-4-helium` | OMEGA |
+| `AGENT-59-INTEGRATION` | External Systems Integration Agent | T3 | `gemini-4-helium` | BETA |
+| `AGENT-60-VALIDATOR` | Independent Acceptance Validator | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-61-PODE-MGR` | Pod E Legacy Discovery Manager | T1 | `gemini-4-carbon` | ALPHA |
+| `AGENT-62-PODE-AUDIT` | Pod E Legacy Traceability Auditor | T1 | `gemini-4-carbon` | DELTA |
+| `AGENT-63-COBOL` | COBOL Legacy Analyst | T2 | `gemini-4-neon` | BETA |
+| `AGENT-64-FORTRAN` | Fortran Legacy Analyst | T2 | `gemini-4-neon` | BETA |
+| `AGENT-65-VB` | VB6 / VBA Legacy Analyst | T3 | `gemini-4-helium` | BETA |
+| `AGENT-66-PASCAL` | Pascal / Delphi Legacy Analyst | T3 | `gemini-4-helium` | BETA |
+| `AGENT-67-RPG` | IBM RPG / RPGLE Legacy Analyst | T2 | `gemini-4-neon` | BETA |
+| `AGENT-68-ASSEMBLY` | Assembly Legacy Analyst | T1 | `gemini-4-carbon` | BETA |
+| `AGENT-69-ADA` | Ada Legacy Analyst | T2 | `gemini-4-neon` | BETA |
+| `AGENT-70-MAINFRAME` | Mainframe JCL / CICS Analyst | T2 | `gemini-4-neon` | BETA |
 
 ---
 
@@ -94,10 +108,7 @@ GEMINI_MODEL=gemini-4-tiered
 GEMINI_THINKING_LEVEL=high
 LLM_CODEGEN_MAX_OUTPUT_TOKENS=65536
 LLM_CODEGEN_THINKING_LEVEL=medium
-OPENAI_MODEL=gpt-6.1-terrea
-OPENAI_REASONING_EFFORT=high
-ANTHROPIC_MODEL=claude-opus-5-5
-ANTHROPIC_THINKING_BUDGET_TOKENS=8192
+KNOWLEDGE_EMBEDDING_PROVIDER=gemini
+EXPANDED_ROSTER_ENABLED=true
+POD_E_LEGACY_ANALYSIS_ENABLED=true
 ```
-
-Provider keys remain externally supplied (via `.env` or Mission Control encrypted Vault slots). Without a live key, the orchestrator falls back to deterministic offline builders so CI checks can run cleanly.

@@ -182,10 +182,11 @@ LLM_CODEGEN_THINKING_LEVEL=medium
 KNOWLEDGE_EMBEDDING_PROVIDER=gemini
 ```
 
-With `GEMINI_MODEL=gemini-4-tiered`, the Orchestrator routes all 43 agents automatically by responsibility:
-- **`gemini-4-carbon`** (`5` agents): `AGENT-02-CEO`, `AGENT-05-SECURITY`, `AGENT-08-COMPLIANCE`, `AGENT-41-RQCA`, `AGENT-42-DESIGNER` (32,768 output cap, deepest reasoning)
-- **`gemini-4-neon`** (`27` agents): `AGENT-01-PM`, `AGENT-10-TESTER`, `AGENT-39-DEPABS`, `AGENT-43-AUDIO`, 4 Pod Managers, and all 19 Language Specialists (65,536 output cap)
-- **`gemini-4-hydrogen`** (`11` agents): 4 Pod QC/Auditors, `AGENT-03-BROKER`, `AGENT-04-ACCOUNTANT`, `AGENT-06-IS`, `AGENT-07-VC`, `AGENT-09-HW`, `AGENT-11-DEPLOY`, `AGENT-40-TESTDATA` (65,536 output cap, fast/low cost)
+With `GEMINI_MODEL=gemini-4-tiered`, the Orchestrator routes all **70 agents** automatically by responsibility (100% Gemini 4):
+- **`gemini-4-carbon`** (`13` T1 flagship agents): `AGENT-02-CEO`, `05-SECURITY`, `08-COMPLIANCE`, `41-RQCA`, `42-DESIGNER`, `44-ARCHITECT`, `46-MIGRATION`, `50-REVIEWER`, `56-PRIVACY`, `60-VALIDATOR`, `61-PODE-MGR`, `62-PODE-AUDIT`, `68-ASSEMBLY` (32,768 output cap, deepest reasoning)
+- **`gemini-4-neon`** (`38` T2 advanced agents): `PM`, `TESTER`, `DEPABS`, `AUDIO`, 4 Pod Managers, 19 Language Specialists, `DATABASE`, `DATA-MIGRATION`, `PERFORMANCE`, `NETWORK`, `SRE`, `GAME`, `COBOL`, `FORTRAN`, `RPG`, `ADA`, `MAINFRAME` (65,536 output cap)
+- **`gemini-4-helium`** (`7` T3 production agents): `PLATFORM`, `ACCESSIBILITY`, `LOCALIZATION`, `MOBILE`, `INTEGRATION`, `VB`, `PASCAL` (65,536 output cap, efficient medium reasoning)
+- **`gemini-4-hydrogen`** (`12` T4 economy agents): 4 Pod QC/Auditors *(auto-escalate to Carbon on `FAIL`/`WARN`)*, `BROKER`, `ACCOUNTANT`, `IS`, `VC`, `HW`, `DEPLOY`, `TESTDATA`, `DOCUMENTATION` (65,536 output cap, fast/low cost)
 
 ### Option B — OpenAI or Anthropic
 
