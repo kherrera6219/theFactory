@@ -11,6 +11,12 @@ as current work.
 
 ---
 
+## `v2.4.0` Release (2026-12-20)
+
+- [x] **`v2.4.0` — 43 → 70 Agent Expansion Plan (Phases 0–6)** — Implemented frozen `RoleContract` metadata and all 27 new roles (`AGENT-44-ARCHITECT` .. `AGENT-60-VALIDATOR` + read-only Pod E `AGENT-61-PODE-MGR` .. `AGENT-70-MAINFRAME`) across `agent_registry.py`, `agent_personas.py`, `agent_base.py` (`LegacyAnalystAgent`), `agent_integrations.py` (`12 Carbon / 46 Neon / 12 Hydrogen`), `heartbeat_service.py`, `settings.py` (`EXPANDED_ROSTER_ENABLED`, `POD_E_LEGACY_ANALYSIS_ENABLED`), and `api_gateway/schemas.py` (`_VAULT_MAX_BYTES = 24576`). Added deterministic zero-idle `expanded_roles.py` wired into `phases_build.py`, `prompts.py` (stable prefix), and `phases_runtime.py` (`AGENT-60-VALIDATOR` digest-bound requirement matrix & stale-digest invalidation).
+- [x] **`v2.4.0` — Mission Control UI, Dark-Theme `CostPanel` Contrast & Version Bump** — Expanded `STATIC_AGENT_SLOTS` and tier preset counts (`12 / 46 / 12`) in `model-options.ts`, updated `settings/page.tsx` prose (`70 agents`), fixed dark-theme KPI text contrast in `CostPanel.tsx` (`var(--color-text-primary, #f8fafc)`), updated `mission-control-extended.spec.ts` (`70` agents), and bumped `pyproject.toml`, `shell-footer.tsx`, `apps/mission-control/package.json`, and `package-lock.json` to **`2.4.0`**.
+- [ ] **`v2.4.0` Repeat Benchmark** — Run fresh *Sovereigns of the Arcane* mission ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) and record expanded-roster routing, prompt-cache savings, and quality comparison evidence.
+
 ## `v2.3.0` Release (2026-12-20)
 
 - [x] **`v2.3.0` Phase 1 (P0) — Unified Prompt Caching & Cache-Aware Cost Accounting** — Added `V014_llm_prompt_cache_telemetry.sql`, Gemini/OpenAI/Anthropic cached & cache-write token extraction, `_CACHE_MULTIPLIERS` & `estimate_cost_with_cache_breakdown()` in `llm_cost_ledger.py`, stable-prefix-first `_build_codegen_prompt` ordering, **Prompt Cache Savings** KPI card & 4-column provider table fix (`CostPanel.tsx`).

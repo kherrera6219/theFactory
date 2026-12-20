@@ -7,7 +7,18 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-20) - `v2.3.0` Release: Unified Prompt Caching, Live Bundle Fixes, 12-Model 4-Tier Catalog & Pod Auditor Escalation
+## Start here (2026-12-20) - `v2.4.0` Release: 43 → 70 Agent Expansion (Phases 0–6) & `CostPanel` Dark Contrast Fix
+
+Completed the full **43 → 70 Agent Expansion Plan** ([`EXPANDED_AGENT_ROSTER_PLAN.md`](EXPANDED_AGENT_ROSTER_PLAN.md), Phases 0–6) while preserving the condensed deployment topology, all 6 always-on data stores, and **zero idle token spend**:
+
+- **70-Agent Registry & Tiered Routing (`12 Carbon / 46 Neon / 12 Hydrogen`):** Added frozen `RoleContract` dataclasses and registered `AGENT-44-ARCHITECT` through `AGENT-60-VALIDATOR` plus read-only Pod E (`AGENT-61-PODE-MGR`, `AGENT-62-PODE-AUDIT`, and 8 legacy dialect analysts `AGENT-63-COBOL` .. `AGENT-70-MAINFRAME`) in `agent_registry.py`, `agent_personas.py` (70 unique `master_instruction` strings), `agent_base.py` (`LegacyAnalystAgent`), `agent_integrations.py`, `heartbeat_service.py`, `settings.py` (`EXPANDED_ROSTER_ENABLED`, `POD_E_LEGACY_ANALYSIS_ENABLED`), and `api_gateway/schemas.py` (`_VAULT_MAX_BYTES = 24576`).
+- **Deterministic Zero-Idle Activation Engine (`expanded_roles.py`):** Implemented `detect_legacy_source_dialects()` (strictly bypassing modern C/C++/Rust/Python/JS/TS/Go), `plan_expanded_role_activations()` (zero LLM calls for unselected roles; simple 1-file CLI/calculator controls activate 0 expanded roles), `run_pod_e_legacy_analysis()` (read-only, `original_executed=False`), `generate_prebuild_specialty_briefs()`, `format_expanded_briefs_for_prompt()`, `compute_artifact_digest()`, `run_independent_requirement_validation()` (`AGENT-60-VALIDATOR`), and `run_postbuild_verification_roles()` (`AGENT-47`, `49`, `50` deduplicated vs pod audits, `51`, `55`, `60`).
+- **Pipeline & Prompt-Cache Wiring:** Wired into `mission_flow_v2/phases_build.py` (pre-build planning, Pod E discovery, specialty briefs, context propagation), `llm_delegation/prompts.py` (stable-prefix injection in `_build_specialist_prompt` and `_build_codegen_prompt`), and `mission_flow_v2/phases_runtime.py` (post-build verification roles + `MISSION_REQUIREMENT_VALIDATION_*` chain events).
+- **Mission Control UI, `CostPanel` Contrast & Version Bump:** Expanded `STATIC_AGENT_SLOTS` and tier preset counts (`12 / 46 / 12`) in `model-options.ts`, updated `settings/page.tsx` (`70 agents`), fixed dark-theme KPI heading contrast in `CostPanel.tsx` (`var(--color-text-primary, #f8fafc)`), updated `mission-control-extended.spec.ts` (`70` agents), and bumped `pyproject.toml`, `shell-footer.tsx`, `apps/mission-control/package.json`, and `package-lock.json` to **`2.4.0`**.
+- **Tests:** Added `services/orchestrator/tests/test_v240_expanded_70_agent_roster.py` and updated 70-agent assertions across `test_agent_core_unit.py`, `test_all_41_agents_functional.py`, `test_orchestrator_endpoints_extra.py`, `test_llm_delegation_unit.py`, and `test_generate_agent_service_keys.py`.
+- **Next:** Run a fresh `v2.4.0` **Sovereigns of the Arcane** benchmark ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) to measure expanded-roster routing, prompt cache savings, build time, and bundle quality.
+
+## Earlier (2026-12-20) - `v2.3.0` Release: Unified Prompt Caching, Live Bundle Fixes, 12-Model 4-Tier Catalog & Pod Auditor Escalation
 
 Following the live `v2.2.0` mission verification (`mission-ea92df3e-1b85-4b74-919a-7839860963d2`: `COMPLETE` in `20.75 min`, `$2.9031`, 12 active agents including `AGENT-13-PODA-AUDIT -> gemini-4-carbon` override, `13/13` Vitest passed, `vite build` exit `0`, `+2` `gemini-embedding-2` rows mirrored to Qdrant `248` & Milvus `239`), shipped **`v2.3.0`**:
 

@@ -1582,6 +1582,52 @@ async def _prepare_runtime_qc(
             execution=execution,
             target_language=target_language,
         )
+        if isinstance(metadata.get("generated_output"), dict):
+            generated_output = metadata["generated_output"]
+
+    _expanded_plan = metadata.get("expanded_role_plan")
+    if isinstance(_expanded_plan, dict) and _expanded_plan.get("selected_roles"):
+        from ..expanded_roles import run_postbuild_verification_roles
+
+        _post_reports = run_postbuild_verification_roles(
+            mission_id=mission.mission_id,
+            role_plan=_expanded_plan,
+            generated_output=generated_output if isinstance(generated_output, dict) else None,
+            metadata=metadata,
+        )
+        if _post_reports:
+            metadata["postbuild_specialty_reports"] = _post_reports
+            _val_report = _post_reports.get("AGENT-60-VALIDATOR")
+            if isinstance(_val_report, dict):
+                metadata["requirement_validation_report"] = _val_report
+                _val_verdict = str(_val_report.get("verdict") or "WARN").upper()
+                _val_event = (
+                    "MISSION_REQUIREMENT_VALIDATION_PASSED"
+                    if _val_verdict == "PASS"
+                    else (
+                        "MISSION_REQUIREMENT_VALIDATION_BLOCKED"
+                        if _val_verdict == "FAIL"
+                        else "MISSION_REQUIREMENT_VALIDATION_WARNED"
+                    )
+                )
+                append_chain_event(
+                    metadata,
+                    event_type=_val_event,
+                    agent_id="AGENT-60-VALIDATOR",
+                    details={
+                        "verdict": _val_verdict,
+                        "verified_count": _val_report.get("verified_count"),
+                        "total_requirements": _val_report.get("total_requirements"),
+                        "stale_evidence_invalidated": bool(_val_report.get("stale_evidence_invalidated")),
+                    },
+                )
+            updated = await asyncio.to_thread(
+                _pkg().storage.update_mission_metadata,
+                settings,
+                mission.mission_id,
+                metadata,
+            ) or updated
+
     return updated or mission, not (blocked or security_blocked or visual_blocked), runtime_qc_report
 
 

@@ -782,7 +782,7 @@ export default function SettingsPage() {
       <Panel title={SECTION(3, "Primary LLM Provider")}>
         <p className="help-text">
           Choose a role-tiered preset (<strong>Gemini 4 Tiered</strong>, <strong>OpenAI Tiered</strong>,
-          or <strong>Claude Tiered</strong>) to automatically match model tiers to each of the 43 agents
+          or <strong>Claude Tiered</strong>) to automatically match model tiers to each of the 70 agents
           (<strong>T1 Flagship</strong> for executive/security/compliance/RQCA/design;{" "}
           <strong>T2 Advanced</strong> for specialists/PM/managers/testing;{" "}
           <strong>T4 Economy</strong> for pod audits/knowledge/VC/deploy/ops — with automatic flagship

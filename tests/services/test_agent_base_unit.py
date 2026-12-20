@@ -190,7 +190,7 @@ class TestMakeAgentFactory:
 
     def test_runtime_class_matches_factory_implementation(self) -> None:
         """Registry runtime classes must map to the documented concrete factory path."""
-        synthesized_categories = {"interface", "executive", "support"}
+        synthesized_categories = {"interface", "executive", "support", "legacy_analyst"}
         shared_worker_categories = {"pod_manager", "pod_audit", "specialist"}
 
         for definition in AGENT_REGISTRY:

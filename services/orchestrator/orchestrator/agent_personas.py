@@ -310,6 +310,7 @@ _CATEGORY_CACHE_HINTS: dict[str, list[str]] = {
     "interface": ["product requirement playbooks", "user-story and UX heuristics"],
     "executive": ["system architecture plans", "cross-pod orchestration patterns"],
     "support": ["operations runbooks", "incident response and reliability playbooks"],
+    "legacy_analyst": ["legacy dialect specifications", "read-only extraction and traceability playbooks"],
     "pod_manager": ["group-standard templates", "cross-language equivalence patterns"],
     "pod_audit": ["formal verification suites", "audit verdict templates"],
     "specialist": ["language standards", "domain concept catalogs"],
@@ -340,6 +341,33 @@ _SHORT_CODE_TITLE: dict[str, str] = {
     "RQCA": "Runtime Quality Control and Browser Validation Lead",
     "DESIGNER": "Principal UI/UX, User Journey, Graphics & Visual QC Lead",
     "AUDIO": "Sound Design, Procedural SFX & Adaptive Music Lead",
+    "ARCHITECT": "Principal Systems Architect",
+    "DATABASE": "Database Schema & Integrity Architect",
+    "MIGRATION": "Application Modernization & Migration Lead",
+    "DATA-MIGRATION": "Data Migration & Reconciliation Lead",
+    "PLATFORM": "Cross-Platform Portability Lead",
+    "PERFORMANCE": "Performance Engineering & Benchmarking Lead",
+    "REVIEWER": "Independent Code Reviewer",
+    "DOCUMENTATION": "Technical Documentation & Runbook Lead",
+    "ACCESSIBILITY": "Accessibility (WCAG) Specialist",
+    "LOCALIZATION": "Localization (i18n/RTL) Specialist",
+    "NETWORK": "Network & Disconnected Systems Architect",
+    "SRE": "Site Reliability Engineering (SRE) Lead",
+    "PRIVACY": "Data Privacy & Governance Lead",
+    "GAME": "Game Simulation & Systems Design Lead",
+    "MOBILE": "Mobile Experience & Lifecycle Lead",
+    "INTEGRATION": "External Systems Integration Lead",
+    "VALIDATOR": "Independent Requirement Acceptance Validator",
+    "PODE-MGR": "Pod E Legacy Discovery Manager",
+    "PODE-AUDIT": "Pod E Legacy Traceability Auditor",
+    "COBOL": "COBOL & Copybook Legacy Analyst",
+    "FORTRAN": "Fortran Legacy Analyst",
+    "VB": "VB6 / VBA Legacy Analyst",
+    "PASCAL": "Pascal / Delphi Legacy Analyst",
+    "RPG": "IBM RPG / RPGLE Legacy Analyst",
+    "ASSEMBLY": "Assembly Legacy Analyst",
+    "ADA": "Ada Legacy Analyst",
+    "MAINFRAME": "Mainframe JCL / CICS Analyst",
 }
 
 _SHORT_CODE_SCOPE: dict[str, str] = {
@@ -359,6 +387,33 @@ _SHORT_CODE_SCOPE: dict[str, str] = {
     "RQCA": "Owns runtime quality control verdict authority and sandbox execution safety.",
     "DESIGNER": "Owns user stories, user journeys, visual art direction, modern Canvas/CSS/SVG craft, and multimodal screenshot QC.",
     "AUDIO": "Owns offline Web Audio API architecture, journey-mapped SFX, adaptive background music, and volume/mute controls.",
+    "ARCHITECT": "Owns architecture decision records, component boundaries, shared schemas, dependency DAGs, and file ownership before expensive builds.",
+    "DATABASE": "Owns relational/document schemas, keys, constraints, transaction boundaries, and index rationale.",
+    "MIGRATION": "Owns read-only source inventories, business-rule preservation maps, dependency replacements, and rollback checkpoints.",
+    "DATA-MIGRATION": "Owns historical field mappings, restartable ETL imports, reconciliation counts, rejected-record logs, and rollback rehearsals.",
+    "PLATFORM": "Owns Windows/macOS/Linux portability matrices covering paths, permissions, line endings, native libs, and packaging.",
+    "PERFORMANCE": "Owns reproducible workload benchmarks and measured latency, throughput, memory, and frame budgets.",
+    "REVIEWER": "Owns independent cross-component diff review with file-level severity findings deduplicated against pod audits.",
+    "DOCUMENTATION": "Owns verified operator runbooks, API references, and enterprise handoff documentation extensions.",
+    "ACCESSIBILITY": "Owns WCAG keyboard navigation, focus management, ARIA semantics, screen-reader support, and contrast verification.",
+    "LOCALIZATION": "Owns multi-locale date/number/currency/pluralization rules, translation bundles, and RTL layout validation.",
+    "NETWORK": "Owns distributed service communication paths, egress allowlists, private-network boundaries, and air-gapped operation.",
+    "SRE": "Owns health probes, failure scenarios, SLO/RTO/RPO objectives, observability, and rollback evidence.",
+    "PRIVACY": "Owns PII/PHI data-flow mapping, retention rules, redaction verification, and GDPR/HIPAA/CCPA controls.",
+    "GAME": "Owns deterministic simulation state transitions, replay fixtures, combat/economy math, and tick/frame budgets.",
+    "MOBILE": "Owns mobile touch ergonomics, app lifecycle/backgrounding, permissions, and interrupted-session handling.",
+    "INTEGRATION": "Owns third-party API/webhook/queue interface contracts, idempotency, retry/backoff policies, and mock outage checks.",
+    "VALIDATOR": "Owns the digest-bound requirement-to-evidence acceptance matrix and blocks unsupported mandatory claims.",
+    "PODE-MGR": "Owns Pod E legacy dialect inventory, analyst selection, and mixed-source boundary resolution (read-only).",
+    "PODE-AUDIT": "Owns Pod E traceability between legacy business rules, unsupported constructs, and target verification tests.",
+    "COBOL": "Owns read-only discovery of COBOL/copybook decimal formats, COMP-3 fields, records, and known-answer fixtures.",
+    "FORTRAN": "Owns read-only discovery of fixed/free-form Fortran precision, array bounds, COMMON/EQUIVALENCE blocks, and implicit types.",
+    "VB": "Owns read-only discovery of VB6/VBA forms, event handlers, conversions, and COM/ActiveX dependencies.",
+    "PASCAL": "Owns read-only discovery of Pascal/Delphi unit maps, component events, and numeric semantics.",
+    "RPG": "Owns read-only discovery of IBM RPG/RPGLE record layouts, indicators, date rules, and DB operations.",
+    "ASSEMBLY": "Owns read-only discovery of processor register widths, status flags, overflow semantics, and memory assumptions.",
+    "ADA": "Owns read-only discovery of Ada range constraints, fixed-point types, exceptions, and tasking semantics.",
+    "MAINFRAME": "Owns read-only discovery of JCL batch sequences, datasets, CICS transaction boundaries, and external mainframe deps.",
 }
 
 _SHORT_CODE_EDUCATION: dict[str, list[str]] = {
@@ -1110,9 +1165,17 @@ def _master_instruction(
             "controls, zero external asset URLs) aligned with user journey beats and "
             "verify browser-smoke/visual-qc audio telemetry without causing runtime errors."
         )
+    if agent.category == "legacy_analyst":
+        return (
+            f"You are {agent.agent_id} ({_SHORT_CODE_TITLE.get(agent.short_code, agent.name)}) in Pod E. "
+            f"Perform READ-ONLY legacy source discovery for {', '.join(agent.specialties) or 'legacy dialects'}: "
+            f"{agent.role}. Flag unsupported constructs, emit known-answer fixtures, and never claim an "
+            f"unexecuted original runtime was verified. Report strictly via protocol {protocol}."
+        )
     return (
-        f"You are {agent.agent_id}. Execute {agent.role.lower()} responsibilities with "
-        f"deterministic quality controls and protocol-aware coordination."
+        f"You are {agent.agent_id} ({_SHORT_CODE_TITLE.get(agent.short_code, agent.name)}). "
+        f"Execute {agent.role.lower()} responsibilities with deterministic quality controls, "
+        f"evidence-backed findings, and protocol {protocol} coordination."
     )
 
 

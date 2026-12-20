@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 _METADATA_MAX_BYTES = 4096
-_VAULT_MAX_BYTES = 16384
+_VAULT_MAX_BYTES = 24576
 
 
 class MissionAttachment(BaseModel):

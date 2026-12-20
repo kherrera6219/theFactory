@@ -153,7 +153,7 @@ class AgentReport:
 
 class BaseAgent(abc.ABC):
     """
-    Abstract base class for all 43 theFactory agents.
+    Abstract base class for all 70 theFactory agents.
 
     Subclasses must implement execute(), validate(), and report(). The
     definition property exposes the immutable AgentDefinition config record.
@@ -979,10 +979,15 @@ _SPECIALIST_BY_LANGUAGE: dict[str, type[SpecialistAgent]] = {
     "mathematica": MathematicaAgent,
 }
 
+class LegacyAnalystAgent(SupportAgent):
+    """Read-only Pod E legacy source analyst (discovery & rule extraction only)."""
+
+
 _CATEGORY_CLASS: dict[str, type[BaseAgent]] = {
     "interface": InterfaceAgent,
     "executive": ExecutiveAgent,
     "support": SupportAgent,
+    "legacy_analyst": LegacyAnalystAgent,
     "pod_manager": PodManagerAgent,
     "pod_audit": PodAuditAgent,
     "specialist": SpecialistAgent,  # fallback; overridden by _SPECIALIST_BY_LANGUAGE

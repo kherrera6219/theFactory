@@ -775,6 +775,10 @@ async def _execute_sliced_specialist_codegen(
                 _slice_ctx["visual_design_brief"] = metadata["visual_design_brief"]
             if isinstance(metadata.get("audio_design_brief"), dict):
                 _slice_ctx["audio_design_brief"] = metadata["audio_design_brief"]
+            if isinstance(metadata.get("specialty_briefs"), dict):
+                _slice_ctx["specialty_briefs"] = metadata["specialty_briefs"]
+            if isinstance(metadata.get("pod_e_analysis"), dict):
+                _slice_ctx["pod_e_analysis"] = metadata["pod_e_analysis"]
             out = await _pkg().generate_code_from_contract(
                 mission_context=_slice_ctx,
                 specialist_agent_id=specialist_agent_id,
@@ -1147,6 +1151,10 @@ async def _execute_single_shot_specialist_codegen(
         _codegen_context["visual_design_brief"] = metadata["visual_design_brief"]
     if isinstance(metadata.get("audio_design_brief"), dict):
         _codegen_context["audio_design_brief"] = metadata["audio_design_brief"]
+    if isinstance(metadata.get("specialty_briefs"), dict):
+        _codegen_context["specialty_briefs"] = metadata["specialty_briefs"]
+    if isinstance(metadata.get("pod_e_analysis"), dict):
+        _codegen_context["pod_e_analysis"] = metadata["pod_e_analysis"]
     generated_output = await _pkg().generate_code_from_contract(
         mission_context=_codegen_context,
         specialist_agent_id=specialist_agent_id,
@@ -1929,6 +1937,100 @@ async def _prepare_specialist_plan(
             except Exception as exc:  # noqa: BLE001
                 LOGGER.debug("Beta audio design dispatch skipped for %s: %s", mission_id, type(exc).__name__)
 
+    # Expanded 43 -> 70 roster: deterministic activation (zero LLM tokens for unselected roles).
+    from ..expanded_roles import (
+        generate_prebuild_specialty_briefs,
+        plan_expanded_role_activations,
+        run_pod_e_legacy_analysis,
+    )
+
+    _exp_fc = (
+        metadata.get("feature_contract")
+        if isinstance(metadata.get("feature_contract"), dict)
+        else None
+    )
+    _exp_mc = (
+        metadata.get("mission_contract")
+        if isinstance(metadata.get("mission_contract"), dict)
+        else None
+    )
+    _exp_prompt = str(getattr(mission, "prompt", "") or "")
+    _exp_mtype = str(metadata.get("mission_type") or "BUILD_NEW")
+    _exp_tier = str(metadata.get("build_tier") or "full_v1")
+    _exp_complexity = str((_exp_fc or {}).get("estimated_complexity") or metadata.get("complexity") or "medium")
+    _exp_source = str(metadata.get("imported_source_code") or "")
+    _exp_files_raw = metadata.get("imported_file_paths") or metadata.get("source_files") or []
+    _exp_file_paths = [str(p) for p in _exp_files_raw] if isinstance(_exp_files_raw, list) else []
+    _role_plan = plan_expanded_role_activations(
+        prompt=_exp_prompt,
+        mission_type=_exp_mtype,
+        build_tier=_exp_tier,
+        complexity=_exp_complexity,
+        feature_contract=_exp_fc,
+        mission_contract=_exp_mc,
+        source_code=_exp_source,
+        file_paths=_exp_file_paths,
+        expanded_roster_enabled=_setting_bool(settings, "expanded_roster_enabled", True),
+        pod_e_enabled=_setting_bool(settings, "pod_e_legacy_analysis_enabled", True),
+    )
+    metadata["expanded_role_plan"] = _role_plan
+    if _role_plan.get("selected_roles"):
+        append_chain_event(
+            metadata,
+            event_type="MISSION_EXPANDED_ROLES_PLANNED",
+            agent_id="AGENT-02-CEO",
+            details={
+                "selected_count": len(_role_plan["selected_roles"]),
+                "selected_roles": _role_plan["selected_roles"][:15],
+                "pod_e_dialects": _role_plan.get("pod_e_dialects") or [],
+            },
+        )
+    if _role_plan.get("pod_e_dialects") and not isinstance(metadata.get("pod_e_analysis"), dict):
+        _pod_e_report = run_pod_e_legacy_analysis(
+            mission_id=mission_id,
+            dialects=list(_role_plan["pod_e_dialects"]),
+            source_code=_exp_source,
+            file_paths=_exp_file_paths,
+        )
+        metadata["pod_e_analysis"] = _pod_e_report
+        append_chain_event(
+            metadata,
+            event_type="MISSION_POD_E_LEGACY_ANALYZED",
+            agent_id="AGENT-61-PODE-MGR",
+            details={
+                "dialects": _pod_e_report.get("dialects") or [],
+                "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
+                "original_executed": False,
+            },
+        )
+    if (
+        _pre_output_mode != "ANALYZE_ONLY"
+        and _role_plan.get("selected_roles")
+        and not isinstance(metadata.get("specialty_briefs"), dict)
+    ):
+        _briefs = await generate_prebuild_specialty_briefs(
+            mission_id=mission_id,
+            role_plan=_role_plan,
+            prompt=_exp_prompt,
+            target_language=_pre_target_lang,
+            build_tier=_exp_tier,
+            feature_contract=_exp_fc,
+            use_llm=False,
+        )
+        if _briefs:
+            metadata["specialty_briefs"] = _briefs
+            if isinstance(_briefs.get("AGENT-44-ARCHITECT"), dict):
+                metadata["architecture_blueprint"] = _briefs["AGENT-44-ARCHITECT"]
+            append_chain_event(
+                metadata,
+                event_type="MISSION_SPECIALTY_BRIEFS_READY",
+                agent_id="AGENT-44-ARCHITECT" if "AGENT-44-ARCHITECT" in _briefs else "AGENT-02-CEO",
+                details={
+                    "role_count": len(_briefs),
+                    "roles": sorted(_briefs.keys()),
+                },
+            )
+
     specialist_plan = await _pkg().generate_specialist_plan(
         mission_context={
             **_mission_context(mission, metadata),
@@ -1947,6 +2049,16 @@ async def _prepare_specialist_plan(
             **(
                 {"audio_design_brief": metadata["audio_design_brief"]}
                 if isinstance(metadata.get("audio_design_brief"), dict)
+                else {}
+            ),
+            **(
+                {"specialty_briefs": metadata["specialty_briefs"]}
+                if isinstance(metadata.get("specialty_briefs"), dict)
+                else {}
+            ),
+            **(
+                {"pod_e_analysis": metadata["pod_e_analysis"]}
+                if isinstance(metadata.get("pod_e_analysis"), dict)
                 else {}
             ),
         },

@@ -191,6 +191,33 @@ _GEMINI_AGENT_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-41-RQCA": "gemini_carbon_deep",
     "AGENT-42-DESIGNER": "gemini_carbon_deep",
     "AGENT-43-AUDIO": "gemini_neon_build",
+    "AGENT-44-ARCHITECT": "gemini_carbon_deep",
+    "AGENT-45-DATABASE": "gemini_neon_build",
+    "AGENT-46-MIGRATION": "gemini_carbon_deep",
+    "AGENT-47-DATA-MIGRATION": "gemini_neon_build",
+    "AGENT-48-PLATFORM": "gemini_neon_build",
+    "AGENT-49-PERFORMANCE": "gemini_neon_build",
+    "AGENT-50-REVIEWER": "gemini_carbon_deep",
+    "AGENT-51-DOCUMENTATION": "gemini_hydrogen_fast",
+    "AGENT-52-ACCESSIBILITY": "gemini_neon_build",
+    "AGENT-53-LOCALIZATION": "gemini_neon_build",
+    "AGENT-54-NETWORK": "gemini_neon_build",
+    "AGENT-55-SRE": "gemini_neon_build",
+    "AGENT-56-PRIVACY": "gemini_carbon_deep",
+    "AGENT-57-GAME": "gemini_neon_build",
+    "AGENT-58-MOBILE": "gemini_neon_build",
+    "AGENT-59-INTEGRATION": "gemini_neon_build",
+    "AGENT-60-VALIDATOR": "gemini_carbon_deep",
+    "AGENT-61-PODE-MGR": "gemini_carbon_deep",
+    "AGENT-62-PODE-AUDIT": "gemini_carbon_deep",
+    "AGENT-63-COBOL": "gemini_neon_build",
+    "AGENT-64-FORTRAN": "gemini_neon_build",
+    "AGENT-65-VB": "gemini_neon_build",
+    "AGENT-66-PASCAL": "gemini_neon_build",
+    "AGENT-67-RPG": "gemini_neon_build",
+    "AGENT-68-ASSEMBLY": "gemini_neon_build",
+    "AGENT-69-ADA": "gemini_neon_build",
+    "AGENT-70-MAINFRAME": "gemini_neon_build",
 }
 
 
@@ -289,6 +316,33 @@ _AGENT_LLM_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-41-RQCA": "openai_audit",
     "AGENT-42-DESIGNER": "openai_deep_audit",
     "AGENT-43-AUDIO": "openai_codegen",
+    "AGENT-44-ARCHITECT": "openai_deep_audit",
+    "AGENT-45-DATABASE": "openai_codegen",
+    "AGENT-46-MIGRATION": "openai_deep_audit",
+    "AGENT-47-DATA-MIGRATION": "openai_codegen",
+    "AGENT-48-PLATFORM": "openai_codegen",
+    "AGENT-49-PERFORMANCE": "openai_codegen",
+    "AGENT-50-REVIEWER": "openai_deep_audit",
+    "AGENT-51-DOCUMENTATION": "openai_instant_ops",
+    "AGENT-52-ACCESSIBILITY": "openai_codegen",
+    "AGENT-53-LOCALIZATION": "openai_codegen",
+    "AGENT-54-NETWORK": "openai_codegen",
+    "AGENT-55-SRE": "openai_codegen",
+    "AGENT-56-PRIVACY": "openai_deep_audit",
+    "AGENT-57-GAME": "openai_codegen",
+    "AGENT-58-MOBILE": "openai_codegen",
+    "AGENT-59-INTEGRATION": "openai_codegen",
+    "AGENT-60-VALIDATOR": "openai_deep_audit",
+    "AGENT-61-PODE-MGR": "openai_deep_audit",
+    "AGENT-62-PODE-AUDIT": "openai_deep_audit",
+    "AGENT-63-COBOL": "openai_codegen",
+    "AGENT-64-FORTRAN": "openai_codegen",
+    "AGENT-65-VB": "openai_codegen",
+    "AGENT-66-PASCAL": "openai_codegen",
+    "AGENT-67-RPG": "openai_codegen",
+    "AGENT-68-ASSEMBLY": "openai_codegen",
+    "AGENT-69-ADA": "openai_codegen",
+    "AGENT-70-MAINFRAME": "openai_codegen",
 }
 
 
@@ -315,6 +369,8 @@ def _protocols_for_agent(agent: AgentDefinition) -> list[str]:
         return ["alpha", "beta", "delta", "rho"]
     if agent.category == "pod_audit":
         return ["delta", "sigma", "rho"]
+    if agent.category == "legacy_analyst":
+        return ["beta", "delta", "sigma", "rho"]
     if agent.category == "specialist":
         return ["beta", "delta", "sigma", "rho"]
     return ["rho"]
@@ -411,7 +467,7 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
         },
     ]
 
-    if agent.category in {"specialist", "pod_manager", "pod_audit"} or agent.short_code == "IS":
+    if agent.category in {"specialist", "pod_manager", "pod_audit", "legacy_analyst"} or agent.short_code == "IS":
         stores.append(
             {
                 "name": "qdrant",
@@ -431,7 +487,7 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
             }
         )
 
-    if agent.short_code in {"IS", "SECURITY", "COMPLIANCE"} or agent.category == "pod_audit":
+    if agent.short_code in {"IS", "SECURITY", "COMPLIANCE", "PRIVACY", "VALIDATOR"} or agent.category in {"pod_audit", "legacy_analyst"}:
         stores.append(
             {
                 "name": "neo4j",
@@ -443,8 +499,8 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
             }
         )
 
-    new_artifact_agents = {"VC", "DEPLOY", "TESTER", "DEPABS", "TESTDATA", "RQCA"}
-    if agent.short_code in new_artifact_agents or agent.category in {"pod_manager", "pod_audit"}:
+    new_artifact_agents = {"VC", "DEPLOY", "TESTER", "DEPABS", "TESTDATA", "RQCA", "VALIDATOR", "DOCUMENTATION", "DATA-MIGRATION"}
+    if agent.short_code in new_artifact_agents or agent.category in {"pod_manager", "pod_audit", "legacy_analyst"}:
         stores.append(
             {
                 "name": "object_storage",

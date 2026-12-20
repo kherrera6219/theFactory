@@ -276,7 +276,7 @@ def _build_non_pod_heartbeat_payloads(
 
     payloads: list[AgentHeartbeatUpsert] = []
     for agent in AGENT_REGISTRY:
-        if agent.category not in {"interface", "executive", "support"}:
+        if agent.category not in {"interface", "executive", "support", "legacy_analyst"}:
             continue
 
         if agent.category in {"interface", "executive"}:

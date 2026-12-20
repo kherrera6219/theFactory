@@ -207,6 +207,7 @@ def _build_specialist_prompt(
         max_length=160,
     )
     criteria_block = "\n".join(f"  - {item}" for item in criteria) or "  - (none listed)"
+    from ..expanded_roles import format_expanded_briefs_for_prompt
     from ..experience_design import format_experience_briefs_for_prompt
     from ..security_engineering import format_security_spec_for_prompt
     from ..standards_research import format_standards_dossier_for_prompt
@@ -229,6 +230,7 @@ def _build_specialist_prompt(
         if isinstance(mission_context.get("audio_design_brief"), dict)
         else None,
     )
+    expanded_block = format_expanded_briefs_for_prompt(mission_context)
     return (
         f"You are {specialist_agent_id}, delegated by {pod_manager_agent_id}.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
@@ -237,6 +239,7 @@ def _build_specialist_prompt(
         f"{standards_block}"
         f"{security_block}"
         f"{experience_block}"
+        f"{expanded_block}"
         "Plan the implementation of THIS mission's deliverable. Do not plan "
         "Refined-IR extraction, LogicNode fusion, PEP-theory work, or async "
         "framework design unless the operator request is about those things.\n"
@@ -891,6 +894,7 @@ def _build_codegen_prompt(
             "Wolfram functions (`StringSplit`, `StringTrim`, `StringMatchQ`, `ToExpression`, "
             "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or `TestReport`.\n"
         )
+    from ..expanded_roles import format_expanded_briefs_for_prompt
     from ..experience_design import format_experience_briefs_for_prompt
     from ..security_engineering import format_security_spec_for_prompt
     from ..standards_research import format_standards_dossier_for_prompt
@@ -913,6 +917,7 @@ def _build_codegen_prompt(
         if isinstance(mission_context.get("audio_design_brief"), dict)
         else None,
     )
+    expanded_block = format_expanded_briefs_for_prompt(mission_context)
     security_feedback_block = ""
     sqf = mission_context.get("security_qc_feedback")
     if isinstance(sqf, dict) and sqf:
@@ -983,6 +988,7 @@ def _build_codegen_prompt(
         f"{standards_block}"
         f"{security_block}"
         f"{experience_block}"
+        f"{expanded_block}"
         f"{knowledge_context}"
         f"{risk_context}"
         f"{hw_context}"

@@ -1,11 +1,11 @@
 # theFactory | Phased expansion from 43 to 70 agents
 
-Document version: 2026.12.18
-Last updated: 2026-12-18
-Status: Proposal
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Implemented (v2.4.0)
 Audience: Maintainers, operators, and AI coding agents
 
-**Proposal · December 18, 2026 · Reference checkout d101c3f3 and local v2.1.0 handoff**
+**Implemented (`v2.4.0`) · December 20, 2026 · Phases 0–6 shipped across 70 registered agents**
 
 The first release target is **48 registered roles**. Give theFactory a technical plan before expensive work, independent proof at acceptance, and enough expertise to modernize a small application across operating systems. Expand further only when benchmarks show a benefit. The IDs below are reserved in this proposal only.
 
@@ -128,3 +128,15 @@ Use mocked providers for routing tests. Run paid comparisons only within an appr
 - **Roll back.** Stop new activations, drain or cancel temporary workers, retain audit history and pin in-flight missions to their original plan. If a mandatory check becomes unavailable, pause for review.
 
 **First engineering work order:** Capture the four baseline fixtures, implement the role contract and regression tests, then pilot AGENT-44 and AGENT-60 on the same imported application. Review evidence and cost before enabling Phase 2.
+
+---
+
+## Implementation Summary (`v2.4.0`, 2026-12-20)
+
+All Phases 0–6 are implemented and shipped in **`v2.4.0`**:
+
+- **70 registered roles (`12 Carbon / 46 Neon / 12 Hydrogen`):** `AGENT-44-ARCHITECT` through `AGENT-60-VALIDATOR` plus read-only Pod E (`AGENT-61-PODE-MGR`, `AGENT-62-PODE-AUDIT`, and 8 legacy dialect analysts `AGENT-63-COBOL` .. `AGENT-70-MAINFRAME`) registered in `services/orchestrator/orchestrator/agent_registry.py` with frozen `RoleContract` dataclasses, unique `agent_personas.py` profiles, `LegacyAnalystAgent` in `agent_base.py`, heartbeats (`heartbeat_service.py`), integrations (`agent_integrations.py`), and Mission Control `STATIC_AGENT_SLOTS` (`apps/mission-control/app/(shell)/settings/model-options.ts`).
+- **Deterministic zero-idle activation (`services/orchestrator/orchestrator/expanded_roles.py`):** `plan_expanded_role_activations()` routes purely deterministically (zero LLM tokens for unselected roles; simple single-file CLI/calculator controls activate 0 expanded roles). Gated by `EXPANDED_ROSTER_ENABLED` and `POD_E_LEGACY_ANALYSIS_ENABLED` in `settings.py`.
+- **Pipeline wiring:** Integrated into `mission_flow_v2/phases_build.py` (pre-build planning, read-only Pod E legacy discovery, compact specialty briefs, context propagation), `llm_delegation/prompts.py` (injected into the **stable prompt prefix** for prefix caching), and `mission_flow_v2/phases_runtime.py` (post-build verification roles, `AGENT-50-REVIEWER` deduplication against pod audits, and `AGENT-60-VALIDATOR` digest-bound requirement-to-evidence matrix with stale-digest invalidation).
+- **UI & dark-theme polish:** Updated Settings (`70 agents`, `12 / 46 / 12` tier presets, 72 vault slots) and fixed dark-theme KPI contrast in `CostPanel.tsx` (`var(--text-primary)` → `var(--color-text-primary, #f8fafc)`).
+- **Verification:** Covered by `services/orchestrator/tests/test_v240_expanded_70_agent_roster.py` and updated 70-agent assertions across backend and Playwright E2E suites.
