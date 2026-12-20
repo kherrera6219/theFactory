@@ -267,7 +267,7 @@ export default function LaunchPad() {
                     <Link href={`/missions/detail?id=${encodeURIComponent(mission.mission_id)}`}>
                       {missionTitle(mission)}
                     </Link>
-                    <span className="muted mono-id">{shortMissionId(mission.mission_id)}</span>
+                    <span className="muted mono-id" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>{shortMissionId(mission.mission_id)}</span>
                   </div>
                   <p className="attention-list-reason">
                     <StatusBadge tone={failed ? "critical" : "warning"}>

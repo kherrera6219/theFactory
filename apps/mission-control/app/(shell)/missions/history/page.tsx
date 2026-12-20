@@ -233,8 +233,8 @@ export default function MissionHistoryPage() {
                 : `${STATE_GROUPS.find((g) => g.value === stateGroup)?.label.toLowerCase()} `}
               mission{filtered.length !== 1 ? "s" : ""}
             </p>
-            <div className="table-wrap">
-              <table className="data-table">
+            <div className="table-wrap" style={{ overflowX: "auto" }}>
+              <table className="data-table" style={{ fontSize: "0.86rem" }}>
                 <caption className="sr-only">Mission archive with state, type, depth, and creation date</caption>
                 <thead>
                   <tr>
@@ -244,14 +244,14 @@ export default function MissionHistoryPage() {
                     <th scope="col">Type</th>
                     <th scope="col">Depth</th>
                     <th scope="col">Created</th>
-                    <th scope="col">Actions</th>
+                    <th scope="col" style={{ whiteSpace: "nowrap" }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleMissions.map((m) => {
                     return (
                       <tr key={m.mission_id}>
-                        <td className="mission-title-cell">
+                        <td className="mission-title-cell" style={{ maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis" }}>
                           <Link href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}>
                             {missionTitle(m)}
                           </Link>

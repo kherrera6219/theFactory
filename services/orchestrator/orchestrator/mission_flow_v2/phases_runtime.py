@@ -783,8 +783,12 @@ async def _prepare_runtime_qc(
                 spend_state=spend_state,
                 spend_cap_hit=metadata.get("spend_cap_hit") is True,
             )
-            # Cached runtime QC must never bypass a blocked security/visual gate.
-            if metadata.get("security_qc_blocked") is True or metadata.get("visual_qc_blocked") is True:
+            # Cached runtime QC must never bypass a blocked security/visual/validation gate.
+            if (
+                metadata.get("security_qc_blocked") is True
+                or metadata.get("visual_qc_blocked") is True
+                or metadata.get("requirement_validation_blocked") is True
+            ):
                 ready = False
             return mission, ready, cached_report
 
@@ -1585,6 +1589,7 @@ async def _prepare_runtime_qc(
         if isinstance(metadata.get("generated_output"), dict):
             generated_output = metadata["generated_output"]
 
+    validation_blocked = False
     _expanded_plan = metadata.get("expanded_role_plan")
     if isinstance(_expanded_plan, dict) and _expanded_plan.get("selected_roles"):
         from ..expanded_roles import run_postbuild_verification_roles
@@ -1601,6 +1606,14 @@ async def _prepare_runtime_qc(
             if isinstance(_val_report, dict):
                 metadata["requirement_validation_report"] = _val_report
                 _val_verdict = str(_val_report.get("verdict") or "WARN").upper()
+                validation_blocked = bool(
+                    (_val_report.get("blocking") is True or _val_verdict == "FAIL")
+                    and (
+                        build_tier == "enterprise_grade"
+                        or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
+                    )
+                )
+                metadata["requirement_validation_blocked"] = validation_blocked
                 _val_event = (
                     "MISSION_REQUIREMENT_VALIDATION_PASSED"
                     if _val_verdict == "PASS"
@@ -1720,7 +1733,7 @@ async def _prepare_runtime_qc(
                 metadata,
             ) or updated
 
-    return updated or mission, not (blocked or security_blocked or visual_blocked), runtime_qc_report
+    return updated or mission, not (blocked or security_blocked or visual_blocked or validation_blocked), runtime_qc_report
 
 
 async def _maybe_run_security_qc_and_repair(

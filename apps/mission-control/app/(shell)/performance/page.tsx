@@ -11,12 +11,17 @@ import type { GatewayHealth, MissionRecord } from "../../lib/types";
 
 const MISSION_SAMPLE = 200;
 
+const ACRONYMS = new Set(["QC", "SOW", "API", "SBOM", "LLM", "UI", "UX", "IR", "ID", "URL", "PM", "CEO", "VC", "HW", "IS"]);
+
 function stepLabel(eventType: string): string {
   return eventType
     .replace(/^MISSION_/, "")
     .replaceAll("_", " ")
     .toLowerCase()
-    .replace(/(^\w|\s\w)/g, (match) => match.toUpperCase());
+    .replace(/\b\w+\b/g, (word) => {
+      const upper = word.toUpperCase();
+      return ACRONYMS.has(upper) ? upper : word.charAt(0).toUpperCase() + word.slice(1);
+    });
 }
 
 function formatUsd(value: number): string {

@@ -783,9 +783,10 @@ export default function SettingsPage() {
         <p className="help-text">
           Choose a role-tiered preset (<strong>Gemini 4 Tiered</strong>, <strong>OpenAI Tiered</strong>,
           or <strong>Claude Tiered</strong>) to automatically match model tiers to each of the 70 agents
-          (<strong>T1 Flagship</strong> for executive/security/compliance/RQCA/design;{" "}
-          <strong>T2 Advanced</strong> for specialists/PM/managers/testing;{" "}
-          <strong>T4 Economy</strong> for pod audits/knowledge/VC/deploy/ops — with automatic flagship
+          (<strong>T1 Flagship</strong> for executive/security/compliance/RQCA/design/architect/review/privacy/validator/Pod E lead;{" "}
+          <strong>T2 Advanced</strong> for specialists/PM/managers/testing/DB/SRE/game/legacy;{" "}
+          <strong>T3 Production</strong> for platform/a11y/i18n/mobile/integration/VB/Pascal;{" "}
+          <strong>T4 Economy</strong> for pod audits/knowledge/docs/VC/deploy/ops — with automatic flagship
           escalation on complex or failing pod audits). Individual per-agent overrides in Section 2 always
           take precedence (<strong>Custom</strong> mode).
         </p>
@@ -801,9 +802,15 @@ export default function SettingsPage() {
                 disabled={routeSaving}
                 aria-pressed={isActive}
                 onClick={() => void saveActiveLlmRoute(option)}
+                style={{ display: "grid", gap: "2px", textAlign: "left" }}
               >
-                {option.label}
-                {isActive ? " (active)" : ""}
+                <span>
+                  {option.label}
+                  {isActive ? " (active)" : ""}
+                </span>
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, opacity: 0.82 }}>
+                  {option.endpoint}
+                </span>
               </button>
             );
           })}
@@ -820,9 +827,15 @@ export default function SettingsPage() {
                 disabled={routeSaving}
                 aria-pressed={isActive}
                 onClick={() => void saveActiveLlmRoute(option)}
+                style={{ display: "grid", gap: "2px", textAlign: "left" }}
               >
-                {option.label}
-                {isActive ? " (active)" : ""}
+                <span>
+                  {option.label}
+                  {isActive ? " (active)" : ""}
+                </span>
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, opacity: 0.82 }}>
+                  {option.endpoint}
+                </span>
               </button>
             );
           })}

@@ -1,0 +1,12 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. PAYROLL.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       01 WS-EMP-REC.
+          05 WS-ID        PIC 9(6).
+          05 WS-GROSS     PIC S9(7)V99 COMP-3.
+          05 WS-TAX-FLAG  PIC X(1).
+          05 WS-ALT REDEFINES WS-TAX-FLAG PIC 9(1).
+       PROCEDURE DIVISION.
+           EXEC CICS RETURN END-EXEC.
+           STOP RUN.

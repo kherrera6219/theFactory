@@ -398,7 +398,7 @@ export default function ProtocolBusPage() {
           Stream events: {streamEventsSeen} • Errors: {streamErrors} • Poll ticks:{" "}
           {pollFallbackTicks}
         </p>
-        <div className="filters-grid">
+        <div className="filters-grid" style={{ marginTop: "0.75rem" }}>
           <label>
             Protocol
             <select

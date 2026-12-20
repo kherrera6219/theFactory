@@ -283,6 +283,48 @@ DEFAULT_POD_MANAGER_AGENT_IDS = {
     "podd": "AGENT-30-PODD-MGR",
 }
 
+CONDENSED_POD_AGENT_IDS: dict[str, tuple[str, ...]] = {
+    "poda": (
+        "AGENT-12-PODA-MGR",
+        "AGENT-13-PODA-AUDIT",
+        "AGENT-14-PYTHON",
+        "AGENT-15-JAVASCRIPT",
+        "AGENT-16-RUBY",
+        "AGENT-17-PHP",
+    ),
+    "podb": (
+        "AGENT-18-PODB-MGR",
+        "AGENT-19-PODB-AUDIT",
+        "AGENT-20-C",
+        "AGENT-21-CPP",
+        "AGENT-22-RUST",
+        "AGENT-23-ZIG",
+        "AGENT-36-GO",
+    ),
+    "podc": (
+        "AGENT-24-PODC-MGR",
+        "AGENT-25-PODC-AUDIT",
+        "AGENT-26-JAVA",
+        "AGENT-27-CSHARP",
+        "AGENT-28-SCALA",
+        "AGENT-29-KOTLIN",
+    ),
+    "podd": (
+        "AGENT-30-PODD-MGR",
+        "AGENT-31-PODD-AUDIT",
+        "AGENT-32-MATLAB",
+        "AGENT-33-R",
+        "AGENT-34-JULIA",
+        "AGENT-35-MATHEMATICA",
+        "AGENT-37-HASKELL",
+        "AGENT-38-OCAML",
+    ),
+}
+
+
+def _condensed_pod_agent_ids(pod_name: str) -> list[str]:
+    return list(CONDENSED_POD_AGENT_IDS.get(pod_name.strip().lower(), ()))
+
 
 def _default_agent_id_for_event(event_type: str, target_language: str | None) -> str | None:
     effective_agent_id = _effective_worker_agent_id()
@@ -1963,9 +2005,14 @@ async def _agent_heartbeat_loop(app: FastAPI) -> None:
     while True:
         try:
             effective_agent_id = _effective_worker_agent_id()
-            if effective_agent_id:
+            target_agent_ids = (
+                [effective_agent_id]
+                if effective_agent_id
+                else _condensed_pod_agent_ids(POD_NAME)
+            )
+            for aid in target_agent_ids:
                 await _post_agent_heartbeat(
-                    agent_id=effective_agent_id,
+                    agent_id=aid,
                     mission_id=None,
                     state="IDLE",
                     queue_depth=0,
@@ -1973,6 +2020,7 @@ async def _agent_heartbeat_loop(app: FastAPI) -> None:
                     metadata={
                         "binding": list(AGENT_BINDINGS),
                         "supported_languages": sorted(SUPPORTED_LANGUAGES),
+                        "pod_mode": "dedicated" if effective_agent_id else "condensed",
                     },
                 )
         except asyncio.CancelledError:

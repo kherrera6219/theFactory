@@ -629,8 +629,8 @@ function MissionDetailPageContent() {
                   <>
                     {missionName ? (
                       <>
-                        <span>{missionName}</span>
-                        <span className="mono-id mission-heading-id">
+                        <span>{missionName}</span>{" "}
+                        <span className="mono-id mission-heading-id" style={{ marginLeft: "0.45rem" }}>
                           {shortMissionId(mission.mission_id)}
                         </span>
 
@@ -703,7 +703,7 @@ function MissionDetailPageContent() {
             </button>
             {/* A finished mission has nothing to pause or cancel: show its state
                 instead of disabled controls that still looked clickable. */}
-            {isTerminal ? null : (
+            {!mission || isTerminal ? null : (
               <>
                 <button
                   type="button"
@@ -788,7 +788,28 @@ function MissionDetailPageContent() {
           <div>
             <p className="eyebrow">Delivered</p>
             <h2>{deliverySummary.delivery_title}</h2>
-            <p>{deliverySummary.delivery_summary}</p>
+            <p>
+              {(() => {
+                const raw = String(deliverySummary.delivery_summary ?? "");
+                if (raw.length <= 260 || !raw.endsWith("...")) return raw;
+                const cut = raw.slice(0, 260).lastIndexOf(" ");
+                return cut > 80 ? `${raw.slice(0, cut)}…` : raw;
+              })()}
+            </p>
+            {(() => {
+              const meta = (mission.metadata as Record<string, unknown> | undefined) ?? {};
+              const sec = meta.security_qc_report as Record<string, unknown> | undefined;
+              const vis = meta.visual_qc_report as Record<string, unknown> | undefined;
+              const warns: string[] = [];
+              if (String(sec?.verdict ?? "").toUpperCase() === "FAIL") warns.push("Security QC reported FAIL");
+              if (String(vis?.verdict ?? "").toUpperCase() === "FAIL") warns.push("Visual/UX/Audio QC reported FAIL");
+              if (warns.length === 0) return null;
+              return (
+                <p className="warning-box" role="status" style={{ marginTop: "0.4rem", padding: "0.35rem 0.6rem", fontSize: "0.82rem" }}>
+                  Note: {warns.join(" · ")}. Review Requirement Receipts in Output before deploying.
+                </p>
+              );
+            })()}
             {deliverySummary.usage_notes && (
               <p className="muted">{deliverySummary.usage_notes}</p>
             )}
@@ -837,11 +858,17 @@ function MissionDetailPageContent() {
         />
       </ErrorBoundary>
 
+      {!mission && loading ? (
+        <Panel title="Mission Phase Stepper">
+          <p className="muted">Loading mission phase timeline…</p>
+        </Panel>
+      ) : (
       <Panel title={phaseStepperTitle}>
         <ol className="phase-stepper" aria-label={phaseStepperAriaLabel}>
           {phaseDescriptor.phases.map((phase, index) => {
-            const complete = index < phaseIndex;
-            const active = index === phaseIndex;
+            const isFinishedMission = mission?.state === "COMPLETE" && index === phaseIndex;
+            const complete = index < phaseIndex || isFinishedMission;
+            const active = index === phaseIndex && !isFinishedMission;
             return (
               <li
                 key={phase}
@@ -878,6 +905,7 @@ function MissionDetailPageContent() {
           })}
         </ol>
       </Panel>
+      )}
 
       {/* Phase 2B — Tabbed progressive disclosure replacing the flat 22-panel grid */}
       <div className="mission-tabs" role="tablist" aria-label="Mission detail sections">

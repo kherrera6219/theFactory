@@ -455,3 +455,87 @@ def test_support_delta_verdicts_isolated_from_edcp_pod_audit_gate(
     )
     assert saved_meta[main_mod.DELTA_AUDIT_GATE_KEY]["passed"] is True  # type: ignore[index]
     assert saved_meta["support_delta_verdicts"][expected_kind]["passed"] is False  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "fixture_name"),
+    [
+        ("cobol", "payroll.cob"),
+        ("fortran", "solver.f90"),
+        ("vb", "billing.vb"),
+        ("pascal", "ledger.pas"),
+        ("rpg", "orders.rpgle"),
+        ("assembly", "checksum.asm"),
+        ("ada", "controller.adb"),
+        ("mainframe", "nightly.jcl"),
+    ],
+)
+def test_pod_e_real_legacy_fixture_corpus(dialect: str, fixture_name: str) -> None:
+    from pathlib import Path
+
+    fixture_path = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "pod_e_legacy" / fixture_name
+    assert fixture_path.exists(), f"Missing fixture {fixture_path}"
+    content = fixture_path.read_text(encoding="utf-8")
+    detected = detect_legacy_source_dialects(source_code=content, file_paths=[fixture_name])
+    assert dialect in detected
+    report = run_pod_e_legacy_analysis(
+        mission_id=f"m-fix-{dialect}",
+        dialects=detected,
+        source_code=content,
+        file_paths=[fixture_name],
+    )
+    assert report["read_only"] is True
+    assert report["original_executed"] is False
+    assert report["unsupported_constructs"], f"Expected flagged unsupported constructs for {fixture_name}"
+
+
+def test_postbuild_static_analyzers_detect_concrete_defects() -> None:
+    role_plan = {
+        "selected_roles": [
+            "AGENT-47-DATA-MIGRATION",
+            "AGENT-49-PERFORMANCE",
+            "AGENT-50-REVIEWER",
+            "AGENT-52-ACCESSIBILITY",
+            "AGENT-55-SRE",
+            "AGENT-56-PRIVACY",
+        ]
+    }
+    output = {
+        "files": [
+            {"path": "src/service.py", "content": "def handle(password):\n    # TODO fix\n    print(password)\n"},
+            {"path": "src/view.html", "content": "<img src='hero.png'><div onClick='go()'>Go</div>"},
+        ]
+    }
+    reports = run_postbuild_verification_roles(
+        mission_id="m-static",
+        role_plan=role_plan,
+        generated_output=output,
+        metadata={},
+    )
+    assert reports["AGENT-50-REVIEWER"]["status"] == "WARN"
+    assert any("TODO" in f["description"] for f in reports["AGENT-50-REVIEWER"]["findings"])
+    assert reports["AGENT-52-ACCESSIBILITY"]["status"] == "WARN"
+    assert any("alt" in f["description"] for f in reports["AGENT-52-ACCESSIBILITY"]["findings"])
+    assert reports["AGENT-56-PRIVACY"]["status"] == "WARN"
+    assert reports["AGENT-55-SRE"]["status"] == "ADVISORY"
+    assert "health_probes" in reports["AGENT-55-SRE"]["missing_signals"]
+    assert reports["AGENT-47-DATA-MIGRATION"]["status"] == "ADVISORY"
+    assert reports["AGENT-49-PERFORMANCE"]["status"] == "ADVISORY"
+
+
+def test_pod_worker_condensed_heartbeat_ids_cover_all_27_pod_agents() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    pod_main_path = Path(__file__).resolve().parents[3] / "services" / "pod-worker" / "pod_worker" / "main.py"
+    text = pod_main_path.read_text(encoding="utf-8")
+    assert "CONDENSED_POD_AGENT_IDS" in text
+    assert "_condensed_pod_agent_ids" in text
+    assert importlib.util.find_spec("orchestrator.agent_registry") is not None
+    expected_pod_agents = {
+        a.agent_id for a in AGENT_REGISTRY if a.category in {"pod_manager", "pod_audit", "specialist"}
+    }
+    assert len(expected_pod_agents) == 27
+    for aid in expected_pod_agents:
+        assert f'"{aid}"' in text
+

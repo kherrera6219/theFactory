@@ -448,6 +448,114 @@ export function RequirementReceiptsPane({
           </div>
         )}
 
+        {(() => {
+          const meta = asRecord(mission?.metadata);
+          if (!meta) return null;
+          const rolePlan = asRecord(meta.expanded_role_plan);
+          const podE = asRecord(meta.pod_e_analysis);
+          const valReport = asRecord(meta.requirement_validation_report);
+          const postReports = asRecord(meta.postbuild_specialty_reports);
+          const deltaVerdicts = asRecord(meta.support_delta_verdicts);
+          if (!rolePlan && !podE && !valReport && !postReports && !deltaVerdicts) return null;
+          const selectedRoles = asStringArray(rolePlan?.selected_roles);
+          const skippedCount = asRecord(rolePlan?.skipped_roles)
+            ? Object.keys(asRecord(rolePlan?.skipped_roles) ?? {}).length
+            : 0;
+          const podEDialects = asStringArray(podE?.dialects);
+          const podEUnsup = asStringArray(podE?.unsupported_constructs);
+          const valVerdict = typeof valReport?.verdict === 'string' ? valReport.verdict.toUpperCase() : null;
+          const valVerified = asNumberOrNull(valReport?.verified_count);
+          const valTotal = asNumberOrNull(valReport?.total_requirements);
+          const valDigest = typeof valReport?.artifact_digest === 'string' ? valReport.artifact_digest.slice(0, 12) : null;
+          const valStale = valReport?.stale_evidence_invalidated === true;
+          const valUnverified = asStringArray(valReport?.unverified_mandatory);
+          const postEntries = postReports ? Object.entries(postReports) : [];
+          const deltaEntries = deltaVerdicts ? Object.entries(deltaVerdicts) : [];
+          return (
+            <div
+              data-testid="expanded-roster-validation-card"
+              style={{
+                border: '1px solid var(--color-border)',
+                borderRadius: '6px',
+                padding: '0.55rem 0.65rem',
+                background: 'rgba(148, 163, 184, 0.04)',
+                display: 'grid',
+                gap: '0.35rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '0.78rem' }}>Expanded Roster &amp; Requirement Validation</strong>
+                {valVerdict && (
+                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: verdictColor(valVerdict) }}>
+                    {valVerdict}
+                    {valVerified !== null && valTotal !== null ? ` · ${valVerified}/${valTotal} verified` : ''}
+                    {valDigest ? ` · ${valDigest}` : ''}
+                  </span>
+                )}
+              </div>
+              {rolePlan && (
+                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                  Activated: {selectedRoles.length > 0 ? selectedRoles.join(', ') : 'None (zero idle spend)'}
+                  {skippedCount > 0 ? ` · ${skippedCount} idle (0 tokens)` : ''}
+                </div>
+              )}
+              {podE && podEDialects.length > 0 && (
+                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                  Pod E Legacy ({podEDialects.join(', ')}; read-only, original_executed=false)
+                  {podEUnsup.length > 0 ? ` · ${podEUnsup.length} flagged construct(s)` : ''}
+                </div>
+              )}
+              {valStale && (
+                <div style={{ fontSize: '0.71rem', color: '#eab308' }}>
+                  Previous validation evidence invalidated after artifact change.
+                </div>
+              )}
+              {valUnverified.length > 0 && (
+                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                  Unverified mandatory: {valUnverified.slice(0, 3).join('; ')}
+                  {valUnverified.length > 3 ? ` (+${valUnverified.length - 3} more)` : ''}
+                </div>
+              )}
+              {postEntries.length > 0 && (
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', fontSize: '0.71rem' }}>
+                  {postEntries.map(([aid, doc]) => {
+                    const rec = asRecord(doc);
+                    const st = typeof rec?.verdict === 'string'
+                      ? rec.verdict.toUpperCase()
+                      : typeof rec?.status === 'string'
+                        ? rec.status.toUpperCase()
+                        : 'ADVISORY';
+                    return (
+                      <span
+                        key={aid}
+                        style={{
+                          border: '1px solid var(--color-border)',
+                          borderRadius: '999px',
+                          padding: '0.1rem 0.45rem',
+                          color: verdictColor(st),
+                        }}
+                      >
+                        {aid.replace(/^AGENT-\d+-/, '')}: {st}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {deltaEntries.length > 0 && (
+                <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+                  Isolated Delta verdicts:{' '}
+                  {deltaEntries
+                    .map(([k, v]) => {
+                      const rec = asRecord(v);
+                      return `${k}=${rec?.passed === true ? 'PASS' : String(rec?.audit_result ?? 'WARN').toUpperCase()}`;
+                    })
+                    .join(' · ')}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', paddingTop: '0.2rem' }}>
           {receipts.blocked ? (
             <Link

@@ -28,6 +28,12 @@ describe("file-tree multi-file bundle parser and diff engine (Phase 6)", () => {
     expect(files).toHaveLength(1);
     expect(files[0]?.path).toBe("app.py");
     expect(files[0]?.language).toBe("python");
+    expect(files[0]?.lineCount).toBe(1);
+  });
+
+  it("excludes trailing newline from line counts to match CodeViewerPane", () => {
+    const files = parseMultiFileBundle("line1\nline2\nline3\n", ".dockerignore", "text");
+    expect(files[0]?.lineCount).toBe(3);
   });
 
   it("sanitizes path traversal attempts", () => {

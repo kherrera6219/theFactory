@@ -62,7 +62,9 @@ POSTBUILD_ROLE_IDS: tuple[str, ...] = (
     "AGENT-49-PERFORMANCE",
     "AGENT-50-REVIEWER",
     "AGENT-51-DOCUMENTATION",
+    "AGENT-52-ACCESSIBILITY",
     "AGENT-55-SRE",
+    "AGENT-56-PRIVACY",
     "AGENT-60-VALIDATOR",
 )
 
@@ -880,6 +882,22 @@ def run_independent_requirement_validation(
     }
 
 
+def _iter_output_files(generated_output: dict[str, Any] | None) -> list[tuple[str, str]]:
+    if not isinstance(generated_output, dict):
+        return []
+    raw_files = generated_output.get("files")
+    if isinstance(raw_files, list) and raw_files:
+        return [
+            (str(f.get("path") or ""), str(f.get("content") or ""))
+            for f in raw_files
+            if isinstance(f, dict) and str(f.get("content") or "")
+        ]
+    fallback = str(generated_output.get("generated_code") or generated_output.get("code") or "")
+    if fallback:
+        return [(str(generated_output.get("filename") or "generated"), fallback)]
+    return []
+
+
 def run_postbuild_verification_roles(
     *,
     mission_id: str,
@@ -887,7 +905,7 @@ def run_postbuild_verification_roles(
     generated_output: dict[str, Any] | None,
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run selected Phase 1/3 post-build verification roles deterministically."""
+    """Run selected Phase 1/3/5 post-build verification roles deterministically."""
     selected = [
         rid for rid in (role_plan.get("selected_roles") or []) if rid in POSTBUILD_ROLE_IDS
     ]
@@ -895,30 +913,40 @@ def run_postbuild_verification_roles(
         return {}
     reports: dict[str, Any] = {}
     digest = compute_artifact_digest(generated_output)
+    files = _iter_output_files(generated_output)
+    corpus = "\n".join(content for _path, content in files)
 
     if "AGENT-47-DATA-MIGRATION" in selected:
+        has_tx = bool(re.search(r"\b(?:transaction|BEGIN|COMMIT|ROLLBACK|rollback)\b", corpus, re.IGNORECASE))
+        has_idem = bool(re.search(r"\b(?:idempoten|upsert|ON\s+CONFLICT|dedup)\b", corpus, re.IGNORECASE))
+        checks = [
+            "Transaction/rollback primitives detected." if has_tx else "Missing explicit transaction/rollback primitives.",
+            "Idempotency/upsert handling detected." if has_idem else "Verify restartable import idempotency on a copied database.",
+        ]
         reports["AGENT-47-DATA-MIGRATION"] = {
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-47-DATA-MIGRATION",
             "artifact_digest": digest,
-            "status": "ADVISORY",
-            "checks": [
-                "Verify field mapping, null/Unicode/decimal fidelity, and rejected-record log on a copied database.",
-                "Rehearse restartable import + rollback before any production cutover.",
-            ],
+            "status": "PASS" if (has_tx and has_idem) else "ADVISORY",
+            "has_transaction_or_rollback": has_tx,
+            "has_idempotency": has_idem,
+            "checks": checks,
         }
     if "AGENT-49-PERFORMANCE" in selected:
+        has_bench = bool(re.search(r"\b(?:benchmark|perf_counter|performance\.now|hrtime|p95|p99|fps|requestAnimationFrame)\b", corpus, re.IGNORECASE))
         reports["AGENT-49-PERFORMANCE"] = {
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-49-PERFORMANCE",
             "artifact_digest": digest,
-            "status": "ADVISORY",
+            "status": "PASS" if has_bench else "ADVISORY",
+            "has_timing_or_benchmark_hooks": has_bench,
             "checks": [
-                "Execute target workload benchmark on declared hardware profile and record latency/memory/FPS vs threshold.",
+                "Timing/frame-budget instrumentation detected."
+                if has_bench
+                else "No explicit timing/benchmark instrumentation found; run target workload benchmark before SLA sign-off.",
             ],
         }
     if "AGENT-50-REVIEWER" in selected:
-        # Deduplicate against existing pod_audit_verdicts findings.
         seen_desc: set[str] = set()
         pod_audits = metadata.get("pod_audit_verdicts") or {}
         if isinstance(pod_audits, dict):
@@ -927,13 +955,29 @@ def run_postbuild_verification_roles(
                     for f in verdict_doc.get("findings") or []:
                         if isinstance(f, dict) and f.get("description"):
                             seen_desc.add(str(f["description"]).strip().lower())
+        findings: list[dict[str, str]] = []
+        deduped = 0
+        for path, content in files:
+            line_count = len(content.splitlines())
+            candidates: list[tuple[str, str]] = []
+            if line_count > 1200:
+                candidates.append(("medium", f"{path}: oversized module ({line_count} lines > 1200)"))
+            if re.search(r"\b(?:TODO|FIXME|NotImplementedError)\b", content):
+                candidates.append(("medium", f"{path}: unresolved TODO/FIXME/NotImplementedError stub"))
+            if re.search(r"(?m)^\s*except\s*:\s*$|catch\s*(?:\([^)]*\))?\s*\{\s*\}", content):
+                candidates.append(("high", f"{path}: bare except or empty catch block swallows errors"))
+            for sev, desc in candidates:
+                if desc.strip().lower() in seen_desc:
+                    deduped += 1
+                    continue
+                findings.append({"file": path, "severity": sev, "description": desc})
         reports["AGENT-50-REVIEWER"] = {
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-50-REVIEWER",
             "artifact_digest": digest,
-            "status": "PASS",
-            "deduplicated_against_pod_audit_count": len(seen_desc),
-            "findings": [],
+            "status": "WARN" if findings else "PASS",
+            "deduplicated_against_pod_audit_count": len(seen_desc) + deduped,
+            "findings": findings[:20],
         }
     if "AGENT-51-DOCUMENTATION" in selected:
         docs_pack = metadata.get("documentation_pack") if isinstance(metadata.get("documentation_pack"), dict) else {}
@@ -945,15 +989,66 @@ def run_postbuild_verification_roles(
             "status": "PASS" if gen_paths else "WARN",
             "verified_doc_paths": list(gen_paths),
         }
+    if "AGENT-52-ACCESSIBILITY" in selected:
+        a11y_findings: list[dict[str, str]] = []
+        for path, content in files:
+            low_p = path.lower()
+            if not low_p.endswith((".html", ".htm", ".jsx", ".tsx", ".css")):
+                continue
+            if low_p.endswith((".html", ".htm", ".jsx", ".tsx")):
+                for m in re.finditer(r"<img\b(?![^>]*\balt\s*=)[^>]*>", content, re.IGNORECASE):
+                    a11y_findings.append({"file": path, "severity": "medium", "description": f"{path}: <img> missing alt attribute ({m.group(0)[:60]})"})
+                for _m in re.finditer(r"<(?:div|span)\b(?=[^>]*\bonClick\s*=)(?![^>]*\b(?:role|tabIndex|onKeyDown)\s*=)[^>]*>", content, re.IGNORECASE):
+                    a11y_findings.append({"file": path, "severity": "medium", "description": f"{path}: clickable non-interactive element missing role/keyboard handler"})
+            if re.search(r"outline\s*:\s*(?:none|0)\b", content, re.IGNORECASE) and ":focus-visible" not in content.lower():
+                a11y_findings.append({"file": path, "severity": "low", "description": f"{path}: outline removed without :focus-visible replacement"})
+        reports["AGENT-52-ACCESSIBILITY"] = {
+            "schema_version": "specialty_report.v1",
+            "agent_id": "AGENT-52-ACCESSIBILITY",
+            "artifact_digest": digest,
+            "status": "WARN" if a11y_findings else "PASS",
+            "findings": a11y_findings[:20],
+        }
     if "AGENT-55-SRE" in selected:
+        has_health = bool(re.search(r"/(?:health|healthz|readyz|livez)\b", corpus))
+        has_shutdown = bool(re.search(r"\b(?:SIGTERM|SIGINT|lifespan|graceful)\b", corpus, re.IGNORECASE))
+        has_logging = bool(re.search(r"\b(?:logging\.|LOGGER\.|pino|winston|structlog|log\.info)\b", corpus))
+        has_timeout = bool(re.search(r"\b(?:timeout\s*=|AbortSignal\.timeout|timeout_seconds)\b", corpus, re.IGNORECASE))
+        detected = [k for k, ok in (("health_probes", has_health), ("graceful_shutdown", has_shutdown), ("structured_logging", has_logging), ("timeouts", has_timeout)) if ok]
+        missing = [k for k, ok in (("health_probes", has_health), ("graceful_shutdown", has_shutdown), ("structured_logging", has_logging), ("timeouts", has_timeout)) if not ok]
         reports["AGENT-55-SRE"] = {
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-55-SRE",
             "artifact_digest": digest,
-            "status": "ADVISORY",
+            "status": "PASS" if len(detected) >= 3 else "ADVISORY",
+            "detected_signals": detected,
+            "missing_signals": missing,
             "checks": [
-                "Verify /livez and /readyz probes, graceful shutdown, monitoring signals, and tested rollback procedure.",
+                f"Detected SRE signals: {', '.join(detected) or 'none'}.",
+                f"Missing SRE signals: {', '.join(missing) or 'none'}.",
             ],
+        }
+    if "AGENT-56-PRIVACY" in selected:
+        leak_pat = re.compile(
+            r"\b(?:console\.log|logger\.\w+|LOGGER\.\w+|print)\s*\([^)]*\b(?:password|passwd|ssn|secret|api_key|authorization|credit_card|pii)\b",
+            re.IGNORECASE,
+        )
+        privacy_findings: list[dict[str, str]] = []
+        for path, content in files:
+            if leak_pat.search(content):
+                privacy_findings.append(
+                    {
+                        "file": path,
+                        "severity": "high",
+                        "description": f"{path}: potential PII/secret field passed to log/print statement",
+                    }
+                )
+        reports["AGENT-56-PRIVACY"] = {
+            "schema_version": "specialty_report.v1",
+            "agent_id": "AGENT-56-PRIVACY",
+            "artifact_digest": digest,
+            "status": "WARN" if privacy_findings else "PASS",
+            "findings": privacy_findings[:20],
         }
     if "AGENT-60-VALIDATOR" in selected:
         reports["AGENT-60-VALIDATOR"] = run_independent_requirement_validation(

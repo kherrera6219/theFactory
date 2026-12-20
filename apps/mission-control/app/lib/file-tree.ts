@@ -60,7 +60,7 @@ export function parseMultiFileBundle(
         directory,
         content: source,
         sizeBytes: new TextEncoder().encode(source).length,
-        lineCount: countLines(source),
+        lineCount: countLines(source.trimEnd()),
         language: lang,
       },
     ];

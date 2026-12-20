@@ -1,0 +1,8 @@
+      PROGRAM SOLVER
+      IMPLICIT NONE
+      REAL*8 A, B, TOL
+      COMMON /PARAMS/ A, B, TOL
+      EQUIVALENCE (A, B)
+      TOL = 1.0D-6
+      CALL STEP_SOLVE(A, TOL)
+      END

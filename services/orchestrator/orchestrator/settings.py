@@ -109,6 +109,8 @@ class Settings:
     documentation_pack_enabled: bool = True
     expanded_roster_enabled: bool = True
     pod_e_legacy_analysis_enabled: bool = True
+    requirement_validation_enforcement_enabled: bool = False
+    expanded_roles_llm_enabled: bool = False
     max_parallel_slice_workers: int = 3
     # Defaults to True (was False): a mission with a required security-
     # compliance check failure (e.g. a hard-coded secret) must not silently
@@ -493,6 +495,12 @@ def load_settings() -> Settings:
         ),
         pod_e_legacy_analysis_enabled=_as_bool(
             os.getenv("POD_E_LEGACY_ANALYSIS_ENABLED", "true"), True
+        ),
+        requirement_validation_enforcement_enabled=_as_bool(
+            os.getenv("REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED", "false"), False
+        ),
+        expanded_roles_llm_enabled=_as_bool(
+            os.getenv("EXPANDED_ROLES_LLM_ENABLED", "false"), False
         ),
         max_parallel_slice_workers=max(
             1, min(6, int(os.getenv("MAX_PARALLEL_SLICE_WORKERS", "3")))

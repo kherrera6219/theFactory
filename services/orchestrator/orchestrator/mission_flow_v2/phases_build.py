@@ -2085,7 +2085,10 @@ async def _prepare_specialist_plan(
             target_language=_pre_target_lang,
             build_tier=_exp_tier,
             feature_contract=_exp_fc,
-            use_llm=False,
+            use_llm=bool(
+                _setting_bool(settings, "expanded_roles_llm_enabled", False)
+                or _exp_tier == "enterprise_grade"
+            ),
         )
         if _briefs:
             metadata["specialty_briefs"] = _briefs

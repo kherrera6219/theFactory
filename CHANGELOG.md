@@ -16,6 +16,13 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ### Fixed
 - **Dark-theme KPI text contrast (`CostPanel.tsx`):** Updated non-accent KPI headings to `var(--color-text-primary, #f8fafc)` for crisp readability on dark cards.
 - **Missing primary protocols on 6 original support agents (`agent_integrations.py`):** Added `"delta"` to `SECURITY`, `COMPLIANCE`, `TESTER`, `DEPABS`, `RQCA` and `"beta"` to `AUDIO` so all 70 agents satisfy `primary in protocols`.
+- **Full `v2.4.0` Bug Sweep & Gap Remediation (`BUG-01`–`BUG-10`):**
+  - Wired `AGENT-60-VALIDATOR` `requirement_validation_blocked` into the completion gate and cached-QC guard (`phases_runtime.py`, `REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED`, always enforced on `enterprise_grade`).
+  - Added `CONDENSED_POD_AGENT_IDS` live heartbeat loop in `services/pod-worker/pod_worker/main.py` so all **27 `shared_worker` agents** report genuine live `IDLE` heartbeats (`70/70` visible & live on `/agents`).
+  - Upgraded `expanded_roles.py` post-build verification with concrete deterministic static analyzers (`AGENT-47`, `49`, `50` stub/size/empty-catch + dedup, `52` WCAG `alt`/keyboard/`outline`, `55` health probes/shutdown/logging/timeouts, `56` PII/secret log leaks) and enabled `use_llm` on `enterprise_grade` or `EXPANDED_ROLES_LLM_ENABLED=true` (`phases_build.py`).
+  - Added **Expanded Roster & Requirement Validation** card (`RequirementReceiptsPane.tsx`) and active expanded-role pills (`MissionProgressPanel.tsx`).
+  - Added 8 realistic sanitized Pod E legacy fixtures under `tests/fixtures/pod_e_legacy/` (`payroll.cob`, `solver.f90`, `billing.vb`, `ledger.pas`, `orders.rpgle`, `checksum.asm`, `controller.adb`, `nightly.jcl`).
+  - Polished Mission Control UI: `.dockerignore` trailing-newline line count (`file-tree.ts`), mission detail loading stepper guard + `✓` on `COMPLETE` + `H1` spacing + word-boundary delivery summary trim + QC failure banner, `/missions/history` horizontal overflow/compact table at `1280×800`, `/performance` acronym casing (`QC`, `SOW`, `API`, etc.), `/settings` 4-tier preset count labels & T1–T4 prose, `/protocol-bus` filter spacing, and `launch-pad.tsx` non-wrapping mission IDs.
 
 ## [2.3.0] - 2026-12-20
 

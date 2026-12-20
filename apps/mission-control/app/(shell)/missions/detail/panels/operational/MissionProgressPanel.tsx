@@ -338,6 +338,33 @@ export function MissionProgressPanel({
                   {waveActiveLabel}
                 </p>
               )}
+              {(() => {
+                const meta = (mission?.metadata as Record<string, unknown> | undefined) ?? null;
+                const rolePlan =
+                  meta?.expanded_role_plan && typeof meta.expanded_role_plan === "object"
+                    ? (meta.expanded_role_plan as Record<string, unknown>)
+                    : null;
+                const selected = Array.isArray(rolePlan?.selected_roles)
+                  ? rolePlan.selected_roles.filter((r): r is string => typeof r === "string")
+                  : [];
+                const podEDialects = Array.isArray(rolePlan?.pod_e_dialects)
+                  ? rolePlan.pod_e_dialects.filter((d): d is string => typeof d === "string")
+                  : [];
+                if (selected.length === 0 && podEDialects.length === 0) return null;
+                return (
+                  <p
+                    data-testid="expanded-role-active-pill"
+                    style={{ margin: "0.25rem 0 0", fontSize: "0.75rem", color: "var(--ink-muted)" }}
+                  >
+                    {selected.length > 0
+                      ? `Expanded roles (${selected.length}): ${selected.slice(0, 5).map((id) => id.replace(/^AGENT-\d+-/, "")).join(", ")}${selected.length > 5 ? ` +${selected.length - 5}` : ""}`
+                      : ""}
+                    {podEDialects.length > 0
+                      ? `${selected.length > 0 ? " · " : ""}Pod E Legacy: ${podEDialects.join(", ")}`
+                      : ""}
+                  </p>
+                );
+              })()}
             </div>
             <div
               className="mission-progress-percent"
