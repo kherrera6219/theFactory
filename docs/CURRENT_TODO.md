@@ -11,6 +11,14 @@ as current work.
 
 ---
 
+## `v2.2.0` Release & `v2.3.0` Next Track (2026-12-19)
+
+- [x] **`v2.2.0` Upgrade (`85a9129b`)** — Zero-truncation (`prompts.py` `64k`/`32k`, `file_tree.py` `2M` chars/`250` files + `detect_truncated_source()`), deterministic `slice_quality_gate.py`, branching DAG / `auto_subdivide_oversized_slices(max_files_per_slice=4)`, parallel per-file recovery (`phases_build.py`), `V013_llm_usage_telemetry.sql` + live `live_execution` progress/token ticker + `Refresh` button, `select_adaptive_thinking_level()`, Qdrant UUID v5 `_point_id()` + live backfill (`238/238`), `RESEARCH_MODE`, Chat sidebar & pinned-footer fixes, and cached-QC/security-audit fail-closed hardening.
+- [x] **Post-Release Stabilization & Per-Agent Model Overrides (`26aa9bda`, `63507ffb`, `e5f7d259`)** — Auto-upgraded legacy `gemini-4-argon` vault overrides (`agent_integrations.py`, `vault.ts`), normalized local vault models on read (`readLocalVaultFile`), eliminated Settings flicker via independent `/api/vault` loading + `Checking…` state + `502`/`503`/`504` offline handling, added `PATCH /api/vault` model-only updates + `getMissionVaultContext()` (`AGENT-*-API-KEY` fallback + `agent_routes_json`) wired end-to-end into `gateway/[...path]/route.ts`, `pm/feature-contract/route.ts`, and `agent_integrations.py`, fixed `api-gateway` `302` internal object-store redirect handling (`main.py`), raised `orchestrator` limits to `2g` / `2.0` CPUs (`deploy/docker-compose.yaml`), rebuilt images, and cleanly uninstalled/reinstalled `theFactory-MissionControl-Setup-2.2.0.exe` preserving `45` saved vault slots and `6/6` `.local` TLS certs.
+- [ ] **`v2.2.0` Repeat Benchmark** — Run fresh *Sovereigns of the Arcane* Gemini 4 Tiered baseline ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) and record comparison evidence.
+- [ ] **`v2.3.0` Phase 1 (P0) — Unified Prompt Caching & Cache-Aware Accounting** — Stable prompt prefix ordering, OpenAI `cached_tokens` extraction, `V014` cache columns, cache-aware `AGENT-04-ACCOUNTANT` pricing & Mission Cost Panel savings breakdown.
+- [ ] **`v2.3.0` Phase 2 — 12-Model 4-Tier Multi-Provider Catalog & Knowledge Reindex** — Verify live `/models` IDs (Google / OpenAI / Anthropic), benchmark `gemini-helium` vs `gemini-4-hydrogen`, ship `Gemini / OpenAI / Claude Tiered + Custom` presets, add Pod Auditor Hydrogen→Carbon auto-escalation, and add controlled Knowledge Lake embedding reindex.
+
 ## Audit Remediation & Next Track (2026-12-14..2026-12-16)
 
 - [x] `A01` (P0) — Exempt relative repo file paths (`>=2` slashes) from `API_KEY_B64` PII redaction (`pii_guard.py`), drop `[REDACTED-` paths in `file_tree.py`, and add Phase 0 Java `externalRef` deduplication & `[REDACTED-KEY].java` regression fixtures (`tests/services/test_phase0_audit_fixtures.py`).
@@ -68,7 +76,7 @@ as current work.
 - **Open follow-ups (resolved 2026-12-09):** RQCA surgical repair now preserves the original `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` across partial repair bundles so re-QC does not degrade to HTML `DRY_RUN`; `GENERATED_OUTPUT_CREATED` now falls back to `len(generated_code or code)` for `code_length_chars`.
 - **Tests:** slice-scoped prompt, continuation joining, breaker not tripped by truncation, retry/timeout, codegen request budget, empty-slice, per-file retry, empty-codegen + planner-context, imported-source (brownfield), and Tester-framework cases; backend suite, Vitest and e2e pass. The fourth rerun's result is recorded below.
 
-**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-10)" has the current state (all 20/20 languages live-validated, blocked-missions alert cleared, PRs #736/#737/#756–#762 merged, and remaining owner-gated benchmark/release items).
+**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-19)" has the current state (`v2.2.0` released, post-release fixes & per-agent overrides deployed, `45` vault slots intact, and `v2.2.0` benchmark / `v2.3.0` roadmap queued).
 
 **COMPLETE — 2026-11-23 (later): Mission Control page-by-page review fixes and PM chat timeout.**
 - **PM chat "fallback" was a browser timeout:** `createPmFeatureContract` aborted after 30 s while a grounded, high-effort SOW takes 30–60 s (Gemini is allowed 180 s). The chat then silently substituted a Builder preview labelled "local fallback" while the real contract finished server-side seconds later. Timeouts are now aligned (gateway 220 s → Next route 230 s → browser 240 s), Chat reports a real PM failure and keeps the message instead of substituting a Builder result, and `_call_gemini` logs unparseable replies. Verified: "build me a RPG version of pac man" returned a real contract in ~35 s.

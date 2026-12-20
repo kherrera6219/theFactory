@@ -1140,3 +1140,34 @@ def test_proxy_get_internal_handles_302_redirects_and_empty_body(monkeypatch) ->
     )
     assert empty_resp.status_code == 204
     assert empty_resp.body == b""
+
+
+def test_mission_create_excludes_transient_vault_from_metadata_4096_cap() -> None:
+    routes = {
+        f"AGENT-{i:02d}-TEST": {"provider": "gemini", "model": "gemini-4-carbon"}
+        for i in range(1, 44)
+    }
+    vault_payload = {
+        "gemini_api_key": "AIza-test-key",
+        "agent_routes_json": json.dumps(routes, separators=(",", ":")),
+    }
+    # Combined metadata + vault exceeds 4096 bytes, while non-vault metadata fits.
+    combined = api_gateway_main.MissionCreate(
+        prompt="Build a tactical strategy game",
+        metadata={"note": "x" * 3500, "vault": vault_payload},
+    )
+    assert combined.metadata["vault"] == vault_payload
+
+    # Non-vault metadata over 4096 bytes is still rejected.
+    with pytest.raises(ValueError, match="metadata exceeds maximum allowed size of 4096 bytes"):
+        api_gateway_main.MissionCreate(
+            prompt="Build a tactical strategy game",
+            metadata={"note": "x" * 4200},
+        )
+
+    # Oversized vault payload over 16384 bytes is rejected separately.
+    with pytest.raises(ValueError, match="metadata.vault exceeds maximum allowed size of 16384 bytes"):
+        api_gateway_main.MissionCreate(
+            prompt="Build a tactical strategy game",
+            metadata={"vault": {"blob": "v" * 16500}},
+        )

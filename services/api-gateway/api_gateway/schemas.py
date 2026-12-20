@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 _METADATA_MAX_BYTES = 4096
+_VAULT_MAX_BYTES = 16384
 
 
 class MissionAttachment(BaseModel):
@@ -35,11 +36,21 @@ class MissionCreate(BaseModel):
         yield from super().__get_validators__()
 
     def model_post_init(self, __context: Any) -> None:
-        serialized = json.dumps(self.metadata, separators=(",", ":"))
+        # `metadata["vault"]` is stripped into Redis by `split_vault()` before
+        # persistence, so it must not consume the persisted metadata budget
+        # (a 43-agent `agent_routes_json` payload alone can approach ~3.5 KB).
+        non_vault = {k: v for k, v in self.metadata.items() if k != "vault"}
+        serialized = json.dumps(non_vault, separators=(",", ":"))
         if len(serialized.encode("utf-8")) > _METADATA_MAX_BYTES:
             raise ValueError(
                 f"metadata exceeds maximum allowed size of {_METADATA_MAX_BYTES} bytes"
             )
+        if "vault" in self.metadata:
+            vault_serialized = json.dumps(self.metadata["vault"], separators=(",", ":"))
+            if len(vault_serialized.encode("utf-8")) > _VAULT_MAX_BYTES:
+                raise ValueError(
+                    f"metadata.vault exceeds maximum allowed size of {_VAULT_MAX_BYTES} bytes"
+                )
 
 
 class MissionRecord(BaseModel):
