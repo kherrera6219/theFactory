@@ -69,6 +69,7 @@ import {
   extractDecisionMemory,
   formatFactoryTime,
   groupChatSessions,
+  hasRecoverableContinuationBaseline,
   initialWelcomeMessage,
   isBinaryFile,
   makeId,
@@ -1093,6 +1094,17 @@ export default function ChatPage() {
               error={error}
             />
 
+            {continuationContext && !hasRecoverableContinuationBaseline(continuationContext) && (
+              <div className="warning-box" role="alert" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                <span>
+                  Prior mission <strong>{continuationContext.missionId}</strong> ({continuationContext.state}) produced no output folder or build artifacts. Paste the full product specification below or start a new chat before launching — continuing with an empty baseline will generate a placeholder recovery console instead of your app.
+                </span>
+                <button type="button" className="secondary-button" onClick={resetConversation}>
+                  Start Fresh Chat
+                </button>
+              </div>
+            )}
+
             {contract && !clarificationPrompt && !thinking && (
               <div className="sow-ready-banner" role="status" aria-label="Statement of Work ready">
                 <div>
@@ -1111,6 +1123,8 @@ export default function ChatPage() {
                     disabled={
                       launching ||
                       Boolean(contract.changeOrderDiff?.stale_base) ||
+                      (!hasRecoverableContinuationBaseline(continuationContext) &&
+                        /mission recovery\s*(&|and)\s*scoping/i.test(contract.title || "")) ||
                       (contract.outOfScope.length === 0 && !contract.degraded)
                     }
                   >

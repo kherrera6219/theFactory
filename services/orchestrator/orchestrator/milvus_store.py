@@ -156,6 +156,32 @@ def milvus_ready(settings: Settings) -> bool:
     return True
 
 
+_MILVUS_MAX_CONTENT_BYTES = 48_000
+
+
+def _compact_milvus_content(content: dict[str, Any], *, max_bytes: int = _MILVUS_MAX_CONTENT_BYTES) -> str:
+    """Serialize *content* strictly under Milvus's 64 KB dynamic-field limit."""
+    encoded = json.dumps(content, sort_keys=True)
+    if len(encoded.encode("utf-8")) <= max_bytes:
+        return encoded
+    compact: dict[str, Any] = {
+        k: content[k]
+        for k in ("language", "category", "kind", "mission_id", "topic", "hash", "library")
+        if k in content
+    }
+    compact["_milvus_truncated"] = True
+    raw_text = str(content.get("combined_text") or content.get("summary") or encoded)
+    budget = max(512, max_bytes - len(json.dumps(compact, sort_keys=True).encode("utf-8")) - 256)
+    trimmed = raw_text.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+    compact["combined_text"] = trimmed
+    result = json.dumps(compact, sort_keys=True)
+    while len(result.encode("utf-8")) > max_bytes and len(trimmed) > 64:
+        trimmed = trimmed[: int(len(trimmed) * 0.75)]
+        compact["combined_text"] = trimmed
+        result = json.dumps(compact, sort_keys=True)
+    return result
+
+
 def upsert_knowledge(
     settings: Settings,
     mission_id: str,
@@ -174,7 +200,7 @@ def upsert_knowledge(
                 "vector": _vector_for_content(settings, mission_id, knowledge_id, content),
                 "mission_id": mission_id,
                 "knowledge_id": knowledge_id,
-                "content": json.dumps(content, sort_keys=True),
+                "content": _compact_milvus_content(content),
                 "created_at": created_at,
                 **payload_embedding_metadata(settings, vector_size=settings.milvus_vector_size),
             }

@@ -1611,6 +1611,9 @@ async def _maybe_run_security_qc_and_repair(
         else None
     )
     build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    from ..llm_delegation.config import current_phase_category
+
+    sec_phase_tok = current_phase_category.set("security_audit")
     try:
         report = await run_security_qc_audit(
             mission_id=mission.mission_id,
@@ -1635,6 +1638,8 @@ async def _maybe_run_security_qc_and_repair(
             return mission, True
         LOGGER.warning("security/crypto QC skipped for %s: %s", mission.mission_id, exc)
         return mission, False
+    finally:
+        current_phase_category.reset(sec_phase_tok)
 
     if (
         report.get("needs_security_repair")
@@ -1648,6 +1653,14 @@ async def _maybe_run_security_qc_and_repair(
             metadata.get("assigned_specialist_agent_id"),
             fallback=resolve_specialist_agent_id(target_language),
         )
+        target_sec_files = sorted(
+            {
+                str(f.get("file")).strip()
+                for f in (report.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("file") or "").strip()
+            }
+        )
+        sec_repair_tok = current_phase_category.set("security_repair")
         try:
             repaired = await _pkg().generate_code_from_contract(
                 mission_context={
@@ -1659,6 +1672,7 @@ async def _maybe_run_security_qc_and_repair(
                     "security_qc_feedback": {
                         "verdict": report.get("verdict"),
                         "high_critical_count": report.get("high_critical_count", 0),
+                        "target_files": target_sec_files,
                         "findings": report.get("findings") or [],
                         "remediation_actions": report.get("remediation_actions") or [],
                         "previous_code": current_code[:80000],
@@ -1676,6 +1690,8 @@ async def _maybe_run_security_qc_and_repair(
         except Exception as exc:
             LOGGER.warning("security bug repair failed for %s: %s", mission.mission_id, exc)
             repaired = None
+        finally:
+            current_phase_category.reset(sec_repair_tok)
 
         if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
             merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))
@@ -1880,7 +1896,10 @@ async def _maybe_run_visual_audio_qc_and_polish(
         if isinstance(execution.get("browser_smoke"), dict)
         else None
     )
+    from ..llm_delegation.config import current_phase_category
+
     delivery_root = Path(getattr(settings, "delivery_dir", "output"))
+    vis_phase_tok = current_phase_category.set("visual_qc")
     try:
         report = await run_visual_audio_qc(
             mission_id=mission.mission_id,
@@ -1895,6 +1914,8 @@ async def _maybe_run_visual_audio_qc_and_polish(
     except Exception as exc:
         LOGGER.warning("visual/audio QC skipped for %s: %s", mission.mission_id, exc)
         return mission, False
+    finally:
+        current_phase_category.reset(vis_phase_tok)
 
     # Bounded 1-pass visual, UX journey, and audio polish repair when functional QC is already green.
     # For missions without an experience design brief, only auto-repair hard rendering defects
@@ -1919,6 +1940,22 @@ async def _maybe_run_visual_audio_qc_and_polish(
             metadata.get("assigned_specialist_agent_id"),
             fallback=resolve_specialist_agent_id(target_language),
         )
+        ui_target_files = sorted(
+            {
+                str(f.get("path")).strip()
+                for f in (generated_output.get("files") or [])
+                if isinstance(f, dict)
+                and any(
+                    str(f.get("path") or "").lower().endswith(ext)
+                    for ext in (".css", ".scss", ".html")
+                )
+                or any(
+                    tok in str((f.get("path") if isinstance(f, dict) else "") or "").lower()
+                    for tok in ("ui/", "view", "audio", "style")
+                )
+            }
+        )
+        vis_repair_tok = current_phase_category.set("visual_repair")
         try:
             repaired = await _pkg().generate_code_from_contract(
                 mission_context={
@@ -1932,6 +1969,7 @@ async def _maybe_run_visual_audio_qc_and_polish(
                         "ux_journey_score": report.get("ux_journey_score"),
                         "modernity_grade": report.get("modernity_grade"),
                         "audio_verdict": report.get("audio_verdict"),
+                        "target_files": ui_target_files,
                         "layout_defects": report.get("layout_defects") or [],
                         "journey_findings": report.get("journey_findings") or [],
                         "visual_upgrade_actions": report.get("visual_upgrade_actions") or [],
@@ -1951,6 +1989,8 @@ async def _maybe_run_visual_audio_qc_and_polish(
         except Exception as exc:
             LOGGER.warning("visual polish repair failed for %s: %s", mission.mission_id, exc)
             repaired = None
+        finally:
+            current_phase_category.reset(vis_repair_tok)
 
         if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
             merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))

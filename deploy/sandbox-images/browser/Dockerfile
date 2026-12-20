@@ -7,7 +7,7 @@ FROM mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217f
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 WORKDIR /opt/factory/browser
 RUN npm init -y >/dev/null 2>&1 \
-    && npm install --omit=dev --no-audit --no-fund --save-exact playwright-core@1.52.0 \
+    && npm install --omit=dev --no-audit --no-fund --save-exact playwright-core@1.52.0 esbuild@0.25.0 \
     && npm cache clean --force
 COPY visual-qc /opt/factory/visual-qc
 COPY run-tests /opt/factory/run-tests

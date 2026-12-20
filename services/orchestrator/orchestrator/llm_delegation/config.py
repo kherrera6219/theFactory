@@ -98,6 +98,7 @@ def _record_usage_event(  # noqa: PLR0913
     settings, mission_id, agent_id, provider, model, inp, out, succeeded, route,
     *, thinking_tokens: int = 0, duration_ms: int = 0,
     phase_category: str | None = None, reasoning_effort: str | None = None,
+    cached_input_tokens: int = 0, cache_write_tokens: int = 0,
 ):
     """Fire-and-forget token usage recording. Never raises."""
     if not settings:
@@ -136,6 +137,8 @@ def _record_usage_event(  # noqa: PLR0913
             duration_ms=int(duration_ms or 0),
             phase_category=eff_phase,
             reasoning_effort=eff_reasoning,
+            cached_input_tokens=int(cached_input_tokens or 0),
+            cache_write_tokens=int(cache_write_tokens or 0),
         )
         try:
             loop = _asyncio.get_running_loop()

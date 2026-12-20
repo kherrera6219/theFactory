@@ -917,10 +917,14 @@ def _build_codegen_prompt(
     sqf = mission_context.get("security_qc_feedback")
     if isinstance(sqf, dict) and sqf:
         sf_lines = [
-            "\nSecurity & Cryptography Bug Repair Pass (AGENT-05-SECURITY — REQUIRED):",
-            "Fix every HIGH/CRITICAL security or cryptography defect below WITHOUT breaking existing functionality, tests, or exports. Return complete changed files only:",
+            "\nSecurity & Cryptography Bug Repair Pass (AGENT-05-SECURITY — SURGICAL DIFF ONLY):",
+            "Fix every HIGH/CRITICAL security or cryptography defect below WITHOUT breaking existing functionality, exports, function signatures, DOM ids, or passing tests.",
+            "Return ONLY the specific files you modify (each complete from line 1 to end) in the files array; do NOT rewrite untouched files.",
             f"- Security Verdict: {sqf.get('verdict')} ({sqf.get('high_critical_count', 0)} HIGH/CRITICAL)",
         ]
+        target_sec_files = sqf.get("target_files") or []
+        if target_sec_files:
+            sf_lines.append(f"- Target files to patch: {', '.join(str(f) for f in target_sec_files[:10])}")
         for finding in (sqf.get("findings") or [])[:8]:
             if isinstance(finding, dict):
                 loc = f" in {finding.get('file')}" if finding.get("file") else ""
@@ -935,9 +939,13 @@ def _build_codegen_prompt(
     vqf = mission_context.get("visual_qc_feedback")
     if isinstance(vqf, dict) and vqf:
         vf_lines = [
-            "\nVisual, UX Journey & Audio Polish Pass (AGENT-42-DESIGNER / AGENT-43-AUDIO):",
-            "Your code ALREADY passed functional tests. Upgrade ONLY visual polish, layout, user-journey UX, and audio/SFX/music without breaking existing functionality or exports. Return complete changed files only:",
+            "\nVisual, UX Journey & Audio Polish Pass (AGENT-42-DESIGNER / AGENT-43-AUDIO — SURGICAL DIFF ONLY):",
+            "Your code ALREADY passed functional tests. Upgrade ONLY visual polish, contrast, layout, user-journey UX, and audio/SFX/music WITHOUT altering core logic, exports, function signatures, DOM ids, or tests.",
+            "Return ONLY the specific UI/CSS/audio files you modify (each complete from line 1 to end) in the files array; do NOT rewrite untouched core files.",
         ]
+        target_vis_files = vqf.get("target_files") or []
+        if target_vis_files:
+            vf_lines.append(f"- Target files to patch: {', '.join(str(f) for f in target_vis_files[:10])}")
         if vqf.get("visual_score") is not None:
             vf_lines.append(
                 f"- Current scores: visual={vqf.get('visual_score')}/100, "
@@ -957,30 +965,28 @@ def _build_codegen_prompt(
         if vqf.get("previous_code"):
             vf_lines.append(f"- Current code:\n{str(vqf['previous_code'])[:80000]}")
         visual_feedback_block = "\n".join(vf_lines) + "\n\n"
+    # Prompt-cache-optimized ordering: place ALL stable mission-wide sections
+    # FIRST so automatic prefix caching (Gemini/OpenAI/Anthropic) hits across
+    # parallel slices, retries, and repair passes, and push all dynamic per-call
+    # context (slice assignment, repair errors, QC feedback, runtime JSON) LAST.
     return (
         f"You are {specialist_agent_id}, a {target_language} specialist.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
-        f"{tree_instruction}"
         "Return only JSON. No markdown, prose, or code fences.\n\n"
-        f"{slice_block}"
-        f"Mission: {contract_summary}\n"
         f"Target language: {_clean_text(target_language, max_length=32)}\n"
         f"{_language_context(target_language)}"
         f"{lang_runtime_rule}"
+        f"Mission: {contract_summary}\n"
+        f"{sow_context_block}"
+        f"Acceptance criteria:\n{acceptance}\n\n"
+        f"Contract requirements:\n{chr(10).join(requirements) or '- primary_operation'}\n\n"
+        f"{standards_block}"
+        f"{security_block}"
+        f"{experience_block}"
         f"{knowledge_context}"
         f"{risk_context}"
         f"{hw_context}"
         f"{port_source_context}"
-        f"{standards_block}"
-        f"{security_block}"
-        f"{experience_block}"
-        f"{imported_excerpt}"
-        f"{repair_block}"
-        f"{security_feedback_block}"
-        f"{visual_feedback_block}"
-        f"{sow_context_block}"
-        f"Acceptance criteria:\n{acceptance}\n\n"
-        f"Contract requirements:\n{chr(10).join(requirements) or '- primary_operation'}\n\n"
         f"Extracted logicnode context:\n{chr(10).join(logicnode_lines) or '- none'}\n\n"
         "Required JSON keys:\n"
         "{\n"
@@ -991,7 +997,13 @@ def _build_codegen_prompt(
         '  "description": "one sentence",\n'
         '  "dependencies": ["package names"],\n'
         '  "usage_example": "one short usage example"\n'
-        "}\n"
+        "}\n\n"
+        f"{tree_instruction}"
+        f"{slice_block}"
+        f"{imported_excerpt}"
+        f"{repair_block}"
+        f"{security_feedback_block}"
+        f"{visual_feedback_block}"
         f"Safe mission context: {_safe_context_json(mission_context)}"
     )
 

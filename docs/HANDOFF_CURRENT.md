@@ -1,13 +1,29 @@
 # Current Handoff
 
-Document version: 2026.12.19
-Last updated: 2026-12-19
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-19) - `v2.2.0` Release: Zero-Truncation, Deterministic Slice Gates, Parallel Recovery, Live Telemetry & Qdrant UUID Fix
+## Start here (2026-12-20) - `v2.3.0` Release: Unified Prompt Caching, Live Bundle Fixes, 12-Model 4-Tier Catalog & Pod Auditor Escalation
+
+Following the live `v2.2.0` mission verification (`mission-ea92df3e-1b85-4b74-919a-7839860963d2`: `COMPLETE` in `20.75 min`, `$2.9031`, 12 active agents including `AGENT-13-PODA-AUDIT -> gemini-4-carbon` override, `13/13` Vitest passed, `vite build` exit `0`, `+2` `gemini-embedding-2` rows mirrored to Qdrant `248` & Milvus `239`), shipped **`v2.3.0`**:
+
+- **Phase 1 (P0) — Unified Prompt Caching & Cache-Aware Cost Accounting:** Added `V014_llm_prompt_cache_telemetry.sql` (`cached_input_tokens`, `cache_write_tokens`, `uncached_cost_usd` on `llm_usage_events`); extracted cached/write tokens across Gemini (`cachedContentTokenCount`), OpenAI (`input_tokens_details.cached_tokens`), and Anthropic (`cache_read_input_tokens`, `cache_creation_input_tokens`) in `providers.py`, `adapters.py`, and `config.py`; added `_CACHE_MULTIPLIERS` (`gemini 0.05x`, `openai 0.50x`, `anthropic 0.10x read / 1.25x write`) and `estimate_cost_with_cache_breakdown()` in `llm_cost_ledger.py` (with graceful V014→V013→pre-V013 DB fallbacks and `AGENT-04-ACCOUNTANT` cache-hit recommendations); reordered `_build_codegen_prompt` so all stable mission-wide sections precede dynamic slice/repair/feedback sections; added the **Prompt Cache Savings** KPI card and fixed the 4-column `Usage by Provider & Model` table in `CostPanel.tsx`.
+- **Phase 2 — Fixed All 6 Live Bundle Defects Caught on `mission-ea92df3e`:**
+  1. Raised `AGENT-05-SECURITY` code inspection cap `4,000 → 64,000` chars with multi-file prioritization (`_assemble_security_audit_code()` in `generators_artifacts.py`).
+  2. Fixed Vite/TypeScript `Dockerfile` generation (`npm ci || npm install`, `RUN npm run build`, `EXPOSE 4173`, `vite preview` instead of broken `CMD ["node", "src_main.ts"]`, `deploy_exporter.py`).
+  3. Skipped stray root-level `generated.<ext>` placeholders when real multi-file trees exist (`workspace.py`, `phases_build.py`).
+  4. Added exact-pinned `esbuild@0.25.0` to `deploy/sandbox-images/browser/Dockerfile`, `.ts`/`.tsx`/`.jsx` bundling and WCAG `<3:1` control contrast detection (`lowContrastControls`) in `visual-qc` + `visual_qc.py`, plus `SURGICAL DIFF ONLY` / `target_files` polish prompts and `current_phase_category` tags (`security_audit`, `security_repair`, `visual_qc`, `visual_repair`) in `prompts.py` and `phases_runtime.py`.
+  5. Guarded empty-baseline failed mission recovery in PM Chat (`hasRecoverableContinuationBaseline()` in `chat-helpers.ts`, warning banner & launch guard in `chat/page.tsx`).
+  6. Compacted Milvus dynamic payloads `< 48 KB` (`_compact_milvus_content()` in `milvus_store.py`) while computing embeddings from full text so large rows mirror 100% alongside Qdrant.
+- **Phase 3 — 12-Model 4-Tier Catalog, Tiered Presets & Pod Auditor Escalation:** Expanded `_PRICING`, `_CAPABILITY_CATALOG`, `MODEL_OPTIONS`, `vault.ts`, `agent_integrations.py`, `sow_estimator.py`, and `settings/page.tsx` to cover **Gemini 4** (`carbon`, `neon`, `helium`/`gemini-4-helium`, `hydrogen`), **OpenAI GPT-6** (`6.3-astra`, `6.2-sol`, `6.1-terra` + legacy `terrea`, `6-luna`), and **Anthropic Claude 5** (`fable-5-2`, `opus-5-5`, `sonnet-5-5`, `haiku-5-5`), plus **`Gemini 4 Tiered` / `OpenAI Tiered` / `Claude Tiered` / `Custom`** presets and automatic **economy → flagship escalation** on `FAIL`/`WARN`/low-score/high-severity findings in `generate_pod_audit_verdict()`. Bumped `apps/mission-control/package.json` & `package-lock.json` to **`2.3.0`**.
+- **Earlier (`v2.2.0`):** Zero-truncation, deterministic slice gates, parallel recovery, `V013` live telemetry, Qdrant UUID v5 fix, and `gemini-embedding-2` Knowledge Lake upgrade (`9cb23df0`).
+- **Next:** Run a fresh `v2.3.0` **Sovereigns of the Arcane** benchmark ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) to measure prompt cache savings, build time, visual QC contrast/screenshot verdicts, and clean bundle packaging.
+
+## Earlier (2026-12-19) - `v2.2.0` Release: Zero-Truncation, Deterministic Slice Gates, Parallel Recovery, Live Telemetry & Qdrant UUID Fix
 
 Following the **Sovereigns of the Arcane** `v2.1.0` full-stack stress test ([baseline](evidence/sovereigns_benchmark_baseline.md), `mission-dda61970-fdef-442b-8085-87164f2a657b`: `3h20m17s`, `47` calls, `2.20M` tokens, `$2.9271`, blocked by silent `200,000`-char truncation & missing files):
 

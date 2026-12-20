@@ -2486,13 +2486,23 @@ def _write_artifact_to_disk(
         # Ensure target mission directory exists
         mission_dir.mkdir(parents=True, exist_ok=True)
 
-        from ..workspace import _ensure_contained_path, workspace_from_mission_metadata
+        from ..workspace import (
+            _ensure_contained_path,
+            _is_synthetic_generated_placeholder,
+            workspace_from_mission_metadata,
+        )
 
         ws = workspace_from_mission_metadata(metadata, settings=settings)
         if ws is not None:
             resolved_mission_dir = mission_dir.resolve()
-            for entry in ws.list_files():
+            ws_entries = ws.list_files()
+            has_real_ws_files = any(
+                not _is_synthetic_generated_placeholder(entry["path"]) for entry in ws_entries
+            )
+            for entry in ws_entries:
                 rel_path = entry["path"]
+                if has_real_ws_files and _is_synthetic_generated_placeholder(rel_path):
+                    continue
                 src_file = _ensure_contained_path(ws.workspace_dir, rel_path)
                 dst_file = (mission_dir / rel_path).resolve()
                 if (
@@ -2529,8 +2539,13 @@ def _write_artifact_to_disk(
             # that puts browsers into quirks mode.
             if tree_files:
                 resolved_mission_dir = mission_dir.resolve()
+                has_real_tree_files = any(
+                    not _is_synthetic_generated_placeholder(item["path"]) for item in tree_files
+                )
                 for item in tree_files:
                     rel_path = item["path"]
+                    if has_real_tree_files and _is_synthetic_generated_placeholder(rel_path):
+                        continue
                     if any(
                         part == "__pycache__" or part.endswith((".pyc", ".pyo"))
                         for part in Path(rel_path).parts

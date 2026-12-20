@@ -1073,6 +1073,15 @@ def ensure_mission_workspace(
     return bind_mission_workspace(mission_id, metadata, settings=settings)
 
 
+_SYNTHETIC_GENERATED_RE = re.compile(r"^generated\.[a-z0-9_+-]+$", re.IGNORECASE)
+
+
+def _is_synthetic_generated_placeholder(rel_path: str) -> bool:
+    """Return True for root-level fallback placeholders like ``generated.typescript``."""
+    norm = str(rel_path or "").strip().replace("\\", "/").lstrip("./")
+    return bool(norm) and "/" not in norm and bool(_SYNTHETIC_GENERATED_RE.match(norm))
+
+
 def sync_generated_output_to_workspace(
     mission_id: str,
     metadata: dict[str, Any],
@@ -1144,6 +1153,11 @@ def sync_generated_output_to_workspace(
                     files_to_write[clean] = raw_code
                 except WorkspaceSecurityError:
                     pass
+
+    if len(files_to_write) > 1 and any(not _is_synthetic_generated_placeholder(p) for p in files_to_write):
+        files_to_write = {
+            p: c for p, c in files_to_write.items() if not _is_synthetic_generated_placeholder(p)
+        }
 
     if not files_to_write:
         return ws

@@ -167,6 +167,37 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
             Active agent calls
           </p>
         </div>
+
+        <div
+          className="card"
+          style={{
+            padding: '16px',
+            background: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? 'rgba(16, 185, 129, 0.08)' : 'rgba(15, 23, 42, 0.4)',
+            border: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '1px solid rgba(16, 185, 129, 0.28)' : '1px solid rgba(255, 255, 255, 0.08)',
+            borderRadius: '8px',
+          }}
+        >
+          <p
+            className="help-text"
+            style={{
+              margin: 0,
+              textTransform: 'uppercase',
+              fontSize: '0.75rem',
+              letterSpacing: '0.05em',
+              color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#34d399' : 'var(--text-muted)',
+            }}
+          >
+            Prompt Cache Savings
+          </p>
+          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#10b981' : 'var(--text-primary)' }}>
+            {`$${(tokenUsage.estimated_cache_savings_usd ?? 0).toFixed(4)}`}
+          </h3>
+          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            {(tokenUsage.total_cached_input_tokens ?? 0) > 0
+              ? `${(tokenUsage.cache_hit_pct ?? 0).toFixed(1)}% hit · ${(tokenUsage.total_cached_input_tokens ?? 0).toLocaleString()} cached`
+              : '0% hit · auto-prefix active'}
+          </p>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
@@ -203,6 +234,17 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                       <span>{(prov.input_tokens + prov.output_tokens).toLocaleString()}</span>
                       <span className="muted" style={{ display: 'block', fontSize: '0.8rem' }}>
                         {prov.input_tokens.toLocaleString()} / {prov.output_tokens.toLocaleString()}
+                        {(prov.thinking_tokens ?? 0) > 0
+                          ? ` / ${(prov.thinking_tokens ?? 0).toLocaleString()} think`
+                          : ''}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <span>{prov.call_count ?? '—'}</span>
+                      <span className="muted" style={{ display: 'block', fontSize: '0.8rem' }}>
+                        {(prov.duration_ms ?? 0) > 0
+                          ? `${((prov.duration_ms ?? 0) / 1000).toFixed(1)}s`
+                          : 'n/a'}
                       </span>
                     </td>
                     <td

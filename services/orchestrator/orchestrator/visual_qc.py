@@ -244,6 +244,7 @@ async def capture_visual_audio_telemetry(
                         "viewport": parsed.get("viewport") or "1280x800",
                         "overflowPx": int(parsed.get("overflowPx") or 0),
                         "clippedButtons": list(parsed.get("clippedButtons") or [])[:10],
+                        "lowContrastControls": list(parsed.get("lowContrastControls") or [])[:10],
                         "canvasCount": int(parsed.get("canvasCount") or 0),
                         "canvasNonBlank": bool(parsed.get("canvasNonBlank")),
                         "distinctColors": int(parsed.get("distinctColors") or 0),
@@ -363,6 +364,15 @@ def _deterministic_evaluation(
             layout_defects.append(f"Clipped buttons outside viewport: {', '.join(str(c) for c in clipped[:4])}.")
             visual_score -= 15
             visual_upgrade_actions.append("Reposition or wrap HUD/header buttons so all controls fit cleanly inside 1280x800.")
+        low_contrast = metrics.get("lowContrastControls") or []
+        if low_contrast:
+            layout_defects.append(
+                f"Low-contrast form/button controls (<3:1): {', '.join(str(c) for c in low_contrast[:5])}."
+            )
+            visual_score -= min(25, 6 * len(low_contrast))
+            visual_upgrade_actions.append(
+                "Ensure inputs, textareas, selects, radio cards, and buttons explicitly set matching dark/light background and foreground colors with WCAG contrast >= 4.5:1."
+            )
         canvas_count = int(metrics.get("canvasCount") or 0)
         if canvas_count > 0 and not metrics.get("canvasNonBlank"):
             layout_defects.append("Canvas element rendered blank (<=2 distinct colors sampled).")

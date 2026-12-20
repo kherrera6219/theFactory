@@ -1146,9 +1146,14 @@ export type LlmUsageSummary = {
   total_input_tokens: number;
   total_output_tokens: number;
   total_thinking_tokens?: number;
+  total_cached_input_tokens?: number;
+  total_cache_write_tokens?: number;
+  cache_hit_pct?: number;
   total_duration_ms?: number;
   total_tokens: number;
   estimated_cost_usd: number | null;
+  estimated_uncached_cost_usd?: number | null;
+  estimated_cache_savings_usd?: number;
   unknown_pricing_count: number;
   call_count: number;
   by_provider: Array<{
@@ -1156,6 +1161,11 @@ export type LlmUsageSummary = {
     model: string;
     input_tokens: number;
     output_tokens: number;
+    thinking_tokens?: number;
+    cached_input_tokens?: number;
+    cache_write_tokens?: number;
+    call_count?: number;
+    duration_ms?: number;
     estimated_cost_usd: number | null;
   }>;
   by_agent: Array<{
@@ -1165,6 +1175,9 @@ export type LlmUsageSummary = {
     input_tokens: number;
     output_tokens: number;
     thinking_tokens?: number;
+    cached_input_tokens?: number;
+    cache_write_tokens?: number;
+    cache_savings_usd?: number;
     duration_ms?: number;
     call_count?: number;
     cost_usd: number | null;

@@ -121,6 +121,7 @@ class TokenUsage:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_input_tokens: int = 0
+    cache_write_tokens: int = 0
     thinking_tokens: int = 0
     total_tokens: int = 0
 
@@ -266,6 +267,10 @@ def _record_turn_telemetry(
         usage.output_tokens,
         turn is not None,
         route,
+        thinking_tokens=usage.thinking_tokens,
+        duration_ms=int(round(elapsed_seconds * 1000)),
+        cached_input_tokens=usage.cached_input_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
     )
 
 
@@ -924,10 +929,16 @@ class AnthropicAdapter(ProviderAdapter):
             if isinstance(usage_raw, dict)
             else 0
         )
+        cache_write = (
+            int(usage_raw.get("cache_creation_input_tokens") or 0)
+            if isinstance(usage_raw, dict)
+            else 0
+        )
         usage = TokenUsage(
             input_tokens=inp,
             output_tokens=out,
             cached_input_tokens=cached,
+            cache_write_tokens=cache_write,
             total_tokens=inp + out,
         )
         text = "\n".join(c for c in text_chunks if c).strip() or _extract_anthropic_text(raw_data)
@@ -1197,9 +1208,20 @@ class OpenAIAdapter(ProviderAdapter):
             if isinstance(usage_raw, dict)
             else 0
         )
+        input_details = (
+            (usage_raw.get("input_tokens_details") or usage_raw.get("prompt_tokens_details") or {})
+            if isinstance(usage_raw, dict)
+            else {}
+        )
+        cached_openai = (
+            int(input_details.get("cached_tokens") or 0)
+            if isinstance(input_details, dict)
+            else 0
+        )
         usage = TokenUsage(
             input_tokens=inp,
             output_tokens=out,
+            cached_input_tokens=cached_openai,
             total_tokens=int(usage_raw.get("total_tokens") or (inp + out))
             if isinstance(usage_raw, dict)
             else (inp + out),

@@ -7,15 +7,26 @@ import { dirname, join } from "node:path";
 
 type VaultProvider = "openai" | "anthropic" | "gemini" | "github" | "operator";
 type VaultModel =
+  | "gpt-6.3-astra"
+  | "gpt-6.2-sol"
+  | "gpt-6.1-terra"
   | "gpt-6.1-terrea"
+  | "gpt-6-luna"
   | "gpt-5.6"
+  | "openai-tiered"
+  | "claude-fable-5-2"
   | "claude-opus-5-5"
+  | "claude-sonnet-5-5"
+  | "claude-haiku-5-5"
   | "claude-ops-5.5"
   | "claude-opus-5.5"
   | "claude-opus-4-8"
+  | "claude-tiered"
   | "gemini-4-tiered"
   | "gemini-4-carbon"
   | "gemini-4-neon"
+  | "gemini-4-helium"
+  | "gemini-helium"
   | "gemini-4-hydrogen"
   | "gemini-4-argon"
   | "gemini-3.8-flash"
@@ -23,6 +34,12 @@ type VaultModel =
   | "gemini-embedding-001"
   | "text-embedding-3-large"
   | "text-embedding-3-small";
+
+const TIERED_PRESET_MODELS = new Set<string>([
+  "gemini-4-tiered",
+  "openai-tiered",
+  "claude-tiered",
+]);
 
 // Superseded Gemini revisions migrated forward on read rather than preserved so
 // stored pins automatically follow role-tiered Gemini 4 routing unless the operator
@@ -140,15 +157,25 @@ function normalizeProvider(value: string): VaultProvider {
 
 function normalizeModel(value: string | undefined, provider: VaultProvider): VaultModel | undefined {
   const candidate = (value ?? "").trim();
+  if (candidate === "openai-tiered") return "openai-tiered";
+  if (candidate === "gpt-6.3-astra") return "gpt-6.3-astra";
+  if (candidate === "gpt-6.2-sol") return "gpt-6.2-sol";
+  if (candidate === "gpt-6.1-terra") return "gpt-6.1-terra";
   if (candidate === "gpt-6.1-terrea") return "gpt-6.1-terrea";
+  if (candidate === "gpt-6-luna") return "gpt-6-luna";
   if (SUPERSEDED_OPENAI_MODELS.has(candidate)) return CURRENT_OPENAI_MODEL;
   if (candidate === "gpt-5.6") return "gpt-5.6";
+  if (candidate === "claude-tiered") return "claude-tiered";
+  if (candidate === "claude-fable-5-2") return "claude-fable-5-2";
   if (candidate === "claude-opus-5-5") return "claude-opus-5-5";
+  if (candidate === "claude-sonnet-5-5") return "claude-sonnet-5-5";
+  if (candidate === "claude-haiku-5-5") return "claude-haiku-5-5";
   if (SUPERSEDED_ANTHROPIC_MODELS.has(candidate)) return CURRENT_ANTHROPIC_MODEL;
   if (candidate === "claude-opus-4-8") return "claude-opus-4-8";
   if (candidate === "gemini-4-tiered") return "gemini-4-tiered";
   if (candidate === "gemini-4-carbon") return "gemini-4-carbon";
   if (candidate === "gemini-4-neon") return "gemini-4-neon";
+  if (candidate === "gemini-4-helium" || candidate === "gemini-helium") return "gemini-4-helium";
   if (candidate === "gemini-4-hydrogen") return "gemini-4-hydrogen";
   if (SUPERSEDED_GEMINI_MODELS.has(candidate)) return CURRENT_GEMINI_MODEL;
   if (candidate === "gemini-4-argon") return "gemini-4-argon";
@@ -1047,7 +1074,7 @@ export async function getMissionVaultContext(): Promise<MissionVaultContext> {
     if (
       (slot.provider === "gemini" || slot.provider === "openai" || slot.provider === "anthropic") &&
       slot.model &&
-      slot.model !== "gemini-4-tiered"
+      !TIERED_PRESET_MODELS.has(slot.model)
     ) {
       const agentId = slot.slot_id.replace(/-API-KEY$/i, "");
       agentRoutes[agentId] = { provider: slot.provider, model: slot.model };

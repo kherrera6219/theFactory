@@ -1,7 +1,7 @@
 # Settings Reference
 
-Document version: 2026.08.17
-Last updated: 2026-11-23
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical
 
 **Code file:** `services/orchestrator/orchestrator/settings.py`  

@@ -470,6 +470,24 @@ export function initialWelcomeMessage(): ChatMessage {
   };
 }
 
+/** Returns false when continuing a failed mission that produced no output folder or artifacts. */
+export function hasRecoverableContinuationBaseline(
+  continuationContext: ContinuationContext | null | undefined,
+): boolean {
+  if (!continuationContext) {
+    return true;
+  }
+  const hasOutput = Boolean(
+    continuationContext.outputFolder?.exists &&
+      (continuationContext.outputFolder.fileCount > 0 || continuationContext.outputFolder.path),
+  );
+  const hasArtifacts = Array.isArray(continuationContext.artifactRefs) && continuationContext.artifactRefs.length > 0;
+  if (hasOutput || hasArtifacts) {
+    return true;
+  }
+  return String(continuationContext.state || "").toUpperCase() === "COMPLETE";
+}
+
 export function groupChatSessions(sessions: ChatSession[]): Array<[string, ChatSession[]]> {
   const today = new Date().toDateString();
   const yesterday = new Date(Date.now() - 86400000).toDateString();

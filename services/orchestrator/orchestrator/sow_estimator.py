@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from .agent_integrations import gemini_tiered_model_for_agent
+from .agent_integrations import tiered_model_for_agent
 from .llm_cost_ledger import _estimate_cost
 
 LIKELY_OVERHEAD = 1.7
@@ -105,11 +105,15 @@ def estimate_mission_cost(
     pricing_known = True
     files = max(1, min(int(deliverable_count or 1), _MAX_COSTED_FILES))
     calls = _call_graph_for(mission_type) + list(_PER_EXTRA_FILE_CALLS) * (files - 1)
-    tiered_gemini = str(provider or "").strip().lower() == "gemini" and str(
-        model or ""
-    ).strip().lower() in {"", "auto", "tiered", "gemini-4-tiered"}
+    norm_provider = str(provider or "").strip().lower()
+    norm_model = str(model or "").strip().lower()
+    is_tiered = (
+        (norm_provider == "gemini" and norm_model in {"", "auto", "tiered", "gemini-4-tiered"})
+        or (norm_provider == "openai" and norm_model in {"auto", "tiered", "openai-tiered"})
+        or (norm_provider == "anthropic" and norm_model in {"auto", "tiered", "claude-tiered"})
+    )
     for agent_id, inp, out in calls:
-        effective_model = gemini_tiered_model_for_agent(agent_id) if tiered_gemini else model
+        effective_model = tiered_model_for_agent(norm_provider, agent_id) if is_tiered else model
         cost, known = _estimate_cost(
             provider,
             effective_model,

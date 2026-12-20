@@ -237,7 +237,7 @@ export default function SettingsPage() {
           existing &&
             existing.status !== "missing" &&
             existing.model &&
-            existing.model !== "gemini-4-tiered" &&
+            !["gemini-4-tiered", "openai-tiered", "claude-tiered"].includes(existing.model) &&
             ["gemini", "openai", "anthropic"].includes(existing.provider),
         );
       return {
@@ -781,16 +781,35 @@ export default function SettingsPage() {
       {/* SECTION 3 — Primary LLM Provider (vault-path override of LLM_PROVIDER/*_MODEL env defaults) */}
       <Panel title={SECTION(3, "Primary LLM Provider")}>
         <p className="help-text">
-          Choose the routing preset for new missions. <strong>Gemini 4 Tiered</strong> routes each
-          agent by job (<strong>Carbon</strong> for CEO, Security, Compliance &amp; RQCA;{" "}
-          <strong>Neon</strong> for PM, Coding Specialists, Pod Managers &amp; Tester;{" "}
-          <strong>Hydrogen</strong> for Pod Audits, Knowledge, VC, Deploy &amp; Ops). Selecting a
-          single model pins all 43 agents to that model. This setting is stored in the vault and
-          overrides <code>LLM_PROVIDER</code> / <code>*_MODEL</code> defaults; leave unset to keep
-          the runtime&apos;s <code>.env</code> configuration.
+          Choose a role-tiered preset (<strong>Gemini 4 Tiered</strong>, <strong>OpenAI Tiered</strong>,
+          or <strong>Claude Tiered</strong>) to automatically match model tiers to each of the 43 agents
+          (<strong>T1 Flagship</strong> for executive/security/compliance/RQCA/design;{" "}
+          <strong>T2 Advanced</strong> for specialists/PM/managers/testing;{" "}
+          <strong>T4 Economy</strong> for pod audits/knowledge/VC/deploy/ops — with automatic flagship
+          escalation on complex or failing pod audits). Individual per-agent overrides in Section 2 always
+          take precedence (<strong>Custom</strong> mode).
         </p>
-        <div className="inline-actions" role="group" aria-label="Primary LLM provider selection">
-          {MODEL_OPTIONS.map((option) => {
+        <div className="inline-actions" role="group" aria-label="Tiered routing presets" style={{ marginBottom: "10px", flexWrap: "wrap" }}>
+          {MODEL_OPTIONS.filter((option) => option.tier === "Preset").map((option) => {
+            const isActive =
+              activeLlmRouteSlot?.provider === option.provider && activeLlmRouteSlot?.model === option.model;
+            return (
+              <button
+                key={option.model}
+                type="button"
+                className={isActive ? "primary-button" : "secondary-button"}
+                disabled={routeSaving}
+                aria-pressed={isActive}
+                onClick={() => void saveActiveLlmRoute(option)}
+              >
+                {option.label}
+                {isActive ? " (active)" : ""}
+              </button>
+            );
+          })}
+        </div>
+        <div className="inline-actions" role="group" aria-label="Primary LLM provider selection" style={{ flexWrap: "wrap" }}>
+          {MODEL_OPTIONS.filter((option) => option.tier !== "Preset").map((option) => {
             const isActive =
               activeLlmRouteSlot?.provider === option.provider && activeLlmRouteSlot?.model === option.model;
             return (

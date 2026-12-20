@@ -2,21 +2,35 @@ export type ModelOption = {
   label: string;
   provider: "openai" | "anthropic" | "gemini";
   model:
+    | "gpt-6.3-astra"
+    | "gpt-6.2-sol"
+    | "gpt-6.1-terra"
     | "gpt-6.1-terrea"
+    | "gpt-6-luna"
     | "gpt-5.6"
+    | "openai-tiered"
+    | "claude-fable-5-2"
     | "claude-opus-5-5"
+    | "claude-sonnet-5-5"
+    | "claude-haiku-5-5"
     | "claude-ops-5.5"
     | "claude-opus-5.5"
     | "claude-opus-4-8"
+    | "claude-tiered"
     | "gemini-4-tiered"
     | "gemini-4-carbon"
     | "gemini-4-neon"
+    | "gemini-4-helium"
+    | "gemini-helium"
     | "gemini-4-hydrogen"
     | "gemini-4-argon"
     | "gemini-3.8-flash";
   endpoint: string;
+  tier?: "T1" | "T2" | "T3" | "T4" | "Preset";
   effort: "high";
 };
+
+export const ROUTING_PRESETS = ["Gemini Tiered", "OpenAI Tiered", "Claude Tiered", "Custom"] as const;
 
 export const MODEL_OPTIONS: ModelOption[] = [
   {
@@ -24,41 +38,119 @@ export const MODEL_OPTIONS: ModelOption[] = [
     provider: "gemini",
     model: "gemini-4-tiered",
     endpoint: "Role-tiered: Carbon (5) · Neon (27) · Hydrogen (11)",
+    tier: "Preset",
     effort: "high",
   },
   {
-    label: "Gemini 4 Carbon",
+    label: "OpenAI Tiered (Astra / Sol / Luna)",
+    provider: "openai",
+    model: "openai-tiered",
+    endpoint: "Role-tiered: Astra (5) · Sol (27) · Luna (11)",
+    tier: "Preset",
+    effort: "high",
+  },
+  {
+    label: "Claude Tiered (Fable / Opus / Haiku)",
+    provider: "anthropic",
+    model: "claude-tiered",
+    endpoint: "Role-tiered: Fable (5) · Opus (27) · Haiku (11)",
+    tier: "Preset",
+    effort: "high",
+  },
+  {
+    label: "Gemini 4 Carbon (T1)",
     provider: "gemini",
     model: "gemini-4-carbon",
     endpoint: "POST /v1beta/models/gemini-4-carbon:generateContent",
+    tier: "T1",
     effort: "high",
   },
   {
-    label: "Gemini 4 Neon",
+    label: "Gemini 4 Neon (T2)",
     provider: "gemini",
     model: "gemini-4-neon",
     endpoint: "POST /v1beta/models/gemini-4-neon:generateContent",
+    tier: "T2",
     effort: "high",
   },
   {
-    label: "Gemini 4 Hydrogen",
+    label: "Gemini 4 Helium (T3)",
+    provider: "gemini",
+    model: "gemini-4-helium",
+    endpoint: "POST /v1beta/models/gemini-4-helium:generateContent",
+    tier: "T3",
+    effort: "high",
+  },
+  {
+    label: "Gemini 4 Hydrogen (T4)",
     provider: "gemini",
     model: "gemini-4-hydrogen",
     endpoint: "POST /v1beta/models/gemini-4-hydrogen:generateContent",
+    tier: "T4",
     effort: "high",
   },
   {
-    label: "ChatGPT 6.1 Terrea",
+    label: "GPT-6.3 Astra (T1)",
     provider: "openai",
-    model: "gpt-6.1-terrea",
+    model: "gpt-6.3-astra",
     endpoint: "POST /v1/responses",
+    tier: "T1",
     effort: "high",
   },
   {
-    label: "Claude Opus 5.5",
+    label: "GPT-6.2 Sol (T2)",
+    provider: "openai",
+    model: "gpt-6.2-sol",
+    endpoint: "POST /v1/responses",
+    tier: "T2",
+    effort: "high",
+  },
+  {
+    label: "GPT-6.1 Terra (T3)",
+    provider: "openai",
+    model: "gpt-6.1-terra",
+    endpoint: "POST /v1/responses",
+    tier: "T3",
+    effort: "high",
+  },
+  {
+    label: "GPT-6 Luna (T4)",
+    provider: "openai",
+    model: "gpt-6-luna",
+    endpoint: "POST /v1/responses",
+    tier: "T4",
+    effort: "high",
+  },
+  {
+    label: "Claude Fable 5.2 (T1)",
+    provider: "anthropic",
+    model: "claude-fable-5-2",
+    endpoint: "POST /v1/messages",
+    tier: "T1",
+    effort: "high",
+  },
+  {
+    label: "Claude Opus 5.5 (T2)",
     provider: "anthropic",
     model: "claude-opus-5-5",
     endpoint: "POST /v1/messages",
+    tier: "T2",
+    effort: "high",
+  },
+  {
+    label: "Claude Sonnet 5.5 (T3)",
+    provider: "anthropic",
+    model: "claude-sonnet-5-5",
+    endpoint: "POST /v1/messages",
+    tier: "T3",
+    effort: "high",
+  },
+  {
+    label: "Claude Haiku 5.5 (T4)",
+    provider: "anthropic",
+    model: "claude-haiku-5-5",
+    endpoint: "POST /v1/messages",
+    tier: "T4",
     effort: "high",
   },
 ];
@@ -73,7 +165,13 @@ export const DEFAULT_MODEL_OPTION = MODEL_OPTIONS[0];
 // only ever see genuinely unknown values; keep that migration in step with
 // MODEL_OPTIONS whenever an option is retired.
 export function modelOptionFor(model: string | null | undefined): ModelOption {
-  return MODEL_OPTIONS.find((option) => option.model === model) ?? DEFAULT_MODEL_OPTION;
+  const normalized =
+    model === "gpt-6.1-terrea"
+      ? "gpt-6.1-terra"
+      : model === "gemini-helium"
+        ? "gemini-4-helium"
+        : model;
+  return MODEL_OPTIONS.find((option) => option.model === normalized) ?? DEFAULT_MODEL_OPTION;
 }
 
 const GEMINI_CARBON_AGENT_IDS = new Set([

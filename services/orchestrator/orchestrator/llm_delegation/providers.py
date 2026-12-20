@@ -423,6 +423,9 @@ async def _call_openai(
         parsed["__output_tokens__"] = int(
             usage.get("output_tokens", 0) or usage.get("completion_tokens", 0) or 0
         )
+        input_details = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
+        if isinstance(input_details, dict):
+            parsed["__cached_input_tokens__"] = int(input_details.get("cached_tokens", 0) or 0)
     return parsed
 
 
@@ -569,6 +572,8 @@ async def _call_anthropic(
         usage = body.get("usage") or {}
         parsed["__input_tokens__"] = int(usage.get("input_tokens", 0) or 0)
         parsed["__output_tokens__"] = int(usage.get("output_tokens", 0) or 0)
+        parsed["__cached_input_tokens__"] = int(usage.get("cache_read_input_tokens", 0) or 0)
+        parsed["__cache_write_tokens__"] = int(usage.get("cache_creation_input_tokens", 0) or 0)
     return parsed
 
 
@@ -692,6 +697,10 @@ async def _call_gemini(
     _LAST_REPLY_TRUNCATED.set(False)
     is_codegen = "codegen" in str(call_context or "").lower()
     raw_text, finish_reason = _gemini_raw_text(body)
+    _initial_meta = body.get("usageMetadata") if isinstance(body, dict) else None
+    _accum_cached_tokens = int(
+        (_initial_meta or {}).get("cachedContentTokenCount", 0) or 0
+    ) if isinstance(_initial_meta, dict) else 0
     if is_codegen and not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
         # The model caps one reply (32,768 tokens for gemini-4-argon) whatever
         # maxOutputTokens says, and reports CONTINUATION / MAX_TOKENS. Ask it to
@@ -731,6 +740,9 @@ async def _call_gemini(
             except ValueError:
                 break
             more_text, finish_reason = _gemini_raw_text(more_body)
+            _more_meta = more_body.get("usageMetadata") if isinstance(more_body, dict) else None
+            if isinstance(_more_meta, dict):
+                _accum_cached_tokens += int(_more_meta.get("cachedContentTokenCount", 0) or 0)
             combined += more_text
             parsed = _extract_decision_payload(combined)
             LOGGER.info(
@@ -780,6 +792,10 @@ async def _call_gemini(
         parsed["__input_tokens__"] = int(meta.get("promptTokenCount", 0) or 0)
         parsed["__output_tokens__"] = int(meta.get("candidatesTokenCount", 0) or 0)
         parsed["__thinking_tokens__"] = int(meta.get("thoughtsTokenCount", 0) or 0)
+        parsed["__cached_input_tokens__"] = max(
+            int(meta.get("cachedContentTokenCount", 0) or 0),
+            _accum_cached_tokens,
+        )
         if grounding_requested:
             parsed["__grounding_sources__"] = _extract_gemini_grounding_sources(body)
     return parsed
@@ -1022,6 +1038,19 @@ async def _call_with_recommendation(
             record_failure(provider)
 
     if isinstance(parsed, dict):
+        _usage_kwargs: dict[str, Any] = {}
+        _think = int(parsed.pop("__thinking_tokens__", 0) or 0)
+        _dur = int(parsed.pop("__duration_ms__", 0) or 0)
+        _cached = int(parsed.pop("__cached_input_tokens__", 0) or 0)
+        _cwrite = int(parsed.pop("__cache_write_tokens__", 0) or 0)
+        if _accepts_kwarg(_record_usage_event, "thinking_tokens"):
+            _usage_kwargs["thinking_tokens"] = _think
+        if _accepts_kwarg(_record_usage_event, "duration_ms"):
+            _usage_kwargs["duration_ms"] = _dur
+        if _accepts_kwarg(_record_usage_event, "cached_input_tokens"):
+            _usage_kwargs["cached_input_tokens"] = _cached
+        if _accepts_kwarg(_record_usage_event, "cache_write_tokens"):
+            _usage_kwargs["cache_write_tokens"] = _cwrite
         _record_usage_event(
             getattr(recommendation, "__settings__", None),
             str(recommendation.get("__mission_id__", "") or ""),
@@ -1030,8 +1059,7 @@ async def _call_with_recommendation(
             int(parsed.pop("__input_tokens__", 0) or 0),
             int(parsed.pop("__output_tokens__", 0) or 0),
             True, "primary",
-            thinking_tokens=int(parsed.pop("__thinking_tokens__", 0) or 0),
-            duration_ms=int(parsed.pop("__duration_ms__", 0) or 0),
+            **_usage_kwargs,
         )
         return parsed, provider, model, "primary"
 
@@ -1071,6 +1099,19 @@ async def _call_with_recommendation(
     )
     if isinstance(fallback, dict):
         record_success(fallback_provider)
+        _fb_usage_kwargs: dict[str, Any] = {}
+        _fb_think = int(fallback.pop("__thinking_tokens__", 0) or 0)
+        _fb_dur = int(fallback.pop("__duration_ms__", 0) or 0)
+        _fb_cached = int(fallback.pop("__cached_input_tokens__", 0) or 0)
+        _fb_cwrite = int(fallback.pop("__cache_write_tokens__", 0) or 0)
+        if _accepts_kwarg(_record_usage_event, "thinking_tokens"):
+            _fb_usage_kwargs["thinking_tokens"] = _fb_think
+        if _accepts_kwarg(_record_usage_event, "duration_ms"):
+            _fb_usage_kwargs["duration_ms"] = _fb_dur
+        if _accepts_kwarg(_record_usage_event, "cached_input_tokens"):
+            _fb_usage_kwargs["cached_input_tokens"] = _fb_cached
+        if _accepts_kwarg(_record_usage_event, "cache_write_tokens"):
+            _fb_usage_kwargs["cache_write_tokens"] = _fb_cwrite
         _record_usage_event(
             getattr(recommendation, "__settings__", None),
             str(recommendation.get("__mission_id__", "") or ""),
@@ -1079,6 +1120,7 @@ async def _call_with_recommendation(
             int(fallback.pop("__input_tokens__", 0) or 0),
             int(fallback.pop("__output_tokens__", 0) or 0),
             True, "fallback",
+            **_fb_usage_kwargs,
         )
         return fallback, fallback_provider, fallback_model, "fallback"
     if _LAST_QUOTA_EXHAUSTED.get():

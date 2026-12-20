@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.19
-Last updated: 2026-12-19
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -11,7 +11,14 @@ as current work.
 
 ---
 
-## `v2.2.0` Release & `v2.3.0` Next Track (2026-12-19)
+## `v2.3.0` Release (2026-12-20)
+
+- [x] **`v2.3.0` Phase 1 (P0) — Unified Prompt Caching & Cache-Aware Cost Accounting** — Added `V014_llm_prompt_cache_telemetry.sql`, Gemini/OpenAI/Anthropic cached & cache-write token extraction, `_CACHE_MULTIPLIERS` & `estimate_cost_with_cache_breakdown()` in `llm_cost_ledger.py`, stable-prefix-first `_build_codegen_prompt` ordering, **Prompt Cache Savings** KPI card & 4-column provider table fix (`CostPanel.tsx`).
+- [x] **`v2.3.0` Phase 2 — Fixed 6 Live Mission Bundle Defects (`mission-ea92df3e`)** — Raised security audit cap `4,000 → 64,000` chars (`_assemble_security_audit_code`), fixed Vite/TS `Dockerfile` generation (`deploy_exporter.py`), skipped stray root `generated.<ext>` placeholders (`workspace.py`, `phases_build.py`), added pinned `esbuild@0.25.0` TS bundling + WCAG `<3:1` contrast detection (`visual-qc`, `visual_qc.py`), added surgical polish diff prompts & phase category tags (`prompts.py`, `phases_runtime.py`), added empty-baseline recovery guard in PM Chat (`chat-helpers.ts`, `chat/page.tsx`), and compacted Milvus dynamic payloads `< 48 KB` (`milvus_store.py`).
+- [x] **`v2.3.0` Phase 3 — 12-Model 4-Tier Catalog, Tiered Presets & Pod Auditor Escalation** — Added full Gemini 4 / OpenAI GPT-6 / Anthropic Claude 5 catalog including live-verified `gemini-4-helium`/`gemini-helium`, `openai-tiered` & `claude-tiered` presets alongside `gemini-4-tiered` & `Custom`, automatic economy→flagship escalation in `generate_pod_audit_verdict()`, and bumped desktop app to `2.3.0`.
+- [ ] **`v2.3.0` Repeat Benchmark** — Run fresh *Sovereigns of the Arcane* mission ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) and record prompt-cache savings & quality comparison evidence.
+
+## `v2.2.0` Release (2026-12-19)
 
 - [x] **`v2.2.0` Upgrade (`85a9129b`)** — Zero-truncation (`prompts.py` `64k`/`32k`, `file_tree.py` `2M` chars/`250` files + `detect_truncated_source()`), deterministic `slice_quality_gate.py`, branching DAG / `auto_subdivide_oversized_slices(max_files_per_slice=4)`, parallel per-file recovery (`phases_build.py`), `V013_llm_usage_telemetry.sql` + live `live_execution` progress/token ticker + `Refresh` button, `select_adaptive_thinking_level()`, Qdrant UUID v5 `_point_id()` + live backfill (`238/238`), `RESEARCH_MODE`, Chat sidebar & pinned-footer fixes, and cached-QC/security-audit fail-closed hardening.
 - [x] **Post-Release Stabilization & Per-Agent Model Overrides (`26aa9bda`, `63507ffb`, `e5f7d259`)** — Auto-upgraded legacy `gemini-4-argon` vault overrides (`agent_integrations.py`, `vault.ts`), normalized local vault models on read (`readLocalVaultFile`), eliminated Settings flicker via independent `/api/vault` loading + `Checking…` state + `502`/`503`/`504` offline handling, added `PATCH /api/vault` model-only updates + `getMissionVaultContext()` (`AGENT-*-API-KEY` fallback + `agent_routes_json`) wired end-to-end into `gateway/[...path]/route.ts`, `pm/feature-contract/route.ts`, and `agent_integrations.py`, fixed `api-gateway` `302` internal object-store redirect handling (`main.py`), raised `orchestrator` limits to `2g` / `2.0` CPUs (`deploy/docker-compose.yaml`), rebuilt images, and cleanly uninstalled/reinstalled `theFactory-MissionControl-Setup-2.2.0.exe` preserving `45` saved vault slots and `6/6` `.local` TLS certs.

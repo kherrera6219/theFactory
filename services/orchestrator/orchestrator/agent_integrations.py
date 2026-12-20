@@ -23,6 +23,15 @@ _POD_TOPICS: Final[dict[str, str]] = {
 _GEMINI_TIERED_SENTINELS: Final[frozenset[str]] = frozenset(
     {"", "auto", "tiered", "gemini-4-tiered"}
 )
+_OPENAI_TIERED_SENTINELS: Final[frozenset[str]] = frozenset(
+    {"auto", "tiered", "openai-tiered"}
+)
+_CLAUDE_TIERED_SENTINELS: Final[frozenset[str]] = frozenset(
+    {"auto", "tiered", "claude-tiered"}
+)
+_ALL_TIERED_SENTINELS: Final[frozenset[str]] = (
+    _GEMINI_TIERED_SENTINELS | _OPENAI_TIERED_SENTINELS | _CLAUDE_TIERED_SENTINELS
+)
 _LEGACY_GEMINI_TIERED_ALIASES: Final[frozenset[str]] = frozenset(
     {"gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"}
 )
@@ -185,14 +194,57 @@ _GEMINI_AGENT_PROFILE_MAP: Final[dict[str, str]] = {
 }
 
 
-def gemini_tiered_model_for_agent(agent_id: str) -> str:
-    """Return the concrete Gemini 4 model assigned to an agent role under tiered routing."""
+def _tier_key_for_agent(agent_id: str) -> str:
+    """Return canonical role tier ('flagship' | 'advanced' | 'economy') for *agent_id*."""
     key = str(agent_id or "").strip().upper()
     if key.startswith("AGENT-SPECIALIST"):
-        return "gemini-4-neon"
+        return "advanced"
     profile_key = _GEMINI_AGENT_PROFILE_MAP.get(key, "gemini_neon_build")
-    profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
-    return str(profile.get("model") or "gemini-4-neon")
+    if profile_key == "gemini_carbon_deep":
+        return "flagship"
+    if profile_key == "gemini_hydrogen_fast":
+        return "economy"
+    return "advanced"
+
+
+def gemini_tiered_model_for_agent(agent_id: str) -> str:
+    """Return the concrete Gemini 4 model assigned to an agent role under tiered routing."""
+    tier = _tier_key_for_agent(agent_id)
+    if tier == "flagship":
+        return "gemini-4-carbon"
+    if tier == "economy":
+        return "gemini-4-hydrogen"
+    return "gemini-4-neon"
+
+
+def openai_tiered_model_for_agent(agent_id: str) -> str:
+    """Return the concrete OpenAI GPT-6 model assigned to an agent role under tiered routing."""
+    tier = _tier_key_for_agent(agent_id)
+    if tier == "flagship":
+        return "gpt-6.3-astra"
+    if tier == "economy":
+        return "gpt-6-luna"
+    return "gpt-6.2-sol"
+
+
+def claude_tiered_model_for_agent(agent_id: str) -> str:
+    """Return the concrete Anthropic Claude 5 model assigned to an agent role under tiered routing."""
+    tier = _tier_key_for_agent(agent_id)
+    if tier == "flagship":
+        return "claude-fable-5-2"
+    if tier == "economy":
+        return "claude-haiku-5-5"
+    return "claude-opus-5-5"
+
+
+def tiered_model_for_agent(provider: str, agent_id: str) -> str:
+    """Return the concrete role-tiered model for *provider* and *agent_id*."""
+    norm = str(provider or "gemini").strip().lower()
+    if norm == "openai":
+        return openai_tiered_model_for_agent(agent_id)
+    if norm == "anthropic":
+        return claude_tiered_model_for_agent(agent_id)
+    return gemini_tiered_model_for_agent(agent_id)
 _AGENT_LLM_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-01-PM": "openai_exec",
     "AGENT-02-CEO": "openai_exec",
@@ -447,7 +499,7 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
             if (
                 agent_provider in {"openai", "anthropic", "gemini"}
                 and agent_model
-                and agent_model.lower() not in _GEMINI_TIERED_SENTINELS
+                and agent_model.lower() not in _ALL_TIERED_SENTINELS
                 and agent_model.lower() not in _LEGACY_GEMINI_TIERED_ALIASES
             ):
                 return {
@@ -480,6 +532,32 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
         recommendation["profile"] = profile_key
         recommendation["rank"] = "primary"
         return recommendation
+    if vault_provider == "openai" and vault_model.lower() in _OPENAI_TIERED_SENTINELS:
+        tier_model = openai_tiered_model_for_agent(agent.agent_id)
+        return {
+            "provider": "openai",
+            "model": tier_model,
+            "mode": "thinking",
+            "reasoning_effort": "low" if tier_model == "gpt-6-luna" else "high",
+            "fallback_provider": "openai",
+            "fallback_model": "gpt-6.2-sol" if tier_model != "gpt-6.2-sol" else "gpt-6-luna",
+            "profile": f"openai_tiered_{_tier_key_for_agent(agent.agent_id)}",
+            "rank": "primary",
+            "reason": f"OpenAI Tiered routing assigned {tier_model} for {agent.agent_id}.",
+        }
+    if vault_provider == "anthropic" and vault_model.lower() in _CLAUDE_TIERED_SENTINELS:
+        tier_model = claude_tiered_model_for_agent(agent.agent_id)
+        return {
+            "provider": "anthropic",
+            "model": tier_model,
+            "mode": "thinking",
+            "thinking_level": "low" if tier_model == "claude-haiku-5-5" else "high",
+            "fallback_provider": "anthropic",
+            "fallback_model": "claude-opus-5-5" if tier_model != "claude-opus-5-5" else "claude-haiku-5-5",
+            "profile": f"claude_tiered_{_tier_key_for_agent(agent.agent_id)}",
+            "rank": "primary",
+            "reason": f"Claude Tiered routing assigned {tier_model} for {agent.agent_id}.",
+        }
     if vault_provider in {"openai", "anthropic", "gemini"} and vault_model:
         return {
             "provider": vault_provider,
@@ -636,7 +714,7 @@ def build_agent_integrations_snapshot() -> dict[str, Any]:
         "reserved_data_plane": [],
         "feature_flagged_data_plane": ["milvus", "neo4j", "object_storage"],
         "planned_data_plane": [],
-        "llm_strategy_version": "2026-12-12",
+        "llm_strategy_version": "2026-12-20",
         "llm_provider_counts": dict(sorted(provider_counts.items())),
         "llm_model_counts": dict(sorted(model_counts.items())),
         "agents": records,

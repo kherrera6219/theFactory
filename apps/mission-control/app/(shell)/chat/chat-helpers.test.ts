@@ -3,6 +3,7 @@ import {
   buildClarificationPrompt,
   buildSelectedClarificationAnswersText,
   emptySowFields,
+  hasRecoverableContinuationBaseline,
 } from "./chat-helpers";
 import type { DisplayFeatureContract } from "./chat-types";
 
@@ -51,5 +52,36 @@ describe("PM Studio clarification helpers (Phase 5)", () => {
     expect(text).toContain("1. What visual style should we use?\nAnswer: Retro pixel art");
     expect(text).toContain("2. Where should high scores be saved?\nAnswer: LocalStorage only");
     expect(text).toContain("Finalize the feature contract with these decisions");
+  });
+
+  it("flags empty failed mission continuations as non-recoverable baselines", () => {
+    expect(hasRecoverableContinuationBaseline(null)).toBe(true);
+    expect(
+      hasRecoverableContinuationBaseline({
+        missionId: "mission-empty-fail",
+        state: "FAILED",
+        title: "Failed Run",
+        outputFolder: undefined,
+        artifactRefs: [],
+      }),
+    ).toBe(false);
+    expect(
+      hasRecoverableContinuationBaseline({
+        missionId: "mission-with-artifacts",
+        state: "FAILED",
+        title: "Partial Run",
+        outputFolder: { path: "/output/partial", exists: true, fileCount: 3, totalBytes: 512 },
+        artifactRefs: [{ artifactId: "artifact-1", artifactType: "code", status: "ready" }],
+      }),
+    ).toBe(true);
+    expect(
+      hasRecoverableContinuationBaseline({
+        missionId: "mission-complete",
+        state: "COMPLETE",
+        title: "Done Run",
+        outputFolder: undefined,
+        artifactRefs: [],
+      }),
+    ).toBe(true);
   });
 });

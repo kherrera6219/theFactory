@@ -100,6 +100,26 @@ describe("vault backend", () => {
     });
   });
 
+  it("supports the 12-model 4-tier catalog and tiered presets without emitting preset sentinels in agent_routes_json", async () => {
+    const vault = await importVaultModule();
+
+    await vault.upsertVaultSlot("active-llm-route", "openai", "active-route", "openai-tiered");
+    expect(await vault.getActiveLlmRoute()).toEqual({
+      provider: "openai",
+      model: "openai-tiered",
+    });
+
+    await vault.upsertVaultSlot("AGENT-15-JAVASCRIPT-API-KEY", "gemini", "AIza-test-123456", "gemini-helium");
+    await vault.upsertVaultSlot("AGENT-14-PYTHON-API-KEY", "anthropic", "sk-ant-test-123456", "claude-tiered");
+    await vault.upsertVaultSlot("AGENT-22-RUST-API-KEY", "openai", "sk-oai-test-123456", "gpt-6.3-astra");
+
+    const ctx = await vault.getMissionVaultContext();
+    const parsedRoutes = JSON.parse(ctx.agent_routes_json ?? "{}");
+    expect(parsedRoutes["AGENT-15-JAVASCRIPT"]).toEqual({ provider: "gemini", model: "gemini-4-helium" });
+    expect(parsedRoutes["AGENT-22-RUST"]).toEqual({ provider: "openai", model: "gpt-6.3-astra" });
+    expect(parsedRoutes["AGENT-14-PYTHON"]).toBeUndefined();
+  });
+
   it("enforces TTL expiry for in-memory secrets", async () => {
     process.env.VAULT_SLOT_TTL_SECONDS = "3600";
     process.env.VAULT_SLOT_ROTATION_WARNING_SECONDS = "600";

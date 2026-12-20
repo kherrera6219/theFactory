@@ -57,6 +57,72 @@ _POD_AUDIT_AGENTS_BY_LOWER: dict[str, str] = {
 }
 _DEFAULT_AUDIT_AGENT = "AGENT-13-PODA-AUDIT"
 
+_MAX_SECURITY_AUDIT_CODE_CHARS = 64_000
+_ECONOMY_AUDIT_MODELS = frozenset(
+    {
+        "gemini-4-hydrogen",
+        "gemini-4-helium",
+        "gemini-helium",
+        "gpt-6-luna",
+        "claude-haiku-5-5",
+    }
+)
+_FLAGSHIP_AUDIT_MODEL_BY_PROVIDER: dict[str, str] = {
+    "gemini": "gemini-4-carbon",
+    "openai": "gpt-6.3-astra",
+    "anthropic": "claude-fable-5-2",
+}
+
+
+def _assemble_security_audit_code(
+    generated_output: dict[str, Any] | None,
+    *,
+    max_chars: int = _MAX_SECURITY_AUDIT_CODE_CHARS,
+) -> tuple[str, bool, int]:
+    """Assemble multi-file source for AGENT-05-SECURITY up to ``max_chars``."""
+    if not isinstance(generated_output, dict):
+        return "", False, 0
+    files_map: dict[str, str] = {}
+    raw_files = generated_output.get("files")
+    if isinstance(raw_files, list):
+        for item in raw_files:
+            if isinstance(item, dict) and item.get("path") and item.get("content") is not None:
+                rel = str(item["path"]).strip().replace("\\", "/").lstrip("/")
+                if rel:
+                    files_map[rel] = str(item["content"])
+    if not files_map:
+        raw_code = str(generated_output.get("generated_code") or generated_output.get("code") or "")
+        if raw_code.strip():
+            from ..file_tree import parse_file_tree
+
+            parsed = parse_file_tree(raw_code)
+            if parsed:
+                for entry in parsed:
+                    rel = str(entry.get("path") or "").strip().replace("\\", "/").lstrip("/")
+                    if rel:
+                        files_map[rel] = str(entry.get("content") or "")
+            else:
+                cleaned = raw_code[:max_chars]
+                return cleaned, len(raw_code) > max_chars, len(raw_code)
+    if not files_map:
+        return "", False, 0
+
+    def _priority(path: str) -> tuple[int, str]:
+        lower = path.lower()
+        is_test = bool(re.search(r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:test|spec)\.", lower))
+        if is_test:
+            return (2, lower)
+        if lower in {"package.json", "tsconfig.json", "pyproject.toml", "go.mod", "cargo.toml"}:
+            return (0, lower)
+        return (1, lower)
+
+    ordered = sorted(files_map.items(), key=lambda kv: _priority(kv[0]))
+    full_text = "\n\n".join(f"## FILE {rel}\n{content}" for rel, content in ordered)
+    total_chars = len(full_text)
+    if total_chars <= max_chars:
+        return full_text, False, total_chars
+    return full_text[:max_chars], True, total_chars
+
 def build_deploy_readiness_assessment(
     *,
     mission_id: str,
@@ -486,9 +552,7 @@ async def generate_security_analysis(
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
 
-    code_snippet = _clean_text(
-        str((generated_output or {}).get("generated_code") or ""), max_length=4000
-    )
+    code_snippet, was_truncated, orig_chars = _assemble_security_audit_code(generated_output)
     language = _clean_text(
         str(
             (generated_output or {}).get("language")
@@ -500,6 +564,11 @@ async def generate_security_analysis(
     contract_summary = _clean_text(
         str((mission_contract or {}).get("contract_summary") or ""), max_length=300
     )
+    code_label = (
+        f"Code artifact (truncated from {orig_chars} to {_MAX_SECURITY_AUDIT_CODE_CHARS} chars):"
+        if was_truncated
+        else f"Code artifact ({orig_chars} chars, complete):"
+    )
 
     prompt = (
         "You are AGENT-05-SECURITY performing a threat-analysis code review.\n"
@@ -510,7 +579,7 @@ async def generate_security_analysis(
         f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
         f"Language: {language}\n"
         f"Contract summary: {contract_summary}\n"
-        f"Code artifact (truncated to 4000 chars):\n```\n{code_snippet}\n```\n\n"
+        f"{code_label}\n```\n{code_snippet}\n```\n\n"
         "Required JSON keys:\n"
         "{\n"
         '  "schema_version": "security_analysis.v1",\n'
@@ -1833,7 +1902,65 @@ async def generate_pod_audit_verdict(
     except (TypeError, ValueError):
         quality_score = 0.8
 
-    return {
+    escalated = False
+    escalated_from_model: str | None = None
+    escalated_to_model: str | None = None
+    has_severe_finding = any(
+        str(f.get("severity") or "").lower() in {"high", "critical", "error"}
+        for f in findings
+    )
+    resolved_model_lower = str(resolved_model or model).strip().lower()
+    flagship_model = _FLAGSHIP_AUDIT_MODEL_BY_PROVIDER.get(
+        str(resolved_provider or provider).strip().lower()
+    )
+    if (
+        flagship_model
+        and resolved_model_lower in _ECONOMY_AUDIT_MODELS
+        and resolved_model_lower != flagship_model.lower()
+        and (verdict in {"FAIL", "WARN"} or quality_score < 0.75 or has_severe_finding)
+    ):
+        escalated_rec = {
+            **recommendation,
+            "provider": str(resolved_provider or provider).strip().lower(),
+            "model": flagship_model,
+            "thinking_level": "high",
+            "profile": "pod_audit_escalation",
+        }
+        esc_parsed, esc_provider, esc_model, _esc_route = await _call_with_agent_system(
+            recommendation=escalated_rec,
+            prompt=prompt,
+            call_context=f"pod audit {pod_name} (escalated)",
+            agent_id=audit_agent_id,
+        )
+        if isinstance(esc_parsed, dict):
+            escalated = True
+            escalated_from_model = resolved_model or model
+            escalated_to_model = esc_model or flagship_model
+            resolved_provider = esc_provider or resolved_provider
+            resolved_model = esc_model or flagship_model
+            esc_verdict = _clean_text(esc_parsed.get("verdict", verdict), max_length=8).upper()
+            if esc_verdict in valid_verdicts:
+                verdict = esc_verdict
+            esc_findings_raw = esc_parsed.get("findings")
+            if isinstance(esc_findings_raw, list):
+                esc_findings: list[dict[str, Any]] = []
+                for item in esc_findings_raw[:6]:
+                    if not isinstance(item, dict):
+                        continue
+                    esc_findings.append({
+                        "id": _clean_text(item.get("id", ""), max_length=16) or f"F{len(esc_findings)+1:03d}",
+                        "severity": _clean_text(item.get("severity", "info"), max_length=16).lower(),
+                        "description": _clean_text(item.get("description", ""), max_length=240),
+                    })
+                findings = esc_findings
+            try:
+                if esc_parsed.get("quality_score") is not None:
+                    quality_score = max(0.0, min(1.0, float(esc_parsed["quality_score"])))
+            except (TypeError, ValueError):
+                pass
+            parsed = esc_parsed
+
+    result_payload: dict[str, Any] = {
         "schema_version": "pod_audit_verdict.v1",
         "mission_id": _clean_text(mission_id, max_length=96),
         "pod_name": pod_name,
@@ -1851,4 +1978,9 @@ async def generate_pod_audit_verdict(
         "model": resolved_model,
         "created_at": datetime.now(UTC).isoformat(),
     }
+    if escalated:
+        result_payload["escalated"] = True
+        result_payload["escalated_from_model"] = escalated_from_model
+        result_payload["escalated_to_model"] = escalated_to_model
+    return result_payload
 
