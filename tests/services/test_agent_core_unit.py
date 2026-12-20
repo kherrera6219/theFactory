@@ -362,12 +362,13 @@ def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-4-tiered")
 
-    # 1. Default env tiered mode preserves per-agent role distribution (12/46/12).
+    # 1. Default env tiered mode preserves per-agent 4-tier role distribution (13/38/7/12).
     snapshot = agent_integrations.build_agent_integrations_snapshot()
     assert snapshot["llm_model_counts"] == {
-        "gemini-4-carbon": 12,
+        "gemini-4-carbon": 13,
+        "gemini-4-helium": 7,
         "gemini-4-hydrogen": 12,
-        "gemini-4-neon": 46,
+        "gemini-4-neon": 38,
     }
     by_id = {r["agent_id"]: r["llm_recommendation"]["model"] for r in snapshot["agents"]}
     assert by_id["AGENT-02-CEO"] == "gemini-4-carbon"
@@ -391,9 +392,10 @@ def test_gemini_tiered_routing_41_agent_distribution(monkeypatch) -> None:
     finally:
         cfg.current_vault_secrets.reset(token)
     assert vault_tiered["llm_model_counts"] == {
-        "gemini-4-carbon": 12,
+        "gemini-4-carbon": 13,
+        "gemini-4-helium": 7,
         "gemini-4-hydrogen": 12,
-        "gemini-4-neon": 46,
+        "gemini-4-neon": 38,
     }
 
     # 3. Explicit single-model pin still overrides all 70 agents when requested.

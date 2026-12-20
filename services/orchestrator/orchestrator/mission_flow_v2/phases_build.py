@@ -2003,6 +2003,76 @@ async def _prepare_specialist_plan(
                 "original_executed": False,
             },
         )
+        try:
+            from ..audit_events import record_support_agent_action as _record_exp_action
+
+            await _record_exp_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-61-PODE-MGR",
+                event_type="MISSION_POD_E_LEGACY_ANALYZED",
+                payload_summary={
+                    "dialects": _pod_e_report.get("dialects") or [],
+                    "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
+                    "original_executed": False,
+                },
+            )
+            await _record_exp_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-62-PODE-AUDIT",
+                event_type="MISSION_POD_E_TRACEABILITY_AUDIT",
+                status="WARNING" if _pod_e_report.get("unsupported_constructs") else "SUCCESS",
+                payload_summary={
+                    "dialects": _pod_e_report.get("dialects") or [],
+                    "traceability_status": (_pod_e_report.get("traceability_audit") or {}).get("status"),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Pod E audit ledger write skipped for %s: %s", mission_id, type(exc).__name__)
+        try:
+            from ..protocol_bus_producer import send_delta_audit
+
+            _pe_trace = _pod_e_report.get("traceability_audit") or {}
+            _pe_status = str(_pe_trace.get("status") or "PASS").lower()
+            await asyncio.to_thread(
+                send_delta_audit,
+                settings=settings,
+                sender="AGENT-62-PODE-AUDIT",
+                recipient="broadcast",
+                audit_result=_pe_status,
+                verification_method="pod_e_traceability",
+                tolerance_score=1.0 if _pe_status == "pass" else 0.7,
+                findings={
+                    "mission_id": mission_id,
+                    "dialects": _pod_e_report.get("dialects") or [],
+                    "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
+                    "original_executed": False,
+                },
+                correlation_id=f"delta-{mission_id}-pod-e-traceability",
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Delta Pod E dispatch skipped for %s: %s", mission_id, type(exc).__name__)
+        try:
+            _pe_dialects = ", ".join(_pod_e_report.get("dialects") or [])
+            _pe_unsup = ", ".join(str(u) for u in (_pod_e_report.get("unsupported_constructs") or [])[:6])
+            await asyncio.to_thread(
+                knowledge_lake.index_mission_lesson,
+                settings=settings,
+                mission_id=mission_id,
+                category="legacy_discovery",
+                topic="-".join(_pod_e_report.get("dialects") or [])[:48] or "pod-e",
+                language=_pre_target_lang,
+                summary=f"Pod E legacy discovery ({_pe_dialects}): {_pe_unsup or 'clean inventory'}",
+                details={
+                    "dialects": _pod_e_report.get("dialects") or [],
+                    "original_executed": False,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Knowledge Lake Pod E write skipped for %s: %s", mission_id, type(exc).__name__)
     if (
         _pre_output_mode != "ANALYZE_ONLY"
         and _role_plan.get("selected_roles")
@@ -2030,6 +2100,62 @@ async def _prepare_specialist_plan(
                     "roles": sorted(_briefs.keys()),
                 },
             )
+            try:
+                from ..audit_events import record_support_agent_action as _record_exp_action
+
+                for _brief_aid in sorted(_briefs.keys()):
+                    await _record_exp_action(
+                        app,
+                        mission_id=mission_id,
+                        mission=mission,
+                        agent_id=_brief_aid,
+                        event_type="MISSION_SPECIALTY_BRIEF_READY",
+                        payload_summary={
+                            "source": (_briefs[_brief_aid] or {}).get("source"),
+                            "directive_count": len((_briefs[_brief_aid] or {}).get("directives") or []),
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Specialty brief audit writes skipped for %s: %s", mission_id, type(exc).__name__)
+            if "AGENT-44-ARCHITECT" in _briefs:
+                try:
+                    from ..protocol_bus_producer import send_alpha_directive
+
+                    await asyncio.to_thread(
+                        send_alpha_directive,
+                        settings=settings,
+                        sender="AGENT-44-ARCHITECT",
+                        recipient=pod_manager_agent_id,
+                        target_pod=str(metadata.get("assigned_pod") or "Pod A"),
+                        directive_type="architecture_blueprint",
+                        directive={
+                            "mission_id": mission_id,
+                            "directives": (_briefs["AGENT-44-ARCHITECT"] or {}).get("directives") or [],
+                        },
+                        correlation_id=f"alpha-{mission_id}-architect",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.debug("Alpha architect dispatch skipped for %s: %s", mission_id, type(exc).__name__)
+            try:
+                from ..protocol_bus_producer import send_sigma_knowledge
+
+                await asyncio.to_thread(
+                    send_sigma_knowledge,
+                    settings=settings,
+                    sender="AGENT-44-ARCHITECT" if "AGENT-44-ARCHITECT" in _briefs else "AGENT-02-CEO",
+                    recipient="broadcast",
+                    knowledge_type="specialty_briefs",
+                    embedding_ref=f"specialty-briefs:{mission_id}",
+                    relevance_scope=_pre_target_lang,
+                    content={
+                        "mission_id": mission_id,
+                        "roles": sorted(_briefs.keys()),
+                        "role_count": len(_briefs),
+                    },
+                    correlation_id=f"sigma-{mission_id}-specialty-briefs",
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Sigma specialty briefs dispatch skipped for %s: %s", mission_id, type(exc).__name__)
 
     specialist_plan = await _pkg().generate_specialist_plan(
         mission_context={

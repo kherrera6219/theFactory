@@ -1621,6 +1621,98 @@ async def _prepare_runtime_qc(
                         "stale_evidence_invalidated": bool(_val_report.get("stale_evidence_invalidated")),
                     },
                 )
+            try:
+                from ..audit_events import record_support_agent_action as _record_post_action
+
+                for _post_aid, _post_doc in sorted(_post_reports.items()):
+                    if not isinstance(_post_doc, dict):
+                        continue
+                    _p_status_raw = str(_post_doc.get("verdict") or _post_doc.get("status") or "ADVISORY").upper()
+                    _p_status = "SUCCESS" if _p_status_raw == "PASS" else ("FAILED" if _p_status_raw == "FAIL" else "WARNING")
+                    await _record_post_action(
+                        app,
+                        mission_id=mission.mission_id,
+                        mission=mission,
+                        agent_id=_post_aid,
+                        event_type="MISSION_POSTBUILD_SPECIALTY_CHECK",
+                        status=_p_status,
+                        payload_summary={
+                            "verdict": _p_status_raw,
+                            "artifact_digest": str(_post_doc.get("artifact_digest") or "")[:16],
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("Postbuild audit writes skipped for %s: %s", mission.mission_id, type(exc).__name__)
+            if isinstance(_val_report, dict):
+                try:
+                    from ..protocol_bus_producer import send_delta_audit
+
+                    _v_total = int(_val_report.get("total_requirements") or 0)
+                    _v_ok = int(_val_report.get("verified_count") or 0)
+                    _v_verdict = str(_val_report.get("verdict") or "WARN").lower()
+                    await asyncio.to_thread(
+                        send_delta_audit,
+                        settings=settings,
+                        sender="AGENT-60-VALIDATOR",
+                        recipient="broadcast",
+                        audit_result=_v_verdict,
+                        verification_method="requirement_validation",
+                        tolerance_score=(_v_ok / _v_total) if _v_total > 0 else 1.0,
+                        findings={
+                            "mission_id": mission.mission_id,
+                            "verified_count": _v_ok,
+                            "total_requirements": _v_total,
+                            "stale_evidence_invalidated": bool(_val_report.get("stale_evidence_invalidated")),
+                        },
+                        correlation_id=f"delta-{mission.mission_id}-requirement-validation",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.debug("Delta requirement validation dispatch skipped for %s: %s", mission.mission_id, type(exc).__name__)
+                if _val_report.get("unverified_mandatory"):
+                    try:
+                        from .. import knowledge_lake
+
+                        await asyncio.to_thread(
+                            knowledge_lake.index_mission_lesson,
+                            settings=settings,
+                            mission_id=mission.mission_id,
+                            category="requirement_validation",
+                            topic="unverified-mandatory-criteria",
+                            language=target_language,
+                            summary=(
+                                f"AGENT-60-VALIDATOR flagged {len(_val_report['unverified_mandatory'])} "
+                                "unverified mandatory criterion/criteria."
+                            ),
+                            details={
+                                "verdict": _val_report.get("verdict"),
+                                "unverified_count": len(_val_report["unverified_mandatory"]),
+                            },
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        LOGGER.debug("Knowledge Lake validation lesson skipped for %s: %s", mission.mission_id, type(exc).__name__)
+            _rev_report = _post_reports.get("AGENT-50-REVIEWER")
+            if isinstance(_rev_report, dict):
+                try:
+                    from ..protocol_bus_producer import send_delta_audit
+
+                    _r_status = str(_rev_report.get("status") or "PASS").lower()
+                    await asyncio.to_thread(
+                        send_delta_audit,
+                        settings=settings,
+                        sender="AGENT-50-REVIEWER",
+                        recipient="broadcast",
+                        audit_result=_r_status,
+                        verification_method="code_review",
+                        tolerance_score=1.0 if _r_status == "pass" else 0.7,
+                        findings={
+                            "mission_id": mission.mission_id,
+                            "deduplicated_against_pod_audit_count": _rev_report.get("deduplicated_against_pod_audit_count", 0),
+                            "finding_count": len(_rev_report.get("findings") or []),
+                        },
+                        correlation_id=f"delta-{mission.mission_id}-code-review",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.debug("Delta code review dispatch skipped for %s: %s", mission.mission_id, type(exc).__name__)
             updated = await asyncio.to_thread(
                 _pkg().storage.update_mission_metadata,
                 settings,

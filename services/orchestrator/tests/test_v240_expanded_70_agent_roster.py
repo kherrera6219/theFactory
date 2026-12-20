@@ -69,9 +69,10 @@ def test_registry_has_70_unique_agents_personas_heartbeats_and_integrations() ->
     snap = build_agent_integrations_snapshot()
     assert snap["total_agents"] == 70
     assert snap["llm_model_counts"] == {
-        "gemini-4-carbon": 12,
+        "gemini-4-carbon": 13,
+        "gemini-4-helium": 7,
         "gemini-4-hydrogen": 12,
-        "gemini-4-neon": 46,
+        "gemini-4-neon": 38,
     }
 
 
@@ -313,3 +314,144 @@ def test_expanded_briefs_injected_into_stable_codegen_prompt_prefix() -> None:
     )
     assert "Expanded Specialist Guidance" in prompt
     assert prompt.index("Expanded Specialist Guidance") < prompt.index("Required JSON keys")
+
+
+def test_all_70_agents_have_full_8_part_persona_and_topic_parity() -> None:
+    snap = build_agent_integrations_snapshot()
+    assert snap["total_agents"] == 70
+    instructions: set[str] = set()
+    for rec in snap["agents"]:
+        aid = rec["agent_id"]
+        profile = rec["persona_profile"]
+        assert profile["education_certifications"], f"{aid} missing education_certifications"
+        assert profile["traits_skills"], f"{aid} missing traits_skills"
+        assert profile["methods_procedures"], f"{aid} missing methods_procedures"
+        assert profile["tools"], f"{aid} missing tools"
+        assert profile["api_configuration"]["cached_content"], f"{aid} missing cached_content"
+        assert profile["standards_alignment"], f"{aid} missing standards_alignment"
+        assert profile["evidence_sources"], f"{aid} missing evidence_sources"
+        mi = profile["master_instruction"]
+        assert mi and "responsibilities with deterministic quality controls" not in mi, f"{aid} used generic fallback instruction"
+        instructions.add(mi)
+
+        bus = rec["protocol_bus"]
+        assert bus["publish_topics"], f"{aid} missing publish_topics"
+        assert bus["consume_topics"], f"{aid} missing consume_topics"
+        primary = profile["protocol"]["primary_code"].lower()
+        assert primary in rec["protocols"], f"{aid} primary protocol {primary} not in {rec['protocols']}"
+
+        if rec["index"] >= 44:
+            store_names = {s["name"] for s in rec["data_systems"]}
+            assert {"redis", "postgresql", "qdrant", "milvus"}.issubset(store_names), f"{aid} missing Knowledge Lake stores"
+
+    assert len(instructions) == 70
+
+
+def test_4_tier_model_routing_across_gemini_openai_and_claude() -> None:
+    from orchestrator.agent_integrations import (
+        claude_tiered_model_for_agent,
+        gemini_tiered_model_for_agent,
+        openai_tiered_model_for_agent,
+    )
+    from orchestrator.llm_delegation import config as cfg
+
+    # Verify T1/T2/T3/T4 spot assignments including Assembly upgrade & Helium roles.
+    assert gemini_tiered_model_for_agent("AGENT-68-ASSEMBLY") == "gemini-4-carbon"
+    assert gemini_tiered_model_for_agent("AGENT-48-PLATFORM") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-52-ACCESSIBILITY") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-53-LOCALIZATION") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-58-MOBILE") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-59-INTEGRATION") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-65-VB") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-66-PASCAL") == "gemini-4-helium"
+    assert gemini_tiered_model_for_agent("AGENT-45-DATABASE") == "gemini-4-neon"
+    assert gemini_tiered_model_for_agent("AGENT-51-DOCUMENTATION") == "gemini-4-hydrogen"
+
+    assert openai_tiered_model_for_agent("AGENT-68-ASSEMBLY") == "gpt-6.3-astra"
+    assert openai_tiered_model_for_agent("AGENT-48-PLATFORM") == "gpt-6.1-terra"
+    assert openai_tiered_model_for_agent("AGENT-45-DATABASE") == "gpt-6.2-sol"
+    assert openai_tiered_model_for_agent("AGENT-51-DOCUMENTATION") == "gpt-6-luna"
+
+    assert claude_tiered_model_for_agent("AGENT-68-ASSEMBLY") == "claude-fable-5-2"
+    assert claude_tiered_model_for_agent("AGENT-48-PLATFORM") == "claude-sonnet-5-5"
+    assert claude_tiered_model_for_agent("AGENT-45-DATABASE") == "claude-opus-5-5"
+    assert claude_tiered_model_for_agent("AGENT-51-DOCUMENTATION") == "claude-haiku-5-5"
+
+    tok_oa = cfg.current_vault_secrets.set({"llm_provider": "openai", "llm_model": "openai-tiered"})
+    try:
+        oa_snap = build_agent_integrations_snapshot()
+    finally:
+        cfg.current_vault_secrets.reset(tok_oa)
+    assert oa_snap["llm_model_counts"] == {
+        "gpt-6-luna": 12,
+        "gpt-6.1-terra": 7,
+        "gpt-6.2-sol": 38,
+        "gpt-6.3-astra": 13,
+    }
+
+    tok_cl = cfg.current_vault_secrets.set({"llm_provider": "anthropic", "llm_model": "claude-tiered"})
+    try:
+        cl_snap = build_agent_integrations_snapshot()
+    finally:
+        cfg.current_vault_secrets.reset(tok_cl)
+    assert cl_snap["llm_model_counts"] == {
+        "claude-fable-5-2": 13,
+        "claude-haiku-5-5": 12,
+        "claude-opus-5-5": 38,
+        "claude-sonnet-5-5": 7,
+    }
+
+
+@pytest.mark.parametrize(
+    ("sender", "method", "corr_suffix", "expected_kind"),
+    [
+        ("AGENT-60-VALIDATOR", "requirement_validation", "-requirement-validation", "requirement_validation"),
+        ("AGENT-50-REVIEWER", "code_review", "-code-review", "code_review"),
+        ("AGENT-62-PODE-AUDIT", "pod_e_traceability", "-pod-e-traceability", "pod_e_traceability"),
+    ],
+)
+def test_support_delta_verdicts_isolated_from_edcp_pod_audit_gate(
+    monkeypatch,
+    sender: str,
+    method: str,
+    corr_suffix: str,
+    expected_kind: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from orchestrator import main as main_mod
+    from orchestrator import storage as storage_mod
+
+    fake_settings = SimpleNamespace(event_driven_control_plane_enabled=True)
+    main_mod.app.state.settings = fake_settings
+    saved_meta: dict[str, object] = {
+        main_mod.DELTA_AUDIT_GATE_KEY: {"audit_result": "pass", "passed": True}
+    }
+    fake_mission = SimpleNamespace(mission_id="mission-iso", metadata=saved_meta)
+
+    monkeypatch.setattr(storage_mod, "fetch_mission", lambda _s, _mid: fake_mission)
+
+    def _update(_s: object, _mid: str, meta: dict[str, object]) -> object:
+        saved_meta.clear()
+        saved_meta.update(meta)
+        return fake_mission
+
+    monkeypatch.setattr(storage_mod, "update_mission_metadata", _update)
+    asyncio.run(
+        main_mod._handle_delta_audit_verdict(
+            {
+                "sender": sender,
+                "correlation_id": f"delta-mission-iso{corr_suffix}",
+                "payload": {
+                    "content": {
+                        "audit_result": "fail",
+                        "verification_method": method,
+                        "tolerance_score": 0.2,
+                        "findings": {"mission_id": "mission-iso"},
+                    }
+                },
+            }
+        )
+    )
+    assert saved_meta[main_mod.DELTA_AUDIT_GATE_KEY]["passed"] is True  # type: ignore[index]
+    assert saved_meta["support_delta_verdicts"][expected_kind]["passed"] is False  # type: ignore[index]

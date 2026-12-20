@@ -713,7 +713,7 @@ export default function SettingsPage() {
               {selectedSlotCanChooseModel && selectedModel === "gemini-4-argon" && (
                 <div className="warning-box" role="alert" style={{ marginTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                   <span style={{ fontSize: "0.82rem" }}>
-                    Global override <code>gemini-4-argon</code> disables Gemini 4 Tiered routing (5 Carbon / 27 Neon / 11 Hydrogen).
+                    Global override <code>gemini-4-argon</code> disables Gemini 4 Tiered routing (13 Carbon / 38 Neon / 7 Helium / 12 Hydrogen).
                   </span>
                   <button
                     type="button"

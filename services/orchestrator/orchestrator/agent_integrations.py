@@ -54,6 +54,15 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "fallback_model": "gemini-4-hydrogen",
         "reason": "Gemini 4 Neon — balanced coding depth with 65K output ceiling for PM intake, specialists, pod managers, and testing.",
     },
+    "gemini_helium_prod": {
+        "provider": "gemini",
+        "model": "gemini-4-helium",
+        "mode": "thinking",
+        "thinking_level": "medium",
+        "fallback_provider": "gemini",
+        "fallback_model": "gemini-4-neon",
+        "reason": "Gemini 4 Helium — token-efficient T3 production model ideal for structured domain briefs, portability/a11y/i18n/mobile/integration checklists, and routine legacy discovery.",
+    },
     "gemini_hydrogen_fast": {
         "provider": "gemini",
         "model": "gemini-4-hydrogen",
@@ -195,40 +204,42 @@ _GEMINI_AGENT_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-45-DATABASE": "gemini_neon_build",
     "AGENT-46-MIGRATION": "gemini_carbon_deep",
     "AGENT-47-DATA-MIGRATION": "gemini_neon_build",
-    "AGENT-48-PLATFORM": "gemini_neon_build",
+    "AGENT-48-PLATFORM": "gemini_helium_prod",
     "AGENT-49-PERFORMANCE": "gemini_neon_build",
     "AGENT-50-REVIEWER": "gemini_carbon_deep",
     "AGENT-51-DOCUMENTATION": "gemini_hydrogen_fast",
-    "AGENT-52-ACCESSIBILITY": "gemini_neon_build",
-    "AGENT-53-LOCALIZATION": "gemini_neon_build",
+    "AGENT-52-ACCESSIBILITY": "gemini_helium_prod",
+    "AGENT-53-LOCALIZATION": "gemini_helium_prod",
     "AGENT-54-NETWORK": "gemini_neon_build",
     "AGENT-55-SRE": "gemini_neon_build",
     "AGENT-56-PRIVACY": "gemini_carbon_deep",
     "AGENT-57-GAME": "gemini_neon_build",
-    "AGENT-58-MOBILE": "gemini_neon_build",
-    "AGENT-59-INTEGRATION": "gemini_neon_build",
+    "AGENT-58-MOBILE": "gemini_helium_prod",
+    "AGENT-59-INTEGRATION": "gemini_helium_prod",
     "AGENT-60-VALIDATOR": "gemini_carbon_deep",
     "AGENT-61-PODE-MGR": "gemini_carbon_deep",
     "AGENT-62-PODE-AUDIT": "gemini_carbon_deep",
     "AGENT-63-COBOL": "gemini_neon_build",
     "AGENT-64-FORTRAN": "gemini_neon_build",
-    "AGENT-65-VB": "gemini_neon_build",
-    "AGENT-66-PASCAL": "gemini_neon_build",
+    "AGENT-65-VB": "gemini_helium_prod",
+    "AGENT-66-PASCAL": "gemini_helium_prod",
     "AGENT-67-RPG": "gemini_neon_build",
-    "AGENT-68-ASSEMBLY": "gemini_neon_build",
+    "AGENT-68-ASSEMBLY": "gemini_carbon_deep",
     "AGENT-69-ADA": "gemini_neon_build",
     "AGENT-70-MAINFRAME": "gemini_neon_build",
 }
 
 
 def _tier_key_for_agent(agent_id: str) -> str:
-    """Return canonical role tier ('flagship' | 'advanced' | 'economy') for *agent_id*."""
+    """Return canonical role tier ('flagship' | 'advanced' | 'production' | 'economy') for *agent_id*."""
     key = str(agent_id or "").strip().upper()
     if key.startswith("AGENT-SPECIALIST"):
         return "advanced"
     profile_key = _GEMINI_AGENT_PROFILE_MAP.get(key, "gemini_neon_build")
     if profile_key == "gemini_carbon_deep":
         return "flagship"
+    if profile_key == "gemini_helium_prod":
+        return "production"
     if profile_key == "gemini_hydrogen_fast":
         return "economy"
     return "advanced"
@@ -239,6 +250,8 @@ def gemini_tiered_model_for_agent(agent_id: str) -> str:
     tier = _tier_key_for_agent(agent_id)
     if tier == "flagship":
         return "gemini-4-carbon"
+    if tier == "production":
+        return "gemini-4-helium"
     if tier == "economy":
         return "gemini-4-hydrogen"
     return "gemini-4-neon"
@@ -249,6 +262,8 @@ def openai_tiered_model_for_agent(agent_id: str) -> str:
     tier = _tier_key_for_agent(agent_id)
     if tier == "flagship":
         return "gpt-6.3-astra"
+    if tier == "production":
+        return "gpt-6.1-terra"
     if tier == "economy":
         return "gpt-6-luna"
     return "gpt-6.2-sol"
@@ -259,6 +274,8 @@ def claude_tiered_model_for_agent(agent_id: str) -> str:
     tier = _tier_key_for_agent(agent_id)
     if tier == "flagship":
         return "claude-fable-5-2"
+    if tier == "production":
+        return "claude-sonnet-5-5"
     if tier == "economy":
         return "claude-haiku-5-5"
     return "claude-opus-5-5"
@@ -320,27 +337,27 @@ _AGENT_LLM_PROFILE_MAP: Final[dict[str, str]] = {
     "AGENT-45-DATABASE": "openai_codegen",
     "AGENT-46-MIGRATION": "openai_deep_audit",
     "AGENT-47-DATA-MIGRATION": "openai_codegen",
-    "AGENT-48-PLATFORM": "openai_codegen",
+    "AGENT-48-PLATFORM": "openai_audit",
     "AGENT-49-PERFORMANCE": "openai_codegen",
     "AGENT-50-REVIEWER": "openai_deep_audit",
     "AGENT-51-DOCUMENTATION": "openai_instant_ops",
-    "AGENT-52-ACCESSIBILITY": "openai_codegen",
-    "AGENT-53-LOCALIZATION": "openai_codegen",
+    "AGENT-52-ACCESSIBILITY": "openai_audit",
+    "AGENT-53-LOCALIZATION": "openai_audit",
     "AGENT-54-NETWORK": "openai_codegen",
     "AGENT-55-SRE": "openai_codegen",
     "AGENT-56-PRIVACY": "openai_deep_audit",
     "AGENT-57-GAME": "openai_codegen",
-    "AGENT-58-MOBILE": "openai_codegen",
-    "AGENT-59-INTEGRATION": "openai_codegen",
+    "AGENT-58-MOBILE": "openai_audit",
+    "AGENT-59-INTEGRATION": "openai_audit",
     "AGENT-60-VALIDATOR": "openai_deep_audit",
     "AGENT-61-PODE-MGR": "openai_deep_audit",
     "AGENT-62-PODE-AUDIT": "openai_deep_audit",
     "AGENT-63-COBOL": "openai_codegen",
     "AGENT-64-FORTRAN": "openai_codegen",
-    "AGENT-65-VB": "openai_codegen",
-    "AGENT-66-PASCAL": "openai_codegen",
+    "AGENT-65-VB": "openai_audit",
+    "AGENT-66-PASCAL": "openai_audit",
     "AGENT-67-RPG": "openai_codegen",
-    "AGENT-68-ASSEMBLY": "openai_codegen",
+    "AGENT-68-ASSEMBLY": "openai_deep_audit",
     "AGENT-69-ADA": "openai_codegen",
     "AGENT-70-MAINFRAME": "openai_codegen",
 }
@@ -354,7 +371,61 @@ def _pod_topic(agent: AgentDefinition) -> str | None:
     return _POD_TOPICS.get(_normalize_pod_key(agent.pod))
 
 
+_EXPANDED_PROTOCOLS_BY_SHORT_CODE: Final[dict[str, list[str]]] = {
+    "ARCHITECT": ["alpha", "beta", "sigma", "rho"],
+    "DATA-MIGRATION": ["delta", "sigma", "rho"],
+    "PERFORMANCE": ["delta", "sigma", "rho"],
+    "REVIEWER": ["delta", "sigma", "rho"],
+    "PRIVACY": ["delta", "sigma", "rho"],
+    "VALIDATOR": ["delta", "sigma", "rho"],
+    "DATABASE": ["beta", "delta", "sigma", "rho"],
+    "MIGRATION": ["beta", "delta", "sigma", "rho"],
+    "PLATFORM": ["beta", "delta", "sigma", "rho"],
+    "NETWORK": ["beta", "delta", "sigma", "rho"],
+    "GAME": ["beta", "delta", "sigma", "rho"],
+    "INTEGRATION": ["beta", "delta", "sigma", "rho"],
+    "ACCESSIBILITY": ["omega", "beta", "delta", "sigma"],
+    "LOCALIZATION": ["omega", "beta", "delta", "sigma"],
+    "MOBILE": ["omega", "beta", "delta", "sigma"],
+    "DOCUMENTATION": ["sigma", "omega", "rho"],
+    "SRE": ["rho", "delta", "sigma"],
+    "PODE-MGR": ["alpha", "beta", "delta", "sigma", "rho"],
+    "PODE-AUDIT": ["delta", "sigma", "rho"],
+    "COBOL": ["beta", "delta", "sigma", "rho"],
+    "FORTRAN": ["beta", "delta", "sigma", "rho"],
+    "VB": ["beta", "delta", "sigma", "rho"],
+    "PASCAL": ["beta", "delta", "sigma", "rho"],
+    "RPG": ["beta", "delta", "sigma", "rho"],
+    "ASSEMBLY": ["beta", "delta", "sigma", "rho"],
+    "ADA": ["beta", "delta", "sigma", "rho"],
+    "MAINFRAME": ["beta", "delta", "sigma", "rho"],
+}
+
+_EXPANDED_TOPICS_BY_SHORT_CODE: Final[dict[str, tuple[set[str], set[str]]]] = {
+    "ARCHITECT": ({"architecture.blueprint.ready"}, {"mission.state.running"}),
+    "DATABASE": ({"schema.contract.ready"}, {"architecture.blueprint.ready", "mission.state.running"}),
+    "MIGRATION": ({"migration.plan.ready"}, {"legacy.discovery.ready", "mission.state.running"}),
+    "DATA-MIGRATION": ({"data.reconciliation.report"}, {"schema.contract.ready", "mission.state.verified"}),
+    "PLATFORM": ({"platform.portability.matrix"}, {"architecture.blueprint.ready", "mission.state.running"}),
+    "PERFORMANCE": ({"performance.benchmark.report"}, {"runtime.qc.report", "mission.state.verified"}),
+    "REVIEWER": ({"code.review.verdict"}, {"artifact.rir.verified", "mission.state.verified"}),
+    "DOCUMENTATION": ({"documentation.runbook.verified"}, {"mission.state.verified", "mission.state.complete"}),
+    "ACCESSIBILITY": ({"accessibility.wcag.brief"}, {"mission.state.running"}),
+    "LOCALIZATION": ({"localization.i18n.brief"}, {"mission.state.running"}),
+    "NETWORK": ({"network.boundary.spec"}, {"architecture.blueprint.ready", "mission.state.running"}),
+    "SRE": ({"sre.readiness.report"}, {"runtime.qc.report", "mission.state.verified"}),
+    "PRIVACY": ({"privacy.governance.verdict"}, {"mission.state.running", "mission.state.verified"}),
+    "GAME": ({"game.simulation.brief"}, {"mission.state.running"}),
+    "MOBILE": ({"mobile.lifecycle.brief"}, {"mission.state.running"}),
+    "INTEGRATION": ({"integration.contract.brief"}, {"architecture.blueprint.ready", "mission.state.running"}),
+    "VALIDATOR": ({"requirement.validation.verdict"}, {"runtime.qc.verdict", "code.review.verdict", "mission.state.verified"}),
+}
+
+
 def _protocols_for_agent(agent: AgentDefinition) -> list[str]:
+    expanded = _EXPANDED_PROTOCOLS_BY_SHORT_CODE.get(agent.short_code)
+    if expanded is not None:
+        return list(expanded)
     if agent.category == "interface":
         return ["alpha", "omega", "rho"]
     if agent.category == "executive":
@@ -362,6 +433,10 @@ def _protocols_for_agent(agent: AgentDefinition) -> list[str]:
     if agent.category == "support":
         if agent.short_code == "BROKER":
             return ["omega", "rho"]
+        if agent.short_code in {"SECURITY", "COMPLIANCE", "TESTER", "DEPABS", "RQCA"}:
+            return ["delta", "omega", "rho", "sigma"]
+        if agent.short_code == "AUDIO":
+            return ["beta", "omega", "rho", "sigma"]
         if agent.short_code == "IS":
             return ["omega", "rho", "sigma"]
         return ["omega", "rho", "sigma"]
@@ -425,6 +500,10 @@ def _topic_bindings_for_agent(agent: AgentDefinition) -> dict[str, list[str]]:
         elif agent.short_code == "RQCA":
             consume.update({"mission.state.verified", "mission.state.complete"})
             publish.update({"runtime.qc.report", "runtime.qc.verdict"})
+        elif agent.short_code in _EXPANDED_TOPICS_BY_SHORT_CODE:
+            exp_pub, exp_con = _EXPANDED_TOPICS_BY_SHORT_CODE[agent.short_code]
+            publish.update(exp_pub)
+            consume.update(exp_con)
     elif agent.category == "pod_manager":
         if pod_topic:
             consume.add(pod_topic)
@@ -435,6 +514,16 @@ def _topic_bindings_for_agent(agent: AgentDefinition) -> dict[str, list[str]]:
             consume.add(pod_topic)
         consume.add("artifact.rir.submitted")
         publish.update({"artifact.rir.verified", "artifact.rir.rejected"})
+    elif agent.category == "legacy_analyst":
+        if agent.short_code == "PODE-MGR":
+            consume.update({"mission.state.running", "legacy.discovery.submitted"})
+            publish.update({"cluster.assigned.podE", "legacy.discovery.ready"})
+        elif agent.short_code == "PODE-AUDIT":
+            consume.add("legacy.discovery.submitted")
+            publish.update({"legacy.traceability.verified", "legacy.traceability.flagged"})
+        else:
+            consume.update({"cluster.assigned.podE", "mission.state.running"})
+            publish.add("legacy.discovery.submitted")
     elif agent.category == "specialist":
         if pod_topic:
             consume.add(pod_topic)
@@ -467,7 +556,12 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
         },
     ]
 
-    if agent.category in {"specialist", "pod_manager", "pod_audit", "legacy_analyst"} or agent.short_code == "IS":
+    expanded_support_codes = set(_EXPANDED_TOPICS_BY_SHORT_CODE.keys())
+    if (
+        agent.category in {"specialist", "pod_manager", "pod_audit", "legacy_analyst"}
+        or agent.short_code == "IS"
+        or agent.short_code in expanded_support_codes
+    ):
         stores.append(
             {
                 "name": "qdrant",
@@ -487,7 +581,10 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
             }
         )
 
-    if agent.short_code in {"IS", "SECURITY", "COMPLIANCE", "PRIVACY", "VALIDATOR"} or agent.category in {"pod_audit", "legacy_analyst"}:
+    if (
+        agent.short_code in {"IS", "SECURITY", "COMPLIANCE", "ARCHITECT", "DATABASE", "MIGRATION", "NETWORK", "REVIEWER", "PRIVACY", "VALIDATOR"}
+        or agent.category in {"pod_audit", "legacy_analyst"}
+    ):
         stores.append(
             {
                 "name": "neo4j",
@@ -499,7 +596,11 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
             }
         )
 
-    new_artifact_agents = {"VC", "DEPLOY", "TESTER", "DEPABS", "TESTDATA", "RQCA", "VALIDATOR", "DOCUMENTATION", "DATA-MIGRATION"}
+    new_artifact_agents = {
+        "VC", "DEPLOY", "TESTER", "DEPABS", "TESTDATA", "RQCA",
+        "ARCHITECT", "MIGRATION", "DATA-MIGRATION", "PERFORMANCE",
+        "REVIEWER", "DOCUMENTATION", "SRE", "PRIVACY", "VALIDATOR",
+    }
     if agent.short_code in new_artifact_agents or agent.category in {"pod_manager", "pod_audit", "legacy_analyst"}:
         stores.append(
             {
@@ -589,28 +690,32 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
         recommendation["rank"] = "primary"
         return recommendation
     if vault_provider == "openai" and vault_model.lower() in _OPENAI_TIERED_SENTINELS:
+        tier_key = _tier_key_for_agent(agent.agent_id)
         tier_model = openai_tiered_model_for_agent(agent.agent_id)
+        effort = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
         return {
             "provider": "openai",
             "model": tier_model,
             "mode": "thinking",
-            "reasoning_effort": "low" if tier_model == "gpt-6-luna" else "high",
+            "reasoning_effort": effort,
             "fallback_provider": "openai",
             "fallback_model": "gpt-6.2-sol" if tier_model != "gpt-6.2-sol" else "gpt-6-luna",
-            "profile": f"openai_tiered_{_tier_key_for_agent(agent.agent_id)}",
+            "profile": f"openai_tiered_{tier_key}",
             "rank": "primary",
             "reason": f"OpenAI Tiered routing assigned {tier_model} for {agent.agent_id}.",
         }
     if vault_provider == "anthropic" and vault_model.lower() in _CLAUDE_TIERED_SENTINELS:
+        tier_key = _tier_key_for_agent(agent.agent_id)
         tier_model = claude_tiered_model_for_agent(agent.agent_id)
+        level = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
         return {
             "provider": "anthropic",
             "model": tier_model,
             "mode": "thinking",
-            "thinking_level": "low" if tier_model == "claude-haiku-5-5" else "high",
+            "thinking_level": level,
             "fallback_provider": "anthropic",
             "fallback_model": "claude-opus-5-5" if tier_model != "claude-opus-5-5" else "claude-haiku-5-5",
-            "profile": f"claude_tiered_{_tier_key_for_agent(agent.agent_id)}",
+            "profile": f"claude_tiered_{tier_key}",
             "rank": "primary",
             "reason": f"Claude Tiered routing assigned {tier_model} for {agent.agent_id}.",
         }
@@ -646,6 +751,7 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
             mapping = {
                 "gemini_carbon_deep": "openai_deep_audit",
                 "gemini_neon_build": "openai_codegen",
+                "gemini_helium_prod": "openai_audit",
                 "gemini_hydrogen_fast": "openai_instant_ops",
                 "gemini_ops_fast": "openai_instant_ops",
                 "gemini_ops_balanced": "openai_exec",

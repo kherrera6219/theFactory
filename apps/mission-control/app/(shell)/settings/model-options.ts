@@ -34,26 +34,26 @@ export const ROUTING_PRESETS = ["Gemini Tiered", "OpenAI Tiered", "Claude Tiered
 
 export const MODEL_OPTIONS: ModelOption[] = [
   {
-    label: "Gemini 4 Tiered (Carbon / Neon / Hydrogen)",
+    label: "Gemini 4 Tiered (Carbon / Neon / Helium / Hydrogen)",
     provider: "gemini",
     model: "gemini-4-tiered",
-    endpoint: "Role-tiered: Carbon (12) · Neon (46) · Hydrogen (12)",
+    endpoint: "Role-tiered: Carbon (13) · Neon (38) · Helium (7) · Hydrogen (12)",
     tier: "Preset",
     effort: "high",
   },
   {
-    label: "OpenAI Tiered (Astra / Sol / Luna)",
+    label: "OpenAI Tiered (Astra / Sol / Terra / Luna)",
     provider: "openai",
     model: "openai-tiered",
-    endpoint: "Role-tiered: Astra (12) · Sol (46) · Luna (12)",
+    endpoint: "Role-tiered: Astra (13) · Sol (38) · Terra (7) · Luna (12)",
     tier: "Preset",
     effort: "high",
   },
   {
-    label: "Claude Tiered (Fable / Opus / Haiku)",
+    label: "Claude Tiered (Fable / Opus / Sonnet / Haiku)",
     provider: "anthropic",
     model: "claude-tiered",
-    endpoint: "Role-tiered: Fable (12) · Opus (46) · Haiku (12)",
+    endpoint: "Role-tiered: Fable (13) · Opus (38) · Sonnet (7) · Haiku (12)",
     tier: "Preset",
     effort: "high",
   },
@@ -187,6 +187,17 @@ const GEMINI_CARBON_AGENT_IDS = new Set([
   "AGENT-60-VALIDATOR",
   "AGENT-61-PODE-MGR",
   "AGENT-62-PODE-AUDIT",
+  "AGENT-68-ASSEMBLY",
+]);
+
+const GEMINI_HELIUM_AGENT_IDS = new Set([
+  "AGENT-48-PLATFORM",
+  "AGENT-52-ACCESSIBILITY",
+  "AGENT-53-LOCALIZATION",
+  "AGENT-58-MOBILE",
+  "AGENT-59-INTEGRATION",
+  "AGENT-65-VB",
+  "AGENT-66-PASCAL",
 ]);
 
 const GEMINI_HYDROGEN_AGENT_IDS = new Set([
@@ -287,7 +298,9 @@ export const STATIC_AGENT_SLOTS: Array<{
   provider: "gemini",
   model: GEMINI_CARBON_AGENT_IDS.has(agentId)
     ? "gemini-4-carbon"
-    : GEMINI_HYDROGEN_AGENT_IDS.has(agentId)
-      ? "gemini-4-hydrogen"
-      : "gemini-4-neon",
+    : GEMINI_HELIUM_AGENT_IDS.has(agentId)
+      ? "gemini-4-helium"
+      : GEMINI_HYDROGEN_AGENT_IDS.has(agentId)
+        ? "gemini-4-hydrogen"
+        : "gemini-4-neon",
 }));

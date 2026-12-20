@@ -88,11 +88,12 @@ def test_agent_model_inventory_defaults_to_gemini_flash(monkeypatch) -> None:
         for record in snapshot.get("agents", [])
         if isinstance(record, dict)
     }
-    assert models == {"gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"}
+    assert models == {"gemini-4-carbon", "gemini-4-neon", "gemini-4-helium", "gemini-4-hydrogen"}
     assert snapshot.get("llm_model_counts") == {
-        "gemini-4-carbon": 12,
+        "gemini-4-carbon": 13,
+        "gemini-4-helium": 7,
         "gemini-4-hydrogen": 12,
-        "gemini-4-neon": 46,
+        "gemini-4-neon": 38,
     }
     assert "gpt-5.2-codex" not in models
 

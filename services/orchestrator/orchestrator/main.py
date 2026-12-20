@@ -453,13 +453,38 @@ async def _handle_delta_audit_verdict(message: dict[str, Any]) -> None:
         "consumed_at": datetime.now(UTC).isoformat(),
         "correlation_id": corr_id or None,
     }
-    # Keep non-pod-audit Support Ring verdicts (security-qc / visual-qc) isolated
-    # so they never clobber the pod-audit DELTA_AUDIT_GATE_KEY used by EDCP-02a.
+    # Keep non-pod-audit Support Ring & Pod E verdicts isolated so they never
+    # clobber the pod-audit DELTA_AUDIT_GATE_KEY used by EDCP-02a.
+    sender = str(
+        message.get("sender")
+        or envelope.get("sender")
+        or payload.get("sender")
+        or ""
+    ).strip().upper()
+    _POD_AUDITOR_IDS = {
+        "AGENT-13-PODA-AUDIT",
+        "AGENT-19-PODB-AUDIT",
+        "AGENT-25-PODC-AUDIT",
+        "AGENT-31-PODD-AUDIT",
+    }
+    _SUPPORT_DELTA_METHODS = (
+        ("security_qc", "-security-qc"),
+        ("visual_qc", "-visual-qc"),
+        ("requirement_validation", "-requirement-validation"),
+        ("code_review", "-code-review"),
+        ("pod_e_traceability", "-pod-e-traceability"),
+        ("privacy_audit", "-privacy-audit"),
+        ("data_migration", "-data-migration"),
+        ("performance_audit", "-performance-audit"),
+        ("sre_audit", "-sre-audit"),
+    )
     support_kind: str | None = None
-    if corr_id.endswith("-security-qc") or verification_method == "security_qc":
-        support_kind = "security_qc"
-    elif corr_id.endswith("-visual-qc") or verification_method == "visual_qc":
-        support_kind = "visual_qc"
+    for method_key, suffix in _SUPPORT_DELTA_METHODS:
+        if verification_method == method_key or corr_id.endswith(suffix):
+            support_kind = method_key
+            break
+    if support_kind is None and sender and sender not in _POD_AUDITOR_IDS:
+        support_kind = verification_method or sender.lower().replace("-", "_")
     if support_kind is not None:
         support_verdicts = (
             dict(metadata["support_delta_verdicts"])
