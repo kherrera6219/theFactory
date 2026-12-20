@@ -238,11 +238,11 @@ export default function MissionHistoryPage() {
                 <caption className="sr-only">Mission archive with state, type, depth, and creation date</caption>
                 <colgroup>
                   <col />
-                  <col style={{ width: "136px" }} />
-                  <col style={{ width: "116px" }} />
-                  <col style={{ width: "118px" }} />
-                  <col style={{ width: "66px" }} />
-                  <col style={{ width: "136px" }} />
+                  <col style={{ width: "148px" }} />
+                  <col style={{ width: "112px" }} />
+                  <col style={{ width: "112px" }} />
+                  <col style={{ width: "88px" }} />
+                  <col style={{ width: "112px" }} />
                   <col style={{ width: "76px" }} />
                 </colgroup>
                 <thead>
@@ -273,7 +273,7 @@ export default function MissionHistoryPage() {
                         </td>
                         <td
                           title={m.mission_id}
-                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", whiteSpace: "nowrap" }}
                         >
                           <CopyId id={m.mission_id} display={shortMissionId(m.mission_id)} />
                         </td>
@@ -300,7 +300,13 @@ export default function MissionHistoryPage() {
                         >
                           {typeText}
                         </td>
-                        <td className="muted" style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>{m.depth_mode ?? "—"}</td>
+                        <td
+                          className="muted"
+                          title={m.depth_mode ?? "—"}
+                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                        >
+                          {m.depth_mode ?? "—"}
+                        </td>
                         <td className="muted" style={{ padding: "0.45rem 0.35rem", whiteSpace: "normal" }}>{formatDateTime(m.created_at)}</td>
                         <td style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>
                           <Link
