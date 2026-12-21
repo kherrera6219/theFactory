@@ -34,6 +34,25 @@ describe("vault backend", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads updates and clears across separately loaded route modules", async () => {
+    const file = join(tmpdir(), `factory-test-${crypto.randomUUID()}.json`);
+    vi.stubEnv("MISSION_CONTROL_ADMIN_KEY", "a".repeat(64));
+    vi.stubEnv("VAULT_DATA_PATH", file);
+    try {
+      const reader = await importVaultModule();
+      const writer = await importVaultModule();
+      const slot = "AGENT-01-PM-API-KEY";
+      expect(await reader.getVaultSecret(slot)).toBeNull();
+      await writer.upsertVaultSlot(slot, "openai", "sk-example-only");
+      expect(await reader.getVaultSecret(slot)).toBe("sk-example-only");
+      await writer.deleteVaultSlot(slot);
+      expect(await reader.getVaultSecret(slot)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(file, { force: true });
+    }
+  });
+
   it("falls back to in-memory storage when Vault is not configured", async () => {
     const vault = await importVaultModule();
 

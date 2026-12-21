@@ -270,6 +270,7 @@ function bundleExists(dir: string, base: string): boolean {
  * way regardless of whether certs came from the shell script (dev) or here
  * (packaged installer). */
 export function ensureTlsCertificates(certsRoot: string): void {
+  fs.mkdirSync(certsRoot, { recursive: true, mode: 0o700 });
   const postgresDir = path.join(certsRoot, "postgres-certs");
   const redisDir = path.join(certsRoot, "redis-certs");
 
@@ -298,4 +299,14 @@ export function ensureTlsCertificates(certsRoot: string): void {
     });
     writeBundle(redisDir, "redis", bundle);
   }
+}
+
+/** Keep TLS writes out of the application bundle, including machine-wide installs. */
+export function desktopTlsMounts(userData: string) {
+  const root = path.join(userData, "tls");
+  ensureTlsCertificates(root);
+  return {
+    FACTORY_REDIS_CERTS: path.join(root, "redis-certs").replaceAll("\\", "/"),
+    FACTORY_POSTGRES_CERTS: path.join(root, "postgres-certs").replaceAll("\\", "/"),
+  };
 }

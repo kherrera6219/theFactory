@@ -602,12 +602,12 @@ export default function MissionsPage() {
                       >
                         Duplicate
                       </button>
-                      <Link
+                      <a
                         href={`/missions/detail?id=${encodeURIComponent(item.mission_id)}`}
                         className="secondary-button shell-link-button mission-live-link"
                       >
                         Open
-                      </Link>
+                      </a>
                     </div>
                   </div>
                 </li>

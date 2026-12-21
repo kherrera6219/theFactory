@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { PageHeader } from "../../components/page-header";
@@ -84,6 +84,9 @@ export default function RepoImportPage() {
   const router = useRouter();
 
   const [sourceMode, setSourceMode] = useState<"zip" | "local" | "git">("zip");
+  // A file chosen before hydration would bypass the change handler.
+  const [interactive, setInteractive] = useState(false);
+  useEffect(() => setInteractive(true), []);
   const [archiveFile, setArchiveFile] = useState<File | null>(null);
   const [localPath, setLocalPath] = useState("");
   const [gitUrl, setGitUrl] = useState("");
@@ -550,6 +553,7 @@ export default function RepoImportPage() {
             <div className="repo-url-row">
               <input
                 id="repo-archive"
+                disabled={!interactive}
                 type="file"
                 accept=".zip,application/zip"
                 onChange={(event) => {

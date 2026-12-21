@@ -69,10 +69,8 @@ export type LlmProviderKeys = {
 
 /** Reads the bundled .env.example, substitutes every CHANGE_ME_* placeholder
  * with a generated (or, for LLM keys, operator-supplied) value, and writes
- * the result to outputEnvPath. TLS cert paths are NOT parameterized here --
- * the compose file's volume mounts hardcode ./.local/{postgres,redis}-certs
- * relative to the compose file's own directory, so ensureTlsCertificates()
- * must write into that exact location (see main.ts's use of both). */
+ * the result to outputEnvPath. Desktop startup adds private TLS
+ * mount paths to the user environment with upsertEnvValues. */
 export function generateEnvFile(options: {
   templatePath: string;
   outputEnvPath: string;

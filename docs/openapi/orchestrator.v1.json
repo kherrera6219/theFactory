@@ -263,6 +263,28 @@
         "title": "AlertStateUpdate",
         "type": "object"
       },
+      "ApproveRequest": {
+        "properties": {
+          "expected_digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Expected Digest",
+            "type": "string"
+          },
+          "import_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Import Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id",
+          "expected_digest"
+        ],
+        "title": "ApproveRequest",
+        "type": "object"
+      },
       "AuditReportUpsert": {
         "properties": {
           "audit_id": {
@@ -1007,6 +1029,57 @@
         "title": "PodAssignmentUpsert",
         "type": "object"
       },
+      "PreviewRequest": {
+        "properties": {
+          "owner": {
+            "default": "default",
+            "maxLength": 128,
+            "title": "Owner",
+            "type": "string"
+          },
+          "pack_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Pack Name",
+            "type": "string"
+          },
+          "scope": {
+            "default": "organization",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack_name"
+        ],
+        "title": "PreviewRequest",
+        "type": "object"
+      },
+      "ProcessJobsRequest": {
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          }
+        },
+        "title": "ProcessJobsRequest",
+        "type": "object"
+      },
       "ProjectDecisionCreate": {
         "properties": {
           "decision_key": {
@@ -1171,6 +1244,115 @@
         "title": "ProjectVersionRestoreRequest",
         "type": "object"
       },
+      "PublishRequest": {
+        "properties": {
+          "expected_digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Expected Digest",
+            "type": "string"
+          },
+          "expected_generation": {
+            "minimum": 0.0,
+            "title": "Expected Generation",
+            "type": "integer"
+          },
+          "import_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Import Id",
+            "type": "string"
+          },
+          "policy": {
+            "default": "local_first",
+            "maxLength": 64,
+            "title": "Policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "import_id",
+          "expected_generation",
+          "expected_digest"
+        ],
+        "title": "PublishRequest",
+        "type": "object"
+      },
+      "QueryRequest": {
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "language": {
+            "default": "general",
+            "maxLength": 32,
+            "title": "Language",
+            "type": "string"
+          },
+          "owner": {
+            "default": "default",
+            "maxLength": 128,
+            "title": "Owner",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "review_import_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Import Id"
+          },
+          "scope": {
+            "default": "organization",
+            "title": "Scope",
+            "type": "string"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
+          "top_k": {
+            "default": 5,
+            "maximum": 25.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "QueryRequest",
+        "type": "object"
+      },
       "RepoImportIndexUpsert": {
         "description": "Repo ZIP Import Phase 6 payload \u2014 bounded manifest/summary/chunk\nrecords built by Mission Control from the operator's already-reviewed\nfile selection (see docs/REPO_ZIP_IMPORT_MIGRATION_PLAN.md).",
         "properties": {
@@ -1280,6 +1462,163 @@
           "summary"
         ],
         "title": "ReviewApprovalUpsert",
+        "type": "object"
+      },
+      "RevokeRequest": {
+        "properties": {
+          "doc_version_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Version Id"
+          },
+          "pack_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Pack Key",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision Id"
+          }
+        },
+        "required": [
+          "pack_key",
+          "reason"
+        ],
+        "title": "RevokeRequest",
+        "type": "object"
+      },
+      "RollbackRequest": {
+        "properties": {
+          "expected_generation": {
+            "minimum": 0.0,
+            "title": "Expected Generation",
+            "type": "integer"
+          },
+          "pack_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Pack Key",
+            "type": "string"
+          },
+          "reason": {
+            "default": "operator rollback",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
+          "target_revision_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Target Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack_key",
+          "target_revision_id",
+          "expected_generation"
+        ],
+        "title": "RollbackRequest",
+        "type": "object"
+      },
+      "StageRequest": {
+        "properties": {
+          "expected_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Digest"
+          },
+          "expected_generation": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Expected Generation",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "owner": {
+            "default": "default",
+            "maxLength": 128,
+            "title": "Owner",
+            "type": "string"
+          },
+          "pack_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Pack Name",
+            "type": "string"
+          },
+          "scope": {
+            "default": "organization",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack_name",
+          "idempotency_key"
+        ],
+        "title": "StageRequest",
+        "type": "object"
+      },
+      "UploadRequest": {
+        "properties": {
+          "archive_b64": {
+            "maxLength": 15000000,
+            "minLength": 1,
+            "title": "Archive B64",
+            "type": "string"
+          },
+          "pack_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Name"
+          }
+        },
+        "required": [
+          "archive_b64"
+        ],
+        "title": "UploadRequest",
         "type": "object"
       },
       "ValidationError": {
@@ -1628,6 +1967,686 @@
           }
         },
         "summary": "Upsert Knowledge"
+      }
+    },
+    "/internal/knowledge-packs": {
+      "get": {
+        "operationId": "list_knowledge_packs_internal_knowledge_packs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Knowledge Packs Internal Knowledge Packs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Knowledge Packs",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/approve": {
+      "post": {
+        "operationId": "approve_knowledge_pack_internal_knowledge_packs_approve_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Knowledge Pack Internal Knowledge Packs Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/jobs/process": {
+      "post": {
+        "operationId": "process_knowledge_pack_jobs_internal_knowledge_packs_jobs_process_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessJobsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Process Knowledge Pack Jobs Internal Knowledge Packs Jobs Process Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Process Knowledge Pack Jobs",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/preview": {
+      "post": {
+        "operationId": "preview_knowledge_pack_internal_knowledge_packs_preview_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Knowledge Pack Internal Knowledge Packs Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/publish": {
+      "post": {
+        "operationId": "publish_knowledge_pack_internal_knowledge_packs_publish_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Publish Knowledge Pack Internal Knowledge Packs Publish Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/query": {
+      "post": {
+        "operationId": "query_knowledge_packs_internal_knowledge_packs_query_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Query Knowledge Packs Internal Knowledge Packs Query Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Knowledge Packs",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/revoke": {
+      "post": {
+        "operationId": "revoke_knowledge_pack_internal_knowledge_packs_revoke_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revoke Knowledge Pack Internal Knowledge Packs Revoke Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/rollback": {
+      "post": {
+        "operationId": "rollback_knowledge_pack_internal_knowledge_packs_rollback_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rollback Knowledge Pack Internal Knowledge Packs Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/stage": {
+      "post": {
+        "operationId": "stage_knowledge_pack_internal_knowledge_packs_stage_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Stage Knowledge Pack Internal Knowledge Packs Stage Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/upload": {
+      "post": {
+        "operationId": "upload_knowledge_pack_internal_knowledge_packs_upload_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Upload Knowledge Pack Internal Knowledge Packs Upload Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Knowledge Pack",
+        "tags": [
+          "knowledge-packs"
+        ]
+      }
+    },
+    "/internal/knowledge-packs/{pack_name}/revisions": {
+      "get": {
+        "operationId": "get_knowledge_pack_revisions_internal_knowledge_packs__pack_name__revisions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pack_name",
+            "required": true,
+            "schema": {
+              "title": "Pack Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "organization",
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "default": "default",
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Knowledge Pack Revisions Internal Knowledge Packs  Pack Name  Revisions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Knowledge Pack Revisions",
+        "tags": [
+          "knowledge-packs"
+        ]
       }
     },
     "/internal/logicnodes": {

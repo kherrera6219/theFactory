@@ -8,7 +8,7 @@ import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater";  // version IPC only — auto-update disabled
 import { installCrashHandlers, generateDiagnostics, recordProcessIncident } from "./diagnostics";
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
-import { ensureTlsCertificates } from "./tls-certs";
+import { desktopTlsMounts } from "./tls-certs";
 import { generateEnvFile, releaseModelDefaults, upsertEnvValues, type LlmProviderKeys } from "./env-generator";
 import {
   SETUP_WIZARD_CHANNELS,
@@ -492,7 +492,7 @@ async function ensureBackendConfigured(): Promise<string | null> {
     stepReport("configure", "Generated a private configuration with fresh secrets.", 0.5);
   }
 
-  ensureTlsCertificates(path.join(deployDir, ".local"));
+  const tlsMounts = desktopTlsMounts(app.getPath("userData"));
   const sandboxWorkspace = path.join(app.getPath("userData"), "sandbox-workspace");
   fs.mkdirSync(sandboxWorkspace, { recursive: true });
   const sandboxDeps = path.join(sandboxWorkspace, "dep-cache");
@@ -518,6 +518,7 @@ async function ensureBackendConfigured(): Promise<string | null> {
     SANDBOX_DEPS_HOST_ROOT: sandboxDeps,
     MISSION_OUTPUT_HOST_ROOT: missionOutput,
     COMPOSE_PROJECT_DIR: deployDir,
+    ...tlsMounts,
     // Model defaults ship with the release; refresh them like the image tag.
     ...(fs.existsSync(templatePath) ? releaseModelDefaults(templatePath) : {}),
   });

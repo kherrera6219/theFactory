@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   isElectron,
   electronGetAppVersion,
@@ -50,6 +50,7 @@ type VaultMutationResponse = {
 };
 
 type VaultTestResponse = {
+  unavailable?: boolean;
   valid?: boolean;
   reason?: string;
   detail?: string;
@@ -152,6 +153,7 @@ export default function SettingsPage() {
   const [slotSearch, setSlotSearch] = useState("");
   const [orchestratorOffline, setOrchestratorOffline] = useState(false);
   // FIX #4: Slide-in edit panel visibility — opens when a row is clicked
+  const slotOperation = useRef(0);
   const [editPanelOpen, setEditPanelOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [runtimeSummary, setRuntimeSummary] = useState<OperationsSummary | null>(null);
@@ -341,7 +343,6 @@ export default function SettingsPage() {
           }),
         });
         setSlotMessage(`Updated model for ${selectedSlot.slotId}.`);
-        setTimeout(() => { setSlotMessage(null); setEditPanelOpen(false); }, 2000);
         await loadVaultAndAgents();
       } catch (requestError) {
         setSlotError(requestError instanceof Error ? requestError.message : "Unable to update slot model.");
@@ -375,8 +376,6 @@ export default function SettingsPage() {
       setSlotMessage(
         targets.length > 1 ? `Saved the key to ${targets.length} agent slots.` : `Saved ${selectedSlot.slotId}.`,
       );
-      // FIX #10: auto-close edit panel on success
-      setTimeout(() => { setSlotMessage(null); setEditPanelOpen(false); }, 2000);
       await loadVaultAndAgents();
     } catch (requestError) {
       setSlotError(requestError instanceof Error ? requestError.message : "Unable to save slot.");
@@ -387,6 +386,7 @@ export default function SettingsPage() {
 
   async function testVaultSlot() {
     if (!selectedSlot) { setSlotError("Select a slot before testing."); return; }
+    const operation = ++slotOperation.current;
     setSlotLoading(true); setSlotError(null); setSlotMessage(null);
     try {
       const payload = await fetchJson<VaultTestResponse>("/api/vault/test", {
@@ -398,11 +398,13 @@ export default function SettingsPage() {
           secret: slotSecretInput.trim().length > 0 ? slotSecretInput.trim() : undefined,
         }),
       });
-      const suffix = payload.live_checked ? " (live provider check)" : " (format check only)";
-      setSlotMessage(
-        (payload.valid ? `Valid: ${payload.reason}` : `Invalid: ${payload.reason}`) + suffix,
-      );
+      if (operation !== slotOperation.current) return;
+      const label = payload.unavailable ? "Verification unavailable"
+        : payload.live_checked ? (payload.valid ? "Provider accepted" : "Provider rejected")
+        : payload.valid ? "Format only (unverified)" : "Invalid format";
+      setSlotMessage(`${label}: ${payload.reason}`);
     } catch (requestError) {
+      if (operation !== slotOperation.current) return;
       setSlotError(requestError instanceof Error ? requestError.message : "Unable to test slot.");
     } finally {
       setSlotLoading(false);
@@ -419,7 +421,6 @@ export default function SettingsPage() {
       });
       setSlotSecretInput("");
       setSlotMessage(`Cleared ${selectedSlot.slotId}.`);
-      setTimeout(() => { setSlotMessage(null); setEditPanelOpen(false); }, 2000);
       await loadVaultAndAgents();
     } catch (requestError) {
       setSlotError(requestError instanceof Error ? requestError.message : "Unable to clear slot.");
@@ -465,6 +466,7 @@ export default function SettingsPage() {
 
   // FIX #4: Open edit panel and scroll to it
   function openEditPanel(slotId: string) {
+    slotOperation.current++;
     const row = rows.find((candidate) => candidate.slotId === slotId);
     setSelectedSlotId(slotId);
     setSelectedModel(modelOptionFor(row?.model).model);
@@ -657,7 +659,7 @@ export default function SettingsPage() {
             <button
               type="button"
               className="secondary-button"
-              onClick={() => { setEditPanelOpen(false); setSlotMessage(null); setSlotError(null); setSlotSecretInput(""); }}
+              onClick={() => { slotOperation.current++; setEditPanelOpen(false); setSlotMessage(null); setSlotError(null); setSlotSecretInput(""); }}
             >
               Close
             </button>

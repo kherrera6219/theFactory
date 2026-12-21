@@ -26,7 +26,7 @@ x-readonly-service-hardening: &readonly-service-hardening
       hard: 65536
 
 x-redis-client-certs: &redis-client-certs
-  - ./.local/redis-certs:/run/redis-certs:ro
+  - ${FACTORY_REDIS_CERTS:-./.local/redis-certs}:/run/redis-certs:ro
 
 x-agent-runtime-env: &agent-runtime-env
   REDIS_URL: rediss://:${REDIS_PASSWORD:-CHANGE_ME_local_dev_redis_password_32chars}@redis:6380/0?ssl_cert_reqs=required&ssl_ca_certs=/run/redis-certs/ca.crt

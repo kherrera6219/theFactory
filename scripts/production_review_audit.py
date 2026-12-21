@@ -206,7 +206,13 @@ def check_compose_environment_profile_controls() -> AuditResult:
         )
     if "agent_service_key_mode: strict" not in prod_compose_text:
         missing_items.append("prod overlay missing strict agent service key mode")
-    if "./.local/redis-certs:/run/redis-certs:ro" not in full_dedicated_compose_text:
+    if not any(
+        mount in full_dedicated_compose_text
+        for mount in (
+            "./.local/redis-certs:/run/redis-certs:ro",
+            "${factory_redis_certs:-./.local/redis-certs}:/run/redis-certs:ro",
+        )
+    ):
         missing_items.append("full dedicated overlay missing redis client cert mount parity")
     if "./redis/certs:/run/redis-certs:ro" in full_dedicated_compose_text:
         missing_items.append("full dedicated overlay still uses stale redis cert mount path")

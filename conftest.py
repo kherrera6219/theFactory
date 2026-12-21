@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
 import os
+import socket
 import sys
 from pathlib import Path
+
+import pytest
 
 # Prevent background OpenTelemetry BatchSpanProcessor threads from attempting
 # network exports to http://jaeger:4318 during unit tests and logging closed-stream
@@ -102,3 +106,46 @@ def pytest_sessionfinish(session, exitstatus: int) -> None:
             f"Test root pollution detected: tests created files/directories directly in repository root: {sorted(leaked)}"
         )
 
+
+
+@pytest.fixture(autouse=True)
+def isolate_unit_network(monkeypatch, request):
+    """Unit tests use fake credentials and transports. Live suites opt in separately."""
+    if request.path.name.startswith("test_live_") and os.getenv("LIVE_STACK_ENABLED", "").lower() in {
+        "1", "true", "yes", "on",
+    }:
+        return
+    for name in (
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+        "KNOWLEDGE_EMBEDDING_API_KEY", "LLM_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    def check_host(host):
+        if isinstance(host, bytes):
+            host = host.decode("ascii")
+        if host in (None, "", "localhost"):
+            return
+        try:
+            if ipaddress.ip_address(host).is_loopback:
+                return
+        except ValueError:
+            pass
+        raise PermissionError("External network disabled in unit tests. Mock the provider transport.")
+
+    resolve = socket.getaddrinfo
+
+    def local_resolve(host, *args, **kwargs):
+        check_host(host)
+        return resolve(host, *args, **kwargs)
+
+    def local_connect(original):
+        def connect(sock, address):
+            if sock.family in (socket.AF_INET, socket.AF_INET6):
+                check_host(address[0])
+            return original(sock, address)
+        return connect
+
+    monkeypatch.setattr(socket, "getaddrinfo", local_resolve)
+    monkeypatch.setattr(socket.socket, "connect", local_connect(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", local_connect(socket.socket.connect_ex))

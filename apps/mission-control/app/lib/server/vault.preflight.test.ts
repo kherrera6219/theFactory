@@ -34,6 +34,23 @@ afterEach(() => {
 });
 
 describe("preflightProviderCall", () => {
+  it("does not treat test-looking key text as provider approval", async () => {
+    const preflight = await loadPreflight();
+    const request = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    global.fetch = request as unknown as typeof fetch;
+    const result = await preflight("openai", "sk-dummy-fixture");
+    expect(request).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ valid: false, live_checked: true });
+  });
+
+  it("rejects mismatched provider formats", async () => {
+    const { testSecret } = await import("./vault");
+    expect(testSecret("openai", "AIzaExampleOnly123456789").valid).toBe(false);
+    expect(testSecret("anthropic", "AIzaExampleOnly123456789").valid).toBe(false);
+    expect(testSecret("openai", "sk-ant-example").valid).toBe(false);
+    expect(testSecret("gemini", "sk-ant-example123456789").valid).toBe(false);
+  });
+
   it("reports OpenAI valid when the models list call succeeds", async () => {
     const preflightProviderCall = await loadPreflight();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
@@ -52,7 +69,15 @@ describe("preflightProviderCall", () => {
     expect(init.headers.Authorization).toBe("Bearer sk-test-key-123456");
   });
 
-  it("reports OpenAI invalid on a non-2xx response", async () => {
+  it.each([429, 503])("does not report provider HTTP %s as an invalid credential", async (status) => {
+    const preflight = await loadPreflight();
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status }) as unknown as typeof fetch;
+    expect(await preflight("openai", "sk-example")).toMatchObject({
+      valid: false, unavailable: true, live_checked: false,
+    });
+  });
+
+  it("reports OpenAI invalid on a 401 response", async () => {
     const preflightProviderCall = await loadPreflight();
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 }) as unknown as typeof fetch;
 

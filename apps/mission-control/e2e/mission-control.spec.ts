@@ -831,8 +831,13 @@ test("settings and vault flows are regression covered", async ({ page }) => {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Saved AGENT-01-PM-API-KEY\./)).toBeVisible();
 
+  await page.route("**/api/vault/test", async (route) => {
+    expect(route.request().postDataJSON().slot_id).toBe("AGENT-01-PM-API-KEY");
+    await route.fulfill({ json: { valid: true, live_checked: true, reason: "Fixture response" } });
+  });
+  await expect(slotRow).not.toContainText("Missing");
   await page.getByRole("button", { name: "Test" }).click();
-  await expect(page.getByText(/Valid:/)).toBeVisible();
+  await expect(page.getByText("Provider accepted: Fixture response")).toBeVisible();
 
   await page.getByRole("button", { name: "Clear" }).click();
   await expect(page.getByText(/Cleared AGENT-01-PM-API-KEY\./)).toBeVisible();
@@ -879,6 +884,7 @@ test("repo intake imports files and hands off to the PM", async ({ page }) => {
     page.getByRole("heading", { name: "Repository Intake and Mission Configuration" }),
   ).toBeVisible();
 
+  await expect(page.getByLabel("Repository ZIP archive")).toBeEnabled();
   await page.getByLabel("Repository ZIP archive").setInputFiles({
     name: "sample-platform.zip",
     mimeType: "application/zip",
@@ -887,6 +893,7 @@ test("repo intake imports files and hands off to the PM", async ({ page }) => {
       { name: "sample-platform-main/apps/mission-control/app/(shell)/repo/page.tsx", content: "\"use client\";\n" },
     ]),
   });
+  await expect(page.getByText(/^sample-platform\.zip -/)).toBeVisible();
   await page.getByRole("button", { name: "Import ZIP" }).click();
 
   await expect(page.getByText(/^Sample Platform/)).toBeVisible();

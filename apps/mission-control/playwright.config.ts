@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const testMissionControlAdminKey =
-  process.env.MISSION_CONTROL_ADMIN_KEY ?? "mission-control-admin-key-for-tests";
+  randomBytes(32).toString("hex");
 const testMissionControlSessionSecret =
   process.env.MISSION_CONTROL_SESSION_SECRET ??
   "mission-control-session-secret-for-tests";
@@ -16,11 +19,16 @@ const webServerEnv = Object.entries(process.env).reduce<Record<string, string>>(
   {},
 );
 
-webServerEnv.MISSION_CONTROL_ADMIN_KEY ??= testMissionControlAdminKey;
+webServerEnv.MISSION_CONTROL_ADMIN_KEY = testMissionControlAdminKey;
+webServerEnv.VAULT_ADDR = "";
+webServerEnv.VAULT_DATA_PATH = join(tmpdir(), `factory-e2e-${randomBytes(12).toString("hex")}.json`);
+for (const provider of ["OPENAI", "GEMINI", "ANTHROPIC"]) {
+  webServerEnv[`${provider}_BASE_URL`] = "http://127.0.0.1:1";
+}
 webServerEnv.MISSION_CONTROL_SESSION_SECRET ??= testMissionControlSessionSecret;
 webServerEnv.MISSION_CONTROL_SESSION_SECURE ??= "false";
-webServerEnv.MISSION_API_BASE_URL = "http://localhost:8100";
-webServerEnv.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8100";
+webServerEnv.MISSION_API_BASE_URL = "http://127.0.0.1:1";
+webServerEnv.NEXT_PUBLIC_API_BASE_URL = "http://127.0.0.1:1";
 
 const reuseExistingServer = process.env.PLAYWRIGHT_REUSE_SERVER === "true";
 

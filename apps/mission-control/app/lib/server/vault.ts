@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -107,8 +107,7 @@ export type VaultSlotRecord = {
 
 // In-memory fallback (no persistence, no encryption)
 const vaultMemory = new Map<string, VaultEntry>();
-// Local encrypted file cache — loaded once on first access
-let localVaultMemory: Map<string, VaultEntry> | null = null;
+
 let cachedVaultToken: CachedToken | null = null;
 
 const VAULT_ADDR = process.env.VAULT_ADDR?.trim() ?? "";
@@ -329,11 +328,14 @@ function writeLocalVaultFile(memory: Map<string, VaultEntry>): void {
   if (!existsSync(/* turbopackIgnore: true */ dir)) {
     mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true, mode: 0o700 });
   }
-  writeFileSync(
-    /* turbopackIgnore: true */ VAULT_DATA_FILE,
-    JSON.stringify({ version: 1, entries }, null, 2),
-    { encoding: "utf8", mode: 0o600 },
-  );
+  const pending = `${VAULT_DATA_FILE}.${randomBytes(12).toString("hex")}.tmp`;
+  try {
+    writeFileSync(pending, JSON.stringify({ version: 1, entries }, null, 2),
+      { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(pending, /* turbopackIgnore: true */ VAULT_DATA_FILE);
+  } finally {
+    rmSync(pending, { force: true });
+  }
   if (process.platform !== "win32") {
     try {
       chmodSync(/* turbopackIgnore: true */ VAULT_DATA_FILE, 0o600);
@@ -343,15 +345,9 @@ function writeLocalVaultFile(memory: Map<string, VaultEntry>): void {
   }
 }
 
-function getLocalVaultMemory(): Map<string, VaultEntry> {
-  if (localVaultMemory === null) {
-    localVaultMemory = readLocalVaultFile();
-  }
-  return localVaultMemory;
-}
-
+// Next route bundles can have distinct module caches. Read one snapshot per operation.
 function localListVaultSlots(): VaultSlotRecord[] {
-  return Array.from(getLocalVaultMemory().values())
+  return Array.from(readLocalVaultFile().values())
     .sort((a, b) => a.slotId.localeCompare(b.slotId))
     .map((item) => toSlotRecord(item, "local-encrypted"));
 }
@@ -369,7 +365,8 @@ function localUpsertVaultSlot(
   }
   const updatedAt = new Date().toISOString();
   const ttlSeconds = DEFAULT_SLOT_TTL_SECONDS;
-  const existing = getLocalVaultMemory().get(normalizedSlot);
+  const memory = readLocalVaultFile();
+  const existing = memory.get(normalizedSlot);
   const normalizedProvider = normalizeProvider(provider);
   const entry: VaultEntry = {
     slotId: normalizedSlot,
@@ -381,8 +378,8 @@ function localUpsertVaultSlot(
     expiresAt: addSeconds(updatedAt, ttlSeconds),
     ttlSeconds,
   };
-  getLocalVaultMemory().set(normalizedSlot, entry);
-  writeLocalVaultFile(getLocalVaultMemory());
+  memory.set(normalizedSlot, entry);
+  writeLocalVaultFile(memory);
   return toSlotRecord(entry, "local-encrypted");
 }
 
@@ -392,7 +389,8 @@ function localUpdateVaultSlotMetadata(
   model?: string,
 ): VaultSlotRecord {
   const normalizedSlot = normalizeSlotId(slotId);
-  const existing = getLocalVaultMemory().get(normalizedSlot);
+  const memory = readLocalVaultFile();
+  const existing = memory.get(normalizedSlot);
   if (!existing || isExpired(existing)) {
     throw new Error("Vault slot does not exist.");
   }
@@ -403,20 +401,21 @@ function localUpdateVaultSlotMetadata(
     model: normalizeModel(model, normalizedProvider),
     updatedAt: new Date().toISOString(),
   };
-  getLocalVaultMemory().set(normalizedSlot, entry);
-  writeLocalVaultFile(getLocalVaultMemory());
+  memory.set(normalizedSlot, entry);
+  writeLocalVaultFile(memory);
   return toSlotRecord(entry, "local-encrypted");
 }
 
 function localDeleteVaultSlot(slotId: string): boolean {
   const normalizedSlot = normalizeSlotId(slotId);
-  const removed = getLocalVaultMemory().delete(normalizedSlot);
-  if (removed) writeLocalVaultFile(getLocalVaultMemory());
+  const memory = readLocalVaultFile();
+  const removed = memory.delete(normalizedSlot);
+  if (removed) writeLocalVaultFile(memory);
   return removed;
 }
 
 function localGetVaultSecret(slotId: string): string | null {
-  const entry = getLocalVaultMemory().get(normalizeSlotId(slotId));
+  const entry = readLocalVaultFile().get(normalizeSlotId(slotId));
   if (!entry || isExpired(entry)) return null;
   return entry.secret;
 }
@@ -832,12 +831,8 @@ export function testSecret(provider: string, secret: string): { valid: boolean; 
   if (candidate.length < 8) {
     return { valid: false, reason: "Secret appears too short." };
   }
-  if (candidate.startsWith("AIza")) {
-    return { valid: true, reason: "Gemini key accepted for cross-model test mode." };
-  }
-
   if (normalizedProvider === "openai") {
-    return candidate.startsWith("sk-")
+    return candidate.startsWith("sk-") && !candidate.startsWith("sk-ant-")
       ? { valid: true, reason: "OpenAI key format looks valid." }
       : { valid: false, reason: "OpenAI keys usually start with sk-." };
   }
@@ -847,7 +842,7 @@ export function testSecret(provider: string, secret: string): { valid: boolean; 
       : { valid: false, reason: "Anthropic keys usually start with sk-ant-." };
   }
   if (normalizedProvider === "gemini") {
-    return candidate.length >= 20
+    return candidate.length >= 20 && !candidate.startsWith("sk-")
       ? { valid: true, reason: "Gemini key format looks valid." }
       : { valid: false, reason: "Gemini key appears too short." };
   }
@@ -869,6 +864,7 @@ const GEMINI_BASE_URL = (process.env.GEMINI_BASE_URL?.trim() || "https://generat
 const PREFLIGHT_TIMEOUT_MS = 8_000;
 
 export type ProviderPreflightResult = {
+  unavailable?: boolean;
   valid: boolean;
   reason: string;
   live_checked: boolean;
@@ -896,18 +892,6 @@ export async function preflightProviderCall(
   const resolvedModel = normalizeModel(model, normalizedProvider);
   const candidate = secret.trim();
 
-  if (/e2e|mock|dummy|fake/i.test(candidate)) {
-    const fmt = testSecret(provider, secret);
-    return {
-      valid: fmt.valid,
-      reason: fmt.valid
-        ? `${normalizedProvider.toUpperCase()} key format looks valid (test mode).`
-        : fmt.reason,
-      live_checked: false,
-    };
-  }
-
-
   try {
 
     if (normalizedProvider === "openai") {
@@ -917,6 +901,10 @@ export async function preflightProviderCall(
       });
       if (response.ok) {
         return { valid: true, reason: "OpenAI accepted the key (models list call succeeded).", live_checked: true };
+      }
+      if (response.status === 429 || response.status >= 500) {
+        return { valid: false, unavailable: true, live_checked: false,
+          reason: `Provider unavailable (HTTP ${response.status}). Retry later.` };
       }
       return {
         valid: false,
@@ -941,6 +929,10 @@ export async function preflightProviderCall(
       });
       if (response.ok) {
         return { valid: true, reason: "Anthropic accepted the key (minimal message call succeeded).", live_checked: true };
+      }
+      if (response.status === 429 || response.status >= 500) {
+        return { valid: false, unavailable: true, live_checked: false,
+          reason: `Provider unavailable (HTTP ${response.status}). Retry later.` };
       }
       return {
         valid: false,
@@ -970,6 +962,10 @@ export async function preflightProviderCall(
       if (response.ok) {
         return { valid: true, reason: "Gemini accepted the key (minimal generateContent call succeeded).", live_checked: true };
       }
+      if (response.status === 429 || response.status >= 500) {
+        return { valid: false, unavailable: true, live_checked: false,
+          reason: `Provider unavailable (HTTP ${response.status}). Retry later.` };
+      }
       return {
         valid: false,
         reason: `Gemini rejected the key or model (HTTP ${response.status}).`,
@@ -993,6 +989,7 @@ export async function preflightProviderCall(
     ).replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]");
     return {
       valid: false,
+      unavailable: true,
       reason: `Unable to reach ${normalizedProvider} to verify the key: ${redactedMessage}.`,
       live_checked: false,
     };

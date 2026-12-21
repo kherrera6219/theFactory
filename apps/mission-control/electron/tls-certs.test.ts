@@ -4,7 +4,7 @@ import os from "os";
 import path from "path";
 import tls from "tls";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensureTlsCertificates } from "./tls-certs";
+import { desktopTlsMounts, ensureTlsCertificates } from "./tls-certs";
 
 const dirs: string[] = [];
 
@@ -13,6 +13,17 @@ afterEach(() => {
 });
 
 describe("ensureTlsCertificates", () => {
+  it("places both desktop mounts below user data and reuses the certificates", () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), "factory user "));
+    dirs.push(userData);
+    const mounts = desktopTlsMounts(userData);
+    for (const folder of Object.values(mounts)) {
+      expect(path.dirname(path.resolve(folder))).toBe(path.resolve(userData, "tls"));
+      expect(fs.existsSync(path.join(folder, "ca.crt"))).toBe(true);
+    }
+    expect(desktopTlsMounts(userData)).toEqual(mounts);
+  });
+
   it("generates valid X.509 v3 CA + leaf bundles for Postgres and Redis using native crypto", () => {
     const certsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hgr-tls-"));
     dirs.push(certsRoot);
