@@ -2,7 +2,7 @@
 
 Document version: 2026.12.21
 Last updated: 2026-12-21
-Status: In progress - 250 decisions mapped, 65 drafted, 185 remaining
+Status: In progress - 250 decisions mapped, 85 drafted, 165 remaining
 Audience: Playbook authors, reviewers and ingestion engineers
 
 ## Scope and ownership
@@ -13,7 +13,7 @@ The [catalog](README.md) contains 96 V1 and 154 V2 drafts. V3 proposes 250 addit
 
 ## Phase sequence
 
-Phases 19-21 have review drafts. Phases 22-33 have [source plans](v3-sources/README.md). Cumulative counts are targets. Start the next round with the Phase 22 inventory adjustment and approval workflow. Check its scope against the Phase 19 read-only pilot and Phase 21 data constraints.
+Phases 19-22 have review drafts. Phases 23-33 have [source plans](v3-sources/README.md). Cumulative counts are targets. The [enterprise workflow walkthrough](../../knowledge/packs/phase-22/README.md) extends the read-only pilot with a separate test ledger. Phase 23 begins with identity and access controls.
 
 | Phase | Collection | New | Cumulative | Representative deliverable |
 |---|---|---:|---:|---|

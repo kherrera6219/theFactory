@@ -1,0 +1,128 @@
+{
+  "pack": "phase-22",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "01",
+      "query": "How do we route a physical inventory count discrepancy for a recount and approval?",
+      "expected_id": "P22-01",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "What should happen if two orders reserve the last unit and one cancellation arrives twice?",
+      "expected_id": "P22-02",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How do we reconcile a partial warehouse delivery while one dispatched unit remains in transit?",
+      "expected_id": "P22-03",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Which batch fills an East order when an earlier lot is expired and another is fully reserved?",
+      "expected_id": "P22-04",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "How can we reject a duplicate return for the same serial number under a new receipt ID?",
+      "expected_id": "P22-05",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Which incoming inspection result releases a lot when the measured width is exactly at the limit?",
+      "expected_id": "P22-06",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How should eight accepted, one rejected and one outstanding unit affect a purchase order for ten?",
+      "expected_id": "P22-07",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How can we reverse a posted general journal entry once while retaining the original audit history?",
+      "expected_id": "P22-08",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Can a clerk backdate an invoice through import after the accounting period closes for that document class?",
+      "expected_id": "P22-09",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How should a partial payment be split across invoices when some credit remains unapplied after bank import?",
+      "expected_id": "P22-10",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Does an approved stock discrepancy need a new manager decision after its value changes?",
+      "expected_id": "P22-11",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How should a workflow resolve mixed approvals and requests for corrections when a reviewer answers late?",
+      "expected_id": "P22-12",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Should two CRM contacts with the same household email be merged if customer IDs differ?",
+      "expected_id": "P22-13",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "How can two tenants sync customer 417 repeatedly without duplicating or overwriting each other’s CRM records?",
+      "expected_id": "P22-14",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do I retry lead qualification after a timeout without creating another contact or opportunity?",
+      "expected_id": "P22-15",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How can we suspend a tenant and restore scheduled exports without triggering permanent offboarding?",
+      "expected_id": "P22-16",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Why can the former record owner still edit a Dataverse case after reassignment?",
+      "expected_id": "P22-17",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do we verify Power BI row-level security for tenant viewers and privileged workspace editors?",
+      "expected_id": "P22-18",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why did a split shipment inflate our order totals and which reporting grain should we use?",
+      "expected_id": "P22-19",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Why is a corrected invoice still stale after a successful incremental refresh of historical partitions?",
+      "expected_id": "P22-20",
+      "top_k": 3
+    }
+  ]
+}

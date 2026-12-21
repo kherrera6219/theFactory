@@ -1,6 +1,6 @@
 # Knowledge Lake playbooks
 
-The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) proposes 250 additions in Phases 19–33. The inventory below includes only authored playbooks.
+The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) covers [250 research topics](v3-sources/README.md). Phases 19-22 contribute 85 drafts to the inventory below.
 
 See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-21 · 315 playbooks across 21 draft packs
+Repository inventory · 2026-12-21 · 335 playbooks across 22 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -38,6 +38,7 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 19. Advanced architecture and design patterns | [knowledge/packs/phase-19/](../../knowledge/packs/phase-19/) | [manifest.json](../../knowledge/packs/phase-19/manifest.json) | 20 | draft_for_review |
 | 20. Frameworks, libraries and SDKs | [knowledge/packs/phase-20/](../../knowledge/packs/phase-20/) | [manifest.json](../../knowledge/packs/phase-20/manifest.json) | 25 | draft_for_review |
 | 21. Database engineering and optimization | [knowledge/packs/phase-21/](../../knowledge/packs/phase-21/) | [manifest.json](../../knowledge/packs/phase-21/manifest.json) | 20 | draft_for_review |
+| 22. Enterprise application development | [knowledge/packs/phase-22/](../../knowledge/packs/phase-22/) | [manifest.json](../../knowledge/packs/phase-22/manifest.json) | 20 | draft_for_review |
 
 ## How to use these copies
 
@@ -65,6 +66,7 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-18 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-19 --check-acceptance knowledge/packs/phase-19/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-20 --check-acceptance knowledge/packs/phase-20/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-21 --check-acceptance knowledge/packs/phase-21/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-22 --check-acceptance knowledge/packs/phase-22/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -535,3 +537,30 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P21-18 | [Index Qdrant payload filters by field type](../../knowledge/packs/phase-21/P21-18-qdrant-filters.md) | 06, 45, 49 | [Qdrant • Indexing](<https://qdrant.tech/documentation/concepts/indexing/>) |
 | P21-19 | [Choose Milvus consistency for newly inserted documents](../../knowledge/packs/phase-21/P21-19-milvus-visibility.md) | 06, 45, 60 | [Milvus • Consistency](<https://milvus.io/docs/consistency.md>) |
 | P21-20 | [Find Neo4j traversal fan-out with PROFILE](../../knowledge/packs/phase-21/P21-20-neo4j-profile.md) | 45, 46, 49 | [Neo4j • Understanding query plans](<https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/>) |
+
+## Phase 22 · Enterprise application development
+
+[Pack guide](../../knowledge/packs/phase-22/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P22-01 | [Route an inventory count discrepancy for approval](../../knowledge/packs/phase-22/P22-01-count-adjustment.md) | 01, 44, 10 | [ERPNext • Stock Reconciliation](<https://docs.frappe.io/erpnext/user/manual/en/stock-reconciliation>) |
+| P22-02 | [Prevent double allocation of reserved stock](../../knowledge/packs/phase-22/P22-02-reservation-race.md) | 44, 45, 10 | [ERPNext • Stock Reservation](<https://docs.frappe.io/erpnext/user/manual/en/stock-reservation>) |
+| P22-03 | [Account for goods in transit between warehouses](../../knowledge/packs/phase-22/P22-03-warehouse-transit.md) | 44, 47, 60 | [ERPNext • Stock Entry](<https://docs.frappe.io/erpnext/user/manual/en/stock-entry>) |
+| P22-04 | [Exclude expired lots during order allocation](../../knowledge/packs/phase-22/P22-04-batch-eligibility.md) | 01, 44, 10 | [ERPNext • Batch](<https://docs.frappe.io/erpnext/user/manual/en/batch>) |
+| P22-05 | [Trace serialized assets through returns](../../knowledge/packs/phase-22/P22-05-serial-return.md) | 47, 59, 60 | [ERPNext • Serial Number](<https://docs.frappe.io/erpnext/user/manual/en/serial-no>) |
+| P22-06 | [Gate received goods on inspection results](../../knowledge/packs/phase-22/P22-06-lot-inspection.md) | 01, 10, 60 | [ERPNext • Quality Inspection](<https://docs.frappe.io/erpnext/user/manual/en/quality-inspection>) |
+| P22-07 | [Separate accepted and rejected purchase quantities](../../knowledge/packs/phase-22/P22-07-receipt-buckets.md) | 44, 47, 10 | [ERPNext • Purchase Receipt](<https://docs.frappe.io/erpnext/user/manual/en/purchase-receipt>) |
+| P22-08 | [Reverse a financial posting without erasing history](../../knowledge/packs/phase-22/P22-08-journal-reversal.md) | 45, 08, 60 | [Business Central • Reversing entries](<https://learn.microsoft.com/en-us/dynamics365/business-central/finance-how-reverse-journal-posting>) |
+| P22-09 | [Enforce an accounting period close by document class](../../knowledge/packs/phase-22/P22-09-period-lock.md) | 01, 08, 10 | [ERPNext • Accounting Period](<https://docs.frappe.io/erpnext/user/manual/en/accounting-period>) |
+| P22-10 | [Allocate partial payments across outstanding invoices](../../knowledge/packs/phase-22/P22-10-payment-allocation.md) | 45, 47, 60 | [ERPNext • Payment Reconciliation](<https://docs.frappe.io/erpnext/user/manual/en/payment-reconciliation>) |
+| P22-11 | [Invalidate stale approval after an adjustment changes](../../knowledge/packs/phase-22/P22-11-approval-revision.md) | 01, 05, 10 | [ERPNext • Workflows](<https://docs.frappe.io/erpnext/user/manual/en/workflows>) |
+| P22-12 | [Handle approval outcomes beyond yes and no](../../knowledge/packs/phase-22/P22-12-approval-responses.md) | 01, 44, 59 | [Power Automate • Custom approval responses](<https://learn.microsoft.com/en-us/power-automate/create-approval-response-options>) |
+| P22-13 | [Review CRM duplicates without merging unrelated contacts](../../knowledge/packs/phase-22/P22-13-crm-duplicates.md) | 01, 47, 56 | [Dataverse • Duplicate detection rules](<https://learn.microsoft.com/en-us/power-platform/admin/set-up-duplicate-detection-rules-keep-data-clean>) |
+| P22-14 | [Prevent external CRM sync from creating duplicate records](../../knowledge/packs/phase-22/P22-14-crm-upsert.md) | 59, 45, 10 | [Dataverse • Upsert](<https://learn.microsoft.com/en-us/power-apps/developer/data-platform/use-upsert-insert-update-record>) |
+| P22-15 | [Keep lead qualification linked to existing accounts](../../knowledge/packs/phase-22/P22-15-lead-links.md) | 01, 59, 10 | [Dynamics 365 Sales • Lead qualification](<https://learn.microsoft.com/en-us/dynamics365/sales/qualify-lead-convert-opportunity-sales>) |
+| P22-16 | [Distinguish tenant suspension from permanent offboarding](../../knowledge/packs/phase-22/P22-16-tenant-lifecycle.md) | 44, 56, 55 | [Azure Architecture Center • Tenant lifecycle](<https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/considerations/tenant-life-cycle>) |
+| P22-17 | [Recalculate permissions after a record owner changes](../../knowledge/packs/phase-22/P22-17-record-ownership.md) | 05, 44, 10 | [Dataverse • Ownership-based security](<https://learn.microsoft.com/en-us/power-platform/admin/wp-security-cds>) |
+| P22-18 | [Test tenant isolation on published analytics](../../knowledge/packs/phase-22/P22-18-analytics-isolation.md) | 05, 56, 60 | [Microsoft Fabric • Row-level security](<https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security>) |
+| P22-19 | [Choose reporting grain before aggregating order metrics](../../knowledge/packs/phase-22/P22-19-reporting-grain.md) | 45, 01, 60 | [Power BI • Star schema](<https://learn.microsoft.com/en-us/power-bi/guidance/star-schema>) |
+| P22-20 | [Expose stale history after an incremental analytics refresh](../../knowledge/packs/phase-22/P22-20-historical-refresh.md) | 55, 45, 60 | [Power BI • Incremental refresh](<https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-overview>) |

@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Knowledge Lake ownership - 2026-12-21.** Codex owns the [315 drafts](knowledge/README.md) and [V3 research register](knowledge/v3-sources/README.md). Phases 19-21 are ready for review. Phase 22 is next. Gemini owns [ingestion](../knowledge/INGESTION_DESIGN.md). Import only reviewed manifest entries. Exclude planning CSVs and test fixtures. Check the legacy 200-row fallback separately. No live publication is implied.
+> **Knowledge Lake ownership - 2026-12-21.** Codex owns the [335 drafts](knowledge/README.md) and [V3 research register](knowledge/v3-sources/README.md). Phases 19-22 are ready for review. Phase 23 is next. Gemini owns [ingestion](../knowledge/INGESTION_DESIGN.md). Exclude planning CSVs and test fixtures. Check the legacy 200-row fallback separately. No live publication is implied.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

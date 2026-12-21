@@ -1,0 +1,289 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P22-01",
+      "file": "P22-01-count-adjustment.md",
+      "agents": [
+        "01",
+        "44",
+        "10"
+      ],
+      "source": "ERPNext • Stock Reconciliation",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/stock-reconciliation",
+      "library": "enterprise_app_count_adjustment",
+      "summary": "Reconcile a physical count against a dated read-only inventory snapshot. Record the quantity and valuation differences as a proposal. Require a confirmed recount, an unchanged target baseline and an independent approval before the new ledger posts a correction.",
+      "deliverable": "Count discrepancy and approval worksheet"
+    },
+    {
+      "id": "P22-02",
+      "file": "P22-02-reservation-race.md",
+      "agents": [
+        "44",
+        "45",
+        "10"
+      ],
+      "source": "ERPNext • Stock Reservation",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/stock-reservation",
+      "library": "enterprise_app_reservation_race",
+      "summary": "Prevent double allocation by checking availability and recording a reservation in one atomic operation per tenant, warehouse and item. Release only the outstanding quantity owned by the canceled reservation. Keep physical stock and reserved stock distinct.",
+      "deliverable": "Concurrent reservation and cancellation fixture"
+    },
+    {
+      "id": "P22-03",
+      "file": "P22-03-warehouse-transit.md",
+      "agents": [
+        "44",
+        "47",
+        "60"
+      ],
+      "source": "ERPNext • Stock Entry",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/stock-entry",
+      "library": "enterprise_app_warehouse_transit",
+      "summary": "Account for goods in transit by separating warehouse dispatch and receipt. Move quantities through an explicit transit location, track the unreceived remainder and bind each receipt to a shipment line. Repeated delivery of a receipt must not create extra stock.",
+      "deliverable": "Interwarehouse transfer and partial receipt ledger"
+    },
+    {
+      "id": "P22-04",
+      "file": "P22-04-batch-eligibility.md",
+      "agents": [
+        "01",
+        "44",
+        "10"
+      ],
+      "source": "ERPNext • Batch",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/batch",
+      "library": "enterprise_app_batch_eligibility",
+      "summary": "Select a batch for allocation by checking tenant, item, warehouse, expiration and available quantity before ranking lots. Compare eligible lots under a declared expiry policy. Record why each rejected batch could not satisfy the order.",
+      "deliverable": "Lot eligibility and rejection matrix"
+    },
+    {
+      "id": "P22-05",
+      "file": "P22-05-serial-return.md",
+      "agents": [
+        "47",
+        "59",
+        "60"
+      ],
+      "source": "ERPNext • Serial Number",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/serial-no",
+      "library": "enterprise_app_serial_return",
+      "summary": "Trace each serialized asset through custody, shipment and return using its item, tenant and transaction references. Require a matching outstanding sale before accepting a return. Reject duplicate receipts even when they arrive under different request identifiers.",
+      "deliverable": "Serialized custody and return worksheet"
+    },
+    {
+      "id": "P22-06",
+      "file": "P22-06-lot-inspection.md",
+      "agents": [
+        "01",
+        "10",
+        "60"
+      ],
+      "source": "ERPNext • Quality Inspection",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/quality-inspection",
+      "library": "enterprise_app_lot_inspection",
+      "summary": "For incoming quality inspection, bind the item, supplier, lot and receipt to an approved inspection template. Specify numeric limits, units, categorical observations and required readings. Keep a missing result distinct from a failed measurement. Require evidence before releasing stock.",
+      "deliverable": "Lot inspection decision table"
+    },
+    {
+      "id": "P22-07",
+      "file": "P22-07-receipt-buckets.md",
+      "agents": [
+        "44",
+        "47",
+        "10"
+      ],
+      "source": "ERPNext • Purchase Receipt",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/purchase-receipt",
+      "library": "enterprise_app_receipt_buckets",
+      "summary": "For a short purchase shipment, record physical receipt, accepted quantity, rejected quantity and undelivered balance separately. Keep rejected items out of available stock. Distinguish a missing unit from a received unit awaiting return or replacement.",
+      "deliverable": "Receipt quantity reconciliation pattern"
+    },
+    {
+      "id": "P22-08",
+      "file": "P22-08-journal-reversal.md",
+      "agents": [
+        "45",
+        "08",
+        "60"
+      ],
+      "source": "Business Central • Reversing entries",
+      "url": "https://learn.microsoft.com/en-us/dynamics365/business-central/finance-how-reverse-journal-posting",
+      "library": "enterprise_app_journal_reversal",
+      "summary": "Model a posting reversal as a separate, linked corrective event. Verify operator authority, original entry eligibility and prior reversal state before proceeding. Preserve the source entry and prevent a second reversal even when requests arrive concurrently.",
+      "deliverable": "Linked reversal engineering template"
+    },
+    {
+      "id": "P22-09",
+      "file": "P22-09-period-lock.md",
+      "agents": [
+        "01",
+        "08",
+        "10"
+      ],
+      "source": "ERPNext • Accounting Period",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/accounting-period",
+      "library": "enterprise_app_period_lock",
+      "summary": "For an ERPNext Accounting Period, verify the company, submitted lock, inclusive posting dates and selected document classes. Exercise backdated operations after the period ends. Govern reopening as a separate authorized configuration change.",
+      "deliverable": "Closed-period boundary and authority cases"
+    },
+    {
+      "id": "P22-10",
+      "file": "P22-10-payment-allocation.md",
+      "agents": [
+        "45",
+        "47",
+        "60"
+      ],
+      "source": "ERPNext • Payment Reconciliation",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/payment-reconciliation",
+      "library": "enterprise_app_payment_allocation",
+      "summary": "Match an existing payment to eligible invoices for the same party, account, company and currency. Choose explicit references or an approved allocation order. Keep unused credit visible and reconcile invoice balances separately from bank import identity.",
+      "deliverable": "Partial-payment allocation matrix"
+    },
+    {
+      "id": "P22-11",
+      "file": "P22-11-approval-revision.md",
+      "agents": [
+        "01",
+        "05",
+        "10"
+      ],
+      "source": "ERPNext • Workflows",
+      "url": "https://docs.frappe.io/erpnext/user/manual/en/workflows",
+      "library": "enterprise_app_approval_revision",
+      "summary": "Bind approval to the exact adjustment revision, amount and eligible role. Recalculate the approval route after a material edit. Preserve superseded decisions as history and separate the requester from the approver under the selected policy.",
+      "deliverable": "Revision-bound authorization and posting evidence"
+    },
+    {
+      "id": "P22-12",
+      "file": "P22-12-approval-responses.md",
+      "agents": [
+        "01",
+        "44",
+        "59"
+      ],
+      "source": "Power Automate • Custom approval responses",
+      "url": "https://learn.microsoft.com/en-us/power-automate/create-approval-response-options",
+      "library": "enterprise_app_approval_responses",
+      "summary": "Choose whether one authorized response or all assigned responses determine an approval. Define rejection, correction, expiry and disagreement explicitly. Record one final disposition per request revision and preserve late responses without reopening the decision.",
+      "deliverable": "Response policy and terminal-state fixture matrix"
+    },
+    {
+      "id": "P22-13",
+      "file": "P22-13-crm-duplicates.md",
+      "agents": [
+        "01",
+        "47",
+        "56"
+      ],
+      "source": "Dataverse • Duplicate detection rules",
+      "url": "https://learn.microsoft.com/en-us/power-platform/admin/set-up-duplicate-detection-rules-keep-data-clean",
+      "library": "enterprise_app_crm_duplicates",
+      "summary": "Treat Dataverse duplicate detection as a review signal. Check the active rule, field completeness and independent identity evidence before combining contacts. Preserve separate records when a shared address or missing value cannot establish that two people are the same.",
+      "deliverable": "Duplicate detection triage tree and reviewer record"
+    },
+    {
+      "id": "P22-14",
+      "file": "P22-14-crm-upsert.md",
+      "agents": [
+        "59",
+        "45",
+        "10"
+      ],
+      "source": "Dataverse • Upsert",
+      "url": "https://learn.microsoft.com/en-us/power-apps/developer/data-platform/use-upsert-insert-update-record",
+      "library": "enterprise_app_crm_upsert",
+      "summary": "Use a scoped Dataverse alternate key for repeatable CRM upserts. Derive the authorized tenant from trusted context and combine it with source system and stable external ID. Reconcile target record identity separately from any downstream side effects.",
+      "deliverable": "Scoped alternate-key replay and isolation report"
+    },
+    {
+      "id": "P22-15",
+      "file": "P22-15-lead-links.md",
+      "agents": [
+        "01",
+        "59",
+        "10"
+      ],
+      "source": "Dynamics 365 Sales • Lead qualification",
+      "url": "https://learn.microsoft.com/en-us/dynamics365/sales/qualify-lead-convert-opportunity-sales",
+      "library": "enterprise_app_lead_links",
+      "summary": "Map Dynamics 365 lead qualification to the configured account, contact and opportunity creation choices. Reuse confirmed relationships when appropriate. Under a one-opportunity policy, reconcile prior qualification results before retrying a submission.",
+      "deliverable": "Lead qualification relationship and retry ledger"
+    },
+    {
+      "id": "P22-16",
+      "file": "P22-16-tenant-lifecycle.md",
+      "agents": [
+        "44",
+        "56",
+        "55"
+      ],
+      "source": "Azure Architecture Center • Tenant lifecycle",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/considerations/tenant-life-cycle",
+      "library": "enterprise_app_tenant_lifecycle",
+      "summary": "Use separate transitions for temporary tenant suspension and approved offboarding. A lifecycle record controls interactive access, scheduled exports and restoration. A failed cleanup must remain visible to the operator.",
+      "deliverable": "Tenant state diagram and restoration evidence"
+    },
+    {
+      "id": "P22-17",
+      "file": "P22-17-record-ownership.md",
+      "agents": [
+        "05",
+        "44",
+        "10"
+      ],
+      "source": "Dataverse • Ownership-based security",
+      "url": "https://learn.microsoft.com/en-us/power-platform/admin/wp-security-cds",
+      "library": "enterprise_app_record_ownership",
+      "summary": "Before transferring a Dataverse case, list every path that grants access. Evaluate read and write separately for the former owner, the new owner and a control user. Record the business reason for each surviving grant.",
+      "deliverable": "Before-and-after case access matrix"
+    },
+    {
+      "id": "P22-18",
+      "file": "P22-18-analytics-isolation.md",
+      "agents": [
+        "05",
+        "56",
+        "60"
+      ],
+      "source": "Microsoft Fabric • Row-level security",
+      "url": "https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security",
+      "library": "enterprise_app_analytics_isolation",
+      "summary": "Test Power BI row-level security in the published workspace under real test identities. Separate reports viewed by restricted users from sessions with edit privileges. Verify aggregates as well as detail rows.",
+      "deliverable": "Published report isolation evidence by identity"
+    },
+    {
+      "id": "P22-19",
+      "file": "P22-19-reporting-grain.md",
+      "agents": [
+        "45",
+        "01",
+        "60"
+      ],
+      "source": "Power BI • Star schema",
+      "url": "https://learn.microsoft.com/en-us/power-bi/guidance/star-schema",
+      "library": "enterprise_app_reporting_grain",
+      "summary": "Write down what a row represents before joining orders, invoice lines and shipments. Give each measure an authoritative key and reconcile the resulting dashboard against a small fixture with split shipments.",
+      "deliverable": "Order, invoice and shipment reconciliation scorecard"
+    },
+    {
+      "id": "P22-20",
+      "file": "P22-20-historical-refresh.md",
+      "agents": [
+        "55",
+        "45",
+        "60"
+      ],
+      "source": "Power BI • Incremental refresh",
+      "url": "https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-overview",
+      "library": "enterprise_app_historical_refresh",
+      "summary": "A successful incremental refresh can leave corrected history unchanged. Compare the transaction date with the active refresh window and retained history before requesting a backfill. Keep correction frequency and refresh cost visible.",
+      "deliverable": "Late-correction trace and historical refresh decision"
+    }
+  ]
+}

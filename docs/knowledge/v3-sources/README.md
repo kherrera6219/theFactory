@@ -12,7 +12,7 @@ The [V3 plan](../V3_BUILD_PLAN.md) covers 250 decisions. Each CSV row assigns a 
 | 19. Architecture and design patterns | 20 | [phase-19.csv](phase-19.csv) | [Review pack](../../../knowledge/packs/phase-19/README.md) |
 | 20. Frameworks, libraries and SDKs | 25 | [phase-20.csv](phase-20.csv) | [Review pack](../../../knowledge/packs/phase-20/README.md) |
 | 21. Database engineering | 20 | [phase-21.csv](phase-21.csv) | [Review pack](../../../knowledge/packs/phase-21/README.md) |
-| 22. Enterprise applications | 20 | [phase-22.csv](phase-22.csv) | Planned |
+| 22. Enterprise applications | 20 | [phase-22.csv](phase-22.csv) | [Review pack](../../../knowledge/packs/phase-22/README.md) |
 | 23. Defensive security and cryptography | 20 | [phase-23.csv](phase-23.csv) | Planned |
 | 24. Government and regulated systems | 20 | [phase-24.csv](phase-24.csv) | Planned |
 | 25. Legacy modernization | 20 | [phase-25.csv](phase-25.csv) | Planned |
@@ -32,7 +32,15 @@ The [V3 plan](../V3_BUILD_PLAN.md) covers 250 decisions. Each CSV row assigns a 
 - An opened reference establishes access. Reviewers still need to check the applicable edition, scope, reuse terms and each claim. Write original guidance and synthetic fixtures. Keep quotations, copied manuals and private mission data out of the source register.
 - Codex owns content. Gemini owns ingestion. Only the manifest selects Markdown for preview. Keep CSVs, test questions and planning documents outside the indexed material.
 
-## Offline checkpoint on 2026-12-21
+## Phase 22 offline checkpoint on 2026-12-21
+
+All 20 enterprise questions passed the pack preview. Across 335 documents the in-memory pack service ranked 18 of the new targets first and all 20 within the top three. Overall, 305 of 335 ranked first and 331 ranked within the top three. These are known authoring questions. The walkthrough still needs an independent implementation trial.
+
+The same four older questions remain outside the top three. P1-03 stayed eighth and P12-10 stayed fourth. P14-04 and P16-06 fell from fourth to fifth. The CRM duplicate review (P22-13) now outranks the alert grouping guide for the duplicate paging question. Check domain and operator intent before changing the ranking. Keep the original questions for comparison.
+
+Repeat the procedure below through Phase 22 with 335 results per query. The isolated snapshot included 335 entries and the unrelated owner saw zero. The pack service found the title probes at 1, 200, 201 and 335 first. The simulated legacy page again omitted the latter two. No live stores were used.
+
+## Phase 21 offline checkpoint on 2026-12-21
 
 The three architecture pilot questions each ranked first in a three-document preview. The common example uses a nightly read-only inventory export. Compare the PM freshness requirement, the CEO deployment decision and the architect's publication boundary against the same rejected batch. This was a desk review and retrieval test. Agent execution still needs a mission trial.
 
