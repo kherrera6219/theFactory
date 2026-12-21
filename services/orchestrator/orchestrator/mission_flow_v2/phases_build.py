@@ -711,6 +711,16 @@ async def _execute_sliced_specialist_codegen(
         mission_id=mission_id,
         target_lang=target_lang,
     )
+    from ..llm_delegation.config import select_adaptive_thinking_level as _select_mission_thinking
+
+    _planned_deliverables = (
+        [str(f) for f in (normalized_plan.get("deliverables") or []) if str(f).strip()]
+        if isinstance(normalized_plan, dict)
+        else []
+    )
+    mission_codegen_thinking_level = _select_mission_thinking(
+        _planned_deliverables, task_kind="codegen"
+    )
 
     async def _persist_live_execution(
         *,
@@ -777,7 +787,15 @@ async def _execute_sliced_specialist_codegen(
         )
 
         target_files = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
-        thinking_level = select_adaptive_thinking_level(target_files, task_kind=task_kind)
+        normalized_kind = str(task_kind or "codegen").strip().lower()
+        if normalized_kind in {"codegen", "retry"}:
+            # Keep a consistent mission-level thinkingLevel across codegen and
+            # retry slices to avoid per-slice oscillation (preserves Gemini 4
+            # prompt cache stability). Explicit repair/qc_research still uses
+            # adaptive high effort.
+            thinking_level = mission_codegen_thinking_level
+        else:
+            thinking_level = select_adaptive_thinking_level(target_files, task_kind=task_kind)
         tok_think = current_thinking_level.set(thinking_level)
         tok_phase = current_phase_category.set(task_kind)
         try:
@@ -789,6 +807,12 @@ async def _execute_sliced_specialist_codegen(
                 "active_slice": slice_spec,
                 "context_pack": context_pack,
             }
+            _src_bundle = str(metadata.get("source_code") or "")
+            if _src_bundle.strip() and len(_src_bundle) <= 32_000:
+                # Compact/medium brownfield baseline fits in stable_repo_block
+                # inside systemInstruction so every slice shares an identical
+                # cacheable prefix above Gemini 4's 4,096-token floor.
+                _slice_ctx["imported_source_code"] = _src_bundle
             if prior_files:
                 # Files already written for this slice, so a per-file retry stays
                 # consistent with them (names, globals, load order).

@@ -440,14 +440,14 @@ def test_behavioural_findings_surface_to_the_operator() -> None:
 
 
 def test_behavioural_failure_does_not_block_the_mission() -> None:
-    """UPG-53: measure before enforcing. Enforcing an unmeasured gate is how
-    you teach operators to disable gates."""
+    """GAP-05: failed behavioural equivalence must never falsely report passed,
+    while remaining non-blocking when enforce=False."""
     enriched = attach_behavioural_report(
         _correctness_report(),
         {"status": "failed", "findings": ["f[nominal]: boom"], "equivalence_vectors_failed": 3},
     )
-    assert enriched["status"] == "passed"
-    assert enriched["passed"] is True
+    assert enriched["status"] == "failed"
+    assert enriched["passed"] is False
     assert enriched["blocking"] is False
 
 

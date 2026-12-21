@@ -275,7 +275,7 @@ export function MissionProgressPanel({
   const effectiveWorkers = Math.max(liveWorkers, waveWorkers, activeAgentCount > 0 ? activeAgentCount : 0);
   const workforceBadge =
     settled
-      ? `${tokenUsage?.by_agent?.length ?? 0} agents participated · 43 registered`
+      ? `${tokenUsage?.by_agent?.length ?? 0} agents participated · 70 registered`
       : effectiveWorkers > 1
         ? `Team · ${effectiveWorkers}/${liveMaxWorkers} active workers`
         : "Solo · 1 active agent";

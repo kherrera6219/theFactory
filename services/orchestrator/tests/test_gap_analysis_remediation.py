@@ -248,3 +248,265 @@ def test_gap06_node_vendored_packages_and_visual_qc_nodepaths() -> None:
     visual_qc_script = Path("deploy/sandbox-images/browser/visual-qc").read_text(encoding="utf-8")
     assert "'/deps/node_modules'" in visual_qc_script
     assert "nodePaths" in visual_qc_script
+
+
+def test_library_without_cli_entrypoint_detection() -> None:
+    from orchestrator.equivalence_execution import _is_library_without_cli_entrypoint
+
+    assert _is_library_without_cli_entrypoint(
+        "java",
+        "package com.example.legacy;\npublic class LedgerCalc { public int add(int a) { return a; } }",
+        {"pom.xml": "<project/>"},
+        {"src/test/java/com/example/legacy/LedgerCalcTest.java": "class LedgerCalcTest {}"},
+    )
+    assert _is_library_without_cli_entrypoint(
+        "php",
+        "<?php\nnamespace App;\nclass InvoiceCalc {}",
+        {"composer.json": "{}"},
+        {"tests/InvoiceCalcTest.php": "<?php class InvoiceCalcTest {}"},
+    )
+    assert _is_library_without_cli_entrypoint(
+        "c",
+        '#include "strbuf.h"\nvoid strbuf_append(void) {}',
+        {"Makefile": "test:\n\tcc test.c", "strbuf.h": "void strbuf_append(void);"},
+        {"tests/test_strbuf.c": "int main() { return 0; }"},
+    )
+    assert _is_library_without_cli_entrypoint(
+        "csharp",
+        "namespace LegacyCsv { public class CsvParser {} }",
+        {"LegacyCsv.csproj": "<Project/>"},
+        {"CsvParserTests.cs": "public class CsvParserTests {}"},
+    )
+    assert not _is_library_without_cli_entrypoint(
+        "go",
+        "package main\nfunc main() {}",
+        {"go.mod": "module metricscli\n"},
+        {"internal/cli/runner.go": "package cli\nfunc Run() {}"},
+    )
+
+
+def test_stage_equivalence_workspace_preserves_nested_tree_without_flat_collision(
+    tmp_path: Path,
+) -> None:
+    from orchestrator.equivalence_execution import _stage_equivalence_workspace
+
+    _stage_equivalence_workspace(
+        tmpdir=str(tmp_path),
+        artifact_filename="main.go",
+        primary="package main\nfunc main() {}\n",
+        siblings={
+            "go.mod": "module metricscli\n",
+            "runner.go": "package cli // flat collision copy\n",
+        },
+        reserved_names={"main.go"},
+        bundle_tree={
+            "internal/cli/runner.go": "package cli\nfunc Run() {}\n",
+            "internal/metrics/aggregator.go": "package metrics\n",
+        },
+        suppress_flat_tree_duplicates=True,
+    )
+    assert (tmp_path / "go.mod").is_file()
+    assert (tmp_path / "main.go").is_file()
+    assert (tmp_path / "internal" / "cli" / "runner.go").is_file()
+    assert (tmp_path / "internal" / "metrics" / "aggregator.go").is_file()
+    assert not (tmp_path / "runner.go").exists()
+
+
+def test_iter_output_files_falls_back_to_generated_code_and_pascalcase_tests() -> None:
+    from orchestrator.expanded_roles import _iter_output_files
+
+    files = _iter_output_files(
+        {
+            "files": [{"path": "CsvParser.cs"}, {"path": "CsvParserTests.cs"}],
+            "generated_code": (
+                "## FILE CsvParser.cs\n"
+                "public class CsvParser { public string ParseLine(string s) => s; }\n"
+                "## FILE CsvParserTests.cs\n"
+                "public class CsvParserTests { public void ParseLineWorks() {} }\n"
+            ),
+        }
+    )
+    assert len(files) == 2
+    assert files[0][0] == "CsvParser.cs"
+    assert "class CsvParser" in files[0][1]
+
+    report = run_independent_requirement_validation(
+        mission_id="m-cs-lib",
+        generated_output={
+            "files": [{"path": "CsvParser.cs"}, {"path": "CsvParserTests.cs"}],
+            "generated_code": (
+                "## FILE CsvParser.cs\n"
+                "public class CsvParser { public string ParseLine(string s) => s; }\n"
+                "## FILE CsvParserTests.cs\n"
+                "public class CsvParserTests { public void ParseLineWorks() {} }\n"
+            ),
+        },
+        feature_contract={
+            "acceptance_criteria": [
+                "CsvParserTests ParseLineWorks unit test passes for CsvParser."
+            ]
+        },
+        runtime_qc_report={"passed": True, "verified_scope_detail": "tests"},
+    )
+    assert report["verdict"] == "PASS"
+    assert report["verified_count"] == 1
+
+
+def test_codegen_stable_prefix_is_identical_across_slices_with_imported_source() -> None:
+    from orchestrator.llm_delegation.prompts import _build_codegen_prompt_parts
+
+    baseline_src = "## FILE app.py\ndef hello():\n    return 'world'\n"
+    aim = {"primary_language": "python", "frameworks": ["flask"], "entrypoints": ["app.py"]}
+    contract = {"contract_summary": "Extend Flask app", "acceptance_criteria": ["GET /health"]}
+
+    sp1, dp1 = _build_codegen_prompt_parts(
+        mission_context={
+            "imported_source_code": baseline_src,
+            "active_slice": {"id": "s1", "title": "Slice 1", "files": ["app.py"]},
+            "context_pack": {
+                "aim_excerpt": aim,
+                "target_files": [{"path": "app.py", "content": "print('slice1')"}],
+            },
+        },
+        mission_contract=contract,
+        logicnodes=[],
+        target_language="python",
+        specialist_agent_id="AGENT-14-PYTHON",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-neon",
+    )
+    sp2, dp2 = _build_codegen_prompt_parts(
+        mission_context={
+            "imported_source_code": baseline_src,
+            "active_slice": {"id": "s2", "title": "Slice 2", "files": ["test_app.py"]},
+            "context_pack": {
+                "aim_excerpt": aim,
+                "target_files": [{"path": "test_app.py", "content": "assert True"}],
+            },
+        },
+        mission_contract=contract,
+        logicnodes=[],
+        target_language="python",
+        specialist_agent_id="AGENT-14-PYTHON",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-neon",
+    )
+    assert sp1 == sp2
+    assert "def hello():" in sp1
+    assert "flask" in sp1.lower()
+    assert "slice1" in dp1
+    assert "assert True" in dp2
+    assert "Workspace Application Intelligence Map" not in dp1
+    assert "Workspace Application Intelligence Map" not in dp2
+
+
+def test_codegen_stable_prefix_source_code_fallback_matches_imported_source() -> None:
+    from orchestrator.llm_delegation.prompts import _build_codegen_prompt_parts
+
+    baseline_src = "## FILE main.go\npackage main\nfunc main() {}\n"
+    contract = {"contract_summary": "Port CLI", "acceptance_criteria": ["exits 0"]}
+    sp_imported, _ = _build_codegen_prompt_parts(
+        mission_context={"imported_source_code": baseline_src},
+        mission_contract=contract,
+        logicnodes=[],
+        target_language="go",
+        specialist_agent_id="AGENT-19-GO",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-neon",
+    )
+    sp_fallback, _ = _build_codegen_prompt_parts(
+        mission_context={"source_code": baseline_src},
+        mission_contract=contract,
+        logicnodes=[],
+        target_language="go",
+        specialist_agent_id="AGENT-19-GO",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-neon",
+    )
+    assert sp_imported == sp_fallback
+    assert "func main() {}" in sp_fallback
+
+
+def test_sliced_codegen_uses_consistent_mission_thinking_level_and_compact_source(
+    monkeypatch,
+) -> None:
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import orchestrator.mission_flow_v2 as mf2
+    import orchestrator.sliced_execution as sliced_mod
+    import orchestrator.workspace as workspace_mod
+    from orchestrator.llm_delegation.config import current_thinking_level
+    from orchestrator.mission_flow_v2 import phases_build
+    from orchestrator.models import DataClassification, MissionRecord, MissionState
+
+    observed: list[tuple[str | None, bool]] = []
+
+    async def _fake_codegen(*, mission_context, **_kwargs):
+        observed.append(
+            (current_thinking_level.get(), "imported_source_code" in mission_context)
+        )
+        slice_files = (mission_context.get("active_slice") or {}).get("files") or ["a.ts"]
+        fname = slice_files[0]
+        if fname.endswith(".json"):
+            body = '{"name": "t"}\n'
+        elif fname.endswith(".md"):
+            body = "# Docs\n"
+        else:
+            body = "export const x = 1;\n"
+        return {
+            "code": f"## FILE {fname}\n{body}",
+            "filename": fname,
+            "source": "llm",
+        }
+
+    async def _fake_exec(*, codegen_fn, metadata, **_kwargs):
+        await codegen_fn(
+            slice_spec={"id": "s1", "title": "Config", "files": ["package.json"]},
+            context_pack={"target_files": []},
+            ws=None,
+            metadata=metadata,
+        )
+        await codegen_fn(
+            slice_spec={"id": "s2", "title": "Docs", "files": ["README.md"]},
+            context_pack={"target_files": []},
+            ws=None,
+            metadata=metadata,
+        )
+        await codegen_fn(
+            slice_spec={"id": "s3", "title": "Engine", "files": ["src/engine/Combat.ts"]},
+            context_pack={"target_files": []},
+            ws=None,
+            metadata=metadata,
+        )
+        return {"slices_completed": ["s1", "s2", "s3"]}
+
+    monkeypatch.setattr(mf2, "generate_code_from_contract", _fake_codegen)
+    monkeypatch.setattr(sliced_mod, "execute_mission_slices", _fake_exec)
+    monkeypatch.setattr(workspace_mod, "ensure_mission_workspace", lambda *_a, **_k: None)
+    monkeypatch.setattr(phases_build.knowledge_lake, "get_language_context", lambda **_k: "")
+
+    mission = MissionRecord(
+        mission_id="m-think-consistent",
+        prompt="Build tactical engine",
+        requested_target_language="typescript",
+        data_classification=DataClassification.tier_1_internal,
+        state=MissionState.specialist_assigned,
+        metadata={},
+        created_at=datetime.now(UTC),
+    )
+    metadata = {"source_code": "## FILE src/app.ts\nexport const ok = true;\n"}
+    asyncio.run(
+        phases_build._execute_sliced_specialist_codegen(
+            mission=mission,
+            mission_id="m-think-consistent",
+            metadata=metadata,
+            settings=SimpleNamespace(max_parallel_slice_workers=1),
+            mission_contract={"title": "Tactical"},
+            normalized_plan={"deliverables": ["package.json", "README.md", "src/engine/Combat.ts"]},
+            specialist_agent_id="AGENT-15-JAVASCRIPT",
+            target_lang="typescript",
+            port_source_logicnodes=None,
+        )
+    )
+    assert observed == [("high", True), ("high", True), ("high", True)]

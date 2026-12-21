@@ -541,6 +541,101 @@ def _classify_contract_cli(vector: dict[str, Any], result: Any) -> tuple[str, st
     return "passed", f"{label}: matched the contract's expected behaviour"
 
 
+_TEST_PATH_MARKERS = ("/tests/", "/test/", "/__tests__/")
+_TEST_FILE_SUFFIXES = (
+    "test.java",
+    "tests.java",
+    "test.cs",
+    "tests.cs",
+    "test.php",
+    "tests.php",
+    "test.go",
+    "test.kt",
+    "test.scala",
+)
+
+
+def _is_test_source_path(rel_path: str) -> bool:
+    norm = "/" + str(rel_path or "").lower().replace("\\", "/").lstrip("/")
+    base = norm.rsplit("/", 1)[-1]
+    return (
+        any(marker in norm for marker in _TEST_PATH_MARKERS)
+        or base.startswith("test_")
+        or ".test." in base
+        or ".spec." in base
+        or "_test." in base
+        or base.endswith(_TEST_FILE_SUFFIXES)
+    )
+
+
+def _is_library_without_cli_entrypoint(
+    language: str,
+    primary: str,
+    siblings: dict[str, str],
+    bundle_tree: dict[str, str] | None = None,
+) -> bool:
+    """Return True when a non-CALL_LANGUAGES bundle is a library with no CLI entrypoint.
+
+    Prevents invoking raw ``java ClassName test`` / ``php tests/FooTest.php`` /
+    ``gcc lib.c`` against library projects built with Maven, Composer, Make, or
+    dotnet test while preserving strict checks for genuine CLI/PORT binaries.
+    """
+    lang = _normalise_language(language)
+    all_files: dict[str, str] = {}
+    if bundle_tree:
+        all_files.update(bundle_tree)
+    for name, body in (siblings or {}).items():
+        if name not in all_files:
+            all_files[name] = body
+    all_files.setdefault("__primary__", primary)
+
+    lower_names = {p.replace("\\", "/").lower() for p in all_files}
+    lower_bases = {p.rsplit("/", 1)[-1] for p in lower_names}
+    non_test_bodies = [
+        body for path, body in all_files.items() if not _is_test_source_path(path)
+    ]
+    joined = "\n".join(non_test_bodies)
+
+    if lang == "java":
+        has_manifest_or_pkg = (
+            "pom.xml" in lower_bases
+            or "build.gradle" in lower_bases
+            or "build.gradle.kts" in lower_bases
+            or bool(re.search(r"^\s*package\s+[A-Za-z_]", joined, re.MULTILINE))
+        )
+        has_main = bool(re.search(r"\bpublic\s+static\s+void\s+main\s*\(", joined))
+        return has_manifest_or_pkg and not has_main
+    if lang == "php":
+        has_manifest_or_ns = (
+            "composer.json" in lower_bases
+            or bool(re.search(r"^\s*(?:namespace|class)\s+[A-Za-z_]", joined, re.MULTILINE))
+        )
+        has_cli = bool(
+            re.search(r"\$argv\b|\bgetopt\s*\(|php://stdin|\bSTDIN\b|#!/usr/bin/env\s+php", joined)
+        )
+        return has_manifest_or_ns and not has_cli
+    if lang in {"c", "cpp"}:
+        has_lib_markers = (
+            "makefile" in lower_bases
+            or any(name.endswith((".h", ".hpp")) for name in lower_bases)
+        )
+        has_main = bool(re.search(r"\bint\s+main\s*\(", joined))
+        return has_lib_markers and not has_main
+    if lang == "csharp":
+        has_proj = any(name.endswith(".csproj") for name in lower_bases)
+        has_main = bool(
+            re.search(
+                r"\bstatic\s+(?:async\s+)?(?:Task(?:<[^>]+>)?|void|int)\s+Main\s*\(",
+                joined,
+            )
+        )
+        has_top_cli = bool(re.search(r"\bConsole\.Read|\bargs\s*\[", joined))
+        return has_proj and not has_main and not has_top_cli
+    if lang == "go":
+        return not bool(re.search(r"\bfunc\s+main\s*\(", joined))
+    return False
+
+
 def _stage_equivalence_workspace(
     *,
     tmpdir: str,
@@ -551,13 +646,19 @@ def _stage_equivalence_workspace(
     driver_filename: str | None = None,
     driver_code: str | None = None,
     stdin_text: str | None = None,
+    bundle_tree: dict[str, str] | None = None,
+    suppress_flat_tree_duplicates: bool = False,
 ) -> str | None:
     """Materialise primary, sibling, nested tree, driver, and stdin files synchronously."""
     workspace = Path(tmpdir)
+    ws_resolved = workspace.resolve()
     (workspace / artifact_filename).write_text(primary, encoding="utf-8")
+    tree = bundle_tree or {}
+    tree_basenames = {Path(p).name for p in tree}
     for name, body in siblings.items():
         safe = Path(name).name
-        if safe and safe not in reserved_names:
+        skip_flat = suppress_flat_tree_duplicates and safe in tree_basenames
+        if safe and safe not in reserved_names and not skip_flat:
             (workspace / safe).write_text(body, encoding="utf-8")
         rel = str(name or "").replace("\\", "/").lstrip("/")
         rel = re.sub(r"^[A-Za-z]:", "", rel)
@@ -566,9 +667,22 @@ def _stage_equivalence_workspace(
             rel_path = "/".join(parts)
             if rel_path not in reserved_names:
                 dest = workspace / rel_path
-                if dest.resolve().is_relative_to(workspace.resolve()):
+                if dest.resolve().is_relative_to(ws_resolved):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_text(body, encoding="utf-8")
+    for rel_path, body in tree.items():
+        clean_rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+        clean_rel = re.sub(r"^[A-Za-z]:", "", clean_rel)
+        parts = [p for p in clean_rel.split("/") if p and p not in {".", ".."}]
+        if not parts:
+            continue
+        joined_rel = "/".join(parts)
+        if joined_rel in reserved_names:
+            continue
+        dest = workspace / joined_rel
+        if dest.resolve().is_relative_to(ws_resolved):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(body, encoding="utf-8")
     if driver_filename and driver_code is not None:
         (workspace / driver_filename).write_text(driver_code, encoding="utf-8")
     stdin_path: str | None = None
@@ -589,6 +703,7 @@ async def _run_one_contract_vector(
     runtime_image: str,
     docker_bin: str,
     language: str = "python",
+    bundle_tree: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     from .contract_oracle import cli_command
 
@@ -619,6 +734,8 @@ async def _run_one_contract_vector(
                 reserved_names=reserved_names,
                 driver_filename=driver_filename,
                 driver_code=driver_code,
+                bundle_tree=bundle_tree,
+                suppress_flat_tree_duplicates=(_normalise_language(language) == "go"),
             )
             command = driver_command
             image, timeout, memory = driver_image, _PER_VECTOR_TIMEOUT_SECONDS, _PER_VECTOR_MEMORY_MB
@@ -631,6 +748,8 @@ async def _run_one_contract_vector(
                 siblings=siblings,
                 reserved_names=reserved_names,
                 stdin_text=str(vector["stdin"]) if vector.get("stdin") else None,
+                bundle_tree=bundle_tree,
+                suppress_flat_tree_duplicates=(_normalise_language(language) == "go"),
             )
             command = cli_command(run_command, list(vector["argv"]), stdin_file=stdin_path)
             image, timeout, memory = runtime_image, _CLI_TIMEOUT_SECONDS, _CLI_MEMORY_MB
@@ -671,7 +790,12 @@ async def run_contract_equivalence(
     carries an expectation (see ``contract_oracle.validate_vectors``).
     """
     from .contract_oracle import CALL_LANGUAGES
-    from .rqca_agent import _LANGUAGE_RUNTIMES, _unbundle_source, _unmet_dependencies
+    from .rqca_agent import (
+        _LANGUAGE_RUNTIMES,
+        _bundle_tree_files,
+        _unbundle_source,
+        _unmet_dependencies,
+    )
     from .rqca_classification import _split_test_dependencies, strip_local_bundle_dependencies
 
     normalized = _normalise_language(language)
@@ -692,6 +816,13 @@ async def run_contract_equivalence(
         reason = contract_vectors.get("reason") or "the contract oracle produced no executable vectors"
         return {**base, "status": "skipped", "reason": str(reason)}
     primary, siblings = _unbundle_source(artifact_code, artifact_filename)
+    bundle_tree = _bundle_tree_files(artifact_code)
+    if (
+        normalized not in CALL_LANGUAGES
+        and all(str(v.get("kind") or "cli").strip().lower() == "cli" for v in vectors)
+        and _is_library_without_cli_entrypoint(normalized, primary, siblings, bundle_tree)
+    ):
+        return {**base, "status": "skipped", "reason": "library_without_cli_entrypoint"}
     filtered_deps = strip_local_bundle_dependencies(dependencies, artifact_code)
     raw_unmet = _unmet_dependencies(normalized, filtered_deps)
     unmet, _ = _split_test_dependencies(normalized, raw_unmet, primary)
@@ -716,7 +847,13 @@ async def run_contract_equivalence(
         if normalized == "scala"
         else default_stem
     )
-    run_command = runtime["run_command"].format(filename=artifact_filename, stem=stem)
+    has_go_mod = "go.mod" in {Path(p).name.lower() for p in siblings} or any(
+        p.lower() == "go.mod" for p in bundle_tree
+    )
+    if normalized == "go" and has_go_mod:
+        run_command = "cd /workspace && env HOME=/tmp GOCACHE=/tmp/gocache go build -o /tmp/a.out . && /tmp/a.out"
+    else:
+        run_command = runtime["run_command"].format(filename=artifact_filename, stem=stem)
     if normalized == "zig":
         # `zig run file -- args`: without the separator zig parses them itself.
         run_command = f"{run_command} --"
@@ -739,6 +876,7 @@ async def run_contract_equivalence(
                     runtime_image=str(runtime["base_image"]),
                     docker_bin=docker_bin,
                     language=normalized,
+                    bundle_tree=bundle_tree,
                 )
             except Exception as exc:  # noqa: BLE001 - harness must never raise
                 LOGGER.warning("contract vector execution error: %s", type(exc).__name__)
@@ -802,7 +940,11 @@ async def _execute_vector_against_artifact(
     driver_filename, driver_image, driver_command = _driver_spec_for_language(language)
     default_stem = Path(filename).stem
     stem = _resolve_scala_main_class(primary_code, default_stem) if language == "scala" else default_stem
-    base_cmd = str(runtime["run_command"]).format(filename=filename, stem=stem)
+    has_go_mod = "go.mod" in {Path(p).name.lower() for p in siblings}
+    if language == "go" and has_go_mod:
+        base_cmd = "cd /workspace && env HOME=/tmp GOCACHE=/tmp/gocache go build -o /tmp/a.out . && /tmp/a.out"
+    else:
+        base_cmd = str(runtime["run_command"]).format(filename=filename, stem=stem)
     if language == "zig":
         base_cmd = f"{base_cmd} --"
 

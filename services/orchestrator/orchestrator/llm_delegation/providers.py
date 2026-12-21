@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
 import importlib
 import inspect
 import logging
@@ -647,6 +648,12 @@ async def _call_gemini(
     payload: dict[str, Any] = {"contents": [{"role": "user", "parts": gemini_parts}]}
     if system_prompt:
         payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+    _prefix_chars = len(system_prompt) if system_prompt else 0
+    _prefix_sha = (
+        hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:12]
+        if system_prompt
+        else "none"
+    )
     # Gemini 3.x sets thinking via generationConfig.thinkingConfig.thinkingLevel
     # (camelCase REST fields; valid levels: minimal | low | medium | high). The
     # earlier flat snake_case "thinking_level" was rejected with HTTP 400.
@@ -813,11 +820,22 @@ async def _call_gemini(
         parsed["__output_tokens__"] = int(meta.get("candidatesTokenCount", 0) or 0)
         parsed["__thinking_tokens__"] = int(meta.get("thoughtsTokenCount", 0) or 0)
         parsed["__cached_input_tokens__"] = cached_tokens
-        if prompt_tokens >= 4096 and cached_tokens == 0:
-            LOGGER.info(
-                "%s gemini prompt_tokens=%d cached=0 usage_keys=%s",
+        if is_codegen:
+            LOGGER.debug(
+                "%s gemini codegen cache stats: prompt_tokens=%d cached=%d prefix_sha=%s prefix_chars=%d",
                 call_context,
                 prompt_tokens,
+                cached_tokens,
+                _prefix_sha,
+                _prefix_chars,
+            )
+        if prompt_tokens >= 4096 and cached_tokens == 0:
+            LOGGER.info(
+                "%s gemini prompt_tokens=%d cached=0 prefix_sha=%s prefix_chars=%d usage_keys=%s",
+                call_context,
+                prompt_tokens,
+                _prefix_sha,
+                _prefix_chars,
                 sorted(meta.keys()) if isinstance(meta, dict) else [],
             )
         if grounding_requested:

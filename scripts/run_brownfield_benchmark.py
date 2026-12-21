@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import httpx
 import yaml
@@ -322,6 +322,7 @@ def _execute_live_project(
             last_event = str(meta.get("last_chain_event_type") or "").upper()
             blocked_events = {
                 "MISSION_COMPLETION_BLOCKED",
+                "MISSION_EQUIVALENCE_BLOCKED",
                 "MISSION_SECURITY_COMPLIANCE_BLOCKED",
                 "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
             }
@@ -339,6 +340,7 @@ def _execute_live_project(
     ).upper()
     if cur_state == "VERIFIED" and str(metadata.get("last_chain_event_type") or "").upper() in {
         "MISSION_COMPLETION_BLOCKED",
+        "MISSION_EQUIVALENCE_BLOCKED",
         "MISSION_SECURITY_COMPLIANCE_BLOCKED",
         "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
     }:
@@ -420,6 +422,8 @@ def run_benchmark(
     api_key: str | None = None,
     live_runner: Any | None = None,
     poll_timeout_s: float = 180.0,
+    only_ids: Iterable[str] | None = None,
+    merge_from: Path | None = None,
 ) -> dict[str, Any]:
     """Run offline structural checks or live brownfield missions and build scorecard."""
     if mode not in {"auto", "offline", "live"}:
@@ -449,6 +453,14 @@ def run_benchmark(
         use_live = live_runner is not None or _live_stack_reachable(resolved_url, resolved_key)
 
     projects = discover_benchmark_projects(corpus_dir)
+    if only_ids is not None:
+        selected = [str(item).strip() for item in only_ids if str(item).strip()]
+        available_ids = {p.project_id for p in projects}
+        unknown = [pid for pid in selected if pid not in available_ids]
+        if unknown:
+            raise ValueError(f"Unknown benchmark project id(s): {', '.join(unknown)}")
+        selected_set = set(selected)
+        projects = [p for p in projects if p.project_id in selected_set]
     results: list[dict[str, Any]] = []
 
     for project in projects:
@@ -532,6 +544,19 @@ def run_benchmark(
             }
             offline_entry["honest_pass"] = compute_honest_pass(offline_entry)
             results.append(offline_entry)
+
+    if merge_from is not None and merge_from.is_file():
+        prior_doc = json.loads(merge_from.read_text(encoding="utf-8"))
+        prior_projects = {
+            str(item.get("id")): item
+            for item in (prior_doc.get("projects") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+        for item in results:
+            pid = str(item.get("id") or "")
+            if pid:
+                prior_projects[pid] = item
+        results = [prior_projects[k] for k in sorted(prior_projects)]
 
     corpus_valid_count = sum(1 for item in results if item.get("corpus_valid"))
     honest_pass_count = sum(1 for item in results if item.get("honest_pass"))
@@ -632,17 +657,35 @@ def main(argv: list[str] | None = None) -> int:
         help="Per-mission live polling timeout in seconds.",
     )
     parser.add_argument(
+        "--only",
+        default=None,
+        help="Comma-separated subset of benchmark project IDs to execute.",
+    )
+    parser.add_argument(
+        "--merge-from",
+        type=Path,
+        default=None,
+        help="Merge results for non-selected project IDs from an existing scorecard JSON.",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Require all benchmark projects to pass honestly (exit nonzero on any failure).",
     )
     args = parser.parse_args(argv)
 
+    only_ids = (
+        [item.strip() for item in args.only.split(",") if item.strip()]
+        if args.only
+        else None
+    )
     scorecard = run_benchmark(
         mode=args.mode,
         corpus_dir=args.corpus_dir,
         gateway_url=args.gateway_url,
         poll_timeout_s=args.poll_timeout_s,
+        only_ids=only_ids,
+        merge_from=args.merge_from,
     )
     dated_json, latest_json, latest_md = write_evidence_outputs(scorecard, args.output_dir)
     print(

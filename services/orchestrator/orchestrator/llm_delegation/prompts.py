@@ -700,7 +700,9 @@ def _build_codegen_prompt_parts(
                 f"Preserve this behavior in your {target_language} implementation.\n"
             )
 
-    imported_source = str(mission_context.get("imported_source_code") or "")
+    imported_source = str(
+        mission_context.get("imported_source_code") or mission_context.get("source_code") or ""
+    )
     context_pack = mission_context.get("context_pack")
     has_pack_files = isinstance(context_pack, dict) and bool(context_pack.get("target_files"))
     deliverables = (
@@ -775,14 +777,34 @@ def _build_codegen_prompt_parts(
             f"- Stdout: {repair_stdout}\n"
             f"- Previous code:\n{repair_prev}\n\n"
         )
+    stable_repo_block = ""
     context_pack = mission_context.get("context_pack")
     if isinstance(context_pack, dict) and (
         context_pack.get("target_files") or context_pack.get("aim_excerpt")
     ):
         from ..context_pack import render_context_pack_for_prompt
 
-        imported_excerpt = "\n" + render_context_pack_for_prompt(context_pack)
-    elif imported_source.strip():
+        aim_excerpt = context_pack.get("aim_excerpt")
+        if isinstance(aim_excerpt, dict) and aim_excerpt:
+            stable_repo_block += "\n" + render_context_pack_for_prompt({"aim_excerpt": aim_excerpt}) + "\n"
+            dynamic_pack = {k: v for k, v in context_pack.items() if k != "aim_excerpt"}
+            imported_excerpt = (
+                "\n" + render_context_pack_for_prompt(dynamic_pack)
+                if dynamic_pack.get("target_files") or dynamic_pack.get("slice") or dynamic_pack.get("neighbor_signatures")
+                else ""
+            )
+        else:
+            imported_excerpt = "\n" + render_context_pack_for_prompt(context_pack)
+    else:
+        imported_excerpt = ""
+
+    if imported_source.strip() and len(imported_source) <= 32_000:
+        stable_repo_block += (
+            "\nImported project source (baseline repository — rewrite target files in place; "
+            "do not replace the tree with one invented file):\n"
+            f"{imported_source}\n"
+        )
+    elif imported_source.strip() and not imported_excerpt:
         imported_excerpt = (
             "\nImported project source (rewrite these files; do not replace the tree "
             "with one invented file):\n"
@@ -995,6 +1017,7 @@ def _build_codegen_prompt_parts(
         f"{hw_context}"
         f"{port_source_context}"
         f"Extracted logicnode context:\n{chr(10).join(logicnode_lines) or '- none'}\n\n"
+        f"{stable_repo_block}"
         "Required JSON keys:\n"
         "{\n"
         '  "generated_code": "complete source or ## FILE bundle",\n'

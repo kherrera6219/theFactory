@@ -821,6 +821,18 @@ def run_independent_requirement_validation(
             or ".test." in base
             or ".spec." in base
             or "_test." in base
+            or base.endswith(
+                (
+                    "test.java",
+                    "tests.java",
+                    "test.cs",
+                    "tests.cs",
+                    "test.php",
+                    "tests.php",
+                    "test.kt",
+                    "test.scala",
+                )
+            )
         )
         if is_test:
             test_chunks.append(f"{f_path}\n{f_content}")
@@ -960,13 +972,25 @@ def _iter_output_files(generated_output: dict[str, Any] | None) -> list[tuple[st
         return []
     raw_files = generated_output.get("files")
     if isinstance(raw_files, list) and raw_files:
-        return [
+        with_content = [
             (str(f.get("path") or ""), str(f.get("content") or ""))
             for f in raw_files
             if isinstance(f, dict) and str(f.get("content") or "")
         ]
+        if with_content:
+            return with_content
     fallback = str(generated_output.get("generated_code") or generated_output.get("code") or "")
     if fallback:
+        from .file_tree import parse_file_tree  # noqa: PLC0415
+
+        parsed = parse_file_tree(fallback)
+        parsed_files = [
+            (str(f.get("path") or ""), str(f.get("content") or ""))
+            for f in parsed
+            if isinstance(f, dict) and str(f.get("content") or "")
+        ]
+        if parsed_files:
+            return parsed_files
         return [(str(generated_output.get("filename") or "generated"), fallback)]
     return []
 
