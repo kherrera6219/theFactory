@@ -1,0 +1,117 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-20",
+  "review_due": "2027-03-20",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P3-01",
+      "file": "P3-01-qdrant-points.md",
+      "agents": [
+        "06",
+        "44"
+      ],
+      "source": "Qdrant • Points",
+      "url": "https://qdrant.tech/documentation/concepts/points/",
+      "library": "knowledge_qdrant_points",
+      "summary": "For Qdrant point IDs use a supported UUID or unsigned 64-bit integer. Derive a stable ID from the authorized scope, immutable document revision, chunk and embedding profile. Verify the stored payload and search visibility independently. A successful database write alone cannot prove vector retrieval.",
+      "deliverable": "Vector write and read-back receipt"
+    },
+    {
+      "id": "P3-02",
+      "file": "P3-02-provenance.md",
+      "agents": [
+        "06",
+        "51"
+      ],
+      "source": "W3C • PROV overview",
+      "url": "https://www.w3.org/TR/prov-overview/",
+      "library": "knowledge_provenance",
+      "summary": "For provenance, record the source entity, transformation activity and responsible agent behind a playbook. Preserve the publisher, source revision, capture date, reviewer, approval scope and derived text digest. Pin the version used for a mission and distinguish local guidance from published requirements.",
+      "deliverable": "Source lineage and revision receipt"
+    },
+    {
+      "id": "P3-03",
+      "file": "P3-03-milvus-ranking.md",
+      "agents": [
+        "06",
+        "60"
+      ],
+      "source": "Milvus • Multi-vector hybrid search",
+      "url": "https://milvus.io/docs/multi-vector-search.md",
+      "library": "knowledge_milvus_ranking",
+      "summary": "Evaluate Milvus hybrid search with labeled questions, expected document IDs and forbidden results. Compare lexical, dense and fused rankings under identical permissions. Measure top-three recall, duplicate sections and latency. Distinguish server-side multi-vector search from fallback between separate stores.",
+      "deliverable": "Ranking comparison and scope test results"
+    },
+    {
+      "id": "P3-04",
+      "file": "P3-04-gemini-cache.md",
+      "agents": [
+        "03",
+        "04",
+        "06"
+      ],
+      "source": "Google • Gemini context caching",
+      "url": "https://ai.google.dev/gemini-api/docs/caching",
+      "library": "knowledge_gemini_cache",
+      "summary": "For Gemini implicit caching, keep eligible shared content stable across requests. Record the exact model, endpoint and usage schema. Compare reported cached input with total input and effective cost. Separate a missing usage field from a measured zero and avoid padding a prompt merely to reach a threshold.",
+      "deliverable": "Gemini per-call usage and prefix comparison"
+    },
+    {
+      "id": "P3-05",
+      "file": "P3-05-telemetry.md",
+      "agents": [
+        "55",
+        "49",
+        "04"
+      ],
+      "source": "OpenTelemetry • Signals",
+      "url": "https://opentelemetry.io/docs/concepts/signals/",
+      "library": "knowledge_telemetry",
+      "summary": "Use traces to follow a mission across queueing, provider calls, parallel slices, retries and QC. Use metrics for rates and distributions, and logs for discrete events. Distinguish wall time from summed worker time. Token counts and time to first token cannot establish reasoning duration.",
+      "deliverable": "Mission timeline with measurement definitions"
+    },
+    {
+      "id": "P3-06",
+      "file": "P3-06-neo4j-projects.md",
+      "agents": [
+        "06",
+        "46"
+      ],
+      "source": "Neo4j • Cypher patterns",
+      "url": "https://neo4j.com/docs/cypher-manual/current/patterns/",
+      "library": "knowledge_neo4j_projects",
+      "summary": "For Neo4j project context, anchor a bounded traversal to the authorized project and pinned revision. Constrain relationship types, direction and every intermediate node. Return only approved dependency and decision references. Recheck authorization when resolving their text.",
+      "deliverable": "Scoped dependency and decision references"
+    },
+    {
+      "id": "P3-07",
+      "file": "P3-07-openai-cache.md",
+      "agents": [
+        "03",
+        "04",
+        "06"
+      ],
+      "source": "OpenAI • Prompt caching",
+      "url": "https://platform.openai.com/docs/guides/prompt-caching",
+      "library": "knowledge_openai_cache",
+      "summary": "For OpenAI prompt caching, preserve the identical rendered prefix and move volatile task details after it. For Responses, inspect usage.input_tokens_details.cached_tokens. Treat cached input as part of total input. Measure actual reuse and cost per accepted result across comparable requests.",
+      "deliverable": "OpenAI input reconciliation and reuse report"
+    },
+    {
+      "id": "P3-08",
+      "file": "P3-08-claude-cache.md",
+      "agents": [
+        "03",
+        "04",
+        "06"
+      ],
+      "source": "Anthropic • Prompt caching",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+      "library": "knowledge_claude_cache",
+      "summary": "For Claude prompt caching, verify model eligibility, cache_control placement and lifetime. Reconcile input_tokens, cache_creation_input_tokens and cache_read_input_tokens separately. Compare total cost including initial writes, partial reuse, expiry and retries across equivalent accepted missions.",
+      "deliverable": "Claude cache lifecycle and charge breakdown"
+    }
+  ]
+}

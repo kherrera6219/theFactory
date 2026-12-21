@@ -1,0 +1,231 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-20",
+  "review_due": "2027-03-20",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P4-01",
+      "file": "P4-01-cobol-layout.md",
+      "agents": [
+        "61",
+        "63",
+        "47"
+      ],
+      "source": "IBM • Upgrading OS/VS COBOL source",
+      "url": "https://www.ibm.com/docs/en/cobol-zos/6.4.0?topic=programs-upgrading-osvs-cobol-source",
+      "library": "migration_cobol_layout",
+      "summary": "For COBOL migration, identify the compiler dialect, copybook revision, record boundaries, code page and field-level USAGE. Decode signed packed decimals with the approved layout and implied scale. Keep the raw bytes. Compare decoded fields and reject counts before translating business rules.",
+      "deliverable": "Copybook-to-field map and byte fixtures"
+    },
+    {
+      "id": "P4-02",
+      "file": "P4-02-jcl-batch.md",
+      "agents": [
+        "70",
+        "47",
+        "55"
+      ],
+      "source": "IBM • z/OS JCL",
+      "url": "https://www.ibm.com/docs/en/zos-basic-skills?topic=zc-doing-work-zos-how-you-submit-control-monitor-jobs-using-jcl-sdsf",
+      "library": "migration_jcl_batch",
+      "summary": "Map z/OS JCL JOB, EXEC and DD statements into a batch dependency plan. Resolve procedures, overrides, datasets, return-code conditions, restart points and downstream side effects. Recover scheduler inputs separately. Verify a simulated restart does not publish duplicate outputs.",
+      "deliverable": "Step graph, condition table and restart rehearsal"
+    },
+    {
+      "id": "P4-03",
+      "file": "P4-03-postgres-types.md",
+      "agents": [
+        "45",
+        "47"
+      ],
+      "source": "PostgreSQL • Data types",
+      "url": "https://www.postgresql.org/docs/current/datatype.html",
+      "library": "migration_postgres_types",
+      "summary": "Build a PostgreSQL type map from actual source values. Preserve identifier formatting, decimal precision, scale, null semantics, text encoding and timestamp meaning. Check rejected records and per-key totals before accepting a migrated snapshot.",
+      "deliverable": "Field crosswalk and reconciliation report"
+    },
+    {
+      "id": "P4-04",
+      "file": "P4-04-postgres-isolation.md",
+      "agents": [
+        "45",
+        "47",
+        "10"
+      ],
+      "source": "PostgreSQL • Transaction isolation",
+      "url": "https://www.postgresql.org/docs/current/transaction-iso.html",
+      "library": "migration_postgres_isolation",
+      "summary": "For PostgreSQL data migration, define one consistent source snapshot and a cutover boundary. Read Committed can observe different committed states across statements. Use a verified snapshot strategy, coordinate parallel readers and retry complete transactions after serialization failures.",
+      "deliverable": "Snapshot and restart protocol"
+    },
+    {
+      "id": "P4-05",
+      "file": "P4-05-vb6-inventory.md",
+      "agents": [
+        "65",
+        "46",
+        "48"
+      ],
+      "source": "Microsoft • VB6 support statement",
+      "url": "https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-basic-6/visual-basic-6-support-policy",
+      "library": "migration_vb6_inventory",
+      "summary": "For VB6 discovery, inventory VBP projects, FRM forms, FRX resources, BAS modules, CLS classes, COM references and OCX controls. Distinguish runtime availability from development tools and third-party support. Map event order and persisted behavior before choosing replacements.",
+      "deliverable": "Component replacement matrix and form event timeline"
+    },
+    {
+      "id": "P4-06",
+      "file": "P4-06-csharp-boundary.md",
+      "agents": [
+        "27"
+      ],
+      "source": "Microsoft • C# documentation",
+      "url": "https://learn.microsoft.com/en-us/dotnet/csharp/",
+      "library": "migration_csharp_boundary",
+      "summary": "In a C# port, model missing, empty, invalid and valid values explicitly. Use nullable annotations for compile-time intent and validate incoming data at runtime. Pin the target framework, conversion culture, numeric precision and resource ownership.",
+      "deliverable": "C# conversion contract and adapter tests"
+    },
+    {
+      "id": "P4-07",
+      "file": "P4-07-rpg-files.md",
+      "agents": [
+        "67",
+        "47"
+      ],
+      "source": "IBM i • ILE RPG reference",
+      "url": "https://www.ibm.com/docs/it/ssw_ibm_i_76/pdf/sc092508.pdf",
+      "library": "migration_rpg_files",
+      "summary": "For IBM i ILE RPG, capture source form, external file descriptions, key order, indicators, decimal fields and commitment control. Map CHAIN and sequential reads to explicit outcomes. Preserve not-found, error and locking behavior independently.",
+      "deliverable": "Record access and indicator decision table"
+    },
+    {
+      "id": "P4-08",
+      "file": "P4-08-java-contract.md",
+      "agents": [
+        "26"
+      ],
+      "source": "Java • Dev.java Learn",
+      "url": "https://dev.java/learn/",
+      "library": "migration_java_contract",
+      "summary": "For Java modernization, inventory public methods, collection ordering, equality, exceptions, resource lifetimes and serialized formats. Capture observable behavior on the supported baseline before introducing newer APIs or changing target runtimes.",
+      "deliverable": "Public behavior inventory and comparison fixtures"
+    },
+    {
+      "id": "P4-09",
+      "file": "P4-09-jdk21.md",
+      "agents": [
+        "26",
+        "46"
+      ],
+      "source": "Oracle • JDK 21 Migration Guide",
+      "url": "https://docs.oracle.com/en/java/javase/21/migrate/",
+      "library": "migration_jdk21",
+      "summary": "For a Java 8 to JDK 21 migration, separate runtime compatibility from recompilation and source modernization. Inventory removed modules, internal APIs, reflective access, build plugins and transitive dependencies. Test the packaged application with the actual target runtime.",
+      "deliverable": "JDK migration matrix and rollback criteria"
+    },
+    {
+      "id": "P4-10",
+      "file": "P4-10-php-values.md",
+      "agents": [
+        "17"
+      ],
+      "source": "PHP • Manual",
+      "url": "https://www.php.net/manual/en/",
+      "library": "migration_php_values",
+      "summary": "Inventory PHP array key conversions, iteration order and absent versus null values. Compare actual keys after parsing and after serialization. Preserve string identifiers deliberately and test duplicate-key handling before mapping an ordered PHP array to a list or dictionary.",
+      "deliverable": "PHP value conversion table"
+    },
+    {
+      "id": "P4-11",
+      "file": "P4-11-php8.md",
+      "agents": [
+        "17",
+        "46"
+      ],
+      "source": "PHP • Migrating from 7.4 to 8.0",
+      "url": "https://www.php.net/manual/en/migration80.php",
+      "library": "migration_php8",
+      "summary": "For a PHP 7.4 to 8.0 upgrade, inventory incompatible syntax, comparison changes, removed functions and changed error handling. Separate extension and dependency issues from language differences. Treat 8.0 as a migration boundary and review later releases up to the chosen target.",
+      "deliverable": "Version-by-version compatibility report"
+    },
+    {
+      "id": "P4-12",
+      "file": "P4-12-go-idioms.md",
+      "agents": [
+        "36"
+      ],
+      "source": "Go • Effective Go",
+      "url": "https://go.dev/doc/effective_go",
+      "library": "migration_go_idioms",
+      "summary": "In Go, keep interfaces small and owned by the consumer. Define how absence, zero values, partial results and errors cross boundaries. Preserve output ordering explicitly and give each resource a clear owner before adding concurrency.",
+      "deliverable": "Go interface and error mapping"
+    },
+    {
+      "id": "P4-13",
+      "file": "P4-13-python-go.md",
+      "agents": [
+        "14",
+        "36",
+        "46"
+      ],
+      "source": "Go • Testing",
+      "url": "https://pkg.go.dev/testing",
+      "library": "migration_python_go",
+      "summary": "For a Python-to-Go command-line port, run both programs against identical immutable fixtures in authorized isolated environments. Compare exit codes, stdout, stderr and output files separately. Pin locale, time zone, encoding and timeouts. Record every allowed difference before scoring.",
+      "deliverable": "CLI parity matrix and first divergent fixture"
+    },
+    {
+      "id": "P4-14",
+      "file": "P4-14-fortran-arrays.md",
+      "agents": [
+        "64",
+        "46"
+      ],
+      "source": "Fortran-lang • Quickstart",
+      "url": "https://fortran-lang.org/learn/quickstart/",
+      "library": "migration_fortran_arrays",
+      "summary": "For Fortran modernization, identify source form, compiler flags, implicit typing, kinds, array bounds and column-major layout. Capture COMMON block declarations and external file formats separately. Derive comparison tolerances from the domain before changing numerical algorithms.",
+      "deliverable": "Array layout and numerical equivalence plan"
+    },
+    {
+      "id": "P4-15",
+      "file": "P4-15-delphi-forms.md",
+      "agents": [
+        "66",
+        "46"
+      ],
+      "source": "Embarcadero • Delphi language guide",
+      "url": "https://docwiki.embarcadero.com/RADStudio/Athens/en/Delphi_Language_Guide_Index",
+      "library": "migration_delphi_forms",
+      "summary": "For Delphi or Object Pascal discovery, pair PAS units with DFM or FMX resources. Record compiler generation, string types, code pages, component ownership and callback order. Keep byte counts distinct from character counts when mapping stored fields.",
+      "deliverable": "Form dependency and encoding map"
+    },
+    {
+      "id": "P4-16",
+      "file": "P4-16-ada-ranges.md",
+      "agents": [
+        "69",
+        "46"
+      ],
+      "source": "Ada • Reference Manual",
+      "url": "https://www.adaic.org/resources/add_content/standards/22rm/html/RM-TTL.html",
+      "library": "migration_ada_ranges",
+      "summary": "For Ada modernization, distinguish constrained subtypes, signed integers and modular types. Record representation clauses, range checks, exceptions and task boundaries. A wider target integer must still enforce the original constraint where the source checks it.",
+      "deliverable": "Constraint and exception mapping"
+    },
+    {
+      "id": "P4-17",
+      "file": "P4-17-x86-behavior.md",
+      "agents": [
+        "68",
+        "09"
+      ],
+      "source": "Intel • Architecture manuals",
+      "url": "https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html",
+      "library": "migration_x86_behavior",
+      "summary": "For x86 assembly migration, identify architecture mode, operand widths, signedness, flag dependencies, memory layout and platform calling convention. Separate instruction semantics from operating-system ABI rules. Translate observable routine behavior using approved boundary fixtures.",
+      "deliverable": "Routine behavior table and platform assumptions"
+    }
+  ]
+}

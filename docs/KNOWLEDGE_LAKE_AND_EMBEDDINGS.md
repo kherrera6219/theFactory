@@ -5,6 +5,8 @@ Last updated: 2026-12-18
 Status: Canonical
 Audience: Developers and operators
 
+See the [playbook catalog and ingestion instructions](knowledge/README.md) for repository copies, original references, pack manifests and offline preview commands.
+
 ## Overview
 
 The **Knowledge Lake** is a shared multi-store memory and evidence plane backed by **all six always-on data stores** (`PostgreSQL`, `Redis`, `Qdrant`, `Milvus`, `Neo4j`, `SeaweedFS/S3`):

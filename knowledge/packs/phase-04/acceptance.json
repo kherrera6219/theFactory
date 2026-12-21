@@ -1,0 +1,110 @@
+{
+  "pack": "phase-04",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the target among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "61",
+      "query": "A port changes the sign of a packed COBOL amount",
+      "expected_id": "P4-01",
+      "top_k": 3
+    },
+    {
+      "agent": "70",
+      "query": "Which JCL job steps run again after a batch restart?",
+      "expected_id": "P4-02",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How should fixed width account IDs and exact currency be stored in PostgreSQL?",
+      "expected_id": "P4-03",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why did totals change during a PostgreSQL migration with concurrent writers?",
+      "expected_id": "P4-04",
+      "top_k": 3
+    },
+    {
+      "agent": "65",
+      "query": "Which OCX controls prevent replacing a Visual Basic 6 desktop form?",
+      "expected_id": "P4-05",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "How should C# distinguish missing values from empty strings and zero?",
+      "expected_id": "P4-06",
+      "top_k": 3
+    },
+    {
+      "agent": "67",
+      "query": "What happens when an RPG CHAIN lookup misses a keyed record?",
+      "expected_id": "P4-07",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "Which Java collection ordering and exception behavior must survive a port?",
+      "expected_id": "P4-08",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "JDK 21 upgrade from Java 8 reports missing modules and reflection failures",
+      "expected_id": "P4-09",
+      "top_k": 3
+    },
+    {
+      "agent": "17",
+      "query": "PHP array keys with leading zeros and null values change after conversion",
+      "expected_id": "P4-10",
+      "top_k": 3
+    },
+    {
+      "agent": "17",
+      "query": "PHP 7.4 to PHP 8.0 loose comparison and TypeError changes",
+      "expected_id": "P4-11",
+      "top_k": 3
+    },
+    {
+      "agent": "36",
+      "query": "How should a Go port distinguish missing records from a zero value and an I/O error?",
+      "expected_id": "P4-12",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "Python to Go CLI parity for stdout stderr and exit codes",
+      "expected_id": "P4-13",
+      "top_k": 3
+    },
+    {
+      "agent": "64",
+      "query": "Fortran column-major matrix translation and floating point tolerance",
+      "expected_id": "P4-14",
+      "top_k": 3
+    },
+    {
+      "agent": "66",
+      "query": "Delphi DFM event handlers and AnsiString to Unicode conversion",
+      "expected_id": "P4-15",
+      "top_k": 3
+    },
+    {
+      "agent": "69",
+      "query": "Ada constrained subtype versus modular wraparound in a migration",
+      "expected_id": "P4-16",
+      "top_k": 3
+    },
+    {
+      "agent": "68",
+      "query": "How do x86 carry and overflow flags affect a port of an assembly routine?",
+      "expected_id": "P4-17",
+      "top_k": 3
+    }
+  ]
+}
