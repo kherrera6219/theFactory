@@ -1262,24 +1262,18 @@ class PostgresKnowledgePackStore:
     def list_jobs(
         self, *, revision_id: str | None = None, state: str | None = None
     ) -> list[dict[str, Any]]:
-        clauses: list[str] = []
-        params: list[Any] = []
-        if revision_id:
-            clauses.append("revision_id = %s")
-            params.append(revision_id)
-        if state:
-            clauses.append("state = %s")
-            params.append(state)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"""
+                    """
                     SELECT job_id, pack_key, revision_id, doc_version_id, target_store,
                            operation, index_profile, state, retry_count, created_at, updated_at
-                    FROM knowledge_jobs {where} ORDER BY created_at ASC
+                    FROM knowledge_jobs
+                    WHERE (%s::text IS NULL OR revision_id = %s)
+                      AND (%s::text IS NULL OR state = %s)
+                    ORDER BY created_at ASC
                     """,
-                    tuple(params),
+                    (revision_id, revision_id, state, state),
                 )
                 rows = cur.fetchall()
         return [
@@ -1955,16 +1949,11 @@ class PostgresKnowledgePackStore:
         max_retries: int = 5,
         lease_seconds: int = 120,
     ) -> list[dict[str, Any]]:
-        rev_clause = "AND revision_id = %s" if revision_id else ""
-        params: list[Any] = [int(max_retries)]
-        if revision_id:
-            params.append(revision_id)
-        params.append(max(1, int(limit)))
         with get_connection() as conn:
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute(
-                        f"""
+                        """
                         WITH candidates AS (
                             SELECT job_id
                             FROM knowledge_jobs
@@ -1981,7 +1970,7 @@ class PostgresKnowledgePackStore:
                                     AND lease_expires_at <= NOW()
                                 )
                             )
-                            {rev_clause}
+                              AND (%s::text IS NULL OR revision_id = %s)
                             ORDER BY created_at ASC
                             FOR UPDATE SKIP LOCKED
                             LIMIT %s
@@ -1998,7 +1987,14 @@ class PostgresKnowledgePackStore:
                                   j.retry_count, j.lease_owner, j.lease_expires_at,
                                   j.created_at, j.updated_at
                         """,
-                        (*params, str(worker_id or "orchestrator-worker"), max(1, int(lease_seconds))),
+                        (
+                            int(max_retries),
+                            revision_id,
+                            revision_id,
+                            max(1, int(limit)),
+                            str(worker_id or "orchestrator-worker"),
+                            max(1, int(lease_seconds)),
+                        ),
                     )
                     rows = cur.fetchall()
         return [
@@ -2067,16 +2063,11 @@ class PostgresKnowledgePackStore:
         error_class: str | None = None,
         increment_retry: bool = False,
     ) -> dict[str, Any] | None:
-        retry_expr = "retry_count + 1" if increment_retry else "retry_count"
-        next_attempt_expr = (
-            f"NOW() + (LEAST(300, 5 * POWER(2, {retry_expr})) * INTERVAL '1 second')"
-            if state == "failed"
-            else "NULL"
-        )
+        inc_flag = bool(increment_retry)
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"""
+                    """
                     UPDATE knowledge_jobs
                     SET state = %s,
                         lease_owner = NULL,
@@ -2084,13 +2075,31 @@ class PostgresKnowledgePackStore:
                         verified_digest = COALESCE(%s, verified_digest),
                         embedding_cache_key = COALESCE(%s, embedding_cache_key),
                         error_class = COALESCE(%s, error_class),
-                        retry_count = {retry_expr},
-                        next_attempt_at = {next_attempt_expr},
+                        retry_count = CASE WHEN %s THEN retry_count + 1 ELSE retry_count END,
+                        next_attempt_at = CASE
+                            WHEN %s = 'failed' THEN
+                                NOW() + (
+                                    LEAST(
+                                        300,
+                                        5 * POWER(2, CASE WHEN %s THEN retry_count + 1 ELSE retry_count END)
+                                    ) * INTERVAL '1 second'
+                                )
+                            ELSE NULL
+                        END,
                         updated_at = NOW()
                     WHERE job_id = %s
                     RETURNING job_id, state, retry_count, updated_at
                     """,
-                    (state, verified_digest, embedding_cache_key, error_class, job_id),
+                    (
+                        state,
+                        verified_digest,
+                        embedding_cache_key,
+                        error_class,
+                        inc_flag,
+                        state,
+                        inc_flag,
+                        job_id,
+                    ),
                 )
                 row = cur.fetchone()
         if not row:
