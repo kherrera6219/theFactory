@@ -1,0 +1,98 @@
+{
+  "pack": "phase-05",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the target among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "05",
+      "query": "Who owns SSDF evidence and remediation after a release?",
+      "expected_id": "P5-01",
+      "top_k": 3
+    },
+    {
+      "agent": "56",
+      "query": "Which personal data leaves the workstation and how long is it retained?",
+      "expected_id": "P5-02",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How should lost authenticator recovery and replacement be verified?",
+      "expected_id": "P5-03",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do we rotate encryption keys and still restore old backups?",
+      "expected_id": "P5-04",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Which OpenAPI request and response schemas must be agreed before parallel implementation?",
+      "expected_id": "P5-05",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How should RFC 9457 errors identify an invalid field without exposing raw inputs?",
+      "expected_id": "P5-06",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Can an HTTP client retry a POST after a timeout without duplicating a publish operation?",
+      "expected_id": "P5-07",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How should SPDX license expressions and unknown package licenses be reviewed?",
+      "expected_id": "P5-08",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Does the CycloneDX SBOM include transitive dependencies in the final package?",
+      "expected_id": "P5-09",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "What evidence supports a SLSA Build level beyond a signed artifact?",
+      "expected_id": "P5-10",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How do we measure an SLO error budget and rehearse recovery?",
+      "expected_id": "P5-11",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How should a tutorial differ from a how-to guide, reference and explanation?",
+      "expected_id": "P5-12",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "When does a breaking API change require a major semantic version bump?",
+      "expected_id": "P5-13",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "What belongs in the changelog for a deprecated configuration setting?",
+      "expected_id": "P5-14",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "How should an AI risk review assign human oversight and evaluation cases?",
+      "expected_id": "P5-15",
+      "top_k": 3
+    }
+  ]
+}

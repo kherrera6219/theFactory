@@ -2,12 +2,12 @@
 
 See the [seven-phase build plan](PLAYBOOK_BUILD_PLAN.md) and [96-source checklist](theFactory-Knowledge-Phases.csv) for planned coverage and instructions for Gemini.
 
-Document version: 2026.12.20
+Document version: 2026.12.21
 Last updated: 2026-12-20
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-20 · 49 playbooks across four draft packs
+Repository inventory · 2026-12-21 · 64 playbooks across five draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -19,6 +19,7 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 2. Build reliability and recovery | [knowledge/packs/phase-02/](../../knowledge/packs/phase-02/) | [manifest.json](../../knowledge/packs/phase-02/manifest.json) | 12 | draft_for_review |
 | 3. Knowledge retrieval and cost | [knowledge/packs/phase-03/](../../knowledge/packs/phase-03/) | [manifest.json](../../knowledge/packs/phase-03/manifest.json) | 8 | draft_for_review |
 | 4. Legacy modernization and migration | [knowledge/packs/phase-04/](../../knowledge/packs/phase-04/) | [manifest.json](../../knowledge/packs/phase-04/manifest.json) | 17 | draft_for_review |
+| 5. Enterprise engineering | [knowledge/packs/phase-05/](../../knowledge/packs/phase-05/) | [manifest.json](../../knowledge/packs/phase-05/manifest.json) | 15 | draft_for_review |
 
 ## How to use these copies
 
@@ -29,6 +30,7 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-01 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-02
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-03
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-04 --check-acceptance knowledge/packs/phase-04/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-05 --check-acceptance knowledge/packs/phase-05/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -114,3 +116,25 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P4-15 | [Port Delphi forms and string boundaries](../../knowledge/packs/phase-04/P4-15-delphi-forms.md) | 66, 46 | [Embarcadero • Delphi language guide](<https://docwiki.embarcadero.com/RADStudio/Athens/en/Delphi_Language_Guide_Index>) |
 | P4-16 | [Preserve Ada constraints and exception behavior](../../knowledge/packs/phase-04/P4-16-ada-ranges.md) | 69, 46 | [Ada • Reference Manual](<https://www.adaic.org/resources/add_content/standards/22rm/html/RM-TTL.html>) |
 | P4-17 | [Document x86 instruction semantics and calling boundaries](../../knowledge/packs/phase-04/P4-17-x86-behavior.md) | 68, 09 | [Intel • Architecture manuals](<https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html>) |
+
+## Phase 5 · Enterprise engineering
+
+[Pack guide](../../knowledge/packs/phase-05/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P5-01 | [Assign secure development responsibilities before release](../../knowledge/packs/phase-05/P5-01-ssdf-release.md) | 05, 08, 11 | [NIST • SSDF SP 800-218](<https://csrc.nist.gov/pubs/sp/800/218/final>) |
+| P5-02 | [Map personal data from collection through deletion](../../knowledge/packs/phase-05/P5-02-privacy-flows.md) | 56, 01, 08 | [NIST • Privacy Framework](<https://www.nist.gov/privacy-framework>) |
+| P5-03 | [Review authentication assurance and account recovery](../../knowledge/packs/phase-05/P5-03-identity-recovery.md) | 05, 08 | [NIST • SP 800-63B-4](<https://pages.nist.gov/800-63-4/sp800-63b.html>) |
+| P5-04 | [Plan key rotation without losing archived data](../../knowledge/packs/phase-05/P5-04-key-lifecycle.md) | 05, 08, 11 | [NIST • SP 800-57 Part 1 Rev. 5](<https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final>) |
+| P5-05 | [Freeze a versioned OpenAPI contract for parallel work](../../knowledge/packs/phase-05/P5-05-openapi-contract.md) | 44, 59, 10 | [OpenAPI Specification](<https://spec.openapis.org/oas/latest.html>) |
+| P5-06 | [Keep HTTP problem details useful and safe](../../knowledge/packs/phase-05/P5-06-problem-details.md) | 44, 59, 10 | [IETF • RFC 9457](<https://www.rfc-editor.org/rfc/rfc9457.html>) |
+| P5-07 | [Handle ambiguous HTTP outcomes without duplicate writes](../../knowledge/packs/phase-05/P5-07-http-retries.md) | 54, 59, 10 | [IETF • RFC 9110](<https://www.rfc-editor.org/rfc/rfc9110.html>) |
+| P5-08 | [Reconcile SPDX license declarations with shipped components](../../knowledge/packs/phase-05/P5-08-spdx-licenses.md) | 08, 39, 07 | [SPDX • License List](<https://spdx.org/licenses/>) |
+| P5-09 | [Bind a CycloneDX SBOM to the delivered artifact](../../knowledge/packs/phase-05/P5-09-cyclonedx-sbom.md) | 08, 39, 11 | [CycloneDX • Specification](<https://cyclonedx.org/specification/overview/>) |
+| P5-10 | [Verify build provenance before claiming a SLSA level](../../knowledge/packs/phase-05/P5-10-slsa-evidence.md) | 07, 11, 08 | [SLSA • Supply chain levels](<https://slsa.dev/spec/v1.1/levels>) |
+| P5-11 | [Define a measurable service objective and recovery drill](../../knowledge/packs/phase-05/P5-11-sre-objectives.md) | 55, 02, 11 | [Google • SRE Workbook](<https://sre.google/workbook/table-of-contents/>) |
+| P5-12 | [Organize documentation by the reader’s task](../../knowledge/packs/phase-05/P5-12-diataxis-docs.md) | 51, 01 | [Diátaxis](<https://diataxis.fr/>) |
+| P5-13 | [Classify release changes against the public API](../../knowledge/packs/phase-05/P5-13-semantic-versioning.md) | 07, 11 | [Semantic Versioning](<https://semver.org/>) |
+| P5-14 | [Write a changelog operators can act on](../../knowledge/packs/phase-05/P5-14-release-notes.md) | 07, 51 | [Keep a Changelog](<https://keepachangelog.com/en/1.1.0/>) |
+| P5-15 | [Gate AI-assisted changes on observable outcomes](../../knowledge/packs/phase-05/P5-15-ai-risk.md) | 06, 08, 60 | [NIST • AI Risk Management Framework](<https://www.nist.gov/itl/ai-risk-management-framework>) |

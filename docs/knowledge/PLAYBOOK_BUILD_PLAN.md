@@ -9,7 +9,7 @@ Audience: Gemini, AGENT-06-IS, authors and reviewers
 
 Use the [96-source checklist](theFactory-Knowledge-Phases.csv) to choose work. Each row gives the planned phase, order, source, suggested agents, content objective, URL and review trigger. The [catalog](README.md) links to the authored documents. The [ingestion design](../../knowledge/INGESTION_DESIGN.md) covers the separate publication system.
 
-**Gemini coordination note.** The original priority sequence below predates the additional drafts under phase-05. Those drafts include languages planned for Phase 7 and other cross-cutting topics. Keep existing paths and IDs. Before writing a new entry, match the source and learning objective against existing files, including drafts without manifests. Track each match by planned phase and order, actual pack and ID, and gaps. Do not assume a matching language name covers the entire objective. Record extra material separately. Use an unused pack identifier for uncovered topics if the intended folder is occupied.
+**Ownership.** Codex authors playbooks, manifests, retrieval fixtures and the catalog. Gemini builds the ingestion and retrieval system using those packs. The overlapping untracked drafts were removed at the operator’s request. Phase 5 follows the original checklist. Language coverage remains in Phase 7.
 
 ## Original priority sequence
 
@@ -23,7 +23,7 @@ Use the [96-source checklist](theFactory-Knowledge-Phases.csv) to choose work. E
 | 6 | Product design, UI, accessibility, graphics, game systems and audio | 19 | A user journey with visual, interaction and accessibility checks |
 | 7 | Additional specialist languages | 13 | Version-specific boundary cases and expected results per language |
 
-The first four packs accounted for 49 draft entries at the initial catalog checkpoint. Reconcile the remaining 47 checklist rows against concurrent work. Prioritize uncovered enterprise topics first. Confirm the three IBM references in Phase 4 against the relevant full manuals before approval.
+The first five packs contain 64 draft entries matching the first 64 checklist rows. Next are 19 product design and entertainment entries, followed by 13 language entries. Confirm the three IBM references in Phase 4 against the relevant full manuals before approval.
 
 ## Authoring and review
 

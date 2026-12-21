@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Gemini handoff - Knowledge Lake, 2026-12-21.** Read the [playbook build plan](knowledge/PLAYBOOK_BUILD_PLAN.md) and [96-source checklist](knowledge/theFactory-Knowledge-Phases.csv) before assigning pack IDs. Language drafts found under phase-05 overlap planned Phase 7. Preserve them and reconcile topics before generating more. The [ingestion design](../knowledge/INGESTION_DESIGN.md) is a separate workstream. Offline preview and durable publication tooling exist. Check [Current TODO](CURRENT_TODO.md) and verify live state separately.
+> **Knowledge Lake ownership - 2026-12-21.** Gemini owns the [ingestion system](../knowledge/INGESTION_DESIGN.md), including preview, publication and retrieval. Codex owns [playbook content](knowledge/PLAYBOOK_BUILD_PLAN.md), manifests, search fixtures and the catalog. Gemini should consume the existing packs without generating or renumbering playbooks. The [enterprise pack](../knowledge/packs/phase-05/README.md) replaces the discarded overlapping drafts. Verify live publication separately.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

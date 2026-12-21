@@ -9,11 +9,11 @@ This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
 
-## Gemini - Knowledge Lake playbooks and ingestion (2026-12-21)
+## Knowledge Lake ownership (2026-12-21)
 
 - [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.
-- [ ] Follow the [playbook build plan](knowledge/PLAYBOOK_BUILD_PLAN.md). Match existing language drafts to the [source checklist](knowledge/theFactory-Knowledge-Phases.csv) by topic before assigning further IDs. Preserve existing work and cover the 15 enterprise topics.
-- [ ] Verify publication and retrieval independently against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
+- [x] Codex prepared [Phase 5 enterprise content](../knowledge/packs/phase-05/README.md). All 15 offline retrieval checks passed. Codex owns the remaining [playbook phases](knowledge/PLAYBOOK_BUILD_PLAN.md).
+- [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 
 ---
 
