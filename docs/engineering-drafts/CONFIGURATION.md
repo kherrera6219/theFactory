@@ -1,11 +1,13 @@
 # Configuration guide for operators
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Installers, deployment engineers and support teams
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-23-002](../MASTER_INDEX.md#section-23)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 Choose the deployment first. A checkout, an installed Windows app and a developer web server can each read different settings. If a change appears to have no effect, identify the process that owns the setting before editing another file.
 
@@ -46,14 +48,17 @@ Stop on a nonzero exit. Include the same override files and profile used at laun
 | `VISUAL_QC_ENABLED`, `VISUAL_QC_ENFORCEMENT_ENABLED` | Example enables visual QC and leaves separate enforcement false. | Inspect the report and actual build-tier behavior before accepting the visual result. |
 | `SECURITY_ENGINEERING_ENABLED`, `SECURITY_QC_ENFORCEMENT_ENABLED` | Example enables security engineering and leaves separate QC enforcement false. | Identify the controlling gate and open findings. A generated spec alone cannot approve delivery. |
 | `EVENT_DRIVEN_CONTROL_PLANE_ENABLED` | Example false. The consumed Delta verdict requirement depends on this switch. | Check the deployed value before diagnosing a missing audit event. |
+| `FACTORY_POSTGRES_CERTS`, `FACTORY_REDIS_CERTS` | The CLI defaults to the respective `deploy/.local` subdirectories. [Electron](../../apps/mission-control/electron/tls-certs.ts) supplies paths below the user profile's `tls` directory. | Check both read-only mounts and the active Compose project. Preserve private keys outside support bundles. |
+| `KNOWLEDGE_PACKS_ENABLED`, `KNOWLEDGE_PACKS_DIR` | The [settings reader](../../services/orchestrator/orchestrator/settings.py) defaults to true and `knowledge/packs`. Base Compose does not forward these names. | Confirm contents in the running image and check approval and publication status. |
+| `KNOWLEDGE_PACKS_EXTRA_DIR` | Base Compose supplies `/data/knowledge-packs`. The settings reader outside Compose defaults to an empty path. | Verify the mounted directory, permissions and backup plan before staging an import. |
 
 ## Settings that need an explicit deployment check
 
-The [index](ENVIRONMENT.md) distinguishes a literal code lookup from a Compose reference. For example, the following orchestrator settings have no matching interpolation in the reviewed base Compose file. Putting the name in a checkout environment file alone does not demonstrate that the running process reads it.
+The [index](ENVIRONMENT.md) distinguishes code lookups from Compose substitutions. The base stack forwards research mode and grounding settings. Expanded-role switches, requirement enforcement, fallback policy and the local inference endpoint require checking how the consuming process receives them.
 
 - **Expanded roles.** `EXPANDED_ROSTER_ENABLED` and `POD_E_LEGACY_ANALYSIS_ENABLED` default to true in the reader. `EXPANDED_ROLES_LLM_ENABLED` defaults to false. Enterprise planning can request model assistance independently. Check [actual activation](ACTIVATION.md).
 - **Validation.** `REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED` defaults to false. The enterprise tier can still block a failing validation report. Warnings and missing criteria need separate review.
-- **Research.** Explicit `RESEARCH_MODE=offline` disables standards web fetches and Gemini search grounding. Invalid nonempty modes also disable both. Restricted, standard and enterprise permit catalog reference fetches. If the mode is absent or blank, `STANDARDS_WEB_RESEARCH_ENABLED` selects restricted or offline for standards, and Gemini retains its separate per-call setting. `GEMINI_GROUNDING_ENABLED=false` always disables Gemini search. These controls do not disable model API calls.
+- **Research.** The example sets `RESEARCH_MODE=offline`. Base Compose forwards the mode with a blank fallback and `GEMINI_GROUNDING_ENABLED` with a true fallback. Explicit `RESEARCH_MODE=offline` disables standards web fetches and Gemini search grounding. Invalid nonempty modes also disable both. Restricted, standard and enterprise permit catalog reference fetches. If the mode is absent or blank, `STANDARDS_WEB_RESEARCH_ENABLED` selects restricted or offline for standards, and Gemini retains its separate per-call setting. `GEMINI_GROUNDING_ENABLED=false` always disables Gemini search. These controls do not disable model API calls.
 - **Fallback.** `MISSION_FALLBACK_POLICY` accepts auto, block, warn or allow. Auto resolves to block for production, prod and staging, and warn otherwise. Review the result source before claiming a provider succeeded.
 - **Local inference.** `OLLAMA_BASE_URL` falls back to localhost on port 11434 in the provider reader. Inside a container, localhost refers to that container. Verify endpoint reachability from the actual caller and review [other outbound paths](DATA_FLOWS.md#network-destinations-to-inventory). The installer wizard currently asks for a supported provider key.
 

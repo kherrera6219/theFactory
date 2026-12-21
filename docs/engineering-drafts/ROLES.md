@@ -1,11 +1,13 @@
 # Agent directory and declared responsibilities
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Architects, operators and integration developers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-05-001](../MASTER_INDEX.md#section-05)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Reading the roster
 
@@ -13,7 +15,7 @@ Each **Operator check** is recommended follow-up for the named role. It describe
 
 A role describes a responsibility. Find its ID below and compare its declared contract with a mission trace before attributing work. For example, use AGENT-41-RQCA for a runtime block and AGENT-60-VALIDATOR for requirement evidence. For a legacy port, consult the Pod E analyst for the input dialect and a specialist for the output language.
 
-The [registry](../../services/orchestrator/orchestrator/agent_registry.py) declares 70 roles. Its runtime labels are 43 synthesized heartbeats and 27 shared workers. These are classifications, not process counts. The [integration map](../../services/orchestrator/orchestrator/agent_integrations.py) yields 13 flagship, 38 advanced, 7 production and 12 economy assignments under tiered selection. A saved override can change the effective model. A declared protocol does not establish that a message was sent.
+The [registry](../../services/orchestrator/orchestrator/agent_registry.py) declares 70 roles. At this revision, 43 entries carry the `synthesized_heartbeat` label and 27 carry `shared_worker`. These are classifications, not process counts. The [integration map](../../services/orchestrator/orchestrator/agent_integrations.py) yields 13 flagship, 38 advanced, 7 production and 12 economy assignments under tiered selection. A saved override can change the effective model. A declared protocol does not establish that a message was sent.
 
 [Persona tests](../../tests/services/test_agent_personas_registry.py) and [expanded roster tests](../../services/orchestrator/tests/test_v240_expanded_70_agent_roster.py) are starting points for a reviewer. Neither file alone demonstrates that a particular role ran on customer input.
 

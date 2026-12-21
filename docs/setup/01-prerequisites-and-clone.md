@@ -1,17 +1,21 @@
 # Step 01 — Prerequisites and Cloning from GitHub
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
+
+[Document ID TF-02-003](../MASTER_INDEX.md#section-02)
 
 This step prepares your workstation, pulls a clean copy of `theFactory` from GitHub, and installs host-side Python and Node.js tooling used for environment checks, OpenAPI verification, Mission Control development, and quality gates.
 
 ---
 
-## 1. Supported Operating Systems & Hardware Specs
+## 1. Workstation sizing and platform assumptions
 
-| Component | Minimum (Condensed Track) | Recommended (Build + Sandbox + Desktop) |
+These are planning estimates. Verify the host architecture, image availability and Docker limits against the intended workload. The installer targets Windows. The source instructions also cover Linux and macOS.
+
+| Component | Starting point (Condensed Track) | Recommended (Build + Sandbox + Desktop) |
 |---|---|---|
 | **OS** | Windows 11/10 (x64, WSL 2), Ubuntu 22.04+, or macOS 14+ (Apple Silicon / Intel) | Windows 11 x64 w/ WSL 2 backend or Ubuntu 24.04 LTS |
 | **CPU** | 4 logical cores | 8+ logical cores (12+ for Full-Dedicated) |
@@ -33,7 +37,7 @@ Verify each tool is installed and meets the minimum version before cloning:
 | **Docker & Compose v2** | Docker `24+` / Compose `v2.20+` | Running the data plane, microservices, and `--network=none` test sandboxes | `docker --version` and `docker compose version` |
 | **Python** | `3.11+` (`3.11`–`3.13`) | Environment validator, backend services, CLI tooling, pytest | `python --version` (or `python3 --version`) |
 | **Node.js & npm** | Node `22+` / npm `10+` | Mission Control Next.js 16 app, Vitest, Electron desktop packaging | `node --version` and `npm --version` |
-| **GNU Make** *(optional on Windows)* | `3.8+` | Shorthand `make` targets in `Makefile`; every `make` target also has a direct CLI equivalent shown in these guides | `make --version` |
+| **GNU Make** *(optional on Windows)* | `3.8+` | Shorthand `make` targets in `Makefile`; some targets invoke Windows PowerShell, so use the direct CLI instructions for your platform | `make --version` |
 
 > **Important (Windows):** Ensure **Docker Desktop is running** and switched to **Linux containers (WSL 2 backend)** before moving to Step 03.
 

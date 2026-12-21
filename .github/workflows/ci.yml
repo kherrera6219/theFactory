@@ -81,8 +81,29 @@ jobs:
       - name: Production Audit (Checklist Baseline)
         run: python scripts/production_review_audit.py
 
-      - name: Validate documentation and public docstrings
-        run: python scripts/validate_documentation.py
+      - name: Validate documentation, revision history and runtime facts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python scripts/validate_documentation.py
+          python scripts/validate_documentation_facts.py
+          if [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" != 0000000000000000000000000000000000000000 ]] && git cat-file -e "$BASE_SHA^{commit}"; then
+            python scripts/document_control.py check --base "$BASE_SHA"
+          else
+            python scripts/document_control.py check
+          fi
+
+      - name: Build versioned documentation snapshot on release tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python scripts/document_control.py package "$RUNNER_TEMP/docs-release"
+
+      - name: Retain documentation snapshot with the release workflow
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: documentation-${{ github.sha }}
+          path: ${{ runner.temp }}/docs-release/*.zip
+          if-no-files-found: error
 
       - name: Lint
         run: ruff check services shared_runtime tests scripts

@@ -1,9 +1,11 @@
 # Documentation Standards
 
-Document version: 2026.03.29  
-Last updated: 2026-03-29  
+Document version: 1.0.0
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
+
+[Document ID TF-00-001](MASTER_INDEX.md#section-00)
 
 This document defines the documentation standard for theFactory. It is the source of truth for how repository documentation is structured, versioned, reviewed, archived, and kept aligned with the live application.
 
@@ -37,7 +39,7 @@ theFactory uses a Diataxis-aligned information architecture:
 
 - `README.md`
   - product entry point and high-level orientation
-- `docs/DOCUMENTATION_INDEX.md`
+- `docs/MASTER_INDEX.md`
   - master documentation map
 - `docs/user/`
   - tutorials and operator-facing getting-started material
@@ -100,12 +102,48 @@ For theFactory, the minimum current diagram set is:
 - `ARCHITECTURE_DIAGRAMS.md`
 - `ARCHITECTURE_DATA_FLOWS.md`
 
-## Versioning Rules
+## Controlled editions
 
-- Canonical docs use stable filenames whenever the document is intended to be the current source of truth.
-- Historical snapshots, audit outputs, and point-in-time evidence may keep date-stamped filenames.
-- Doc versions use `YYYY.MM.DD` format unless a more formal release version exists for the product.
-- Material superseded by a canonical stable document must be moved to `docs/archive/` instead of remaining mixed into the live documentation root.
+[Master index](MASTER_INDEX.md) · [Register](document-register.json) · [Change history](DOCUMENTATION_CHANGELOG.md)
+
+The handbook guides readers. The index catalogs documents. The register controls revisions and assigns a primary reference per topic. Code and dated test evidence determine behavior. A planning document cannot override them.
+
+The register covers tracked Markdown under docs, repository-root Markdown and the ingestion design. The two generated catalog pages inherit their collection release. Individual Knowledge Lake playbooks retain their own pack identifiers and revisions. The catalog links to their [inventory](knowledge/README.md).
+
+Each TF identifier has a two-digit subject and a three-digit serial. Never recycle it. A move keeps its original number even when the subject changes. TF-00-000 identifies the generated index. Keep historical records in section 99 and dated test reports in section 22. Preserve the original evidence and avoid changing files solely to insert a header.
+
+The register is the controlled header for each entry. Its semantic revision is independent of an older date stamp in a source file. The first entry imports content at 1.0.0. Subsequent entries identify the revision they supersede through the previous change for that ID. Git records authors, exact timestamps and diffs. The release manifest records the source commit. Classification “Repository” means the file inherits repository access, without independent clearance for external distribution.
+
+| Field | Rule |
+|---|---|
+| Document revision | Increment major for incompatible procedures, minor for additional functionality and patch for corrections. |
+| Collection release | Use YYYY.MM.DD.N with an increasing daily serial. The application version comes from pyproject.toml. This identifies the collection build. Historical evidence retains its own original scope. |
+| Owner and review | The owner names the responsible function. Review active guidance each application release. A missing verification means review is pending. |
+| Draft and In Review | Drafts are provisional. In Review designates a candidate for technical verification. A legacy Canonical heading describes topic ownership only. |
+| Approved and Published | Require a verification object with reviewer, ISO date, evidence path and the current document sha256. Approval requires human review. Publication additionally requires inclusion in a released snapshot. |
+| Deprecated, Superseded and Archived | Mark guidance pending retirement, replaced by a newer guide, or retained for history. Keep the original ID and link its replacement in the text. |
+
+## Maintainer workflow
+
+Run from the repository root with Python 3.11 or later. Review the working tree first. Each update includes all changed controlled sources. Group edits by revision level.
+
+```powershell
+git status --short
+python scripts/document_control.py update --release 2026.12.21.2 --bump patch --note "Correct the desktop setup checklist"
+python scripts/document_control.py check --base HEAD
+python scripts/validate_documentation.py
+python scripts/validate_documentation_facts.py
+```
+
+Use the next available release number. Stage a new file first, then add `--add 05:docs/NEW_GUIDE.md --owner Engineering` to update. Choose the section from the master index. For a move, use git mv and set path and renamed_from in the existing register entry. For moves or metadata-only changes pass `--include` and the ID. Commit source, register, master index and documentation change log together. CI compares history and revision numbers to the target branch on pull requests. Content hashes normalize line endings to LF. Package checksums cover actual archived bytes.
+
+For a review decision, record the reviewer and evidence in the register and use --include for the ID. A revision to approved content reopens review. A passing automated check does not confer approval.
+
+## Release and retrieval
+
+Run `python scripts/document_control.py package dist` from a clean documentation checkout. The command refuses to overwrite an existing snapshot. Preserve earlier ZIPs with their Git revisions. The internal bundle includes tracked docs, supporting knowledge files, historical records, root Markdown, MANIFEST.json and SHA256SUMS. Review the contents before external distribution. Extract into an empty directory and use `sha256sum -c SHA256SUMS` there to check the files. Checksums alone cannot establish origin.
+
+A future Knowledge Lake reader can filter by approval, release, ID and revision. No ingestion or automatic publication occurs during indexing. Missing guidance must remain distinguishable from verified evidence.
 
 ## Review and Update Rules
 
@@ -150,4 +188,4 @@ Before considering a documentation update complete, verify:
 - commands are runnable against the current codebase
 - screenshots or diagrams match the current application state
 - API docs align with the current OpenAPI exports
-- the document appears in `DOCUMENTATION_INDEX.md`
+- the document appears in `MASTER_INDEX.md`

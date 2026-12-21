@@ -1,11 +1,13 @@
 # Windows Installer and Desktop App
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Reference
 Audience: Maintainers, release managers, operators
 
-The [current installation procedure](setup/06-windows-desktop-build-and-install.md) covers the v2.4.0 build. Earlier installer results below describe their original versions.
+[Document ID TF-20-001](MASTER_INDEX.md#section-20)
+
+The [current installation procedure](setup/06-windows-desktop-build-and-install.md) covers the v2.5.0 build. Earlier installer results below describe their original versions.
 
 `theFactory-MissionControl-Setup-<version>.exe` installs Mission Control as a
 normal Windows application. The factory itself -- orchestrator, gateway,
@@ -21,7 +23,7 @@ These close WORK_QUEUE #9's sign-off gate and are not open questions.
 | E1 | Closing the window | **Keep running in the tray.** Missions are never interrupted by closing a window. The tray offers *Quit (factory keeps running)* and *Quit and stop factory*. |
 | E2 | Docker Desktop | **Check and guide.** The installer and the app detect Docker Desktop and WSL 2, explain what is missing, link to Docker's own installer, and re-check. theFactory never installs third-party software. |
 | E3 | Start with Windows | **Off by default, opt-in** -- a checkbox on the installer's finish page and in the tray menu. Starts in the tray only (`--hidden`). |
-| E4 | Backend images | **Public GHCR images**, version-tagged per release. Small installer; the first launch downloads the services with a progress window. |
+| E4 | Backend images | **Version-tagged GHCR images**. The launcher checks for existing images and local candidates before attempting downloads. Anonymous installs depend on package visibility. |
 | E5 | Uninstall | **Keep data by default.** *Remove everything* is a separate, twice-confirmed choice because the data includes audit evidence under legal hold. |
 
 ## What the user sees
@@ -36,18 +38,26 @@ These close WORK_QUEUE #9's sign-off gate and are not open questions.
 
 ### First launch
 
-A status window shows five steps with a progress bar and a live log:
+The [launcher](../apps/mission-control/electron/main.ts) probes the configured gateway’s `/readyz` first. A successful HTTP response can skip desktop backend setup entirely, including first-run configuration and image checks. For clean-machine qualification, confirm that no other stack answers on that address. Verify project identity, versions and actual mounts after launch.
+
+When the gateway is unavailable, the packaged startup window shows five steps.
 
 | Step | What happens |
 |---|---|
 | Check Docker Desktop | If missing or stopped: a dialog explains, offers Docker's download page, *Retry*, or *Quit*. |
-| Prepare configuration | First run only: the AI-provider key wizard, then a private `backend.env` with freshly generated secrets. Every run: TLS certificates, the image tag, the sandbox workspace path, and release model defaults (`GEMINI_MODEL`, `OPENAI_MODEL`, `ANTHROPIC_MODEL`, `GEMINI_TIMEOUT_SECONDS` via `releaseModelDefaults()`) are refreshed without overwriting secrets or API keys. |
-| Download factory images | Each image is pulled if absent -- *Downloading image 4 of 15* -- then the sandbox runners are tagged with the names runtime QC uses. |
+| Prepare configuration | When `backend.env` is missing, the wizard collects at least one provider key and generates secrets. Configuration checks for existing TLS bundles, creates missing ones and updates the image tag, host paths and release model defaults. |
+| Download factory images | Check seven service images and 12 sandbox images, reuse suitable cached tags or pull missing images, then apply the local tags required by runtime QC. |
 | Start services | `docker compose up -d --no-build` under the project name **`thefactory-app`**. |
-| Wait for healthy | Polls the gateway's `/readyz`. |
+| Wait for healthy | Poll gateway `/readyz`. The web console’s `/api/health` confirms only that the UI process answers. |
 
 The window has *Open logs folder* and *Run in background*. Everything is also
 written to `%APPDATA%\theFactory Mission Control\Logs\factory.log`.
+
+### Configuration and storage
+
+The [desktop certificate helper](../apps/mission-control/electron/tls-certs.ts) uses `%APPDATA%\theFactory Mission Control\tls\postgres-certs` and `tls\redis-certs` for server certificates. The app supplies these paths to Compose through `FACTORY_POSTGRES_CERTS` and `FACTORY_REDIS_CERTS`. Source checkouts default to `deploy/.local/`. See [the connection boundaries](setup/03-tls-certificates-and-sandbox-images.md) and [desktop data layout](setup/06-windows-desktop-build-and-install.md).
+
+The embedded Next.js server starts with a preferred port of 47631 and uses a per-launch desktop token. The Compose UI defaults to 3100 and has a separate vault. Verify which UI you are using before diagnosing missing keys. Keep the generated `backend.env` private and back it up alongside the matching vault and volumes.
 
 ### Every day
 
@@ -98,7 +108,7 @@ Three properties are guarded by tests:
 ## Releasing
 
 1. Tag `vX.Y.Z` on `main`. `release.yml` (behind the `staging` and
-   `production` environments) publishes 16 images (15 pulled by the desktop app plus `agent-runtime`) as
+   `production` environments) defines 20 image builds (19 desktop images plus `agent-runtime`) as
    `ghcr.io/kherrera6219/thefactory-*:vX.Y.Z` and `:latest`, stamps the app
    version to `X.Y.Z`, builds the installer and attaches it to the GitHub
    release.
@@ -153,7 +163,7 @@ the already-running dev stack on :8100, so for validation its `backend.env` was 
 copy of the repository `.env` (the keys that stack runs with). A real install
 generates its own.
 
-## Defects found by installing and running the app (all fixed)
+## Historical defects and fixes from earlier builds
 
 | # | Symptom | Cause | Fix |
 |---|---|---|---|
@@ -172,4 +182,4 @@ behaviour: it keeps the mode of an existing machine-wide install it finds under
 `HKLM\Software\<app GUID>`. On a clean machine the default is *Only for me*
 (verified: `/currentuser` installs need no UAC).
 
-Model: all 41 agents default to role-tiered **Gemini 4** (`gemini-4-tiered`: `4 Carbon` / `26 Neon` / `11 Hydrogen`, updated 2026-12-12). A vault slot still pinned to `3.5` / `3.6` / `3.7` / `3.8` / `4-argon` migrates automatically to `gemini-4-tiered` on read (`apps/mission-control/app/lib/server/vault.ts`).
+The current routing map covers 70 registered roles. For provider choices and overrides see [model setup](setup/02-environment-and-secrets.md). Legacy model normalization is implemented by [the vault](../apps/mission-control/app/lib/server/vault.ts). Inspect the effective route before a paid mission.

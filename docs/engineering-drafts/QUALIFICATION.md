@@ -1,11 +1,13 @@
 # First-install and release acceptance worksheet
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Independent reviewers and release maintainers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-12-004](../MASTER_INDEX.md#section-12)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 Use a separate machine or clean profile for each deployment path. Preserve the original system. The checklist below is a test design. No clean installation, destructive operation or paid call is recorded as complete.
 
@@ -33,6 +35,10 @@ Use PASS, FAIL, BLOCKED or NOT RUN for each row. Record the observed result alon
 | DATA-01 | Rehearse recovery in isolation using the [operations guide](OPERATIONS.md). | Compare mission history, artifact digest, workspace and relevant store reads with the original. Record every untested dependency. |
 | WIN-03 | On a disposable profile with a verified recovery copy, test the keep-data removal path and reinstall. | Previously created sample project and settings are available. Do not select the purge option. |
 | NET-01 | For an offline claim, use an isolated deployment with approved staged resources. | Record provider, embedding, research, image, dependency and update behavior. Record attempted external access and any blocked workflow. |
+
+## Source recheck on 21 December 2026
+
+The [review queue](REVIEW.md) records changes since the previous observations. The console now has a health handler, both Python roots are in default discovery, the browser runner appears in the desktop image list and empty file sets produce explicit non-execution for three reviewers. The [benchmark summary](BENCHMARKS.md) distinguishes seven scorer passes from six COMPLETE states. Repeat the checks against the packaged candidate. The historical observations below do not qualify the current release.
 
 ## Local observations on 20 December 2026
 

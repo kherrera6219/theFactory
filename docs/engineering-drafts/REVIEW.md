@@ -1,11 +1,26 @@
 # Review findings and verification queue
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Documentation maintainers and release reviewers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-28-005](../MASTER_INDEX.md#section-28)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
+
+## Recheck at `4af89844` on 21 December 2026
+
+The dated tables below preserve the original observations. Use this recheck for the current source and the [qualification worksheet](QUALIFICATION.md) for installation-specific evidence.
+
+| Item | New evidence | Remaining check |
+|---|---|---|
+| D01, D03 | The package manifest specifies 2.5.0. The [desktop image list](../../apps/mission-control/electron/factory-stack.ts) now includes both sandbox-browser and sandbox-test-go. | Confirm the packaged image set on a clean machine and run both workloads. |
+| D06 | [Pytest configuration](../../pyproject.toml) now discovers both test roots. | Compare actual collected and executed cases, including skips. |
+| D07 | The [health handler](../../apps/mission-control/app/api/health/route.ts) now exists. The local console returned HTTP 200 in the 21 December recheck. | Record image identity and verify dependencies separately. |
+| D10 | The [empty input control](ACTIVATION.md#empty-input-control) now yields NOT_EXECUTED for roles 50, 52 and 56. | Test the complete delivery decision with missing and partial inputs. |
+
+D02, D04, D05, D08 and D09 still require checking the chosen deployment. The [security architecture](SECURITY_ARCHITECTURE.md) identifies transport boundaries, credential handling and release evidence.
 
 ## Security and activation review · 20 December 2026
 
@@ -60,7 +75,7 @@ Use one row per tested revision and environment. Record date, reviewer, machine 
 | Windows first launch, upgrade and removal | Correct artifact, startup checks, retained files, restore result | Pending clean profile |
 | Source deployment | Environment validation, TLS, correct runner images, gateway readiness and console access | Pending clean host |
 | First mission and ZIP port | Approved scope, included files, export, original and new outputs, total spend | Pending authorized evaluation |
-| Benchmark publication | Revision, fixture, effective model, workers, timing, retries, costs, accepted and blocked attempts | [Dated results received](BENCHMARKS.md). Tested revision, costs, timing and three unresolved cases remain open. |
+| Benchmark publication | Revision, fixture, effective model, workers, timing, retries, costs, accepted and blocked attempts | [Dated results received](BENCHMARKS.md). Verify tested revision, costs, timing and PHP delivery separately. |
 | Contributor review | Independent trace of a PM request and a blocked mission through relevant tests | Pending second reader |
 | Deployment assurances | Outbound observations, backup inventory and recovery evidence for each enabled store | Unverified |
 

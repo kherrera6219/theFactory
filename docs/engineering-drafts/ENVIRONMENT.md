@@ -1,15 +1,17 @@
 # Environment variable index
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Reference
 Audience: Operators and maintainers
 
-[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) · Snapshot `24ea79b0`
+[Document ID TF-23-003](../MASTER_INDEX.md#section-23)
+
+[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) | Applies to 2.5.0 at `4af89844`
 
 ## Scope and notation
 
-This inventory lists 373 distinct names. It compares 350 active assignments in the example file with 226 substitution names in the base Compose text and 177 distinct literal lookups in four settings readers. Sets overlap. Comments, dynamic names, other services and overlays may use additional names. Presence in a file is not proof that a running service receives a value.
+This inventory lists 378 distinct names. It compares 351 active assignments in the example file with 231 substitution names in the base Compose text and 180 distinct literal lookups in four settings readers. Sets overlap. Comments, dynamic names, other services and overlays may use additional names. Presence in a file is not proof that a running service receives a value.
 
 | Marker | Definition |
 |---|---|
@@ -24,7 +26,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 
 - [Operator access and identity](#operator-access-and-identity) (46)
 - [Model providers and research](#model-providers-and-research) (45)
-- [Data, caches and recovery](#data-caches-and-recovery) (74)
+- [Data, caches and recovery](#data-caches-and-recovery) (79)
 - [Testing, isolation and delivery](#testing-isolation-and-delivery) (36)
 - [Agent routing and capacity](#agent-routing-and-capacity) (71)
 - [Events and workflow](#events-and-workflow) (54)
@@ -102,7 +104,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `CIRCUIT_RECOVERY_SECONDS` | E | `60` |
 | `GEMINI_API_KEY` | E C P | Withheld |
 | `GEMINI_BASE_URL` | E C P V | Withheld |
-| `GEMINI_GROUNDING_ENABLED` | E P | `true` |
+| `GEMINI_GROUNDING_ENABLED` | E C P | `true` |
 | `GEMINI_MODEL` | E C | `gemini-4-tiered` |
 | `GEMINI_THINKING_BUDGET` | E C | Blank |
 | `GEMINI_THINKING_LEVEL` | E C P | `high` |
@@ -127,7 +129,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `PROMPT_GUARD_MODE` | E | See source |
 | `PROMPT_INTEGRITY_ENFORCED` | E | `false` |
 | `PROVIDER_PREFLIGHT_REQUIRED` | O | — |
-| `RESEARCH_MODE` | O | — |
+| `RESEARCH_MODE` | E C O P | `offline` |
 | `STANDARDS_RESEARCH_ENABLED` | E C O | `true` |
 | `STANDARDS_WEB_RESEARCH_ENABLED` | E C O | `false` |
 
@@ -145,10 +147,15 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DB_POOL_MIN_SIZE` | E O | `1` |
 | `DELIVERY_DIR` | E O | See source |
 | `FACTORY_DATA_ROOT` | E | See source |
+| `FACTORY_POSTGRES_CERTS` | C | - |
+| `FACTORY_REDIS_CERTS` | C | - |
 | `KNOWLEDGE_EMBEDDING_API_KEY` | E C O | Withheld |
 | `KNOWLEDGE_EMBEDDING_MODEL` | E C O | See source |
 | `KNOWLEDGE_EMBEDDING_PROVIDER` | E C O | `gemini` |
 | `KNOWLEDGE_EMBEDDING_TIMEOUT_SECONDS` | E C O | `10.0` |
+| `KNOWLEDGE_PACKS_DIR` | O | - |
+| `KNOWLEDGE_PACKS_ENABLED` | O | - |
+| `KNOWLEDGE_PACKS_EXTRA_DIR` | C O | - |
 | `KNOWLEDGE_REFRESH_ENABLED` | E C O | `true` |
 | `KNOWLEDGE_REFRESH_INTERVAL_SECONDS` | E O | `3600` |
 | `MIGRATION_POSTGRES_URL` | E O | Withheld |

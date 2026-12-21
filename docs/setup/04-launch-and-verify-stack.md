@@ -1,9 +1,11 @@
 # Step 04 — Launching the Stack, Health Checks and Topology Management
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
+
+[Document ID TF-02-006](../MASTER_INDEX.md#section-02)
 
 Start one deployment, then verify the console, gateway and orchestrator separately. The registry has 70 roles. The number of containers depends on the topology.
 
@@ -27,32 +29,29 @@ make up-condensed
 
 ## 2. Launch option B — dedicated worker profile
 
-Use the dedicated overlay for deployments that need separate worker containers. Check its service list before sizing the host. A registered role may share a worker or report a synthesized heartbeat.
+For dedicated workers, use the explicit service selection in [the Makefile](../../Makefile). Review the plan from the repository root before launch. These targets invoke Windows PowerShell for certificate generation.
 
 ```powershell
-# First ensure TOPOLOGY_MODE=full-dedicated in .env, then run:
-docker compose --env-file .env -f deploy/docker-compose.yaml -f deploy/docker-compose.full-dedicated-agents.yaml --profile full-dedicated-agents up -d --build --wait
-```
-
-Or via `Makefile`:
-```bash
+make -n up
 make up
 ```
+
+The `full-dedicated-agents` overlay adds dedicated managers and individual workers for a subset of the roster. Enabling a Compose profile alone can also start the shared workers. The `TOPOLOGY_MODE` variable does not select Compose files or filter services. Check for running shared pods before switching and verify which heartbeats are synthesized. Treat the 70 roles as routing entries.
 
 ---
 
 ## 3. Service Port Map & Health Verification
 
-All host-published bindings default to loopback (`127.0.0.1`) so services are not exposed externally.
+The sample environment and base Compose file default published bindings to loopback (`127.0.0.1`) so services are not exposed externally.
 
 | Service | Host URL | Purpose | Health Check |
 |---|---|---|---|
-| **Mission Control UI** | `http://localhost:3100` | Next.js 16 Operator UI & PM Chat | `GET /` and open the console |
+| **Mission Control UI** | `http://localhost:3100` | Next.js 16 Operator UI & PM Chat | `GET /api/health` and open `/` |
 | **API Gateway** | `http://127.0.0.1:8100` | Public/authenticated mission intake & SSE proxy | `GET /readyz` |
-| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & mission state machine | `GET /livez` |
+| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & mission state machine | `GET /readyz` |
 | **Protocol Bus MCP** | `http://127.0.0.1:8102` | Redis 6-lane protocol bus server | `GET /health` |
-| **Dashboard (Legacy/Ops)** | `http://127.0.0.1:8180` | Telemetry overview service | Container healthcheck |
-| **PostgreSQL / PgBouncer** | `127.0.0.1:5433` (direct) / `127.0.0.1:5432` (pooled with sample environment, Compose fallback 5434) | System-of-record DB (`ulr`) + TLS `verify-full` | Container healthcheck |
+| **Dashboard (Legacy/Ops)** | `http://127.0.0.1:8180` | Telemetry overview service | `GET /readyz` |
+| **PostgreSQL / PgBouncer** | `127.0.0.1:5433` (direct) / `127.0.0.1:5432` (pooled with sample environment, Compose fallback 5434) | System-of-record DB (`ulr`). See [TLS boundaries](03-tls-certificates-and-sandbox-images.md) | Container healthcheck |
 | **Redis** | `127.0.0.1:6380` | 6 Protocol streams & ephemeral out-of-band Vault | Container healthcheck |
 | **Qdrant / Milvus / Neo4j** | `:6334`, `:19530`, `:7474`/`:7687` | Knowledge Lake vectors & structural graph | Container healthchecks |
 | **SeaweedFS Object Store** | `127.0.0.1:9000` | S3-compatible artifact & legal-hold store | Container healthcheck |
@@ -60,11 +59,19 @@ All host-published bindings default to loopback (`127.0.0.1`) so services are no
 
 ### Verify readiness and the default role distribution
 
-Use the [three service probes](../engineering-drafts/OPERATIONS.md#first-response). On the reviewed local web console `/api/health` returned 404. Confirm the actual host ports before interpreting any response. The following additional checks assume the default ports and an authorized local session.
+Use the actual published ports. The [Mission Control health route](../../apps/mission-control/app/api/health/route.ts) returns a static service response. A healthy web process does not verify backend dependencies. For the gateway, orchestrator and dashboard, require a successful HTTP response and `ready: true` from each `/readyz`. Inspect failed dependencies before launching work. Older UI builds may lack the health route. Confirm the image revision when you see a 404.
+
+The commands below assume a condensed source checkout using the sample ports. The agent summary requires authorized access to that checkout’s `.env`. Keep the key and any diagnostic output private.
 
 **Windows (PowerShell):**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8100/readyz" -Method Get | ConvertTo-Json -Compress
+$ui = Invoke-RestMethod "http://127.0.0.1:3100/api/health"
+if ($ui.ok -ne $true -or $ui.service -ne "mission-control") { throw "Unexpected web console" }
+foreach ($port in 8100, 8101, 8180) {
+  $state = Invoke-RestMethod "http://127.0.0.1:$port/readyz"
+  if ($state.ready -ne $true) { throw "Service on port $port is not ready" }
+  $state | Select-Object service, ready
+}
 
 $intKey = ((Get-Content ".env" | Where-Object { $_ -match '^INTERNAL_SERVICE_API_KEY=' }) -replace '^INTERNAL_SERVICE_API_KEY=', '').Trim()
 $agents = Invoke-RestMethod -Uri "http://127.0.0.1:8101/internal/operations/agent-integrations" -Headers @{ "x-api-key" = $intKey } -Method Get
@@ -77,13 +84,16 @@ $agents = Invoke-RestMethod -Uri "http://127.0.0.1:8101/internal/operations/agen
 
 **macOS / Linux (Bash):**
 ```bash
-curl -fsS http://127.0.0.1:8100/readyz
-echo ""
+curl -fsS http://127.0.0.1:3100/api/health
+for port in 8100 8101 8180; do
+  curl -fsS "http://127.0.0.1:$port/readyz" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("service"),d.get("ready")); sys.exit(0 if d.get("ready") is True else 1)' || break
+done
 INT_KEY="$(grep -E '^INTERNAL_SERVICE_API_KEY=' .env | cut -d= -f2-)"
-curl -fsS -H "x-api-key: $INT_KEY" http://127.0.0.1:8101/internal/operations/agent-integrations | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'version':d.get('llm_strategy_version'),'models':d.get('llm_model_counts')}, indent=2))"
+printf 'x-api-key: %s\n' "$INT_KEY" | curl -fsS -H @- http://127.0.0.1:8101/internal/operations/agent-integrations | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'version':d.get('llm_strategy_version'),'models':d.get('llm_model_counts')}, indent=2))"
+unset INT_KEY
 ```
 
-Expected output for default `GEMINI_MODEL=gemini-4-tiered` across the 70-agent fleet:
+Example integration map with `GEMINI_MODEL=gemini-4-tiered` and no effective overrides. The strategy version identifies the routing policy. Actual calls and registered assignments are separate metrics.
 ```json
 {
   "llm_strategy_version": "2026-12-20",
@@ -106,7 +116,7 @@ docker compose --env-file .env -f deploy/docker-compose.yaml exec -T orchestrato
 docker compose --env-file .env -f deploy/docker-compose.yaml logs --tail 40 orchestrator 2>&1 | Select-String "ProtocolBusConsumer"
 ```
 
-Inspect active topology status at any time:
+The topology helper counts the default source Compose project `deploy`. For the app use `docker compose ls` to identify the project and `docker ps --filter label=com.docker.compose.project=thefactory-app` for running containers.
 ```powershell
 .\.venv\Scripts\python scripts/manage_topology.py --status
 ```
@@ -118,7 +128,7 @@ Inspect active topology status at any time:
 To start Grafana dashboards alongside the running core stack:
 
 ```powershell
-docker compose -f deploy/docker-compose.monitoring.yaml up -d
+docker compose --env-file .env -f deploy/docker-compose.monitoring.yaml up -d
 # Or: make monitor-up
 ```
 

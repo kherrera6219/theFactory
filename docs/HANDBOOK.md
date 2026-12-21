@@ -5,7 +5,9 @@ Last updated: 2026-12-21
 Status: Reference
 Audience: Evaluators, operators, contributors and maintainers
 
-**v2.5.0** · [Repository](../README.md) · [Full catalog](DOCUMENTATION_INDEX.md) · [Review status](engineering-drafts/REVIEW.md)
+[Document ID TF-00-002](MASTER_INDEX.md#section-00)
+
+**v2.5.0** · [Repository](../README.md) · [Master index](MASTER_INDEX.md) · [Glossary](GLOSSARY.md) · [Review status](engineering-drafts/REVIEW.md)
 
 theFactory turns a request or a repository snapshot into a scoped software project. Review what the Product Manager proposes, approve a statement of work, monitor the build and inspect the delivered files. A blocked mission preserves a decision point. The operator decides whether to authorize more work or accept the result.
 
@@ -13,7 +15,7 @@ theFactory turns a request or a repository snapshot into a scoped software proje
 
 | I want to… | Start here | Check the result |
 |---|---|---|
-| Install on Windows | [Desktop installation](engineering-drafts/INSTALL.md#desktop) | Check Docker Desktop, complete setup and open the intended profile. |
+| Install on Windows | [Desktop installation](setup/06-windows-desktop-build-and-install.md) | Check Docker Desktop, complete setup and open the intended profile. |
 | Run the source stack | [Seven setup guides](setup/README.md) | Confirm [three separate service checks](engineering-drafts/OPERATIONS.md#first-response). |
 | Try a small build | [Minutes converter](engineering-drafts/OPERATE.md#first-mission) | Test normal, zero, negative and boundary inputs. |
 | Change or port a ZIP | [Repository workflow](engineering-drafts/OPERATE.md#change-or-port-a-repository) | Compare the original and replacement with identical inputs. |
@@ -32,25 +34,27 @@ theFactory turns a request or a repository snapshot into a scoped software proje
 
 ## Engineering reference
 
+The [numbered index](MASTER_INDEX.md) lists every controlled guide. The walkthroughs under engineering-drafts are working references pending independent review.
+
 | Area | Guide | Additional reference |
 |---|---|---|
-| 01 · Product | [Overview](00_PRODUCT_OVERVIEW.md) | [Scope and limits](WHAT_THEFACTORY_IS_AND_IS_NOT.md) |
-| 02 · Getting started | [Installation paths](engineering-drafts/INSTALL.md) | [Source prerequisites](setup/01-prerequisites-and-clone.md) |
-| 03 · Using the application | [Illustrated walkthrough](engineering-drafts/OPERATE.md) | [Operator manual](user/OPERATOR_GUIDE.md) |
-| 04 · Architecture | [Mission lifecycle](engineering-drafts/SYSTEM.md) | [Service architecture](ARCHITECTURE.md) |
-| 05 · Agents | [70 roles](engineering-drafts/ROLES.md) | [Routing](engineering-drafts/ROUTING.md) and [activation](engineering-drafts/ACTIVATION.md) |
-| 06 · Development | [Contribution workflow](engineering-drafts/DEVELOP.md) | [Onboarding](DEVELOPER_ONBOARDING_GUIDE.md) |
-| 07 · Interfaces | [API guide](API_INTEGRATION_GUIDE.md) | [API catalog](api/README.md) and [event envelopes](PROTOCOL_ENVELOPES.md) |
-| 08 · Data | [Data flows](engineering-drafts/DATA_FLOWS.md) | [Storage](STORAGE_LAYER.md) |
-| 09 · Security | [Trust boundaries](engineering-drafts/SECURITY_ARCHITECTURE.md) | [Sensitive source handling](SENSITIVE_CODE_HANDLING_POLICY.md) |
-| 10 · Deployment | [Windows packaging](setup/06-windows-desktop-build-and-install.md) | [Stack profiles](setup/04-launch-and-verify-stack.md) |
-| 11 · Operations | [Health and recovery](engineering-drafts/OPERATIONS.md) | [Operations runbook](OPERATIONS_RUNBOOK.md) |
-| 12 · Testing | [Quality gates](TESTING_QUALITY_GATES.md) | [Independent acceptance worksheet](engineering-drafts/QUALIFICATION.md) |
-| 13 · Benchmarks | [Evaluation method](engineering-drafts/BENCHMARKS.md) | [Dated scorecard](evidence/brownfield_benchmark_2026-12-21.json) |
-| 14 · Troubleshooting | [Symptom guide](engineering-drafts/TROUBLESHOOTING.md) | [Error codes](ERROR_CODES.md) |
-| 15 · Configuration | [Configuration guide](engineering-drafts/CONFIGURATION.md) | [Environment variables](engineering-drafts/ENVIRONMENT.md) |
-| 16 · Decisions | [Governing decisions](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | [Design traceability](DESIGN_TRACEABILITY.md) |
-| 17 · Knowledge Lake | [96 playbooks](knowledge/README.md) | [Ingestion design](../knowledge/INGESTION_DESIGN.md) |
+| Product | [Overview](00_PRODUCT_OVERVIEW.md) | [Scope and limits](WHAT_THEFACTORY_IS_AND_IS_NOT.md) |
+| Getting started | [Installation paths](engineering-drafts/INSTALL.md) | [Source prerequisites](setup/01-prerequisites-and-clone.md) |
+| Using the application | [Illustrated walkthrough](engineering-drafts/OPERATE.md) | [Operator manual](user/OPERATOR_GUIDE.md) |
+| Architecture | [Mission lifecycle](engineering-drafts/SYSTEM.md) | [Service architecture](ARCHITECTURE.md) |
+| Agents | [70 roles](engineering-drafts/ROLES.md) | [Routing](engineering-drafts/ROUTING.md) and [activation](engineering-drafts/ACTIVATION.md) |
+| Development | [Contribution workflow](engineering-drafts/DEVELOP.md) | [Onboarding](DEVELOPER_ONBOARDING_GUIDE.md) |
+| Interfaces | [API guide](API_INTEGRATION_GUIDE.md) | [API catalog](api/README.md) and [event envelopes](PROTOCOL_ENVELOPES.md) |
+| Data | [Data flows](engineering-drafts/DATA_FLOWS.md) | [Storage](STORAGE_LAYER.md) |
+| Security | [Trust boundaries](engineering-drafts/SECURITY_ARCHITECTURE.md) | [Sensitive source handling](SENSITIVE_CODE_HANDLING_POLICY.md) |
+| Deployment | [Windows packaging](setup/06-windows-desktop-build-and-install.md) | [Stack profiles](setup/04-launch-and-verify-stack.md) |
+| Operations | [Health and recovery](engineering-drafts/OPERATIONS.md) | [Operations runbook](OPERATIONS_RUNBOOK.md) |
+| Testing | [Quality gates](TESTING_QUALITY_GATES.md) | [Independent acceptance worksheet](engineering-drafts/QUALIFICATION.md) |
+| Benchmarks | [Evaluation method](engineering-drafts/BENCHMARKS.md) | [Dated scorecard](evidence/brownfield_benchmark_2026-12-21.json) |
+| Troubleshooting | [Symptom guide](engineering-drafts/TROUBLESHOOTING.md) | [Error codes](ERROR_CODES.md) |
+| Configuration | [Configuration guide](engineering-drafts/CONFIGURATION.md) | [Environment variables](engineering-drafts/ENVIRONMENT.md) |
+| Decisions | [Governing decisions](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | [Design traceability](DESIGN_TRACEABILITY.md) |
+| Knowledge Lake | [Playbook inventory](knowledge/README.md) | [Ingestion design](../knowledge/INGESTION_DESIGN.md) |
 
 ## Evidence and maintenance
 

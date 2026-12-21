@@ -1,37 +1,39 @@
-# Step 03 — Mutual-TLS Certificates and Offline Sandbox Images
+# Step 03 — Server TLS Certificates and Offline Sandbox Images
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, DevOps engineers, and security engineers
 
+[Document ID TF-02-005](../MASTER_INDEX.md#section-02)
+
 Before starting the Docker stack, complete two one-time host preparation steps:
-1. Generate local **X.509 v3 mutual-TLS (mTLS) certificates** for PostgreSQL and Redis.
+1. Generate local **server certificates and CA trust files** for PostgreSQL and Redis.
 2. Build the **12 sandbox images** specified by the [Makefile](../../Makefile), including Go and the browser runner.
 
 ---
 
 ## 1. Generate Local TLS Certificates
 
-Services require encrypted TLS links to PostgreSQL (`sslmode=verify-full`) and Redis (`rediss://...ssl_cert_reqs=required`). Both scripts invoke an ephemeral `alpine:3.21` OpenSSL container so OpenSSL does not need to be installed on your Windows host.
+The [base Compose configuration](../../deploy/docker-compose.yaml) uses server-authenticated TLS for Redis and for PgBouncer’s connection to PostgreSQL. Direct migrations also use `verify-full`. The orchestrator connects to PgBouncer on the internal network with `sslmode=disable`. The scripts do not issue client certificates or establish mutual TLS.
+
+For a source checkout, the [PowerShell wrapper](../../scripts/generate_dev_tls_certs.ps1) runs Alpine in Docker and installs OpenSSL there. The [shell script](../../scripts/generate_dev_tls_certs.sh) calls OpenSSL directly on the host. The desktop app generates its own bundles under the [Windows user profile](06-windows-desktop-build-and-install.md).
 
 **Windows (PowerShell):**
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/generate_dev_tls_certs.ps1
+powershell -File scripts/generate_dev_tls_certs.ps1
 ```
 
 **macOS / Linux (Bash):**
 ```bash
 sh scripts/generate_dev_tls_certs.sh
-# or via Make:
-make tls-certs
 ```
 
 Verify the generated certificate bundles exist under `deploy/.local/`:
-- `deploy/.local/postgres-certs/` (`ca.crt`, `server.crt`, `server.key`, `client.crt`, `client.key`)
-- `deploy/.local/redis-certs/` (`ca.crt`, `redis.crt`, `redis.key`, `client.crt`, `client.key`)
+- `deploy/.local/postgres-certs/` (`ca.crt`, `server.crt`, `server.key`)
+- `deploy/.local/redis-certs/` (`ca.crt`, `redis.crt`, `redis.key`)
 
-> **Never commit `deploy/.local/`**: it is excluded in `.gitignore`. If you regenerate certificates later with `--force` (`-Force` on Windows), restart `postgres`, `pgbouncer`, and `redis` so all containers reload matching keys.
+> Keep `deploy/.local/` private and out of Git. If one bundle is incomplete, the shell script can regenerate both. Preserve existing bundles first. Coordinate rotations with all clients, reload the affected services and verify readiness. The Makefile target `make tls-certs` invokes Windows PowerShell.
 
 ---
 
@@ -42,7 +44,7 @@ Runtime checks use temporary containers. Prepare images and dependencies before 
 From the repository root, build the same image set as `make sandbox-images`. Use PowerShell line continuation exactly as shown.
 
 ```powershell
-docker compose -f deploy/docker-compose.yaml --profile sandbox-images build `
+docker compose --env-file .env -f deploy/docker-compose.yaml --profile sandbox-images build `
   sandbox-test-python sandbox-test-java sandbox-test-kotlin sandbox-test-scala `
   sandbox-test-php sandbox-test-r sandbox-test-node sandbox-csharp `
   sandbox-zig sandbox-mathematica sandbox-test-go sandbox-browser

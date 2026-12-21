@@ -1,181 +1,81 @@
-# Knowledge Lake and Embeddings
+# Knowledge Lake and embeddings
 
-Document version: 2026.12.18
-Last updated: 2026-12-18
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical
-Audience: Developers and operators
+Audience: Operators, developers and technical reviewers
 
-See the [playbook catalog and ingestion instructions](knowledge/README.md) for repository copies, original references, pack manifests and offline preview commands.
+[Document ID TF-08-001](MASTER_INDEX.md#section-08)
 
-## Overview
+**Use this guide to distinguish available files, published revisions and retrieved context.** The [playbook catalog](knowledge/README.md) describes the source inventory. To find out what a specific installation serves, inspect the active revision and run a query in the same scope as the intended user. To confirm use in a mission, check the selected IDs and snapshot for that call where recorded.
 
-The **Knowledge Lake** is a shared multi-store memory and evidence plane backed by **all six always-on data stores** (`PostgreSQL`, `Redis`, `Qdrant`, `Milvus`, `Neo4j`, `SeaweedFS/S3`):
+## What the application stores
 
-- **PostgreSQL (`mission_knowledge` table)** is the **single source of truth** — all docs and lessons are written there first alongside the digest-chained `agent_action_events` audit ledger.
-- **Qdrant + Milvus dual-mirroring** — when a real embedding provider is configured (`gemini` or `openai` with a valid API key), `index_documentation(...)` and `index_mission_lesson(...)` mirror chunks to both **Qdrant** and **Milvus** (`milvus_store.search_knowledge`), and `_vector_search(...)` falls back transparently from Qdrant to Milvus when Qdrant is disabled, empty, or failing.
-- **Active Support Ring reads & writes** — `AGENT-06-IS` (`standards_research.py`), `AGENT-05-SECURITY` (`security_engineering.py`), and `AGENT-42-DESIGNER` (`experience_design.py`) read relevant docs/lessons via `query_agent_context(...)` and write back resolved `standards`, `security_spec`, and `qc_repair_lesson` entries via `index_mission_lesson(...)`.
-- **Neo4j & SeaweedFS/S3** — `project_bus.load_project_graph_summary(...)` queries `neo4j_store.list_mission_graph(...)` for returning projects, and `visual_qc._save_screenshots(...)` mirrors rendered Chromium JPEGs/PNGs to SeaweedFS via `object_store.put_object(...)` (`object_storage_refs`).
-- When no real embedding provider is configured, semantic writes are skipped and `_keyword_search(...)` uses PostgreSQL keyword overlap cleanly.
+| Material | Authority and use |
+| --- | --- |
+| Curated playbooks | Git contains Markdown sources and manifests. PostgreSQL [migration V015](../services/orchestrator/orchestrator/migrations/V015_knowledge_packs.sql) defines eight tables for packs, revisions, documents, memberships, chunks, imports, jobs and snapshots. Publication selects a revision for a scope and owner. |
+| Bootstrap guidance and lessons | [IS agent](../services/orchestrator/orchestrator/is_agent.py) and [Knowledge Lake helpers](../services/orchestrator/orchestrator/knowledge_lake.py) use the separate PostgreSQL `mission_knowledge` table. Shared language documents and mission lessons can live under `__knowledge_lake__`. A source mission ID on a lesson does not imply private visibility. |
+| Workspace code | [Workspace indexing](../services/orchestrator/orchestrator/workspace_indexer.py) writes code chunks under `workspace:<workspace_id>`. The pack approval workflow does not apply to those rows. |
+| Derived data and evidence | Qdrant and Milvus hold vector indexes. Neo4j supports graph data. Redis carries protocol traffic. SeaweedFS/S3 can hold mission artifacts such as visual QC screenshots. The pack job plan targets Qdrant, Milvus, Neo4j and Sigma. It does not archive the original ZIP in object storage. |
 
-## Code Locations
+## Preview, approve and verify a pack
 
-| File | Role |
-|------|------|
-| `services/orchestrator/orchestrator/knowledge_lake.py` | Public API — `index_documentation`, `index_mission_lesson`, `query_agent_context`, `search_hybrid`, Qdrant→Milvus fallback |
-| `services/orchestrator/orchestrator/knowledge_embeddings.py` | Vector generation — Gemini, OpenAI, and deterministic (SHA-256) providers |
-| `services/orchestrator/orchestrator/storage_logicnodes.py` | Storage layer — `upsert_knowledge`, `list_knowledge` against `mission_knowledge` table |
-| `services/orchestrator/orchestrator/qdrant_store.py` | Primary vector store helpers |
-| `services/orchestrator/orchestrator/milvus_store.py` | Mirrored vector fallback (`upsert_knowledge`, `list_knowledge`, `search_knowledge`) |
-| `services/orchestrator/orchestrator/neo4j_store.py` | Structural mission graph (`list_mission_graph`, consumed by `project_bus.load_project_graph_summary`) |
-| `services/orchestrator/orchestrator/object_store.py` | SeaweedFS/S3 artifact & screenshot store (`put_object`, called by `visual_qc._save_screenshots`) |
+1. From the repo root, run the [offline preview](../scripts/preview_knowledge_pack.py) with the project Python environment. It reads the manifest and local files without publishing, writing to a database or requesting embeddings.
 
-## Architecture
+   ```powershell
+   python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-01 --check-acceptance knowledge/ingestion-acceptance.json
+   ```
 
-```
-  is_agent.py bootstrap seeding (_upsert_knowledge_safe)
-          │
-          │  storage.upsert_knowledge(...) directly — NOT via
-          │  knowledge_lake.index_documentation(), which is defined but
-          │  never called anywhere in the codebase as of 2026-07-03
-          ▼
-  storage_logicnodes.py
-     └── upsert_knowledge()        → PostgreSQL mission_knowledge (always)
+2. Open **Databases** (`/databases`) in Mission Control. Use the **Knowledge Packs** panel to select a registered pack or upload a manifest ZIP. Explicitly check scope and owner before staging. The defaults are `organization` and `default`. Select `project` and the intended owner for project material. Verify the deployment's access controls independently before importing sensitive content.
+3. Preview against the installed catalog. Compare the candidate digest, active generation, additions, changes, removals and excluded files. An uploaded directory can take precedence over bundled content with the same name. Resolve discrepancies before proceeding.
+4. Stage with a unique idempotency key for the candidate. Check representative queries on the staged import. A review query uses `review_import_id` and can return unpublished material. Reviewers should inspect both the content and its source permissions.
+5. Choose **Approve Exact Digest**, then **Publish**. Check that the import ID, digest and generation correspond to the reviewed candidate. Record the pack key, source commit, manifest version, digest, revision ID and resulting generation. Publication can start paid embedding work automatically. Review the [configuration](#configuration) first.
+6. Inspect the revision history and per-store jobs. Run an ordinary query without `review_import_id`, using the same scope and owner. Compare retrieved IDs and revision with the receipt. A successful PostgreSQL publication alone cannot demonstrate vector quality or prompt inclusion.
+7. To recover, select a prior eligible revision and record the reason for rollback. Use revocation to exclude a revision or document version from eligible results. Recheck active and snapshot queries. Previously delivered files, prompts and external copies require separate handling.
 
-  knowledge_lake.py's own index_documentation() (unused today, kept as the
-  intended entry point for future callers) would additionally do:
-     └── _mirror_to_qdrant()       → Qdrant (only when real embedding + Qdrant enabled)
+### API and CLI
 
-  Language Specialists — BUILD phase
-          │
-          │  get_language_context(language)
-          ▼
-  knowledge_lake.py
-     └── list_knowledge()          → PostgreSQL (always)
+The [gateway contract](openapi/api-gateway.v1.json) exposes the following operations under `/v1/knowledge-packs`. The [orchestrator routes](../services/orchestrator/orchestrator/routes/knowledge_packs.py) use `/internal/knowledge-packs`. Use deployment-authorized credentials. Treat caller-supplied scope and operator labels as inputs, not proof of identity or independent approval.
 
-  query_documentation(language, concept)  [used by codegen agents]
-     ├── _semantic_search_enabled()?
-     │     yes → _vector_search()  → Qdrant similarity search
-     │     no  → skip
-     └── _keyword_search()         → PostgreSQL keyword overlap (fallback / only path)
-```
+| Method | Path relative to the prefix | Use |
+| --- | --- | --- |
+| GET | Base path | List registered catalog entries and preview metadata |
+| GET | `/{pack_name}/revisions` | Inspect revisions, active pointer and active jobs for a scope and owner |
+| POST | `/upload`, `/preview`, `/stage` | Register ZIP content, compare with active state and create a hidden candidate |
+| POST | `/approve`, `/publish` | Approve the digest, then switch the active revision with a generation check |
+| POST | `/query` | Review a staged import or search published content |
+| POST | `/rollback`, `/revoke` | Restore a permitted version or exclude material |
+| POST | `/jobs/process` | Drain pending work, optionally for one revision. Omitting a revision can process other packs. |
 
-## Public API
+The [management CLI](../scripts/manage_knowledge_packs.py) uses a direct database connection and the configured catalog. Its preview compares with database state. Run `python scripts/manage_knowledge_packs.py --help` for command arguments. Use the offline preview above when no database access is intended.
 
-All entry points are module-level functions in `knowledge_lake.py`. There is no class.
+## Retrieval behavior
 
-### `is_stocked(*, settings, mission_id=None, language=None) → bool`
-
-Returns True if the Knowledge Lake has entries for the given scope.  Reads PostgreSQL.
-
-- Pass `language` to check whether the global bootstrap doc for that language is indexed.
-- Pass `mission_id` (without language) to check whether a mission has any knowledge rows.
-
-### `index_documentation(*, settings, language, library, content) → bool`
-
-Upserts a documentation chunk.  PostgreSQL is always written; Qdrant is written only when
-`_semantic_search_enabled()` returns True (real provider configured, Qdrant enabled, and a
-non-empty API key available).
-
-Returns True when the PostgreSQL write succeeds.
-
-### `query_documentation(*, settings, language, concept, top_k=5) → list[dict]`
-
-Retrieves the most relevant knowledge records for a language and concept.
-
-1. If semantic search is enabled, tries Qdrant vector search first (using `RETRIEVAL_QUERY` task
-   type and the concept as natural-language query text).
-2. Falls back to PostgreSQL keyword overlap scoring if Qdrant returns nothing or is unavailable.
-
-Each result: `{"knowledge_id": str, "content": dict, "score": float}`
-
-### `get_language_context(*, settings, language) → str | None`
-
-Returns the bootstrap documentation text for a language as a single string (truncated to 8 000
-characters).  Used by codegen specialists to inject library context into their system prompts.
-Returns None when nothing is indexed or storage is unavailable.
-
-### `embed_text(text, settings) → list[float] | None`
-
-Async helper that returns a real embedding vector for arbitrary text, or None when no real provider
-is configured.  Runs the provider call in a thread via `asyncio.to_thread` so the event loop is
-never blocked.
-
-### `broadcast_knowledge_ready(*, settings, languages, mission_id) → bool`
-
-Publishes a `knowledge_ready` event to the Protocol Bus (Sigma lane) so subscribers know that
-bootstrap documentation has been indexed for the listed languages.  Fire-and-forget — the mission
-proceeds regardless of the result.
-
-## Embedding Pipeline
-
-`knowledge_embeddings.py` provides three provider paths:
-
-| Provider | Env var | Model | Notes |
-|----------|---------|-------|-------|
-| `gemini` | `GEMINI_API_KEY` or `KNOWLEDGE_EMBEDDING_API_KEY` | `gemini-embedding-2` | Uses Gemini embedContent API (8,192-token input; legacy `gemini-embedding-001` also compatible); supports `task_type` (RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY) |
-| `openai` | `OPENAI_API_KEY` or `KNOWLEDGE_EMBEDDING_API_KEY` | `text-embedding-3-large` | Uses OpenAI /v1/embeddings; `dimensions` parameter passed directly |
-| `deterministic` | — | SHA-256 hash | No API call; produces vectors that are stable but semantically meaningless (not suitable for similarity search) |
-
-`KNOWLEDGE_EMBEDDING_API_KEY` is checked first; if empty, the matching global provider key is used.
-
-### Fallback chain
-
-```
-vector_for_content(content, task_type="RETRIEVAL_DOCUMENT")
-  ├── provider == "openai"  → _openai_embedding()  → returns vector or None
-  ├── provider == "gemini"  → _gemini_embedding(task_type=task_type)  → returns vector or None
-  └── either returns None   → _deterministic_vector()  (SHA-256, always succeeds)
-```
-
-The deterministic fallback guarantees `vector_for_content` never raises — but its output is
-useless for similarity search and is only written to Qdrant when `_semantic_search_enabled()`
-has already confirmed a real key is available (so in practice the fallback path is only exercised
-when indexing, not in Qdrant).
-
-## Semantic Search Gate
-
-`_semantic_search_enabled(settings)` returns True **only** when all three conditions hold:
-
-1. `QDRANT_ENABLED=true` and a Qdrant URL is reachable
-2. `KNOWLEDGE_EMBEDDING_PROVIDER` is `gemini` or `openai`
-3. A non-empty API key exists (`KNOWLEDGE_EMBEDDING_API_KEY`, or `GEMINI_API_KEY` / `OPENAI_API_KEY` matching the provider)
-
-If condition 3 fails, semantic search is silently disabled and the system uses PostgreSQL keyword
-search only — no hash vectors are written to Qdrant.
+- **Planning and mission prompts.** [Planning context](../services/orchestrator/orchestrator/knowledge_pack_planning.py) calls the [pack service](../services/orchestrator/orchestrator/knowledge_pack_service.py) for local lexical results. It can reuse a snapshot ID or create one when a mission ID is supplied. If snapshot creation fails, lookup can continue without a pin. Inspect the returned snapshot ID before claiming repeatability. The helper uses a default of six results and estimates one token per four characters. It tries whole playbooks, then labeled summaries, and records omitted IDs. Routine, planning and complex ceilings are 4,000, 32,000 and 64,000 estimated tokens before caller and model limits. The actual provider request can differ.
+- **Published pack API queries.** [Hybrid retrieval](../services/orchestrator/orchestrator/knowledge_pack_worker.py) can use cached IDs, PostgreSQL lexical ranks and eligible semantic hits. It tries Qdrant first and Milvus when no eligible primary hits remain. Reciprocal rank fusion combines lexical and semantic results when both exist. Review queries use local ranking directly. The planning helper and the hybrid API can therefore produce different rankings.
+- **Shared guidance.** `query_agent_context` defaults to four hits, clips snippets at 420 characters and applies an overall 1,800-character target. `get_language_context` uses a separate 8,000-character cap. These limits do not set pack token budgets.
+- **Missing guidance.** Optional lookup failures can return empty context. The agent can proceed with its existing instructions and model knowledge. A miss does not automatically authorize web research, remove a required gate or count as verified evidence. See [fallback tests](knowledge/V3_QC_RETEST.md).
 
 ## Configuration
 
-| Env var | Default (compose) | Description |
-|---------|-------------------|-------------|
-| `KNOWLEDGE_EMBEDDING_PROVIDER` | `deterministic` | `gemini`, `openai`, or `deterministic` |
-| `KNOWLEDGE_EMBEDDING_API_KEY` | *(empty)* | Dedicated embedding key; overrides global provider key |
-| `KNOWLEDGE_EMBEDDING_MODEL` | *(empty → per-provider default)* | Override embedding model name |
-| `KNOWLEDGE_EMBEDDING_TIMEOUT_SECONDS` | `10.0` | HTTP timeout for embedding API calls |
-| `QDRANT_ENABLED` | `true` | Enable Qdrant mirror (semantic search requires this AND a real provider) |
-| `QDRANT_URL` | `http://qdrant:6333` | Qdrant endpoint |
-| `QDRANT_VECTOR_SIZE` | `256` | Embedding dimensions (minimum recommended: 256) |
-| `QDRANT_COLLECTION` | `mission_knowledge` | Qdrant collection name |
-| `KNOWLEDGE_REFRESH_ENABLED` | `true` | Allow IS Agent to re-index on refresh cycles |
-| `KNOWLEDGE_REFRESH_INTERVAL_SECONDS` | `3600` | How often the IS Agent refreshes bootstrap docs |
+Check the effective environment inside the orchestrator. [Compose](../deploy/docker-compose.yaml), the [environment template](../.env.example) and standalone [settings](../services/orchestrator/orchestrator/settings.py) have different defaults.
 
-> **Compose default is `deterministic`**: Out-of-the-box `make up` uses SHA-256 hash vectors.
-> To enable real semantic search, set `KNOWLEDGE_EMBEDDING_PROVIDER=gemini` (or `openai`) and
-> supply a matching API key in your `.env`, then restart the orchestrator.
+| Setting | Effect |
+| --- | --- |
+| `KNOWLEDGE_PACKS_ENABLED` | Defaults to true in Python. False disables the pack API with HTTP 503, pauses background jobs and prevents automatic planning service resolution. Check whether the deployment forwards the variable. |
+| `KNOWLEDGE_PACKS_DIR`, `KNOWLEDGE_PACKS_EXTRA_DIR` | Primary catalog defaults to `knowledge/packs`. The [orchestrator image](../services/orchestrator/Dockerfile) copies packs at build time. Compose mounts the extra catalog at `/data/knowledge-packs`. A local source edit alone does not update a running image or active revision. |
+| `KNOWLEDGE_EMBEDDING_PROVIDER`, `KNOWLEDGE_EMBEDDING_MODEL` | Bare Compose falls back to `deterministic` and `deterministic-hash-v1`. The template selects `gemini` and `gemini-embedding-2`. Standalone settings default to Gemini with a blank model. Set both values together. The OpenAI adapter's blank-model default is `text-embedding-3-large`. |
+| `KNOWLEDGE_EMBEDDING_API_KEY` | The dedicated key takes precedence over the matching `GEMINI_API_KEY` or `OPENAI_API_KEY`. A blank dedicated key alone does not prevent external calls. |
+| `KNOWLEDGE_EMBEDDING_TIMEOUT_SECONDS` | Defaults to 10 seconds. Provider availability and successful semantic indexing require separate checks. |
+| `QDRANT_ENABLED`, `MILVUS_ENABLED`, `NEO4J_ENABLED` | Control the corresponding pack job targets. Compose vector size defaults are 256 for Qdrant and 64 for Milvus. Check index compatibility when changing models or dimensions. |
+| `KNOWLEDGE_REFRESH_ENABLED`, `KNOWLEDGE_REFRESH_INTERVAL_SECONDS` | Control the bootstrap refresh loop. Python defaults to enabled and 3,600 seconds. Pack publication has its own workflow. |
 
-## Global Scope Bootstrap
+## Operational limits and troubleshooting
 
-On startup, `ensure_db_schema()` creates a synthetic `MissionRecord` with
-`mission_id="__knowledge_lake__"` in state `COMPLETE`.  All global language bootstrap docs (e.g.
-`docs.python.bootstrap`, `docs.javascript.bootstrap`) are parented under this sentinel mission to
-satisfy the foreign-key constraint on `mission_knowledge` without needing a real mission context.
+- **Missing pack.** Check the catalog in the running image and the extra directory. Confirm the scoped revision is published. Inspect snapshot pins, revocation, language, query terms and budget omissions.
+- **Stale candidate.** HTTP 409 can mean a digest, label, idempotency, generation or lifecycle conflict. Preview again and compare with the active revision. Avoid blindly retrying a changed candidate.
+- **Pending indexes.** The [background loop](../services/orchestrator/orchestrator/main.py) normally polls every 15 seconds and claims up to 25 jobs when enabled and the database is ready. Check individual job states and error classes. The worker checks document revocation and can reuse embeddings within a batch. Cache reuse across restarts and complete billing telemetry are not guaranteed.
+- **Unexpected costs or outbound traffic.** Mirror jobs can send playbook text to an embedding provider. Hybrid queries can send query text. Selected guidance can reach the mission model even after local retrieval. For offline use, select deterministic embeddings and separately control model routing, research, telemetry and network access.
+- **Unexpected ranking.** [Embedding generation](../services/orchestrator/orchestrator/knowledge_embeddings.py) can return a deterministic hash vector when a provider produces no vector. A successful store write can therefore coexist with poor semantic results. Compare representative queries with known expected IDs and check provider responses before relying on scores.
 
-## Known Limitations
-
-- **No chunking**: Each `index_documentation` call writes the entire library content as one chunk.
-  Large docs are stored whole; retrieval precision degrades for very long content.
-- **No re-ranking**: `query_documentation` returns Qdrant cosine scores or keyword overlap scores
-  directly — no AIM-context re-ranking exists.
-- **No mission-scoped knowledge**: All bootstrap docs are written to the global
-  `__knowledge_lake__` scope.  Per-mission knowledge isolation is not currently implemented.
-- **Milvus and Neo4j are not used here**: They are separate feature-flagged subsystems and are not
-  part of the Knowledge Lake pipeline.
+The [ingestion design](../knowledge/INGESTION_DESIGN.md) distinguishes implementation from longer-term requirements. The [catalog](knowledge/README.md) links to the offline qualification evidence.

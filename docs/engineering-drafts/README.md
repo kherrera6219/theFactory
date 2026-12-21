@@ -1,11 +1,13 @@
 # theFactory | Reader guide
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Technical evaluators, operators, contributors and maintainers
 
-[Engineering handbook](../HANDBOOK.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-28-004](../MASTER_INDEX.md#section-28)
+
+[Engineering handbook](../HANDBOOK.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 theFactory turns a software request or a selected repository snapshot into a mission. A product manager role drafts a statement of work (SOW). The operator approves the scope, the orchestrator assigns work and checks the result, and Mission Control exposes the output for review. A mission can stop for a decision before delivery. The operator still decides whether to use the result.
 
@@ -38,4 +40,4 @@ A registered role describes a responsibility. A heartbeat describes availability
 
 For an evaluation, compare two small tasks. First build a utility with known expected results. Then request a behavior-preserving port of that utility. Compare outputs, time, billed usage and the number of operator interventions. Record blocked attempts too. No performance claim is inferred from a planned benchmark.
 
-The [existing index](../DOCUMENTATION_INDEX.md) remains the published catalog. These drafts describe the reviewed source. Clean installation, independent user trials and current benchmark verification remain open.
+Use the [master index](../MASTER_INDEX.md) to locate current controlled documents. These engineering notes remain drafts unless their own status says otherwise. The [review queue](REVIEW.md) separates earlier observations from current source checks and qualification still needed.

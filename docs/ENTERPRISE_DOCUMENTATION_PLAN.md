@@ -1,10 +1,16 @@
 # theFactory engineering documentation plan
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Integrated locally — independent qualification and current benchmark evidence pending
 Audience: Gemini, Codex, maintainers and technical reviewers
 Owner: Codex
+
+[Document ID TF-00-005](MASTER_INDEX.md#section-00)
+
+## Controlled publications, 2026-12-21
+
+The [master index](MASTER_INDEX.md) now groups the collection into 30 numbered sections. The [documentation standard](DOCUMENTATION_STANDARDS.md) defines the register, semantic revisions, approval evidence, Git checks and package generation. The original plan below records prior milestones. The baseline release does not grant technical approval or publish playbooks.
 
 ## Progress on 2026-12-20
 

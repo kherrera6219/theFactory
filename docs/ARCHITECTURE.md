@@ -1,13 +1,13 @@
-# Architecture — theFactory
+# Architecture - theFactory
 
-Document version: 2026.12.20  
-Last updated: 2026-12-20  
-Status: Canonical  
-Audience: Operators, developers, maintainers, and auditors
+Document version: 2026.12.21
+Last updated: 2026-12-21
+Status: Canonical
+Audience: Operators, developers, maintainers and auditors
 
-Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
+[Document ID TF-04-001](MASTER_INDEX.md#section-04)
 
----
+Use this guide to trace a mission across services, locate its evidence and distinguish configured capabilities from observed activity. The [mission reference](MISSION_FLOW_V2.md) owns state transitions. The [protocol reference](PROTOCOL_ENVELOPES.md) owns envelope definitions and lane semantics. See also the [companion diagrams](ARCHITECTURE_DIAGRAMS.md).
 
 ## Table of Contents
 
@@ -24,385 +24,167 @@ Companion diagrams: [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)
 - [Observability Architecture](#observability-architecture)
 - [Contract Artifacts](#contract-artifacts)
 - [Design Decisions (ADRs)](#design-decisions-adrs)
-
----
+- [Brownfield Modernization Architecture](#brownfield-modernization-architecture)
 
 ## System Overview
 
-theFactory is a **70-agent multi-agent software refinery** built on a microservice architecture. Missions (software build requests) enter through the API Gateway, are delegated through an agent hierarchy (with deterministic zero-idle activation of expanded roles), processed by language-specialist pod workers (with dependency-safe parallel DAG waves), and completed with audit evidence and tier-matched documentation.
+theFactory turns an approved software request or a reviewed repository into a mission. Mission Control collects the requested scope and acceptance criteria. The gateway accepts the request, the orchestrator selects a target-language specialist and the application records the resulting source files, test results and delivery reports. A build can stop for clarification, insufficient budget or failed checks.
 
-The system is organized into three planes:
-
-| Plane | Components |
-|-------|-----------|
-| **Control Plane** | API Gateway, Orchestrator, Mission Control UI |
-| **Data Plane** | PostgreSQL, Redis, Qdrant, Neo4j, Milvus, SeaweedFS/S3 |
-| **Observability Plane** | Prometheus, Grafana, Loki, Promtail, Alertmanager, Jaeger |
-
----
+| Plane | Responsibility | Main components |
+|---|---|---|
+| Control | Accept, route, supervise and review work | Mission Control, API gateway, orchestrator, pod workers, audit worker, Protocol Bus MCP |
+| Execution | Provision allowed dependencies and run generated code within configured limits | Dependency provisioner, sandbox runner and language-specific images |
+| Data | Store mission records, events, knowledge, graphs and artifacts | PostgreSQL, Redis, Qdrant, Milvus, Neo4j and SeaweedFS |
+| Observability | Inspect operations, traces, alerts and logs | Dashboard, service probes, Jaeger and optional monitoring stack |
 
 ## Runtime Topology
 
-```
-╔══════════════════════════════════════════════════════════════════╗
-║                     MISSION CONTROL UI                          ║
-║              Next.js 16 · TypeScript · SSE Transport            ║
-║ Home · Chat · Missions · Agents · Protocol Bus · Builder/Repo   ║
-╚══════════════════════╤═══════════════════════════════════════════╝
-                       │ REST + SSE
-╔══════════════════════▼═══════════════════════════════════════════╗
-║                      API GATEWAY :8100                          ║
-║  FastAPI · Auth (api_key|hybrid|oidc) · Rate limiting           ║
-║  Idempotency (SHA-256/Redis) · Security headers · OTEL traces   ║
-╚══════════╤═══════════════════════════════╤═════════════════════╝
-           │ Internal REST                 │ Redis Streams
-╔══════════▼═════════════════════════════╗ │
-║         ORCHESTRATOR :8101             ║ │
-║  FastAPI · LangGraph StateGraph        ║ │
-║  Postgres checkpointer (optional)      ║ │
-║  70-agent registry + persona profiles  ║ │
-║  Qdrant/Milvus/Neo4j/S3 adapter plane  ║ │
-║  Operations APIs · OTEL traces         ║ │
-╚══════════╤═════════════════════════════╝ │
-           │ Redis Streams          ╔══════▼══════════════════════╗
-           │                       ║   PROTOCOL BUS MCP :8102    ║
-           │                       ║   6-protocol validation      ║
-           │                       ║   alpha/beta/delta/           ║
-           │                       ║   sigma/omega/rho            ║
-           │                       ╚═════════════════════════════╝
-╔══════════▼═════════════════════════════════════════════════════╗
-║                     POD WORKERS                               ║
-║  Pod A · Python / JavaScript / Ruby / PHP                     ║
-║  Pod B · C / C++ / Rust / Zig / Go                            ║
-║  Pod C · Java / C# / Scala / Kotlin                           ║
-║  Pod D · MATLAB / R / Julia / Mathematica / Haskell / OCaml   ║
-║  Language extraction → LogicNode creation → KB write         ║
-╚══════════════════════════════════════════════════════════════╝
-╔══════════════════════════════════════════════════════════════╗
-║                 AUDIT WORKER                                 ║
-║  Verification stream · Completion handoff · Evidence chain   ║
-╚══════════════════════════════════════════════════════════════╝
-```
+The [base Compose file](../deploy/docker-compose.yaml) defines the default services. The [desktop overlay](../deploy/docker-compose.installer.yaml) adjusts deployment for the packaged application. Check the effective configuration when diagnosing an installation. A host port in this reference is a base Compose default and may differ on the installed desktop.
 
----
+1. An operator starts in Mission Control. For repository work, the review flow precedes PM handoff. The operator reviews the scope and statement of work before launch.
+2. The API gateway handles authorization and request validation. The orchestrator consumes intake, persists mission state and prepares the work.
+3. The selected manager and specialist plan the build. The orchestrator can partition work and execute independent slices in bounded waves. Shared pod workers observe state events and handle eligible extraction work.
+4. The orchestration service requests sandbox execution and gathers evidence. The audit worker consumes state events. The six Protocol Bus lanes carry additional typed messages.
+5. Operators follow progress and inspect reports through Mission Control. Verify the selected revision and its evidence before accepting a delivery.
+
+The default condensed setup has four shared pod workers, A through D. The [dedicated overlay](../deploy/docker-compose.full-dedicated-agents.yaml) provides additional bindings. Count the enabled services in that deployment to determine process isolation. A role appearing in the console or sending a heartbeat does not prove that a dedicated container exists or that a provider call was made.
 
 ## Service Responsibilities
 
-### API Gateway (`services/api-gateway`, `:8100`)
-
-- **Mission intake:** `POST /v1/missions` with SHA-256 idempotency (24h TTL, Redis-backed)
-- **Auth enforcement:** `AUTH_MODE=api_key|hybrid|oidc`, per-role key validation (admin/operator/reader/worker)
-- **Rate limiting:** 120 req/min sliding window per API key (Redis)
-- **Live transport:** `GET /v1/stream/state` — SSE with `mission_id` filter, `Last-Event-ID` resume, keepalive
-- **Correlation propagation:** accepts `x-request-id|x-correlation-id` and returns `X-Correlation-Id` on proxied responses
-- **Security headers:** `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`
-- **OTel tracing:** Jaeger OTLP export
-- **Proxy:** Forwards `GET /v1/operations/*` to orchestrator internal APIs
-
-### Orchestrator (`services/orchestrator`, `:8101`)
-
-- **Mission state machine:** `QUEUED → RUNNING → VERIFIED → COMPLETE | FAILED`
-- **Lifecycle engines:** shipped defaults currently execute mission-flow v2 first, with optional LangGraph and legacy fallback
-- **Project identity:** every mission now carries a durable `project_id` resolved at intake and persisted on the mission record
-- **Agent registry:** Canonical 70-agent dataset with frozen `RoleContract` schemas, runtime telemetry, and full 8-part persona profiles
-- **Pod assignment:** Routes missions to pod streams based on `requested_target_language`
-- **Build/package artifacts:** source-bundle missions package a durable Postgres-backed build artifact at `VERIFIED` with digest, manifest, build log, and retrieval metadata
-- **Durable review approvals:** Builder and repo review approvals persist as orchestrator-backed approval records rather than local filesystem receipts
-- **Agent action ledger:** append-only `agent_action_events` records execution starts/completions, tool usage, persisted outputs, mission mutations, and trace correlation per project, mission, and agent
-- **Operations APIs:** `/internal/operations/summary|agents|agent-integrations|projects/{project_id}/audit-events`
-- **Data-plane adapters:** Qdrant (active), Milvus/Neo4j/object storage (feature-flagged)
-- **OTel tracing:** Jaeger OTLP export
-
-### Protocol Bus MCP (`services/protocol-bus-mcp`, `:8102`)
-
-A six-protocol typed message bus with DLQ, replay detection (409 on duplicate correlation-id), and fail-closed Redis error handling (503 on Redis unavailability).
-
-- **Protocol routing:** Validates and routes alpha/beta/delta/sigma/omega/rho bus messages
-- **Schema enforcement:** JSON Schema validation of event envelopes per `schemas/event.envelope.schema.json`
-- **Replay detection:** Duplicate correlation-id returns `409`
-- **Fail-closed Redis handling:** Redis unavailability returns `503`
-- **Dead-letter queue:** `GET /dlq?protocol=<name>` — inspects failed messages
-- **Sender validation:** `x-agent-id` must match message `sender` field
-
-### Pod Workers (`services/pod-worker`)
-
-- **Language extraction:** Regex-first static analysis (232 patterns, 20 routed language keys) with optional Python AST structural extraction behind `PYTHON_AST_EXTRACTOR_ENABLED`
-- **LogicNode creation:** Per-concept node creation in knowledge base
-- **Agent binding:** `AGENT_BINDING` env var — dedicated workers process only matching missions
-- **Metrics:** `pod_worker_concepts_extracted_total`, `pod_worker_extraction_latency_seconds`, `pod_worker_binding_skips_total`, `pod_worker_internal_auth_rejections_total`
-- **OTel tracing:** Jaeger OTLP export
-
-### Audit Worker (`services/audit-worker`)
-
-- **Verification stream:** Processes `missions.state` Redis stream
-- **Completion handoff:** Persists audit reports through orchestrator audit-report APIs
-- **Evidence chain:** Writes audit records to `mission_audit_reports`; object-storage mirroring remains optional
-
-### Dashboard (`services/dashboard`, `:8180`)
-
-- **Lightweight status UI:** FastAPI + HTML operational status surface
-- **Health aggregation:** Proxies health from all downstream services
-
-### Agent Runtime (`services/agent-runtime`)
-
-- **Dedicated topology worker:** Consumes mission-state events for a single `WORKER_AGENT_ID`
-- **Profile scope:** Enabled by the full dedicated runtime overlay and per-agent container bindings
-- **Telemetry:** Emits per-agent heartbeats, execution metrics, and OTel traces
-
-### Mission Control (`apps/mission-control`, `:3100`)
-
-- **Operator console:** Full Next.js 16 App Router application
-- **Primary operator surfaces:** Home/dashboard, chat intake, missions, projects, agents, protocol bus, databases, repo import, and settings
-- **Grounded review flows:** Workspace builder review and GitHub repo review with durable approval records and mission launch bundles
-- **Project audit timeline:** `Projects` shows per-project audit history with event, mission, agent, service, tool, and duration drill-down backed by the gateway/orchestrator audit APIs
-- **Live transport:** SSE EventSource + polling fallback with `stream|poll|paused` mode indicator
-- **Windowed rendering:** Virtual scrolling for Protocol Bus and agent roster views (high-volume)
-
----
+| Component | Source and default host port | Responsibilities |
+|---|---|---|
+| Mission Control | [Next.js app](../apps/mission-control/app/), 3100 | Operator session, intake, review approvals, mission status, artifact review, agent configuration, vault and progress via server-sent events or polling. |
+| Desktop | [Electron](../apps/mission-control/electron/) | Starts packaged services, configures user-local state, prepares TLS mounts and hosts the desktop interface. |
+| API gateway | [Gateway](../services/api-gateway/api_gateway/), 8100 | Validates `POST /v1/missions`, handles authentication, rate limits and idempotency, proxies operations and serves `GET /v1/stream/state`. |
+| Orchestrator | [Orchestrator](../services/orchestrator/orchestrator/), 8101 | Owns mission state, role selection, specialist work, review approvals, evidence, costs, project relationships and delivery. |
+| Protocol Bus MCP | [Server](../services/protocol-bus-mcp/protocol_bus/mcp_server.py), 8102 | Validates typed lane messages, checks sender identity, handles replay and deduplication, and monitors stream pressure. |
+| Pod workers | [Worker](../services/pod-worker/pod_worker/main.py) | Read mission state events, apply role bindings, extract concepts and report work. |
+| Audit worker | [Audit service](../services/audit-worker/) | Observes mission state and submits audit reports. Final lifecycle transitions belong to the orchestrator. |
+| Dedicated agent runtime | [Agent runtime](../services/agent-runtime/) | Handles bound role activity and telemetry when deployed. |
+| Sandbox execution | [Execution client](../services/orchestrator/orchestrator/sandbox_exec.py) and [sandbox images](../deploy/sandbox-images/) | Send bounded test and equivalence work to the runner. Results depend on language, image, available dependencies and checks requested. |
+| Dashboard | [Dashboard](../services/dashboard/), 8180 | Provides operational views and service checks. |
 
 ## Mission Lifecycle
 
-### Smelt-Cycle — 7-Phase Progression
+The **Smelt Cycle** groups the product workflow into seven stages. [Mission Flow v2](MISSION_FLOW_V2.md#phase-summary) records 11 ordinary states from queue to completion. Use the following mapping to read the product description alongside mission history. Activities may span more than one state.
 
-| Phase | Event | Trigger |
-|-------|-------|---------|
-| 1 | `MISSION_INTAKE` | `POST /v1/missions` received and deduplicated |
-| 2 | `MISSION_QUEUED` | Persisted to PostgreSQL, stream event published |
-| 3 | `MISSION_GATING` | CEO agent gates and delegates the mission |
-| 4 | `MISSION_RUNNING` | Pod workers active — extraction and LogicNode writes |
-| 5 | `MISSION_FUSION` | Pods complete — results merged, verification initiated |
-| 6 | `MISSION_VERIFIED` | Audit worker confirms artifact integrity |
-| 7 | `MISSION_COMPLETE` | Mission closed with full evidence chain |
+| Product stage | Relevant checkpoints | What to inspect |
+|---|---|---|
+| INTAKE | Pre-launch review, `QUEUED`, `PM_INTAKE`, optional `CLARIFYING` | Source baseline, feature contract, approved scope and budget |
+| FETCH | `FETCH` | Retrieved knowledge, snapshot, provenance and missing context |
+| SMELT | `CEO_DELEGATED`, `POD_ASSIGNED`, `SPECIALIST_ASSIGNED`, `RUNNING` | Target role, generated files, slice checkpoints, partitions and usage |
+| GATING | `GATING` | Available pod group standard and diagnostics |
+| FUSION | `FUSION` | Master logic stream and source revision |
+| SQUEEZE | Primarily `VERIFIED` before the completion transition | Equivalence, security, dependency and runtime reports, repair records and pending decisions |
+| DELIVERY | Preparation at `VERIFIED`, then `COMPLETE` when allowed | Manifest, artifact digest, requirement receipts, deployment assessment and delivery summary |
 
-### State Machine (LangGraph)
-
-```
-QUEUED ──► RUNNING ──► VERIFIED ──► COMPLETE
-             │                         ▲
-             └──────► FAILED ──────────┘
-```
-
-- **Checkpointer:** Postgres (`LANGGRAPH_CHECKPOINTER=postgres`) or memory (default)
-- **Fail-open:** `LANGGRAPH_FAIL_OPEN=true` — graph failure falls back to legacy lifecycle
-- **Startup rehydration:** In-flight missions recovered on orchestrator restart
-- **Default selection:** LangGraph is not the default shipped runtime path while `MISSION_FLOW_V2_ENABLED=true`
-- **Completion gate:** when mission metadata includes `source_code`, `COMPLETE` requires both orchestration evidence and a successful stored build artifact
-
----
+A mission can remain at `VERIFIED` while a check blocks delivery. A `COMPLETE` mission can still carry advisory or unexecuted checks. Read the [completion checks and limits](MISSION_FLOW_V2.md#fusion-and-completion-checks) before treating a result as release evidence.
 
 ## 70-Agent Model
 
 ### Tier Structure
 
-| Tier | Agents | Count |
-|------|--------|-------|
-| Interface | AGENT-01-PM (Project Manager — intake, SOW & build maturity tier) | 1 |
-| Executive | AGENT-02-CEO (Chief Executor) | 1 |
-| Support Ring (Core + Expanded) | AGENT-03..11 + AGENT-39..60 — Broker, Accountant, Security/Crypto, IS/Standards, VC, Compliance, HW, Tester, Deploy, DEPABS, TESTDATA, RQCA, DESIGNER, AUDIO, ARCHITECT, DATABASE, MIGRATION, DATA-MIGRATION, PLATFORM, PERFORMANCE, REVIEWER, DOCUMENTATION, ACCESSIBILITY, LOCALIZATION, NETWORK, SRE, PRIVACY, GAME, MOBILE, INTEGRATION, VALIDATOR | 31 |
-| Pod A (Dynamic) | Manager, Audit, Python, JS, Ruby, PHP Specialists | 6 |
-| Pod B (Systems) | Manager, Audit, C, C++, Rust, Zig, Go Specialists | 7 |
-| Pod C (Enterprise) | Manager, Audit, Java, C#, Scala, Kotlin Specialists | 6 |
-| Pod D (Mathematical & Functional) | Manager, Audit, MATLAB, R, Julia, Mathematica, Haskell, OCaml Specialists | 8 |
-| Pod E (Read-Only Legacy Discovery) | Manager, Audit, COBOL, Fortran, VB6/VBA, Pascal/Delphi, RPG/RPGLE, Assembly, Ada, Mainframe JCL/CICS Analysts | 10 |
+The registry describes **70 roles**. Pods A through D have 19 target-language specialists representing 20 routed language keys. JavaScript and TypeScript share one specialist. Pod E provides read-only legacy discovery.
+
+| Group | Roles | Count |
+|---|---|---|
+| Interface and executive | PM and CEO | 2 |
+| Support ring | 03â€“11 and 39â€“60, including standards, quality, security, deployment, design and specialist advisory work | 31 |
+| Pod A | Manager, auditor, Python, JavaScript/TypeScript, Ruby and PHP | 6 |
+| Pod B | Manager, auditor, C, C++, Rust, Zig and Go | 7 |
+| Pod C | Manager, auditor, Java, C#, Scala and Kotlin | 6 |
+| Pod D | Manager, auditor, MATLAB, R, Julia, Mathematica, Haskell and OCaml | 8 |
+| Pod E | Manager, auditor and eight legacy analysts for COBOL, Fortran, VB6/VBA, Pascal/Delphi, RPG, assembly, Ada and mainframe workflows | 10 |
 | **Total** | | **70** |
-
-### Expanded Roster, Prompt Caching & 4-Tier Gemini 4 Routing (`v2.2.0`–`v2.4.0`, `2026-12-20`)
-
-- **Zero-Idle Activation (`expanded_roles.py`):** `plan_expanded_role_activations()` deterministically selects only relevant roles (unselected roles receive no prompt, no tokens, and no worker; simple 1-file CLI/calculator missions activate 0 new roles). Gated by `EXPANDED_ROSTER_ENABLED` and `POD_E_LEGACY_ANALYSIS_ENABLED`.
-- **4-Tier Gemini 4 Default Routing (`13 / 38 / 7 / 12`):** `gemini-4-carbon` (`13` T1 flagship incl. `AGENT-68-ASSEMBLY`), `gemini-4-neon` (`38` T2 advanced), `gemini-4-helium` (`7` T3 production), `gemini-4-hydrogen` (`12` T4 economy). OpenAI and Claude 4-tier catalogs remain available as dormant opt-in presets.
-- **Unified Prompt Caching & Live Telemetry (`V013` / `V014`):** Stable-prefix-first `_build_codegen_prompt` ordering injects `specialty_briefs` and `pod_e_analysis` before dynamic slice/repair sections; `llm_usage_events` tracks `thinking_tokens`, `duration_ms`, `phase_category`, `reasoning_effort`, `cached_input_tokens`, `cache_write_tokens`, and `uncached_cost_usd`.
-- **Generalized Protocol Bus Isolation (`main.py`):** Non-pod-audit Delta verdicts (`security_qc`, `visual_qc`, `requirement_validation`, `code_review`, `pod_e_traceability`, etc.) isolate under `support_delta_verdicts` and never clobber the EDCP-02a pod-audit gate. All 70 agents satisfy `primary in protocols`.
-
-### Quality, Standards & Parallel Execution Upgrades (`2026-12-18`)
-
-- **Build Maturity Tiers (`build_tiers.py`):** Operators choose **Working Prototype / MVP** (`SPRINT`), **Full Working v1** (`PRODUCTION`), or **Enterprise-Grade** (`REGULATED`) during PM intake.
-- **Industry Standards & Security Engineering (`standards_research.py`, `security_engineering.py`):** `AGENT-06-IS` compiles domain-specific standards dossiers (OWASP ASVS, WCAG 2.2 AA, OpenAPI 3.1, RFC 7807/9457, NIST SP 800-63B/800-57, PCI-DSS v4.0, HIPAA, 12-Factor). `AGENT-05-SECURITY` emits pre-build threat/auth/crypto architecture specs, audits generated bundles statically + via LLM, runs a bounded 1-pass repair (rolling back if functional QC regresses), and blocks delivery on `enterprise_grade` or `SECURITY_QC_ENFORCEMENT_ENABLED=true`.
-- **Experience Design & Visual/Audio QC (`experience_design.py`, `visual_qc.py`):** Task-activated on UI/web/dashboard/game missions. `AGENT-42-DESIGNER` authors user stories, user journeys, and art direction and grades live headless Chromium screenshots from digest-pinned `thefactory/sandbox-browser:1` under unmodified `SANDBOX_SECURITY_FLAGS`. `AGENT-43-AUDIO` designs offline procedural Web Audio SFX/music and mute controls verified by `browser-smoke` and `visual-qc`.
-- **Tiered Documentation Pack (`documentation_pack.py`) & DAG-Wave Parallel Sub-Agents (`sliced_execution.py`):** Grounded Markdown docs (`README.md`, `docs/ARCHITECTURE.md`, `docs/USER_GUIDE.md`/`API.md`, `docs/SECURITY.md`, `docs/STANDARDS_COMPLIANCE.md`, `docs/RUNBOOK.md`) ship matched to `build_tier`. Disjoint dependency-ready slices run in bounded parallel waves (`MAX_PARALLEL_SLICE_WORKERS=3`) with sequential Git commits, while independent pre-build and delivery analyses execute concurrently.
-- **Full 6-Store Knowledge Lake, 6-Lane Protocol Bus & Support Ring Builders (`2026-12-18`):** All six stores stay always-on (`PostgreSQL`, `Redis`, `Qdrant`, `Milvus`, `Neo4j`, `SeaweedFS/S3`). `knowledge_lake.py` dual-mirrors docs and mission lessons (`index_mission_lesson`) to Qdrant + Milvus with automatic Qdrant→Milvus search fallback; `AGENT-06-IS`, `AGENT-05-SECURITY`, and `AGENT-42-DESIGNER` read lessons via `query_agent_context`; `visual_qc.py` mirrors Chromium JPEGs to SeaweedFS; `project_bus.py` queries Neo4j `list_mission_graph` on returning projects. `broker_throttle.py` consumes Protocol `rho` directives to dynamically back off parallel DAG waves, and Support Ring `delta` verdicts (`security_qc`, `visual_qc`) isolate under `support_delta_verdicts` without touching `delta_audit_gate`. Portable `hw_agent.py` profiles replace hardcoded `AW1` defaults (`HW_TARGET_PROFILE=aw1` opt-in), `AGENT-04-ACCOUNTANT` emits `>=75%` warnings & efficiency reports, `record_support_agent_action` writes into digest-chained `agent_action_events`, and delivery builders/gates add `deploy_exporter.generate_deploy_scaffold` (`AGENT-11-DEPLOY`), `compliance_scanner.scan_license_compliance` (`AGENT-08-COMPLIANCE`), `github_pr_exporter.generate_vc_changelog` (`AGENT-07-VC`), `testdata_agent.generate_boundary_test_vectors` (`AGENT-40-TESTDATA`), and `dependency_absorption.run_dependency_hygiene_check` (`AGENT-39-DEPABS`).
 
 ### Agent Runtime State Model
 
-Each agent exposes two parallel representations:
-
-**Operational Profile:** runtime state · queue depth · heartbeat age · active mission assignment
-
-**Persona Profile (8-part):**
-1. `job_role` — functional title and scope
-2. `education_certifications` — credential framework
-3. `traits_skills` — competency model
-4. `methods_procedures` — workflow patterns
-5. `tools` — technology stack
-6. `master_instruction` — primary behavioral directive
-7. `protocol` — communication and interaction rules
-8. `api_configuration` — LLM provider/model/parameter config
-
-**Extensions:** `standards_alignment` (NIST AI RMF · ISO/IEC 42001 · OWASP ASVS) · `evidence_sources`
-
-Implementation: `services/orchestrator/orchestrator/agent_personas.py` — each agent is now backed by a single unified `AgentPersona` dataclass record rather than parallel per-field dicts.
-
----
+- [Personas](../services/orchestrator/orchestrator/agent_personas.py) define role instructions, skills, methods, tools, protocols and configuration. Persona credentials describe guidance for model behavior.
+- [Role activation](../services/orchestrator/orchestrator/expanded_roles.py) selects relevant expanded roles. A single target specialist can coordinate several slices without activating every pod.
+- [Heartbeat handling](../services/orchestrator/orchestrator/heartbeat_service.py) can synthesize non-pod heartbeats. Check `AGENT_AUTOFILL_NON_POD_HEARTBEATS` for the deployment. Inspect action and usage events to determine which roles worked on a mission.
+- [Build tiers](../services/orchestrator/orchestrator/build_tiers.py) distinguish `prototype_mvp`, `full_v1` and `enterprise_grade`. The tier influences checks and documentation. Provider and model selection are separate configuration choices.
+- [Sliced execution](../services/orchestrator/orchestrator/sliced_execution.py) groups eligible work into waves. File ownership, dependencies, the worker cap, broker throttling and available budget govern actual concurrency.
 
 ## Language Extraction Engine
 
-Regex-first static analysis with no LLM required for this stage. Python can switch to AST-backed structural extraction behind `PYTHON_AST_EXTRACTOR_ENABLED=true`; JavaScript/TypeScript and Java AST modules remain stubbed and are not part of the shipped runtime path.
-
-| Pod | Languages | Concept Prefix | Patterns |
-|-----|-----------|---------------|---------|
-| A — Dynamic | Python, JavaScript, Ruby, PHP | `DYN-` | ~68 |
-| B — Systems | C, C++, Rust, Zig, Go | `SYS-` | ~54 |
-| C — Enterprise | Java, C#, Scala, Kotlin | `ENT-` | ~35 |
-| D — Mathematical | MATLAB, R, Julia, Mathematica, Haskell, OCaml | `MATH-` | ~75 |
-| **Total** | **20 routed language keys** (TypeScript aliases to JavaScript) | | **232 patterns** |
-
-Concept ID format: `{PREFIX}-{DOMAIN:3d}-{CONCEPT:3d}` — e.g. `DYN-006-001` (async function)
-
-Implementation: `services/pod-worker/pod_worker/concept_catalog.py` · `language_extractor.py`
-
-Go, Haskell, and OCaml now ship as full concrete `SpecialistAgent` subclasses rather than fallback stubs, so specialist routing covers their extracted languages directly.
-
----
+[Pod worker extraction](../services/pod-worker/pod_worker/) combines pattern matching with optional syntax-tree analysis. The base Compose file enables `PYTHON_AST_EXTRACTOR_ENABLED`, `JS_AST_EXTRACTOR_ENABLED` and `JAVA_AST_EXTRACTOR_ENABLED` by default. The JavaScript path also handles TypeScript. Parser fallback and language-specific limits affect which structures are recognized. Extracted concepts and LogicNodes describe the source. Running a program against specified examples provides separate behavioral evidence.
 
 ## Data Plane
 
-| System | Port | Status | Purpose |
-|--------|------|--------|---------|
-| PostgreSQL | 5433 | ✅ Active | Primary persistence — single application database with versioned migrations |
-| Redis | 6380 | ✅ Active | Streams, rate limiting, idempotency, heartbeats |
-| Qdrant | 6334 | ✅ Active | Knowledge retrieval and vector indexing (PG fallback) |
-| Milvus | 19530 | ✅ Active | Extended vector-store path for retrieval flows; `MILVUS_ENABLED=true` by default |
-| Neo4j | 7474 | ✅ Active | Graph queries for mission/audit relationships; `NEO4J_ENABLED=true` by default |
-| SeaweedFS/S3 (`object-store`) | 9000 (internal 8333) | ✅ Active | Immutable artifact retention (COMPLIANCE Object Lock, legal-hold, 90-day policy); `OBJECT_STORAGE_ENABLED=true` by default |
+All six stores are defined in the base deployment. The four adapter flags below default to true in base Compose. Service presence, adapter configuration, successful writes and verified retrieval are different observations.
+
+| Store | Host port | Role and verification |
+|---|---|---|
+| PostgreSQL | 5433 | Durable mission records, event and action history, approvals, build artifacts, usage and knowledge revisions. Start with the persisted record for a disputed state. |
+| Redis | 6380 | Intake and state streams, bus messages, idempotency, rate limits and short-lived mission vault context. Confirm consumer progress separately from connectivity. |
+| Qdrant | 6334 | Vector search and knowledge indexing under `QDRANT_ENABLED`. Check the intended collection and revision. |
+| Milvus | 19530 | Additional vector mirror and retrieval path under `MILVUS_ENABLED`. Verify mirror status independently. |
+| Neo4j | 7474 | Project and mission graph relationships under `NEO4J_ENABLED`. Check graph freshness against the mission revision. |
+| SeaweedFS / S3 | 9000 | Object storage under `OBJECT_STORAGE_ENABLED`. Verify the referenced object, bucket settings and retention policy for the specific deployment. |
 
 ### Database Schema (PostgreSQL)
 
-The default compose stack provisions one Postgres database (`POSTGRES_DB`, default `ulr`). Core tables are created by versioned migrations under `services/orchestrator/orchestrator/migrations/`, including:
+[Versioned migrations](../services/orchestrator/orchestrator/migrations/) define tables. Start with `missions`, `mission_state_events`, `mission_build_artifacts` and `mission_audit_reports` for a delivery investigation. `agent_action_events` records actions and `llm_usage_events` records model use. V013 and V014 add telemetry and cache fields. [V015](../services/orchestrator/orchestrator/migrations/V015_knowledge_packs.sql) introduces Knowledge Pack persistence.
 
-- `missions`
-- `mission_state_events`
-- `mission_pod_assignments`
-- `mission_logicnodes`
-- `mission_knowledge`
-- `mission_audit_reports`
-- `mission_build_artifacts`
-- `review_approvals`
-- `schema_migrations`
+The [pack routes](../services/orchestrator/orchestrator/routes/knowledge_packs.py) separate preview, staging, approval, publication and revision operations. A file in the [repository inventory](knowledge/README.md) may still be a draft. Check the active revision and mission snapshot before claiming an agent used it.
 
 ### Redis Streams
 
-| Stream | Purpose |
-|--------|---------|
-| `missions.intake` | New mission routing to orchestrator |
-| `missions.state` | Lifecycle state change events |
-| `missions.pod.{A\|B\|C\|D}` | Pod-specific work queues |
-| `agents.heartbeats` | Agent telemetry heartbeats |
-
-The default runtime does not use a separate `missions.audit` stream.
-
----
+| Default stream or pattern | Purpose |
+|---|---|
+| `missions.intake` | Intake work for the orchestrator |
+| `missions.state` | Mission events observed by pod and audit workers |
+| `factory:dlq:intake-stream` | Intake dead letters |
+| `protocol:{lane}:{recipient}` | Directed or broadcast Protocol Bus traffic |
+| `dlq:{lane}` | Bus dead letters |
 
 ## Event Bus Architecture
 
-The Protocol Bus MCP enforces a **6-protocol message taxonomy**:
+The event transport references registry payloads. The Protocol Bus accepts an inline typed payload for each lane. Use the [lane and consumer table](PROTOCOL_ENVELOPES.md#5-six-protocol-lanes) for current assignments.
 
-| Protocol | Direction | Purpose |
-|----------|-----------|---------|
-| `alpha` | CEO → Pod Managers | Mission assignment directives |
-| `beta` | Pod Workers → CEO | Mission progress reports |
-| `delta` | Pods ↔ Specialists | Specialist delegation |
-| `sigma` | Any → Operations | Status and health signals |
-| `omega` | Audit → Orchestrator | Verification results |
-| `rho` | System → System | Internal control messages |
-
-All messages must conform to `schemas/event.envelope.schema.json`.
-
----
+The default orchestrator consumer subscribes to Sigma knowledge notices, Delta audit verdicts and Rho traffic instructions. Alpha directs work, Beta reports production and Omega carries user intent and design information. Enabling `EVENT_DRIVEN_CONTROL_PLANE_ENABLED` makes a consumed passing pod verdict a completion condition. The default is false. Keep support findings separate from the pod verdict.
 
 ## LangGraph State Machine
 
-```python
-# Graph structure (services/orchestrator/orchestrator/langgraph_lifecycle.py)
-graph = StateGraph(MissionState)
-graph.add_node("gate", gate_node)       # QUEUED → GATING → RUNNING
-graph.add_node("process", process_node) # RUNNING → FUSION
-graph.add_node("verify", verify_node)   # FUSION → VERIFIED → COMPLETE | FAILED
-graph.add_conditional_edges("gate", route_after_gate)
-graph.add_conditional_edges("process", route_after_process)
-```
-
-**Feature flags:**
-- `LANGGRAPH_ENABLED=false` (default) — zero-risk, uses legacy lifecycle
-- `LANGGRAPH_CHECKPOINTER=postgres` — Postgres-backed checkpointing
-- `LANGGRAPH_FAIL_OPEN=true` — graceful fallback on graph errors
-- `MISSION_FLOW_V2_ENABLED=true` — shipped default runtime path in current compose/env/settings defaults
-
----
+[Engine selection](../services/orchestrator/orchestrator/lifecycle_interface.py) checks `MISSION_FLOW_V2_ENABLED` first. To select the experimental LangGraph engine, disable v2 and enable `LANGGRAPH_ENABLED`. Base Compose defaults `LANGGRAPH_CHECKPOINTER` to `none`. Verify the checkpoint backend, setup and effective `LANGGRAPH_FAIL_OPEN` value before interpreting a recovery. The compatibility engine handles the case where both engines are disabled. See [engine selection](MISSION_FLOW_V2.md#engine-selection).
 
 ## Security Architecture
 
-See [`ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md`](ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md) for the full decision record.
-
 ### Auth Modes
 
-| Mode | Description |
-|------|-------------|
-| `api_key` | API key required for all mutations (default) |
-| `hybrid` | API key or JWT/OIDC bearer accepted |
-| `oidc` | JWT/OIDC bearer required for mutations; API key for internal paths |
+The [gateway](../services/api-gateway/api_gateway/) supports `api_key`, `hybrid` and `oidc`. Review effective role configuration and route requirements. [Mission Control proxy checks](../apps/mission-control/proxy.ts) apply before application routes. Local session bypass settings require particular attention before allowing access outside a personal workstation.
 
 ### Defense Layers
 
-1. **Network boundary:** API Gateway is the sole public-facing service
-2. **Rate limiting:** 120 req/min per key (Redis sliding window)
-3. **RBAC:** admin · operator · reader · worker role tiers
-4. **Idempotency:** SHA-256 replay-safe mission creation
-5. **SAST/SCA:** Bandit · Trivy · gitleaks · pip-audit in CI
-6. **Container security:** All images run as non-root users
-7. **SBOM generation:** `sbom.spdx.json` via `anchore/sbom-action` in CI
-
----
+- Inspect host bindings and the selected Compose overlays before exposing any endpoint. A local UI can still contact a remote model provider through backend services.
+- Gateway authorization, rate limits and mission idempotency protect request handling. Protocol Bus sender checks and replay protection apply to a separate message path.
+- [Mission vault handling](../shared_runtime/mission_vault.py) separates provider credentials from mission metadata. [Desktop configuration](../apps/mission-control/electron/main.ts) passes private TLS mount paths to Compose. CLI certificate defaults remain under `deploy/.local`.
+- [Sandbox execution](../services/orchestrator/orchestrator/sandbox_exec.py) separates generated-code execution from dependency provisioning. Check the actual invocation, limits and mounted files when assessing isolation.
+- [CI](../.github/workflows/ci.yml) defines release signing and scanning steps. Verify evidence for each release or mission artifact separately.
 
 ## Observability Architecture
 
-| Component | Port | Purpose |
-|-----------|------|---------|
-| Prometheus | 9090 | Metrics collection and alerting |
-| Grafana | 3001 | Dashboards and visualization |
-| Alertmanager | 9093 | Alert routing (pager webhook for critical/high) |
-| Loki | 3101 | Log aggregation |
-| Promtail | — | Log shipping agent |
-| Jaeger | 16686 | Distributed trace visualization |
+Use `/health` and `/readyz` on the gateway, orchestrator and dashboard for service checks. Mission Control exposes [`/api/health`](../apps/mission-control/app/api/health/route.ts) as a local web-service probe. A successful web probe alone does not validate database writes, provider acceptance or end-to-end execution.
 
-**Instrumented services:** api-gateway · orchestrator · pod-worker · audit-worker · protocol-bus-mcp · dashboard · agent-runtime (full-dedicated profile)
-
----
+The [monitoring overlay](../deploy/docker-compose.monitoring.yaml) adds observability services. Correlate alerts, logs, traces, mission events and stored usage by the corresponding mission ID or trace identifier. Follow the [Protocol Bus correlation rules](PROTOCOL_ENVELOPES.md#4-correlation-replay-and-delivery) when crossing transports.
 
 ## Contract Artifacts
 
-| Artifact | Purpose |
-|---------|---------|
-| `schemas/event.envelope.schema.json` | Protocol bus message envelope contract |
-| `schemas/logicnode.schema.json` | Language-agnostic LogicNode contract |
-| `schemas/rir.module.schema.json` | Refined-IR module contract |
-| `schemas/rir.fn.schema.json` | Refined-IR function contract |
-| `protocol/topics.yaml` | Protocol bus topic catalog |
-| `services/orchestrator/orchestrator/migrations/V005_project_audit_event_schema.sql`, `V007_llm_usage_ledger_schema.sql`, `V009_immutable_audit.sql` | Active Postgres audit, LLM usage, and immutable ledger table definitions |
-| `docs/openapi/api-gateway.v1.json` | Gateway OpenAPI spec |
-| `docs/openapi/orchestrator.v1.json` | Orchestrator OpenAPI spec |
-
----
+| Source | Purpose |
+|---|---|
+| [Event schema](../schemas/event.envelope.schema.json) and [topic catalog](../protocol/topics.yaml) | Mission event shape and accepted topics |
+| [Protocol Bus models](../services/protocol-bus-mcp/protocol_bus/mcp_server.py) | Send requests, message envelopes and typed lane payloads |
+| [LogicNode](../schemas/logicnode.schema.json), [module](../schemas/rir.module.schema.json) and [function](../schemas/rir.fn.schema.json) | Intermediate representations |
+| [Gateway OpenAPI](openapi/api-gateway.v1.json) and [orchestrator OpenAPI](openapi/orchestrator.v1.json) | Exported API contracts |
 
 ## Design Decisions (ADRs)
 
-| ADR | Decision |
-|-----|---------|
-| [`ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md`](ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md) | Dual-mode auth: API keys default + JWT/OIDC enterprise path |
-| [`ADR_35_AGENT_RUNTIME_TOPOLOGY_2026-03-04.md`](ADR_35_AGENT_RUNTIME_TOPOLOGY_2026-03-04.md) | Condensed workers default; dedicated-agent profiles are available as optional expansion modes |
+- [Design reconciliation](ADR_DESIGN_RECONCILIATION_2026-08-01.md) covers single-specialist routing, source delivery and event-driven control.
+- [Authentication decision](ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md) records the gateway authentication options.
+- [Topology decision](ADR_35_AGENT_RUNTIME_TOPOLOGY_2026-03-04.md) explains the original condensed and dedicated deployment choices. The current role count is in the registry.
 
----
+## Brownfield Modernization Architecture
 
-## Brownfield Modernization Architecture (2026-11-13)
+[Workspace management](../services/orchestrator/orchestrator/workspace.py) isolates imported code from edits. [Repository indexing](../services/orchestrator/orchestrator/workspace_indexer.py) and [context packs](../services/orchestrator/orchestrator/context_pack.py) supply relevant source and symbol information to the specialist.
 
-- **Workspace & Repository Intelligence (`workspace.py`, `workspace_indexer.py`, `aim_generator.py`, `context_pack.py`):** Imports ZIP/local/Git repositories onto an isolated `baseline` Git branch, builds AST/tree-sitter/structural symbol+call graphs and multi-ecosystem test discovery (`aim.json` under `.thefactory/`), and composes untruncated slice context packs with 1-hop caller/callee context.
-- **Role-Scoped Agent Harness & Offline Dependency Provisioning (`agent_harness.py`, `agent_tools.py`, `dependency_provisioner.py`, `sandbox_exec.py`):** Enables bounded multi-turn file inspection and sandbox test execution (`AGENT_HARNESS_ENABLED_ROLES`), backed by pre-fetched `/deps:ro` caches inside `--network=none` execution containers and hashed into CycloneDX 1.5 SBOMs.
-- **Preservation Gates, Sliced Execution & PR Delivery (`baseline_verification.py`, `equivalence_execution.py`, `sliced_execution.py`, `github_pr_exporter.py`):** Captures existing baseline test pass/fail signatures, curates passing characterisation tests (`thefactory/baseline-tests`), runs PORT dual-run equivalence, commits slices sequentially with crash-resumable checkpoints and `MIGRATION_NOTES.md`, and optionally creates GitHub pull requests using vaulted tokens.
+For an existing project, inspect [baseline verification](../services/orchestrator/orchestrator/baseline_verification.py) and compare the final revision against previously passing behavior. For ports, review [paired execution](../services/orchestrator/orchestrator/equivalence_execution.py) and its input coverage. [GitHub export](../services/orchestrator/orchestrator/github_pr_exporter.py) is a separate opt-in action. A source bundle can be reviewed without publishing it.

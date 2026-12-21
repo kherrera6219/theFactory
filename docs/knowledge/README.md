@@ -1,15 +1,19 @@
 # Knowledge Lake playbooks
 
-The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) adds [250 researched topics](v3-sources/README.md) in Phases 19-33. See the [500-document offline results](V3_QUALIFICATION.md) for retrieval limits and review items.
-
-See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
-
 Document version: 2026.12.21
 Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
+[Document ID TF-08-002](../MASTER_INDEX.md#section-08)
+
+The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) adds [250 researched topics](v3-sources/README.md) in Phases 19-33. See the [500-document offline results](V3_QUALIFICATION.md) for retrieval limits and review items.
+
+See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
+
 Repository inventory · 2026-12-21 · 500 playbooks across 33 draft packs
+
+**Publication status.** All counts here describe files in Git. An installation can have different bundled files, uploaded overrides or active revisions. Check the scope, owner and active revision in Mission Control under **Databases**, then run an ordinary query without a staged import ID. See the [runtime guide](../KNOWLEDGE_LAKE_AND_EMBEDDINGS.md) for the publication and recovery procedure.
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 

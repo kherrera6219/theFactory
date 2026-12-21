@@ -1,11 +1,13 @@
 # Trace source, credentials and artifacts through a mission
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: System architects, data owners and operators
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-14-006](../MASTER_INDEX.md#section-14)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Example — an imported project
 
@@ -38,6 +40,12 @@ This diagram follows the main work product. PM planning and repository review ma
 | Build | [Specialist planning](../../services/orchestrator/orchestrator/mission_flow_v2/phases_build.py) uses selected context, role plans and briefs. Generated files may change across attempts. | Which assignment, provider and workspace revision produced each attempt? |
 | Testing | [Runtime QC](../../services/orchestrator/orchestrator/mission_flow_v2/phases_runtime.py) records test results and selected specialty reports. | Does the result cover the current artifact, real dependencies and requested behavior? |
 | Delivery | [Delivery processing](../../services/orchestrator/orchestrator/mission_flow_v2/phases_delivery.py) assembles reports and conditional outputs. [Artifact route](../../services/orchestrator/orchestrator/routes/missions.py) can serve a ZIP directly from an available workspace. | Is the exported file set the same one that passed? Record the ZIP digest separately from the validator's artifact digest. |
+
+## Credential and knowledge paths
+
+The [mission vault](../../shared_runtime/mission_vault.py) stores mission credentials in Redis separately from the saved operator slots. The [base topology](SECURITY_ARCHITECTURE.md#transport-and-service-boundaries) uses a plaintext internal client hop to PgBouncer and verified TLS on the upstream database connection. Record those hops separately in the deployment review.
+
+For a [Knowledge Pack](../../services/orchestrator/orchestrator/routes/knowledge_packs.py), follow the content digest from review through approval, publication and retrieval. The [pack schema](../../services/orchestrator/orchestrator/migrations/V015_knowledge_packs.sql) records ingestion state. Compare the approved revision with a retrieved sample. A [repository draft](../knowledge/README.md) can exist without appearing in any active index. Verify outbound embedding policy before indexing private material.
 
 ## Storage and recovery inventory
 

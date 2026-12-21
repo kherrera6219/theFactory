@@ -1,12 +1,25 @@
 # Knowledge Lake ingestion and publication design
 
-Proposal v1 · 2026-12-20 · Owner for curation: AGENT-06-IS · Audience: product, engineering and QA
+Document version: 2026.12.21
+Last updated: 2026-12-21
+Status: Draft
+Audience: Product, engineering and QA
 
-**Decision.** Add a pack importer inside the existing orchestrator. Let an operator preview changes, test retrieval, publish an exact revision and roll it back. Make approved content searchable locally before any provider call. Keep the six existing stores running. Use the same import service for the desktop, CLI and scheduled jobs.
+## Implementation boundary
 
-This is a design, not an installed feature. See [the current runtime guide](../docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md), [pilot manifest](packs/phase-01/manifest.json) and [acceptance cases](ingestion-acceptance.json).
+The orchestrator implements the core pack lifecycle. Use the [runtime guide](../docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md) for operating instructions and the [catalog](../docs/knowledge/README.md) for sources. The design sections below record the original goals and remaining acceptance criteria. They do not certify an installation or promise that every target is enforced.
 
-## 1. First use in Mission Control
+| Area | Implemented in source | Remaining verification or design target |
+| --- | --- | --- |
+| Preview and publication | [Offline reader](../scripts/preview_knowledge_pack.py), [pack service](../services/orchestrator/orchestrator/knowledge_pack_service.py), [V015](../services/orchestrator/orchestrator/migrations/V015_knowledge_packs.sql), digest approval, generation checks, history, rollback and revocation | Enforced separation of duties, tenant authorization and verified prerequisites for strict publication require independent evidence. |
+| Operator experience | Mission Control's **Databases panel**, [management CLI](../scripts/manage_knowledge_packs.py) and [API](../services/orchestrator/orchestrator/routes/knowledge_packs.py) cover the main lifecycle. The panel accepts a ZIP or registered pack. | The default scope is organization with owner default. Project-private defaults, automated online updates and a complete change comparison workflow remain design goals. |
+| Retrieval | [Prompt assembly](../services/orchestrator/orchestrator/knowledge_pack_planning.py) uses scoped lexical retrieval with optional snapshots. The ordinary query API also supports [hybrid search](../services/orchestrator/orchestrator/knowledge_pack_worker.py). | Check the snapshot on each call before asserting end-to-end pinning. Verify final provider prompt size and permissions for each destination. |
+| Derived data | Durable mirror jobs cover Qdrant, Milvus, Neo4j and Sigma. The background worker runs independently of bootstrap refresh. | The job plan does not archive source files to SeaweedFS or persist query caches to Redis. Provider spend, read-back and recovery need separate evidence. |
+| Source isolation | The [workspace indexer](../services/orchestrator/orchestrator/workspace_indexer.py) uses a workspace namespace. Shared mission lessons follow a separate path. | Project-private lesson review, scanned documents and general-purpose source connectors are policy targets. |
+
+## 1. Target operator experience
+
+The following is a proposed workflow. The current screen is **Databases** in Mission Control.
 
 1. Open **Knowledge Lake → Import**. Choose a bundled pack, a local manifest folder or an approved ZIP. The desktop sends files through the existing authenticated gateway. A container never needs access to an arbitrary desktop path.
 2. Choose visibility. A user upload starts private to its project. Bundled editorial content can be proposed for organization-wide use. Show whether any text would leave the machine and the estimated embedding charge. Default to local processing.
@@ -17,18 +30,18 @@ This is a design, not an installed feature. See [the current runtime guide](../d
 
 ### Pilot preview
 
-The local Phase 1 manifest lists 12 distinct Markdown files totaling 19,697 bytes in the inspected checkout. All 12 summaries and reference URLs occur in their respective files. README and example SOW are unlisted supporting material. These observations are a file inventory only.
+The [pilot manifest](packs/phase-01/manifest.json) listed 12 Markdown files totaling 20,401 bytes in the 2026-12-21 offline preview. All 12 [acceptance queries](ingestion-acceptance.json) passed. The preview excluded README.md and example-sow.md and reported zero database writes and outbound calls. Publication and live retrieval were outside this check.
 
 | Preview field | Expected result on an empty installation |
 |---|---|
-| Pack and version | phase-01 / 1.0.0 |
+| Pack and version | phase-01 / 1.0.1 |
 | Eligible for staging | 12 documents, 2 unlisted Markdown files excluded |
 | Release status | draft_for_review, 0 visible to ordinary missions until approved |
 | External calls | 0 for local preview and lexical staging |
 | Example query | PM asks how to write observable user stories. P1-02 should rank first. |
 | Repeat after publication | Same approved digest and healthy indexes yield 12 unchanged and no embedding requests |
 
-## 2. Data flow and responsibility
+## 2. Target data flow and responsibility
 
 ```mermaid
 flowchart TD
@@ -60,7 +73,7 @@ The diagram shows the default local-first policy. A site requiring verified arch
 | Redis | Job wake-ups, short-lived scoped result IDs and existing protocol traffic | Rebuild from PostgreSQL. Cache loss must not lose work. |
 | Accountant and Broker | Spend reservations, usage, provider selection and rate limits | Defer optional enrichment if budget or provider is unavailable |
 
-## 3. Source policy
+## 3. Proposed source policy
 
 | Source | Intake rule | Publication rule |
 |---|---|---|
@@ -75,7 +88,7 @@ The diagram shows the default local-first policy. A site requiring verified arch
 
 Treat imported text as reference material. It cannot change agent permissions, activate tools, authorize network access or override an approved SOW. Validate file type and encoding, disallow absolute paths, traversal, links, duplicate normalized names and nested archives. Bound bytes, file count, decompression ratio, parser runtime and memory. Report the offending file without including its contents in logs. Do not silently truncate source text.
 
-## 4. Stable identity and storage
+## 4. Target identity and storage
 
 Use additive tables. Retain existing `mission_knowledge` rows and legacy readers during rollout. Its current upsert replaces a row with the same mission and knowledge ID, so it cannot alone provide immutable version history. Avoid writing staged rows into the shared legacy namespace.
 
@@ -96,7 +109,7 @@ Example logical key: `organization/<owner>/phase-01/P1-02`. Use a stable opaque 
 
 **Chunking.** Keep each short pilot playbook whole. For larger sources, split at headings and paragraph boundaries, retaining the heading path. Start with a target of 800 tokens and a soft maximum of 1,200, bounded by the actual embedding model. Split oversize tables by row with repeated headers, preserve code fences, and keep source offsets for reconstruction. Store the complete parent. Test that all source ranges are covered. Never ask an LLM to rewrite the sole stored copy.
 
-## 5. Publication protocol
+## 5. Target publication protocol
 
 1. **Preview.** Authenticate the actor, derive scope server-side and compare the manifest with the current active generation. Report the diff. Default to incremental mode. Require an explicit complete-snapshot operation and a removal list before dropping prior members.
 2. **Stage.** Recompute the digest from received bytes. Reject if the preview changed. Create a job with an idempotency key bound to scope, digest and operation. An identical retry returns the original receipt. A reused key with different inputs conflicts. Persist candidate documents and local search entries in batches, hidden from production queries.
@@ -109,7 +122,7 @@ Example logical key: `organization/<owner>/phase-01/P1-02`. Use a stable opaque 
 
 Rollback moves the pointer to a verified prior revision and increments generation. Revocation immediately excludes the affected content from all queries, including pinned sessions and cached results. Flag affected missions for review. Deletion removes derived copies and archives according to retention policy and records a tombstone. A delayed worker must recheck revocation before writing. Never silently replace revoked evidence in a historical receipt.
 
-## 6. How agents get useful context
+## 6. Target retrieval behavior
 
 **Search before planning.** Create a snapshot when PM intake begins, before the feature contract prompt. Propagate it to CEO planning and the approved mission. Do not wait for FETCH. Reuse it for build, repair and review. When an operator requests a new snapshot, show changed sources and revalidate affected planning decisions.
 
@@ -133,7 +146,7 @@ Rollback moves the pointer to a verified prior revision and increments generatio
 
 ## 7. Proposed interfaces and implementation sequence
 
-These are proposed operations, not live commands. Use the existing authenticated gateway and orchestrator. Authorize preview, staging, review, publishing, rollback and revocation separately. Resolve pack names from a registered local catalog or bounded upload handles. Do not expose arbitrary server filesystem paths.
+These are design requirements. Consult the [API contract](../docs/openapi/api-gateway.v1.json) for implemented request fields. Use the existing authenticated gateway and orchestrator. Authorize preview, staging, review, publishing, rollback and revocation separately. Resolve pack names from a registered local catalog or bounded upload handles. Do not expose arbitrary server filesystem paths.
 
 | Operation | Input | Result |
 |---|---|---|
@@ -144,15 +157,13 @@ These are proposed operations, not live commands. Use the existing authenticated
 | inspect / retry | import ID, optional target | health, evidence and bounded repair progress |
 | rollback / revoke | pack, revision, expected generation, reason | new generation or revocation record and affected mission count |
 
-### Build order
+### Remaining qualification
 
-1. **Local pilot.** Add a deterministic reader and preview CLI for the [pilot](packs/phase-01/README.md). Deliver the dry-run report and fixture tests first. Keep Docker and model calls out of validation.
-2. **Durable publication.** Add database migrations, scoped local search, staging, approval, audit, receipts and rollback. Preserve existing bootstrap and mission data. Support deployment from a read-only bundled pack directory.
-3. **Planning integration.** Add bounded, pinned retrieval before PM prompt assembly in [generators.py](../services/orchestrator/orchestrator/llm_delegation/generators.py). Trace the actual CEO planning caller before wiring it. Verify the final serialized prompts with synthetic data and a fake provider.
-4. **Mirror workers.** Reuse [Knowledge Lake adapters](../services/orchestrator/orchestrator/knowledge_lake.py) where compatible. Add scoped read-back and retry. The current synchronous index_documentation helper takes language, library and content. The [workspace caller](../services/orchestrator/orchestrator/workspace_indexer.py) awaits it with different arguments. Correct and test that separately before enabling repository ingestion. Keep private workspace content outside global docs.
-5. **Operator workflow and updates.** Add import, review, history and health views. Keep [bootstrap refresh](../services/orchestrator/orchestrator/main.py) separate. Check local manifests on upgrade. Schedule optional online checks through approved sources, with staged diffs and no automatic publication of changed text.
-6. **Qualification.** Run [acceptance cases](ingestion-acceptance.json), then compare identical benchmark inputs with and without the published pack. Record first-pass acceptance, missing requirements, repair calls, wall time, input tokens, embedding spend and total cost per accepted mission. Report blocked attempts. Require no unauthorized disclosures, no silent omissions and a demonstrated rollback before rollout.
+1. Compare the release's manifest digests with those returned by the installed catalog. Verify staged, approved, published, rolled-back and revoked visibility independently for each scope.
+2. Trace the actual snapshot and selected documents through PM, CEO, build and repair calls with a fake provider. Confirm that an unavailable optional reference allows progress and that mandatory evidence gates remain intact.
+3. Test worker recovery, retry billing, provider failures, search quality and revoked content against the intended stores. Verify the organization's outbound policy with network controls in place.
+4. Compare matched missions with and without the published pack. Record first-pass acceptance, missing requirements, repair calls, wall time, tokens, embedding spend and total cost per accepted mission. Report blocked attempts.
 
 ### Release boundary
 
-Ship behind a pack-specific flag. Disabling it stops new pack lookups and jobs while preserving stored data, existing language bootstrap behavior and recoverable snapshots. Pause missions that require unavailable pack evidence. No destructive migrations or live benchmark calls are part of this design.
+Check the effective value of `KNOWLEDGE_PACKS_ENABLED` in the orchestrator. Disabling the pack API, default planning resolver and background loop leaves persisted content in place. Independently control direct database tooling and legacy bootstrap paths. A signed-off release needs a tested restore procedure and evidence linked to the deployed revision.

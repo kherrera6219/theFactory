@@ -1,9 +1,11 @@
 # Step 02 — Environment Configuration, Secrets and Model Fleet Setup
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
+
+[Document ID TF-02-004](../MASTER_INDEX.md#section-02)
 
 This step creates `.env` from `.env.example`, replaces every `CHANGE_ME_*` placeholder with cryptographically random 32-byte (64-hex-character) values, wires matching credential pairs correctly, and configures your LLM provider route.
 
@@ -13,18 +15,21 @@ This step creates `.env` from `.env.example`, replaces every `CHANGE_ME_*` place
 
 **Never add inline `#` comments on variable lines inside `.env`.**
 
-Docker Compose's `env_file` parser treats everything after `=` as part of the value string. Writing `ENVIRONMENT=development# local` silently sets `ENVIRONMENT` to `"development# local"`, breaking environment checks with no error message. Always place comments on their own `#` line **above** an assignment. `scripts/check_env.py` enforces this rule and will refuse malformed lines before startup.
+The repository validator treats inline comments as part of most assignment values. Put explanations on their own lines. Keep validation output private because an error can include the value that failed the check.
 
-Also note for `SANDBOX_WORKSPACE_HOST_ROOT`: keep it **commented out** unless explicitly overriding it; an empty assignment (`SANDBOX_WORKSPACE_HOST_ROOT=`) overrides Docker Compose's `<compose-dir>/../.sandbox-workspace` default and mounts an empty directory.
+Leave `SANDBOX_WORKSPACE_HOST_ROOT` commented out to use the source checkout’s `.sandbox-workspace` directory. If you override the path, use an absolute host path shared by Docker and keep the orchestrator and runner mounts consistent.
 
 ---
 
 ## 2. Create `.env` and Auto-Populate Cryptographic Secrets
 
-Start from the checked-in template:
+These commands are for a new source installation only. If an environment file or data volumes already exist, preserve the original credentials and compare the file with the template manually. Replacing the encryption key can make stored slots unreadable. For the desktop app, use the [first-run wizard](06-windows-desktop-build-and-install.md) instead.
+
+On Windows, create the file once. On Linux and macOS, skip this PowerShell block and use the Bash script below.
 
 ```powershell
-Copy-Item .env.example .env
+if (Test-Path -LiteralPath .env) { throw "Preserve the existing .env" }
+Copy-Item -LiteralPath .env.example -Destination .env
 ```
 
 Now generate unique random 32-byte (`64` hex character) secrets. Crucially, several variables form **secret families** that **must match each other** across connection strings and callers:
@@ -43,7 +48,10 @@ You can populate **every** `CHANGE_ME_*` placeholder safely in one pass using th
 
 **Windows (PowerShell):**
 ```powershell
-$envPath = Resolve-Path ".env"
+$envPath = (Resolve-Path -LiteralPath ".env").Path
+if ((Get-FileHash -LiteralPath $envPath).Hash -ne (Get-FileHash -LiteralPath ".env.example").Hash) {
+  throw "Generate secrets only from an unmodified template"
+}
 $content = Get-Content $envPath -Raw
 
 function New-Hex32 {
@@ -114,7 +122,7 @@ $lines = $content -split "`r?`n" | ForEach-Object {
 **macOS / Linux (Bash):**
 Use Python cleanly via `.venv/bin/python`:
 ```bash
-cp .env.example .env
+umask 077
 .venv/bin/python - <<'PY'
 import secrets
 from pathlib import Path
@@ -153,14 +161,15 @@ overrides = {
 }
 env_path = Path(".env")
 out = []
-for raw in env_path.read_text(encoding="utf-8").splitlines():
+for raw in Path(".env.example").read_text(encoding="utf-8").splitlines():
     if "=" in raw and not raw.lstrip().startswith("#"):
         k, _ = raw.split("=", 1)
         if k.strip() in overrides:
             out.append(f"{k.strip()}={overrides[k.strip()]}")
             continue
     out.append(raw)
-env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+with env_path.open("x", encoding="utf-8") as output:
+    output.write("\n".join(out) + "\n")
 PY
 ```
 
@@ -168,7 +177,7 @@ PY
 
 ## 3. Configure Your LLM Provider & Gemini 4 Role-Tiered Fleet
 
-Edit `.env` to add your API key(s) for your chosen provider (or configure them later in Mission Control **Settings → API Key Vault Slots**, which stores secrets encrypted on disk and injects them out-of-band per mission):
+Edit `.env` to add your API key(s) for your chosen provider (or configure them later in Mission Control **Settings → API Key Vault Slots**, where persistence depends on the configured backend):
 
 ### Option A — Default: Google Gemini 4 Role-Tiered Routing (`gemini-4-tiered`)
 
@@ -217,7 +226,7 @@ KNOWLEDGE_EMBEDDING_PROVIDER=none
 
 ## 4. Validate `.env` Before Building Containers
 
-Run the built-in validator to confirm zero unresolved `CHANGE_ME_*` placeholders, zero stray inline comments, valid secret lengths, and valid config combinations:
+Review the generated assignments for unresolved placeholders and matching credentials. Run the built-in formatting and configuration checks. A successful check alone cannot prove that the database or a provider accepts the supplied credentials.
 
 **Windows:**
 ```powershell
@@ -240,4 +249,4 @@ If `scripts/check_env.py` exits non-zero, fix the reported line in `.env` before
 - [ ] Desired `LLM_PROVIDER` and API key (or Ollama local route) configured
 - [ ] `scripts/check_env.py` exits `0`
 
-**Next step:** [Step 03 — Mutual-TLS Certificates & Offline Sandbox Test-Runner Images](03-tls-certificates-and-sandbox-images.md)
+**Next step:** [Step 03 — TLS Certificates & Offline Sandbox Test-Runner Images](03-tls-certificates-and-sandbox-images.md)

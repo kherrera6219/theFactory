@@ -1,9 +1,15 @@
 # Current Handoff
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
+
+[Document ID TF-25-002](MASTER_INDEX.md#section-25)
+
+**Documentation handoff for Gemini and contributors.** Use the [master index](MASTER_INDEX.md) for permanent IDs. Keep filenames stable. When changing a tracked guide, follow the [revision workflow](DOCUMENTATION_STANDARDS.md#maintainer-workflow) and commit the updated register, index and change log with the guide. Avoid mixing unrelated pending edits into a release. Knowledge pack manifests remain under the existing ingestion process.
+
+**Source review follow-up.** Check the post-repair completion branch in mission_flow_v2/lifecycle.py. It collects refreshed equivalence and security results without branching on their readiness flags before deployment assessment. Add negative tests for both outcomes. Verify the generic producer against the Protocol Bus with per-agent signing enabled before recommending that configuration. See [mission flow](MISSION_FLOW_V2.md) and [protocols](PROTOCOL_ENVELOPES.md).
 
 > **Knowledge Lake ownership - 2026-12-21.** Codex revised 30 drafts and fixed optional lookup handling, explicit offline precedence and role-only matches. See [local test results](knowledge/V3_QC_RETEST.md). Gemini owns ingestion. Verify the deployed search paths after rollout. No publication or stack restart was performed.
 

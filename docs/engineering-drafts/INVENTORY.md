@@ -1,15 +1,17 @@
-# Documentation inventory · 363 tracked Markdown files
+# Historical inventory of 363 Markdown files at `24ea79b0`
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-28-006](../MASTER_INDEX.md#section-28)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Baseline inventory at `24ea79b0`
 
 ## Reading this inventory
 
-Each tracked Markdown file appears once by repository path. Counts cover the baseline tree, excluding later drafts and untracked work. Inbound counts are unique Markdown pages with ordinary relative inline links, excluding self-links. A zero is a reason to inspect navigation. It does not prove a file is unused. Search scripts, tests, prompts, bookmarks and historical references before any move.
+Use the [master index](../MASTER_INDEX.md) for current documents. This historical inventory lists each Markdown file tracked in the baseline by repository path. Counts cover the baseline tree, excluding later drafts and untracked work. Inbound counts are unique Markdown pages with ordinary relative inline links, excluding self-links. A zero is a reason to inspect navigation. It does not prove a file is unused. Search scripts, tests, prompts, bookmarks and historical references before any move.
 
 Groups below are an initial path-based triage. The heading supplies the proposed reviewer and action for every entry. A shared topic is a potential overlap. Only the [discrepancy register](REVIEW.md) records reviewed findings. No page has been approved for deletion. Names in code formatting are intentionally inert for historical material.
 

@@ -1,11 +1,13 @@
 # Developer onboarding and request trace
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Contributors and API integrators
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-11-005](../MASTER_INDEX.md#section-11)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Get oriented
 
@@ -59,4 +61,4 @@ npm --prefix apps/mission-control run lint
 npm --prefix apps/mission-control run test
 ```
 
-The default pytest search root is `tests`. Explicitly include the second root when assessing coverage. Collection lists cases without demonstrating a pass. The frontend [lint script](../../apps/mission-control/package.json) runs `tsc --noEmit`. Record it as type checking. Consult [quality gates](../TESTING_QUALITY_GATES.md) for the full release procedure.
+[Pytest configuration](../../pyproject.toml) includes both `tests` and `services/orchestrator/tests`. When supplying paths explicitly, include both roots for full discovery. The [unit fixture](../../conftest.py) clears selected provider keys and restricts Python socket resolution and connections during ordinary tests. Use an isolated credential-free environment with outbound access blocked for release checks. Collection, subprocesses and loopback services fall outside that fixture. Collection lists cases without demonstrating a pass. The frontend [lint script](../../apps/mission-control/package.json) runs `tsc --noEmit`. Record it as type checking. Consult [quality gates](../TESTING_QUALITY_GATES.md) for the full release procedure.

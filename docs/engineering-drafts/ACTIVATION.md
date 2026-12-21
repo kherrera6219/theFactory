@@ -1,11 +1,13 @@
 # Agent activation and failure handling
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Mission operators, engineering reviewers and maintainers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-05-004](../MASTER_INDEX.md#section-05)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Diagnose a missing or unexpected agent
 
@@ -52,12 +54,12 @@ Individual analysis-only examples using one file each detected COBOL (.cob), For
 
 ## Empty input control
 
-A direct call to the post-build report function with the combined plan, no generated output and empty metadata produced the following observations. This exercises an isolated helper. It does **not** demonstrate that the full pipeline would deliver an empty application.
+At `4af89844`, a local call to [run_postbuild_verification_roles](../../services/orchestrator/orchestrator/expanded_roles.py) selected all post-build roles with no generated output and empty metadata. This isolated control covers report generation. Test the complete delivery decision separately.
 
 | IDs | Observed status | What a reviewer should do |
 |---|---|---|
 | 47, 49, 55 | ADVISORY | Request actual migration, performance or operations evidence. |
-| 50, 52, 56 | PASS | No matching findings were produced. Confirm nonempty, relevant files and obtain independent checks before crediting review coverage. |
+| 50, 52, 56 | NOT_EXECUTED | The reviewer, accessibility and privacy checks had no files to inspect. Confirm nonempty, relevant files and obtain independent checks before crediting review coverage. |
 | 51 | WARN | Verify documentation paths and actual file contents. |
 | 60 | NOT_EXECUTED | No criteria were supplied. Check the approved acceptance contract. |
 

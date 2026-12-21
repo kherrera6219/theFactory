@@ -1,17 +1,19 @@
 # How to evaluate a theFactory release
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Technical evaluators, operators and QA reviewers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-22-001](../MASTER_INDEX.md#section-22)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Latest observed scorecard
 
-The [report generated at 06:46:48 UTC on 21 December](../evidence/brownfield_benchmark_2026-12-21.json) corresponds to 20 December at 10:46 PM Pacific. At that timestamp the live scorer credited **4 of 7 tasks**. C, C#, JavaScript and Python recorded COMPLETE, PASS and PRESERVED. JavaScript had been blocked on 18 December.
+The [21 December report at 07:34:17 UTC](../evidence/brownfield_benchmark_2026-12-21.json) records **7/7 live benchmark passes**. All seven rows have runtime QC `PASS`, preservation `PRESERVED` and `honest_pass=true`. Six reached `COMPLETE`. The PHP modernization reached `VERIFIED`, so this scorecard alone cannot establish seven delivered exports.
 
-Java, PHP and the Python-to-Go port showed VERIFIED with blank runtime QC status, verification scope and preservation verdict. They received no credit. These fields alone cannot distinguish unfinished checks, a reporting delay or an execution problem. Do not infer a cause or a regression from the total.
+An earlier reading at 06:46:48 UTC counted four passes. The current same-day file supersedes that reading. Do not attribute the difference to a specific fix without separate run records.
 
 The report does not record the tested source revision, elapsed time or total spend. Treat it as a timestamped observation. If a same-day rerun replaces the file, check the generation time before comparing results.
 

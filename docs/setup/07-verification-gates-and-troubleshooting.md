@@ -1,9 +1,11 @@
 # Step 07 — Verification Gates, CI Checks and Troubleshooting
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Developers, QA engineers, DevOps, and release reviewers
+
+[Document ID TF-02-008](../MASTER_INDEX.md#section-02)
 
 Use this reference after completing setup (or before opening any Pull Request) to run every repository quality gate cleanly and resolve common setup or runtime issues.
 
@@ -11,7 +13,7 @@ Use this reference after completing setup (or before opening any Pull Request) t
 
 ## 1. Complete Enterprise Verification Suite
 
-Run all checks from the repository root with `.venv` active (all commands below must exit `0`):
+Run from the repository root with `.venv` active. Use a disposable test environment without live credentials, network access to the operator stack or external egress. Review any tests that require separate live infrastructure before enabling them.
 
 ### Backend Lint, Documentation, Schema & OpenAPI Checks
 ```powershell
@@ -26,9 +28,12 @@ Run all checks from the repository root with `.venv` active (all commands below 
 
 ### Backend test discovery and execution
 
-Use an isolated checkout with no live credentials or connections to an active deployment. First collect both test roots. Review live markers, external dependencies and any integration tests before choosing suites to execute. A collection result is not a test pass.
+The [unit test fixture](../../conftest.py) clears selected credential variables and restricts Python socket access during tests. Collection, native transports, subprocesses and localhost services require independent isolation. First collect both test roots. Review live markers, external dependencies and any integration tests before choosing suites to execute. A collection result is not a test pass.
 
 ```powershell
+$env:LIVE_STACK_ENABLED = "0"
+$env:LIVE_GATEWAY_URL = "http://127.0.0.1:1"
+$env:LIVE_ORCHESTRATOR_URL = "http://127.0.0.1:1"
 .\.venv\Scripts\python.exe -m pytest --collect-only -q tests services/orchestrator/tests
 ```
 
@@ -58,7 +63,7 @@ For additional cases and evidence to collect, see the [troubleshooting manual](.
 | `scripts/check_env.py` fails on `#` comment | Inline `#` comment on a `.env` value line | Move the `#` comment onto its own line **above** the `KEY=value` assignment |
 | TLS handshake fails | Certificate, address or trust configuration mismatch | Check the failing service, configured hostname and certificate paths before any rotation. Preserve recovery material. |
 | Saved slots vanish on restart | Volatile backend or different profile | Verify user profile and backend in the [credential guide](../engineering-drafts/SECURITY_ARCHITECTURE.md#two-credential-lifetimes). Do not replace an existing encryption key as a diagnostic. |
-| Runtime QC returns `DRY_RUN: Docker not available` | Sandbox images missing or `SANDBOX_WORKSPACE_HOST_ROOT=` set empty | Build all 12 images (Step 03) and ensure `SANDBOX_WORKSPACE_HOST_ROOT` is **commented out** in `.env` unless set to an absolute host path |
+| Runtime QC returns `DRY_RUN: Docker not available` | Missing images, inaccessible Docker or a workspace mount mismatch | Build all 12 images (Step 03) and ensure `SANDBOX_WORKSPACE_HOST_ROOT` is **commented out** in `.env` unless set to an absolute host path |
 | API calls return `HTTP 421` or `403` on non-localhost hostname | DNS-rebinding & CSRF guard in `apps/mission-control/proxy.ts` | Access via `http://localhost:3100` / `127.0.0.1:3100` or add your hostname to `MISSION_CONTROL_ALLOWED_HOSTS` |
 | Spend cap reached | Mission spend needs a decision | Review the remaining scope and authorize any extension explicitly. |
 | Mission stalls in `VERIFIED` (`Blocked: Runtime QC` / `Preservation`) | Genuine operator decision or exhausted repairs | Open `/missions/detail` and click **Resolve in PM Chat (Choose Options)** (routes to `/chat?resolveBlockedMissionId=<id>`) or **Auto-Research & Fix Now** |
@@ -80,4 +85,4 @@ For additional cases and evidence to collect, see the [troubleshooting manual](.
 
 ---
 
-**Back to:** [theFactory Enterprise Setup Overview](README.md) · [Documentation Index](../DOCUMENTATION_INDEX.md)
+**Back to:** [theFactory Enterprise Setup Overview](README.md) · [Master index](../MASTER_INDEX.md)

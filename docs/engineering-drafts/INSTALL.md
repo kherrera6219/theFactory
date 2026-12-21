@@ -1,11 +1,13 @@
 # Installation paths and first launch
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Windows operators and source maintainers
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Source review at `24ea79b0` · v2.4.0
+[Document ID TF-02-002](../MASTER_INDEX.md#section-02)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Choose one route
 
@@ -24,10 +26,12 @@ The reviewed first-run wizard enables **Continue** when a Gemini, OpenAI or Anth
 The desktop shell checks a saved port, then 47631, then an available loopback port in [the startup code](../../apps/mission-control/electron/main.ts). Port 3100 below is the default web console address. See [health checks](OPERATIONS.md#first-response) if the two interfaces behave differently.
 
 1. Start Docker Desktop. In PowerShell, run `docker version` and `docker compose version`. Expect a server section as well as a client and a working Compose v2 command. If the server is unavailable, resolve that before continuing.
-2. For this snapshot the expected file is `theFactory-MissionControl-Setup-2.4.0.exe`. Check the release and source of your copy. The [package manifest](../../apps/mission-control/package.json) defines the filename. Its presence in the build configuration does not establish that an installer has been published.
+2. For this snapshot the expected file is `theFactory-MissionControl-Setup-2.5.0.exe`. Check the release and source of your copy. The [package manifest](../../apps/mission-control/package.json) defines the filename. Its presence in the build configuration does not establish that an installer has been published.
 3. Run the installer for the intended user and open Mission Control. On first launch, the [wizard](../../apps/mission-control/electron/setup-wizard.html) asks for at least one supported provider key. Enter it in the password field and choose **Continue**. The wizard describes automatic local database credentials and certificates. Never paste a key into a mission.
 4. Wait for the [desktop startup checks](../../apps/mission-control/electron/factory-stack.ts) to complete. If startup stops, record the failing stage and review Docker status before attempting a reinstall.
 5. Open **Settings** and confirm the intended provider. Use the [first mission](OPERATE.md) only when you are prepared for API charges.
+
+Desktop startup writes [certificate bundles](../../apps/mission-control/electron/tls-certs.ts) beneath `tls/postgres-certs` and `tls/redis-certs` in Electron user data and supplies both paths to Compose. A read-only installation directory should not require manual certificate edits. Verify startup as the intended non-administrator on the packaged build.
 
 ## Source checkout
 

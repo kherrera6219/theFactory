@@ -1,11 +1,13 @@
 # Check service health and protect project data
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Desktop operators, deployment engineers and support staff
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-17-005](../MASTER_INDEX.md#section-17)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## First response
 
@@ -15,18 +17,21 @@ The following PowerShell checks only request status. Use the mapped host ports f
 
 ```powershell
 curl.exe --noproxy "*" -sS -o NUL -w "%{http_code}\n" http://127.0.0.1:3100/
-curl.exe --noproxy "*" -sS -o NUL -w "%{http_code}\n" http://127.0.0.1:8100/readyz
-curl.exe --noproxy "*" -sS -o NUL -w "%{http_code}\n" http://127.0.0.1:8101/livez
+Invoke-RestMethod http://127.0.0.1:3100/api/health
+Invoke-RestMethod http://127.0.0.1:8100/readyz
+Invoke-RestMethod http://127.0.0.1:8101/livez
+Invoke-RestMethod http://127.0.0.1:8101/readyz
 ```
 
-| Probe | Observation on 20 December 2026 | Interpretation |
+| Probe | Expected response | Interpretation |
 |---|---|---|
-| Web console root | 200, HTML | Open the UI and confirm the intended console. A page response alone does not test an authenticated workflow. |
-| Gateway readiness | 200, JSON | The gateway answered its readiness check. Review the response body when investigating degraded dependencies. |
-| Orchestrator liveness | 200, JSON | The process answered. This does not establish queue progress or provider availability. |
-| Web console `/api/health` | 404, HTML | Avoid using this route as the acceptance test for this build. |
+| Console root | HTTP 200, HTML | Confirm the intended console and exercise a session separately. |
+| [Console health](../../apps/mission-control/app/api/health/route.ts) | HTTP 200 with `ok=true` and `service=mission-control` | A static application response. It makes no downstream readiness check. |
+| Gateway readiness | HTTP 200 and `ready=true` | Review reported dependency status, especially Redis and orchestrator connectivity. |
+| Orchestrator liveness | HTTP 200 | The process answered. Check readiness and actual mission progress separately. |
+| Orchestrator readiness | HTTP 200 and `ready=true` | Inspect each enabled store and protocol consumer. Verify an actual read or workflow before relying on a particular feature. |
 
-The responses came from local listeners. The Docker engine denied access to project inspection, so the exact running image revision and port ownership remain unconfirmed.
+The 20 December observation of HTTP 404 on the console health route predates the current handler. A 21 December local recheck on port 3100 returned HTTP 200. Verify the actual listener, image and release before attributing a historical failure to a current installation.
 
 ## Decide what to do next
 

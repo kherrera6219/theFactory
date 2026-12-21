@@ -1,11 +1,13 @@
 # Troubleshooting by symptom
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Draft
 Audience: Operators, support engineers and contributors
 
-[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) · Reviewed snapshot `24ea79b0`
+[Document ID TF-21-002](../MASTER_INDEX.md#section-21)
+
+[Reader guide](README.md) · [Work plan](../ENTERPRISE_DOCUMENTATION_PLAN.md) | Applies to 2.5.0 at `4af89844`
 
 ## Before retrying
 
@@ -26,7 +28,7 @@ Record the mission ID, project, application version, UTC timestamp, last success
 | Desktop wizard cannot continue | Check whether a supported provider field has a value. No key should appear in a ticket. | Use an approved provider through the wizard. If local-only operation is required, stop and qualify that path separately. |
 | Docker client works but services cannot start | Check whether `docker version` shows a server and whether the intended Windows user can access Docker Desktop. | Restore access through the system owner. Confirm the intended project before changing anything. |
 | Port conflict or wrong application opens | Compare the web mapping, selected embedded port and project identity. | Use the correct console. Confirm the expected mission history before starting work. |
-| UI health URL returns 404 | Test the console root, gateway readiness and orchestrator liveness separately using [these probes](OPERATIONS.md#first-response). | A working page and ready services point to a probe mismatch. Check the deployed version before filing a startup incident. |
+| UI health URL returns 404 | Check the host, port, reverse proxy and revision against the [current handler](../../apps/mission-control/app/api/health/route.ts). | Compare [independent probes](OPERATIONS.md#first-response) before classifying a backend outage. |
 | Sign-in differs between desktop and browser | Check the effective session mode and gateway policy separately. | Verify an authorized session in the intended profile. Do not disable access controls as a workaround. |
 | Database or Redis connection fails | Identify the failing service and whether the error names credentials, TLS, DNS or a port. | Compare matching settings and certificate paths using the [setup guide](../setup/02-environment-and-secrets.md). Preserve existing credentials and certificates while investigating. |
 
