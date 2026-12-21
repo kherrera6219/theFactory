@@ -9,6 +9,11 @@ This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
 
+## Licensing transition (2026-12-21)
+
+- [x] Update the public source license and related contributor, package, and documentation terms to PolyForm Noncommercial 1.0.0; preserve earlier MIT grants and third-party notices. See [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md).
+- [ ] Sync the desktop checkout and rebuild the installer with the updated license before distributing a new build. Confirm legal review before executing separate commercial agreements.
+
 ## Knowledge Lake ownership (2026-12-21)
 
 - [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.

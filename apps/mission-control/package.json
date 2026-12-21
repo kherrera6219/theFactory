@@ -1,7 +1,7 @@
 {
   "name": "mission-control",
   "version": "2.5.0",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "main": "dist/electron/electron/main.js",
   "scripts": {

@@ -1,7 +1,7 @@
 # Contributing to theFactory
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.21  
+Last updated: 2026-12-21  
 Status: Canonical
 
 Thank you for contributing to theFactory (HolyGrail Multi-Agent Software Refinery).
@@ -209,4 +209,4 @@ This project follows the [Contributor Covenant](https://www.contributor-covenant
 
 ## License & Contributions
 
-By contributing to theFactory, you agree that your contributions will be licensed under the project's [MIT License](LICENSE). For attribution, representation, and copyright licensing details, please review [CLA.md](CLA.md).
+theFactory is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE), with separate commercial licenses available from the copyright holder. Before submitting a contribution, review and explicitly acknowledge the current [Contributor License Agreement (CLA)](CLA.md), which permits the Author to license contributions under both source-available and commercial terms. Earlier license grants are not changed retroactively.

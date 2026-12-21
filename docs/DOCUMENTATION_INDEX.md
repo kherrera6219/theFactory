@@ -194,7 +194,7 @@ Start in the [engineering handbook](HANDBOOK.md) for the 16 subject areas. Use t
 | [DATA_CLASSIFICATION_POLICY.md](DATA_CLASSIFICATION_POLICY.md) | Data classification tiers and handling requirements for all data types in theFactory | Security, Compliance |
 | [COMPLIANCE_EVIDENCE_MAPPING.md](COMPLIANCE_EVIDENCE_MAPPING.md) | Maps compliance controls (SOC2, ISO 27001) to evidence artifacts in the system | Compliance, Security |
 | [SENSITIVE_CODE_HANDLING_POLICY.md](SENSITIVE_CODE_HANDLING_POLICY.md) | Sensitive code handling policy — detection rules, escalation thresholds, and operator override procedures | Security, Developers |
-| [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md) | Open-source MIT license strategy and dependency license compliance | Legal, Developers |
+| [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md) | Source-available PolyForm Noncommercial licensing, commercial paths, earlier license grants, and dependency license compliance | Legal, Developers |
 | [ACCESSIBILITY_STATEMENT.md](ACCESSIBILITY_STATEMENT.md) | Accessibility statement for the Mission Control UI | Product, Legal |
 | [../SECURITY.md](../SECURITY.md) | Security policy and controls, including the Mission Control DNS-rebinding / CSRF guard (`apps/mission-control/proxy.ts`, 2026-11-23) | All |
 | [SECURITY_ALERT_REMEDIATION.md](SECURITY_ALERT_REMEDIATION.md) | CodeQL, Trivy, `pip-audit`, and `npm audit` remediation record (through 2026-10-26) | Security, Maintainers |
