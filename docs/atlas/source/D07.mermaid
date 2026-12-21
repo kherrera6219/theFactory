@@ -1,0 +1,22 @@
+%% {"id":"D07","title":"Six protocol lanes","layout":"hub","ref":"docs/PROTOCOL_ENVELOPES.md","src":"services/orchestrator/orchestrator/protocol_bus_producer.py","desc":"Each lane carries a different message type. A successful send does not prove consumption. Check Delta, Sigma and Rho handler evidence separately.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Protocol Bus"]
+    %% Routes typed messages by recipient and scope.
+    n1["Alpha"]
+    %% Directives and pod assignment.
+    n2["Beta"]
+    %% LogicNode results, wave reports and audio briefs.
+    n3["Omega"]
+    %% User intent, design and delivery handoffs.
+    n4["Delta"]
+    %% Scoped audit and quality findings.
+    n5["Sigma"]
+    %% Knowledge readiness, revisions and briefs.
+    n6["Rho"]
+    %% Throttle and traffic-control actions.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

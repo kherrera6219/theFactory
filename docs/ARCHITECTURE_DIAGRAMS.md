@@ -1,11 +1,13 @@
 # Architecture Diagrams
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
-This document contains the canonical diagrams for theFactory. It follows the diagram set defined in
+**[Interactive atlas](atlas/index.html)** | [40 diagrams and six mind maps](atlas/README.md) | [Full role directory](atlas/D03.md)
+
+This document provides supporting architecture diagrams. It follows the diagram set defined in
 [`DIAGRAM_STANDARDS.md`](DIAGRAM_STANDARDS.md) and is intended to stay aligned with the runtime,
 compose profiles, and agent registry in the codebase.
 
@@ -18,7 +20,7 @@ For the detailed runtime, identity, approval, artifact, and telemetry flows, see
 |---------|---------|
 | System context view | Shows external actors, entrypoints, and major dependencies |
 | Container view | Shows the main runtime services and relationships inside the platform |
-| Mission lifecycle state view | Shows canonical mission-state progression and the optional v2 path |
+| Mission lifecycle state view | Shows the default v2 path and optional clarification state |
 | Mission runtime sequence | Shows the end-to-end mission execution path |
 | Multi-agent topology view | Original 43-role delegation diagram. See the [complete directory](engineering-drafts/ROLES.md) and [expanded activation flow](engineering-drafts/ACTIVATION.md) for roles 44–70. |
 | Data and knowledge plane view | Shows streams, persistence, vector stores, graph store, and artifacts |
@@ -158,23 +160,22 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED: MISSION_INTAKE
-    QUEUED --> RUNNING: MISSION_QUEUED / MISSION_GATING
-    RUNNING --> VERIFIED: MISSION_FUSION and audit handoff
-    VERIFIED --> COMPLETE: MISSION_COMPLETE
-    RUNNING --> FAILED: execution or validation failure
-    VERIFIED --> FAILED: integrity failure or completion block
-
-    state RUNNING {
-        [*] --> PM_INTAKE
-        PM_INTAKE --> CEO_DELEGATED
-        CEO_DELEGATED --> POD_MANAGER_ASSIGNED
-        POD_MANAGER_ASSIGNED --> SPECIALIST_ASSIGNED
-        SPECIALIST_ASSIGNED --> EXECUTING
-        SPECIALIST_ASSIGNED --> SPECIALIST_PLANNED: when MISSION_FLOW_V2_ENABLED=true
-        SPECIALIST_PLANNED --> EXECUTING
-        EXECUTING --> FUSION
-    }
+    [*] --> QUEUED
+    QUEUED --> CLARIFYING: Optional questions
+    QUEUED --> PM_INTAKE
+    PM_INTAKE --> FETCH
+    FETCH --> CEO_DELEGATED
+    CEO_DELEGATED --> POD_ASSIGNED
+    POD_ASSIGNED --> SPECIALIST_ASSIGNED
+    SPECIALIST_ASSIGNED --> RUNNING
+    RUNNING --> GATING
+    GATING --> FUSION
+    FUSION --> VERIFIED
+    VERIFIED --> COMPLETE: Applicable checks permit delivery
+    note right of VERIFIED
+        A decision or repair can hold the mission here.
+        Read the reports before accepting delivery.
+    end note
 ```
 
 ## Mission Runtime Sequence
@@ -196,7 +197,7 @@ sequenceDiagram
     Orch->>PG: Persist mission and initial state
     Orch->>Redis: Publish intake and state events
     alt Default Mission Flow v2 path (MISSION_FLOW_V2_ENABLED=true)
-        Orch->>Redis: Emit PM / CEO / pod-manager / specialist-planned events
+        Orch->>Redis: Emit intake, fetch, delegation and assignment events
     else Legacy compatibility path when v2 is disabled
         Orch->>Redis: Emit canonical v1.1 lifecycle events
     end
@@ -212,6 +213,8 @@ sequenceDiagram
 ```
 
 ## Multi-Agent Topology View
+
+The original assignments below are a subset. For all 70 roles see [organization](atlas/D03.md) or [responsibilities](atlas/M02.md).
 
 ```mermaid
 flowchart TB
@@ -397,7 +400,8 @@ flowchart LR
         Orch["Orchestrator"]
         Workers["pod-worker / audit-worker / agent-runtime"]
         Redis["Redis TLS\nssl_cert_reqs=required"]
-        PG["PostgreSQL TLS\nsslmode=verify-full"]
+        Pool["PgBouncer"]
+        PG["PostgreSQL"]
     end
 
     Operator --> MC
@@ -407,7 +411,8 @@ flowchart LR
     GW -. INTERNAL_SERVICE_API_KEY .-> Orch
     Workers -. agent-scoped service key .-> Orch
     Orch <--> Redis
-    Orch <--> PG
+    Orch <-->|sslmode=disable in base Compose| Pool
+    Pool <-->|verify-full| PG
     Workers <--> Redis
 ```
 

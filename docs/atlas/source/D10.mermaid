@@ -1,0 +1,19 @@
+%% {"id":"D10","title":"Provider communication","layout":"path","ref":"docs/engineering-drafts/SECURITY_ARCHITECTURE.md","src":"services/orchestrator/orchestrator/llm_delegation/providers.py","desc":"Identify the actual destination before importing confidential source. Include retries, embeddings, optional research and diagnostics in a separate egress inventory.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Role request"]
+    %% Resolve the task and selected model.
+    n1["Prompt assembly"]
+    %% Combine instructions and relevant material.
+    n2["Provider adapter"]
+    %% Apply endpoint and authentication settings.
+    n3["Network boundary"]
+    %% Check destination and deployment policy.
+    n4["Provider response"]
+    %% Receive output and available usage data.
+    n5["Local validation"]
+    %% Parse results and account for the request.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

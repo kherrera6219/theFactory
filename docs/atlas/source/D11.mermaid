@@ -1,0 +1,19 @@
+%% {"id":"D11","title":"Credential lifecycle","layout":"path","ref":"docs/engineering-drafts/CONFIGURATION.md","src":"apps/mission-control/app/lib/server/vault.ts","desc":"A format check cannot confirm provider access. Live tests can reach provider endpoints and incur usage. Treat volatile vault storage as temporary.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Operator session"]
+    %% Authorize the settings operation.
+    n1["Vault slot"]
+    %% Select the intended role and provider.
+    n2["Storage backend"]
+    %% Vault, encrypted file or volatile memory.
+    n3["Credential lookup"]
+    %% Resolve the active value at use time.
+    n4["Provider check"]
+    %% Separate unavailable from accepted or rejected.
+    n5["Rotation"]
+    %% Replace the credential and revoke prior access.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

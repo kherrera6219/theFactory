@@ -1,0 +1,19 @@
+%% {"id":"D16","title":"Sandbox isolation","layout":"path","ref":"docs/RUNTIME_QC_AND_TEST_ENVIRONMENTS.md","src":"services/orchestrator/orchestrator/sandbox_exec.py","desc":"Follow a test request into the runner. Dependency provisioning is separate. Report an unavailable runtime explicitly rather than recording a test pass.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Generated code"]
+    %% Treat the candidate as untrusted.
+    n1["Execution client"]
+    %% Package the selected run and limits.
+    n2["Sandbox runner"]
+    %% Own the container invocation boundary.
+    n3["Isolated process"]
+    %% Apply configured execution restrictions.
+    n4["Run evidence"]
+    %% Collect exit status and bounded diagnostics.
+    n5["QC verdict"]
+    %% Distinguish actual execution from simulation.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

@@ -1,0 +1,22 @@
+%% {"id":"M05","title":"Modernization","layout":"map","ref":"docs/LANGUAGE_MATURITY.md","src":"services/orchestrator/orchestrator/baseline_verification.py","desc":"Move from discovery through acceptance. A legacy analyst can describe a dialect even when the original program cannot be executed locally.","version":"1.0.0","status":"Reference"}
+flowchart LR
+    n0["Modernization"]
+    %% Preserve behavior through change.
+    n1["Discovery"]
+    %% D26 D27
+    n2["Preservation"]
+    %% D31 D09
+    n3["Target design"]
+    %% D28 D04
+    n4["Build"]
+    %% D06 D23
+    n5["Proof"]
+    %% D29 D24
+    n6["Release"]
+    %% D30 D32
+    n0 --> n1
+    n0 --> n2
+    n0 --> n3
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

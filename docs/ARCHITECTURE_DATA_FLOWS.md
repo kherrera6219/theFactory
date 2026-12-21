@@ -1,11 +1,21 @@
 # Architecture Data Flows
 
-Document version: 2026.04.14  
-Last updated: 2026-04-14  
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
 This document captures the critical application, identity, and data flows for theFactory. It complements [ARCHITECTURE.md](ARCHITECTURE.md) and [ARCHITECTURE_DIAGRAMS.md](ARCHITECTURE_DIAGRAMS.md) by focusing on runtime movement of requests, credentials, artifacts, telemetry, and persistent state.
+
+## Interactive flow catalog
+
+| Question | Follow these paths |
+|---|---|
+| Where does customer code travel? | [Source](atlas/D09.md) and [provider boundary](atlas/D10.md) |
+| What happens to a key? | [Vault](atlas/D11.md), [access](atlas/D13.md) and [TLS](atlas/D14.md) |
+| What happens to a submitted playbook? | [Publication](atlas/D18.md) and [retrieval](atlas/D19.md) |
+| What happens after a runtime failure? | [Repair](atlas/D24.md) and [operator decisions](atlas/D39.md) |
+| What proves release quality? | [Comparison](atlas/D29.md), [artifact verification](atlas/D30.md) and [audit evidence](atlas/D15.md) |
 
 ## Flow Catalog
 
@@ -41,7 +51,6 @@ flowchart LR
     PodWorkers --> Qdrant
     Redis --> AuditWorker
     AuditWorker --> Orchestrator
-    Orchestrator --> Postgres
 ```
 
 Key properties:

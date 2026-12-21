@@ -1,0 +1,20 @@
+%% {"id":"D06","title":"Parallel slice execution","layout":"parallel","ref":"docs/MISSION_FLOW_V2.md","src":"services/orchestrator/orchestrator/sliced_execution.py","desc":"Illustrative two-branch plan. A task is eligible only when its dependencies and file ownership permit it. Worker limits and throttling can serialize a wave.","version":"1.0.0","status":"Guide"}
+flowchart LR
+    n0["Slice plan"]
+    %% Assign files and record dependencies.
+    n1["Shared contract"]
+    %% Build the foundation required by both branches.
+    n2["Interface work"]
+    %% Example branch owning presentation files.
+    n3["Service work"]
+    %% Independent branch owning domain files.
+    n4["Integration"]
+    %% Combine completed work and check boundaries.
+    n5["Runtime checks"]
+    %% Verify the integrated revision.
+    n0 --> n1
+    n1 --> n2
+    n1 --> n3
+    n2 --> n4
+    n3 --> n4
+    n4 --> n5

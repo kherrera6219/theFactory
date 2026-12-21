@@ -1,0 +1,19 @@
+%% {"id":"D39","title":"Failure diagnosis","layout":"path","ref":"docs/engineering-drafts/TROUBLESHOOTING.md","src":"services/orchestrator/orchestrator/mission_flow_v2/lifecycle.py","desc":"Separate connectivity, model errors, budget pauses and quality blocks. Resume only after identifying what changed since the last attempt.","version":"1.0.0","status":"Guide"}
+flowchart TD
+    n0["Symptom"]
+    %% Record mission ID and last activity.
+    n1["Service status"]
+    %% Check health and readiness separately.
+    n2["Timeline"]
+    %% Inspect transitions and provider errors.
+    n3["Classification"]
+    %% Identify technical or operator blockers.
+    n4["Intervention"]
+    %% Repair the cause or request a decision.
+    n5["Verification"]
+    %% Confirm new progress and inspect cost.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

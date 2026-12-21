@@ -1,0 +1,22 @@
+%% {"id":"D17","title":"Knowledge Lake structure","layout":"hub","ref":"docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md","src":"services/orchestrator/orchestrator/knowledge_pack_service.py","desc":"The pack catalog contains drafts. Only an eligible published revision can enter the published search path. Planning and API retrieval can rank results differently.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Pack service"]
+    %% Manages revisions and access.
+    n1["Pack sources"]
+    %% Reviewed files and manifests enter staging.
+    n2["Operator decision"]
+    %% Approval binds a specific content digest.
+    n3["Background jobs"]
+    %% Process outstanding indexing tasks.
+    n4["PostgreSQL"]
+    %% Track active revisions and lexical content.
+    n5["Vector services"]
+    %% Qdrant first, then eligible Milvus fallback.
+    n6["Planning context"]
+    %% Select task-relevant guidance within budget.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

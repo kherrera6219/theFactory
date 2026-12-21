@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -68 1000 588" width="1000" height="588" aria-label="Audit evidence chain"><title>TF-D15 · Audit evidence chain</title><defs>
+<pattern id="dot" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="#2a4258"/></pattern>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8 2 4Z" fill="#73b9c6"/></marker>
+<radialGradient id="bg"><stop stop-color="#132d41"/><stop offset="1" stop-color="#0b192a"/></radialGradient>
+</defs><rect width="1000" height="520" fill="url(#bg)"/><rect width="1000" height="520" fill="url(#dot)"/>
+<style>text{font-family:Arial,sans-serif;fill:#eff6ff}.small{font-size:14px;fill:#c1d2df}.tag{font:600 11px monospace;letter-spacing:1px}g[data-i]{cursor:pointer;outline:none}g[data-i]:is(:hover,:focus,.on) .card{stroke:#79f7d0;stroke-width:2.5;fill:#193e49}</style><path d="M286.0 132C327.0 132 327.0 132 368.0 132" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 132C669.0 132 669.0 132 710.0 132" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M842 193.0V323.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M714.0 388C673.0 388 673.0 388 632.0 388" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M372.0 388C331.0 388 331.0 388 290.0 388" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><g data-i="0" tabindex="0" role="button" aria-label="Mission action" transform="translate(30.0 71.0)">
+<title>Identify the actor and operation.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#5ee2c0" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 22 7 12 12 2 7Z M2 12 12 17 22 12 M2 17 12 22 22 17" stroke="#5ee2c0" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#5ee2c0">STEP  /  01</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Mission action</text><text x="16" y="83" class="small" style="font-size:14px">Identify the actor and</text><text x="16" y="99" class="small" style="font-size:14px">operation.</text></g><g data-i="1" tabindex="0" role="button" aria-label="Event record" transform="translate(372.0 71.0)">
+<title>Capture the available action metadata.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#72bbff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M3 5H21V17H3Z M8 21H16 M12 17V21 M7 10 10 12 7 14 M13 14H17" stroke="#72bbff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#72bbff">STEP  /  02</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Event record</text><text x="16" y="83" class="small" style="font-size:14px">Capture the available action</text><text x="16" y="99" class="small" style="font-size:14px">metadata.</text></g><g data-i="2" tabindex="0" role="button" aria-label="Prior digest" transform="translate(714.0 71.0)">
+<title>Link to the preceding record in scope.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#b6a4ff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 4H10V10H4Z M14 14H20V20H14Z M7 10V17H14 M14 7H20V10" stroke="#b6a4ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#b6a4ff">STEP  /  03</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Prior digest</text><text x="16" y="83" class="small" style="font-size:14px">Link to the preceding record in</text><text x="16" y="99" class="small" style="font-size:14px">scope.</text></g><g data-i="3" tabindex="0" role="button" aria-label="Stored digest" transform="translate(714.0 327.0)">
+<title>Persist the chained event in PostgreSQL.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#ffc486" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M2 12H6L9 4 14 20 17 12H22" stroke="#ffc486" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#ffc486">STEP  /  04</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Stored digest</text><text x="16" y="83" class="small" style="font-size:14px">Persist the chained event in</text><text x="16" y="99" class="small" style="font-size:14px">PostgreSQL.</text></g><g data-i="4" tabindex="0" role="button" aria-label="Review trail" transform="translate(372.0 327.0)">
+<title>Compare recorded sequence and mission ID.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#86d3fc" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M8 8 3 12 8 16 M16 8 21 12 16 16 M14 4 10 20" stroke="#86d3fc" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#86d3fc">STEP  /  05</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Review trail</text><text x="16" y="83" class="small" style="font-size:14px">Compare recorded sequence and</text><text x="16" y="99" class="small" style="font-size:14px">mission ID.</text></g><g data-i="5" tabindex="0" role="button" aria-label="Artifact check" transform="translate(30.0 327.0)">
+<title>Match evidence to the delivered revision.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#84e7c6" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 21 6V12Q20 18 12 22Q4 18 3 12V6Z M8 12 11 15 16 9" stroke="#84e7c6" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#84e7c6">STEP  /  06</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Artifact check</text><text x="16" y="83" class="small" style="font-size:14px">Match evidence to the delivered</text><text x="16" y="99" class="small" style="font-size:14px">revision.</text></g><rect y="-68" width="1000" height="68" fill="#102439"/><text x="30" y="-26" style="font-size:22px;font-weight:600">TF-D15 / Audit evidence chain</text><text x="970" y="-27" text-anchor="end" class="small">theFactory 2.5.0 / Source review / v1.0.0</text></svg>

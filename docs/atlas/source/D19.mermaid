@@ -1,0 +1,20 @@
+%% {"id":"D19","title":"Retrieval and fallback","layout":"split","ref":"docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md","src":"services/orchestrator/orchestrator/knowledge_pack_planning.py","desc":"The upper path represents a useful local match. With no eligible result, continue to the lower path with existing instructions. A miss never grants permission for web access.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Task context"]
+    %% Gather domain, target and role information.
+    n1["Optional lookup"]
+    %% Search eligible local guidance.
+    n2["Relevant match"]
+    %% Check scope and supporting text.
+    n3["Bounded excerpt"]
+    %% Apply the context budget.
+    n4["Assemble prompt"]
+    %% Use available context even after a miss.
+    n5["Verify result"]
+    %% Apply all required checks independently.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5
+    n1 --> n4

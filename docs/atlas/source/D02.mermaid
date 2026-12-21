@@ -1,0 +1,19 @@
+%% {"id":"D02","title":"Component relationships","layout":"path","ref":"docs/ARCHITECTURE.md","src":"services/api-gateway/api_gateway/main.py","desc":"Trace a typical command. The gateway delegates orchestration while Mission Control presents the resulting state to the operator.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Operator"]
+    %% Choose a request or an existing project.
+    n1["Mission Control"]
+    %% Collect scope and submit the approved request.
+    n2["API gateway"]
+    %% Check credentials and request shape.
+    n3["Orchestrator"]
+    %% Coordinate the next lifecycle transition.
+    n4["Storage layer"]
+    %% Persist the mission and record its progress.
+    n5["Status view"]
+    %% Read the latest state and inspect evidence.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

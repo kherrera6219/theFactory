@@ -1,0 +1,20 @@
+%% {"id":"D34","title":"Startup sequence","layout":"split","ref":"docs/setup/06-windows-desktop-build-and-install.md","src":"apps/mission-control/electron/main.ts","desc":"An existing gateway can bypass local provisioning. Otherwise check Docker availability, user configuration, images and ports. A rendered page alone does not establish service readiness.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Desktop launch"]
+    %% Load the configured profile.
+    n1["Gateway probe"]
+    %% Look for an available endpoint.
+    n2["Local setup"]
+    %% Prepare runtime, keys and certificates.
+    n3["Stack startup"]
+    %% Start the packaged Compose project.
+    n4["Service check"]
+    %% Confirm the active gateway responds.
+    n5["Console"]
+    %% Open the working Mission Control session.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5
+    n1 --> n4

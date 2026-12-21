@@ -1,0 +1,19 @@
+%% {"id":"D18","title":"Pack publication","layout":"path","ref":"docs/KNOWLEDGE_LAKE_AND_EMBEDDINGS.md","src":"services/orchestrator/orchestrator/knowledge_pack_importer.py","desc":"Trace the controlled path from editable files to active material. Publishing and embedding completion are separate events. Rollback and revocation can change eligibility.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Manifest"]
+    %% Identify files, provenance and review state.
+    n1["Preview"]
+    %% Inspect validation and proposed changes.
+    n2["Stage"]
+    %% Prepare a candidate import for review.
+    n3["Approve"]
+    %% Approve the exact candidate digest.
+    n4["Publish"]
+    %% Check generation and activate the revision.
+    n5["Verify"]
+    %% Inspect pending jobs and test a known query.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

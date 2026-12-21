@@ -1,0 +1,22 @@
+%% {"id":"M04","title":"Security controls","layout":"map","ref":"docs/engineering-drafts/SECURITY_ARCHITECTURE.md","src":"apps/mission-control/proxy.ts","desc":"Use this map to prepare a security review. Inspect explicit deployment settings, service boundaries and actual test evidence for each control.","version":"1.0.0","status":"Reference"}
+flowchart LR
+    n0["Security review"]
+    %% Follow one trust boundary at a time.
+    n1["Identity"]
+    %% D11 D13
+    n2["Transport"]
+    %% D12 D14
+    n3["Data exposure"]
+    %% D09 D10
+    n4["Execution"]
+    %% D16 D24
+    n5["Evidence"]
+    %% D15 D29
+    n6["Supply chain"]
+    %% D32 D40
+    n0 --> n1
+    n0 --> n2
+    n0 --> n3
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

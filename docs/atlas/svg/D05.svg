@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -68 1000 588" width="1000" height="588" aria-label="Mission lifecycle"><title>TF-D05 · Mission lifecycle</title><defs>
+<pattern id="dot" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="#2a4258"/></pattern>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8 2 4Z" fill="#73b9c6"/></marker>
+<radialGradient id="bg"><stop stop-color="#132d41"/><stop offset="1" stop-color="#0b192a"/></radialGradient>
+</defs><rect width="1000" height="520" fill="url(#bg)"/><rect width="1000" height="520" fill="url(#dot)"/>
+<style>text{font-family:Arial,sans-serif;fill:#eff6ff}.small{font-size:14px;fill:#c1d2df}.tag{font:600 11px monospace;letter-spacing:1px}g[data-i]{cursor:pointer;outline:none}g[data-i]:is(:hover,:focus,.on) .card{stroke:#79f7d0;stroke-width:2.5;fill:#193e49}</style><path d="M280.0 67C324.0 67 324.0 67 368.0 67" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 67C672.0 67 672.0 67 716.0 67" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M848 115.0V143.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M720.0 195C676.0 195 676.0 195 632.0 195" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M372.0 195C328.0 195 328.0 195 284.0 195" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M152 243.0V271.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M280.0 323C324.0 323 324.0 323 368.0 323" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 323C672.0 323 672.0 323 716.0 323" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M848 371.0V399.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M720.0 451C676.0 451 676.0 451 632.0 451" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><g data-i="0" tabindex="0" role="button" aria-label="QUEUED" transform="translate(24.0 19.0)">
+<title>The gateway and orchestrator accept work. PM preparation runs before the next transition.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#5ee2c0" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 22 7 12 12 2 7Z M2 12 12 17 22 12 M2 17 12 22 22 17" stroke="#5ee2c0" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#5ee2c0">STEP  /  01</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">QUEUED</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_QUEUED</text></g><g data-i="1" tabindex="0" role="button" aria-label="PM_INTAKE" transform="translate(372.0 19.0)">
+<title>The PM has prepared the contract. The driver prepares knowledge retrieval.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#72bbff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M3 5H21V17H3Z M8 21H16 M12 17V21 M7 10 10 12 7 14 M13 14H17" stroke="#72bbff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#72bbff">STEP  /  02</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">PM_INTAKE</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_PM_INTAKE</text></g><g data-i="2" tabindex="0" role="button" aria-label="FETCH" transform="translate(720.0 19.0)">
+<title>The Information Systems role handles language and mission context. CEO delegation follows.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#b6a4ff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 4H10V10H4Z M14 14H20V20H14Z M7 10V17H14 M14 7H20V10" stroke="#b6a4ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#b6a4ff">STEP  /  03</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">FETCH</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_FETCH</text></g><g data-i="3" tabindex="0" role="button" aria-label="CEO_DELEGATED" transform="translate(720.0 147.0)">
+<title>Resolve the manager for the target language and prepare the assignment.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#ffc486" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M2 12H6L9 4 14 20 17 12H22" stroke="#ffc486" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#ffc486">STEP  /  04</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">CEO_DELEGATED</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_CEO_DELEGATED</text></g><g data-i="4" tabindex="0" role="button" aria-label="POD_ASSIGNED" transform="translate(372.0 147.0)">
+<title>Resolve the specialist for the selected pod and target.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#86d3fc" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M8 8 3 12 8 16 M16 8 21 12 16 16 M14 4 10 20" stroke="#86d3fc" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#86d3fc">STEP  /  05</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">POD_ASSIGNED</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_POD_MANAGER_ASSIGNED</text></g><g data-i="5" tabindex="0" role="button" aria-label="SPECIALIST_ASSIGNED" transform="translate(24.0 147.0)">
+<title>Prepare specialist work. This includes code generation when applicable and can take substantial time.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#84e7c6" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 21 6V12Q20 18 12 22Q4 18 3 12V6Z M8 12 11 15 16 9" stroke="#84e7c6" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#84e7c6">STEP  /  06</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">SPECIALIST_ASSIGNED</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_SPECIALIST_ASSIGNED</text></g><g data-i="6" tabindex="0" role="button" aria-label="RUNNING" transform="translate(24.0 275.0)">
+<title>Emit applicable partition work and check scaled partitions before gating.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#f8a7ad" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 6C4 1 20 1 20 6S4 11 4 6V18C4 23 20 23 20 18V6M4 12C4 17 20 17 20 12" stroke="#f8a7ad" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#f8a7ad">STEP  /  07</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">RUNNING</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_RUNNING</text></g><g data-i="7" tabindex="0" role="button" aria-label="GATING" transform="translate(372.0 275.0)">
+<title>Produce the pod group standard after entering this state.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#f0d389" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 21 7V17L12 22 3 17V7Z M3 7 12 12 21 7 M12 12V22" stroke="#f0d389" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#f0d389">STEP  /  08</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">GATING</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_GATING</text></g><g data-i="8" tabindex="0" role="button" aria-label="FUSION" transform="translate(720.0 275.0)">
+<title>Fold available pod standards into the master logic stream.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#5ee2c0" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 22 7 12 12 2 7Z M2 12 12 17 22 12 M2 17 12 22 22 17" stroke="#5ee2c0" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#5ee2c0">STEP  /  09</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">FUSION</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_FUSION</text></g><g data-i="9" tabindex="0" role="button" aria-label="VERIFIED" transform="translate(720.0 403.0)">
+<title>Attempt build packaging. Run completion checks and prepare delivery before leaving this state.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#72bbff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M3 5H21V17H3Z M8 21H16 M12 17V21 M7 10 10 12 7 14 M13 14H17" stroke="#72bbff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#72bbff">STEP  /  10</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">VERIFIED</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_VERIFIED</text></g><g data-i="10" tabindex="0" role="button" aria-label="COMPLETE" transform="translate(372.0 403.0)">
+<title>Record the successful lifecycle transition after the applicable checks permit it. Inspect individual reports for coverage.</title>
+<rect class="card" width="256" height="96" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#b6a4ff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 4H10V10H4Z M14 14H20V20H14Z M7 10V17H14 M14 7H20V10" stroke="#b6a4ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#b6a4ff">STEP  /  11</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">COMPLETE</text><text x="16" y="83" class="small" style="font-size:12px">MISSION_COMPLETE</text></g><text class="small" x="30" y="446">Optional detour from QUEUED</text><text x="30" y="470">CLARIFYING</text><rect y="-68" width="1000" height="68" fill="#102439"/><text x="30" y="-26" style="font-size:22px;font-weight:600">TF-D05 / Mission lifecycle</text><text x="970" y="-27" text-anchor="end" class="small">theFactory 2.5.0 / Source review / v1.0.0</text></svg>

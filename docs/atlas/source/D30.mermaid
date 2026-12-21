@@ -1,0 +1,19 @@
+%% {"id":"D30","title":"Build and delivery","layout":"path","ref":"docs/MISSION_FLOW_V2.md","src":"services/orchestrator/orchestrator/mission_flow_v2/phases_delivery.py","desc":"Delivery artifacts and runtime reports can be generated at different times. Match checksums and revision identifiers after repair before accepting a release.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Source revision"]
+    %% Identify the integrated candidate.
+    n1["Build artifacts"]
+    %% Inspect files and entry points.
+    n2["Checks"]
+    %% Review execution and security evidence.
+    n3["Requirements"]
+    %% Map available receipts to the contract.
+    n4["Delivery bundle"]
+    %% Collect artifacts, reports and guidance.
+    n5["Acceptance"]
+    %% Verify the downloaded revision.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

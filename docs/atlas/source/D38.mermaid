@@ -1,0 +1,19 @@
+%% {"id":"D38","title":"Backup and recovery","layout":"path","ref":"docs/DEPLOYMENT_DR_PLAYBOOK.md","src":"deploy/docker-compose.yaml","desc":"Operator exercise. Confirm which stores and keys the available tooling covers. Record measured recovery time and any lost data separately for each drill.","version":"1.0.0","status":"Guide"}
+flowchart TD
+    n0["Inventory"]
+    %% Identify critical data, versions and secrets.
+    n1["Recovery point"]
+    %% Coordinate consistent snapshots.
+    n2["Protected copies"]
+    %% Retain data and required key material.
+    n3["Isolated restore"]
+    %% Restore into a separate environment.
+    n4["Validation"]
+    %% Check records, objects and indexes.
+    n5["Cutover"]
+    %% Approve only after recovery checks pass.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

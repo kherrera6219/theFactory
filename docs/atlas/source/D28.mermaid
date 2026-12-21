@@ -1,0 +1,20 @@
+%% {"id":"D28","title":"Cross-platform porting","layout":"parallel","ref":"docs/ARCHITECTURE.md","src":"services/orchestrator/orchestrator/equivalence_execution.py","desc":"The two branches represent comparison subjects. They can run at different times. Check filesystem, locale, encoding and runtime differences when changing operating systems.","version":"1.0.0","status":"Guide"}
+flowchart LR
+    n0["Port scope"]
+    %% Identify the target runtime and platform.
+    n1["Shared cases"]
+    %% Define identical observable inputs.
+    n2["Original"]
+    %% Collect available baseline outputs.
+    n3["Replacement"]
+    %% Run equivalent cases against the port.
+    n4["Comparator"]
+    %% Apply the agreed comparison rules.
+    n5["Review"]
+    %% Separate regressions from intended changes.
+    n0 --> n1
+    n1 --> n2
+    n1 --> n3
+    n2 --> n4
+    n3 --> n4
+    n4 --> n5

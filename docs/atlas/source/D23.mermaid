@@ -1,0 +1,19 @@
+%% {"id":"D23","title":"LogicNode decisions","layout":"path","ref":"docs/LOGICNODE_SCHEMA.md","src":"services/orchestrator/orchestrator/logicnode_schema.py","desc":"Trace one structured result through its review context. Confidence and static checks do not prove runtime behavior. Match the decision to recorded inputs.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Specialist work"]
+    %% Identify the assigned target.
+    n1["Structured result"]
+    %% Capture the LogicNode representation.
+    n2["Schema check"]
+    %% Inspect required fields and values.
+    n3["Pod review"]
+    %% Evaluate findings for the selected scope.
+    n4["Fusion"]
+    %% Combine available pod standards.
+    n5["Decision evidence"]
+    %% Read downstream reports and verdicts.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

@@ -1,0 +1,22 @@
+%% {"id":"D35","title":"Container network","layout":"hub","ref":"docs/ARCHITECTURE.md","src":"deploy/docker-compose.yaml","desc":"Logical dependencies in the default Compose deployment. Host ports describe development defaults. Inspect the active overlay and network policy before exposing any service.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Orchestrator"]
+    %% Coordinates internal service calls.
+    n1["Gateway"]
+    %% Mission API on host port 8100.
+    n2["Redis"]
+    %% Streams supply events to consumers.
+    n3["Protocol Bus"]
+    %% Delivers scoped role messages.
+    n4["PostgreSQL"]
+    %% Reach mission data through the pooler.
+    n5["Data services"]
+    %% Use vector, graph and object APIs.
+    n6["Sandbox runner"]
+    %% Delegate execution over the service API.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

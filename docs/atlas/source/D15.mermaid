@@ -1,0 +1,19 @@
+%% {"id":"D15","title":"Audit evidence chain","layout":"path","ref":"docs/ARCHITECTURE.md","src":"services/orchestrator/orchestrator/audit_events.py","desc":"Follow a recorded action to its supporting artifacts. A chained digest provides tamper evidence for captured records. Check coverage and continuity separately.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Mission action"]
+    %% Identify the actor and operation.
+    n1["Event record"]
+    %% Capture the available action metadata.
+    n2["Prior digest"]
+    %% Link to the preceding record in scope.
+    n3["Stored digest"]
+    %% Persist the chained event in PostgreSQL.
+    n4["Review trail"]
+    %% Compare recorded sequence and mission ID.
+    n5["Artifact check"]
+    %% Match evidence to the delivered revision.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

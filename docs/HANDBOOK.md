@@ -11,6 +11,10 @@ Audience: Evaluators, operators, contributors and maintainers
 
 theFactory turns a request or a repository snapshot into a scoped software project. Review what the Product Manager proposes, approve a statement of work, monitor the build and inspect the delivered files. A blocked mission preserves a decision point. The operator decides whether to authorize more work or accept the result.
 
+## Explore the architecture
+
+[Open the offline explorer](atlas/index.html) or [browse the illustrated guides](atlas/README.md). Start with [system architecture](atlas/D01.md), follow [customer source code](atlas/D09.md), or inspect [all 70 roles](atlas/M02.md) and the [playbook library](atlas/M03.md). For a browser, open the local HTML file from a checkout or extracted documentation package.
+
 ## Choose a task
 
 | I want to… | Start here | Check the result |

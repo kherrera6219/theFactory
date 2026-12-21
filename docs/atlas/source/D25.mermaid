@@ -1,0 +1,19 @@
+%% {"id":"D25","title":"New software creation","layout":"path","ref":"docs/user/GETTING_STARTED.md","src":"services/orchestrator/orchestrator/mission_flow_v2/phases_build.py","desc":"Follow a new request through the normal product stages. A build can stop for clarification or a spend decision, and the delivered bundle requires its own acceptance check.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["PM Studio"]
+    %% Describe the intended user outcome.
+    n1["Scope agreement"]
+    %% Confirm features, tier and constraints.
+    n2["Assignment"]
+    %% Select a target and implementation owner.
+    n3["Build"]
+    %% Generate and integrate planned work.
+    n4["Quality review"]
+    %% Examine coverage and unresolved findings.
+    n5["Delivery"]
+    %% Inspect the bundle and requirements.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

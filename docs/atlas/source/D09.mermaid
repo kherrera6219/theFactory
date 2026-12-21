@@ -1,0 +1,19 @@
+%% {"id":"D09","title":"Customer source flow","layout":"path","ref":"docs/engineering-drafts/DATA_FLOWS.md","src":"services/orchestrator/orchestrator/workspace.py","desc":"Trace the material that can leave the workstation. A selected model can receive source excerpts and diagnostics. Local storage alone gives no guarantee of offline processing.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["ZIP archive"]
+    %% Choose a snapshot and confirm its origin.
+    n1["Review scope"]
+    %% Select files and inspect the proposed changes.
+    n2["Git workspace"]
+    %% Preserve the original baseline separately.
+    n3["Context selection"]
+    %% Collect relevant code and instructions.
+    n4["Model endpoint"]
+    %% Configured destination can be external.
+    n5["Working revision"]
+    %% Apply generated changes and inspect the diff.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

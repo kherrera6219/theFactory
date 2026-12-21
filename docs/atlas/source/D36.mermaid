@@ -1,0 +1,22 @@
+%% {"id":"D36","title":"Private deployment","layout":"hub","ref":"docs/engineering-drafts/SECURITY_ARCHITECTURE.md","src":"deploy/docker-compose.yaml","desc":"Reference design for enterprise evaluation. Validate model compatibility, outbound controls, identity integration, resilience and backup recovery for the chosen environment.","version":"1.0.0","status":"Proposed"}
+flowchart LR
+    n0["Private application"]
+    %% Proposed customer-managed boundary.
+    n1["Identity layer"]
+    %% Restrict operator and service access.
+    n2["Approved sources"]
+    %% Import reviewed snapshots.
+    n3["Platform policy"]
+    %% Apply deployment and secret controls.
+    n4["Model service"]
+    %% Verify supported internal API behavior.
+    n5["Internal stores"]
+    %% Define retention and recovery policy.
+    n6["Evidence archive"]
+    %% Keep reviewed logs and release records.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

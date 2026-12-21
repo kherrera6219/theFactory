@@ -1,13 +1,69 @@
 # Documentation revision history
 
-Document version: 2026.12.21.1
+Document version: 2026.12.21.2
 Last updated: 2026-12-21
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.21.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.21.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.21.2 · Application 2.5.0
+
+Add the offline architecture atlas with 40 engineering diagrams, six interactive mind maps, editable sources and vector exports. Clarify mission states and TLS boundaries.
+
+- TF-00-002 · 1.1.0 · theFactory engineering handbook
+- TF-01-006 · 1.0.0 · TF-M01 · Product capabilities
+- TF-03-005 · 1.0.0 · TF-D25 · New software creation
+- TF-04-002 · 1.1.0 · Architecture Data Flows
+- TF-04-003 · 1.1.0 · Architecture Diagrams
+- TF-04-007 · 1.1.0 · theFactory — Architectural Diagrams Directory
+- TF-04-008 · 1.0.0 · Architecture atlas
+- TF-04-009 · 1.0.0 · TF-D01 · System architecture
+- TF-04-010 · 1.0.0 · TF-D02 · Component relationships
+- TF-04-011 · 1.0.0 · TF-M06 · Enterprise architecture
+- TF-05-007 · 1.0.0 · TF-D03 · Agent organization
+- TF-05-008 · 1.0.0 · TF-D04 · Activation and delegation
+- TF-05-009 · 1.0.0 · TF-M02 · Agent intelligence
+- TF-06-005 · 1.0.0 · TF-D05 · Mission lifecycle
+- TF-06-006 · 1.0.0 · TF-D06 · Parallel slice execution
+- TF-06-007 · 1.0.0 · TF-D23 · LogicNode decisions
+- TF-06-008 · 1.0.0 · TF-D30 · Build and delivery
+- TF-07-006 · 1.0.0 · TF-D07 · Six protocol lanes
+- TF-08-013 · 1.0.0 · TF-D17 · Knowledge Lake structure
+- TF-08-014 · 1.0.0 · TF-D18 · Pack publication
+- TF-08-015 · 1.0.0 · TF-D19 · Retrieval and fallback
+- TF-08-016 · 1.0.0 · TF-M03 · Knowledge Lake
+- TF-09-005 · 1.0.0 · TF-D08 · Six data services
+- TF-10-006 · 1.0.0 · TF-D20 · Model selection
+- TF-10-007 · 1.0.0 · TF-D21 · Spend controls
+- TF-10-008 · 1.0.0 · TF-D22 · Prompt caching
+- TF-11-011 · 1.0.0 · TF-D31 · Git workspace
+- TF-11-012 · 1.0.0 · TF-D32 · Dependencies and SBOM
+- TF-12-006 · 1.0.0 · TF-D24 · QC and repair
+- TF-13-007 · 1.0.0 · TF-D11 · Credential lifecycle
+- TF-13-008 · 1.0.0 · TF-D12 · Trust boundaries
+- TF-13-009 · 1.0.0 · TF-D13 · Authentication and access
+- TF-13-010 · 1.0.0 · TF-D14 · TLS and certificates
+- TF-13-011 · 1.0.0 · TF-D15 · Audit evidence chain
+- TF-13-012 · 1.0.0 · TF-D16 · Sandbox isolation
+- TF-13-013 · 1.0.0 · TF-M04 · Security controls
+- TF-14-007 · 1.0.0 · TF-D09 · Customer source flow
+- TF-14-008 · 1.0.0 · TF-D10 · Provider communication
+- TF-16-002 · 1.0.0 · TF-D35 · Container network
+- TF-16-003 · 1.0.0 · TF-D36 · Private deployment
+- TF-16-004 · 1.0.0 · TF-D37 · Air-gapped deployment
+- TF-18-003 · 1.0.0 · TF-D38 · Backup and recovery
+- TF-19-005 · 1.0.0 · TF-D26 · ZIP repository intake
+- TF-19-006 · 1.0.0 · TF-D27 · Legacy modernization
+- TF-19-007 · 1.0.0 · TF-D28 · Cross-platform porting
+- TF-19-008 · 1.0.0 · TF-D29 · Behavioral equivalence
+- TF-19-009 · 1.0.0 · TF-M05 · Modernization
+- TF-20-003 · 1.0.0 · TF-D33 · Windows desktop
+- TF-20-004 · 1.0.0 · TF-D34 · Startup sequence
+- TF-21-003 · 1.0.0 · TF-D39 · Failure diagnosis
+- TF-25-004 · 1.0.0 · TF-D40 · Upgrade and rollback
 
 ## 2026.12.21.1 · Application 2.5.0
 

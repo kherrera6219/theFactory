@@ -1,0 +1,20 @@
+%% {"id":"D24","title":"QC and repair","layout":"split","ref":"docs/MISSION_FLOW_V2.md","src":"services/orchestrator/orchestrator/rqca_repair.py","desc":"An acceptable result can go directly to the decision. Defects may enter bounded repair. After a repair, inspect refreshed security and equivalence evidence. The completion driver does not branch on both refreshed flags before deployment assessment.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Candidate"]
+    %% Identify the exact revision under review.
+    n1["Runtime check"]
+    %% Classify the verdict and defect.
+    n2["Bounded repair"]
+    %% Attempt an eligible correction.
+    n3["Retest"]
+    %% Compare against the prior candidate.
+    n4["Disposition"]
+    %% Keep, roll back or escalate the result.
+    n5["Operator review"]
+    %% Inspect blockers and evidence before release.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5
+    n1 --> n4

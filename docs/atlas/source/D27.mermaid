@@ -1,0 +1,19 @@
+%% {"id":"D27","title":"Legacy modernization","layout":"path","ref":"docs/LANGUAGE_MATURITY.md","src":"services/orchestrator/orchestrator/baseline_verification.py","desc":"An analysis role can identify migration hazards without an executable source runtime. Document encodings, business rules and unknown behavior before claiming parity.","version":"1.0.0","status":"Guide"}
+flowchart TD
+    n0["Baseline"]
+    %% Preserve the original source snapshot.
+    n1["Discovery"]
+    %% Identify dialects, files and dependencies.
+    n2["Legacy analysis"]
+    %% Record assumptions and runtime limits.
+    n3["Target design"]
+    %% Choose compatible semantics and interfaces.
+    n4["Implementation"]
+    %% Build against the agreed contract.
+    n5["Comparison"]
+    %% Inspect fixtures, differences and gaps.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

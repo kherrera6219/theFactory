@@ -1,0 +1,19 @@
+%% {"id":"D37","title":"Air-gapped deployment","layout":"path","ref":"docs/engineering-drafts/DATA_FLOWS.md","src":"deploy/docker-compose.yaml","desc":"Design proposal only. Prove offline behavior on a disconnected test network. Disable external research and verify embeddings, model routes, updates and telemetry before importing confidential material.","version":"1.0.0","status":"Proposed"}
+flowchart TD
+    n0["Transfer station"]
+    %% Review signed inputs outside the enclave.
+    n1["Controlled import"]
+    %% Validate the approved offline bundle.
+    n2["Isolated runtime"]
+    %% Start from local images and dependencies.
+    n3["Local AI"]
+    %% Test compatible model and embedding APIs.
+    n4["Egress testing"]
+    %% Observe attempted connections and failures.
+    n5["Controlled export"]
+    %% Review output before releasing it.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

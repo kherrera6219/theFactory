@@ -1,0 +1,20 @@
+%% {"id":"D29","title":"Behavioral equivalence","layout":"parallel","ref":"docs/RUNTIME_QC_AND_TEST_ENVIRONMENTS.md","src":"services/orchestrator/orchestrator/equivalence_verifier.py","desc":"Use a runnable original where available. A fixture or contract oracle may provide partial evidence when that is impossible. Record which method actually ran.","version":"1.0.0","status":"Guide"}
+flowchart LR
+    n0["Requirements"]
+    %% Define observable behavior.
+    n1["Fixture set"]
+    %% Select representative and boundary inputs.
+    n2["Expected behavior"]
+    %% Baseline outputs or an explicit oracle.
+    n3["Candidate behavior"]
+    %% Collect corresponding target outputs.
+    n4["Comparison"]
+    %% Record matched and divergent cases.
+    n5["Verdict"]
+    %% Report coverage and untested cases.
+    n0 --> n1
+    n1 --> n2
+    n1 --> n3
+    n2 --> n4
+    n3 --> n4
+    n4 --> n5

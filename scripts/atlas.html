@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>theFactory · Architecture atlas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#11243a;font:14px/1.5 "Segoe UI",Arial,sans-serif}
+:root{--ink:#102339;--soft:#53667a;--line:#dce2e9;--teal:#007360;--side:286px}
+button,input,a{font:inherit;color:inherit}button,a{text-decoration:none;cursor:pointer}button{background:none;border:0;padding:0}button:hover,a:hover{color:var(--teal)}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #00aa92;outline-offset:3px}svg{display:block}h1,h2,p{margin:0}strong,h1,h2{font-weight:650}
+.row,.brand,.bar,.tools,.line,.control,.stamp{display:flex;align-items:center;gap:10px}.line,.bar{justify-content:space-between}.icon{flex:none;width:18px;height:18px}
+.mono,.eyebrow,.tagline,.serial{font:600 11px/1.45 Consolas,monospace;letter-spacing:1.2px;text-transform:uppercase}
+aside{position:fixed;inset:0 auto 0 0;width:var(--side);display:flex;flex-direction:column;background:white;border-right:1px solid var(--line);z-index:8}
+.brand{padding:22px 21px;gap:12px}.brand strong{font-size:21px;letter-spacing:-.8px}.brand small{display:block;font-size:12px;color:var(--soft);margin-top:-3px}.brand button{margin-left:auto}
+.logo{display:grid;place-items:center;background:#112a40;border-radius:12px;width:42px;height:42px}
+.search{margin:0 16px 17px;display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid #d7dee6;border-radius:9px;color:#6b7b8e;background:#f8fafc}
+.search input{min-width:0;border:0;background:transparent;flex:1;font-size:13px;color:var(--ink)}.search input:focus{outline:none}.search:focus-within{border-color:var(--teal)}
+kbd{font:12px Consolas,monospace;background:white;border:1px solid #d6dfe8;border-radius:4px;padding:1px 5px}
+nav{overflow:auto;padding:0 12px 20px;flex:1;scrollbar-width:thin;scrollbar-color:#d4dce4 white}
+details{border-top:1px solid #e9edf1;padding:6px 0}summary{display:flex;align-items:center;gap:9px;cursor:pointer;padding:9px 7px;font-weight:650;font-size:13.5px;list-style:none}
+summary::-webkit-details-marker{display:none}summary .count{margin-left:auto;color:#748599;font-size:11px}summary .arrow{width:14px;height:14px;transition:transform .18s}details[open] summary .arrow{transform:rotate(90deg)}details[open] summary{color:var(--teal)}
+.item{display:flex;gap:10px;align-items:baseline;font-size:13px;line-height:1.32;padding:9px 9px;border-radius:7px;margin:1px 0;width:100%;text-align:left;overflow-wrap:anywhere}
+.item:hover{background:#f0f5f7}.item b{font:11px Consolas,monospace;color:#73869a;min-width:24px}.item.active{background:#daf5ee;color:#006858;font-weight:650}.item.active b{color:#00836c}
+.stamp{padding:14px 20px;border-top:1px solid var(--line);font-size:12px;color:var(--soft)}.stamp span:last-child{margin-left:auto}
+.dot{width:7px;height:7px;border-radius:50%;background:#069c82;display:inline-block}
+main{margin-left:var(--side)}.bar{height:64px;background:white;padding:0 clamp(18px,3.4vw,56px);border-bottom:1px solid var(--line)}
+.crumb{font-size:13px;font-weight:600}.muted{color:var(--soft);font-weight:400}.chev{color:#96a5b6}
+.control,.tools button{border-radius:8px;justify-content:center;min-height:34px;padding:7px 11px;border:1px solid var(--line);font-size:13px;background:white;font-weight:600;white-space:nowrap}
+.tools button{padding:6px;width:34px}.tools .mono{color:var(--soft);letter-spacing:0}.control:hover,.tools button:hover{background:#e9faf5;border-color:#a6d6ca}
+article{max-width:1470px;margin:auto;padding:26px clamp(18px,3.4vw,56px) 40px}
+.eyebrow{color:var(--teal);display:flex;align-items:center;gap:10px}.pill{font:600 11px "Segoe UI",sans-serif;background:#ddf3ec;border-radius:5px;letter-spacing:0;text-transform:none;color:var(--teal);padding:4px 8px}.Proposed{color:#954607;background:#ffe5c7}.Guide{color:#5840a3;background:#ebe5ff}.Reference{color:#285b9e;background:#e0edff}
+h1{font-size:clamp(26px,2.55vw,40px);line-height:1.15;letter-spacing:-1.2px;margin:8px 0 12px}
+#intro{font-size:15px;line-height:1.55;max-width:890px;color:#4a6075}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px}.top .row{gap:7px}
+.panel{border:1px solid #dbe1e7;border-radius:17px;overflow:hidden;box-shadow:0 4px 14px #17263508;background:white;margin-top:20px}
+#stage{background:#0b192a;position:relative;display:flex;flex-direction:column}
+#viewport{width:100%;height:clamp(390px, min(53vh, 37vw),635px);overflow:auto;scrollbar-width:thin;scrollbar-color:#506578 #0b192a;touch-action:pan-x pan-y}
+#art{height:100%;width:100%;display:grid;place-items:center}
+#art>svg{width:100%;height:100%;display:block}
+#stage:fullscreen #viewport{height:calc(100vh - 51px)}
+.canvasbar{min-height:48px;background:#0e2033;color:#b8cfdf;padding:8px 17px;border-top:1px solid #253849}
+.canvasbar .row{font-size:12px}.canvasbar button{color:#d7e8f2;font-weight:500;border-color:#334960;background:#192e43;min-height:29px;height:29px;width:30px;padding:5px}.canvasbar button:hover{color:#65f6cc;background:#23465a}.canvasbar .tools{gap:6px}.canvasbar .tools .mono{color:#c7d8e5;min-width:45px;text-align:center}
+#info{padding:20px 23px}h2{font-size:19px;letter-spacing:-.4px}.tagline{color:var(--teal);margin-bottom:4px}.bodytext{font-size:14px;color:var(--soft);max-width:840px;margin:5px 0 14px}.links{display:flex;gap:9px;flex-wrap:wrap}
+.link{display:inline-flex;align-items:center;gap:6px;color:#066f63;font-weight:600;font-size:13px;padding:6px 10px;background:#eff8f5;border-radius:6px}.link:hover{text-decoration:underline}.link .icon{width:15px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,256px),1fr));gap:10px;margin:16px 0 2px}
+.tile{background:#f8fafc;text-align:left;padding:13px 15px;border-radius:10px;border:1px solid #e2e8ef;min-width:0;overflow-wrap:anywhere}.tile:hover{border-color:#73cbbc;background:#f3fcf9}
+.tile .serial{display:block;color:var(--teal);letter-spacing:.5px;font-size:11px}.tile strong{display:block;font-size:14px;margin-top:4px}.tile small{margin-top:4px;color:#53667a;display:block}
+#breadcrumbs button{font-size:13px;color:var(--teal);font-weight:600}.tagline + #breadcrumbs:empty{display:none}
+#breadcrumbs{flex-wrap:wrap;gap:6px;margin-bottom:6px}
+footer{margin-top:17px;font-size:12px;color:#617589;flex-wrap:wrap}footer a:hover{text-decoration:underline}.mobile,#veil{display:none}.empty{margin:14px;color:var(--soft)}
+@media(min-width:1600px){#viewport{height:clamp(530px,52vh,760px)}}
+@media(max-width:1100px){:root{--side:252px}#viewport{height:38vw}.canvasbar .hint{font-size:11px}.control{padding:7px}}
+@media(max-width:920px){:root{--side:0px}aside{display:none;width:min(320px,90vw)}body.open aside{display:flex}body.open #veil{display:block;position:fixed;inset:0;background:#0e1f3577;z-index:7}.mobile{display:flex}#viewport{height:48vw}.wide{display:none}.bar{height:55px}}
+@media(max-width:680px){article{padding:18px 13px}.bar{padding:0 13px}.control .label,.canvasbar .hint,.crumb .chev,.crumb #section{display:none}.top{align-items:flex-start}.top .row{gap:4px}.eyebrow{flex-wrap:wrap;gap:4px;font-size:10px}h1{margin:10px 0;letter-spacing:-.6px}#intro{font-size:14px}#viewport{height:max(210px,51vw)}#art{min-width:0}#art.compact .small,#art.compact .tag{display:none}#art.compact g text:not(.tag,.small){font-size:19px!important;font-weight:600!important}#art.compact g path{stroke-width:3px}.canvasbar{padding:6px 10px}.canvasbar .row:before{content:"Tap a node"}.canvasbar .row .icon{display:none}#info{padding:16px}.panel{margin-top:14px}.tools{gap:6px}footer{align-items:flex-start}.tools .mono{font-size:10px}}
+@media print{aside,.bar,.top .row,.canvasbar,footer{display:none}main{margin:0}article{padding:0}#art{min-width:0!important;width:100%!important;height:100%!important}#viewport{height:45vw}*{print-color-adjust:exact}.panel{break-inside:avoid}}
+dialog{color:var(--ink);border:0;border-radius:16px;width:min(90vw,675px);max-height:84vh;padding:0 25px 24px}dialog .line{position:sticky;top:0;background:white;padding:20px 0;border-bottom:1px solid var(--line)}dialog::backdrop{background:#04182499}dialog h3{margin:18px 0 5px;color:var(--teal)}dialog p{margin:10px 0;line-height:1.65}
+</style>
+<div id="veil"></div>
+<aside id="drawer">
+ <div class="brand"><div class="logo"><svg width="30" height="30" viewBox="0 0 32 32" fill="none"><path d="M3 11 16 4 29 11 16 18Z" fill="#7cf3d3"/><path d="m3 16 13 7 13-7M3 21l13 7 13-7" stroke="#7cf3d3" stroke-width="2.7" stroke-linejoin="round"/></svg></div><div><strong>theFactory</strong><small>Architecture atlas</small></div><button id="close" class="mobile" aria-label="Close navigation" data-icon="x"></button></div>
+ <label class="search"><span data-icon="search"></span><input id="q" type="search" placeholder="Search the atlas" aria-label="Search diagrams, agents and playbooks"><kbd>/</kbd></label>
+ <nav aria-label="Atlas contents" id="nav"></nav>
+ <div class="stamp"><i class="dot"></i><span>Offline edition</span><span id="edition"></span></div>
+</aside>
+<main>
+<header class="bar"><div class="row crumb"><button class="mobile" id="menu" aria-label="Open navigation" data-icon="menu"></button><span data-icon="grid" class="wide"></span><span>Atlas</span><span class="chev">/</span><span id="section" class="muted"></span></div>
+<div class="tools"><span class="mono" id="pos"></span><button id="prev" aria-label="Previous diagram" data-icon="left"></button><button id="next" aria-label="Next diagram" data-icon="right"></button></div></header>
+<article>
+<div class="top"><div class="eyebrow"><span id="code"></span><span id="status" class="pill"></span></div><div class="row"><button class="control" id="save" title="Save SVG" aria-label="Save SVG"><span data-icon="down"></span><span class="label">Save SVG</span></button><button class="control" id="print" aria-label="Print" title="Print" data-icon="print"></button></div></div>
+<h1 id="title"></h1><p id="intro"></p>
+<section class="panel">
+<div id="stage"><div id="viewport"><div id="art"></div></div>
+<div class="canvasbar line"><div class="row"><span data-icon="cursor"></span><span class="hint">Select a node to inspect it</span></div><div class="tools">
+<button data-icon="minus" id="less" aria-label="Zoom out"></button><span class="mono" id="scale"></span><button data-icon="plus" id="more" aria-label="Zoom in"></button><button data-icon="fit" id="fit" aria-label="Fit diagram"></button><button data-icon="full" id="full" aria-label="Full screen"></button></div></div></div>
+<div id="info" aria-live="polite"></div>
+</section>
+<footer class="line"><span id="version"></span><div class="row"><a href="../MASTER_INDEX.md">Master index</a><span>·</span><a href="../GLOSSARY.md">Glossary</a><span>·</span><a href="README.md">All guides</a></div></footer>
+</article></main>
+<dialog id="reader" aria-labelledby="readTitle"><div class="line"><h2 id="readTitle"></h2><form method="dialog"><button class="control" aria-label="Close reading guide" data-icon="x"></button></form></div><div id="readBody"></div></dialog>
+<script>
+const atlas=%%ATLAS%%;
+const $=id=>document.getElementById(id),G=atlas.graphs,keys=Object.keys(G);
+const shapes={
+search:'M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
+grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+x:'M6 6l12 12M6 18 18 6',menu:'M3 6h18M3 12h18M3 18h18',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',down:'M12 3v12M7 10l5 5 5-5M4 15v5h16v-5',print:'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z',minus:'M5 12h14',plus:'M5 12h14M12 5v14',fit:'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M8 9h8v6H8z',full:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',
+cursor:'M4 3l16 9-8 1-3 8z',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',layers:'M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',shield:'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-6',mind:'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5Z',code:'M8 6l-6 6 6 6M16 6l6 6-6 6M14 3l-4 18',pulse:'M2 12h5l3-8 4 16 3-8h5',tree:'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',jump:'M6 18 18 6M7 6h11v11'};
+function icon(k,extra=''){return '<svg class="icon '+extra+'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+shapes[k]+'"/></svg>'}
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let current,zoom=1,focusPath=[],index=[],groups=['layers','shield','mind','code','pulse','tree'];
+const normal=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function record(node,key,path){
+ if(!node.target)index.push({key,path,label:node.name,id:node.id||key,text:normal([node.id,node.name,node.note].join(' '))});
+ (node.children||[]).forEach((c,i)=>record(c,key,path.concat(i)));
+}
+for(const g of Object.values(G)){
+ index.push({key:g.id,path:[],label:g.title,id:g.id,text:normal('TF-'+g.id+' '+g.title+' '+g.desc)});
+ g.nodes.forEach((n,i)=>record(n,g.id,[i]));
+}
+$('edition').textContent='v'+atlas.version;
+function item(x){return '<a class="item '+(current.id===x.key&&!x.path.length?'active':'')+'" href="#'+[x.key,...x.path].join('/')+'"><b>'+esc(x.id.startsWith('AGENT-')?x.id.slice(6,8):x.id)+'</b><span>'+esc(x.label)+'</span></a>'}
+function navigation(){
+ const term=normal($('q').value);
+ if(term){
+ let results=index.filter(x=>term.split(' ').every(w=>x.text.includes(w)));
+ results.sort((a,b)=>Number(!normal(a.id+' '+a.label).includes(term))-Number(!normal(b.id+' '+b.label).includes(term)));
+ $('nav').innerHTML='<p class="empty">'+results.length+' results</p>'+results.map(item).join('');return;
+ }
+ $('nav').innerHTML=atlas.groups.map((name,i)=>{
+ const links=keys.filter(k=>G[k].group===i);
+ return '<details '+(current.group===i?'open':'')+'><summary>'+icon(groups[i])+name+'<span class="count">'+links.length+'</span>'+icon('right','arrow')+'</summary>'+links.map(key=>item({key,path:[],id:key,label:G[key].title})).join('')+'</details>'
+ }).join('');
+ const selected=$('nav').querySelector('.active'); if(selected)selected.scrollIntoView({block:'nearest'});
+}
+function openMenu(on){document.body.classList.toggle('open',on)}
+$('menu').onclick=()=>{openMenu(true);$('q').focus()};$('close').onclick=$('veil').onclick=()=>openMenu(false);
+$('nav').onclick=e=>{if(e.target.closest('a')){openMenu(false);$('q').value='';navigation()}};
+$('q').oninput=navigation;
+function go(k,path=[]){const hash='#'+[k,...path].join('/');if(location.hash===hash)render();else location.hash=hash}
+function link(href,label,k='jump'){return '<a class="link" href="'+esc(href)+'">'+icon(k)+esc(label)+'</a>'}
+function inspect(){
+ let children=current.nodes, n, trail=[];
+ for(const i of focusPath){if(!children?.[i])break;n=children[i];trail.push(n.name);children=n.children}
+ const active=focusPath[0]??0;
+ $('art').querySelectorAll('[data-i]').forEach(el=>el.classList.toggle('on',+el.dataset.i===active&&!!n));
+ let s='<div id="breadcrumbs" class="row">';
+ if(n){s+='<button data-up="0">'+esc(current.title)+'</button>';trail.slice(0,-1).forEach((label,i)=>s+=' / <button data-up="'+(i+1)+'">'+esc(label)+'</button>')}
+ s+='</div>';
+ let title=n?.name||'Explore this view',note=n?.note||'Select a diagram node for its responsibilities and connections. Open the guide for a text version and source references.';
+ if(n?.target)note=G[n.target].desc;
+ if(n?.children&&current.layout==='map')note='Open a related diagram to follow this branch.';
+ if(!n&&current.nodes[1].children){title='Browse the branches';note='Choose a group below or select a branch on the map.'}
+ s+='<div class="tagline">'+esc(n?.event||n?.id||(n?'Selected node':'Reference'))+'</div><h2>'+esc(title)+'</h2><p class="bodytext">'+esc(note)+'</p>';
+ s+='<div class="links">';
+ if(n?.href)s+=link('../../'+n.href,'Open source document','book');
+ if(n&&!n.children&&focusPath.length===1){
+ const adj=current.edges.filter(([a,b])=>a===active||b===active);
+ adj.forEach(([a,b])=>{let i=a===active?b:a;s+=link('#'+current.id+'/'+i,current.nodes[i].name,i===b?'right':'left')})
+ }
+ s+='<button id="read" class="link">'+icon('book')+'Reading guide</button>'+link('../../'+current.ref,'Reference')+link('../../'+current.src,'Repo source','code')+link('source/'+current.id+'.mermaid','Mermaid source','layers')+'</div>';
+ if(children?.length&&(n||current.nodes[1].children||innerWidth<=680)){
+ s+='<div class="cards">'+children.map((c,i)=>{
+ if(!n&&i===0&&current.nodes[1].children)return '';
+ const url=c.target?'#'+c.target:'#'+[current.id,...focusPath,i].join('/');
+ const subtitle=c.target?G[c.target].title:c.name;
+ return '<a class="tile" href="'+url+'"><span class="serial">'+esc(c.id||(current.nodes[1].children?'Branch '+i:'Node '+(i+1)))+'</span><strong>'+esc(subtitle)+'</strong><small>'+esc(c.children&&current.layout==='map'?c.children.length+' diagrams':c.target?G[c.target].status:c.children?.[0]?.href?.includes('knowledge/packs')?c.children.length+' playbooks':c.note)+'</small></a>'}).join('')+'</div>'
+ }
+ $('info').innerHTML=s;
+ $('read').onclick=()=>{
+   $('readTitle').textContent='TF-'+current.id+' / '+current.title;
+   $('readBody').innerHTML='<p>'+esc(current.desc)+'</p>'+current.nodes.map((node,i)=>'<h3>'+String(i+1).padStart(2,'0')+' &nbsp; '+esc(node.name)+'</h3><p>'+esc(node.event||'')+' '+esc(current.layout==='map'&&i?node.children.map(x=>x.name).join(' / '):node.note)+'</p>').join('')+'<p class="muted">In the repository, follow the reference links to read the technical documentation and implementation.</p>';
+   $('reader').showModal();
+ };
+ $('info').querySelectorAll('[data-up]').forEach(b=>b.onclick=()=>go(current.id,focusPath.slice(0,+b.dataset.up)));
+}
+function resize(z,fit=false){
+ zoom=Math.max(.55,Math.min(3,z));const v=$('viewport'),a=$('art'),w=v.clientWidth;
+ a.classList.toggle('compact',innerWidth<=680&&zoom<=1.25);
+ a.style.minWidth='0';a.style.width=w*zoom+'px';a.style.height=v.clientHeight*zoom+'px';$('scale').textContent=Math.round(zoom*100)+'%';
+ v.scrollLeft=(a.offsetWidth-v.clientWidth)/2; v.scrollTop=(a.offsetHeight-v.clientHeight)/2;
+}
+function render(){
+ let [k,...p]=location.hash.slice(1).split('/');if(!keys.includes(k))k='D01';
+ let change=current?.id!==k;current=G[k];focusPath=p.map(Number).filter(i=>Number.isInteger(i)&&i>=0);
+ if(change){
+ $('title').textContent=current.title;document.title=current.title+' · theFactory atlas';$('intro').textContent=current.desc;$('code').textContent='TF-'+k;
+ $('section').textContent=atlas.groups[current.group];$('pos').textContent=String(keys.indexOf(k)+1).padStart(2,'0')+' / 46';
+ $('status').textContent=current.status;$('status').className='pill '+current.status.split(' ')[0];$('version').textContent='TF-'+k+'  ·  Revision '+current.version+'  /  Application '+atlas.version;
+ $('art').innerHTML=current.svg;resize(1);navigation();scrollTo(0,0);
+ }
+ inspect();
+ if(p.length&&!document.fullscreenElement)$('info').scrollIntoView({block:'start'});
+ if(!change&&!p.length)scrollTo(0,0);
+}
+function selectNode(e){const g=e.target.closest('[data-i]');if(!g)return;if(document.fullscreenElement)document.exitFullscreen().then(()=>go(current.id,[+g.dataset.i]));else go(current.id,[+g.dataset.i])}
+$('art').onclick=selectNode;$('art').onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();selectNode(e)}};
+$('more').onclick=()=>resize(zoom+.25);$('less').onclick=()=>resize(zoom-.25);$('fit').onclick=()=>resize(1,true);
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen();
+if(!document.fullscreenEnabled)$('full').hidden=true;
+$('print').onclick=()=>window.print();
+$('save').onclick=()=>{const a=document.createElement('a');const exported=current.svg.replace('viewBox="0 0 1000 520" width="1000" height="520"', 'viewBox="0 -68 1000 588" width="1000" height="588"').replace('</svg>','<rect y="-68" width="1000" height="68" fill="#102439"/><text x="30" y="-26" style="font-size:22px;font-weight:600">TF-'+current.id+' / '+esc(current.title)+'</text><text x="970" y="-27" text-anchor="end" class="small">theFactory '+atlas.version+' / '+current.status+' / v'+current.version+'</text></svg>');const url=URL.createObjectURL(new Blob([exported],{type:'image/svg+xml'}));a.download='TF-'+current.id+'.svg';a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
+function step(n){go(keys[(keys.indexOf(current.id)+n+keys.length)%keys.length])}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){openMenu(false);$('q').value='';$('q').blur();navigation();return}
+ if(e.target.tagName==='INPUT')return;
+ if(e.key==='/'){e.preventDefault();$('menu').click()}
+ if(e.key==='ArrowRight')step(1);if(e.key==='ArrowLeft')step(-1);
+});
+window.onhashchange=render;window.onresize=()=>{resize(zoom);inspect()};document.onfullscreenchange=()=>resize(1);render();
+</script></html>

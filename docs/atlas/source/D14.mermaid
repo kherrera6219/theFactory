@@ -1,0 +1,22 @@
+%% {"id":"D14","title":"TLS and certificates","layout":"hub","ref":"docs/setup/03-tls-certificates-and-sandbox-images.md","src":"apps/mission-control/electron/tls-certs.ts","desc":"Base Compose uses a plaintext orchestrator-to-PgBouncer hop. The onward connection uses verify-full. Server certificates alone do not establish mutual TLS.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Connection checks"]
+    %% Inspect each link separately.
+    n1["Desktop files"]
+    %% User data holds generated TLS bundles.
+    n2["Source checkout"]
+    %% CLI defaults use deploy/.local.
+    n3["Redis"]
+    %% Clients use rediss and configured CA trust.
+    n4["PgBouncer input"]
+    %% Base orchestrator uses sslmode=disable.
+    n5["PostgreSQL"]
+    %% Pooler verifies server identity onward.
+    n6["Direct migration"]
+    %% Verify the configured CA and host name.
+    n0 --> n1
+    n0 --> n2
+    n0 --> n3
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

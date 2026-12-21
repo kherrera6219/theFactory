@@ -1,0 +1,19 @@
+%% {"id":"D22","title":"Prompt caching","layout":"path","ref":"docs/LLM_DELEGATION.md","src":"services/orchestrator/orchestrator/llm_delegation/providers.py","desc":"Caching depends on the selected provider, model and repeated content. An eligible request does not prove a cache hit. Check provider usage and the recorded billing fields.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Shared context"]
+    %% Identify reusable instructions.
+    n1["Stable prefix"]
+    %% Keep repeated material consistent.
+    n2["Task context"]
+    %% Append changing file and slice details.
+    n3["Provider request"]
+    %% Use supported caching behavior.
+    n4["Usage response"]
+    %% Inspect reported cached input.
+    n5["Ledger review"]
+    %% Compare measured usage across calls.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

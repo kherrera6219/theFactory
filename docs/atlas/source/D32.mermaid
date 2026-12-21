@@ -1,0 +1,19 @@
+%% {"id":"D32","title":"Dependencies and SBOM","layout":"path","ref":"docs/DEPENDENCY_ABSORPTION_DOCTRINE.md","src":"services/orchestrator/orchestrator/dependency_absorption.py","desc":"Check inventory and behavioral impact before removing dependencies. The release workflow signs theFactory release material. Verify each customer artifact separately before asserting a signature.","version":"1.0.0","status":"Guide"}
+flowchart TD
+    n0["Dependency inventory"]
+    %% Read manifests and available lockfiles.
+    n1["Candidate analysis"]
+    %% Identify dependency reduction options.
+    n2["Proposed change"]
+    %% Evaluate compatibility and impact.
+    n3["Validation"]
+    %% Check behavior and remaining risk.
+    n4["SBOM evidence"]
+    %% Inspect the component inventory.
+    n5["Release review"]
+    %% Confirm artifact identity and signing scope.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -68 1000 588" width="1000" height="588" aria-label="Trust boundaries"><title>TF-D12 · Trust boundaries</title><defs>
+<pattern id="dot" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1" fill="#2a4258"/></pattern>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8 2 4Z" fill="#73b9c6"/></marker>
+<radialGradient id="bg"><stop stop-color="#132d41"/><stop offset="1" stop-color="#0b192a"/></radialGradient>
+</defs><rect width="1000" height="520" fill="url(#bg)"/><rect width="1000" height="520" fill="url(#dot)"/>
+<style>text{font-family:Arial,sans-serif;fill:#eff6ff}.small{font-size:14px;fill:#c1d2df}.tag{font:600 11px monospace;letter-spacing:1px}g[data-i]{cursor:pointer;outline:none}g[data-i]:is(:hover,:focus,.on) .card{stroke:#79f7d0;stroke-width:2.5;fill:#193e49}</style><path d="M288.0 96.0C328.0 96.0 328.0 260 368.0 260" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M288.0 260.0C328.0 260.0 328.0 260 368.0 260" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M288.0 424.0C328.0 424.0 328.0 260 368.0 260" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 260C668.0 260 668.0 96.0 708.0 96.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 260C668.0 260 668.0 260.0 708.0 260.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><path d="M628.0 260C668.0 260 668.0 424.0 708.0 424.0" fill="none" stroke="#60a6b8" stroke-width="2" marker-end="url(#arr)"/><g data-i="0" tabindex="0" role="button" aria-label="Service boundary" transform="translate(372.0 199.0)">
+<title>Review access per connection.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#124047" stroke="#5ee2c0" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#5ee2c0" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 22 7 12 12 2 7Z M2 12 12 17 22 12 M2 17 12 22 22 17" stroke="#5ee2c0" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#5ee2c0">CORE  /  01</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Service boundary</text><text x="16" y="83" class="small" style="font-size:14px">Review access per connection.</text></g><g data-i="1" tabindex="0" role="button" aria-label="Operator" transform="translate(32.0 35.0)">
+<title>Browser or desktop session on the host.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#72bbff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M3 5H21V17H3Z M8 21H16 M12 17V21 M7 10 10 12 7 14 M13 14H17" stroke="#72bbff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#72bbff">NODE  /  02</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Operator</text><text x="16" y="83" class="small" style="font-size:14px">Browser or desktop session on</text><text x="16" y="99" class="small" style="font-size:14px">the host.</text></g><g data-i="2" tabindex="0" role="button" aria-label="Imported files" transform="translate(32.0 199.0)">
+<title>Untrusted content enters through intake.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#b6a4ff" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 4H10V10H4Z M14 14H20V20H14Z M7 10V17H14 M14 7H20V10" stroke="#b6a4ff" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#b6a4ff">NODE  /  03</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Imported files</text><text x="16" y="83" class="small" style="font-size:14px">Untrusted content enters</text><text x="16" y="99" class="small" style="font-size:14px">through intake.</text></g><g data-i="3" tabindex="0" role="button" aria-label="API callers" transform="translate(32.0 363.0)">
+<title>Authentication depends on configured mode.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#ffc486" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M2 12H6L9 4 14 20 17 12H22" stroke="#ffc486" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#ffc486">NODE  /  04</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">API callers</text><text x="16" y="83" class="small" style="font-size:14px">Authentication depends on</text><text x="16" y="99" class="small" style="font-size:14px">configured mode.</text></g><g data-i="4" tabindex="0" role="button" aria-label="Data network" transform="translate(712.0 35.0)">
+<title>Verify TLS independently for each hop.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#86d3fc" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M8 8 3 12 8 16 M16 8 21 12 16 16 M14 4 10 20" stroke="#86d3fc" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#86d3fc">NODE  /  05</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Data network</text><text x="16" y="83" class="small" style="font-size:14px">Verify TLS independently for</text><text x="16" y="99" class="small" style="font-size:14px">each hop.</text></g><g data-i="5" tabindex="0" role="button" aria-label="Model provider" transform="translate(712.0 199.0)">
+<title>Context can cross the customer network.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#84e7c6" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M12 2 21 6V12Q20 18 12 22Q4 18 3 12V6Z M8 12 11 15 16 9" stroke="#84e7c6" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#84e7c6">NODE  /  06</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Model provider</text><text x="16" y="83" class="small" style="font-size:14px">Context can cross the customer</text><text x="16" y="99" class="small" style="font-size:14px">network.</text></g><g data-i="6" tabindex="0" role="button" aria-label="Execution zone" transform="translate(712.0 363.0)">
+<title>Sandbox limits constrain generated code.</title>
+<rect class="card" width="256" height="122" rx="14" fill="#132a40" stroke="#35516a" stroke-width="1.5"/>
+<rect x="15" y="12" width="28" height="28" rx="8" fill="#f8a7ad" fill-opacity=".13"/>
+<path transform="translate(20 17) scale(.75)" d="M4 6C4 1 20 1 20 6S4 11 4 6V18C4 23 20 23 20 18V6M4 12C4 17 20 17 20 12" stroke="#f8a7ad" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="53" y="31" class="tag" style="fill:#f8a7ad">NODE  /  07</text>
+<text x="16" y="61" style="font-size:19px;font-weight:600">Execution zone</text><text x="16" y="83" class="small" style="font-size:14px">Sandbox limits constrain</text><text x="16" y="99" class="small" style="font-size:14px">generated code.</text></g><rect y="-68" width="1000" height="68" fill="#102439"/><text x="30" y="-26" style="font-size:22px;font-weight:600">TF-D12 / Trust boundaries</text><text x="970" y="-27" text-anchor="end" class="small">theFactory 2.5.0 / Source review / v1.0.0</text></svg>

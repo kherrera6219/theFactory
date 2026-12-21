@@ -1,0 +1,19 @@
+%% {"id":"D04","title":"Activation and delegation","layout":"path","ref":"docs/engineering-drafts/ACTIVATION.md","src":"services/orchestrator/orchestrator/expanded_roles.py","desc":"The target language selects a primary specialist. Additional capabilities depend on the mission, environment and available inputs.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["PM intake"]
+    %% Capture the goal, tier and target language.
+    n1["CEO planning"]
+    %% Coordinate the approved work.
+    n2["Pod manager"]
+    %% Resolve the target family and assigned role.
+    n3["Specialist"]
+    %% Own the target implementation.
+    n4["Support roles"]
+    %% Apply only relevant reviews and assistance.
+    n5["Evidence"]
+    %% Check actual role actions and model calls.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

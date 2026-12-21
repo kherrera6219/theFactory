@@ -1,48 +1,48 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.21.1
+Document version: 2026.12.21.2
 Last updated: 2026-12-21
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.21.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.21.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**386 registered documents**. Archived (195) / Draft (39) / In Review (152)
+**433 registered documents**. Archived (195) / Draft (86) / In Review (152)
 
 ## Sections
 
 | Section | Subject | Documents |
 |---|---|---:|
 | 00 | [Master index and documentation governance](#section-00) | 5 |
-| 01 | [Product overview and capabilities](#section-01) | 5 |
+| 01 | [Product overview and capabilities](#section-01) | 6 |
 | 02 | [Installation and initial configuration](#section-02) | 8 |
-| 03 | [User and operator manuals](#section-03) | 4 |
-| 04 | [System architecture](#section-04) | 7 |
-| 05 | [AI agent organization and responsibilities](#section-05) | 6 |
-| 06 | [Mission lifecycle and orchestration](#section-06) | 4 |
-| 07 | [Communication protocols and event bus](#section-07) | 5 |
-| 08 | [Knowledge Lake and intelligence management](#section-08) | 12 |
-| 09 | [Database and storage architecture](#section-09) | 4 |
-| 10 | [AI providers, models and token economics](#section-10) | 5 |
-| 11 | [Software engineering and development standards](#section-11) | 10 |
-| 12 | [Quality assurance and automated testing](#section-12) | 5 |
-| 13 | [Security architecture and cryptography](#section-13) | 6 |
-| 14 | [Data privacy and information governance](#section-14) | 6 |
+| 03 | [User and operator manuals](#section-03) | 5 |
+| 04 | [System architecture](#section-04) | 11 |
+| 05 | [AI agent organization and responsibilities](#section-05) | 9 |
+| 06 | [Mission lifecycle and orchestration](#section-06) | 8 |
+| 07 | [Communication protocols and event bus](#section-07) | 6 |
+| 08 | [Knowledge Lake and intelligence management](#section-08) | 16 |
+| 09 | [Database and storage architecture](#section-09) | 5 |
+| 10 | [AI providers, models and token economics](#section-10) | 8 |
+| 11 | [Software engineering and development standards](#section-11) | 12 |
+| 12 | [Quality assurance and automated testing](#section-12) | 6 |
+| 13 | [Security architecture and cryptography](#section-13) | 13 |
+| 14 | [Data privacy and information governance](#section-14) | 8 |
 | 15 | [API and integration reference](#section-15) | 3 |
-| 16 | [Deployment and infrastructure](#section-16) | 1 |
+| 16 | [Deployment and infrastructure](#section-16) | 4 |
 | 17 | [Operations, monitoring and maintenance](#section-17) | 8 |
-| 18 | [Backup, recovery and business continuity](#section-18) | 2 |
-| 19 | [Legacy software modernization and migration](#section-19) | 4 |
-| 20 | [Desktop application and distribution](#section-20) | 2 |
-| 21 | [Troubleshooting and error reference](#section-21) | 2 |
+| 18 | [Backup, recovery and business continuity](#section-18) | 3 |
+| 19 | [Legacy software modernization and migration](#section-19) | 9 |
+| 20 | [Desktop application and distribution](#section-20) | 4 |
+| 21 | [Troubleshooting and error reference](#section-21) | 3 |
 | 22 | [Performance, benchmarks and validation evidence](#section-22) | 49 |
 | 23 | [Configuration and environment variables](#section-23) | 3 |
 | 24 | [Architecture decision records](#section-24) | 7 |
-| 25 | [Release management and change history](#section-25) | 3 |
+| 25 | [Release management and change history](#section-25) | 4 |
 | 26 | [Product roadmap and future development](#section-26) | 6 |
 | 27 | [Glossary, acronyms and terminology](#section-27) | 1 |
 | 28 | [Appendices and technical references](#section-28) | 8 |
@@ -74,7 +74,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-00-001 | [Documentation Standards](DOCUMENTATION_STANDARDS.md) | 1.0.0 | In Review | Documentation |
-| TF-00-002 | [theFactory engineering handbook](HANDBOOK.md) | 1.0.0 | In Review | Documentation |
+| TF-00-002 | [theFactory engineering handbook](HANDBOOK.md) | 1.1.0 | In Review | Documentation |
 | TF-00-003 | [theFactory Documentation Index](DOCUMENTATION_INDEX.md) | 1.0.0 | In Review | Documentation |
 | TF-00-004 | [theFactory Docs](README.md) | 1.0.0 | In Review | Documentation |
 | TF-00-005 | [theFactory engineering documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) | 1.0.0 | Draft | Documentation |
@@ -90,6 +90,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.0 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
 | TF-01-005 | [theFactory](../README.md) | 1.0.0 | In Review | Product |
+| TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
 
@@ -116,6 +117,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-03-002 | [Getting Started](user/GETTING_STARTED.md) | 1.0.0 | In Review | Product |
 | TF-03-003 | [Live Demo Mission — Setup Guide](DEMO_MISSION_SETUP.md) | 1.0.0 | In Review | Product |
 | TF-03-004 | [Run a first mission and modify an existing project](engineering-drafts/OPERATE.md) | 1.0.0 | Draft | Product |
+| TF-03-005 | [TF-D25 · New software creation](atlas/D25.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 04
 
@@ -124,12 +126,16 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-04-001 | [Architecture - theFactory](ARCHITECTURE.md) | 1.0.0 | In Review | Engineering |
-| TF-04-002 | [Architecture Data Flows](ARCHITECTURE_DATA_FLOWS.md) | 1.0.0 | In Review | Engineering |
-| TF-04-003 | [Architecture Diagrams](ARCHITECTURE_DIAGRAMS.md) | 1.0.0 | In Review | Engineering |
+| TF-04-002 | [Architecture Data Flows](ARCHITECTURE_DATA_FLOWS.md) | 1.1.0 | In Review | Engineering |
+| TF-04-003 | [Architecture Diagrams](ARCHITECTURE_DIAGRAMS.md) | 1.1.0 | In Review | Engineering |
 | TF-04-004 | [Application Intelligence Map](APPLICATION_INTELLIGENCE_MAP.md) | 1.0.0 | In Review | Engineering |
 | TF-04-005 | [theFactory Architecture Blueprint & File Map](BLUEPRINT_MAP.md) | 1.0.0 | In Review | Engineering |
 | TF-04-006 | [How a mission reaches delivery](engineering-drafts/SYSTEM.md) | 1.0.0 | Draft | Engineering |
-| TF-04-007 | [theFactory — Architectural Diagrams Directory](diagrams/README.md) | 1.0.0 | In Review | Engineering |
+| TF-04-007 | [theFactory — Architectural Diagrams Directory](diagrams/README.md) | 1.1.0 | In Review | Engineering |
+| TF-04-008 | [Architecture atlas](atlas/README.md) | 1.0.0 | Draft | Engineering |
+| TF-04-009 | [TF-D01 · System architecture](atlas/D01.md) | 1.0.0 | Draft | Engineering |
+| TF-04-010 | [TF-D02 · Component relationships](atlas/D02.md) | 1.0.0 | Draft | Engineering |
+| TF-04-011 | [TF-M06 · Enterprise architecture](atlas/M06.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 05
 
@@ -143,6 +149,9 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-05-004 | [Agent activation and failure handling](engineering-drafts/ACTIVATION.md) | 1.0.0 | Draft | Orchestration |
 | TF-05-005 | [Agent Runtime Split Plan (Stage 3 — STUB)](AGENT_RUNTIME_SPLIT_PLAN.md) | 1.0.0 | Draft | Orchestration |
 | TF-05-006 | [theFactory   Phased expansion from 43 to 70 agents](EXPANDED_AGENT_ROSTER_PLAN.md) | 1.0.0 | Draft | Orchestration |
+| TF-05-007 | [TF-D03 · Agent organization](atlas/D03.md) | 1.0.0 | Draft | Engineering |
+| TF-05-008 | [TF-D04 · Activation and delegation](atlas/D04.md) | 1.0.0 | Draft | Engineering |
+| TF-05-009 | [TF-M02 · Agent intelligence](atlas/M02.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 06
 
@@ -154,6 +163,10 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-06-002 | [Mission Taxonomy](MISSION_TAXONOMY.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-003 | [LogicNode & Refined-IR Reference](LOGICNODE_SCHEMA.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-004 | [Orchestrator Service — `main.py` Reference](ORCHESTRATOR_MAIN.md) | 1.0.0 | In Review | Orchestration |
+| TF-06-005 | [TF-D05 · Mission lifecycle](atlas/D05.md) | 1.0.0 | Draft | Engineering |
+| TF-06-006 | [TF-D06 · Parallel slice execution](atlas/D06.md) | 1.0.0 | Draft | Engineering |
+| TF-06-007 | [TF-D23 · LogicNode decisions](atlas/D23.md) | 1.0.0 | Draft | Engineering |
+| TF-06-008 | [TF-D30 · Build and delivery](atlas/D30.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 07
 
@@ -166,6 +179,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-07-003 | [theFactory — Event-Driven Control Plane (EDCP) Phase Plan](EDCP_PHASE_PLAN.md) | 1.0.0 | Draft | Orchestration |
 | TF-07-004 | [Protocol Bus Program Roadmap](PROTOCOL_BUS_PROGRAM_ROADMAP.md) | 1.0.0 | In Review | Orchestration |
 | TF-07-005 | [Semantic Bus Plan (Stage 4 — STUB)](SEMANTIC_BUS_PLAN.md) | 1.0.0 | Draft | Orchestration |
+| TF-07-006 | [TF-D07 · Six protocol lanes](atlas/D07.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 08
 
@@ -185,6 +199,10 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-08-010 | [Quality review of the 500-playbook collection](knowledge/V3_QC_REVIEW.md) | 1.0.0 | Draft | Knowledge |
 | TF-08-011 | [V3 offline qualification · 500 playbooks](knowledge/V3_QUALIFICATION.md) | 1.0.0 | In Review | Knowledge |
 | TF-08-012 | [V3 research register](knowledge/v3-sources/README.md) | 1.0.0 | In Review | Knowledge |
+| TF-08-013 | [TF-D17 · Knowledge Lake structure](atlas/D17.md) | 1.0.0 | Draft | Engineering |
+| TF-08-014 | [TF-D18 · Pack publication](atlas/D18.md) | 1.0.0 | Draft | Engineering |
+| TF-08-015 | [TF-D19 · Retrieval and fallback](atlas/D19.md) | 1.0.0 | Draft | Engineering |
+| TF-08-016 | [TF-M03 · Knowledge Lake](atlas/M03.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 09
 
@@ -196,6 +214,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-09-002 | [Orchestrator Models Reference](MODELS_AND_DOMAIN_SCHEMA.md) | 1.0.0 | In Review | Platform |
 | TF-09-003 | [Schema Registry and Versioning](SCHEMA_REGISTRY_AND_VERSIONING.md) | 1.0.0 | In Review | Platform |
 | TF-09-004 | [Object store: MinIO → SeaweedFS](OBJECT_STORE_MIGRATION.md) | 1.0.0 | In Review | Platform |
+| TF-09-005 | [TF-D08 · Six data services](atlas/D08.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 10
 
@@ -208,6 +227,9 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-10-003 | [Prompt Registry and Prompt Assets](PROMPT_REGISTRY_AND_ASSETS.md) | 1.0.0 | In Review | Engineering |
 | TF-10-004 | [Trace an agent assignment from request to evidence](engineering-drafts/ROUTING.md) | 1.0.0 | Draft | Engineering |
 | TF-10-005 | [Agent LLM Provider Model Matrix](AGENT_LLM_PROVIDER_MODEL_MATRIX_2026-03-02.md) | 1.0.0 | In Review | Engineering |
+| TF-10-006 | [TF-D20 · Model selection](atlas/D20.md) | 1.0.0 | Draft | Engineering |
+| TF-10-007 | [TF-D21 · Spend controls](atlas/D21.md) | 1.0.0 | Draft | Engineering |
+| TF-10-008 | [TF-D22 · Prompt caching](atlas/D22.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 11
 
@@ -225,6 +247,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.0.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |
 | TF-11-010 | [PR Review Checklist — theFactory / Holy Grail Refinery](codex/REVIEW_CHECKLIST.md) | 1.0.0 | In Review | Engineering |
+| TF-11-011 | [TF-D31 · Git workspace](atlas/D31.md) | 1.0.0 | Draft | Engineering |
+| TF-11-012 | [TF-D32 · Dependencies and SBOM](atlas/D32.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 12
 
@@ -237,6 +261,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-12-003 | [Canary regression: `MISSION_BUILD_ARTIFACT_FAILED`](CANARY_BUILD_ARTIFACT_REGRESSION.md) | 1.0.0 | In Review | QA |
 | TF-12-004 | [First-install and release acceptance worksheet](engineering-drafts/QUALIFICATION.md) | 1.0.0 | Draft | QA |
 | TF-12-005 | [Qualification Matrix Runbook](runbooks/qualification_matrix_runbook.md) | 1.0.0 | In Review | QA |
+| TF-12-006 | [TF-D24 · QC and repair](atlas/D24.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 13
 
@@ -250,6 +275,13 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-13-004 | [Security alert remediation (2026-08-21)](SECURITY_ALERT_REMEDIATION.md) | 1.0.0 | In Review | Security |
 | TF-13-005 | [Security architecture and deployment review](engineering-drafts/SECURITY_ARCHITECTURE.md) | 1.0.0 | Draft | Security |
 | TF-13-006 | [Security Policy](../SECURITY.md) | 1.0.0 | In Review | Security |
+| TF-13-007 | [TF-D11 · Credential lifecycle](atlas/D11.md) | 1.0.0 | Draft | Engineering |
+| TF-13-008 | [TF-D12 · Trust boundaries](atlas/D12.md) | 1.0.0 | Draft | Engineering |
+| TF-13-009 | [TF-D13 · Authentication and access](atlas/D13.md) | 1.0.0 | Draft | Engineering |
+| TF-13-010 | [TF-D14 · TLS and certificates](atlas/D14.md) | 1.0.0 | Draft | Engineering |
+| TF-13-011 | [TF-D15 · Audit evidence chain](atlas/D15.md) | 1.0.0 | Draft | Engineering |
+| TF-13-012 | [TF-D16 · Sandbox isolation](atlas/D16.md) | 1.0.0 | Draft | Engineering |
+| TF-13-013 | [TF-M04 · Security controls](atlas/M04.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 14
 
@@ -263,6 +295,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-14-004 | [Compliance Evidence Mapping](COMPLIANCE_EVIDENCE_MAPPING.md) | 1.0.0 | In Review | Security |
 | TF-14-005 | [theFactory — Local-First Compliance Plan (Outstanding Items Only)](LOCAL_FIRST_COMPLIANCE_PLAN.md) | 1.0.0 | Draft | Security |
 | TF-14-006 | [Trace source, credentials and artifacts through a mission](engineering-drafts/DATA_FLOWS.md) | 1.0.0 | Draft | Security |
+| TF-14-007 | [TF-D09 · Customer source flow](atlas/D09.md) | 1.0.0 | Draft | Engineering |
+| TF-14-008 | [TF-D10 · Provider communication](atlas/D10.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 15
 
@@ -281,6 +315,9 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-16-001 | [Compose Environment Profiles](COMPOSE_ENVIRONMENT_PROFILES.md) | 1.0.0 | In Review | Platform |
+| TF-16-002 | [TF-D35 · Container network](atlas/D35.md) | 1.0.0 | Draft | Engineering |
+| TF-16-003 | [TF-D36 · Private deployment](atlas/D36.md) | 1.0.0 | Draft | Engineering |
+| TF-16-004 | [TF-D37 · Air-gapped deployment](atlas/D37.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 17
 
@@ -305,6 +342,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-18-001 | [Deployment, Backup & Disaster Recovery Playbook](DEPLOYMENT_DR_PLAYBOOK.md) | 1.0.0 | In Review | Operations |
 | TF-18-002 | [Disaster Recovery Validation Runbook](runbooks/dr_validation_runbook.md) | 1.0.0 | In Review | Operations |
+| TF-18-003 | [TF-D38 · Backup and recovery](atlas/D38.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 19
 
@@ -316,6 +354,11 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-19-002 | [Repository ZIP Import Migration Plan](REPO_ZIP_IMPORT_MIGRATION_PLAN.md) | 1.0.0 | Draft | Engineering |
 | TF-19-003 | [Dependency Absorption Doctrine](DEPENDENCY_ABSORPTION_DOCTRINE.md) | 1.0.0 | In Review | Engineering |
 | TF-19-004 | [Migration Guide](../MIGRATION.md) | 1.0.0 | In Review | Engineering |
+| TF-19-005 | [TF-D26 · ZIP repository intake](atlas/D26.md) | 1.0.0 | Draft | Engineering |
+| TF-19-006 | [TF-D27 · Legacy modernization](atlas/D27.md) | 1.0.0 | Draft | Engineering |
+| TF-19-007 | [TF-D28 · Cross-platform porting](atlas/D28.md) | 1.0.0 | Draft | Engineering |
+| TF-19-008 | [TF-D29 · Behavioral equivalence](atlas/D29.md) | 1.0.0 | Draft | Engineering |
+| TF-19-009 | [TF-M05 · Modernization](atlas/M05.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 20
 
@@ -325,6 +368,8 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-20-001 | [Windows Installer and Desktop App](ELECTRON_INSTALLER.md) | 1.0.0 | In Review | Desktop |
 | TF-20-002 | [Step 06 — Building, Installing and Upgrading the Windows Desktop Application](setup/06-windows-desktop-build-and-install.md) | 1.0.0 | In Review | Desktop |
+| TF-20-003 | [TF-D33 · Windows desktop](atlas/D33.md) | 1.0.0 | Draft | Engineering |
+| TF-20-004 | [TF-D34 · Startup sequence](atlas/D34.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 21
 
@@ -334,6 +379,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-21-001 | [theFactory — Error Code Registry](ERROR_CODES.md) | 1.0.0 | In Review | Engineering |
 | TF-21-002 | [Troubleshooting by symptom](engineering-drafts/TROUBLESHOOTING.md) | 1.0.0 | Draft | Engineering |
+| TF-21-003 | [TF-D39 · Failure diagnosis](atlas/D39.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 22
 
@@ -424,6 +470,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
 | TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.0.0 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.0.0 | In Review | Release |
+| TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 26
 

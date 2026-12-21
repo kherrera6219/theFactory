@@ -1,0 +1,19 @@
+%% {"id":"D21","title":"Spend controls","layout":"path","ref":"docs/MISSION_FLOW_V2.md","src":"services/orchestrator/orchestrator/llm_cost_ledger.py","desc":"Compare estimates, reserved cost and recorded spend. A cap can pause a mission and require an operator decision. Planning calls can occur before build approval.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Estimate"]
+    %% Review scope and projected work.
+    n1["Mission limit"]
+    %% Check approved budget and usage.
+    n2["Reservation"]
+    %% Account for outstanding parallel work.
+    n3["Model call"]
+    %% Send the authorized request.
+    n4["Settlement"]
+    %% Record reported usage and pricing basis.
+    n5["Next decision"]
+    %% Continue, reduce work or pause at the limit.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

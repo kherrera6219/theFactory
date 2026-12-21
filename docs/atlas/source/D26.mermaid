@@ -1,0 +1,19 @@
+%% {"id":"D26","title":"ZIP repository intake","layout":"path","ref":"docs/user/OPERATOR_GUIDE.md","src":"apps/mission-control/app/api/repo/import/route.ts","desc":"Importing a ZIP does not by itself launch a software mission. Review the selected scope and carry the approved repository context into the PM conversation.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Archive input"]
+    %% Choose the intended snapshot.
+    n1["Import"]
+    %% Inspect the resulting project inventory.
+    n2["Selection"]
+    %% Review included paths and estimated size.
+    n3["Analysis"]
+    %% Generate the repository review.
+    n4["Review gate"]
+    %% Apply the decision for this context.
+    n5["PM handoff"]
+    %% Draft the SOW and confirm the intended change.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

@@ -1,0 +1,22 @@
+%% {"id":"D33","title":"Windows desktop","layout":"hub","ref":"docs/ELECTRON_INSTALLER.md","src":"apps/mission-control/electron/main.ts","desc":"Electron can attach to an available gateway or manage the packaged stack. Identify which project is serving requests before diagnosing startup.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Electron shell"]
+    %% Hosts the desktop experience.
+    n1["Operator"]
+    %% Launch the app or use tray controls.
+    n2["User data"]
+    %% Read local configuration and TLS paths.
+    n3["Gateway probe"]
+    %% Check the configured service first.
+    n4["Mission Control"]
+    %% Serve and display the operator UI.
+    n5["Compose project"]
+    %% Manage thefactory-app when required.
+    n6["Diagnostics"]
+    %% Record startup and lifecycle events.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

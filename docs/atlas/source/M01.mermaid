@@ -1,0 +1,22 @@
+%% {"id":"M01","title":"Product capabilities","layout":"map","ref":"docs/00_PRODUCT_OVERVIEW.md","src":"apps/mission-control/app/","desc":"Choose a task to find the diagram that explains the workflow. Check the underlying evidence before relying on a feature for a specific target.","version":"1.0.0","status":"Reference"}
+flowchart LR
+    n0["theFactory"]
+    %% From request to reviewed software.
+    n1["Create"]
+    %% D25 D04 D06
+    n2["Modernize"]
+    %% D26 D27 D28
+    n3["Verify"]
+    %% D29 D24 D32
+    n4["Deliver"]
+    %% D30 D31 D40
+    n5["Operate"]
+    %% D33 D34 D39
+    n6["Control"]
+    %% D09 D11 D21
+    n0 --> n1
+    n0 --> n2
+    n0 --> n3
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

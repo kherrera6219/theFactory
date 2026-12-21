@@ -1,0 +1,22 @@
+%% {"id":"D01","title":"System architecture","layout":"hub","ref":"docs/ARCHITECTURE.md","src":"deploy/docker-compose.yaml","desc":"Follow a request from Mission Control to the services that plan, execute and record work. The arrows show the primary direction of each interaction.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Orchestrator"]
+    %% Owns mission state and coordinates work.
+    n1["API gateway"]
+    %% Accepts requests and validates access.
+    n2["Protocol Bus"]
+    %% Delivers scoped control messages.
+    n3["Mission events"]
+    %% Redis streams carry state and intake events.
+    n4["Role workers"]
+    %% Run selected tasks on shared or dedicated processes.
+    n5["Sandbox runner"]
+    %% Executes bounded checks in isolated containers.
+    n6["Data services"]
+    %% Store records, artifacts and knowledge.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

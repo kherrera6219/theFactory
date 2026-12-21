@@ -1,0 +1,22 @@
+%% {"id":"D08","title":"Six data services","layout":"hub","ref":"docs/STORAGE_LAYER.md","src":"deploy/docker-compose.yaml","desc":"Follow the responsibility of each service. Data availability and recovery must be tested per store. Diagram edges represent service use, not replication.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Orchestrator"]
+    %% Coordinates storage and retrieval.
+    n1["PostgreSQL"]
+    %% Mission records, costs, approvals and revisions.
+    n2["Redis"]
+    %% Events, streams and transient coordination.
+    n3["Qdrant"]
+    %% Primary semantic lookup for eligible packs.
+    n4["Milvus"]
+    %% Secondary semantic lookup when eligible.
+    n5["Neo4j"]
+    %% Project relationships and dependency graphs.
+    n6["SeaweedFS"]
+    %% Objects and stored delivery evidence.
+    n0 --> n1
+    n0 --> n2
+    n0 --> n3
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

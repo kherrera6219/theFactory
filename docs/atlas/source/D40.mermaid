@@ -1,0 +1,19 @@
+%% {"id":"D40","title":"Upgrade and rollback","layout":"path","ref":"docs/ELECTRON_INSTALLER.md","src":"apps/mission-control/electron/main.ts","desc":"Operator checklist. Reverting an application binary does not undo data migrations. Validate compatibility and rehearse restoration before changing production data.","version":"1.0.0","status":"Guide"}
+flowchart TD
+    n0["Current state"]
+    %% Record installed versions and settings.
+    n1["Recovery plan"]
+    %% Back up data and verify restoration.
+    n2["Candidate"]
+    %% Check release and schema compatibility.
+    n3["Staging"]
+    %% Rehearse upgrade with representative data.
+    n4["Decision"]
+    %% Approve rollout or restore a known version.
+    n5["Post-check"]
+    %% Verify services, missions and artifacts.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

@@ -1,0 +1,19 @@
+%% {"id":"D13","title":"Authentication and access","layout":"path","ref":"docs/engineering-drafts/SECURITY_ARCHITECTURE.md","src":"apps/mission-control/proxy.ts","desc":"A console session and a gateway credential serve different boundaries. Review configured authentication mode, service keys and enabled bypasses before deployment.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Browser request"]
+    %% Identify the operator and requested route.
+    n1["Console proxy"]
+    %% Apply host and origin controls.
+    n2["Session check"]
+    %% Enforce the applicable operator policy.
+    n3["Gateway request"]
+    %% Forward through the configured API path.
+    n4["Gateway identity"]
+    %% Apply the selected authentication mode.
+    n5["Service access"]
+    %% Enforce destination-specific checks.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

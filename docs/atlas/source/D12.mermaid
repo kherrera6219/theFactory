@@ -1,0 +1,22 @@
+%% {"id":"D12","title":"Trust boundaries","layout":"hub","ref":"docs/engineering-drafts/SECURITY_ARCHITECTURE.md","src":"deploy/docker-compose.yaml","desc":"Review each interface rather than treating the entire internal network as encrypted. The sandbox works on untrusted generated material. Deployment settings determine external reach.","version":"1.0.0","status":"Source review"}
+flowchart LR
+    n0["Service boundary"]
+    %% Review access per connection.
+    n1["Operator"]
+    %% Browser or desktop session on the host.
+    n2["Imported files"]
+    %% Untrusted content enters through intake.
+    n3["API callers"]
+    %% Authentication depends on configured mode.
+    n4["Data network"]
+    %% Verify TLS independently for each hop.
+    n5["Model provider"]
+    %% Context can cross the customer network.
+    n6["Execution zone"]
+    %% Sandbox limits constrain generated code.
+    n1 --> n0
+    n2 --> n0
+    n3 --> n0
+    n0 --> n4
+    n0 --> n5
+    n0 --> n6

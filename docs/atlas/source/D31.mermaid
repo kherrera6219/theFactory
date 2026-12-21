@@ -1,0 +1,19 @@
+%% {"id":"D31","title":"Git workspace","layout":"path","ref":"docs/ARCHITECTURE.md","src":"services/orchestrator/orchestrator/workspace.py","desc":"A repository mission uses separate working history. Review changes against the preserved starting point. Exporting changes to a remote repository is a separate operation.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Imported snapshot"]
+    %% Record source provenance.
+    n1["Baseline"]
+    %% Keep the starting Git reference.
+    n2["Working branch"]
+    %% Apply scoped edits in isolation.
+    n3["Checkpoints"]
+    %% Persist accepted work as revisions.
+    n4["Diff review"]
+    %% Inspect changed paths and regressions.
+    n5["Export"]
+    %% Choose a bundle or configured handoff.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5

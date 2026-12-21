@@ -1,0 +1,19 @@
+%% {"id":"D20","title":"Model selection","layout":"path","ref":"docs/engineering-drafts/ROUTING.md","src":"services/orchestrator/orchestrator/agent_integrations.py","desc":"Use effective model records for each call. A declared tier or default can differ from a saved selection. Model availability also depends on the provider account.","version":"1.0.0","status":"Source review"}
+flowchart TD
+    n0["Assigned role"]
+    %% Start with a declared responsibility.
+    n1["Role preset"]
+    %% Read the configured model tier.
+    n2["Saved settings"]
+    %% Check slot and provider overrides.
+    n3["Effective route"]
+    %% Resolve the model and endpoint.
+    n4["Provider adapter"]
+    %% Submit only permitted context.
+    n5["Call evidence"]
+    %% Check actual model, response and spend.
+    n0 --> n1
+    n1 --> n2
+    n2 --> n3
+    n3 --> n4
+    n4 --> n5
