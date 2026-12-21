@@ -19,7 +19,6 @@ Indexes every tracked file inside a ``MissionWorkspace`` without the legacy
 from __future__ import annotations
 
 import ast
-import asyncio
 import hashlib
 import json
 import logging
@@ -32,7 +31,6 @@ from typing import Any
 
 from defusedxml import ElementTree as ET
 
-from . import knowledge_lake
 from .dependency_provisioner import normalize_package_name, scan_workspace_manifests
 from .workspace import WORKSPACE_INTERNAL_DIR, MissionWorkspace
 
@@ -1122,39 +1120,46 @@ def _sync_new_chunks_to_knowledge_lake(
     workspace_id: str,
     settings: Any,
 ) -> int:
+    """Persist private workspace code chunks under a workspace-scoped namespace.
+
+    Fixes the prior bug where this helper ``await``ed the synchronous
+    ``knowledge_lake.index_documentation(settings, language, library, content)``
+    function with mismatched kwargs and risked leaking private workspace code
+    into the global ``__knowledge_lake__`` namespace.
+    """
     if not chunks or settings is None:
         return 0
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop is not None and loop.is_running():
-        # Do not block active loop; caller may mirror async separately.
-        return 0
+    from datetime import UTC, datetime
 
-    async def _mirror_all() -> int:
-        mirrored = 0
-        for chunk in chunks:
-            try:
-                ok = await knowledge_lake.index_documentation(
-                    settings=settings,
-                    language=str(chunk.get("language") or "text"),
-                    doc_id=f"ws.{workspace_id}.{chunk['chunk_id']}",
-                    text=str(chunk.get("text") or ""),
-                    concept=str(chunk.get("symbol_name") or chunk.get("path") or "code"),
-                    source=f"workspace:{workspace_id}:{chunk.get('path')}",
-                )
-                if ok:
-                    mirrored += 1
-            except Exception as exc:
-                LOGGER.debug("workspace chunk mirror skipped: %s", exc)
-        return mirrored
+    from . import storage
 
-    try:
-        return asyncio.run(_mirror_all())
-    except Exception as exc:
-        LOGGER.debug("workspace chunk mirror batch skipped: %s", exc)
-        return 0
+    scope_id = f"workspace:{workspace_id}"
+    mirrored = 0
+    for chunk in chunks:
+        chunk_id = str(chunk.get("chunk_id") or "").strip()
+        if not chunk_id:
+            continue
+        payload = {
+            "scope": "workspace",
+            "workspace_id": workspace_id,
+            "language": str(chunk.get("language") or "text"),
+            "kind": "workspace_code",
+            "concept": str(chunk.get("symbol_name") or chunk.get("path") or "code"),
+            "source": f"workspace:{workspace_id}:{chunk.get('path')}",
+            "combined_text": str(chunk.get("text") or ""),
+        }
+        try:
+            storage.upsert_knowledge(
+                settings,
+                scope_id,
+                f"ws.{workspace_id}.{chunk_id}",
+                payload,
+                datetime.now(UTC).isoformat(),
+            )
+            mirrored += 1
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("workspace chunk mirror skipped for %s: %s", chunk_id, exc)
+    return mirrored
 
 
 def index_workspace(

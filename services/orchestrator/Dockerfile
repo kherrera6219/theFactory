@@ -16,6 +16,7 @@ COPY shared_runtime /app/shared_runtime
 ENV PYTHONPATH=/app:/app/shared_runtime
 COPY schemas /app/schemas
 COPY protocol /app/protocol
+COPY knowledge/packs /app/knowledge/packs
 # aim_generator.py imports pod_worker.language_extractor for source-code
 # concept/import extraction (AIM generation for ANALYZE_ONLY/PORT/
 # DEBUG_REPAIR/SECURITY_HARDEN/REDUCE_DEPENDENCIES missions). Only the

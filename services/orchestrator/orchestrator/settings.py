@@ -63,6 +63,8 @@ class Settings:
     knowledge_embedding_api_key: str = ""
     knowledge_embedding_timeout_seconds: float = 10.0
     knowledge_refresh_enabled: bool = True
+    knowledge_packs_enabled: bool = True
+    knowledge_packs_dir: str = "knowledge/packs"
     neo4j_url: str = "http://neo4j:7474"
     neo4j_enabled: bool = True
     neo4j_username: str = "neo4j"
@@ -394,6 +396,11 @@ def load_settings() -> Settings:
         knowledge_refresh_enabled=_as_bool(
             os.getenv("KNOWLEDGE_REFRESH_ENABLED", "true"), True
         ),
+        knowledge_packs_enabled=_as_bool(
+            os.getenv("KNOWLEDGE_PACKS_ENABLED", "true"), True
+        ),
+        knowledge_packs_dir=os.getenv("KNOWLEDGE_PACKS_DIR", "knowledge/packs").strip()
+        or "knowledge/packs",
         neo4j_enabled=_as_bool(os.getenv("NEO4J_ENABLED", "true"), True)
         and bool(os.getenv("NEO4J_URL", "http://neo4j:7474").strip()),
         neo4j_username=os.getenv("NEO4J_USERNAME", "neo4j"),
