@@ -40,6 +40,7 @@ describe("factory stack", () => {
     const images = imagesToPull("v1.2.3");
     expect(images).toContain("ghcr.io/kherrera6219/thefactory-orchestrator:v1.2.3");
     expect(images).toContain("ghcr.io/kherrera6219/thefactory-sandbox-csharp:v1.2.3");
+    expect(images).toContain("ghcr.io/kherrera6219/thefactory-sandbox-browser:v1.2.3");
     expect(images.every((image) => image.endsWith(":v1.2.3"))).toBe(true);
   });
 
@@ -47,6 +48,9 @@ describe("factory stack", () => {
     const retags = new Map(sandboxRetags("v1.2.3"));
     expect(retags.get("ghcr.io/kherrera6219/thefactory-sandbox-test-java:v1.2.3")).toBe(
       "thefactory/sandbox-test-java:1",
+    );
+    expect(retags.get("ghcr.io/kherrera6219/thefactory-sandbox-browser:v1.2.3")).toBe(
+      "thefactory/sandbox-browser:1",
     );
     expect(retags.size).toBe(SANDBOX_IMAGES.length);
   });

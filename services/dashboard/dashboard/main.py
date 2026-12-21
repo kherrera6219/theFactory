@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel
 
+from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 
 from .tracing import configure_tracing
@@ -44,6 +45,7 @@ class SnapshotResponse(BaseModel):
 
 app = FastAPI(title="HolyGrail Dashboard", version="0.1.0")
 configure_tracing(app, service_name="dashboard")
+install_standard_error_handlers(app, component="dashboard", logger=LOGGER)
 
 
 @app.get("/health", response_model=HealthResponse, status_code=200)

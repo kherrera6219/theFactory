@@ -834,7 +834,8 @@ def _keyword_search(
 ) -> list[dict[str, Any]]:
     """Scroll-based keyword overlap fallback when vector search yields nothing."""
     try:
-        records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=200)
+        scan_limit = max(200, int(os.getenv("KNOWLEDGE_LAKE_KEYWORD_SCAN_LIMIT", "2000") or 2000))
+        records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=scan_limit)
     except Exception as exc:
         LOGGER.debug("knowledge_lake._keyword_search list error: %s", exc)
         return []

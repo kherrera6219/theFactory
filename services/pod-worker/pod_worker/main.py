@@ -27,6 +27,7 @@ from shared_runtime.agent_keys import (
     normalize_agent_id,
     service_api_key_for_agent,
 )
+from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import (
     ProtocolValidationError,
@@ -2094,6 +2095,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=f"HolyGrail Pod Worker ({POD_NAME})", version="0.1.0", lifespan=lifespan)
 configure_tracing(app, service_name="pod-worker")
+install_standard_error_handlers(app, component="pod-worker", logger=LOGGER)
 
 
 router = build_pod_worker_router()

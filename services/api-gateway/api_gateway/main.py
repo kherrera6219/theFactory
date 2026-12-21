@@ -23,6 +23,7 @@ from api_gateway.routers.missions import build_missions_router
 from api_gateway.routers.operations import build_operations_router
 from api_gateway.routers.system import build_system_router
 from shared_runtime.agent_keys import normalize_agent_id
+from shared_runtime.http_errors import install_standard_error_handlers, redact_error_value
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.mission_types import (
     UnknownMissionTypeError,
@@ -38,6 +39,7 @@ from shared_runtime.mission_vault import (
     strip_vault,
     vault_key,
 )
+from shared_runtime.pii_guard import redact_pii
 from shared_runtime.protocol import (
     ProtocolValidationError,
     load_event_schema,
@@ -1673,6 +1675,7 @@ app = FastAPI(
     openapi_tags=_OPENAPI_TAGS,
 )
 configure_tracing(app, service_name="api-gateway")
+install_standard_error_handlers(app, component="api-gateway", logger=LOGGER)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_configured_cors_origins(),
@@ -1840,10 +1843,14 @@ async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
             ).inc()
         except Exception:  # noqa: BLE001
             LOGGER.warning("failed to record auth failure metric", exc_info=True)
+    headers = dict(getattr(exc, "headers", None) or {})
+    correlation_id = getattr(getattr(request, "state", None), "correlation_id", None)
+    if isinstance(correlation_id, str) and correlation_id.strip() and "X-Correlation-Id" not in headers:
+        headers["X-Correlation-Id"] = correlation_id.strip()[:128]
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.detail},
-        headers=getattr(exc, "headers", None),
+        content={"detail": redact_error_value(exc.detail)},
+        headers=headers or None,
     )
 
 
@@ -2291,6 +2298,37 @@ def _is_internal_object_store_url(location: str) -> bool:
     return target_host == "object-store" and target_port == 9000
 
 
+_STRUCTURED_ERROR_KEYS = frozenset(
+    {"user_message", "error_code", "recovery_action", "message", "errors"}
+)
+
+
+def _extract_upstream_detail(
+    response: Any,
+    fallback: str,
+    *,
+    structured_only: bool = False,
+) -> Any:
+    """Extract and redact upstream error ``detail`` without flattening dicts/lists."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return fallback
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    if isinstance(detail, dict) and (_STRUCTURED_ERROR_KEYS & detail.keys()):
+        if structured_only and "user_message" not in detail:
+            return fallback
+        return redact_error_value(detail)
+    if structured_only:
+        return fallback
+    if isinstance(detail, list):
+        return redact_error_value(detail)
+    if isinstance(detail, str) and detail.strip():
+        cleaned, _ = redact_pii(detail.strip())
+        return cleaned
+    return fallback
+
+
 async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
     internal_key = _require_internal_service_api_key()
     proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
@@ -2305,21 +2343,26 @@ async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None
         LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
     if response.status_code == 404:
-        raise HTTPException(status_code=404, detail="resource not found")
+        raise HTTPException(
+            status_code=404,
+            detail=_extract_upstream_detail(response, "resource not found", structured_only=True),
+        )
     if response.status_code in {401, 403}:
         raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
     if 400 <= response.status_code < 500:
-        try:
-            err_payload = response.json()
-        except ValueError:
-            err_payload = {}
-        detail = err_payload.get("detail") if isinstance(err_payload, dict) else None
         raise HTTPException(
             status_code=response.status_code,
-            detail=str(detail or "orchestrator rejected request"),
+            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
         )
     if response.status_code >= 500:
-        raise HTTPException(status_code=502, detail="orchestrator internal query failed")
+        raise HTTPException(
+            status_code=502,
+            detail=_extract_upstream_detail(
+                response,
+                "orchestrator internal query failed",
+                structured_only=True,
+            ),
+        )
     resp_headers = getattr(response, "headers", None) or {}
     if 300 <= response.status_code < 400:
         location = str(resp_headers.get("location") or "").strip()
@@ -2386,25 +2429,14 @@ async def _proxy_post_internal(
     if response.status_code in {401, 403}:
         raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
     if 400 <= response.status_code < 500:
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
-        detail = payload.get("detail") if isinstance(payload, dict) else None
         raise HTTPException(
             status_code=response.status_code,
-            detail=str(detail or "orchestrator rejected request"),
+            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
         )
     if response.status_code >= 400:
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            LOGGER.warning("orchestrator returned non-json error body: %s", exc)
-            payload = {}
-        detail = payload.get("detail") if isinstance(payload, dict) else None
         raise HTTPException(
             status_code=502,
-            detail=str(detail or "orchestrator internal write failed"),
+            detail=_extract_upstream_detail(response, "orchestrator internal write failed"),
         )
     return response.json()
 
@@ -2431,25 +2463,14 @@ async def _proxy_patch_internal(
     if response.status_code in {401, 403}:
         raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
     if 400 <= response.status_code < 500:
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
-        detail = payload.get("detail") if isinstance(payload, dict) else None
         raise HTTPException(
             status_code=response.status_code,
-            detail=str(detail or "orchestrator rejected request"),
+            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
         )
     if response.status_code >= 400:
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            LOGGER.warning("orchestrator returned non-json error body: %s", exc)
-            payload = {}
-        detail = payload.get("detail") if isinstance(payload, dict) else None
         raise HTTPException(
             status_code=502,
-            detail=str(detail or "orchestrator internal write failed"),
+            detail=_extract_upstream_detail(response, "orchestrator internal write failed"),
         )
     return response.json()
 
@@ -2582,14 +2603,9 @@ async def update_mission_state(
     if response.status_code == 404:
         raise HTTPException(status_code=404, detail="mission not found")
     if 400 <= response.status_code < 500:
-        try:
-            err_body = response.json()
-        except ValueError:
-            err_body = {}
-        detail = err_body.get("detail") if isinstance(err_body, dict) else None
         raise HTTPException(
             status_code=response.status_code,
-            detail=str(detail or "orchestrator mutation rejected"),
+            detail=_extract_upstream_detail(response, "orchestrator mutation rejected"),
         )
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="orchestrator mutation failed")

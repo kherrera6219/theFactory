@@ -41,6 +41,7 @@ export type FactoryErrorPayload = {
   user_message?: string;
   recovery_action?: string;
   error_code?: string;
+  correlation_id?: string;
 };
 
 /** Body shape returned by an error response from the backend or gateway. */

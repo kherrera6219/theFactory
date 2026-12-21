@@ -6,7 +6,7 @@ import path from "path";
 import { app, BrowserWindow, dialog, ipcMain, Notification, session, shell } from "electron";
 import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater";  // version IPC only — auto-update disabled
-import { installCrashHandlers, generateDiagnostics } from "./diagnostics";
+import { installCrashHandlers, generateDiagnostics, recordProcessIncident } from "./diagnostics";
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
 import { ensureTlsCertificates } from "./tls-certs";
 import { generateEnvFile, releaseModelDefaults, upsertEnvValues, type LlmProviderKeys } from "./env-generator";
@@ -244,6 +244,10 @@ async function startEmbeddedServer(): Promise<string> {
   });
   embeddedServerProcess.on("exit", (code) => {
     console.log(`Embedded Next.js server exited with code ${code}`);
+    if (!isQuitting && code !== 0) {
+      logLine(`embedded server exited unexpectedly with code ${code ?? "null"}`);
+      recordProcessIncident("embedded-server-exit", { exitCode: code });
+    }
     embeddedServerProcess = null;
   });
 
@@ -758,6 +762,86 @@ async function createWindow(): Promise<void> {
     return;
   }
 
+  let loadRetries = 0;
+  mainWindow.webContents.on("did-finish-load", () => {
+    loadRetries = 0;
+  });
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || isQuitting) return;
+    logLine(`renderer did-fail-load (${errorCode}): ${errorDescription} [${validatedURL}]`);
+    recordProcessIncident("did-fail-load", { errorCode, errorDescription, validatedURL });
+    if (loadRetries < 1) {
+      loadRetries += 1;
+      setTimeout(() => {
+        if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+          void mainWindow.loadURL(appUrl).catch((error) => {
+            logLine(`retry loadURL failed: ${String(error)}`);
+          });
+        }
+      }, 1_500);
+      return;
+    }
+    if (isE2E || !mainWindow || mainWindow.isDestroyed()) return;
+    void dialog
+      .showMessageBox(mainWindow, {
+        type: "error",
+        title: "Mission Control failed to load",
+        message: "The interface could not load from the local server.",
+        detail: `${errorDescription} (code ${errorCode})`,
+        buttons: ["Reload Mission Control", "Open Logs Folder", "Quit"],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          loadRetries = 0;
+          void mainWindow.loadURL(appUrl).catch((error) => {
+            logLine(`manual reload failed: ${String(error)}`);
+          });
+        } else if (response === 1) {
+          openLogs();
+        } else if (response === 2) {
+          isQuitting = true;
+          app.quit();
+        }
+      });
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    if (isQuitting || details.reason === "clean-exit") return;
+    logLine(`render-process-gone: reason=${details.reason} exitCode=${details.exitCode}`);
+    recordProcessIncident("render-process-gone", {
+      reason: details.reason,
+      exitCode: details.exitCode,
+    });
+    if (isE2E || !mainWindow || mainWindow.isDestroyed()) return;
+    void dialog
+      .showMessageBox(mainWindow, {
+        type: "error",
+        title: "Mission Control crashed",
+        message: "The Mission Control window stopped unexpectedly.",
+        detail: `Reason: ${details.reason} (exit code ${details.exitCode}).`,
+        buttons: ["Reload Mission Control", "Open Logs Folder", "Quit"],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 0 && mainWindow && !mainWindow.isDestroyed()) {
+          loadRetries = 0;
+          void mainWindow.loadURL(appUrl).catch((error) => {
+            logLine(`reload after renderer crash failed: ${String(error)}`);
+          });
+        } else if (response === 1) {
+          openLogs();
+        } else if (response === 2) {
+          isQuitting = true;
+          app.quit();
+        }
+      });
+  });
+
   mainWindow.once("ready-to-show", () => {
     if (!startHidden) mainWindow?.show();
   });
@@ -981,6 +1065,15 @@ app.on("window-all-closed", () => {
   if (!tray && process.platform !== "darwin") {
     app.quit();
   }
+});
+
+app.on("child-process-gone", (_event, details) => {
+  logLine(`child-process-gone: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`);
+  recordProcessIncident("child-process-gone", {
+    type: details.type,
+    reason: details.reason,
+    exitCode: details.exitCode,
+  });
 });
 
 app.on("before-quit", () => {

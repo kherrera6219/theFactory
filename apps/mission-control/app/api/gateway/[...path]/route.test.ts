@@ -267,5 +267,39 @@ describe("gateway proxy route", () => {
         }
       }
     });
+
+    it("returns 504 with structured payload when upstream request times out", async () => {
+      const timeoutErr = new DOMException("The operation timed out.", "TimeoutError");
+      fetchMock.mockRejectedValueOnce(timeoutErr);
+
+      const response = await GET(
+        new Request("http://localhost/api/gateway/v1/missions"),
+        context(["v1", "missions"]),
+      );
+
+      expect(response.status).toBe(504);
+      const body = (await response.json()) as {
+        detail?: { error_code?: string; user_message?: string };
+      };
+      expect(body.detail?.error_code).toBe("GATEWAY_PROXY_TIMEOUT");
+    });
+
+    it("does not apply a proxy timeout signal to SSE stream routes", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response("", {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+
+      const req = new Request("http://localhost/api/gateway/v1/stream/state", {
+        headers: { accept: "text/event-stream" },
+      });
+      const response = await GET(req, context(["v1", "stream", "state"]));
+
+      expect(response.status).toBe(200);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(init.signal).toBe(req.signal);
+    });
   });
 });

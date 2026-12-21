@@ -20,6 +20,8 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from shared_runtime.http_errors import install_standard_error_handlers
+
 from .sandbox_exec import (
     SandboxResult,
     clamp_memory_mb,
@@ -30,6 +32,7 @@ from .sandbox_exec import (
 LOGGER = logging.getLogger(__name__)
 
 app = FastAPI(title="HGR sandbox runner", docs_url=None, redoc_url=None)
+install_standard_error_handlers(app, component="sandbox-runner", logger=LOGGER)
 
 
 class SandboxExecuteRequest(BaseModel):

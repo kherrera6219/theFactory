@@ -21,6 +21,7 @@ from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from redis.exceptions import ResponseError
 
+from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import (
     ProtocolValidationError,
@@ -726,6 +727,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HolyGrail Dedicated Agent Runtime", version="0.1.0", lifespan=lifespan)
 configure_tracing(app, service_name="agent-runtime")
+install_standard_error_handlers(app, component="agent-runtime", logger=LOGGER)
 
 
 @app.get("/health")

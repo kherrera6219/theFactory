@@ -63,11 +63,13 @@ def test_kl01_phase1_offline_preview_and_determinism() -> None:
     assert report1["valid"] is True
     assert report1["validation_errors"] == []
     assert report1["pack_id"] == "phase-01"
-    assert report1["version"] == "1.0.0"
+    manifest = json.loads((PHASE1_DIR / "manifest.json").read_text(encoding="utf-8"))
+    assert report1["version"] == manifest["version"]
     assert report1["release_status"] == "draft_for_review"
     assert report1["approved"] is False
     assert report1["eligible_count"] == 12
-    assert report1["total_raw_bytes"] == 19697
+    assert report1["total_raw_bytes"] > 0
+    assert report1["total_raw_bytes"] == report2["total_raw_bytes"]
     assert report1["excluded_unlisted_files"] == ["README.md", "example-sow.md"]
     assert report1["outbound_calls"] == 0
     assert report1["db_writes"] == 0

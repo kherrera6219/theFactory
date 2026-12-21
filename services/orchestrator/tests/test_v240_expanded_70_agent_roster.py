@@ -423,7 +423,7 @@ def test_support_delta_verdicts_isolated_from_edcp_pod_audit_gate(
     from orchestrator import storage as storage_mod
 
     fake_settings = SimpleNamespace(event_driven_control_plane_enabled=True)
-    main_mod.app.state.settings = fake_settings
+    monkeypatch.setattr(main_mod.app.state, "settings", fake_settings)
     saved_meta: dict[str, object] = {
         main_mod.DELTA_AUDIT_GATE_KEY: {"audit_result": "pass", "passed": True}
     }
@@ -538,4 +538,78 @@ def test_pod_worker_condensed_heartbeat_ids_cover_all_27_pod_agents() -> None:
     assert len(expected_pod_agents) == 27
     for aid in expected_pod_agents:
         assert f'"{aid}"' in text
+
+
+def test_postbuild_roles_report_not_executed_on_empty_input() -> None:
+    role_plan = {
+        "selected_roles": [
+            "AGENT-50-REVIEWER",
+            "AGENT-52-ACCESSIBILITY",
+            "AGENT-56-PRIVACY",
+            "AGENT-60-VALIDATOR",
+        ]
+    }
+    reports = run_postbuild_verification_roles(
+        mission_id="m-empty",
+        role_plan=role_plan,
+        generated_output={},
+        metadata={},
+    )
+    for role_id in (
+        "AGENT-50-REVIEWER",
+        "AGENT-52-ACCESSIBILITY",
+        "AGENT-56-PRIVACY",
+    ):
+        assert reports[role_id]["status"] == "NOT_EXECUTED"
+    assert reports["AGENT-60-VALIDATOR"]["verdict"] == "NOT_EXECUTED"
+
+
+def test_legacy_analyst_helpers_and_agent_routes_edge_cases() -> None:
+    from orchestrator import agent_integrations, agent_personas
+    from orchestrator.agent_registry import AgentDefinition
+
+    synthetic_legacy = AgentDefinition(
+        index=99,
+        agent_id="AGENT-99-TEST",
+        short_code="CUSTOM_LEGACY",
+        name="Custom Legacy",
+        tier="T2",
+        pod="pod-e",
+        role="Analyze legacy code",
+        category="legacy_analyst",
+        specialties=("legacy",),
+    )
+    assert agent_personas._default_primary_protocol(synthetic_legacy) == "beta"
+    assert "READ-ONLY legacy source discovery" in agent_personas._master_instruction(
+        synthetic_legacy,
+        protocols=["beta"],
+        llm_recommendation={"provider": "gemini", "model": "gemini-4-neon"},
+    )
+    assert agent_integrations._protocols_for_agent(synthetic_legacy) == [
+        "beta",
+        "delta",
+        "sigma",
+        "rho",
+    ]
+
+    from orchestrator.llm_delegation.config import current_vault_secrets
+
+    pm_agent = next(a for a in AGENT_REGISTRY if a.agent_id == "AGENT-01-PM")
+    token = current_vault_secrets.set(
+        {"agent_routes": {"agent-01-pm": {"provider": "gemini", "model": "gemini-4-carbon"}}}
+    )
+    try:
+        dict_route = agent_integrations._llm_recommendation_for_agent(pm_agent)
+    finally:
+        current_vault_secrets.reset(token)
+    assert dict_route["provider"] == "gemini"
+    assert dict_route["model"] == "gemini-4-carbon"
+
+    token = current_vault_secrets.set({"agent_routes_json": "{not-valid-json"})
+    try:
+        bad_json_route = agent_integrations._llm_recommendation_for_agent(pm_agent)
+    finally:
+        current_vault_secrets.reset(token)
+    assert bad_json_route["provider"]
+
 

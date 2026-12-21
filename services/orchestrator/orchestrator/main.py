@@ -10,11 +10,12 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from shared_runtime.errors import ErrorSeverity, FactoryError
+from shared_runtime.errors import FactoryError
+from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
@@ -814,32 +815,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HolyGrail Orchestrator", version="0.3.0", lifespan=lifespan)
 configure_tracing(app, service_name="orchestrator")
+install_standard_error_handlers(app, component="orchestrator", logger=LOGGER)
+_factory_error_handler = app.exception_handlers[FactoryError]
 _initialize_app_state(app)
 
 
-# Map standard-error severities to HTTP status codes (Local-First Error Handling Standard).
-_SEVERITY_STATUS = {
-    ErrorSeverity.INFO: 200,
-    ErrorSeverity.WARNING: 400,
-    ErrorSeverity.RECOVERABLE: 400,
-    ErrorSeverity.CRITICAL: 500,
-    ErrorSeverity.FATAL: 500,
-}
-
-
-@app.exception_handler(FactoryError)
-async def _factory_error_handler(request: Request, exc: FactoryError) -> JSONResponse:
-    """Render a FactoryError as the secret-free user payload; log the full object.
-
-    The user payload ({user_message, recovery_action, error_code}) is what Mission
-    Control's parseError() upgrades into the four-line standard display. The full
-    standard object (with developer_message) goes to structured logs only.
-    """
-    if exc.correlation_id is None:
-        exc.correlation_id = _request_correlation_id(request)
-    LOGGER.warning("FactoryError %s: %s", exc.error_code, exc.to_dict())
-    status = _SEVERITY_STATUS.get(exc.severity, 500)
-    return JSONResponse(status_code=status, content={"detail": exc.to_user_payload()})
+# Standard FactoryError, validation, and catch-all handlers are registered via
+# shared_runtime.http_errors.install_standard_error_handlers.
 
 
 def _request_correlation_id(request) -> str:

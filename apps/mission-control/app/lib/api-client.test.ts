@@ -557,4 +557,71 @@ describe("api-client", () => {
       expect.objectContaining({ method: "POST" }),
     );
   });
+
+  it("captures X-Correlation-Id onto ApiError and toDisplayError", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: {
+            user_message: "Workspace unavailable.",
+            recovery_action: "Retry shortly.",
+            error_code: "FACTORY-STORAGE-001",
+          },
+        }),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Correlation-Id": "corr-ui-123",
+          },
+        },
+      ),
+    );
+
+    let caught: unknown;
+    try {
+      await fetchJson("/api/gateway/v1/missions", { method: "GET" });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(toDisplayError(caught)).toEqual({
+      whatHappened: "Workspace unavailable.",
+      whatYouCanDo: "Retry shortly.",
+      errorCode: "FACTORY-STORAGE-001",
+      correlationId: "corr-ui-123",
+    });
+  });
+
+  it("normalizes browser network TypeError into structured 503 ApiError", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    await expect(fetchJson("/api/gateway/health", { method: "GET" })).rejects.toEqual(
+      expect.objectContaining({
+        statusCode: 503,
+        errorCode: "LOCAL_RUNTIME_UNREACHABLE",
+      }),
+    );
+  });
+
+  it("returns structured fallback error for non-JSON 502 responses", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("<html>Bad Gateway</html>", {
+        status: 502,
+        headers: {
+          "Content-Type": "text/html",
+          "X-Correlation-Id": "corr-502",
+        },
+      }),
+    );
+
+    await expect(fetchJson("/api/gateway/health", { method: "GET" })).rejects.toEqual(
+      expect.objectContaining({
+        statusCode: 502,
+        errorCode: "UPSTREAM_SERVICE_ERROR",
+        correlationId: "corr-502",
+      }),
+    );
+  });
 });

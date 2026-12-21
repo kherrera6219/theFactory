@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from shared_runtime import protocol as protocol_guard
 from shared_runtime.agent_auth import verify_agent_message
+from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 
 from .tracing import configure_tracing
@@ -402,6 +403,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HolyGrail Protocol Bus MCP", version="0.1.0", lifespan=lifespan)
 configure_tracing(app, service_name="protocol-bus-mcp")
+install_standard_error_handlers(app, component="protocol-bus-mcp")
 
 
 @app.middleware("http")

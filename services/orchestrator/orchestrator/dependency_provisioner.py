@@ -34,6 +34,8 @@ from defusedxml import ElementTree as ET
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from shared_runtime.http_errors import install_standard_error_handlers
+
 from .sandbox_paths import make_workspace_readable
 
 LOGGER = logging.getLogger(__name__)
@@ -1258,6 +1260,7 @@ async def request_workspace_provisioning(
 # --- Optional standalone microservice API -----------------------------------
 
 app = FastAPI(title="HGR dependency provisioner", docs_url=None, redoc_url=None)
+install_standard_error_handlers(app, component="dependency-provisioner")
 
 
 class ProvisionRequest(BaseModel):

@@ -8,6 +8,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from shared_runtime.errors import wrap_unexpected
+from shared_runtime.pii_guard import redact_pii
+
 from ..auth import AuthContext
 from ..knowledge_pack_service import (
     DigestMismatchError,
@@ -55,13 +58,16 @@ def _build_service(request: Request) -> KnowledgePackService:
     )
 
 
-def _handle_domain_error(exc: Exception) -> HTTPException:
+def _handle_domain_error(exc: Exception) -> Exception:
     if isinstance(exc, NotFoundError):
-        return HTTPException(status_code=404, detail=str(exc))
+        msg, _ = redact_pii(str(exc))
+        return HTTPException(status_code=404, detail=msg)
     if isinstance(exc, PackValidationError):
+        msg, _ = redact_pii(str(exc))
+        safe_errors = [redact_pii(str(item))[0] for item in exc.errors]
         return HTTPException(
             status_code=400,
-            detail={"message": str(exc), "errors": exc.errors},
+            detail={"message": msg, "errors": safe_errors},
         )
     if isinstance(
         exc,
@@ -73,8 +79,13 @@ def _handle_domain_error(exc: Exception) -> HTTPException:
             InvalidStateError,
         ),
     ):
-        return HTTPException(status_code=409, detail=str(exc))
-    return HTTPException(status_code=500, detail=f"Knowledge pack error: {type(exc).__name__}")
+        msg, _ = redact_pii(str(exc))
+        return HTTPException(status_code=409, detail=msg)
+    return wrap_unexpected(
+        exc,
+        component="knowledge-packs",
+        operation="knowledge_pack_route",
+    )
 
 
 def _actor_id(auth: AuthContext | Any, request: Request | None = None) -> str:

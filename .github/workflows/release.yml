@@ -116,6 +116,9 @@ jobs:
           - service: sandbox-test-go
             context: deploy/sandbox-images/go
             dockerfile: deploy/sandbox-images/go/Dockerfile
+          - service: sandbox-browser
+            context: deploy/sandbox-images/browser
+            dockerfile: deploy/sandbox-images/browser/Dockerfile
     steps:
       - name: Checkout repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

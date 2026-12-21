@@ -1072,9 +1072,11 @@ def run_postbuild_verification_roles(
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-50-REVIEWER",
             "artifact_digest": digest,
-            "status": "WARN" if findings else "PASS",
+            "status": "NOT_EXECUTED" if not files else ("WARN" if findings else "PASS"),
+            "files_inspected": len(files),
             "deduplicated_against_pod_audit_count": len(seen_desc) + deduped,
             "findings": findings[:20],
+            **({"reason": "No generated files available to inspect."} if not files else {}),
         }
     if "AGENT-51-DOCUMENTATION" in selected:
         docs_pack = metadata.get("documentation_pack") if isinstance(metadata.get("documentation_pack"), dict) else {}
@@ -1088,10 +1090,12 @@ def run_postbuild_verification_roles(
         }
     if "AGENT-52-ACCESSIBILITY" in selected:
         a11y_findings: list[dict[str, str]] = []
+        ui_files_checked = 0
         for path, content in files:
             low_p = path.lower()
             if not low_p.endswith((".html", ".htm", ".jsx", ".tsx", ".css")):
                 continue
+            ui_files_checked += 1
             if low_p.endswith((".html", ".htm", ".jsx", ".tsx")):
                 for m in re.finditer(r"<img\b(?![^>]*\balt\s*=)[^>]*>", content, re.IGNORECASE):
                     a11y_findings.append({"file": path, "severity": "medium", "description": f"{path}: <img> missing alt attribute ({m.group(0)[:60]})"})
@@ -1103,8 +1107,10 @@ def run_postbuild_verification_roles(
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-52-ACCESSIBILITY",
             "artifact_digest": digest,
-            "status": "WARN" if a11y_findings else "PASS",
+            "status": "NOT_EXECUTED" if not files else ("WARN" if a11y_findings else "PASS"),
+            "files_inspected": ui_files_checked,
             "findings": a11y_findings[:20],
+            **({"reason": "No generated files available to inspect."} if not files else {}),
         }
     if "AGENT-55-SRE" in selected:
         has_health = bool(re.search(r"/(?:health|healthz|readyz|livez)\b", corpus))
@@ -1144,8 +1150,10 @@ def run_postbuild_verification_roles(
             "schema_version": "specialty_report.v1",
             "agent_id": "AGENT-56-PRIVACY",
             "artifact_digest": digest,
-            "status": "WARN" if privacy_findings else "PASS",
+            "status": "NOT_EXECUTED" if not files else ("WARN" if privacy_findings else "PASS"),
+            "files_inspected": len(files),
             "findings": privacy_findings[:20],
+            **({"reason": "No generated files available to inspect."} if not files else {}),
         }
     if "AGENT-60-VALIDATOR" in selected:
         reports["AGENT-60-VALIDATOR"] = run_independent_requirement_validation(

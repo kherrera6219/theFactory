@@ -72,6 +72,27 @@ function writeCrashReport(kind: string, error: unknown): string {
 }
 
 /**
+ * Record a sanitized renderer/child-process incident locally without throwing.
+ * Never includes secrets, env values, or document contents; never uploads.
+ */
+export function recordProcessIncident(kind: string, details: Record<string, unknown>): string {
+  try {
+    const dir = diagnosticsDir();
+    const reportPath = path.join(dir, "crash-report.json");
+    const report = {
+      ...baseDiagnostics(),
+      crash_kind: kind,
+      ...details,
+    };
+    atomicWriteJson(reportPath, report);
+    return reportPath;
+  } catch {
+    // Best-effort — incident recording must never throw.
+    return "";
+  }
+}
+
+/**
  * A8 — Install application-boundary handlers for uncaught exceptions and unhandled
  * promise rejections. Saves a local crash report and offers the user a safe restart.
  */

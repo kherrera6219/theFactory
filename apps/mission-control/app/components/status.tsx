@@ -93,6 +93,11 @@ export function ErrorMessage({ error, action }: ErrorMessageProps) {
           <strong>Error code:</strong> <code>{display.errorCode}</code>
         </p>
       ) : null}
+      {display.correlationId ? (
+        <p className="error-line error-code">
+          <strong>Reference ID:</strong> <code>{display.correlationId}</code>
+        </p>
+      ) : null}
     </SystemMessage>
   );
 }

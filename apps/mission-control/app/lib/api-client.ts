@@ -65,16 +65,18 @@ export class ApiError extends Error {
   // ({ user_message, recovery_action, error_code }). Absent for plain errors.
   errorCode?: string;
   recoveryAction?: string;
+  correlationId?: string;
 
   constructor(
     message: string,
     statusCode: number,
-    extra?: { errorCode?: string; recoveryAction?: string },
+    extra?: { errorCode?: string; recoveryAction?: string; correlationId?: string },
   ) {
     super(message);
     this.statusCode = statusCode;
     this.errorCode = extra?.errorCode;
     this.recoveryAction = extra?.recoveryAction;
+    this.correlationId = extra?.correlationId;
   }
 }
 
@@ -82,6 +84,7 @@ type ParsedError = {
   message: string;
   errorCode?: string;
   recoveryAction?: string;
+  correlationId?: string;
 };
 
 function normalizeApiErrorMessage(message: string): ParsedError {
@@ -136,6 +139,10 @@ function _extractFactoryUserPayload(detail: unknown): ParsedError | null {
         errorCode: typeof candidate.error_code === "string" ? candidate.error_code : undefined,
         recoveryAction:
           typeof candidate.recovery_action === "string" ? candidate.recovery_action : undefined,
+        correlationId:
+          typeof candidate.correlation_id === "string" && candidate.correlation_id.trim().length > 0
+            ? candidate.correlation_id.trim()
+            : undefined,
       };
     }
   }
@@ -176,20 +183,29 @@ function _extractFastApiValidationErrors(detail: unknown): ParsedError | null {
 }
 
 async function parseError(response: Response): Promise<ParsedError> {
+  const headerCorrelationId =
+    response.headers?.get("x-correlation-id")?.trim() ||
+    response.headers?.get("x-request-id")?.trim() ||
+    undefined;
+  const attachCorrelation = (parsed: ParsedError): ParsedError => {
+    const correlationId = parsed.correlationId ?? headerCorrelationId;
+    return correlationId ? { ...parsed, correlationId } : parsed;
+  };
+
   try {
     const payload = (await response.json()) as ErrorResponseBody;
     // Structured FactoryError payload may arrive under `detail` or at the top level.
     const structured =
       _extractFactoryUserPayload(payload.detail) ?? _extractFactoryUserPayload(payload);
     if (structured) {
-      return structured;
+      return attachCorrelation(structured);
     }
     const validation = _extractFastApiValidationErrors(payload.detail);
     if (validation) {
-      return validation;
+      return attachCorrelation(validation);
     }
     if (typeof payload.detail === "string" && payload.detail.trim().length > 0) {
-      return normalizeApiErrorMessage(payload.detail);
+      return attachCorrelation(normalizeApiErrorMessage(payload.detail));
     }
     if (
       payload.detail &&
@@ -197,19 +213,29 @@ async function parseError(response: Response): Promise<ParsedError> {
       "message" in payload.detail &&
       typeof (payload.detail as { message?: unknown }).message === "string"
     ) {
-      return normalizeApiErrorMessage((payload.detail as { message: string }).message);
+      return attachCorrelation(
+        normalizeApiErrorMessage((payload.detail as { message: string }).message),
+      );
     }
   } catch {
-    // ignore
+    // ignore non-JSON bodies
   }
 
   if (response.status === 429) {
-    return { message: "Rate limit exceeded. Retry shortly." };
+    return attachCorrelation({
+      message: "Rate limit exceeded. Retry shortly.",
+      recoveryAction: "Wait a few seconds and retry the request.",
+      errorCode: "RATE_LIMIT_EXCEEDED",
+    });
   }
   if (response.status >= 500) {
-    return { message: "Service is temporarily unavailable." };
+    return attachCorrelation({
+      message: "Service is temporarily unavailable.",
+      recoveryAction: "Check the local runtime stack health and try again.",
+      errorCode: "UPSTREAM_SERVICE_ERROR",
+    });
   }
-  return { message: `Request failed with status ${response.status}` };
+  return attachCorrelation({ message: `Request failed with status ${response.status}` });
 }
 
 function isAbortOrTimeoutError(error: unknown): boolean {
@@ -219,6 +245,21 @@ function isAbortOrTimeoutError(error: unknown): boolean {
   const candidate = error as { name?: unknown; message?: unknown };
   const marker = `${String(candidate.name ?? "")} ${String(candidate.message ?? "")}`.toLowerCase();
   return marker.includes("abort") || marker.includes("timeout") || marker.includes("timed out");
+}
+
+function isNetworkFetchError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const candidate = error as { name?: unknown; message?: unknown };
+  const marker = `${String(candidate.name ?? "")} ${String(candidate.message ?? "")}`.toLowerCase();
+  return (
+    marker.includes("failed to fetch") ||
+    marker.includes("networkerror") ||
+    marker.includes("load failed") ||
+    marker.includes("fetch failed") ||
+    marker.includes("econnrefused")
+  );
 }
 
 export async function fetchJson<T>(input: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
@@ -240,14 +281,24 @@ export async function fetchJson<T>(input: string, init?: RequestInit & { timeout
       throw new ApiError(parsed.message, response.status, {
         errorCode: parsed.errorCode,
         recoveryAction: parsed.recoveryAction,
+        correlationId: parsed.correlationId,
       });
     }
     return (await response.json()) as T;
   } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
     if (isAbortOrTimeoutError(error)) {
       throw new ApiError("The local runtime took too long to respond.", 408, {
         errorCode: "LOCAL_RUNTIME_REQUEST_TIMEOUT",
         recoveryAction: "Wait for the runtime to finish warming up, then retry the request.",
+      });
+    }
+    if (isNetworkFetchError(error)) {
+      throw new ApiError("The local runtime gateway is not reachable.", 503, {
+        errorCode: "LOCAL_RUNTIME_UNREACHABLE",
+        recoveryAction: "Start the Docker runtime stack, verify http://localhost:8100/health, then retry.",
       });
     }
     throw error;
@@ -278,14 +329,24 @@ export async function fetchFormData<T>(
       throw new ApiError(parsed.message, response.status, {
         errorCode: parsed.errorCode,
         recoveryAction: parsed.recoveryAction,
+        correlationId: parsed.correlationId,
       });
     }
     return (await response.json()) as T;
   } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
     if (isAbortOrTimeoutError(error)) {
       throw new ApiError("The local runtime took too long to respond.", 408, {
         errorCode: "LOCAL_RUNTIME_REQUEST_TIMEOUT",
         recoveryAction: "Wait for the runtime to finish warming up, then retry the request.",
+      });
+    }
+    if (isNetworkFetchError(error)) {
+      throw new ApiError("The local runtime gateway is not reachable.", 503, {
+        errorCode: "LOCAL_RUNTIME_UNREACHABLE",
+        recoveryAction: "Start the Docker runtime stack, verify http://localhost:8100/health, then retry.",
       });
     }
     throw error;
@@ -304,6 +365,7 @@ export type DisplayError = {
   whatHappened: string;
   whatYouCanDo: string;
   errorCode?: string;
+  correlationId?: string;
 };
 
 export function toDisplayError(err: unknown): DisplayError {
@@ -312,6 +374,7 @@ export function toDisplayError(err: unknown): DisplayError {
       whatHappened: err.message,
       whatYouCanDo: err.recoveryAction ?? "Try again. If the problem persists, retry shortly.",
       errorCode: err.errorCode,
+      ...(err.correlationId ? { correlationId: err.correlationId } : {}),
     };
   }
   if (err instanceof Error) {

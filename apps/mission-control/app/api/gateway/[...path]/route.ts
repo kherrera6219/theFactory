@@ -132,12 +132,31 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     );
   }
 
+  const isSseStream =
+    (Array.isArray(path) && path[0] === "v1" && path[1] === "stream") ||
+    (request.headers.get("accept") ?? "").toLowerCase().includes("text/event-stream");
+  const proxyTimeoutMs = Math.max(
+    1_000,
+    Number(process.env.GATEWAY_PROXY_TIMEOUT_MS ?? 120_000) || 120_000,
+  );
+  const buildUpstreamSignal = (): AbortSignal | undefined => {
+    if (isSseStream || typeof AbortSignal?.timeout !== "function") {
+      return request.signal;
+    }
+    const timeoutSignal = AbortSignal.timeout(proxyTimeoutMs);
+    if (request.signal && typeof AbortSignal.any === "function") {
+      return AbortSignal.any([request.signal, timeoutSignal]);
+    }
+    return timeoutSignal;
+  };
+
   try {
     let upstream = await fetch(resolvedUrl, {
       method,
       headers,
       body: requestBody,
       cache: "no-store",
+      signal: buildUpstreamSignal(),
     });
 
     // Self-heal: if the gateway rejected a stale operator key from the local
@@ -161,6 +180,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
           headers: retryHeaders,
           body: requestBody,
           cache: "no-store",
+          signal: buildUpstreamSignal(),
         });
       }
     }
@@ -178,7 +198,23 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     });
   } catch (err) {
     console.error("Gateway proxy request failed:", err);
-    // The backend is unreachable (connection refused, DNS failure, timeout).
+    const errName =
+      err && typeof err === "object" && "name" in err ? String((err as { name?: unknown }).name ?? "") : "";
+    const isTimeout =
+      errName === "TimeoutError" || (errName === "AbortError" && !request.signal?.aborted);
+    if (isTimeout) {
+      return Response.json(
+        {
+          detail: {
+            user_message: "The local runtime gateway timed out while handling this request.",
+            recovery_action: "Check service health in Operations or wait a moment and retry.",
+            error_code: "GATEWAY_PROXY_TIMEOUT",
+          },
+        },
+        { status: 504 },
+      );
+    }
+    // The backend is unreachable (connection refused, DNS failure).
     // Report it as a genuine 503 so the client treats it as a service outage.
     return Response.json(
       {
