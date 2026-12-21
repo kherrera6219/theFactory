@@ -1,0 +1,13 @@
+{
+  "mission_id": "mission-61de505c-ba80-4448-b8f3-5e0b1474e5b1",
+  "title": "Sovereigns of the Arcane",
+  "captured_from_version": "v2.4.0",
+  "planned_file_count": 58,
+  "synthetic_placeholder_file": "generated.typescript",
+  "expected_stubbed_deps": [
+    "electron",
+    "phaser"
+  ],
+  "baseline_untruncated_ts_errors": 318,
+  "purpose": "Permanent complex TypeScript multi-slice regression fixture for contract propagation, GAP-01 baseline-safe placeholder purge, external dep stubbing, and untruncated tsc diagnostics."
+}

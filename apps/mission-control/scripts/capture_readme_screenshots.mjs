@@ -78,7 +78,15 @@ async function main() {
         const body = await res.json();
         const list = Array.isArray(body) ? body : body.missions || body.items || [];
         const pick =
-          list.find((m) => (m.state || m.status) === "COMPLETE") || list[0] || null;
+          list.find((m) => {
+            const st = String(m.state || m.status || "").toUpperCase();
+            const ev = String(m.metadata?.last_chain_event_type || "").toUpperCase();
+            const pres = String(m.metadata?.preservation_report?.verdict || "").toUpperCase();
+            return st === "COMPLETE" && ev === "MISSION_DELIVERED" && pres !== "REGRESSED";
+          }) ||
+          list.find((m) => (m.state || m.status) === "COMPLETE") ||
+          list[0] ||
+          null;
         return pick ? pick.mission_id || pick.id : null;
       } catch {
         return null;
@@ -92,8 +100,13 @@ async function main() {
       `/missions/detail?id=${missionId}`,
       "Live mission detail: timeline, events and artifacts",
     ]);
+    PAGES.push([
+      "17-mission-output",
+      `/missions/output?id=${missionId}`,
+      "Generated code tree, diffs, and Requirement Receipts",
+    ]);
   } else {
-    console.log("note: no mission id available; skipping the detail view shot");
+    console.log("note: no mission id available; skipping the detail/output view shots");
   }
 
   for (const [name, path, label] of PAGES) {

@@ -1,0 +1,841 @@
+import Phaser from 'phaser';
+import { normalizeAiDifficulty, type AiDifficulty } from './ai/aiProfiles';
+import * as TacticalAiModule from './ai/tacticalAi';
+import { audioManager, type AudioMixSettings, type MusicTrack, type SfxCueId } from './audio/audioManager';
+import { CAMPAIGN_STAGES, getCampaignStage } from './data/campaign';
+import { FACTION_LIST } from './data/factions';
+import { DEFAULT_MAP_ID, getMapById } from './data/maps';
+import { TUTORIAL_MAP_ID, TUTORIAL_STEPS } from './data/tutorial';
+import * as GameStateModule from './engine/gameState';
+import * as BattleSceneModule from './scenes/BattleScene';
+import type { FactionId } from './types/content';
+import type { GameAction, GameEvent, GameState, HexCoord, PlayerId, UnitId } from './types/game';
+import * as HudOverlayModule from './ui/HudOverlay';
+
+export type AppScreen = 'menu' | 'battle' | 'victory' | 'defeat';
+export type MatchMode = 'skirmish' | 'campaign' | 'tutorial' | 'hotseat';
+
+export interface PlayerSetupOption {
+  name?: string;
+  factionId: FactionId;
+  isAi: boolean;
+  aiDifficulty?: AiDifficulty;
+}
+
+export interface SkirmishConfig {
+  mapId: string;
+  players: PlayerSetupOption[];
+  fogOfWar?: boolean;
+  seed?: number;
+}
+
+export interface SaveSlotMeta {
+  slotId: string;
+  label: string;
+  savedAt: string;
+  mode: MatchMode;
+  turnNumber: number;
+  mapId: string;
+}
+
+interface SaveSlotPayload {
+  schemaVersion: 1;
+  slotId: string;
+  label: string;
+  savedAt: string;
+  mode: MatchMode;
+  campaignStageIndex: number | null;
+  state: GameState;
+}
+
+export interface CampaignProgress {
+  schemaVersion: 1;
+  unlockedStageIndex: number;
+  completedStages: number[];
+}
+
+interface DesktopIpcResult<T = unknown> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+interface DesktopSlotFileMeta {
+  slotId: string;
+  modifiedAt: string;
+  sizeBytes: number;
+}
+
+interface DesktopBridge {
+  isDesktop: boolean;
+  getAppInfo(): Promise<{ name: string; version: string; platform: string; isDesktop: boolean }>;
+  saveSlot(slotId: string, payloadJson: string): Promise<DesktopIpcResult>;
+  loadSlot(slotId: string): Promise<DesktopIpcResult<string>>;
+  deleteSlot(slotId: string): Promise<DesktopIpcResult>;
+  listSlots(): Promise<DesktopIpcResult<DesktopSlotFileMeta[]>>;
+  toggleFullscreen(): Promise<boolean>;
+  quitApp(): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    sovereignsDesktop?: DesktopBridge;
+  }
+}
+
+type AnyRecord = Record<string, unknown>;
+
+const STORAGE_PREFIX = 'sovereigns_arcane_save_';
+const CAMPAIGN_STORAGE_KEY = 'sovereigns_arcane_campaign_v1';
+const SLOT_ID_PATTERN = /^[a-zA-Z0-9_-]{1,48}$/;
+const AI_STEP_DELAY_MS = 260;
+const AI_MAX_ACTIONS_PER_TURN = 40;
+
+function isRecord(value: unknown): value is AnyRecord {
+  return typeof value === 'object' && value !== null;
+}
+
+function invokeOptional(target: unknown, methodNames: string[], ...args: unknown[]): unknown {
+  if (!isRecord(target)) {
+    return undefined;
+  }
+  for (const name of methodNames) {
+    const fn = target[name];
+    if (typeof fn === 'function') {
+      return (fn as (...a: unknown[]) => unknown).apply(target, args);
+    }
+  }
+  return undefined;
+}
+
+export class AppController {
+  private readonly gameContainer: HTMLElement;
+  private readonly hudRoot: HTMLElement;
+  private phaserGame: Phaser.Game | null = null;
+  private battleScene: unknown = null;
+  private hudOverlay: unknown = null;
+
+  private screen: AppScreen = 'menu';
+  private mode: MatchMode = 'skirmish';
+  private state: GameState | null = null;
+  private lastConfig: SkirmishConfig | null = null;
+  private campaignStageIndex: number | null = null;
+  private campaignProgress: CampaignProgress = {
+    schemaVersion: 1,
+    unlockedStageIndex: 0,
+    completedStages: [],
+  };
+
+  private aiTimerId: number | null = null;
+  private aiTurnActionCount = 0;
+  private disposed = false;
+
+  private readonly boundKeyDown: (event: KeyboardEvent) => void;
+  private readonly boundResize: () => void;
+
+  constructor(gameContainer: HTMLElement, hudRoot: HTMLElement) {
+    this.gameContainer = gameContainer;
+    this.hudRoot = hudRoot;
+    this.boundKeyDown = this.handleKeyDown.bind(this);
+    this.boundResize = this.handleWindowResize.bind(this);
+  }
+
+  public boot(): void {
+    this.campaignProgress = this.loadCampaignProgress();
+    this.mountPhaserGame();
+    this.mountHudOverlay();
+    window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('resize', this.boundResize);
+    this.setAudioMusicTrack('menu');
+    this.syncViews([]);
+  }
+
+  public getState(): GameState | null {
+    return this.state;
+  }
+
+  public getScreen(): AppScreen {
+    return this.screen;
+  }
+
+  public getCampaignProgress(): CampaignProgress {
+    return { ...this.campaignProgress, completedStages: [...this.campaignProgress.completedStages] };
+  }
+
+  public startSkirmish(config: SkirmishConfig): GameState | null {
+    this.clearAiTimer();
+    this.mode = 'skirmish';
+    this.campaignStageIndex = null;
+    this.lastConfig = config;
+    return this.initializeMatch(config);
+  }
+
+  public startHotseat(config: SkirmishConfig): GameState | null {
+    this.clearAiTimer();
+    this.mode = 'hotseat';
+    this.campaignStageIndex = null;
+    const hotseatConfig: SkirmishConfig = {
+      ...config,
+      players: config.players.map((p, idx) => ({
+        ...p,
+        name: p.name ?? `Sovereign ${idx + 1}`,
+        isAi: false,
+      })),
+    };
+    this.lastConfig = hotseatConfig;
+    return this.initializeMatch(hotseatConfig);
+  }
+
+  public startTutorial(): GameState | null {
+    this.clearAiTimer();
+    this.mode = 'tutorial';
+    this.campaignStageIndex = null;
+    const config: SkirmishConfig = {
+      mapId: TUTORIAL_MAP_ID,
+      fogOfWar: false,
+      seed: 1001,
+      players: [
+        { name: 'Initiate Sovereign', factionId: FACTION_LIST[0].id, isAi: false },
+        { name: 'Training Construct', factionId: FACTION_LIST[1].id, isAi: true, aiDifficulty: 'easy' },
+      ],
+    };
+    this.lastConfig = config;
+    const created = this.initializeMatch(config);
+    invokeOptional(this.hudOverlay, ['setTutorialSteps', 'startTutorial'], TUTORIAL_STEPS);
+    return created;
+  }
+
+  public startCampaignStage(stageIndex: number): GameState | null {
+    this.clearAiTimer();
+    const clamped = Math.max(0, Math.min(stageIndex, CAMPAIGN_STAGES.length - 1));
+    const stage = getCampaignStage(clamped) ?? CAMPAIGN_STAGES[clamped];
+    if (!stage) {
+      return null;
+    }
+    this.mode = 'campaign';
+    this.campaignStageIndex = clamped;
+    const stageRec = stage as unknown as AnyRecord;
+    const mapId = typeof stageRec.mapId === 'string' ? stageRec.mapId : DEFAULT_MAP_ID;
+    const playerFaction = (stageRec.playerFactionId as FactionId | undefined) ?? FACTION_LIST[0].id;
+    const enemyFaction = (stageRec.enemyFactionId as FactionId | undefined) ?? FACTION_LIST[(clamped + 1) % FACTION_LIST.length].id;
+    const difficulty = normalizeAiDifficulty(typeof stageRec.aiDifficulty === 'string' ? stageRec.aiDifficulty : 'normal');
+    const config: SkirmishConfig = {
+      mapId,
+      fogOfWar: Boolean(stageRec.fogOfWar ?? false),
+      seed: typeof stageRec.seed === 'number' ? stageRec.seed : 5000 + clamped * 137,
+      players: [
+        { name: 'Campaign Sovereign', factionId: playerFaction, isAi: false },
+        { name: typeof stageRec.enemyName === 'string' ? stageRec.enemyName : 'Rival Sovereign', factionId: enemyFaction, isAi: true, aiDifficulty: difficulty },
+      ],
+    };
+    this.lastConfig = config;
+    return this.initializeMatch(config);
+  }
+
+  public restartMatch(): GameState | null {
+    if (this.mode === 'campaign' && this.campaignStageIndex !== null) {
+      return this.startCampaignStage(this.campaignStageIndex);
+    }
+    if (this.mode === 'tutorial') {
+      return this.startTutorial();
+    }
+    if (this.lastConfig) {
+      return this.mode === 'hotseat' ? this.startHotseat(this.lastConfig) : this.startSkirmish(this.lastConfig);
+    }
+    return null;
+  }
+
+  public returnToMenu(): void {
+    this.clearAiTimer();
+    this.screen = 'menu';
+    this.setAudioMusicTrack('menu');
+    this.playSfx('ui_grimoire_open');
+    this.syncViews([]);
+  }
+
+  public dispatchPlayerAction(action: GameAction): boolean {
+    if (!this.state || this.screen !== 'battle') {
+      return false;
+    }
+    return this.applyAction(action);
+  }
+
+  public endTurn(): boolean {
+    if (!this.state || this.screen !== 'battle') {
+      return false;
+    }
+    const activeId = this.getActivePlayerId(this.state);
+    if (!activeId) {
+      return false;
+    }
+    return this.applyAction({ type: 'END_TURN', playerId: activeId } as unknown as GameAction);
+  }
+
+  public async saveMatch(slotId: string, label?: string): Promise<boolean> {
+    if (!this.state || !SLOT_ID_PATTERN.test(slotId)) {
+      return false;
+    }
+    const stateRec = this.state as unknown as AnyRecord;
+    const payload: SaveSlotPayload = {
+      schemaVersion: 1,
+      slotId,
+      label: (label?.trim() || `Turn ${Number(stateRec.turnNumber ?? 1)}`).slice(0, 64),
+      savedAt: new Date().toISOString(),
+      mode: this.mode,
+      campaignStageIndex: this.campaignStageIndex,
+      state: GameStateModule.cloneGameState(this.state),
+    };
+    const serialized = JSON.stringify(payload);
+    const desktop = window.sovereignsDesktop;
+    if (desktop?.isDesktop) {
+      const res = await desktop.saveSlot(slotId, serialized);
+      return res.ok;
+    }
+    try {
+      window.localStorage.setItem(`${STORAGE_PREFIX}${slotId}`, serialized);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async loadMatch(slotId: string): Promise<boolean> {
+    if (!SLOT_ID_PATTERN.test(slotId)) {
+      return false;
+    }
+    let raw: string | null = null;
+    const desktop = window.sovereignsDesktop;
+    if (desktop?.isDesktop) {
+      const res = await desktop.loadSlot(slotId);
+      if (res.ok && typeof res.data === 'string') {
+        raw = res.data;
+      }
+    } else {
+      try {
+        raw = window.localStorage.getItem(`${STORAGE_PREFIX}${slotId}`);
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) {
+      return false;
+    }
+    const parsed = this.validateSavePayload(raw);
+    if (!parsed) {
+      return false;
+    }
+    this.clearAiTimer();
+    this.mode = parsed.mode;
+    this.campaignStageIndex = parsed.campaignStageIndex;
+    this.state = GameStateModule.cloneGameState(parsed.state);
+    this.screen = 'battle';
+    this.setAudioMusicTrack('battle');
+    this.playSfx('ui_grimoire_open');
+    this.syncViews([]);
+    this.scheduleAiTurnIfNeeded();
+    return true;
+  }
+
+  public async deleteSaveSlot(slotId: string): Promise<boolean> {
+    if (!SLOT_ID_PATTERN.test(slotId)) {
+      return false;
+    }
+    const desktop = window.sovereignsDesktop;
+    if (desktop?.isDesktop) {
+      const res = await desktop.deleteSlot(slotId);
+      return res.ok;
+    }
+    try {
+      window.localStorage.removeItem(`${STORAGE_PREFIX}${slotId}`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async listSaveSlots(): Promise<SaveSlotMeta[]> {
+    const metas: SaveSlotMeta[] = [];
+    const desktop = window.sovereignsDesktop;
+    if (desktop?.isDesktop) {
+      const listRes = await desktop.listSlots();
+      if (listRes.ok && Array.isArray(listRes.data)) {
+        for (const item of listRes.data) {
+          const loaded = await desktop.loadSlot(item.slotId);
+          const parsed = loaded.ok && typeof loaded.data === 'string' ? this.validateSavePayload(loaded.data) : null;
+          if (parsed) {
+            metas.push(this.extractSaveMeta(parsed));
+          }
+        }
+      }
+      return metas.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    }
+    try {
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (!key || !key.startsWith(STORAGE_PREFIX)) {
+          continue;
+        }
+        const raw = window.localStorage.getItem(key);
+        const parsed = raw ? this.validateSavePayload(raw) : null;
+        if (parsed) {
+          metas.push(this.extractSaveMeta(parsed));
+        }
+      }
+    } catch {
+      return [];
+    }
+    return metas.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  }
+
+  public updateAudioSettings(partial: Partial<AudioMixSettings>): void {
+    invokeOptional(audioManager, ['applySettings', 'updateSettings'], partial);
+  }
+
+  public async toggleFullscreen(): Promise<void> {
+    if (window.sovereignsDesktop?.isDesktop) {
+      await window.sovereignsDesktop.toggleFullscreen();
+      return;
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen denial in restricted browser contexts.
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    this.clearAiTimer();
+    window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('resize', this.boundResize);
+    invokeOptional(this.hudOverlay, ['dispose', 'destroy']);
+    this.hudOverlay = null;
+    if (this.phaserGame) {
+      this.phaserGame.destroy(true);
+      this.phaserGame = null;
+    }
+    this.battleScene = null;
+  }
+
+  private mountPhaserGame(): void {
+    const mod = BattleSceneModule as unknown as AnyRecord;
+    const SceneCtor = (mod.BattleScene ?? mod.default) as (new () => Phaser.Scene) | undefined;
+    const scenes: Phaser.Types.Scenes.SceneType[] = SceneCtor ? [SceneCtor] : [];
+
+    const width = Math.max(this.gameContainer.clientWidth || window.innerWidth, 320);
+    const height = Math.max(this.gameContainer.clientHeight || window.innerHeight, 240);
+
+    this.phaserGame = new Phaser.Game({
+      type: Phaser.AUTO,
+      parent: this.gameContainer,
+      width,
+      height,
+      backgroundColor: '#0b0e17',
+      antialias: true,
+      pixelArt: false,
+      roundPixels: false,
+      scale: {
+        mode: Phaser.Scale.RESIZE,
+        autoCenter: Phaser.Scale.CENTER_BOTH,
+      },
+      scene: scenes,
+    });
+
+    const resolveScene = (): void => {
+      if (!this.phaserGame || this.disposed) {
+        return;
+      }
+      const activeScenes = this.phaserGame.scene.getScenes(false);
+      const found = this.phaserGame.scene.getScene('BattleScene') ?? activeScenes[0] ?? null;
+      if (found) {
+        this.battleScene = found;
+        this.bindBattleSceneCallbacks(found);
+        if (this.state) {
+          this.syncViews([]);
+        }
+      }
+    };
+
+    this.phaserGame.events.once(Phaser.Core.Events.READY, resolveScene);
+    window.setTimeout(resolveScene, 120);
+  }
+
+  private bindBattleSceneCallbacks(scene: unknown): void {
+    const callbacks = {
+      onTileClick: (coord: HexCoord) => invokeOptional(this.hudOverlay, ['handleTileClick', 'selectTile'], coord),
+      onTileHover: (coord: HexCoord | null) => invokeOptional(this.hudOverlay, ['handleTileHover', 'hoverTile'], coord),
+      onUnitSelect: (unitId: UnitId | null) => invokeOptional(this.hudOverlay, ['handleUnitSelect', 'selectUnit'], unitId),
+      onDispatchAction: (action: GameAction) => this.dispatchPlayerAction(action),
+    };
+    invokeOptional(scene, ['setCallbacks', 'bindCallbacks', 'setInteractionHandlers'], callbacks);
+  }
+
+  private mountHudOverlay(): void {
+    const mod = HudOverlayModule as unknown as AnyRecord;
+    const HudCtor = (mod.HudOverlay ?? mod.default) as (new (root: HTMLElement, callbacks: AnyRecord) => unknown) | undefined;
+    const callbacks: AnyRecord = {
+      onStartSkirmish: (cfg: SkirmishConfig) => this.startSkirmish(cfg),
+      onStartCampaignStage: (stageIdx: number) => this.startCampaignStage(stageIdx),
+      onStartTutorial: () => this.startTutorial(),
+      onStartHotseat: (cfg: SkirmishConfig) => this.startHotseat(cfg),
+      onDispatchAction: (action: GameAction) => this.dispatchPlayerAction(action),
+      onEndTurn: () => this.endTurn(),
+      onReturnToMenu: () => this.returnToMenu(),
+      onRestartMatch: () => this.restartMatch(),
+      onSaveMatch: (slotId: string, label?: string) => this.saveMatch(slotId, label),
+      onLoadMatch: (slotId: string) => this.loadMatch(slotId),
+      onDeleteSaveSlot: (slotId: string) => this.deleteSaveSlot(slotId),
+      onListSaveSlots: () => this.listSaveSlots(),
+      onUpdateAudioSettings: (settings: Partial<AudioMixSettings>) => this.updateAudioSettings(settings),
+      onToggleFullscreen: () => this.toggleFullscreen(),
+      onQuitApp: () => window.sovereignsDesktop?.quitApp(),
+      onCameraCenter: (coord: HexCoord) => invokeOptional(this.battleScene, ['centerOnHex', 'focusHex'], coord),
+      getCampaignProgress: () => this.getCampaignProgress(),
+    };
+    if (typeof HudCtor === 'function') {
+      this.hudOverlay = new HudCtor(this.hudRoot, callbacks);
+      invokeOptional(this.hudOverlay, ['mount', 'init', 'render']);
+    }
+  }
+
+  private initializeMatch(config: SkirmishConfig): GameState | null {
+    const mapDef = getMapById(config.mapId) ?? getMapById(DEFAULT_MAP_ID);
+    const gsMod = GameStateModule as unknown as AnyRecord;
+    const factory = (gsMod.createGameState ?? gsMod.createInitialGameState ?? gsMod.createMatchState) as ((arg: unknown) => GameState) | undefined;
+    if (typeof factory !== 'function' || !mapDef) {
+      return null;
+    }
+    const created = factory({
+      mapId: mapDef.id,
+      map: mapDef,
+      players: config.players,
+      fogOfWar: Boolean(config.fogOfWar),
+      seed: config.seed ?? Date.now(),
+      mode: this.mode,
+    });
+    this.state = created;
+    this.screen = 'battle';
+    this.aiTurnActionCount = 0;
+    this.playSfx('match_horn_commence');
+    this.setAudioMusicTrack('battle');
+    this.syncViews([]);
+    this.scheduleAiTurnIfNeeded();
+    return created;
+  }
+
+  private applyAction(action: GameAction): boolean {
+    if (!this.state) {
+      return false;
+    }
+    const rawResult = (GameStateModule.dispatchAction as unknown as (s: GameState, a: GameAction) => unknown)(this.state, action);
+    let nextState: GameState = this.state;
+    let events: GameEvent[] = [];
+
+    if (isRecord(rawResult) && 'state' in rawResult && isRecord(rawResult.state)) {
+      if (rawResult.ok === false || rawResult.valid === false) {
+        return false;
+      }
+      nextState = rawResult.state as unknown as GameState;
+      if (Array.isArray(rawResult.events)) {
+        events = rawResult.events as GameEvent[];
+      }
+    } else if (isRecord(rawResult)) {
+      nextState = rawResult as unknown as GameState;
+    }
+
+    this.state = nextState;
+    this.triggerEventFeedback(events);
+    this.evaluateMatchOutcome();
+    this.syncViews(events);
+
+    if (this.screen === 'battle') {
+      this.scheduleAiTurnIfNeeded();
+    }
+    return true;
+  }
+
+  private scheduleAiTurnIfNeeded(): void {
+    this.clearAiTimer();
+    if (this.disposed || !this.state || this.screen !== 'battle') {
+      return;
+    }
+    const activePlayer = this.getActivePlayer(this.state);
+    if (!activePlayer || !this.isPlayerAi(activePlayer)) {
+      this.aiTurnActionCount = 0;
+      return;
+    }
+    this.aiTimerId = window.setTimeout(() => {
+      this.aiTimerId = null;
+      this.runAiStep();
+    }, AI_STEP_DELAY_MS);
+  }
+
+  private runAiStep(): void {
+    if (this.disposed || !this.state || this.screen !== 'battle') {
+      return;
+    }
+    const activePlayer = this.getActivePlayer(this.state);
+    const activeId = this.getActivePlayerId(this.state);
+    if (!activePlayer || !activeId || !this.isPlayerAi(activePlayer)) {
+      this.aiTurnActionCount = 0;
+      return;
+    }
+
+    if (this.aiTurnActionCount >= AI_MAX_ACTIONS_PER_TURN) {
+      this.aiTurnActionCount = 0;
+      this.applyAction({ type: 'END_TURN', playerId: activeId } as unknown as GameAction);
+      return;
+    }
+
+    const aiMod = TacticalAiModule as unknown as AnyRecord;
+    const chooseFn = aiMod.chooseNextAiAction as ((s: GameState, p: PlayerId) => unknown) | undefined;
+    let chosenAction: GameAction | null = null;
+    if (typeof chooseFn === 'function') {
+      const decision = chooseFn(this.state, activeId);
+      if (isRecord(decision) && isRecord(decision.action)) {
+        chosenAction = decision.action as unknown as GameAction;
+      } else if (isRecord(decision) && typeof decision.type === 'string') {
+        chosenAction = decision as unknown as GameAction;
+      }
+    }
+
+    this.aiTurnActionCount += 1;
+    const actionToRun = chosenAction ?? ({ type: 'END_TURN', playerId: activeId } as unknown as GameAction);
+    const actionType = isRecord(actionToRun) ? String(actionToRun.type ?? '') : '';
+    const applied = this.applyAction(actionToRun);
+    if (!applied || actionType === 'END_TURN') {
+      this.aiTurnActionCount = 0;
+      if (!applied && actionType !== 'END_TURN') {
+        this.applyAction({ type: 'END_TURN', playerId: activeId } as unknown as GameAction);
+      }
+    }
+  }
+
+  private evaluateMatchOutcome(): void {
+    if (!this.state) {
+      return;
+    }
+    const stateRec = this.state as unknown as AnyRecord;
+    const checkFn = GameStateModule.checkVictoryConditions as unknown as ((s: GameState) => unknown) | undefined;
+    const checkResult = typeof checkFn === 'function' ? checkFn(this.state) : null;
+    const winnerId = (stateRec.winnerId ?? (isRecord(checkResult) ? checkResult.winnerId : null)) as PlayerId | null;
+    const isOver = Boolean(stateRec.isGameOver || stateRec.status === 'finished' || winnerId);
+    if (!isOver) {
+      return;
+    }
+    this.clearAiTimer();
+    const winner = winnerId ? GameStateModule.getPlayer(this.state, winnerId) : null;
+    const humanWon = Boolean(winner && !this.isPlayerAi(winner));
+    this.screen = humanWon ? 'victory' : 'defeat';
+    this.setAudioMusicTrack(humanWon ? 'victory' : 'defeat');
+    if (humanWon && this.mode === 'campaign' && this.campaignStageIndex !== null) {
+      this.recordCampaignVictory(this.campaignStageIndex);
+    }
+  }
+
+  private triggerEventFeedback(events: GameEvent[]): void {
+    for (const evt of events) {
+      const rec = evt as unknown as AnyRecord;
+      const type = String(rec.type ?? '').toUpperCase();
+      if (type.includes('SUMMON')) {
+        this.playSfx('vfx_summon_ember');
+      } else if (type.includes('CAPTURE')) {
+        this.playSfx('vfx_conduit_capture');
+      } else if (type.includes('ATTACK') || type.includes('COMBAT') || type.includes('DAMAGE')) {
+        this.playSfx('combat_melee_strike');
+      } else if (type.includes('MOVE')) {
+        this.playSfx('unit_move_step');
+      }
+    }
+  }
+
+  private syncViews(events: GameEvent[]): void {
+    if (this.battleScene && this.state) {
+      invokeOptional(this.battleScene, ['setGameState', 'syncState', 'updateState'], this.state, events);
+    }
+    if (this.hudOverlay) {
+      invokeOptional(this.hudOverlay, ['syncState', 'updateState', 'renderState'], {
+        screen: this.screen,
+        mode: this.mode,
+        state: this.state,
+        events,
+        campaignProgress: this.getCampaignProgress(),
+        campaignStageIndex: this.campaignStageIndex,
+      });
+    }
+  }
+
+  private handleKeyDown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    const isInputFocused = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'));
+    if (isInputFocused) {
+      return;
+    }
+
+    const key = event.key.toLowerCase();
+    if (key === 'm') {
+      invokeOptional(audioManager, ['toggleMute']);
+      return;
+    }
+    if (key === 'f11') {
+      event.preventDefault();
+      void this.toggleFullscreen();
+      return;
+    }
+    if (this.screen !== 'battle') {
+      return;
+    }
+    if (key === 'escape') {
+      invokeOptional(this.hudOverlay, ['handleEscape', 'clearSelection']);
+      invokeOptional(this.battleScene, ['clearSelection']);
+    } else if (key === 'tab') {
+      event.preventDefault();
+      invokeOptional(this.hudOverlay, ['cycleReadyUnit']);
+    } else if (key === ' ' || key === 'enter') {
+      const active = this.state ? this.getActivePlayer(this.state) : null;
+      if (active && !this.isPlayerAi(active) && target?.tagName !== 'BUTTON') {
+        event.preventDefault();
+        this.endTurn();
+      }
+    } else if (key === 'w' || key === 'arrowup') {
+      invokeOptional(this.battleScene, ['panCamera'], 0, -48);
+    } else if (key === 's' || key === 'arrowdown') {
+      invokeOptional(this.battleScene, ['panCamera'], 0, 48);
+    } else if (key === 'a' || key === 'arrowleft') {
+      invokeOptional(this.battleScene, ['panCamera'], -48, 0);
+    } else if (key === 'd' || key === 'arrowright') {
+      invokeOptional(this.battleScene, ['panCamera'], 48, 0);
+    } else if (key === '+' || key === '=') {
+      invokeOptional(this.battleScene, ['zoomCamera'], 0.12);
+    } else if (key === '-' || key === '_') {
+      invokeOptional(this.battleScene, ['zoomCamera'], -0.12);
+    }
+  }
+
+  private handleWindowResize(): void {
+    if (!this.phaserGame) {
+      return;
+    }
+    const w = Math.max(this.gameContainer.clientWidth || window.innerWidth, 320);
+    const h = Math.max(this.gameContainer.clientHeight || window.innerHeight, 240);
+    this.phaserGame.scale.resize(w, h);
+  }
+
+  private clearAiTimer(): void {
+    if (this.aiTimerId !== null) {
+      window.clearTimeout(this.aiTimerId);
+      this.aiTimerId = null;
+    }
+  }
+
+  private getActivePlayerId(state: GameState): PlayerId | null {
+    const rec = state as unknown as AnyRecord;
+    const id = rec.activePlayerId ?? rec.currentPlayerId;
+    return typeof id === 'string' ? (id as PlayerId) : null;
+  }
+
+  private getActivePlayer(state: GameState): unknown {
+    const id = this.getActivePlayerId(state);
+    return id ? GameStateModule.getPlayer(state, id) : null;
+  }
+
+  private isPlayerAi(player: unknown): boolean {
+    if (!isRecord(player)) {
+      return false;
+    }
+    return Boolean(player.isAi ?? player.controller === 'ai');
+  }
+
+  private playSfx(cue: SfxCueId): void {
+    invokeOptional(audioManager, ['playSfx', 'play'], cue);
+  }
+
+  private setAudioMusicTrack(track: MusicTrack): void {
+    const called = invokeOptional(audioManager, ['setMusicTrack', 'playMusic'], track);
+    if (called === undefined && isRecord(audioManager)) {
+      audioManager.musicTrack = track;
+    }
+  }
+
+  private loadCampaignProgress(): CampaignProgress {
+    const fallback: CampaignProgress = { schemaVersion: 1, unlockedStageIndex: 0, completedStages: [] };
+    try {
+      const raw = window.localStorage.getItem(CAMPAIGN_STORAGE_KEY);
+      if (!raw) {
+        return fallback;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (!isRecord(parsed) || parsed.schemaVersion !== 1 || typeof parsed.unlockedStageIndex !== 'number') {
+        return fallback;
+      }
+      const completed = Array.isArray(parsed.completedStages)
+        ? parsed.completedStages.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+        : [];
+      return {
+        schemaVersion: 1,
+        unlockedStageIndex: Math.max(0, Math.min(parsed.unlockedStageIndex, CAMPAIGN_STAGES.length - 1)),
+        completedStages: Array.from(new Set(completed)).sort((a, b) => a - b),
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private recordCampaignVictory(stageIndex: number): void {
+    const completed = new Set(this.campaignProgress.completedStages);
+    completed.add(stageIndex);
+    this.campaignProgress = {
+      schemaVersion: 1,
+      unlockedStageIndex: Math.min(Math.max(this.campaignProgress.unlockedStageIndex, stageIndex + 1), CAMPAIGN_STAGES.length - 1),
+      completedStages: Array.from(completed).sort((a, b) => a - b),
+    };
+    try {
+      window.localStorage.setItem(CAMPAIGN_STORAGE_KEY, JSON.stringify(this.campaignProgress));
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }
+
+  private validateSavePayload(rawJson: string): SaveSlotPayload | null {
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      if (!isRecord(parsed) || parsed.schemaVersion !== 1) {
+        return null;
+      }
+      if (typeof parsed.slotId !== 'string' || !SLOT_ID_PATTERN.test(parsed.slotId)) {
+        return null;
+      }
+      if (typeof parsed.label !== 'string' || typeof parsed.savedAt !== 'string') {
+        return null;
+      }
+      if (parsed.mode !== 'skirmish' && parsed.mode !== 'campaign' && parsed.mode !== 'tutorial' && parsed.mode !== 'hotseat') {
+        return null;
+      }
+      if (!isRecord(parsed.state) || !('players' in parsed.state) || !('tiles' in parsed.state)) {
+        return null;
+      }
+      return parsed as unknown as SaveSlotPayload;
+    } catch {
+      return null;
+    }
+  }
+
+  private extractSaveMeta(payload: SaveSlotPayload): SaveSlotMeta {
+    const stateRec = payload.state as unknown as AnyRecord;
+    return {
+      slotId: payload.slotId,
+      label: payload.label,
+      savedAt: payload.savedAt,
+      mode: payload.mode,
+      turnNumber: Number(stateRec.turnNumber ?? 1),
+      mapId: typeof stateRec.mapId === 'string' ? stateRec.mapId : DEFAULT_MAP_ID,
+    };
+  }
+}

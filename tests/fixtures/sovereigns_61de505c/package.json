@@ -1,0 +1,33 @@
+{
+  "name": "sovereigns-of-the-arcane",
+  "version": "1.0.0",
+  "description": "Sovereigns of the Arcane — Offline turn-based hexagonal fantasy strategy game built with TypeScript and Phaser 3.",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:soak": "vitest run tests/aiSoak20Seeds.test.ts",
+    "electron": "electron .",
+    "electron:start": "npm run build && electron ."
+  },
+  "dependencies": {
+    "phaser": "^3.87.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^33.2.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
+
