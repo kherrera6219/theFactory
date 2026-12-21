@@ -444,7 +444,9 @@ def test_python_wheel_unpack_and_http_provisioning_request(tmp_path: Path, monke
 
     def fake_pip_download(cmd: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str, str]:
         assert "--only-binary=:all:" in cmd
-        pip_dest = Path(cmd[cmd.index("--dest") + 1])
+        raw_dest = Path(cmd[cmd.index("--dest") + 1]).resolve()
+        rel_dest = raw_dest.relative_to(cache_root.resolve())
+        pip_dest = cache_root.resolve() / rel_dest
         pip_dest.mkdir(parents=True, exist_ok=True)
         whl_path = pip_dest / "demo_pkg-1.0.0-py3-none-any.whl"
         with zipfile.ZipFile(whl_path, "w") as zf:

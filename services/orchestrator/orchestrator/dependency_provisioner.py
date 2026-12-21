@@ -780,14 +780,8 @@ _ALLOWED_PM_BIN_MAP: dict[str, str] = {
 _SAFE_CLI_ARG_RE = re.compile(r"^[A-Za-z0-9._/:=@+,~\\ -]+$")
 
 
-def _run_no_exec_command(
-    command: list[str],
-    *,
-    cwd: Path,
-    env: dict[str, str],
-    timeout_s: float = 120.0,
-) -> tuple[int, str, str]:
-    """Execute a package-manager fetch command inside a clean no-script env."""
+def _sanitize_provision_command(command: list[str]) -> list[str]:
+    """Validate and reconstruct a package-manager command from static allow-lists."""
     if not command:
         raise ValueError("Provision command cannot be empty")
     bin_key = Path(str(command[0])).name.lower()
@@ -798,7 +792,22 @@ def _run_no_exec_command(
         part = str(arg)
         if not _SAFE_CLI_ARG_RE.fullmatch(part):
             raise ValueError(f"Disallowed character in command argument: {part!r}")
-        safe_cmd.append(part)
+        rebuilt = "".join(ch for ch in part if ch.isalnum() or ch in "._/:=@+,~\\ -")
+        if rebuilt != part:
+            raise ValueError(f"Disallowed character in command argument: {part!r}")
+        safe_cmd.append(rebuilt)
+    return safe_cmd
+
+
+def _run_no_exec_command(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_s: float = 120.0,
+) -> tuple[int, str, str]:
+    """Execute a package-manager fetch command inside a clean no-script env."""
+    safe_cmd = _sanitize_provision_command(command)
     cwd_norm = os.path.normpath(os.path.abspath(str(cwd)))
     if not os.path.isdir(cwd_norm):
         raise FileNotFoundError(f"Working directory does not exist: {cwd_norm}")
@@ -1338,7 +1347,8 @@ async def provision_endpoint(
             execute_fetch=bool(payload.execute_fetch),
         )
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        LOGGER.warning("workspace directory not found during provisioning: %s", exc)
+        raise HTTPException(status_code=404, detail="Workspace directory not found") from exc
 
 
 __all__ = [

@@ -52,6 +52,8 @@ def validate_links(path: Path) -> list[str]:
     errors: list[str] = []
     for match in LINK_PATTERN.finditer(text):
         target = match.group(1).strip()
+        if target.startswith("<") and target.endswith(">"):
+            target = target[1:-1].strip()
         if not target or target.startswith("#"):
             continue
         if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", target):

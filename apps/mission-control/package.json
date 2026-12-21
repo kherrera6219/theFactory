@@ -129,31 +129,32 @@
     "zod": "4.6.7"
   },
   "dependencies": {
-    "next": "16.4.6",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "react-syntax-highlighter": "^16.1.1",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.11.3",
-    "@lhci/cli": "^0.17.0",
-    "@playwright/test": "^1.60.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@lhci/cli": "^0.18.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "26.0.1",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/react-syntax-highlighter": "^15.5.13",
     "@types/yauzl": "^3.4.0",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "cross-env": "^7.0.3",
     "electron": "^42.11.16",
     "electron-builder": "^26.15.3",
     "esbuild": "0.28.2",
-    "jsdom": "29.1.1",
+    "jsdom": "31.3.0",
     "openapi-typescript": "^7.13.0",
     "patch-package": "^8.0.1",
     "ts-node": "^10.9.2",
     "typescript": "6.0.2",
-    "vitest": "4.1.12"
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   }
 }

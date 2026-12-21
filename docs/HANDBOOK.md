@@ -27,7 +27,7 @@ theFactory turns a request or a repository snapshot into a scoped software proje
 |---|---|---|
 | Model routing | Provider settings, role presets and overrides | Verify availability and cost with the configured provider. Planning can incur charges before a build starts. |
 | Repository modernization | Scoped imports, language routing and checks against expected behavior | Access to a source dialect does not imply the original runs. Verify parity with fixtures or an executable baseline. |
-| Local operation | Windows shell or web console backed by a container stack | Docker Desktop is still a Windows prerequisite for the documented desktop path. The [embedded engine](EMBEDDED_ENGINE_PLAN.md) is a proposal. |
+| Local operation | Windows shell or web console backed by a container stack | Docker Desktop is still a Windows prerequisite for the documented desktop path. The embedded engine remains a proposal. |
 | Quality control | Runtime checks, reports and blocked delivery states | Verify actual inputs, test scope and exported revision. A report alone cannot establish complete coverage. |
 
 ## Engineering reference

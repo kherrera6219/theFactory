@@ -951,7 +951,13 @@ async def restore_project_version(
                 "base_commit": new_ws.base_commit,
             }
         except WorkspaceError as exc:
-            restored_workspace = {"error": str(exc)}
+            LOGGER.warning(
+                "workspace restore failed for project=%s version=%s: %s",
+                safe_pid,
+                safe_vid,
+                exc,
+            )
+            restored_workspace = {"error": "Workspace restore failed"}
 
     plans = build_version_restore_plan(
         version_record=ver,

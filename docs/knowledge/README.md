@@ -1,5 +1,10 @@
 # Knowledge Lake playbooks
 
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Draft
+Audience: Maintainers, operators, and AI coding agents
+
 Repository inventory · 2026-12-20 · 49 playbooks across four draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
