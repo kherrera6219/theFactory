@@ -5,6 +5,8 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
+> **Licensing transition — 2026-12-21.** The owner approved PolyForm Noncommercial 1.0.0 for current first-party material and separate commercial licensing. See [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md). Preserve earlier MIT grants, third-party licenses, and historical notes. Future contributions use the current CLA. Existing installers need rebuilding before distribution under the new terms.
+
 > **Knowledge Lake ownership - 2026-12-21.** Codex revised 30 drafts and fixed optional lookup handling, explicit offline precedence and role-only matches. See [local test results](knowledge/V3_QC_RETEST.md). Gemini owns ingestion. Verify the deployed search paths after rollout. No publication or stack restart was performed.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.

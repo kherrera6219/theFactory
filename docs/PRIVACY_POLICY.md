@@ -1,7 +1,7 @@
 # Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)
 
-Document version: 2026.03.29  
-Last updated: 2026-03-29  
+Document version: 2026.12.21  
+Last updated: 2026-12-21  
 Status: Draft; legal review required  
 Audience: Operators, maintainers, legal reviewers, and compliance reviewers
 
@@ -12,7 +12,7 @@ This document describes how theFactory handles data collected and processed by i
 
 This policy applies to:
 - Operators running theFactory on self-hosted infrastructure
-- Developers contributing to the open-source codebase
+- Developers contributing to the source-available codebase
 - Any entity integrating with the theFactory API
 
 ---
