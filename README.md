@@ -4,7 +4,7 @@
 
 **Build, change and port software from a reviewed statement of work.**
 
-Import a ZIP or start with a request. Review the scope, choose a model provider and inspect the generated files and test evidence before accepting delivery. The v2.5.0 registry defines 70 roles, 20 target languages, and a governed 96-playbook Knowledge Lake.
+Import a ZIP or start with a request. Review the scope, choose a model provider and inspect the generated files and test evidence before accepting delivery. The v2.5.0 registry defines 70 roles, 20 target languages, and a governed 500-playbook Knowledge Lake across 33 packs.
 
 [![Release](https://img.shields.io/badge/release-v2.5.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
@@ -12,7 +12,7 @@ Import a ZIP or start with a request. Review the scope, choose a model provider 
 [![Coverage](https://img.shields.io/badge/coverage%20gate-80%25%2B-2563eb)](docs/TESTING_QUALITY_GATES.md)
 [![Agents](https://img.shields.io/badge/agents-70%20zero--idle-0d9488)](#the-70-agent-fleet--4-tier-model-routing)
 [![Languages](https://img.shields.io/badge/languages-20%20verified-0d9488)](docs/LANGUAGE_MATURITY.md)
-[![Knowledge Lake](https://img.shields.io/badge/Knowledge%20Lake-96%20playbooks%20%C2%B7%207%20packs-0284c7)](#governed-knowledge-lake--96-playbook-library)
+[![Knowledge Lake](https://img.shields.io/badge/Knowledge%20Lake-500%20playbooks%20%C2%B7%2033%20packs-0284c7)](#governed-knowledge-lake--500-playbook-library)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)](pyproject.toml)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -21,7 +21,7 @@ Import a ZIP or start with a request. Review the scope, choose a model provider 
 
 <br/>
 
-**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--96-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
+**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
 
 <br/>
 
@@ -65,6 +65,7 @@ The results below describe specific runs. See [benchmark methodology](docs/engin
 | **20-Language Live Specialist Validation** | **`20/20`** languages `COMPLETE` with contract-oracle equivalence `PASS` | [`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md) |
 | **Brownfield modernization** | **`7/7`** honest live passes (`2026-12-21`, incl. `12/12` Go port equivalence and `7/7` Express/Node `npm` provisioning). | [Dated scorecard](docs/evidence/brownfield_benchmark_2026-12-21.json) |
 | **Complex multi-file regression** | The 58-file TypeScript/Phaser fixture preserves a prior blocked mission for regression testing. | [Fixture and limitations](tests/fixtures/sovereigns_61de505c/README.md) |
+| **Automated Test & Coverage Gates** | **`2,916`** Python tests (`86.1%` line / `73.0%` branch, **`29/29`** critical-module gates) + **`307+`** Mission Control Vitest + Playwright & Electron E2E + Lighthouse CI | [`docs/TESTING_QUALITY_GATES.md`](docs/TESTING_QUALITY_GATES.md) |
 | **Release checks** | Review the candidate evidence for tests, packaging, recovery and delivery. | [Acceptance worksheet](docs/engineering-drafts/QUALIFICATION.md) |
 
 > [!NOTE]
@@ -112,26 +113,23 @@ Open **[http://localhost:3100](http://localhost:3100)** once containers report h
 
 ---
 
-## Governed Knowledge Lake & 96-Playbook Library
+## Governed Knowledge Lake & 500-Playbook Library
 
-theFactory `v2.5.0` introduces an additive, immutable **Knowledge Lake Pack** system (`V015_knowledge_packs.sql`) alongside the existing `mission_knowledge` store. All **96 curated engineering playbooks** live inside the repository across **7 versioned packs** and follow a strict local-first review workflow before agents can retrieve them.
+theFactory `v2.5.0` ships an additive, immutable **Knowledge Lake Pack** system (`V015_knowledge_packs.sql`) alongside the existing `mission_knowledge` store. All **500 curated engineering playbooks** live inside the repository across **33 versioned packs** (`phase-01`–`phase-33`) and follow a strict local-first review workflow before agents can retrieve them.
 
-| Pack | Focus | Playbooks |
-|---|---|---:|
-| **`phase-01`** | Planning, user stories, metrics, boundaries & acceptance | `12` |
-| **`phase-02`** | Build reliability, TypeScript/Vite/Phaser, Docker & recovery | `12` |
-| **`phase-03`** | Vector retrieval (Qdrant/Milvus/Neo4j), provenance & prompt caching | `8` |
-| **`phase-04`** | Legacy modernization & migration playbooks | `17` |
-| **`phase-05`** | Enterprise engineering, security & compliance | `15` |
-| **`phase-06`** | Product design, UX & entertainment | `19` |
-| **`phase-07`** | Additional specialist languages | `13` |
+| Series | Packs | Focus | Playbooks |
+|---|---:|---|---:|
+| **V1 · Core Foundations** | `phase-01`–`phase-07` | Planning, build reliability, vector retrieval & caching, legacy modernization, enterprise security/compliance, UX/game dev, specialist languages | `96` |
+| **V2 · Operations, Legacy & Governance** | `phase-08`–`phase-18` | Expanded operational, migration, equivalence, cutover, integration, governance, and orchestration guides | `154` |
+| **V3 · Enterprise Engineering** | `phase-19`–`phase-33` | Architecture patterns, frameworks/SDKs, DB optimization, enterprise apps (ERP/CRM/multitenancy), cybersecurity, NIST/FedRAMP/STIGs, COBOL/Fortran modernization, cloud/networking, UI/UX, game dev, mobile, performance, AI orchestration, PM/BA, enterprise docs | `250` |
+| **Total Catalog** | **`33` packs** | Full-lifecycle engineering guidance across all 70 roles | **`500`** |
 
 - **Governed publication lifecycle:** `preview` (offline, 0 DB writes, `$0.00`) → `stage` draft → `approve` exact SHA-256 digest → `publish` with optimistic generation locking, plus `rollback` and instant `revoke` (bumps `auth_epoch` and flags pinned mission snapshots).
-- **Durable multi-store mirroring:** Background worker claims jobs atomically with `FOR UPDATE SKIP LOCKED` (`state='leased'`), reclaims expired leases, reuses precomputed vectors via `EmbeddingReuseCache` across Qdrant and Milvus, and verifies read-back before marking jobs `verified`.
-- **Hybrid failover & snapshot pinning:** Retrieval serves through `ScopedResultCache` and Qdrant → Milvus → PostgreSQL RRF fallback. PM intake and CEO delegation pin an immutable `knowledge_snapshot` prior to `FETCH`, injecting complete playbooks without mid-document clipping.
-- **Operator UI:** Manage packs, scope (`organization` / `project`), owner, preview diffs, revisions, mirror jobs, and test queries from **Mission Control → `/databases`**.
+- **Active codegen & repair injection:** PM intake and CEO delegation pin an immutable `knowledge_snapshot` prior to `FETCH`, injecting complete playbooks into specialist codegen (`stable_prefix` / `systemInstruction`) and autonomous QC/security repair prompts without mid-document clipping.
+- **Durable multi-store mirroring & chunked full-text search:** Heading-aware Markdown chunking feeds PostgreSQL `search_tsv` GIN full-text search alongside Qdrant, Milvus, Neo4j, and Sigma mirrors. Background workers claim jobs atomically with `FOR UPDATE SKIP LOCKED` (`state='leased'`), reclaim expired leases, reuse precomputed `gemini-embedding-2` vectors via `EmbeddingReuseCache` across Qdrant and Milvus, and verify read-back before marking jobs `verified`.
+- **Hybrid failover & custom `.zip` pack uploads:** Retrieval serves through `ScopedResultCache` with Qdrant → Milvus → PostgreSQL RRF fallback (and configurable `KNOWLEDGE_LAKE_KEYWORD_SCAN_LIMIT`, default `2000`, for legacy keyword fallback). Upload custom `.zip` packs directly from **Mission Control → `/databases`** (`POST /v1/knowledge-packs/upload`) into the persistent `knowledge-packs-data` volume, and manage scope (`organization` / `project`), owner, preview diffs, revisions, mirror jobs, and test queries in one console.
 
-Browse all 96 playbooks in [`docs/knowledge/README.md`](docs/knowledge/README.md) or inspect the architecture in [`knowledge/INGESTION_DESIGN.md`](knowledge/INGESTION_DESIGN.md).
+Browse all 500 playbooks in [`docs/knowledge/README.md`](docs/knowledge/README.md) or inspect the architecture in [`knowledge/INGESTION_DESIGN.md`](knowledge/INGESTION_DESIGN.md).
 
 ---
 
@@ -366,8 +364,9 @@ Available as both the standalone Windows desktop app and web console at `http://
 
 ---
 
-## Enterprise Security & Topologies
+## Enterprise Security, Resilience & Topologies
 
+- **Standardized Local-First Error Handling & Recovery:** Shared [`shared_runtime/http_errors.py`](shared_runtime/http_errors.py) handlers across all **9 FastAPI services** propagate `X-Correlation-Id`, redact recognized `PROVIDER_API_KEY`/PII tokens (`pii_guard.py`), hide stack traces behind `FACTORY-UNEXPECTED-001`, and preserve structured errors through `api-gateway`. Mission Control adds `global-error.tsx`/`error.tsx` boundaries, `GET /api/health`, `504` non-SSE proxy timeouts, normalized network error cards, and Electron renderer/child-process crash recovery alongside `sandbox-browser` desktop packaging.
 - **Zero-Trust OIDC & mTLS:** Strict claims (`sub`, `iss`, `aud`, `tenant_id`/`tid`) via `OIDC_STRICT_CLAIMS=true` and optional mutual TLS between `api-gateway`, `orchestrator`, and `sandbox-runner`. See [`.env.enterprise.example`](.env.enterprise.example).
 - **Local Console Origin Guard:** [`apps/mission-control/proxy.ts`](apps/mission-control/proxy.ts) rejects DNS-rebound `Host` headers (`421`) and cross-site/foreign-`Origin` requests (`403`). The Windows desktop app enforces a per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`).
 - **Signed Artifacts:** Export `git apply`-ready `.patch` diffs, SHA-256 `.zip` bundles, and `ECDSA-P256-SHA256`-signed CycloneDX 1.5 SBOMs bound to the artifact digest.
@@ -411,7 +410,7 @@ theFactory now uses a **task-oriented, CI-validated documentation framework** de
 - **[`docs/HANDBOOK.md`](docs/HANDBOOK.md)** — Primary entry point organized by operator task (*"I want to…"*) and a 17-area engineering reference matrix.
 - **[`docs/engineering-drafts/`](docs/engineering-drafts/)** — Modular, source-anchored guides covering installation, operation, architecture, 70 roles, routing, data flows, security, benchmarks, configuration, and troubleshooting.
 - **[`docs/setup/README.md`](docs/setup/README.md)** — Linear 7-guide onboarding path from fresh clone and secrets through stack verification and Windows packaging.
-- **[`docs/knowledge/README.md`](docs/knowledge/README.md)** — Catalog of all 96 Knowledge Lake playbooks sharing one Markdown source with the pack importer.
+- **[`docs/knowledge/README.md`](docs/knowledge/README.md)** — Catalog of all 500 Knowledge Lake playbooks across 33 packs sharing one Markdown source with the pack importer.
 - **Automated quality gate** — `scripts/validate_documentation.py` runs in CI to validate metadata headers, internal Markdown links, docstring coverage, migration guides, and architecture diagrams.
 
 ### Core Guides
@@ -420,7 +419,7 @@ theFactory now uses a **task-oriented, CI-validated documentation framework** de
 |---|---|
 | [**Engineering handbook**](docs/HANDBOOK.md) | Choose a task, review architecture, follow a mission or troubleshoot an installation |
 | [**`docs/setup/README.md`**](docs/setup/README.md) | Step-by-step setup guide from GitHub clone to first mission |
-| [**`docs/knowledge/README.md`**](docs/knowledge/README.md) | Catalog of all 96 curated Knowledge Lake playbooks across 7 packs |
+| [**`docs/knowledge/README.md`**](docs/knowledge/README.md) | Catalog of all 500 curated Knowledge Lake playbooks across 33 packs |
 | [**`docs/ARCHITECTURE.md`**](docs/ARCHITECTURE.md) | System architecture, data stores, and service boundaries |
 | [**`docs/MISSION_FLOW_V2.md`**](docs/MISSION_FLOW_V2.md) | 11-phase lifecycle state machine & recovery semantics |
 | [**`docs/LANGUAGE_MATURITY.md`**](docs/LANGUAGE_MATURITY.md) | 20-language live verification & maturity scorecard |
