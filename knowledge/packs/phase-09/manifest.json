@@ -1,0 +1,207 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P9-01",
+      "file": "P9-01-zip-inventory.md",
+      "agents": [
+        "46",
+        "39",
+        "05"
+      ],
+      "source": "Python • zipfile",
+      "url": "https://docs.python.org/3/library/zipfile.html",
+      "library": "discovery_zip_inventory",
+      "summary": "List ZIP entries before extraction. Preserve each member’s ordinal, raw name, sizes, compression method and file type. Reject unsafe paths and ambiguous collisions. Limit expanded bytes and member counts under the local intake policy. Keep the original archive read-only.",
+      "deliverable": "Archive inventory and rejected member report"
+    },
+    {
+      "id": "P9-02",
+      "file": "P9-02-snapshot.md",
+      "agents": [
+        "07",
+        "46",
+        "61"
+      ],
+      "source": "GitHub • Downloading source code archives",
+      "url": "https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives",
+      "library": "discovery_snapshot",
+      "summary": "Record whether an intake is a Git snapshot, branch ZIP, tag export, source distribution or packaged release. Preserve the supplied archive digest and any independently confirmed commit identity. Treat the exact release relationship as unknown until corroborated.",
+      "deliverable": "Source identity and release confidence record"
+    },
+    {
+      "id": "P9-03",
+      "file": "P9-03-gitlinks.md",
+      "agents": [
+        "07",
+        "39",
+        "46"
+      ],
+      "source": "Git • Submodules",
+      "url": "https://git-scm.com/docs/gitsubmodules",
+      "library": "discovery_gitlinks",
+      "summary": "Map each submodule declaration to its gitlink commit and the supplied directory inventory. The URL in .gitmodules describes a location. A gitlink in the parent tree records the expected commit. Neither proves that the child content is present.",
+      "deliverable": "Submodule dependency and missing snapshot map"
+    },
+    {
+      "id": "P9-04",
+      "file": "P9-04-lfs.md",
+      "agents": [
+        "39",
+        "42",
+        "43",
+        "46"
+      ],
+      "source": "GitHub • Git Large File Storage",
+      "url": "https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage",
+      "library": "discovery_lfs",
+      "summary": "Detect Git LFS pointer stubs in a repository export. Record the object identifier, expected byte count and affected consumers. Check that each required image, audio file or model contains the actual object before treating the asset inventory as complete.",
+      "deliverable": "Missing binary asset register"
+    },
+    {
+      "id": "P9-05",
+      "file": "P9-05-language-evidence.md",
+      "agents": [
+        "61",
+        "62",
+        "46"
+      ],
+      "source": "GitHub Linguist • Language detection",
+      "url": "https://github.com/github-linguist/linguist/blob/main/docs/how-linguist-works.md",
+      "library": "discovery_language_evidence",
+      "summary": "Use language detection as a discovery hint. Classify source, generated files, vendor trees, documentation and data separately. Tie language claims to an executable target or workflow. Preserve uncertain file types and conflicting evidence instead of forcing one repository-wide language.",
+      "deliverable": "Target-to-language confidence matrix"
+    },
+    {
+      "id": "P9-06",
+      "file": "P9-06-cobol-dialect.md",
+      "agents": [
+        "63",
+        "61",
+        "46"
+      ],
+      "source": "GnuCOBOL • Compiler manual",
+      "url": "https://gnucobol.sourceforge.io/doc/gnucobol.html",
+      "library": "discovery_cobol_dialect",
+      "summary": "Identify the COBOL compiler family, source form, in-file directives and copybook search assumptions before interpreting a program. Preserve original column positions. Fixed-format and free-format sources may coexist. A compatible parser does not prove the original vendor dialect.",
+      "deliverable": "COBOL dialect confidence and copybook inventory"
+    },
+    {
+      "id": "P9-07",
+      "file": "P9-07-fortran-flags.md",
+      "agents": [
+        "64",
+        "61",
+        "46"
+      ],
+      "source": "GNU Fortran • Dialect options",
+      "url": "https://gcc.gnu.org/onlinedocs/gfortran/Fortran-Dialect-Options.html",
+      "library": "discovery_fortran_flags",
+      "summary": "Inventory Fortran source form, significant line length, default kind flags and accepted extensions from original compiler records. File extensions offer clues but flags can override source form. Identify modules and include dependencies before proposing numerical translation.",
+      "deliverable": "Fortran compilation profile and module prerequisites"
+    },
+    {
+      "id": "P9-08",
+      "file": "P9-08-git-attributes.md",
+      "agents": [
+        "07",
+        "47",
+        "46"
+      ],
+      "source": "Git • gitattributes",
+      "url": "https://git-scm.com/docs/gitattributes",
+      "library": "discovery_git_attributes",
+      "summary": "Read .gitattributes alongside the supplied bytes. Record text, eol, working-tree-encoding and filter declarations by path. Distinguish repository blobs from checkout representations. Preserve byte-sensitive records before decoding, newline conversion or reformatting.",
+      "deliverable": "Checkout and byte-preservation inventory"
+    },
+    {
+      "id": "P9-09",
+      "file": "P9-09-protobuf-inputs.md",
+      "agents": [
+        "44",
+        "59",
+        "39"
+      ],
+      "source": "Protocol Buffers • proto3 language guide",
+      "url": "https://protobuf.dev/programming-guides/proto3/",
+      "library": "discovery_protobuf_inputs",
+      "summary": "Map generated Protocol Buffers classes to their .proto schemas, imported definitions, compiler version and language plugins. Separate checked-in generated output from editable source. Identify the schema owners and unresolved imports before parallel changes begin.",
+      "deliverable": "Schema-to-generated-output map"
+    },
+    {
+      "id": "P9-10",
+      "file": "P9-10-maven-structure.md",
+      "agents": [
+        "26",
+        "39",
+        "46"
+      ],
+      "source": "Apache Maven • Introduction to the POM",
+      "url": "https://maven.apache.org/guides/introduction/introduction-to-the-pom.html",
+      "library": "discovery_maven_structure",
+      "summary": "Distinguish Maven aggregation from inheritance. Inventory root and child POMs, declared modules, parent coordinates, relative paths and active profile assumptions. A module listed in a reactor can inherit settings from an entirely different parent.",
+      "deliverable": "Reactor graph and parent resolution inventory"
+    },
+    {
+      "id": "P9-11",
+      "file": "P9-11-msbuild-imports.md",
+      "agents": [
+        "27",
+        "48",
+        "46"
+      ],
+      "source": "Microsoft • Customize the build by folder",
+      "url": "https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory",
+      "library": "discovery_msbuild_imports",
+      "summary": "Inventory MSBuild project imports and ancestor Directory.Build.props and Directory.Build.targets files. Preserve directory relationships. Identify missing shared defaults, conditional imports and toolchain assumptions before treating a copied project folder as a complete solution.",
+      "deliverable": "Project import chain and missing property inventory"
+    },
+    {
+      "id": "P9-12",
+      "file": "P9-12-cmake-presets.md",
+      "agents": [
+        "20",
+        "21",
+        "09",
+        "48"
+      ],
+      "source": "CMake • Presets manual",
+      "url": "https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html",
+      "library": "discovery_cmake_presets",
+      "summary": "Read CMakePresets.json and any authorized CMakeUserPresets.json as configuration data. Resolve include and inheritance relationships, configure preset references, generator, toolchain file and target platform. Preserve missing user-specific settings as prerequisites.",
+      "deliverable": "Preset inheritance and SDK prerequisite table"
+    },
+    {
+      "id": "P9-13",
+      "file": "P9-13-python-entrypoints.md",
+      "agents": [
+        "14",
+        "39",
+        "59"
+      ],
+      "source": "Python Packaging • Entry points specification",
+      "url": "https://packaging.python.org/en/latest/specifications/entry-points/",
+      "library": "discovery_python_entrypoints",
+      "summary": "Recover Python command names and plugin registrations from entry point metadata. Map each group and name to its module and optional object reference. Separate an installed console script from a package module, a standalone file and a plugin loaded by another application.",
+      "deliverable": "Command and plugin entry-point inventory"
+    },
+    {
+      "id": "P9-14",
+      "file": "P9-14-satellite-resources.md",
+      "agents": [
+        "27",
+        "53",
+        "48"
+      ],
+      "source": ".NET • Packaging and deploying resources",
+      "url": "https://learn.microsoft.com/en-us/dotnet/core/extensions/package-and-deploy-resources",
+      "library": "discovery_satellite_resources",
+      "summary": "Inventory .NET neutral resources, culture-specific resource files and satellite assemblies. Map source resources to expected delivery paths and fallback behavior. A working default language can conceal a missing translation assembly.",
+      "deliverable": "Culture coverage and missing resource map"
+    }
+  ]
+}

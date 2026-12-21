@@ -1,0 +1,207 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P8-01",
+      "file": "P8-01-ts-resolution.md",
+      "agents": [
+        "15",
+        "39",
+        "41"
+      ],
+      "source": "TypeScript • traceResolution",
+      "url": "https://www.typescriptlang.org/tsconfig/traceResolution.html",
+      "library": "production_ts_resolution",
+      "summary": "For TS2307, capture the importing file, literal specifier, effective TypeScript configuration and first failed lookup. Trace resolution inside the failing workspace with its pinned compiler. Establish whether the runtime package, declaration entry or local path is missing before assigning a repair.",
+      "deliverable": "Module resolution decision record"
+    },
+    {
+      "id": "P8-02",
+      "file": "P8-02-node-exports.md",
+      "agents": [
+        "15",
+        "39",
+        "48"
+      ],
+      "source": "Node.js • Packages",
+      "url": "https://nodejs.org/api/packages.html",
+      "library": "production_node_exports",
+      "summary": "When Node reports ERR_PACKAGE_PATH_NOT_EXPORTED, check the public package exports and selected import or require condition. File presence alone cannot establish an allowed subpath. Verify the actual runtime entry and module format independently from TypeScript.",
+      "deliverable": "Public entry and module-format matrix"
+    },
+    {
+      "id": "P8-03",
+      "file": "P8-03-npm-explain.md",
+      "agents": [
+        "39",
+        "15",
+        "08"
+      ],
+      "source": "npm v11 • npm explain",
+      "url": "https://docs.npmjs.com/cli/v11/commands/npm-explain/",
+      "library": "production_npm_explain",
+      "summary": "Use npm explain to trace an installed package back to its dependents. For duplicate versions, inspect each installed path and its version constraints. Distinguish a valid transitive requirement from an unintended direct dependency or workspace mismatch.",
+      "deliverable": "Dependency ancestry and change proposal"
+    },
+    {
+      "id": "P8-04",
+      "file": "P8-04-npm-artifact.md",
+      "agents": [
+        "11",
+        "15",
+        "39"
+      ],
+      "source": "npm v11 • npm pack",
+      "url": "https://docs.npmjs.com/cli/v11/commands/npm-pack/",
+      "library": "production_npm_artifact",
+      "summary": "Compare the intended npm release inventory with the actual tarball. Inspect entry points, declarations, assets and exclusion rules. Validate a clean consumer using only the packaged artifact. Keep publication separate from this local inspection.",
+      "deliverable": "Expected and actual package inventory"
+    },
+    {
+      "id": "P8-05",
+      "file": "P8-05-path-case.md",
+      "agents": [
+        "15",
+        "48",
+        "41"
+      ],
+      "source": "TypeScript • forceConsistentCasingInFileNames",
+      "url": "https://www.typescriptlang.org/tsconfig/forceConsistentCasingInFileNames.html",
+      "library": "production_path_case",
+      "summary": "Compare every import path with the recorded spelling in the source tree. Enable consistent casing checks in the relevant TypeScript project and verify a clean checkout on the target filesystem. Check assets and generated references independently.",
+      "deliverable": "Cross-platform path discrepancy list"
+    },
+    {
+      "id": "P8-06",
+      "file": "P8-06-stale-output.md",
+      "agents": [
+        "15",
+        "41",
+        "11"
+      ],
+      "source": "TypeScript • noEmitOnError",
+      "url": "https://www.typescriptlang.org/tsconfig/noEmitOnError.html",
+      "library": "production_stale_output",
+      "summary": "Use noEmitOnError when the compiler must withhold output on errors. Previously emitted JavaScript can still exist. Isolate candidate output by revision, check compiler exit status and ensure the tested files were produced by that successful build.",
+      "deliverable": "Revision-to-output verification receipt"
+    },
+    {
+      "id": "P8-07",
+      "file": "P8-07-response-inventory.md",
+      "agents": [
+        "41",
+        "12",
+        "50",
+        "10"
+      ],
+      "source": "JSON Schema • Object",
+      "url": "https://json-schema.org/understanding-json-schema/reference/object",
+      "library": "production_response_inventory",
+      "summary": "Validate the response structure and the requested file inventory as separate checks. In JSON Schema, declaring properties does not require them. Compare expected and returned canonical paths, reject duplicates and isolate unverified fragments before deciding which files to regenerate.",
+      "deliverable": "File inventory and recovery decision"
+    },
+    {
+      "id": "P8-08",
+      "file": "P8-08-repair-diff.md",
+      "agents": [
+        "41",
+        "07",
+        "50"
+      ],
+      "source": "Git • git diff",
+      "url": "https://git-scm.com/docs/git-diff",
+      "library": "production_repair_diff",
+      "summary": "Keep the last accepted release separate from the best repair candidate. Compare each patch against its exact parent with Git diff and the same checks. Retain progress in isolated staging only when evidence improves without introducing a regression.",
+      "deliverable": "Candidate comparison and rollback record"
+    },
+    {
+      "id": "P8-09",
+      "file": "P8-09-parallel-worktrees.md",
+      "agents": [
+        "07",
+        "12",
+        "44",
+        "41"
+      ],
+      "source": "Git • git worktree",
+      "url": "https://git-scm.com/docs/git-worktree",
+      "library": "production_parallel_worktrees",
+      "summary": "Use separate Git worktrees or equivalent isolated candidate directories for independent repairs. Pin the same starting commit, assign file ownership and serialize integration. Linked worktrees share repository state and are not a security sandbox.",
+      "deliverable": "Worker ownership and integration log"
+    },
+    {
+      "id": "P8-10",
+      "file": "P8-10-bisect-regression.md",
+      "agents": [
+        "07",
+        "10",
+        "41"
+      ],
+      "source": "Git • git bisect",
+      "url": "https://git-scm.com/docs/git-bisect",
+      "library": "production_bisect_regression",
+      "summary": "Use Git bisect only after establishing a repeatable good and bad outcome. Freeze fixtures, tools and environment. Mark untestable revisions as skipped. Report a range when skipped revisions prevent identifying a single change.",
+      "deliverable": "Regression interval with endpoint evidence"
+    },
+    {
+      "id": "P8-11",
+      "file": "P8-11-retry-budget.md",
+      "agents": [
+        "03",
+        "04",
+        "41"
+      ],
+      "source": "Google SRE • Addressing cascading failures",
+      "url": "https://sre.google/sre-book/addressing-cascading-failures/",
+      "library": "production_retry_budget",
+      "summary": "Set one shared retry and spend budget across nested calls. Retry transient failures with bounded backoff. For a deterministic QC blocker, require a relevant change before another paid attempt. Preserve retry history when a mission resumes.",
+      "deliverable": "Retry decision, spend and blocker history"
+    },
+    {
+      "id": "P8-12",
+      "file": "P8-12-pytest-collection.md",
+      "agents": [
+        "10",
+        "14",
+        "41"
+      ],
+      "source": "pytest • Invocation and usage",
+      "url": "https://docs.pytest.org/en/stable/how-to/usage.html",
+      "library": "production_pytest_collection",
+      "summary": "Use pytest collection output to verify which tests the runner discovered. Compare expected node IDs, parametrized cases, configuration and selection filters before interpreting a passing run. Separate collection failures, deselection, skips and execution results.",
+      "deliverable": "Collection inventory and coverage reconciliation"
+    },
+    {
+      "id": "P8-13",
+      "file": "P8-13-browser-retries.md",
+      "agents": [
+        "10",
+        "41",
+        "49"
+      ],
+      "source": "Playwright • Retries",
+      "url": "https://playwright.dev/docs/test-retries",
+      "library": "production_browser_retries",
+      "summary": "Keep Playwright first-attempt and retry outcomes separate. A pass after a failure is flaky. Account for worker replacement, repeated setup and external state. Preserve the first failure evidence before deciding whether a retry supports release.",
+      "deliverable": "First-pass, flaky and failed outcome report"
+    },
+    {
+      "id": "P8-14",
+      "file": "P8-14-build-parity.md",
+      "agents": [
+        "11",
+        "07",
+        "60"
+      ],
+      "source": "Reproducible Builds • Definitions",
+      "url": "https://reproducible-builds.org/docs/definition/",
+      "library": "production_build_parity",
+      "summary": "Define source, build instructions, environment and the exact artifacts being compared. Build twice in clean isolated locations. Compare bytes or cryptographic digests for every named output. Keep functional equivalence separate from byte-for-byte reproducibility.",
+      "deliverable": "Rebuild environment and artifact comparison"
+    }
+  ]
+}

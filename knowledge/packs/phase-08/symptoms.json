@@ -1,0 +1,92 @@
+{
+  "pack": "phase-08",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Regression questions used during editing. Expect the intended document among the first three. Use separate unseen questions for qualification.",
+  "queries": [
+    {
+      "agent": "15",
+      "query": "The library loads at runtime but the compiler cannot find its declarations",
+      "expected_id": "P8-01",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "The package is present but importing a private subpath fails",
+      "expected_id": "P8-02",
+      "top_k": 3
+    },
+    {
+      "agent": "39",
+      "query": "Two copies of one dependency appear in the installed tree",
+      "expected_id": "P8-03",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "The published archive is missing a declaration used locally",
+      "expected_id": "P8-04",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "File names differ only by uppercase letters after moving from Windows",
+      "expected_id": "P8-05",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Preview opens the previous build even after compiler failure",
+      "expected_id": "P8-06",
+      "top_k": 3
+    },
+    {
+      "agent": "41",
+      "query": "Only two of three requested files came back from generation",
+      "expected_id": "P8-07",
+      "top_k": 3
+    },
+    {
+      "agent": "41",
+      "query": "Some errors disappeared but the environment blocker remains. Can we keep the fixes?",
+      "expected_id": "P8-08",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Two simultaneous workers edited one shared contract",
+      "expected_id": "P8-09",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Find the first bad revision when intermediate builds fail",
+      "expected_id": "P8-10",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "We keep paying for the same repair every time we resume",
+      "expected_id": "P8-11",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "A passing test run suddenly has fewer collected cases",
+      "expected_id": "P8-12",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "First attempt failed but a fresh browser worker passed",
+      "expected_id": "P8-13",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "The installers behave identically but their bytes differ",
+      "expected_id": "P8-14",
+      "top_k": 3
+    }
+  ]
+}

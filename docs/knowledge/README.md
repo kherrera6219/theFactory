@@ -1,13 +1,13 @@
 # Knowledge Lake playbooks
 
-See the [seven-phase build plan](PLAYBOOK_BUILD_PLAN.md) and [96-source checklist](theFactory-Knowledge-Phases.csv) for planned coverage and instructions for Gemini.
+See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
 
 Document version: 2026.12.21
 Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-21 · 96 playbooks across seven draft packs
+Repository inventory · 2026-12-21 · 124 playbooks across nine draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -22,6 +22,8 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 5. Enterprise engineering | [knowledge/packs/phase-05/](../../knowledge/packs/phase-05/) | [manifest.json](../../knowledge/packs/phase-05/manifest.json) | 15 | draft_for_review |
 | 6. Product design and entertainment | [knowledge/packs/phase-06/](../../knowledge/packs/phase-06/) | [manifest.json](../../knowledge/packs/phase-06/manifest.json) | 19 | draft_for_review |
 | 7. Additional specialist languages | [knowledge/packs/phase-07/](../../knowledge/packs/phase-07/) | [manifest.json](../../knowledge/packs/phase-07/manifest.json) | 13 | draft_for_review |
+| 8. Production build diagnosis and repair | [knowledge/packs/phase-08/](../../knowledge/packs/phase-08/) | [manifest.json](../../knowledge/packs/phase-08/manifest.json) | 14 | draft_for_review |
+| 9. Legacy repository discovery | [knowledge/packs/phase-09/](../../knowledge/packs/phase-09/) | [manifest.json](../../knowledge/packs/phase-09/manifest.json) | 14 | draft_for_review |
 
 ## How to use these copies
 
@@ -35,6 +37,8 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-04 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-05 --check-acceptance knowledge/packs/phase-05/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-06 --check-acceptance knowledge/packs/phase-06/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-07 --check-acceptance knowledge/packs/phase-07/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-08 --check-acceptance knowledge/packs/phase-08/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-09 --check-acceptance knowledge/packs/phase-09/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -188,3 +192,45 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P7-11 | [Preserve Wolfram evaluation order and exact arithmetic](../../knowledge/packs/phase-07/P7-11-wolfram-rules.md) | 35 | [Wolfram Language • Documentation](<https://reference.wolfram.com/language/>) |
 | P7-12 | [Pin GHC language extensions and warning behavior](../../knowledge/packs/phase-07/P7-12-ghc-warnings.md) | 37 | [Haskell • GHC user guide](<https://ghc.gitlab.haskell.org/ghc/doc/users_guide/>) |
 | P7-13 | [Protect OCaml module boundaries with variant tests](../../knowledge/packs/phase-07/P7-13-ocaml-modules.md) | 38 | [OCaml • Documentation](<https://ocaml.org/docs>) |
+
+## Phase 8 · Production build diagnosis and repair
+
+[Pack guide](../../knowledge/packs/phase-08/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P8-01 | [Diagnose TS2307 for an installed TypeScript dependency](../../knowledge/packs/phase-08/P8-01-ts-resolution.md) | 15, 39, 41 | [TypeScript • traceResolution](<https://www.typescriptlang.org/tsconfig/traceResolution.html>) |
+| P8-02 | [Resolve a Node package that exists but cannot load](../../knowledge/packs/phase-08/P8-02-node-exports.md) | 15, 39, 48 | [Node.js • Packages](<https://nodejs.org/api/packages.html>) |
+| P8-03 | [Find why two dependency versions are installed](../../knowledge/packs/phase-08/P8-03-npm-explain.md) | 39, 15, 08 | [npm v11 • npm explain](<https://docs.npmjs.com/cli/v11/commands/npm-explain/>) |
+| P8-04 | [Check what an npm package actually ships](../../knowledge/packs/phase-08/P8-04-npm-artifact.md) | 11, 15, 39 | [npm v11 • npm pack](<https://docs.npmjs.com/cli/v11/commands/npm-pack/>) |
+| P8-05 | [Catch Windows-to-Linux filename case drift](../../knowledge/packs/phase-08/P8-05-path-case.md) | 15, 48, 41 | [TypeScript • forceConsistentCasingInFileNames](<https://www.typescriptlang.org/tsconfig/forceConsistentCasingInFileNames.html>) |
+| P8-06 | [Prevent stale emitted files from passing a failed build](../../knowledge/packs/phase-08/P8-06-stale-output.md) | 15, 41, 11 | [TypeScript • noEmitOnError](<https://www.typescriptlang.org/tsconfig/noEmitOnError.html>) |
+| P8-07 | [Recover useful files from an incomplete generation](../../knowledge/packs/phase-08/P8-07-response-inventory.md) | 41, 12, 50, 10 | [JSON Schema • Object](<https://json-schema.org/understanding-json-schema/reference/object>) |
+| P8-08 | [Retain measurable repair progress without shipping a broken build](../../knowledge/packs/phase-08/P8-08-repair-diff.md) | 41, 07, 50 | [Git • git diff](<https://git-scm.com/docs/git-diff>) |
+| P8-09 | [Isolate parallel repairs and reconcile their changes](../../knowledge/packs/phase-08/P8-09-parallel-worktrees.md) | 07, 12, 44, 41 | [Git • git worktree](<https://git-scm.com/docs/git-worktree>) |
+| P8-10 | [Find the earliest reproducible regression](../../knowledge/packs/phase-08/P8-10-bisect-regression.md) | 07, 10, 41 | [Git • git bisect](<https://git-scm.com/docs/git-bisect>) |
+| P8-11 | [Stop repeated paid repair attempts on mission resume](../../knowledge/packs/phase-08/P8-11-retry-budget.md) | 03, 04, 41 | [Google SRE • Addressing cascading failures](<https://sre.google/sre-book/addressing-cascading-failures/>) |
+| P8-12 | [Detect missing tests before treating a suite as green](../../knowledge/packs/phase-08/P8-12-pytest-collection.md) | 10, 14, 41 | [pytest • Invocation and usage](<https://docs.pytest.org/en/stable/how-to/usage.html>) |
+| P8-13 | [Report flaky browser tests without hiding the first failure](../../knowledge/packs/phase-08/P8-13-browser-retries.md) | 10, 41, 49 | [Playwright • Retries](<https://playwright.dev/docs/test-retries>) |
+| P8-14 | [Compare two builds before claiming reproducibility](../../knowledge/packs/phase-08/P8-14-build-parity.md) | 11, 07, 60 | [Reproducible Builds • Definitions](<https://reproducible-builds.org/docs/definition/>) |
+
+## Phase 9 · Legacy repository discovery
+
+[Pack guide](../../knowledge/packs/phase-09/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P9-01 | [Inventory ZIP members before unpacking](../../knowledge/packs/phase-09/P9-01-zip-inventory.md) | 46, 39, 05 | [Python • zipfile](<https://docs.python.org/3/library/zipfile.html>) |
+| P9-02 | [Distinguish a source archive from a release](../../knowledge/packs/phase-09/P9-02-snapshot.md) | 07, 46, 61 | [GitHub • Downloading source code archives](<https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives>) |
+| P9-03 | [Resolve missing Git submodule evidence](../../knowledge/packs/phase-09/P9-03-gitlinks.md) | 07, 39, 46 | [Git • Submodules](<https://git-scm.com/docs/gitsubmodules>) |
+| P9-04 | [Identify missing Git LFS assets](../../knowledge/packs/phase-09/P9-04-lfs.md) | 39, 42, 43, 46 | [GitHub • Git Large File Storage](<https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-git-large-file-storage>) |
+| P9-05 | [Classify mixed-language repositories by build target](../../knowledge/packs/phase-09/P9-05-language-evidence.md) | 61, 62, 46 | [GitHub Linguist • Language detection](<https://github.com/github-linguist/linguist/blob/main/docs/how-linguist-works.md>) |
+| P9-06 | [Identify COBOL source form and compiler assumptions](../../knowledge/packs/phase-09/P9-06-cobol-dialect.md) | 63, 61, 46 | [GnuCOBOL • Compiler manual](<https://gnucobol.sourceforge.io/doc/gnucobol.html>) |
+| P9-07 | [Recover Fortran form and build flags](../../knowledge/packs/phase-09/P9-07-fortran-flags.md) | 64, 61, 46 | [GNU Fortran • Dialect options](<https://gcc.gnu.org/onlinedocs/gfortran/Fortran-Dialect-Options.html>) |
+| P9-08 | [Preserve checkout transformations and encoding evidence](../../knowledge/packs/phase-09/P9-08-git-attributes.md) | 07, 47, 46 | [Git • gitattributes](<https://git-scm.com/docs/gitattributes>) |
+| P9-09 | [Locate the source of generated Protobuf clients](../../knowledge/packs/phase-09/P9-09-protobuf-inputs.md) | 44, 59, 39 | [Protocol Buffers • proto3 language guide](<https://protobuf.dev/programming-guides/proto3/>) |
+| P9-10 | [Separate Maven parents from reactor modules](../../knowledge/packs/phase-09/P9-10-maven-structure.md) | 26, 39, 46 | [Apache Maven • Introduction to the POM](<https://maven.apache.org/guides/introduction/introduction-to-the-pom.html>) |
+| P9-11 | [Recover inherited MSBuild configuration](../../knowledge/packs/phase-09/P9-11-msbuild-imports.md) | 27, 48, 46 | [Microsoft • Customize the build by folder](<https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory>) |
+| P9-12 | [Identify the complete CMake toolchain profile](../../knowledge/packs/phase-09/P9-12-cmake-presets.md) | 20, 21, 09, 48 | [CMake • Presets manual](<https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html>) |
+| P9-13 | [Map Python console commands and plugin entry points](../../knowledge/packs/phase-09/P9-13-python-entrypoints.md) | 14, 39, 59 | [Python Packaging • Entry points specification](<https://packaging.python.org/en/latest/specifications/entry-points/>) |
+| P9-14 | [Audit missing localized resources in .NET deliveries](../../knowledge/packs/phase-09/P9-14-satellite-resources.md) | 27, 53, 48 | [.NET • Packaging and deploying resources](<https://learn.microsoft.com/en-us/dotnet/core/extensions/package-and-deploy-resources>) |

@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Knowledge Lake ownership - 2026-12-21.** Codex completed the [seven playbook packs](knowledge/README.md) covering all 96 planned sources. All are drafts. Gemini owns the [ingestion system](../knowledge/INGESTION_DESIGN.md) and should consume the existing packs without regenerating them. Offline preview passed for all seven. Verify approvals, publication and live retrieval separately. See the [review notes](knowledge/PLAYBOOK_BUILD_PLAN.md).
+> **Knowledge Lake ownership - 2026-12-21.** Codex authored 96 V1 drafts and 28 V2 drafts. See the [catalog](knowledge/README.md) and [V2 plan](knowledge/V2_BUILD_PLAN.md). Gemini owns the [ingestion system](../knowledge/INGESTION_DESIGN.md) and consumes existing pack manifests. Review [search results](knowledge/V2_RETRIEVAL_CHECKS.md) before relying on keyword ranking. Verify approvals and live retrieval separately.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

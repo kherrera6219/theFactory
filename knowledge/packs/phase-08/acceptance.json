@@ -1,0 +1,92 @@
+{
+  "pack": "phase-08",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "15",
+      "query": "How do I diagnose TS2307 when Phaser is already installed?",
+      "expected_id": "P8-01",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does an installed Node module reject a deep import with ERR_PACKAGE_PATH_NOT_EXPORTED?",
+      "expected_id": "P8-02",
+      "top_k": 3
+    },
+    {
+      "agent": "39",
+      "query": "Which parent dependency requires a second installed version of the same npm package?",
+      "expected_id": "P8-03",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "How do I find files missing from an npm tarball that worked in the repository?",
+      "expected_id": "P8-04",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does an import work on Windows but fail on Linux because of filename casing?",
+      "expected_id": "P8-05",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does old JavaScript still run after TypeScript reports a compiler error?",
+      "expected_id": "P8-06",
+      "top_k": 3
+    },
+    {
+      "agent": "41",
+      "query": "How should a slice handle generated JSON that omitted a required file?",
+      "expected_id": "P8-07",
+      "top_k": 3
+    },
+    {
+      "agent": "41",
+      "query": "When should a partial repair be kept instead of rolling back every fix?",
+      "expected_id": "P8-08",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "How can parallel workers avoid overwriting the same files during a repair?",
+      "expected_id": "P8-09",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Which commit first introduced a reproducible regression when some revisions cannot build?",
+      "expected_id": "P8-10",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "How do we stop repeated paid retries when Resume returns to the same QC blocker?",
+      "expected_id": "P8-11",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Why did pytest collect fewer tests after a repair even though the command passed?",
+      "expected_id": "P8-12",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "How should a Playwright test that fails once and passes on retry be reported?",
+      "expected_id": "P8-13",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "How can we tell whether two release builds are byte-for-byte reproducible?",
+      "expected_id": "P8-14",
+      "top_k": 3
+    }
+  ]
+}

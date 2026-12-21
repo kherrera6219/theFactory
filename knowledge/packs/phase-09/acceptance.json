@@ -1,0 +1,92 @@
+{
+  "pack": "phase-09",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "46",
+      "query": "How do duplicate ZIP members and compressed sizes affect the intake inventory?",
+      "expected_id": "P9-01",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Can a branch ZIP prove which revision produced the installed release?",
+      "expected_id": "P9-02",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Why is the submodule folder empty when .gitmodules lists its URL?",
+      "expected_id": "P9-03",
+      "top_k": 3
+    },
+    {
+      "agent": "39",
+      "query": "Why does a texture contain a Git LFS pointer instead of image bytes?",
+      "expected_id": "P9-04",
+      "top_k": 3
+    },
+    {
+      "agent": "61",
+      "query": "Why do language percentages miss a small but important batch program?",
+      "expected_id": "P9-05",
+      "top_k": 3
+    },
+    {
+      "agent": "63",
+      "query": "Which COBOL dialect and source column format should the analyst assume?",
+      "expected_id": "P9-06",
+      "top_k": 3
+    },
+    {
+      "agent": "64",
+      "query": "Could a fixed form Fortran line length or default integer flag change the build?",
+      "expected_id": "P9-07",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "How could line endings or working-tree encoding alter a legacy export?",
+      "expected_id": "P9-08",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Which missing proto imports prevent regenerating a client stub?",
+      "expected_id": "P9-09",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "Why does an aggregator POM not supply a missing parent configuration?",
+      "expected_id": "P9-10",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "Why did a copied csproj lose properties from Directory.Build.props?",
+      "expected_id": "P9-11",
+      "top_k": 3
+    },
+    {
+      "agent": "20",
+      "query": "Which CMake configure preset and toolchain file does a build preset need?",
+      "expected_id": "P9-12",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "Which Python module runs when the installed console command has another name?",
+      "expected_id": "P9-13",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "Why are translated labels missing when the main assembly is present?",
+      "expected_id": "P9-14",
+      "top_k": 3
+    }
+  ]
+}
