@@ -1,0 +1,92 @@
+{
+  "pack": "phase-12",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "44",
+      "query": "How can we stop legacy status codes from spreading through the new service?",
+      "expected_id": "P12-01",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Can we reuse a deleted protobuf field number for a different property?",
+      "expected_id": "P12-02",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "Which consumer contracts must a new provider verify before a rolling deployment?",
+      "expected_id": "P12-03",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Why do both services say they receive the same message and neither sends it?",
+      "expected_id": "P12-04",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "How can two different events share one correlation ID without being treated as duplicates?",
+      "expected_id": "P12-05",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "The database committed but the broker was down. How do we recover the missing event?",
+      "expected_id": "P12-06",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How do we undo a multi-service booking after a later step fails?",
+      "expected_id": "P12-07",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "Why do downstream RPCs keep working when the client times out?",
+      "expected_id": "P12-08",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "When should an open circuit breaker allow a half-open recovery probe?",
+      "expected_id": "P12-09",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How do we prevent background exports starving interactive requests of connections?",
+      "expected_id": "P12-10",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "RabbitMQ confirmed a message. Why is the consumer result missing?",
+      "expected_id": "P12-11",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How can we replay a dead-letter queue without recycling malformed messages?",
+      "expected_id": "P12-12",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "Is the export complete when an empty page returns a next page token?",
+      "expected_id": "P12-13",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "HTTP 202 Accepted returned. How does the client know when the background job is finished?",
+      "expected_id": "P12-14",
+      "top_k": 3
+    }
+  ]
+}

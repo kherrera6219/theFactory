@@ -1,0 +1,92 @@
+{
+  "pack": "phase-16",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "49",
+      "query": "Why does the load generator send fewer requests when the service gets slow?",
+      "expected_id": "P16-01",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Can we average the p95 latency from every replica to get one service percentile?",
+      "expected_id": "P16-02",
+      "top_k": 3
+    },
+    {
+      "agent": "09",
+      "query": "Why was a container killed for out of memory while the host had free RAM?",
+      "expected_id": "P16-03",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How long will the queue take to drain if new jobs keep arriving?",
+      "expected_id": "P16-04",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why are pods restarting during an external database outage?",
+      "expected_id": "P16-05",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How can we stop hundreds of duplicate pages while preserving an unrelated outage?",
+      "expected_id": "P16-06",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Who owns mitigation and communications when the incident commander changes shifts?",
+      "expected_id": "P16-07",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Did the latest deployment cause the outage or did an upstream service slow down?",
+      "expected_id": "P16-08",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "Should a canary be promoted when the overall error rate still looks normal?",
+      "expected_id": "P16-09",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Does a successful pg_verifybackup check prove the PostgreSQL backup can be restored?",
+      "expected_id": "P16-10",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Will a Redis restart lose queued work or replay already completed jobs?",
+      "expected_id": "P16-11",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How do we recover an overwritten object and verify the restored artifact bytes?",
+      "expected_id": "P16-12",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How do we prove the restore meets both RTO and RPO?",
+      "expected_id": "P16-13",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How can an incident postmortem prove the corrective actions actually worked?",
+      "expected_id": "P16-14",
+      "top_k": 3
+    }
+  ]
+}

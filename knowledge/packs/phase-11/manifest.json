@@ -1,0 +1,206 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P11-01",
+      "file": "P11-01-csv-nulls.md",
+      "agents": [
+        "47",
+        "45",
+        "40"
+      ],
+      "source": "PostgreSQL • COPY",
+      "url": "https://www.postgresql.org/docs/current/sql-copy.html",
+      "library": "cutover_csv_nulls",
+      "summary": "For CSV conversion, freeze the delimiter, quoting, escape, null marker, header policy and encoding. PostgreSQL COPY in default CSV mode treats an unquoted empty field as NULL and a quoted empty field as empty text. A parser that discards quote information can destroy this distinction.",
+      "deliverable": "CSV parsing contract and reject register"
+    },
+    {
+      "id": "P11-02",
+      "file": "P11-02-unicode-keys.md",
+      "agents": [
+        "47",
+        "53",
+        "45"
+      ],
+      "source": "Unicode • Normalization forms",
+      "url": "https://unicode.org/reports/tr15/",
+      "library": "cutover_unicode_keys",
+      "summary": "Separate human-readable labels from opaque identifiers. Test Unicode normalization and the target comparison rules independently. Preserve the original representation and surface collisions before creating a new uniqueness constraint.",
+      "deliverable": "Normalization policy and collision ledger"
+    },
+    {
+      "id": "P11-03",
+      "file": "P11-03-clock-fold.md",
+      "agents": [
+        "47",
+        "14",
+        "45"
+      ],
+      "source": "Python • zoneinfo",
+      "url": "https://docs.python.org/3/library/zoneinfo.html",
+      "library": "cutover_clock_fold",
+      "summary": "When local clocks move backward, one wall time can identify two instants. Capture the source time zone, time-zone data version and any recorded offset or fold. Mark unresolved ambiguity rather than guessing from the machine clock.",
+      "deliverable": "Timestamp ambiguity and conversion log"
+    },
+    {
+      "id": "P11-04",
+      "file": "P11-04-foreign-keys.md",
+      "agents": [
+        "47",
+        "45",
+        "10"
+      ],
+      "source": "PostgreSQL • Constraints",
+      "url": "https://www.postgresql.org/docs/current/ddl-constraints.html",
+      "library": "cutover_foreign_keys",
+      "summary": "Build an explicit source-to-target key crosswalk for each entity and scope. Resolve foreign keys using all identity components. Check both referential integrity and intended ownership, since a valid target key can still point to the wrong parent.",
+      "deliverable": "Relationship crosswalk and orphan report"
+    },
+    {
+      "id": "P11-05",
+      "file": "P11-05-batch-cursor.md",
+      "agents": [
+        "47",
+        "45",
+        "55"
+      ],
+      "source": "PostgreSQL • LIMIT and OFFSET",
+      "url": "https://www.postgresql.org/docs/current/queries-limit.html",
+      "library": "cutover_batch_cursor",
+      "summary": "For a stable snapshot, paginate on a unique ordered tuple and persist the last committed cursor. A timestamp alone can tie. Record snapshot identity, ordering, null policy and mapping revision with the checkpoint.",
+      "deliverable": "Extraction checkpoint and restart fixture"
+    },
+    {
+      "id": "P11-06",
+      "file": "P11-06-replay-identity.md",
+      "agents": [
+        "47",
+        "45",
+        "59"
+      ],
+      "source": "PostgreSQL • INSERT and ON CONFLICT",
+      "url": "https://www.postgresql.org/docs/current/sql-insert.html",
+      "library": "cutover_replay_identity",
+      "summary": "Give each input event a stable scoped identity. Treat identical replay, changed payload under the same identity and a genuinely newer correction as different outcomes. Use a database uniqueness rule and an explicit conflict policy for concurrent imports.",
+      "deliverable": "Replay classification and transactional receipt"
+    },
+    {
+      "id": "P11-07",
+      "file": "P11-07-bag-difference.md",
+      "agents": [
+        "47",
+        "45",
+        "10"
+      ],
+      "source": "PostgreSQL • Combining queries",
+      "url": "https://www.postgresql.org/docs/current/queries-union.html",
+      "library": "cutover_bag_difference",
+      "summary": "Compare source and target as multisets when repeated rows are meaningful. In PostgreSQL use EXCEPT ALL in both directions on aligned projections or compare grouped occurrence counts. Plain set differences discard duplicate evidence.",
+      "deliverable": "Bidirectional multiplicity reconciliation"
+    },
+    {
+      "id": "P11-08",
+      "file": "P11-08-nullable-diff.md",
+      "agents": [
+        "47",
+        "45",
+        "10"
+      ],
+      "source": "PostgreSQL • Comparison operators",
+      "url": "https://www.postgresql.org/docs/current/functions-comparison.html",
+      "library": "cutover_nullable_diff",
+      "summary": "For row-level reconciliation, pair unique business keys before comparing values. Use PostgreSQL IS DISTINCT FROM for nullable fields. Ordinary inequality can yield unknown, causing a changed value to disappear from a filtered result.",
+      "deliverable": "Null-aware column discrepancy matrix"
+    },
+    {
+      "id": "P11-09",
+      "file": "P11-09-cdc-identity.md",
+      "agents": [
+        "45",
+        "47",
+        "55"
+      ],
+      "source": "PostgreSQL • Logical replication publications",
+      "url": "https://www.postgresql.org/docs/current/logical-replication-publication.html",
+      "library": "cutover_cdc_identity",
+      "summary": "Inspect the change publication for each required operation. PostgreSQL logical replication needs an appropriate replica identity for published updates and deletes. A successful initial copy or an insert-only test cannot demonstrate full change coverage.",
+      "deliverable": "Change operation coverage matrix"
+    },
+    {
+      "id": "P11-10",
+      "file": "P11-10-sequences.md",
+      "agents": [
+        "45",
+        "47",
+        "55"
+      ],
+      "source": "PostgreSQL • Logical replication restrictions",
+      "url": "https://www.postgresql.org/docs/current/logical-replication-restrictions.html",
+      "library": "cutover_sequences",
+      "summary": "Replicated rows with serial or identity values do not imply matching sequence state. Inventory each target-generated identifier, its sequence ownership, increment, bounds, cache and possible allocations. Verify next-write readiness independently from row parity.",
+      "deliverable": "Generator inventory and first-write rehearsal"
+    },
+    {
+      "id": "P11-11",
+      "file": "P11-11-replication-readiness.md",
+      "agents": [
+        "55",
+        "47",
+        "45"
+      ],
+      "source": "PostgreSQL • Logical replication monitoring",
+      "url": "https://www.postgresql.org/docs/current/logical-replication-monitoring.html",
+      "library": "cutover_replication_readiness",
+      "summary": "Distinguish replication telemetry from evidence that the target applied a final committed watermark. Inspect subscription state and worker coverage. A quiet stream, missing worker or stale dashboard can resemble successful catch-up.",
+      "deliverable": "Watermark receipts and readiness decision"
+    },
+    {
+      "id": "P11-12",
+      "file": "P11-12-validation-exceptions.md",
+      "agents": [
+        "47",
+        "10",
+        "60"
+      ],
+      "source": "AWS DMS • Data validation",
+      "url": "https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Validating.html",
+      "library": "cutover_validation_exceptions",
+      "summary": "Separate matched records, failures, pending checks, suspended comparisons and excluded scope. For AWS DMS review table-level validation states and row counters against the agreed migration population. An empty failure count alone cannot prove complete coverage.",
+      "deliverable": "Validation exception register and coverage decision"
+    },
+    {
+      "id": "P11-13",
+      "file": "P11-13-write-handoff.md",
+      "agents": [
+        "55",
+        "47",
+        "02",
+        "11"
+      ],
+      "source": "AWS Prescriptive Guidance • Cutover stage",
+      "url": "https://docs.aws.amazon.com/prescriptive-guidance/latest/best-practices-migration-cutover/cutover-stage.html",
+      "library": "cutover_write_handoff",
+      "summary": "Define the writer of record at each cutover step. Distinguish rollback before a target write from recovery after new transactions arrive. Routing traffic back to stale data can strand accepted writes. Require a decision owner and tested reconciliation path.",
+      "deliverable": "Write ownership timeline and return decision tree"
+    },
+    {
+      "id": "P11-14",
+      "file": "P11-14-restore-drill.md",
+      "agents": [
+        "55",
+        "45",
+        "47"
+      ],
+      "source": "PostgreSQL • Continuous archiving and point-in-time recovery",
+      "url": "https://www.postgresql.org/docs/current/continuous-archiving.html",
+      "library": "cutover_restore_drill",
+      "summary": "A PostgreSQL point-in-time recovery rehearsal needs a compatible base backup and a continuous archive of required write-ahead log segments. Define the target point, tolerated data loss and recovery time before the drill. Verify application records after recovery.",
+      "deliverable": "Restore drill report and measured recovery gap"
+    }
+  ]
+}

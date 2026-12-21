@@ -1,0 +1,206 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P18-01",
+      "file": "P18-01-launch-scope.md",
+      "agents": [
+        "02",
+        "44",
+        "55"
+      ],
+      "source": "Google SRE • Launch coordination checklist",
+      "url": "https://sre.google/sre-book/launch-checklist/",
+      "library": "handover_launch_scope",
+      "summary": "Declare the release boundary before assembling a production readiness checklist. Record the user outcome, supported deployments, critical dependencies, expected demand, responsible teams and explicit exclusions. Use historic checklists as prompts and verify each item against the current deployment.",
+      "deliverable": "Edition-specific launch scope and dependency owners"
+    },
+    {
+      "id": "P18-02",
+      "file": "P18-02-ownership-transfer.md",
+      "agents": [
+        "55",
+        "02",
+        "11"
+      ],
+      "source": "Google SRE • Production service practices",
+      "url": "https://sre.google/sre-book/service-best-practices/",
+      "library": "handover_ownership_transfer",
+      "summary": "Require explicit acceptance of operational ownership. Name the receiving team, maintenance responsibilities, support coverage, escalation route and effective handover time. Keep unresolved responsibilities visible until the receiving party acknowledges them.",
+      "deliverable": "Responsibility matrix and acceptance receipt"
+    },
+    {
+      "id": "P18-03",
+      "file": "P18-03-journey-qualification.md",
+      "agents": [
+        "01",
+        "10",
+        "60"
+      ],
+      "source": "GOV.UK • How the live phase works",
+      "url": "https://www.gov.uk/service-manual/agile-delivery/how-the-live-phase-works",
+      "library": "handover_journey_qualification",
+      "summary": "Trace a user need from initial access through the final downstream outcome. Include cross-team transfers, offline steps, re-entry and failure recovery. A component-level success needs separate evidence that the user can finish the whole journey.",
+      "deliverable": "End-to-end qualification record"
+    },
+    {
+      "id": "P18-04",
+      "file": "P18-04-operator-observation.md",
+      "agents": [
+        "01",
+        "42",
+        "10"
+      ],
+      "source": "GOV.UK • Moderated usability testing",
+      "url": "https://www.gov.uk/service-manual/user-research/using-moderated-usability-testing",
+      "library": "handover_operator_observation",
+      "summary": "Observe a representative operator completing a realistic task with neutral instructions. Record the outcome, errors, time, interventions and recovery attempts. Distinguish unaided completion from a task finished only after moderator guidance.",
+      "deliverable": "Operator observation and intervention log"
+    },
+    {
+      "id": "P18-05",
+      "file": "P18-05-accessibility-scope.md",
+      "agents": [
+        "52",
+        "42",
+        "60"
+      ],
+      "source": "W3C WAI • WCAG-EM overview",
+      "url": "https://www.w3.org/WAI/test-evaluate/conformance/wcag-em/",
+      "library": "handover_accessibility_scope",
+      "summary": "Record the website boundary, agreed accessibility target, sampled screens, complete processes, assistive technologies and unresolved barriers. Describe what the sample supports and avoid broad claims about untested content.",
+      "deliverable": "Accessibility evaluation scope and barrier register"
+    },
+    {
+      "id": "P18-06",
+      "file": "P18-06-assisted-service.md",
+      "agents": [
+        "01",
+        "52",
+        "56"
+      ],
+      "source": "GOV.UK • Assisted digital support",
+      "url": "https://www.gov.uk/service-manual/helping-people-to-use-your-service/designing-assisted-digital",
+      "library": "handover_assisted_service",
+      "summary": "Provide an assisted service path for users who cannot complete the standard workflow independently. Define what support staff may explain, what actions require user participation and how responsibility returns to the user.",
+      "deliverable": "Assisted support workflow and privacy boundaries"
+    },
+    {
+      "id": "P18-07",
+      "file": "P18-07-feedback-baseline.md",
+      "agents": [
+        "01",
+        "42",
+        "56"
+      ],
+      "source": "GOV.UK • Measuring user satisfaction",
+      "url": "https://www.gov.uk/service-manual/measuring-success/measuring-user-satisfaction",
+      "library": "handover_feedback_baseline",
+      "summary": "Offer voluntary feedback at meaningful points, including blocked or abandoned tasks where practical. Separate satisfaction responses from observed completion rates. Record the channel, question wording, response count and sampling limitations.",
+      "deliverable": "Feedback collection plan and bias notes"
+    },
+    {
+      "id": "P18-08",
+      "file": "P18-08-training-audience.md",
+      "agents": [
+        "51",
+        "01",
+        "55"
+      ],
+      "source": "Google Technical Writing • Audience",
+      "url": "https://developers.google.com/tech-writing/one/audience",
+      "library": "handover_training_audience",
+      "summary": "Build training around the reader’s duties, existing knowledge and permissions. Give each role an observable learning goal, realistic exercise and evidence of completion. Separate required knowledge from optional implementation detail.",
+      "deliverable": "Role-based training matrix"
+    },
+    {
+      "id": "P18-09",
+      "file": "P18-09-runbook-rehearsal.md",
+      "agents": [
+        "51",
+        "55",
+        "10"
+      ],
+      "source": "Google developer style • Procedures",
+      "url": "https://developers.google.com/style/procedures",
+      "library": "handover_runbook_rehearsal",
+      "summary": "A runbook needs a trigger, scope, prerequisites, ordered actions, expected observations, stop conditions and a safe exit. Have an operator unfamiliar with the procedure rehearse it in a controlled environment without verbal corrections.",
+      "deliverable": "Runbook rehearsal record and corrections"
+    },
+    {
+      "id": "P18-10",
+      "file": "P18-10-support-readiness.md",
+      "agents": [
+        "55",
+        "51",
+        "02"
+      ],
+      "source": "Google SRE • Accelerating SREs to on-call",
+      "url": "https://sre.google/sre-book/accelerating-sre-on-call/",
+      "library": "handover_support_readiness",
+      "summary": "Use staged onboarding with observation, guided practice, supervised ownership and an explicit readiness decision. Evaluate diagnosis, communication and escalation separately. Course attendance alone cannot establish readiness for independent support duty.",
+      "deliverable": "Training progression and readiness sign-off"
+    },
+    {
+      "id": "P18-11",
+      "file": "P18-11-support-entry.md",
+      "agents": [
+        "51",
+        "01",
+        "07"
+      ],
+      "source": "GitHub Docs • Support resources",
+      "url": "https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/adding-support-resources-to-your-project",
+      "library": "handover_support_entry",
+      "summary": "Provide a clear entry point for product help in the distribution and repository. Route ordinary usage questions, defects, confidential matters and urgent operational issues to appropriate maintained channels. Record the owner and fallback when the primary channel is unavailable.",
+      "deliverable": "Support channel directory and owner list"
+    },
+    {
+      "id": "P18-12",
+      "file": "P18-12-defect-intake.md",
+      "agents": [
+        "10",
+        "51",
+        "56"
+      ],
+      "source": "GitHub Docs • Issue form syntax",
+      "url": "https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms",
+      "library": "handover_defect_intake",
+      "summary": "Use a structured defect intake form with product version, environment, reproducible steps, expected result, actual outcome and impact. Avoid mandatory private attachments. Include a clear path for reports that require confidential handling.",
+      "deliverable": "Defect intake template and triage rubric"
+    },
+    {
+      "id": "P18-13",
+      "file": "P18-13-go-no-go.md",
+      "agents": [
+        "02",
+        "11",
+        "60"
+      ],
+      "source": "Google SRE • Reliable product launches",
+      "url": "https://sre.google/sre-book/reliable-product-launches/",
+      "library": "handover_go_no_go",
+      "summary": "Consolidate launch evidence into a decision record with the candidate, audience, unresolved risks, decision authority and conditions for reconsideration. Distinguish a readiness recommendation from actual permission to deploy. Preserve dissent and named follow-up owners.",
+      "deliverable": "Go or no-go record with scope and unresolved conditions"
+    },
+    {
+      "id": "P18-14",
+      "file": "P18-14-retirement.md",
+      "agents": [
+        "01",
+        "46",
+        "55",
+        "56"
+      ],
+      "source": "GOV.UK • Retiring your service",
+      "url": "https://www.gov.uk/service-manual/agile-delivery/retiring-your-service",
+      "library": "handover_retirement",
+      "summary": "Before retiring a superseded service, identify dependent users, automated consumers, outstanding work, communication needs and the destination of retained information. Assign an accountable owner to each transition and define evidence for closing the old support route.",
+      "deliverable": "Retirement checklist and transition evidence"
+    }
+  ]
+}

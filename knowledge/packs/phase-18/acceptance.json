@@ -1,0 +1,92 @@
+{
+  "pack": "phase-18",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "02",
+      "query": "Which dependencies and external teams need to be included in our launch scope?",
+      "expected_id": "P18-01",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Who owns a live service after the development team hands it over?",
+      "expected_id": "P18-02",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How can all components pass while customers still cannot finish the end-to-end journey?",
+      "expected_id": "P18-03",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How should we run user acceptance without coaching an operator through the answer?",
+      "expected_id": "P18-04",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "What should a web accessibility handover report say about sampled pages and omitted states?",
+      "expected_id": "P18-05",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "What happens when someone needs help completing a digital task without sharing a password?",
+      "expected_id": "P18-06",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do we collect feedback from customers who abandon a workflow before success?",
+      "expected_id": "P18-07",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How do we separate training for analysts, reviewers and administrators?",
+      "expected_id": "P18-08",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How do we check whether someone unfamiliar with the system can follow a runbook?",
+      "expected_id": "P18-09",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "What should a new on-call engineer demonstrate before taking a shift alone?",
+      "expected_id": "P18-10",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How should SUPPORT.md route customers to the correct help channel?",
+      "expected_id": "P18-11",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Which bug report fields let support reproduce a failure without private logs?",
+      "expected_id": "P18-12",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "Who decides go or no-go when one readiness review is still red?",
+      "expected_id": "P18-13",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "What needs to happen before retiring the old application after replacement?",
+      "expected_id": "P18-14",
+      "top_k": 3
+    }
+  ]
+}

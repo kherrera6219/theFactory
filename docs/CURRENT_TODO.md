@@ -12,8 +12,8 @@ as current work.
 ## Knowledge Lake ownership (2026-12-21)
 
 - [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.
-- [x] Codex completed [96 V1 playbooks](knowledge/README.md) and the first 28 [V2 playbooks](knowledge/V2_BUILD_PLAN.md).
-- [ ] Codex next content pack is Phase 10, porting and behavioral equivalence. Keep retrieval evaluation separate from publication.
+- [x] Codex completed [250 playbooks](knowledge/README.md) across 18 draft packs. See the [offline qualification results](knowledge/V2_QUALIFICATION.md).
+- [ ] Gemini should verify the legacy keyword fallback beyond 200 rows, independently of the newer scoped pack search. Check older entries with realistic wording and record the retrieval path.
 - [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 
 ---

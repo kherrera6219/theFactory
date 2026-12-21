@@ -1,0 +1,92 @@
+{
+  "pack": "phase-15",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "05",
+      "query": "Where does a desktop import cross a trust boundary before an agent reads it?",
+      "expected_id": "P15-01",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How can we verify that a viewer cannot approve or publish an update?",
+      "expected_id": "P15-02",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Can identical project names mix cached answers between organizations?",
+      "expected_id": "P15-03",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Should an uploaded attachment be searchable while its content checks are pending?",
+      "expected_id": "P15-04",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do we keep provider credentials out of mission artifacts and diagnostics?",
+      "expected_id": "P15-05",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "How should production environment reviewers gate a deployment job?",
+      "expected_id": "P15-06",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do short-lived OIDC credentials stay scoped to the intended repository and environment?",
+      "expected_id": "P15-07",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "Which GitHub Actions need a pinned commit and permission review?",
+      "expected_id": "P15-08",
+      "top_k": 3
+    },
+    {
+      "agent": "56",
+      "query": "Can we answer a model request without sending an entire customer repository?",
+      "expected_id": "P15-09",
+      "top_k": 3
+    },
+    {
+      "agent": "56",
+      "query": "Why is a customer identifier visible in trace attributes after logs were redacted?",
+      "expected_id": "P15-10",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "What should an audit event contain when access to a document is denied?",
+      "expected_id": "P15-11",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "What is the difference between no-store, no-cache and private for a sensitive preview?",
+      "expected_id": "P15-12",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Can an external help link reveal a private document URL through the Referer header?",
+      "expected_id": "P15-13",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "How should a browser restrict fetch, WebSocket and EventSource destinations?",
+      "expected_id": "P15-14",
+      "top_k": 3
+    }
+  ]
+}

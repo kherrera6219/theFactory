@@ -1,0 +1,92 @@
+{
+  "pack": "phase-14",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the intended document among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "11",
+      "query": "How do I check a first Windows install as a standard user without developer tools?",
+      "expected_id": "P14-01",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why can Electron read a packaged helper but fail to launch it from app.asar?",
+      "expected_id": "P14-02",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "A native addon loads in Node but fails under packaged Electron. Which ABI must match?",
+      "expected_id": "P14-03",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why did saved preferences disappear after the desktop application changed names?",
+      "expected_id": "P14-04",
+      "top_k": 3
+    },
+    {
+      "agent": "39",
+      "query": "Can a Python helper install all of its wheels on an air-gapped desktop?",
+      "expected_id": "P14-05",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "The offline archive loaded but the desktop stack still wants to pull an image. What is missing?",
+      "expected_id": "P14-06",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why does the desktop report online when a remote service cannot be reached?",
+      "expected_id": "P14-07",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Will a copied desktop profile decrypt its saved API key on a replacement machine?",
+      "expected_id": "P14-08",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "Why did the desktop updater find a release but fail to install it after restart?",
+      "expected_id": "P14-09",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Will Windows treat this MSIX as an upgrade or as a separate application?",
+      "expected_id": "P14-10",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How do we back up a live SQLite project without copying a stale database file?",
+      "expected_id": "P14-11",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How can an SQLite upgrade pass integrity checks while leaving orphan rows?",
+      "expected_id": "P14-12",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Does uninstalling the assisted NSIS installer erase my saved projects and preferences?",
+      "expected_id": "P14-13",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Where can support find an Electron crash dump when the desktop has no internet?",
+      "expected_id": "P14-14",
+      "top_k": 3
+    }
+  ]
+}

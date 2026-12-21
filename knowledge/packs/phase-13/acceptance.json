@@ -1,0 +1,92 @@
+{
+  "pack": "phase-13",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "10",
+      "query": "How can a generated test pass even when production calculates the wrong answer?",
+      "expected_id": "P13-01",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "How do we test the exact limit and one unit on either side in pytest?",
+      "expected_id": "P13-02",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "How do we reduce a test matrix while preserving pairwise coverage?",
+      "expected_id": "P13-03",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Why can full statement coverage miss a false branch?",
+      "expected_id": "P13-04",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Why did coverage jump after an untested package disappeared from the report?",
+      "expected_id": "P13-05",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "What is the difference between a surviving mutant and one with no coverage?",
+      "expected_id": "P13-06",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Should an unexpected pytest XPASS block a release with known failures?",
+      "expected_id": "P13-07",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "What cleans up a pytest resource if setup fails before yield?",
+      "expected_id": "P13-08",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Can a green CI pipeline hide missing operating system matrix jobs?",
+      "expected_id": "P13-09",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Does a passing WebKit run prove the app works on an actual iPhone?",
+      "expected_id": "P13-10",
+      "top_k": 3
+    },
+    {
+      "agent": "09",
+      "query": "Does an ARM64 image tested under QEMU count as native performance evidence?",
+      "expected_id": "P13-11",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "How do we test two occurrences of the same clock time at daylight saving fallback?",
+      "expected_id": "P13-12",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How do we fail a k6 run when tail latency or error rate misses the budget?",
+      "expected_id": "P13-13",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "How do we stop an approval from being reused for a different build?",
+      "expected_id": "P13-14",
+      "top_k": 3
+    }
+  ]
+}

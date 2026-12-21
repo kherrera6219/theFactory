@@ -9,7 +9,7 @@ Audience: Maintainers, operators and AI coding agents
 
 V1 supplied [96 foundation documents](PLAYBOOK_BUILD_PLAN.md). The proposed V2 target is 250 total, including V1. Eleven new packs of 14 would add 154. Pack numbers continue from V1 to keep IDs unique. Each independent pack starts at version 1.0.0. V2 denotes the collection roadmap, not a software release or a publication state.
 
-**Current checkpoint** · [Phase 8](../../knowledge/packs/phase-08/README.md) and [Phase 9](../../knowledge/packs/phase-09/README.md) add 28 drafts for 124 total. Next is Phase 10, paired behavior checks for ports. Adjust priority based on measured mission failures and avoid filling a quota with duplicates.
+**Authoring complete** · All 11 V2 packs are drafted. The [catalog](README.md) lists 154 V2 additions and 96 V1 entries. See the [250-document offline evaluation](V2_QUALIFICATION.md) before approval or publication.
 
 | Phase | Proposed focus | Distinct evidence to produce | Cumulative target |
 |---|---|---|---:|
@@ -41,4 +41,4 @@ The [main questions](../../knowledge/packs/phase-08/acceptance.json) use tool-sp
 
 For independent evaluation, reserve unseen operator reports. Compare V1 and V2 on identical inputs, recording correct routing, repeat repair calls, retained valid edits, accepted outputs, time and spend. Record blocked runs separately. Any improvement claim requires measured results.
 
-Before the collection exceeds 200 documents, retest the baseline fallback search for older records outside the first 200 returned rows. Verify the actual retrieval path used by each agent, including authorization, document version and capacity. The mixed-pack check substitutes an in-memory list and cannot detect a database page limit.
+The offline boundary test reproduced a 200-record limit in the older keyword fallback with a simulated storage page. The in-memory pack service follows a different path. Verify each deployed reader against its own scoped snapshot before relying on older material.

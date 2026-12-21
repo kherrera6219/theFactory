@@ -1,0 +1,92 @@
+{
+  "pack": "phase-11",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "47",
+      "query": "Why did empty strings become NULL during CSV import?",
+      "expected_id": "P11-01",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Can two differently encoded customer names collide after Unicode normalization?",
+      "expected_id": "P11-02",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Which occurrence of a repeated daylight saving hour belongs to my timestamp?",
+      "expected_id": "P11-03",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "How do we find orphan rows after replacing customer IDs with new keys?",
+      "expected_id": "P11-04",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "How can an interrupted batch resume without skipping rows with tied timestamps?",
+      "expected_id": "P11-05",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "What if a replayed migration event has the same ID but different content?",
+      "expected_id": "P11-06",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Why do counts and totals match even though duplicate ledger rows differ?",
+      "expected_id": "P11-07",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Why does an SQL inequality filter miss NULL versus zero after conversion?",
+      "expected_id": "P11-08",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why do inserts replicate while updates or deletes are missing from the subscriber?",
+      "expected_id": "P11-09",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does the first new insert hit a duplicate ID after PostgreSQL logical replication?",
+      "expected_id": "P11-10",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Is zero lag enough to switch when a subscription worker is absent?",
+      "expected_id": "P11-11",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Can a migration pass with zero failed rows but pending or suspended validation?",
+      "expected_id": "P11-12",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Can we redirect traffic back after the new database has accepted writes?",
+      "expected_id": "P11-13",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How do we prove a backup and archived WAL can restore the agreed recovery point?",
+      "expected_id": "P11-14",
+      "top_k": 3
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "pack": "phase-10",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "46",
+      "query": "How can we trust a golden master if the legacy report changes on every run?",
+      "expected_id": "P10-01",
+      "top_k": 3
+    },
+    {
+      "agent": "40",
+      "query": "How do we match source and target fixtures when test cases run out of order?",
+      "expected_id": "P10-02",
+      "top_k": 3
+    },
+    {
+      "agent": "41",
+      "query": "Both ports print the same result but one leaves an extra output file. Is that a mismatch?",
+      "expected_id": "P10-03",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "A browser port times out one second earlier. Can we test the timer without real sleeps?",
+      "expected_id": "P10-04",
+      "top_k": 3
+    },
+    {
+      "agent": "46",
+      "query": "Why does using the same seed in two languages give a different combat result?",
+      "expected_id": "P10-05",
+      "top_k": 3
+    },
+    {
+      "agent": "53",
+      "query": "Why do visually identical accented names compare differently after porting?",
+      "expected_id": "P10-06",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "Can a JSON comparator ignore field order while preserving nulls and array order?",
+      "expected_id": "P10-07",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "Should XML attribute order cause a port to fail when the document content matches?",
+      "expected_id": "P10-08",
+      "top_k": 3
+    },
+    {
+      "agent": "47",
+      "query": "Why does the exported CSV have more physical lines than logical records?",
+      "expected_id": "P10-09",
+      "top_k": 3
+    },
+    {
+      "agent": "31",
+      "query": "How close should floating point results be near zero and at large magnitudes?",
+      "expected_id": "P10-10",
+      "top_k": 3
+    },
+    {
+      "agent": "53",
+      "query": "Which 1:30 AM does a record mean when daylight saving time ends?",
+      "expected_id": "P10-11",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How do we compare unordered SQL results while retaining repeated rows and pagination ties?",
+      "expected_id": "P10-12",
+      "top_k": 3
+    },
+    {
+      "agent": "40",
+      "query": "The final state matches but an intermediate transition differs. How can we isolate it?",
+      "expected_id": "P10-13",
+      "top_k": 3
+    },
+    {
+      "agent": "46",
+      "query": "How should an intentionally fixed legacy bug appear in the equivalence verdict?",
+      "expected_id": "P10-14",
+      "top_k": 3
+    }
+  ]
+}

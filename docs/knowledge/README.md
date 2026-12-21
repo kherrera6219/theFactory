@@ -7,7 +7,7 @@ Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-21 · 124 playbooks across nine draft packs
+Repository inventory · 2026-12-21 · 250 playbooks across 18 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -24,6 +24,15 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 7. Additional specialist languages | [knowledge/packs/phase-07/](../../knowledge/packs/phase-07/) | [manifest.json](../../knowledge/packs/phase-07/manifest.json) | 13 | draft_for_review |
 | 8. Production build diagnosis and repair | [knowledge/packs/phase-08/](../../knowledge/packs/phase-08/) | [manifest.json](../../knowledge/packs/phase-08/manifest.json) | 14 | draft_for_review |
 | 9. Legacy repository discovery | [knowledge/packs/phase-09/](../../knowledge/packs/phase-09/) | [manifest.json](../../knowledge/packs/phase-09/manifest.json) | 14 | draft_for_review |
+| 10. Porting and behavioral equivalence | [knowledge/packs/phase-10/](../../knowledge/packs/phase-10/) | [manifest.json](../../knowledge/packs/phase-10/manifest.json) | 14 | draft_for_review |
+| 11. Data conversion and cutover | [knowledge/packs/phase-11/](../../knowledge/packs/phase-11/) | [manifest.json](../../knowledge/packs/phase-11/manifest.json) | 14 | draft_for_review |
+| 12. Architecture and integration | [knowledge/packs/phase-12/](../../knowledge/packs/phase-12/) | [manifest.json](../../knowledge/packs/phase-12/manifest.json) | 14 | draft_for_review |
+| 13. Test strategy and release gates | [knowledge/packs/phase-13/](../../knowledge/packs/phase-13/) | [manifest.json](../../knowledge/packs/phase-13/manifest.json) | 14 | draft_for_review |
+| 14. Desktop packaging and offline operation | [knowledge/packs/phase-14/](../../knowledge/packs/phase-14/) | [manifest.json](../../knowledge/packs/phase-14/manifest.json) | 14 | draft_for_review |
+| 15. Secure delivery and privacy | [knowledge/packs/phase-15/](../../knowledge/packs/phase-15/) | [manifest.json](../../knowledge/packs/phase-15/manifest.json) | 14 | draft_for_review |
+| 16. Operations and service recovery | [knowledge/packs/phase-16/](../../knowledge/packs/phase-16/) | [manifest.json](../../knowledge/packs/phase-16/manifest.json) | 14 | draft_for_review |
+| 17. Agent coordination and resource budgets | [knowledge/packs/phase-17/](../../knowledge/packs/phase-17/) | [manifest.json](../../knowledge/packs/phase-17/manifest.json) | 14 | draft_for_review |
+| 18. Production readiness and handover | [knowledge/packs/phase-18/](../../knowledge/packs/phase-18/) | [manifest.json](../../knowledge/packs/phase-18/manifest.json) | 14 | draft_for_review |
 
 ## How to use these copies
 
@@ -39,6 +48,15 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-06 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-07 --check-acceptance knowledge/packs/phase-07/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-08 --check-acceptance knowledge/packs/phase-08/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-09 --check-acceptance knowledge/packs/phase-09/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-10 --check-acceptance knowledge/packs/phase-10/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-11 --check-acceptance knowledge/packs/phase-11/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-12 --check-acceptance knowledge/packs/phase-12/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-13 --check-acceptance knowledge/packs/phase-13/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-14 --check-acceptance knowledge/packs/phase-14/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-15 --check-acceptance knowledge/packs/phase-15/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-16 --check-acceptance knowledge/packs/phase-16/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-17 --check-acceptance knowledge/packs/phase-17/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-18 --check-acceptance knowledge/packs/phase-18/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -234,3 +252,192 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P9-12 | [Identify the complete CMake toolchain profile](../../knowledge/packs/phase-09/P9-12-cmake-presets.md) | 20, 21, 09, 48 | [CMake • Presets manual](<https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html>) |
 | P9-13 | [Map Python console commands and plugin entry points](../../knowledge/packs/phase-09/P9-13-python-entrypoints.md) | 14, 39, 59 | [Python Packaging • Entry points specification](<https://packaging.python.org/en/latest/specifications/entry-points/>) |
 | P9-14 | [Audit missing localized resources in .NET deliveries](../../knowledge/packs/phase-09/P9-14-satellite-resources.md) | 27, 53, 48 | [.NET • Packaging and deploying resources](<https://learn.microsoft.com/en-us/dotnet/core/extensions/package-and-deploy-resources>) |
+
+## Phase 10 · Porting and behavioral equivalence
+
+[Pack guide](../../knowledge/packs/phase-10/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P10-01 | [Freeze a trustworthy golden output before porting](../../knowledge/packs/phase-10/P10-01-golden-baseline.md) | 46, 10, 41 | [Jest • Snapshot testing](<https://jestjs.io/docs/snapshot-testing>) |
+| P10-02 | [Pair source and target runs by immutable case ID](../../knowledge/packs/phase-10/P10-02-case-pairs.md) | 40, 10, 46 | [pytest • Parametrization](<https://docs.pytest.org/en/stable/how-to/parametrize.html>) |
+| P10-03 | [Compare filesystem side effects outside standard output](../../knowledge/packs/phase-10/P10-03-side-effects.md) | 41, 46, 10 | [pytest • Temporary paths](<https://docs.pytest.org/en/stable/how-to/tmp_path.html>) |
+| P10-04 | [Compare timeouts at exact virtual clock boundaries](../../knowledge/packs/phase-10/P10-04-virtual-clock.md) | 10, 15, 46 | [Playwright • Clock](<https://playwright.dev/docs/clock>) |
+| P10-05 | [Replay random choices across language runtimes](../../knowledge/packs/phase-10/P10-05-random-replay.md) | 46, 57, 40 | [Python • Pseudorandom numbers](<https://docs.python.org/3/library/random.html>) |
+| P10-06 | [Compare visually identical accented names after porting](../../knowledge/packs/phase-10/P10-06-unicode-parity.md) | 53, 46, 10 | [Unicode • UAX 15](<https://www.unicode.org/reports/tr15/>) |
+| P10-07 | [Compare JSON payloads without erasing contract differences](../../knowledge/packs/phase-10/P10-07-json-parity.md) | 59, 10, 46 | [IETF • RFC 8259](<https://www.rfc-editor.org/rfc/rfc8259.html>) |
+| P10-08 | [Compare XML serialization with an explicit canonicalization policy](../../knowledge/packs/phase-10/P10-08-xml-parity.md) | 59, 46, 10 | [W3C • Canonical XML 1.1](<https://www.w3.org/TR/xml-c14n11/>) |
+| P10-09 | [Compare logical CSV records across quoting conventions](../../knowledge/packs/phase-10/P10-09-csv-records.md) | 47, 46, 40 | [IETF • RFC 4180](<https://www.rfc-editor.org/rfc/rfc4180.html>) |
+| P10-10 | [Choose an error budget for floating-point comparisons](../../knowledge/packs/phase-10/P10-10-numeric-budget.md) | 31, 46, 10 | [Python • PEP 485](<https://peps.python.org/pep-0485/>) |
+| P10-11 | [Disambiguate a repeated local time when daylight saving ends](../../knowledge/packs/phase-10/P10-11-dst-fold.md) | 53, 46, 47 | [Python • PEP 495](<https://peps.python.org/pep-0495/>) |
+| P10-12 | [Distinguish unordered rows from missing duplicates](../../knowledge/packs/phase-10/P10-12-stable-order.md) | 45, 46, 10 | [PostgreSQL • ORDER BY](<https://www.postgresql.org/docs/current/queries-order.html>) |
+| P10-13 | [Find the first divergent state transition](../../knowledge/packs/phase-10/P10-13-state-sequences.md) | 40, 10, 46 | [Hypothesis • Stateful testing](<https://hypothesis.readthedocs.io/en/latest/stateful.html>) |
+| P10-14 | [Separate intended behavior changes from unexplained drift](../../knowledge/packs/phase-10/P10-14-approved-deviation.md) | 46, 01, 60 | [MADR • Architecture decision records](<https://adr.github.io/madr/>) |
+
+## Phase 11 · Data conversion and cutover
+
+[Pack guide](../../knowledge/packs/phase-11/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P11-01 | [Preserve the distinction between blank text and missing fields](../../knowledge/packs/phase-11/P11-01-csv-nulls.md) | 47, 45, 40 | [PostgreSQL • COPY](<https://www.postgresql.org/docs/current/sql-copy.html>) |
+| P11-02 | [Detect identity collisions during Unicode conversion](../../knowledge/packs/phase-11/P11-02-unicode-keys.md) | 47, 53, 45 | [Unicode • Normalization forms](<https://unicode.org/reports/tr15/>) |
+| P11-03 | [Resolve repeated local times without changing event order](../../knowledge/packs/phase-11/P11-03-clock-fold.md) | 47, 14, 45 | [Python • zoneinfo](<https://docs.python.org/3/library/zoneinfo.html>) |
+| P11-04 | [Reconcile parent and child keys after remapping](../../knowledge/packs/phase-11/P11-04-foreign-keys.md) | 47, 45, 10 | [PostgreSQL • Constraints](<https://www.postgresql.org/docs/current/ddl-constraints.html>) |
+| P11-05 | [Resume chunked extraction at the last committed boundary](../../knowledge/packs/phase-11/P11-05-batch-cursor.md) | 47, 45, 55 | [PostgreSQL • LIMIT and OFFSET](<https://www.postgresql.org/docs/current/queries-limit.html>) |
+| P11-06 | [Separate duplicate delivery from conflicting updates](../../knowledge/packs/phase-11/P11-06-replay-identity.md) | 47, 45, 59 | [PostgreSQL • INSERT and ON CONFLICT](<https://www.postgresql.org/docs/current/sql-insert.html>) |
+| P11-07 | [Find duplicated records hidden by matching totals](../../knowledge/packs/phase-11/P11-07-bag-difference.md) | 47, 45, 10 | [PostgreSQL • Combining queries](<https://www.postgresql.org/docs/current/queries-union.html>) |
+| P11-08 | [Compare NULL and zero with a null-aware SQL filter](../../knowledge/packs/phase-11/P11-08-nullable-diff.md) | 47, 45, 10 | [PostgreSQL • Comparison operators](<https://www.postgresql.org/docs/current/functions-comparison.html>) |
+| P11-09 | [Verify update and delete coverage in change capture](../../knowledge/packs/phase-11/P11-09-cdc-identity.md) | 45, 47, 55 | [PostgreSQL • Logical replication publications](<https://www.postgresql.org/docs/current/logical-replication-publication.html>) |
+| P11-10 | [Prevent duplicate IDs on the first insert after replication](../../knowledge/packs/phase-11/P11-10-sequences.md) | 45, 47, 55 | [PostgreSQL • Logical replication restrictions](<https://www.postgresql.org/docs/current/logical-replication-restrictions.html>) |
+| P11-11 | [Prove replication catch-up at a cutover watermark](../../knowledge/packs/phase-11/P11-11-replication-readiness.md) | 55, 47, 45 | [PostgreSQL • Logical replication monitoring](<https://www.postgresql.org/docs/current/logical-replication-monitoring.html>) |
+| P11-12 | [Decide whether migration validation is actually complete](../../knowledge/packs/phase-11/P11-12-validation-exceptions.md) | 47, 10, 60 | [AWS DMS • Data validation](<https://docs.aws.amazon.com/dms/latest/userguide/CHAP_Validating.html>) |
+| P11-13 | [Rehearse transfer of write authority and return decisions](../../knowledge/packs/phase-11/P11-13-write-handoff.md) | 55, 47, 02, 11 | [AWS Prescriptive Guidance • Cutover stage](<https://docs.aws.amazon.com/prescriptive-guidance/latest/best-practices-migration-cutover/cutover-stage.html>) |
+| P11-14 | [Measure recovery from a base backup and archived changes](../../knowledge/packs/phase-11/P11-14-restore-drill.md) | 55, 45, 47 | [PostgreSQL • Continuous archiving and point-in-time recovery](<https://www.postgresql.org/docs/current/continuous-archiving.html>) |
+
+## Phase 12 · Architecture and integration
+
+[Pack guide](../../knowledge/packs/phase-12/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P12-01 | [Isolate legacy status codes behind a new service adapter](../../knowledge/packs/phase-12/P12-01-translation-adapter.md) | 44, 46, 59 | [Microsoft • Anti-Corruption Layer](<https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer>) |
+| P12-02 | [Preserve Protocol Buffers field identity across versions](../../knowledge/packs/phase-12/P12-02-protobuf-evolution.md) | 44, 59, 10 | [Protocol Buffers • Proto3 language guide](<https://protobuf.dev/programming-guides/proto3/>) |
+| P12-03 | [Check deployed consumer and provider combinations](../../knowledge/packs/phase-12/P12-03-pact-matrix.md) | 59, 10, 11 | [Pact • Can I Deploy](<https://docs.pact.io/pact_broker/can_i_deploy>) |
+| P12-04 | [Define message contracts from each application’s perspective](../../knowledge/packs/phase-12/P12-04-asyncapi-channels.md) | 44, 59, 10 | [AsyncAPI • Specification 3.0.0](<https://www.asyncapi.com/docs/reference/specification/v3.0.0>) |
+| P12-05 | [Separate event identity from workflow correlation](../../knowledge/packs/phase-12/P12-05-event-identity.md) | 59, 44, 55 | [CloudEvents • Specification 1.0.2](<https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md>) |
+| P12-06 | [Recover a committed change when event publication fails](../../knowledge/packs/phase-12/P12-06-transactional-outbox.md) | 45, 59, 55 | [AWS • Transactional outbox](<https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html>) |
+| P12-07 | [Undo completed workflow steps without erasing later changes](../../knowledge/packs/phase-12/P12-07-compensation.md) | 44, 45, 59 | [Microsoft • Compensating Transaction](<https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction>) |
+| P12-08 | [Stop downstream RPCs when the client times out](../../knowledge/packs/phase-12/P12-08-grpc-deadlines.md) | 59, 49, 55 | [gRPC • Deadlines](<https://grpc.io/docs/guides/deadlines/>) |
+| P12-09 | [Probe a recovering dependency without flooding it](../../knowledge/packs/phase-12/P12-09-circuit-breaker.md) | 55, 59, 49 | [Microsoft • Circuit Breaker](<https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker>) |
+| P12-10 | [Protect critical traffic from slow background work](../../knowledge/packs/phase-12/P12-10-bulkhead.md) | 49, 55, 44 | [Microsoft • Bulkhead](<https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead>) |
+| P12-11 | [Distinguish broker confirmation from consumer completion](../../knowledge/packs/phase-12/P12-11-rabbitmq-confirms.md) | 59, 55, 10 | [RabbitMQ • Acknowledgements and confirms](<https://www.rabbitmq.com/docs/confirms>) |
+| P12-12 | [Quarantine poison messages and control redrive](../../knowledge/packs/phase-12/P12-12-dead-letter.md) | 55, 59, 10 | [AWS • Amazon SQS dead-letter queues](<https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html>) |
+| P12-13 | [Traverse a collection without dropping short pages](../../knowledge/packs/phase-12/P12-13-pagination.md) | 59, 45, 10 | [Google • AIP-158 Pagination](<https://google.aip.dev/158>) |
+| P12-14 | [Track accepted background jobs to a terminal outcome](../../knowledge/packs/phase-12/P12-14-async-job.md) | 59, 44, 42 | [Microsoft • Asynchronous Request-Reply](<https://learn.microsoft.com/en-us/azure/architecture/patterns/async-request-reply>) |
+
+## Phase 13 · Test strategy and release gates
+
+[Pack guide](../../knowledge/packs/phase-13/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P13-01 | [Detect a generated test that accepts a wrong production answer](../../knowledge/packs/phase-13/P13-01-independent-oracle.md) | 10, 60, 41 | [Google Testing Blog • Logic in tests](<https://testing.googleblog.com/2014/07/testing-on-toilet-dont-put-logic-in.html>) |
+| P13-02 | [Turn adjacent boundary values into explicit test cases](../../knowledge/packs/phase-13/P13-02-boundary-table.md) | 10, 40, 14 | [pytest • Parametrization](<https://docs.pytest.org/en/stable/how-to/parametrize.html>) |
+| P13-03 | [Reduce a test matrix with pairwise coverage and targeted interactions](../../knowledge/packs/phase-13/P13-03-interaction-coverage.md) | 10, 40, 60 | [NIST • SP 800-142](<https://csrc.nist.gov/pubs/sp/800/142/final>) |
+| P13-04 | [Find untested decisions behind high line coverage](../../knowledge/packs/phase-13/P13-04-branch-evidence.md) | 10, 50, 14 | [Coverage.py • Branch measurement](<https://coverage.readthedocs.io/en/latest/branch.html>) |
+| P13-05 | [Explain a coverage jump when an untested package disappears](../../knowledge/packs/phase-13/P13-05-coverage-scope.md) | 10, 50, 41 | [Coverage.py • Specifying source files](<https://coverage.readthedocs.io/en/latest/source.html>) |
+| P13-06 | [Distinguish a surviving mutant from missing test coverage](../../knowledge/packs/phase-13/P13-06-mutation-survivors.md) | 10, 60, 15 | [Stryker • Mutant states and metrics](<https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/>) |
+| P13-07 | [Separate skipped tests from expected and unexpected outcomes](../../knowledge/packs/phase-13/P13-07-expected-failures.md) | 10, 41, 14 | [pytest • Skip and xfail](<https://docs.pytest.org/en/stable/how-to/skipping.html>) |
+| P13-08 | [Verify fixture cleanup when setup fails halfway](../../knowledge/packs/phase-13/P13-08-fixture-cleanup.md) | 10, 40, 14 | [pytest • Fixtures](<https://docs.pytest.org/en/stable/how-to/fixtures.html>) |
+| P13-09 | [Require evidence for every supported CI configuration](../../knowledge/packs/phase-13/P13-09-matrix-completeness.md) | 10, 48, 60 | [GitHub Actions • Job matrices](<https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations>) |
+| P13-10 | [Check what a WebKit pass proves about Safari on an iPhone](../../knowledge/packs/phase-13/P13-10-browser-parity.md) | 10, 48, 58 | [Playwright • Browsers](<https://playwright.dev/docs/browsers>) |
+| P13-11 | [Qualify native and emulated CPU targets separately](../../knowledge/packs/phase-13/P13-11-native-architecture.md) | 09, 48, 49 | [Docker • Multi-platform builds](<https://docs.docker.com/build/building/multi-platform/>) |
+| P13-12 | [Test repeated local clock times at daylight saving fallback](../../knowledge/packs/phase-13/P13-12-timezone-parity.md) | 14, 53, 10 | [Python • zoneinfo](<https://docs.python.org/3/library/zoneinfo.html>) |
+| P13-13 | [Gate a workload on latency and failures together](../../knowledge/packs/phase-13/P13-13-performance-thresholds.md) | 49, 55, 41 | [Grafana k6 • Thresholds](<https://grafana.com/docs/k6/latest/using-k6/thresholds/>) |
+| P13-14 | [Prevent deployment approval reuse across different builds](../../knowledge/packs/phase-13/P13-14-deployment-review.md) | 11, 08, 60 | [GitHub Actions • Reviewing deployments](<https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments>) |
+
+## Phase 14 · Desktop packaging and offline operation
+
+[Pack guide](../../knowledge/packs/phase-14/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P14-01 | [Qualify an assisted Windows installer on a clean profile](../../knowledge/packs/phase-14/P14-01-install-scope.md) | 11, 48, 10 | [electron-builder • NSIS](<https://www.electron.build/docs/nsis/>) |
+| P14-02 | [Locate resources that cannot run inside an ASAR archive](../../knowledge/packs/phase-14/P14-02-asar-layout.md) | 48, 11, 15 | [Electron • ASAR archives](<https://www.electronjs.org/docs/latest/tutorial/asar-archives>) |
+| P14-03 | [Match a native Node addon to the packaged Electron runtime](../../knowledge/packs/phase-14/P14-03-electron-abi.md) | 48, 15, 39 | [Electron • Native Node modules](<https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules>) |
+| P14-04 | [Preserve desktop settings across a product rename](../../knowledge/packs/phase-14/P14-04-profile-paths.md) | 48, 47, 56 | [Electron • App paths](<https://www.electronjs.org/docs/latest/api/app>) |
+| P14-05 | [Qualify a local Python wheelhouse with no registry access](../../knowledge/packs/phase-14/P14-05-wheelhouse.md) | 39, 14, 48 | [pip • pip install](<https://pip.pypa.io/en/stable/cli/pip_install/>) |
+| P14-06 | [Verify transported container images before offline startup](../../knowledge/packs/phase-14/P14-06-offline-images.md) | 11, 48, 55 | [Docker • Image load](<https://docs.docker.com/reference/cli/docker/image/load/>) |
+| P14-07 | [Distinguish local readiness from internet connectivity](../../knowledge/packs/phase-14/P14-07-offline-capability.md) | 48, 54, 10 | [Electron • Network status](<https://www.electronjs.org/docs/latest/api/net>) |
+| P14-08 | [Plan credential recovery after a desktop profile restore](../../knowledge/packs/phase-14/P14-08-vault-restore.md) | 05, 48, 56 | [Electron • safeStorage](<https://www.electronjs.org/docs/latest/api/safe-storage>) |
+| P14-09 | [Qualify the installed desktop update channel](../../knowledge/packs/phase-14/P14-09-update-channel.md) | 11, 48, 07 | [Electron • Updating applications](<https://www.electronjs.org/docs/latest/tutorial/updates>) |
+| P14-10 | [Check Windows package identity across distribution channels](../../knowledge/packs/phase-14/P14-10-package-family.md) | 48, 11, 07 | [Microsoft • Windows package identity](<https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview>) |
+| P14-11 | [Capture a consistent desktop SQLite backup while the app is open](../../knowledge/packs/phase-14/P14-11-sqlite-backup.md) | 45, 47, 55 | [SQLite • Online Backup API](<https://www.sqlite.org/backup.html>) |
+| P14-12 | [Gate desktop schema upgrades on restore evidence](../../knowledge/packs/phase-14/P14-12-sqlite-upgrade.md) | 45, 47, 41 | [SQLite • PRAGMA reference](<https://www.sqlite.org/pragma.html>) |
+| P14-13 | [Verify uninstall retention and clean reinstall behavior](../../knowledge/packs/phase-14/P14-13-uninstall-retention.md) | 48, 11, 56 | [electron-builder • NsisOptions](<https://www.electron.build/docs/api/electron-builder.Interface.NsisOptions/>) |
+| P14-14 | [Collect offline desktop crash evidence without automatic uploads](../../knowledge/packs/phase-14/P14-14-crash-evidence.md) | 55, 48, 56 | [Electron • crashReporter](<https://www.electronjs.org/docs/latest/api/crash-reporter>) |
+
+## Phase 15 · Secure delivery and privacy
+
+[Pack guide](../../knowledge/packs/phase-15/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P15-01 | [Map trust changes across a delivery pipeline](../../knowledge/packs/phase-15/P15-01-trust-boundaries.md) | 05, 44, 48 | [OWASP • Threat modeling](<https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html>) |
+| P15-02 | [Verify a viewer cannot approve or publish an update](../../knowledge/packs/phase-15/P15-02-permission-review.md) | 05, 08, 10 | [OWASP • Authorization](<https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html>) |
+| P15-03 | [Preserve project scope through search and queue processing](../../knowledge/packs/phase-15/P15-03-tenant-isolation.md) | 05, 06, 45 | [OWASP • Multi-tenant security](<https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html>) |
+| P15-04 | [Promote an uploaded document only after review](../../knowledge/packs/phase-15/P15-04-upload-quarantine.md) | 05, 39, 06 | [OWASP • File upload](<https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html>) |
+| P15-05 | [Scope application secrets to the consuming process](../../knowledge/packs/phase-15/P15-05-secret-delivery.md) | 05, 03, 11 | [OWASP • Secrets management](<https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html>) |
+| P15-06 | [Separate build access from deployment approval](../../knowledge/packs/phase-15/P15-06-deployment-approval.md) | 07, 11, 08 | [GitHub Docs • Deployments and environments](<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>) |
+| P15-07 | [Limit federated workflow identities to intended jobs](../../knowledge/packs/phase-15/P15-07-federated-jobs.md) | 05, 11, 48 | [GitHub Docs • OpenID Connect](<https://docs.github.com/en/actions/concepts/security/openid-connect>) |
+| P15-08 | [Review third-party actions before granting workflow access](../../knowledge/packs/phase-15/P15-08-action-pinning.md) | 07, 39, 05 | [GitHub Docs • Secure use reference](<https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions>) |
+| P15-09 | [Minimize private context sent to a remote model](../../knowledge/packs/phase-15/P15-09-minimum-context.md) | 56, 06, 03 | [W3C • Privacy principles](<https://www.w3.org/TR/privacy-principles/>) |
+| P15-10 | [Filter sensitive telemetry before export](../../knowledge/packs/phase-15/P15-10-telemetry-redaction.md) | 56, 55, 49 | [OpenTelemetry • Handling sensitive data](<https://opentelemetry.io/docs/security/handling-sensitive-data/>) |
+| P15-11 | [Record permission decisions without copying private data](../../knowledge/packs/phase-15/P15-11-audit-events.md) | 08, 05, 56 | [OWASP • Logging](<https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html>) |
+| P15-12 | [Choose storage rules for sensitive HTTP responses](../../knowledge/packs/phase-15/P15-12-http-storage.md) | 54, 56, 59 | [IETF • RFC 9111 HTTP caching](<https://www.rfc-editor.org/rfc/rfc9111.html>) |
+| P15-13 | [Prevent private navigation details from leaving a page](../../knowledge/packs/phase-15/P15-13-referrer-policy.md) | 54, 56, 42 | [MDN • Referrer-Policy](<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy>) |
+| P15-14 | [Constrain browser connection destinations by policy](../../knowledge/packs/phase-15/P15-14-browser-destinations.md) | 54, 05, 48 | [MDN • CSP connect-src](<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src>) |
+
+## Phase 16 · Operations and service recovery
+
+[Pack guide](../../knowledge/packs/phase-16/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P16-01 | [Measure sustainable arrival rates without hiding saturation](../../knowledge/packs/phase-16/P16-01-arrival-rate.md) | 49, 55, 09 | [Grafana k6 • Open and closed models](<https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/>) |
+| P16-02 | [Compute fleet latency percentiles from compatible measurements](../../knowledge/packs/phase-16/P16-02-tail-latency.md) | 49, 55 | [Prometheus • Histograms and summaries](<https://prometheus.io/docs/practices/histograms/>) |
+| P16-03 | [Distinguish a container memory limit from host pressure](../../knowledge/packs/phase-16/P16-03-memory-headroom.md) | 09, 49, 55 | [Docker • Resource constraints](<https://docs.docker.com/engine/containers/resource_constraints/>) |
+| P16-04 | [Estimate backlog drain time from net throughput](../../knowledge/packs/phase-16/P16-04-queue-drain.md) | 55, 49, 03 | [AWS • Scaling policy based on Amazon SQS](<https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-using-sqs-queue.html>) |
+| P16-05 | [Prevent pods restarting during a database outage](../../knowledge/packs/phase-16/P16-05-probe-states.md) | 48, 55, 11 | [Kubernetes • Liveness, readiness and startup probes](<https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/>) |
+| P16-06 | [Group alert storms without suppressing unrelated incidents](../../knowledge/packs/phase-16/P16-06-alert-storm.md) | 55, 48 | [Prometheus • Alertmanager](<https://prometheus.io/docs/alerting/latest/alertmanager/>) |
+| P16-07 | [Transfer incident command without losing decisions](../../knowledge/packs/phase-16/P16-07-incident-command.md) | 55, 02, 51 | [Google SRE • Managing incidents](<https://sre.google/sre-book/managing-incidents/>) |
+| P16-08 | [Distinguish a deployment regression from an upstream outage](../../knowledge/packs/phase-16/P16-08-incident-timeline.md) | 55, 49, 60 | [Google SRE • Effective troubleshooting](<https://sre.google/sre-book/effective-troubleshooting/>) |
+| P16-09 | [Decide whether to pause a canary rollout](../../knowledge/packs/phase-16/P16-09-canary-decision.md) | 11, 55, 49 | [Google SRE Workbook • Canarying releases](<https://sre.google/workbook/canarying-releases/>) |
+| P16-10 | [Verify a PostgreSQL physical base backup before restore](../../knowledge/packs/phase-16/P16-10-pg-backup.md) | 45, 55, 11 | [PostgreSQL • pg_verifybackup](<https://www.postgresql.org/docs/current/app-pgverifybackup.html>) |
+| P16-11 | [Classify Redis recovery data before resuming workers](../../knowledge/packs/phase-16/P16-11-redis-recovery.md) | 55, 48, 03 | [Redis • Persistence](<https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/>) |
+| P16-12 | [Recover an exact version of a stored artifact](../../knowledge/packs/phase-16/P16-12-object-restore.md) | 55, 11, 07 | [Amazon S3 • Restoring previous versions](<https://docs.aws.amazon.com/AmazonS3/latest/userguide/RestoringPreviousVersions.html>) |
+| P16-13 | [Measure recovery time and recovered data age independently](../../knowledge/packs/phase-16/P16-13-restore-drill.md) | 55, 45, 60 | [AWS Well-Architected • Periodic recovery testing](<https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_backing_up_data_periodic_recovery_testing_data.html>) |
+| P16-14 | [Close incident actions with a repeatable prevention test](../../knowledge/packs/phase-16/P16-14-postmortem.md) | 55, 02, 51, 60 | [Google SRE • Postmortem culture](<https://sre.google/sre-book/postmortem-culture/>) |
+
+## Phase 17 · Agent coordination and resource budgets
+
+[Pack guide](../../knowledge/packs/phase-17/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P17-01 | [Schedule independent slices without a wave barrier](../../knowledge/packs/phase-17/P17-01-ready-work.md) | 02, 12, 18, 24, 30, 44 | [Python • graphlib](<https://docs.python.org/3/library/graphlib.html>) |
+| P17-02 | [Cancel sibling tasks when a parallel mission stops](../../knowledge/packs/phase-17/P17-02-cancellation.md) | 03, 04, 41, 49 | [Python • asyncio tasks](<https://docs.python.org/3/library/asyncio-task.html>) |
+| P17-03 | [Bound queued work when generation outruns QC](../../knowledge/packs/phase-17/P17-03-backpressure.md) | 03, 41, 49, 55 | [Python • asyncio queues](<https://docs.python.org/3/library/asyncio-queue.html>) |
+| P17-04 | [Allocate concurrent provider slots fairly](../../knowledge/packs/phase-17/P17-04-permits.md) | 03, 04, 49 | [Python • asyncio synchronization primitives](<https://docs.python.org/3/library/asyncio-sync.html>) |
+| P17-05 | [Apply an HTTP 429 cooldown to the right queue](../../knowledge/packs/phase-17/P17-05-rate-limit.md) | 03, 04, 55 | [IETF • RFC 6585](<https://www.rfc-editor.org/rfc/rfc6585.html>) |
+| P17-06 | [Budget wall time across planning, generation and QC](../../knowledge/packs/phase-17/P17-06-deadline.md) | 02, 03, 04, 49 | [Python • monotonic clocks](<https://docs.python.org/3/library/time.html>) |
+| P17-07 | [Recover an abandoned task without accepting stale output](../../knowledge/packs/phase-17/P17-07-worker-lease.md) | 03, 07, 55 | [PostgreSQL • SELECT locking clauses](<https://www.postgresql.org/docs/current/sql-select.html>) |
+| P17-08 | [Prevent two agents spending the same remaining budget](../../knowledge/packs/phase-17/P17-08-spend-race.md) | 04, 03, 02 | [PostgreSQL • UPDATE and RETURNING](<https://www.postgresql.org/docs/current/sql-update.html>) |
+| P17-09 | [Fit an assembled request inside model limits](../../knowledge/packs/phase-17/P17-09-request-fit.md) | 03, 04, 06 | [Google • Gemini token counting](<https://ai.google.dev/gemini-api/docs/tokens>) |
+| P17-10 | [Choose which legacy repository files a specialist needs for a small change](../../knowledge/packs/phase-17/P17-10-context-selection.md) | 06, 44, 46 | [Google • Long context](<https://ai.google.dev/gemini-api/docs/long-context>) |
+| P17-11 | [Validate a structured agent handoff before scheduling](../../knowledge/packs/phase-17/P17-11-handoff-schema.md) | 01, 02, 60 | [OpenAI • Structured outputs](<https://platform.openai.com/docs/guides/structured-outputs>) |
+| P17-12 | [Estimate when more parallel coding workers make a mission slower](../../knowledge/packs/phase-17/P17-12-delegation.md) | 02, 12, 18, 24, 30 | [Anthropic • Building effective agents](<https://www.anthropic.com/engineering/building-effective-agents>) |
+| P17-13 | [Compare model routes on accepted mission outcomes](../../knowledge/packs/phase-17/P17-13-routing-eval.md) | 02, 04, 60 | [OpenAI • Evaluation best practices](<https://platform.openai.com/docs/guides/evaluation-best-practices>) |
+| P17-14 | [Find older playbooks missing from a catalog beyond 200 documents](../../knowledge/packs/phase-17/P17-14-search-depth.md) | 06, 45, 60 | [PostgreSQL • Text search controls](<https://www.postgresql.org/docs/current/textsearch-controls.html>) |
+
+## Phase 18 · Production readiness and handover
+
+[Pack guide](../../knowledge/packs/phase-18/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P18-01 | [Define the production launch boundary](../../knowledge/packs/phase-18/P18-01-launch-scope.md) | 02, 44, 55 | [Google SRE • Launch coordination checklist](<https://sre.google/sre-book/launch-checklist/>) |
+| P18-02 | [Confirm who owns the live service after handover](../../knowledge/packs/phase-18/P18-02-ownership-transfer.md) | 55, 02, 11 | [Google SRE • Production service practices](<https://sre.google/sre-book/service-best-practices/>) |
+| P18-03 | [Qualify the whole service journey before going live](../../knowledge/packs/phase-18/P18-03-journey-qualification.md) | 01, 10, 60 | [GOV.UK • How the live phase works](<https://www.gov.uk/service-manual/agile-delivery/how-the-live-phase-works>) |
+| P18-04 | [Observe unassisted operator acceptance](../../knowledge/packs/phase-18/P18-04-operator-observation.md) | 01, 42, 10 | [GOV.UK • Moderated usability testing](<https://www.gov.uk/service-manual/user-research/using-moderated-usability-testing>) |
+| P18-05 | [Document accessibility evaluation scope and exclusions](../../knowledge/packs/phase-18/P18-05-accessibility-scope.md) | 52, 42, 60 | [W3C WAI • WCAG-EM overview](<https://www.w3.org/WAI/test-evaluate/conformance/wcag-em/>) |
+| P18-06 | [Help someone complete a digital task without sharing a password](../../knowledge/packs/phase-18/P18-06-assisted-service.md) | 01, 52, 56 | [GOV.UK • Assisted digital support](<https://www.gov.uk/service-manual/helping-people-to-use-your-service/designing-assisted-digital>) |
+| P18-07 | [Capture feedback from failed and completed journeys](../../knowledge/packs/phase-18/P18-07-feedback-baseline.md) | 01, 42, 56 | [GOV.UK • Measuring user satisfaction](<https://www.gov.uk/service-manual/measuring-success/measuring-user-satisfaction>) |
+| P18-08 | [Tailor training to each operational role](../../knowledge/packs/phase-18/P18-08-training-audience.md) | 51, 01, 55 | [Google Technical Writing • Audience](<https://developers.google.com/tech-writing/one/audience>) |
+| P18-09 | [Validate an operator runbook with a cold reader](../../knowledge/packs/phase-18/P18-09-runbook-rehearsal.md) | 51, 55, 10 | [Google developer style • Procedures](<https://developers.google.com/style/procedures>) |
+| P18-10 | [Qualify a trainee for independent support duty](../../knowledge/packs/phase-18/P18-10-support-readiness.md) | 55, 51, 02 | [Google SRE • Accelerating SREs to on-call](<https://sre.google/sre-book/accelerating-sre-on-call/>) |
+| P18-11 | [Make help channels discoverable from the delivered product](../../knowledge/packs/phase-18/P18-11-support-entry.md) | 51, 01, 07 | [GitHub Docs • Support resources](<https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/adding-support-resources-to-your-project>) |
+| P18-12 | [Design bug report fields for support to reproduce failures safely](../../knowledge/packs/phase-18/P18-12-defect-intake.md) | 10, 51, 56 | [GitHub Docs • Issue form syntax](<https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms>) |
+| P18-13 | [Record a release decision when evidence disagrees](../../knowledge/packs/phase-18/P18-13-go-no-go.md) | 02, 11, 60 | [Google SRE • Reliable product launches](<https://sre.google/sre-book/reliable-product-launches/>) |
+| P18-14 | [Plan retirement and handover of a superseded service](../../knowledge/packs/phase-18/P18-14-retirement.md) | 01, 46, 55, 56 | [GOV.UK • Retiring your service](<https://www.gov.uk/service-manual/agile-delivery/retiring-your-service>) |

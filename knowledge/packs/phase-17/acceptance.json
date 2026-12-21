@@ -1,0 +1,92 @@
+{
+  "pack": "phase-17",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the intended playbook in the first three results.",
+  "queries": [
+    {
+      "agent": "02",
+      "query": "Why is a ready UI worker waiting for an unrelated audio task?",
+      "expected_id": "P17-01",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "What happens to sibling tasks when an agent cancels a parallel mission?",
+      "expected_id": "P17-02",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "Why does memory keep growing when validation falls behind generation?",
+      "expected_id": "P17-03",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "How can one large mission avoid taking all available provider slots?",
+      "expected_id": "P17-04",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "One model returns 429. Should every worker stop?",
+      "expected_id": "P17-05",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "How do we preserve time for final testing when generation runs late?",
+      "expected_id": "P17-06",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "How do we reclaim an expired worker lease without publishing twice?",
+      "expected_id": "P17-07",
+      "top_k": 3
+    },
+    {
+      "agent": "04",
+      "query": "Two parallel agents both saw enough money. How can the cap still hold?",
+      "expected_id": "P17-08",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "Why did a short task exceed the context limit after adding tools and files?",
+      "expected_id": "P17-09",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "Should the specialist read the entire legacy repository for a small change?",
+      "expected_id": "P17-10",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Can a schema-valid agent reply still assign the wrong files or an unsupported risk value?",
+      "expected_id": "P17-11",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "When does spawning more coding workers make a mission slower?",
+      "expected_id": "P17-12",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "Can a more expensive model finish a mission for less total money?",
+      "expected_id": "P17-13",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "Why do older approved playbooks disappear once the catalog has more than 200 documents?",
+      "expected_id": "P17-14",
+      "top_k": 3
+    }
+  ]
+}

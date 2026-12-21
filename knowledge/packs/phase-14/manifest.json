@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P14-01",
+      "file": "P14-01-install-scope.md",
+      "agents": [
+        "11",
+        "48",
+        "10"
+      ],
+      "source": "electron-builder • NSIS",
+      "url": "https://www.electron.build/docs/nsis/",
+      "library": "desktop_install_scope",
+      "summary": "For an NSIS desktop installer, test a clean standard-user profile separately from an administrator-managed machine install. Record selected scope, elevation, destination, shortcuts and uninstall registration. Verify the installed executable launches without a development checkout.",
+      "deliverable": "Clean profile installation matrix"
+    },
+    {
+      "id": "P14-02",
+      "file": "P14-02-asar-layout.md",
+      "agents": [
+        "48",
+        "11",
+        "15"
+      ],
+      "source": "Electron • ASAR archives",
+      "url": "https://www.electronjs.org/docs/latest/tutorial/asar-archives",
+      "library": "desktop_asar_layout",
+      "summary": "Classify packaged resources by how consumers access them. Electron can read many files through its ASAR abstraction, but archives are read-only and an archived directory cannot be a process working directory. Supply real filesystem paths for tools that require them.",
+      "deliverable": "Packaged resource access map"
+    },
+    {
+      "id": "P14-03",
+      "file": "P14-03-electron-abi.md",
+      "agents": [
+        "48",
+        "15",
+        "39"
+      ],
+      "source": "Electron • Native Node modules",
+      "url": "https://www.electronjs.org/docs/latest/tutorial/using-native-node-modules",
+      "library": "desktop_electron_abi",
+      "summary": "Check the deployed Electron runtime, operating system and actual process architecture against every native addon. A successful import in system Node alone cannot qualify a desktop binary. Distinguish ABI mismatch, missing shared libraries and absent packaged files.",
+      "deliverable": "Native module runtime compatibility ledger"
+    },
+    {
+      "id": "P14-04",
+      "file": "P14-04-profile-paths.md",
+      "agents": [
+        "48",
+        "47",
+        "56"
+      ],
+      "source": "Electron • App paths",
+      "url": "https://www.electronjs.org/docs/latest/api/app",
+      "library": "desktop_profile_paths",
+      "summary": "Record resolved Electron userData and sessionData locations before and after upgrades. A product rename can change the default profile path. Keep configuration, durable projects and disposable browser caches distinct. Plan explicit, reversible profile migration.",
+      "deliverable": "Profile location and migration map"
+    },
+    {
+      "id": "P14-05",
+      "file": "P14-05-wheelhouse.md",
+      "agents": [
+        "39",
+        "14",
+        "48"
+      ],
+      "source": "pip • pip install",
+      "url": "https://pip.pypa.io/en/stable/cli/pip_install/",
+      "library": "desktop_wheelhouse",
+      "summary": "Prepare an approved offline wheelhouse for the exact Python implementation, version, ABI and platform. Resolve transitive requirements in advance. Use local candidates with index access disabled and a network-denied clean test environment. A warm pip cache can hide missing files.",
+      "deliverable": "Offline wheel coverage report"
+    },
+    {
+      "id": "P14-06",
+      "file": "P14-06-offline-images.md",
+      "agents": [
+        "11",
+        "48",
+        "55"
+      ],
+      "source": "Docker • Image load",
+      "url": "https://docs.docker.com/reference/cli/docker/image/load/",
+      "library": "desktop_offline_images",
+      "summary": "For a desktop release that depends on containers, inventory every approved image reference and platform. Docker image load restores images and tags from an archive. It does not supply database volumes, runtime configuration or an installed container engine.",
+      "deliverable": "Offline image and service readiness inventory"
+    },
+    {
+      "id": "P14-07",
+      "file": "P14-07-offline-capability.md",
+      "agents": [
+        "48",
+        "54",
+        "10"
+      ],
+      "source": "Electron • Network status",
+      "url": "https://www.electronjs.org/docs/latest/api/net",
+      "library": "desktop_offline_capability",
+      "summary": "Treat Electron online status as a connectivity hint. Track local service health and permitted remote dependencies independently. A connected adapter does not prove endpoint availability. Explicit offline policy must suppress outbound probes as well as background work.",
+      "deliverable": "Connectivity and feature availability matrix"
+    },
+    {
+      "id": "P14-08",
+      "file": "P14-08-vault-restore.md",
+      "agents": [
+        "05",
+        "48",
+        "56"
+      ],
+      "source": "Electron • safeStorage",
+      "url": "https://www.electronjs.org/docs/latest/api/safe-storage",
+      "library": "desktop_vault_restore",
+      "summary": "Treat Electron safeStorage availability and backend behavior as platform-dependent. Separate restored project data from credential recovery. After a machine or account change, detect inaccessible credentials and support authorized re-entry without disclosing secret material.",
+      "deliverable": "Credential portability and re-entry procedure"
+    },
+    {
+      "id": "P14-09",
+      "file": "P14-09-update-channel.md",
+      "agents": [
+        "11",
+        "48",
+        "07"
+      ],
+      "source": "Electron • Updating applications",
+      "url": "https://www.electronjs.org/docs/latest/tutorial/updates",
+      "library": "desktop_update_channel",
+      "summary": "Identify the updater actually shipped with each installer format. Match the update metadata, package, channel, architecture and version to that client. Validate download, staged replacement and post-restart health separately. Use an approved manual path in offline environments.",
+      "deliverable": "Upgrade channel and restart evidence"
+    },
+    {
+      "id": "P14-10",
+      "file": "P14-10-package-family.md",
+      "agents": [
+        "48",
+        "11",
+        "07"
+      ],
+      "source": "Microsoft • Windows package identity",
+      "url": "https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/package-identity-overview",
+      "library": "desktop_package_family",
+      "summary": "For Windows packages with identity, compare package name, publisher, version, architecture and resource ID. Package family name derives from name and publisher. A familiar display label alone cannot establish an upgrade relationship or continuity of application data.",
+      "deliverable": "Windows package identity comparison"
+    },
+    {
+      "id": "P14-11",
+      "file": "P14-11-sqlite-backup.md",
+      "agents": [
+        "45",
+        "47",
+        "55"
+      ],
+      "source": "SQLite • Online Backup API",
+      "url": "https://www.sqlite.org/backup.html",
+      "library": "desktop_sqlite_backup",
+      "summary": "Use a supported SQLite snapshot mechanism for an active database. Coordinate concurrent writers and verify completion before publishing a backup. A live copy of one database file may omit recent changes recorded in companion files. Treat external attachments as a separate consistency problem.",
+      "deliverable": "Snapshot, attachment and restore receipt"
+    },
+    {
+      "id": "P14-12",
+      "file": "P14-12-sqlite-upgrade.md",
+      "agents": [
+        "45",
+        "47",
+        "41"
+      ],
+      "source": "SQLite • PRAGMA reference",
+      "url": "https://www.sqlite.org/pragma.html",
+      "library": "desktop_sqlite_upgrade",
+      "summary": "For SQLite-backed desktop upgrades, track the application’s schema revision and verify structural integrity and foreign-key consistency separately. SQLite integrity_check does not detect foreign-key violations. Confirm logical invariants and application behavior on a disposable migrated copy.",
+      "deliverable": "Schema migration and rollback matrix"
+    },
+    {
+      "id": "P14-13",
+      "file": "P14-13-uninstall-retention.md",
+      "agents": [
+        "48",
+        "11",
+        "56"
+      ],
+      "source": "electron-builder • NsisOptions",
+      "url": "https://www.electron.build/docs/api/electron-builder.Interface.NsisOptions/",
+      "library": "desktop_uninstall_retention",
+      "summary": "Define separate retention decisions for installed binaries, user settings, projects, caches, credentials and shared services. Verify the actual installer mode. The electron-builder NsisOptions reference limits deleteAppDataOnUninstall to one-click installers. Confirm behavior for the deployed version.",
+      "deliverable": "Uninstall retention and reinstall matrix"
+    },
+    {
+      "id": "P14-14",
+      "file": "P14-14-crash-evidence.md",
+      "agents": [
+        "55",
+        "48",
+        "56"
+      ],
+      "source": "Electron • crashReporter",
+      "url": "https://www.electronjs.org/docs/latest/api/crash-reporter",
+      "library": "desktop_crash_evidence",
+      "summary": "For an offline Electron deployment, define crash collection, storage and upload policy separately. Verify the configured crashDumps location and uploadToServer behavior using the pinned Electron release. Treat crash data as potentially sensitive and bound local retention.",
+      "deliverable": "Crash capture and support export record"
+    }
+  ]
+}

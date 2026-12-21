@@ -1,0 +1,204 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P16-01",
+      "file": "P16-01-arrival-rate.md",
+      "agents": [
+        "49",
+        "55",
+        "09"
+      ],
+      "source": "Grafana k6 • Open and closed models",
+      "url": "https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/",
+      "library": "operations_arrival_rate",
+      "summary": "Choose an open arrival model when new requests arrive independently of prior completions. Use a closed model for a fixed population that waits for responses. Report offered, started, dropped and completed work separately so a slowing load generator cannot conceal saturation.",
+      "deliverable": "Demand and saturation curve"
+    },
+    {
+      "id": "P16-02",
+      "file": "P16-02-tail-latency.md",
+      "agents": [
+        "49",
+        "55"
+      ],
+      "source": "Prometheus • Histograms and summaries",
+      "url": "https://prometheus.io/docs/practices/histograms/",
+      "library": "operations_tail_latency",
+      "summary": "Estimate fleet p95 from a combined distribution of request durations. Avoid averaging per-replica percentiles. Align units, populations, bucket boundaries and time windows. Report measurement precision and gaps in observations.",
+      "deliverable": "Tail-latency calculation and sample ledger"
+    },
+    {
+      "id": "P16-03",
+      "file": "P16-03-memory-headroom.md",
+      "agents": [
+        "09",
+        "49",
+        "55"
+      ],
+      "source": "Docker • Resource constraints",
+      "url": "https://docs.docker.com/engine/containers/resource_constraints/",
+      "library": "operations_memory_headroom",
+      "summary": "Compare the container memory ceiling, host pressure, peak working set and overlapping jobs. Confirm out-of-memory evidence before attributing an unexpected exit to memory. Preserve isolation limits while measuring an appropriate concurrency ceiling.",
+      "deliverable": "Memory headroom and concurrency profile"
+    },
+    {
+      "id": "P16-04",
+      "file": "P16-04-queue-drain.md",
+      "agents": [
+        "55",
+        "49",
+        "03"
+      ],
+      "source": "AWS • Scaling policy based on Amazon SQS",
+      "url": "https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-using-sqs-queue.html",
+      "library": "operations_queue_drain",
+      "summary": "Measure ready backlog, oldest job age, effective worker count, continuing arrivals and successful completions in common units. Estimate queue drain time using net throughput only while completions exceed arrivals. Treat an unbounded or growing backlog as a separate operating state.",
+      "deliverable": "Backlog projection and limiting resource"
+    },
+    {
+      "id": "P16-05",
+      "file": "P16-05-probe-states.md",
+      "agents": [
+        "48",
+        "55",
+        "11"
+      ],
+      "source": "Kubernetes • Liveness, readiness and startup probes",
+      "url": "https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/",
+      "library": "operations_probe_states",
+      "summary": "Use startup probes to protect slow initialization, readiness to indicate traffic eligibility and liveness for failures a restart can resolve. Keep shared dependency outages from causing synchronized restarts. Match probe behavior to the deployment platform.",
+      "deliverable": "Probe state and expected transition matrix"
+    },
+    {
+      "id": "P16-06",
+      "file": "P16-06-alert-storm.md",
+      "agents": [
+        "55",
+        "48"
+      ],
+      "source": "Prometheus • Alertmanager",
+      "url": "https://prometheus.io/docs/alerting/latest/alertmanager/",
+      "library": "operations_alert_storm",
+      "summary": "Use grouping for related alerts, inhibition for a known parent failure and time-bounded silences for approved maintenance. Scope each rule tightly enough to preserve independent failures. Test both firing and resolved notifications with synthetic events.",
+      "deliverable": "Alert routing and suppression rehearsal"
+    },
+    {
+      "id": "P16-07",
+      "file": "P16-07-incident-command.md",
+      "agents": [
+        "55",
+        "02",
+        "51"
+      ],
+      "source": "Google SRE • Managing incidents",
+      "url": "https://sre.google/sre-book/managing-incidents/",
+      "library": "operations_incident_command",
+      "summary": "Assign one incident commander, one coordinated operations lead and a communications owner. Maintain a timestamped state document. Transfer command explicitly and require acknowledgement before the outgoing lead leaves.",
+      "deliverable": "Incident command and handoff record"
+    },
+    {
+      "id": "P16-08",
+      "file": "P16-08-incident-timeline.md",
+      "agents": [
+        "55",
+        "49",
+        "60"
+      ],
+      "source": "Google SRE • Effective troubleshooting",
+      "url": "https://sre.google/sre-book/effective-troubleshooting/",
+      "library": "operations_incident_timeline",
+      "summary": "Build an incident timeline from timestamped observations and competing hypotheses. Compare affected and unaffected cohorts. Record a falsifiable prediction before each diagnostic check. Preserve uncertainty when clocks, sample coverage or release markers disagree.",
+      "deliverable": "Evidence timeline and hypothesis register"
+    },
+    {
+      "id": "P16-09",
+      "file": "P16-09-canary-decision.md",
+      "agents": [
+        "11",
+        "55",
+        "49"
+      ],
+      "source": "Google SRE Workbook • Canarying releases",
+      "url": "https://sre.google/workbook/canarying-releases/",
+      "library": "operations_canary_decision",
+      "summary": "Compare a canary release with an equivalent control group. Predefine minimum observations, failure thresholds, hold conditions and rollback authority. Evaluate candidate behavior separately from fleet averages and verify service recovery after any reversal.",
+      "deliverable": "Canary cohort comparison and decision record"
+    },
+    {
+      "id": "P16-10",
+      "file": "P16-10-pg-backup.md",
+      "agents": [
+        "45",
+        "55",
+        "11"
+      ],
+      "source": "PostgreSQL • pg_verifybackup",
+      "url": "https://www.postgresql.org/docs/current/app-pgverifybackup.html",
+      "library": "operations_pg_backup",
+      "summary": "For a PostgreSQL physical base backup, verify the backup manifest, file inventory and required WAL evidence with release-compatible tooling. Follow with an isolated restore and application checks. A logical dump requires a different validation path.",
+      "deliverable": "Physical backup verification and restore evidence"
+    },
+    {
+      "id": "P16-11",
+      "file": "P16-11-redis-recovery.md",
+      "agents": [
+        "55",
+        "48",
+        "03"
+      ],
+      "source": "Redis • Persistence",
+      "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+      "library": "operations_redis_recovery",
+      "summary": "Inventory Redis persistence mode, actual snapshot or append-only file generation and the role of each key family. Separate rebuildable caches from durable work and coordination state. Reconcile jobs with authoritative receipts before restarting consumers.",
+      "deliverable": "Redis state classification and reconciliation record"
+    },
+    {
+      "id": "P16-12",
+      "file": "P16-12-object-restore.md",
+      "agents": [
+        "55",
+        "11",
+        "07"
+      ],
+      "source": "Amazon S3 • Restoring previous versions",
+      "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/RestoringPreviousVersions.html",
+      "library": "operations_object_restore",
+      "summary": "For versioned object storage, identify the intended object key and version ID from a trusted release receipt. Retrieve that exact version into an isolated destination and verify its digest, metadata and readability before considering restoration to service.",
+      "deliverable": "Version-specific recovery receipt"
+    },
+    {
+      "id": "P16-13",
+      "file": "P16-13-restore-drill.md",
+      "agents": [
+        "55",
+        "45",
+        "60"
+      ],
+      "source": "AWS Well-Architected • Periodic recovery testing",
+      "url": "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/rel_backing_up_data_periodic_recovery_testing_data.html",
+      "library": "operations_restore_drill",
+      "summary": "Run a timed isolated restore drill against agreed recovery time and recovery point objectives. Measure elapsed time through user-visible verification. Compare the last consistent recovered business event with the simulated disruption. Report the two objectives independently.",
+      "deliverable": "Timed restore drill and objective comparison"
+    },
+    {
+      "id": "P16-14",
+      "file": "P16-14-postmortem.md",
+      "agents": [
+        "55",
+        "02",
+        "51",
+        "60"
+      ],
+      "source": "Google SRE • Postmortem culture",
+      "url": "https://sre.google/sre-book/postmortem-culture/",
+      "library": "operations_postmortem",
+      "summary": "Write a blameless postmortem that records impact, contributing conditions, detection and recovery evidence. Translate each material finding into an owned action with a verification method. Track closure separately from deployment of a change.",
+      "deliverable": "Postmortem and verified action register"
+    }
+  ]
+}

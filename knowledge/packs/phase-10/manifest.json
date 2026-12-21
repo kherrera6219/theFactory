@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P10-01",
+      "file": "P10-01-golden-baseline.md",
+      "agents": [
+        "46",
+        "10",
+        "41"
+      ],
+      "source": "Jest • Snapshot testing",
+      "url": "https://jestjs.io/docs/snapshot-testing",
+      "library": "parity_golden_baseline",
+      "summary": "Capture golden outputs from a known source revision and an authorized synthetic fixture before translating behavior. Check repeatability and review the expected result independently. Never refresh a baseline simply because the replacement differs.",
+      "deliverable": "Reviewed baseline receipt"
+    },
+    {
+      "id": "P10-02",
+      "file": "P10-02-case-pairs.md",
+      "agents": [
+        "40",
+        "10",
+        "46"
+      ],
+      "source": "pytest • Parametrization",
+      "url": "https://docs.pytest.org/en/stable/how-to/parametrize.html",
+      "library": "parity_case_pairs",
+      "summary": "Pair every source and replacement run by stable test case ID, fixture revision and input digest. Do not pair by completion order. Report missing runs, duplicates and substitutions separately from behavioral mismatches.",
+      "deliverable": "Paired fixture coverage matrix"
+    },
+    {
+      "id": "P10-03",
+      "file": "P10-03-side-effects.md",
+      "agents": [
+        "41",
+        "46",
+        "10"
+      ],
+      "source": "pytest • Temporary paths",
+      "url": "https://docs.pytest.org/en/stable/how-to/tmp_path.html",
+      "library": "parity_side_effects",
+      "summary": "Capture file creation, mutation and deletion in separate disposable directories for source and target. Compare before and after inventories against the expected side-effect contract. Equal console output alone cannot prove parity.",
+      "deliverable": "File effect delta and protected-input record"
+    },
+    {
+      "id": "P10-04",
+      "file": "P10-04-virtual-clock.md",
+      "agents": [
+        "10",
+        "15",
+        "46"
+      ],
+      "source": "Playwright • Clock",
+      "url": "https://playwright.dev/docs/clock",
+      "library": "parity_virtual_clock",
+      "summary": "Control wall time and timer progression independently when comparing timed browser behavior. Install the test clock before application timers start. Record which clocks are actually controlled, including any external service time.",
+      "deliverable": "Timer boundary trace"
+    },
+    {
+      "id": "P10-05",
+      "file": "P10-05-random-replay.md",
+      "agents": [
+        "46",
+        "57",
+        "40"
+      ],
+      "source": "Python • Pseudorandom numbers",
+      "url": "https://docs.python.org/3/library/random.html",
+      "library": "parity_random_replay",
+      "summary": "A shared seed does not guarantee identical random draws across languages. Decide whether the contract requires exact sequence compatibility or equivalent behavior under controlled choices. Record generator, version, draw order and range conventions.",
+      "deliverable": "Random-choice replay transcript"
+    },
+    {
+      "id": "P10-06",
+      "file": "P10-06-unicode-parity.md",
+      "agents": [
+        "53",
+        "46",
+        "10"
+      ],
+      "source": "Unicode • UAX 15",
+      "url": "https://www.unicode.org/reports/tr15/",
+      "library": "parity_unicode_parity",
+      "summary": "Pin the Unicode normalization policy per field. Compare code points or bytes for opaque identifiers and use an approved normalization form only where canonical text equivalence is intended. Keep raw inputs for collision analysis.",
+      "deliverable": "Field-level text parity policy"
+    },
+    {
+      "id": "P10-07",
+      "file": "P10-07-json-parity.md",
+      "agents": [
+        "59",
+        "10",
+        "46"
+      ],
+      "source": "IETF • RFC 8259",
+      "url": "https://www.rfc-editor.org/rfc/rfc8259.html",
+      "library": "parity_json_parity",
+      "summary": "Compare JSON objects by unique member names and arrays by ordered elements unless a field contract explicitly differs. Keep missing, null, false and zero distinct. Reject ambiguous duplicate keys before a parser silently drops them.",
+      "deliverable": "JSON field and sequence comparison report"
+    },
+    {
+      "id": "P10-08",
+      "file": "P10-08-xml-parity.md",
+      "agents": [
+        "59",
+        "46",
+        "10"
+      ],
+      "source": "W3C • Canonical XML 1.1",
+      "url": "https://www.w3.org/TR/xml-c14n11/",
+      "library": "parity_xml_parity",
+      "summary": "Agree whether XML parity concerns bytes, a named canonical form or business values. Pin the canonicalization algorithm and comment treatment. Preserve original bytes and treat namespace, mixed content and whitespace decisions explicitly.",
+      "deliverable": "XML comparison profile and differing node"
+    },
+    {
+      "id": "P10-09",
+      "file": "P10-09-csv-records.md",
+      "agents": [
+        "47",
+        "46",
+        "40"
+      ],
+      "source": "IETF • RFC 4180",
+      "url": "https://www.rfc-editor.org/rfc/rfc4180.html",
+      "library": "parity_csv_records",
+      "summary": "Parse CSV using a declared dialect before comparing records. State encoding, delimiter, quote escaping, header policy, line endings and treatment of empty fields. Quoted embedded newlines can make physical line counts misleading.",
+      "deliverable": "CSV dialect and logical row comparison"
+    },
+    {
+      "id": "P10-10",
+      "file": "P10-10-numeric-budget.md",
+      "agents": [
+        "31",
+        "46",
+        "10"
+      ],
+      "source": "Python • PEP 485",
+      "url": "https://peps.python.org/pep-0485/",
+      "library": "parity_numeric_budget",
+      "summary": "Choose absolute and relative tolerances from the domain before inspecting candidate results. Use exact comparisons for discrete values. Declare units, shape and a policy for non-finite results before evaluating floating-point parity.",
+      "deliverable": "Numerical comparison budget and maximum deviation"
+    },
+    {
+      "id": "P10-11",
+      "file": "P10-11-dst-fold.md",
+      "agents": [
+        "53",
+        "46",
+        "47"
+      ],
+      "source": "Python • PEP 495",
+      "url": "https://peps.python.org/pep-0495/",
+      "library": "parity_dst_fold",
+      "summary": "For ambiguous local times, preserve the instant, local wall time, zone and offset required by the source contract. A clock moving backward creates a repeated interval. A forward change can produce nonexistent local times. Define the daylight saving policy before conversion.",
+      "deliverable": "Repeated-hour and gap case table"
+    },
+    {
+      "id": "P10-12",
+      "file": "P10-12-stable-order.md",
+      "agents": [
+        "45",
+        "46",
+        "10"
+      ],
+      "source": "PostgreSQL • ORDER BY",
+      "url": "https://www.postgresql.org/docs/current/queries-order.html",
+      "library": "parity_stable_order",
+      "summary": "Specify whether SQL results form an ordered sequence or a multiset. When order matters, require explicit sorting and a stable tie breaker. For unordered results, compare occurrence counts instead of converting rows to a set.",
+      "deliverable": "Ordering contract and multiplicity delta"
+    },
+    {
+      "id": "P10-13",
+      "file": "P10-13-state-sequences.md",
+      "agents": [
+        "40",
+        "10",
+        "46"
+      ],
+      "source": "Hypothesis • Stateful testing",
+      "url": "https://hypothesis.readthedocs.io/en/latest/stateful.html",
+      "library": "parity_state_sequences",
+      "summary": "Compare action sequences using the same initial state and observable checkpoints. Declare preconditions, expected failures and invariants. Capture the first divergent transition even when later events restore the same final state.",
+      "deliverable": "Minimal transition trace and first mismatch"
+    },
+    {
+      "id": "P10-14",
+      "file": "P10-14-approved-deviation.md",
+      "agents": [
+        "46",
+        "01",
+        "60"
+      ],
+      "source": "MADR • Architecture decision records",
+      "url": "https://adr.github.io/madr/",
+      "library": "parity_approved_deviation",
+      "summary": "Maintain a scoped deviation register for intentional differences between the original and replacement. Bind each decision to a case, field, source observation, new expected behavior, approver and revision. Preserve raw mismatches. Report approved changes separately from exact matches.",
+      "deliverable": "Deviation register and qualified parity verdict"
+    }
+  ]
+}

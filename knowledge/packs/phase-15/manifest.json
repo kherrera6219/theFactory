@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P15-01",
+      "file": "P15-01-trust-boundaries.md",
+      "agents": [
+        "05",
+        "44",
+        "48"
+      ],
+      "source": "OWASP • Threat modeling",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html",
+      "library": "secure_delivery_trust_boundaries",
+      "summary": "Draw the path from an untrusted input to each privileged operation. Mark changes of identity, execution context, data ownership and destination. Give every trust boundary an enforcement point and an observable decision.",
+      "deliverable": "Trust boundary and enforcement map"
+    },
+    {
+      "id": "P15-02",
+      "file": "P15-02-permission-review.md",
+      "agents": [
+        "05",
+        "08",
+        "10"
+      ],
+      "source": "OWASP • Authorization",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html",
+      "library": "secure_delivery_permission_review",
+      "summary": "Build an authorization matrix with actors, actions, resource relationships and expected outcomes. Deny unspecified combinations. Enforce each decision in the trusted service, including background and alternate entry points.",
+      "deliverable": "Role, resource and action coverage table"
+    },
+    {
+      "id": "P15-03",
+      "file": "P15-03-tenant-isolation.md",
+      "agents": [
+        "05",
+        "06",
+        "45"
+      ],
+      "source": "OWASP • Multi-tenant security",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html",
+      "library": "secure_delivery_tenant_isolation",
+      "summary": "Derive organization and project scope from authenticated membership. Carry verified context into jobs, storage queries, search filters and cache keys. Recheck eligibility before returning content. Project display names cannot identify a tenant.",
+      "deliverable": "Cross-scope search and worker review"
+    },
+    {
+      "id": "P15-04",
+      "file": "P15-04-upload-quarantine.md",
+      "agents": [
+        "05",
+        "39",
+        "06"
+      ],
+      "source": "OWASP • File upload",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html",
+      "library": "secure_delivery_upload_quarantine",
+      "summary": "Separate receipt, isolated review and release of uploaded files. Validate accepted type, size, ownership and processing status before parsing or indexing. Treat the original filename as display metadata. Keep unapproved objects outside publicly served locations.",
+      "deliverable": "Attachment promotion receipt"
+    },
+    {
+      "id": "P15-05",
+      "file": "P15-05-secret-delivery.md",
+      "agents": [
+        "05",
+        "03",
+        "11"
+      ],
+      "source": "OWASP • Secrets management",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html",
+      "library": "secure_delivery_secret_delivery",
+      "summary": "Pass a scoped secret reference through orchestration when possible. Resolve it only at the authorized consumer and for the required lifetime. Keep credentials out of generated code, command histories, build outputs, queue payloads and diagnostic bundles.",
+      "deliverable": "Credential flow and exposure checklist"
+    },
+    {
+      "id": "P15-06",
+      "file": "P15-06-deployment-approval.md",
+      "agents": [
+        "07",
+        "11",
+        "08"
+      ],
+      "source": "GitHub Docs • Deployments and environments",
+      "url": "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments",
+      "library": "secure_delivery_deployment_approval",
+      "summary": "Use a protected deployment environment to separate building an artifact from releasing it. Record eligible branches or tags, required reviewers, actor restrictions and the exact release candidate. Check that protections are available for the repository and plan.",
+      "deliverable": "Deployment permission and approval record"
+    },
+    {
+      "id": "P15-07",
+      "file": "P15-07-federated-jobs.md",
+      "agents": [
+        "05",
+        "11",
+        "48"
+      ],
+      "source": "GitHub Docs • OpenID Connect",
+      "url": "https://docs.github.com/en/actions/concepts/security/openid-connect",
+      "library": "secure_delivery_federated_jobs",
+      "summary": "For workflow federation, define the trusted issuer, intended audience, subject conditions and permitted deployment role. Separate permission to request an identity token from permission to act on a destination. Prefer short-lived, purpose-specific access.",
+      "deliverable": "Federated identity trust and permission matrix"
+    },
+    {
+      "id": "P15-08",
+      "file": "P15-08-action-pinning.md",
+      "agents": [
+        "07",
+        "39",
+        "05"
+      ],
+      "source": "GitHub Docs • Secure use reference",
+      "url": "https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions",
+      "library": "secure_delivery_action_pinning",
+      "summary": "Inventory reusable workflows and third-party actions by source, resolved revision and required permissions. For external actions use a reviewed full commit SHA under organizational policy. Check job-level access independently of the revision pin.",
+      "deliverable": "Action dependency and permission register"
+    },
+    {
+      "id": "P15-09",
+      "file": "P15-09-minimum-context.md",
+      "agents": [
+        "56",
+        "06",
+        "03"
+      ],
+      "source": "W3C • Privacy principles",
+      "url": "https://www.w3.org/TR/privacy-principles/",
+      "library": "secure_delivery_minimum_context",
+      "summary": "Define the purpose of a remote request and the smallest data selection that can satisfy it. Distinguish permission to search locally from permission to transmit text to another destination. Apply minimization to attachments, summaries and derived context.",
+      "deliverable": "Purpose and minimum-context decision"
+    },
+    {
+      "id": "P15-10",
+      "file": "P15-10-telemetry-redaction.md",
+      "agents": [
+        "56",
+        "55",
+        "49"
+      ],
+      "source": "OpenTelemetry • Handling sensitive data",
+      "url": "https://opentelemetry.io/docs/security/handling-sensitive-data/",
+      "library": "secure_delivery_telemetry_redaction",
+      "summary": "Review telemetry by signal and destination. Sensitive data may appear in trace attributes, span events, metric labels, resource metadata and logs. Prefer collecting safe fields at the source. Verify redaction before each permitted export.",
+      "deliverable": "Telemetry field and exporter test matrix"
+    },
+    {
+      "id": "P15-11",
+      "file": "P15-11-audit-events.md",
+      "agents": [
+        "08",
+        "05",
+        "56"
+      ],
+      "source": "OWASP • Logging",
+      "url": "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html",
+      "library": "secure_delivery_audit_events",
+      "summary": "Record the actor reference, action, authorized scope, outcome, time and safe reason category for significant access decisions. Preserve enough evidence to reconstruct events while excluding credentials, session contents and private document bodies.",
+      "deliverable": "Authorization audit event contract"
+    },
+    {
+      "id": "P15-12",
+      "file": "P15-12-http-storage.md",
+      "agents": [
+        "54",
+        "56",
+        "59"
+      ],
+      "source": "IETF • RFC 9111 HTTP caching",
+      "url": "https://www.rfc-editor.org/rfc/rfc9111.html",
+      "library": "secure_delivery_http_storage",
+      "summary": "For sensitive HTTP responses, choose cache policy deliberately. A private response limits shared cache storage. No-cache ordinarily requires validation before reuse. No-store directs compliant HTTP caches not to store the response. Assess application persistence independently.",
+      "deliverable": "Response caching and application storage review"
+    },
+    {
+      "id": "P15-13",
+      "file": "P15-13-referrer-policy.md",
+      "agents": [
+        "54",
+        "56",
+        "42"
+      ],
+      "source": "MDN • Referrer-Policy",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy",
+      "library": "secure_delivery_referrer_policy",
+      "summary": "Select a Referrer-Policy appropriate to the information in page URLs. Keep sensitive values out of URLs wherever possible. Evaluate same-origin and cross-origin navigation separately. Check document-wide defaults and link-level exceptions.",
+      "deliverable": "Navigation disclosure and referrer matrix"
+    },
+    {
+      "id": "P15-14",
+      "file": "P15-14-browser-destinations.md",
+      "agents": [
+        "54",
+        "05",
+        "48"
+      ],
+      "source": "MDN • CSP connect-src",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src",
+      "library": "secure_delivery_browser_destinations",
+      "summary": "Use the Content Security Policy connect-src directive to restrict supported browser script connections to approved origins. Inventory fetch, WebSocket, EventSource and beacon traffic. Enforce server-side and native process egress through separate controls.",
+      "deliverable": "Browser destination inventory and enforcement checks"
+    }
+  ]
+}

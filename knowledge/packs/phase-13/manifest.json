@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P13-01",
+      "file": "P13-01-independent-oracle.md",
+      "agents": [
+        "10",
+        "60",
+        "41"
+      ],
+      "source": "Google Testing Blog • Logic in tests",
+      "url": "https://testing.googleblog.com/2014/07/testing-on-toilet-dont-put-logic-in.html",
+      "library": "quality_independent_oracle",
+      "summary": "An independent test oracle states the correct outcome using an approved rule, worked example or reference the reviewer can verify separately. Avoid computing expected values through the same production helper. Check that a deliberately incorrect result is rejected.",
+      "deliverable": "Oracle rationale and negative control"
+    },
+    {
+      "id": "P13-02",
+      "file": "P13-02-boundary-table.md",
+      "agents": [
+        "10",
+        "40",
+        "14"
+      ],
+      "source": "pytest • Parametrization",
+      "url": "https://docs.pytest.org/en/stable/how-to/parametrize.html",
+      "library": "quality_boundary_table",
+      "summary": "Create a boundary table with an explicit outcome for each adjacent value. Give parameterized cases stable names that describe the decision. Keep table rows independent and choose the smallest meaningful unit for the domain.",
+      "deliverable": "Boundary table and expected side effects"
+    },
+    {
+      "id": "P13-03",
+      "file": "P13-03-interaction-coverage.md",
+      "agents": [
+        "10",
+        "40",
+        "60"
+      ],
+      "source": "NIST • SP 800-142",
+      "url": "https://csrc.nist.gov/pubs/sp/800/142/final",
+      "library": "quality_interaction_coverage",
+      "summary": "Use combinatorial testing to cover interactions between factors under explicit constraints. Pairwise coverage includes every feasible pair of factor values. Higher-order rules need targeted combinations or higher interaction strength.",
+      "deliverable": "Feasible interaction report and mandatory cases"
+    },
+    {
+      "id": "P13-04",
+      "file": "P13-04-branch-evidence.md",
+      "agents": [
+        "10",
+        "50",
+        "14"
+      ],
+      "source": "Coverage.py • Branch measurement",
+      "url": "https://coverage.readthedocs.io/en/latest/branch.html",
+      "library": "quality_branch_evidence",
+      "summary": "Inspect branch coverage as transitions between source lines. A line can execute while one outgoing decision remains untested. Compare missing destinations with requirements and review complex Boolean conditions separately.",
+      "deliverable": "Branch-to-requirement gap list"
+    },
+    {
+      "id": "P13-05",
+      "file": "P13-05-coverage-scope.md",
+      "agents": [
+        "10",
+        "50",
+        "41"
+      ],
+      "source": "Coverage.py • Specifying source files",
+      "url": "https://coverage.readthedocs.io/en/latest/source.html",
+      "library": "quality_coverage_scope",
+      "summary": "Reconcile coverage source scope with the shipped module inventory. Compare measured files, executable statements, omissions and exclusions before interpreting a percentage change. Include modules that never execute where tooling supports discovery.",
+      "deliverable": "Coverage denominator comparison"
+    },
+    {
+      "id": "P13-06",
+      "file": "P13-06-mutation-survivors.md",
+      "agents": [
+        "10",
+        "60",
+        "15"
+      ],
+      "source": "Stryker • Mutant states and metrics",
+      "url": "https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/",
+      "library": "quality_mutation_survivors",
+      "summary": "Mutation testing checks whether controlled behavioral changes are detected. Separate surviving mutants from uncovered code, invalid mutations, timeouts and tooling errors. Prioritize mutations in business decisions with meaningful observable effects.",
+      "deliverable": "Mutation disposition ledger"
+    },
+    {
+      "id": "P13-07",
+      "file": "P13-07-expected-failures.md",
+      "agents": [
+        "10",
+        "41",
+        "14"
+      ],
+      "source": "pytest • Skip and xfail",
+      "url": "https://docs.pytest.org/en/stable/how-to/skipping.html",
+      "library": "quality_expected_failures",
+      "summary": "Track skipped, expected-failure and unexpected-pass outcomes separately from ordinary passes. A required assertion that never ran remains unverified. Use strict expected-failure handling where an unexpected pass must trigger review.",
+      "deliverable": "Exception register and gate decision"
+    },
+    {
+      "id": "P13-08",
+      "file": "P13-08-fixture-cleanup.md",
+      "agents": [
+        "10",
+        "40",
+        "14"
+      ],
+      "source": "pytest • Fixtures",
+      "url": "https://docs.pytest.org/en/stable/how-to/fixtures.html",
+      "library": "quality_fixture_cleanup",
+      "summary": "Partition fixture setup into independently owned state changes. Arrange cleanup immediately after each successful acquisition. A yield fixture that raises before yielding does not execute its own post-yield teardown. Already completed fixtures can still be torn down.",
+      "deliverable": "Fixture dependency and cleanup evidence"
+    },
+    {
+      "id": "P13-09",
+      "file": "P13-09-matrix-completeness.md",
+      "agents": [
+        "10",
+        "48",
+        "60"
+      ],
+      "source": "GitHub Actions • Job matrices",
+      "url": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations",
+      "library": "quality_matrix_completeness",
+      "summary": "Enumerate mandatory operating system and runtime combinations before launching a CI matrix. Reconcile actual job outcomes against the declared support table. Experimental jobs, exclusions, cancellations and permitted failures need separate classifications.",
+      "deliverable": "Expected versus executed configuration matrix"
+    },
+    {
+      "id": "P13-10",
+      "file": "P13-10-browser-parity.md",
+      "agents": [
+        "10",
+        "48",
+        "58"
+      ],
+      "source": "Playwright • Browsers",
+      "url": "https://playwright.dev/docs/browsers",
+      "library": "quality_browser_parity",
+      "summary": "Record browser engine, channel, executable revision, operating system and device profile for each test. Separate emulation from real hardware. A Playwright WebKit project cannot by itself certify the behavior of a particular Safari release on a physical device.",
+      "deliverable": "Browser support and device evidence matrix"
+    },
+    {
+      "id": "P13-11",
+      "file": "P13-11-native-architecture.md",
+      "agents": [
+        "09",
+        "48",
+        "49"
+      ],
+      "source": "Docker • Multi-platform builds",
+      "url": "https://docs.docker.com/build/building/multi-platform/",
+      "library": "quality_native_architecture",
+      "summary": "Distinguish the build host, target image platform and actual execution architecture. Record emulation and cross-compilation explicitly. Verify the selected image variant and native dependencies before treating a platform as qualified.",
+      "deliverable": "Execution architecture evidence table"
+    },
+    {
+      "id": "P13-12",
+      "file": "P13-12-timezone-parity.md",
+      "agents": [
+        "14",
+        "53",
+        "10"
+      ],
+      "source": "Python • zoneinfo",
+      "url": "https://docs.python.org/3/library/zoneinfo.html",
+      "library": "quality_timezone_parity",
+      "summary": "Pin time zone data and record the IANA zone key for time-sensitive tests. Compare UTC instants and offsets separately from displayed local time. Use an explicit ambiguity policy for repeated wall-clock times and check behavior when zone data is missing.",
+      "deliverable": "Time zone fixture and environment record"
+    },
+    {
+      "id": "P13-13",
+      "file": "P13-13-performance-thresholds.md",
+      "agents": [
+        "49",
+        "55",
+        "41"
+      ],
+      "source": "Grafana k6 • Thresholds",
+      "url": "https://grafana.com/docs/k6/latest/using-k6/thresholds/",
+      "library": "quality_performance_thresholds",
+      "summary": "Specify workload, duration, sample sufficiency and explicit k6 threshold expressions before the run. Pair latency percentiles with failure rate and business outcome checks. Treat an underloaded or incomplete run as insufficient evidence.",
+      "deliverable": "Performance criteria, workload and result receipt"
+    },
+    {
+      "id": "P13-14",
+      "file": "P13-14-deployment-review.md",
+      "agents": [
+        "11",
+        "08",
+        "60"
+      ],
+      "source": "GitHub Actions • Reviewing deployments",
+      "url": "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments",
+      "library": "quality_deployment_review",
+      "summary": "Treat deployment review as a separate decision from test completion. Link reviewer, environment, workflow run, immutable artifact identity and evidence to the decision. Block promotion if the reviewed candidate differs from the one presented for deployment.",
+      "deliverable": "Release approval and candidate identity receipt"
+    }
+  ]
+}

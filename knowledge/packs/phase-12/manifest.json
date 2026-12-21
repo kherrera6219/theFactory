@@ -1,0 +1,205 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P12-01",
+      "file": "P12-01-translation-adapter.md",
+      "agents": [
+        "44",
+        "46",
+        "59"
+      ],
+      "source": "Microsoft • Anti-Corruption Layer",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/anti-corruption-layer",
+      "library": "architecture_translation_adapter",
+      "summary": "Use an anti-corruption layer when a legacy system and its replacement give the same concept different meanings. Translate values and errors at one boundary. Record any loss of meaning, the mapping owner and the conditions for retiring the adapter.",
+      "deliverable": "Domain translation table"
+    },
+    {
+      "id": "P12-02",
+      "file": "P12-02-protobuf-evolution.md",
+      "agents": [
+        "44",
+        "59",
+        "10"
+      ],
+      "source": "Protocol Buffers • Proto3 language guide",
+      "url": "https://protobuf.dev/programming-guides/proto3/",
+      "library": "architecture_protobuf_evolution",
+      "summary": "For proto3 wire compatibility, preserve field numbers across renames and reserve deleted field numbers and names. Compare old and new readers against both writer versions. Review JSON and generated source compatibility separately from binary decoding.",
+      "deliverable": "Reader and writer compatibility grid"
+    },
+    {
+      "id": "P12-03",
+      "file": "P12-03-pact-matrix.md",
+      "agents": [
+        "59",
+        "10",
+        "11"
+      ],
+      "source": "Pact • Can I Deploy",
+      "url": "https://docs.pact.io/pact_broker/can_i_deploy",
+      "library": "architecture_pact_matrix",
+      "summary": "Use a consumer-driven contract matrix keyed by exact application versions and destination environment. Verify the proposed provider against consumers still serving traffic. Include rollback pairs and explicitly mark missing verification results.",
+      "deliverable": "Deployment compatibility matrix"
+    },
+    {
+      "id": "P12-04",
+      "file": "P12-04-asyncapi-channels.md",
+      "agents": [
+        "44",
+        "59",
+        "10"
+      ],
+      "source": "AsyncAPI • Specification 3.0.0",
+      "url": "https://www.asyncapi.com/docs/reference/specification/v3.0.0",
+      "library": "architecture_asyncapi_channels",
+      "summary": "Use AsyncAPI 3 to separate the logical channel, transport address, message schema and application operation. Record send or receive from the perspective of the application described. Verify both ends refer to the same address and compatible payload.",
+      "deliverable": "Channel and operation ownership map"
+    },
+    {
+      "id": "P12-05",
+      "file": "P12-05-event-identity.md",
+      "agents": [
+        "59",
+        "44",
+        "55"
+      ],
+      "source": "CloudEvents • Specification 1.0.2",
+      "url": "https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md",
+      "library": "architecture_event_identity",
+      "summary": "For CloudEvents, use source plus id to identify an event. Scope duplicate handling to the consuming action. Keep workflow correlation, delivery attempt and event identity separate. A retransmission of the same fact should preserve its original identity.",
+      "deliverable": "Message identity and duplicate handling table"
+    },
+    {
+      "id": "P12-06",
+      "file": "P12-06-transactional-outbox.md",
+      "agents": [
+        "45",
+        "59",
+        "55"
+      ],
+      "source": "AWS • Transactional outbox",
+      "url": "https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html",
+      "library": "architecture_transactional_outbox",
+      "summary": "Use a transactional outbox when a database change and its notification must stay consistent. Commit the business change and a durable event record together. Relay committed records separately. Expect duplicate delivery after an interrupted acknowledgement and make consumers idempotent.",
+      "deliverable": "Dual-write failure rehearsal"
+    },
+    {
+      "id": "P12-07",
+      "file": "P12-07-compensation.md",
+      "agents": [
+        "44",
+        "45",
+        "59"
+      ],
+      "source": "Microsoft • Compensating Transaction",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction",
+      "library": "architecture_compensation",
+      "summary": "When independent services have committed work, define compensating business actions for each reversible effect. Record the original operation identity, dependencies and current state. Avoid restoring a stale snapshot over another user’s later change.",
+      "deliverable": "Compensation dependency and recovery table"
+    },
+    {
+      "id": "P12-08",
+      "file": "P12-08-grpc-deadlines.md",
+      "agents": [
+        "59",
+        "49",
+        "55"
+      ],
+      "source": "gRPC • Deadlines",
+      "url": "https://grpc.io/docs/guides/deadlines/",
+      "library": "architecture_grpc_deadlines",
+      "summary": "Set a realistic gRPC deadline and propagate remaining time to downstream calls. Reserve time for cleanup. A caller timeout cannot prove the server stopped performing work or that a committed effect was reversed.",
+      "deliverable": "Per-hop cancellation trace"
+    },
+    {
+      "id": "P12-09",
+      "file": "P12-09-circuit-breaker.md",
+      "agents": [
+        "55",
+        "59",
+        "49"
+      ],
+      "source": "Microsoft • Circuit Breaker",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker",
+      "library": "architecture_circuit_breaker",
+      "summary": "Use a bounded failure window to open a circuit, reject new calls promptly while open and limit half-open probes during recovery. Scope the breaker to the failing dependency or operation.",
+      "deliverable": "Circuit transition table"
+    },
+    {
+      "id": "P12-10",
+      "file": "P12-10-bulkhead.md",
+      "agents": [
+        "49",
+        "55",
+        "44"
+      ],
+      "source": "Microsoft • Bulkhead",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/bulkhead",
+      "library": "architecture_bulkhead",
+      "summary": "Use bulkhead isolation to reserve capacity for critical workloads. Bound queues and concurrency per class. Check shared lower-level resources as well as worker counts.",
+      "deliverable": "Capacity allocation and overload policy"
+    },
+    {
+      "id": "P12-11",
+      "file": "P12-11-rabbitmq-confirms.md",
+      "agents": [
+        "59",
+        "55",
+        "10"
+      ],
+      "source": "RabbitMQ • Acknowledgements and confirms",
+      "url": "https://www.rabbitmq.com/docs/confirms",
+      "library": "architecture_rabbitmq_confirms",
+      "summary": "RabbitMQ publisher confirms and consumer acknowledgements describe different boundaries. Track broker acceptance, routing and application completion separately. A producer confirm cannot prove the consumer committed its work.",
+      "deliverable": "Publish-to-processing receipt chain"
+    },
+    {
+      "id": "P12-12",
+      "file": "P12-12-dead-letter.md",
+      "agents": [
+        "55",
+        "59",
+        "10"
+      ],
+      "source": "AWS • Amazon SQS dead-letter queues",
+      "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html",
+      "library": "architecture_dead_letter",
+      "summary": "Use an SQS dead-letter queue for repeated processing failures. Set maxReceiveCount alongside visibility timeout and processing duration. Review ordering and retention before redrive.",
+      "deliverable": "Quarantine and replay decision record"
+    },
+    {
+      "id": "P12-13",
+      "file": "P12-13-pagination.md",
+      "agents": [
+        "59",
+        "45",
+        "10"
+      ],
+      "source": "Google • AIP-158 Pagination",
+      "url": "https://google.aip.dev/158",
+      "library": "architecture_pagination",
+      "summary": "For an AIP-158 style contract, continue while a next page token exists, even after an empty or short page. Treat continuation tokens as opaque. Preserve query parameters except permitted page-size changes.",
+      "deliverable": "Cursor traversal and consistency contract"
+    },
+    {
+      "id": "P12-14",
+      "file": "P12-14-async-job.md",
+      "agents": [
+        "59",
+        "44",
+        "42"
+      ],
+      "source": "Microsoft • Asynchronous Request-Reply",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/async-request-reply",
+      "library": "architecture_async_job",
+      "summary": "Define a stable operation identity and authorized status resource for asynchronous request-reply. HTTP 202 indicates acceptance. Document polling, progress, result retrieval and terminal outcomes.",
+      "deliverable": "Job state and polling contract"
+    }
+  ]
+}

@@ -1,0 +1,213 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P17-01",
+      "file": "P17-01-ready-work.md",
+      "agents": [
+        "02",
+        "12",
+        "18",
+        "24",
+        "30",
+        "44"
+      ],
+      "source": "Python • graphlib",
+      "url": "https://docs.python.org/3/library/graphlib.html",
+      "library": "coordination_ready_work",
+      "summary": "Distinguish graph readiness from validated completion. Release a consumer only when its required producers have passed their contract checks. Combine topological order with ownership and capacity constraints.",
+      "deliverable": "Ready queue and dependency timeline"
+    },
+    {
+      "id": "P17-02",
+      "file": "P17-02-cancellation.md",
+      "agents": [
+        "03",
+        "04",
+        "41",
+        "49"
+      ],
+      "source": "Python • asyncio tasks",
+      "url": "https://docs.python.org/3/library/asyncio-task.html",
+      "library": "coordination_cancellation",
+      "summary": "Define the cancellation boundary for each task group. Stop admitting new work, record in-flight request identities and reconcile paid calls independently from task cancellation. A cancelled local await cannot confirm a remote request stopped.",
+      "deliverable": "Cancellation and charge reconciliation log"
+    },
+    {
+      "id": "P17-03",
+      "file": "P17-03-backpressure.md",
+      "agents": [
+        "03",
+        "41",
+        "49",
+        "55"
+      ],
+      "source": "Python • asyncio queues",
+      "url": "https://docs.python.org/3/library/asyncio-queue.html",
+      "library": "coordination_backpressure",
+      "summary": "Bound the handoff queue between producers and validators. Apply backpressure before generating more large responses. Track queue age, item size and work in flight separately. A count limit alone cannot bound memory for uneven artifacts.",
+      "deliverable": "Queue capacity and saturation trace"
+    },
+    {
+      "id": "P17-04",
+      "file": "P17-04-permits.md",
+      "agents": [
+        "03",
+        "04",
+        "49"
+      ],
+      "source": "Python • asyncio synchronization primitives",
+      "url": "https://docs.python.org/3/library/asyncio-sync.html",
+      "library": "coordination_permits",
+      "summary": "Separate provider capacity from per-mission concurrency. Use bounded permits for in-flight calls, an explicit fairness policy for queued requests and shared accounting when several processes use the same provider.",
+      "deliverable": "Slot allocation and wait-time report"
+    },
+    {
+      "id": "P17-05",
+      "file": "P17-05-rate-limit.md",
+      "agents": [
+        "03",
+        "04",
+        "55"
+      ],
+      "source": "IETF • RFC 6585",
+      "url": "https://www.rfc-editor.org/rfc/rfc6585.html",
+      "library": "coordination_rate_limit",
+      "summary": "When a provider returns HTTP 429, identify the affected quota scope using provider evidence. Honor a valid Retry-After within the mission deadline and reduce dispatch for that scope. Do not infer that a different key or model has independent capacity.",
+      "deliverable": "Scoped throttle and recovery timeline"
+    },
+    {
+      "id": "P17-06",
+      "file": "P17-06-deadline.md",
+      "agents": [
+        "02",
+        "03",
+        "04",
+        "49"
+      ],
+      "source": "Python • monotonic clocks",
+      "url": "https://docs.python.org/3/library/time.html",
+      "library": "coordination_deadline",
+      "summary": "Use a monotonic clock for elapsed time inside a running process. Set an overall deadline and reserve a final validation window. Recompute remaining time before each dispatch and retry. Do not reset the budget on resume.",
+      "deliverable": "Deadline allocation and overrun record"
+    },
+    {
+      "id": "P17-07",
+      "file": "P17-07-worker-lease.md",
+      "agents": [
+        "03",
+        "07",
+        "55"
+      ],
+      "source": "PostgreSQL • SELECT locking clauses",
+      "url": "https://www.postgresql.org/docs/current/sql-select.html",
+      "library": "coordination_worker_lease",
+      "summary": "Claim pending jobs atomically and assign a lease generation to each attempt. A worker that loses its lease must not publish stale output. Use SKIP LOCKED for queue consumers only where skipping busy rows is acceptable.",
+      "deliverable": "Lease generation and recovery trace"
+    },
+    {
+      "id": "P17-08",
+      "file": "P17-08-spend-race.md",
+      "agents": [
+        "04",
+        "03",
+        "02"
+      ],
+      "source": "PostgreSQL • UPDATE and RETURNING",
+      "url": "https://www.postgresql.org/docs/current/sql-update.html",
+      "library": "coordination_spend_race",
+      "summary": "Reserve the estimated maximum spend before dispatch using one transactional conditional update and a unique request identity. Count unsettled reservations in available funds. Settle once against actual usage and keep uncertain calls visible.",
+      "deliverable": "Concurrent reservation and settlement ledger"
+    },
+    {
+      "id": "P17-09",
+      "file": "P17-09-request-fit.md",
+      "agents": [
+        "03",
+        "04",
+        "06"
+      ],
+      "source": "Google • Gemini token counting",
+      "url": "https://ai.google.dev/gemini-api/docs/tokens",
+      "library": "coordination_request_fit",
+      "summary": "Estimate the assembled provider request including system instructions, tools, history and attachments. Resolve the effective model and its separate input, output and combined limits. Reserve room for the response before loading optional knowledge.",
+      "deliverable": "Request allowance and omissions report"
+    },
+    {
+      "id": "P17-10",
+      "file": "P17-10-context-selection.md",
+      "agents": [
+        "06",
+        "44",
+        "46"
+      ],
+      "source": "Google • Long context",
+      "url": "https://ai.google.dev/gemini-api/docs/long-context",
+      "library": "coordination_context_selection",
+      "summary": "Select evidence by the decision the agent must make. Start with the approved requirements, relevant source and interface dependencies. Expand to complete files or surrounding sections only when a missing dependency or ambiguity justifies the added context.",
+      "deliverable": "Evidence selection with expansion triggers"
+    },
+    {
+      "id": "P17-11",
+      "file": "P17-11-handoff-schema.md",
+      "agents": [
+        "01",
+        "02",
+        "60"
+      ],
+      "source": "OpenAI • Structured outputs",
+      "url": "https://platform.openai.com/docs/guides/structured-outputs",
+      "library": "coordination_handoff_schema",
+      "summary": "Separate provider schema support, response completion, structural validation and application semantics. Validate the normalized payload against the receiving contract before advancing. Keep complexity, risk and build tier distinct.",
+      "deliverable": "Handoff validation and mapping table"
+    },
+    {
+      "id": "P17-12",
+      "file": "P17-12-delegation.md",
+      "agents": [
+        "02",
+        "12",
+        "18",
+        "24",
+        "30"
+      ],
+      "source": "Anthropic • Building effective agents",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents",
+      "library": "coordination_delegation",
+      "summary": "Delegate only independent work with a defined result, owner and verification step. Estimate the critical path after including shared planning, context preparation, waiting and integration. Keep one accountable specialist for the target language.",
+      "deliverable": "Delegation decision and critical path estimate"
+    },
+    {
+      "id": "P17-13",
+      "file": "P17-13-routing-eval.md",
+      "agents": [
+        "02",
+        "04",
+        "60"
+      ],
+      "source": "OpenAI • Evaluation best practices",
+      "url": "https://platform.openai.com/docs/guides/evaluation-best-practices",
+      "library": "coordination_routing_eval",
+      "summary": "Compare model assignments on a versioned benchmark with independent acceptance criteria. Include rejected runs, retries, cache charges, human intervention and total wall time. Separate development examples from unseen evaluation cases.",
+      "deliverable": "Model comparison with cost per accepted outcome"
+    },
+    {
+      "id": "P17-14",
+      "file": "P17-14-search-depth.md",
+      "agents": [
+        "06",
+        "45",
+        "60"
+      ],
+      "source": "PostgreSQL • Text search controls",
+      "url": "https://www.postgresql.org/docs/current/textsearch-controls.html",
+      "library": "coordination_search_depth",
+      "summary": "Separate eligible corpus size from candidate page size and returned top K. Check whether a fixed row limit discards relevant documents before ranking. Test early and late entries in each retrieval path with the same authorization scope.",
+      "deliverable": "Corpus boundary and retrieval comparison"
+    }
+  ]
+}
