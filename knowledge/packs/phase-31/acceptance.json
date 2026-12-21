@@ -1,0 +1,68 @@
+{
+  "pack": "phase-31",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "03",
+      "query": "Should the router ask for clarification when a repository contains several languages?",
+      "expected_id": "P31-01",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "Should the coordinator ask a specialist for advice or hand off the entire conversation?",
+      "expected_id": "P31-02",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do we keep a private attachment out of specialist handoff history?",
+      "expected_id": "P31-03",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "How do we stop a child agent resetting its turn limit on every referral?",
+      "expected_id": "P31-04",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Can a tool use an existing human approval after its destination changes?",
+      "expected_id": "P31-05",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "What happens to pending MCP calls when the tool list changes?",
+      "expected_id": "P31-06",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How can two paused agent branches accept answers out of order?",
+      "expected_id": "P31-07",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "How do we tell if compacting mission context discards important decisions?",
+      "expected_id": "P31-08",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "When can an automated grader safely reduce human review?",
+      "expected_id": "P31-09",
+      "top_k": 3
+    },
+    {
+      "agent": "03",
+      "query": "Which agent should act when a repair fails twice?",
+      "expected_id": "P31-10",
+      "top_k": 3
+    }
+  ]
+}

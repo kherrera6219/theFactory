@@ -2,18 +2,18 @@
 
 Document version: 2026.12.21
 Last updated: 2026-12-21
-Status: In progress - 250 decisions mapped, 85 drafted, 165 remaining
+Status: Authoring complete - 250 V3 drafts across Phases 19-33. Editorial and live qualification pending.
 Audience: Playbook authors, reviewers and ingestion engineers
 
 ## Scope and ownership
 
-The [catalog](README.md) contains 96 V1 and 154 V2 drafts. V3 proposes 250 additional resources across Phases 19–33 for a total of 500. These are collection targets. Pack versions, editorial approval and live publication are tracked separately.
+The [catalog](README.md) contains 96 V1, 154 V2 and 250 V3 drafts. The [offline report](V3_QUALIFICATION.md) covers all 500. Editorial approval and live publication are tracked separately.
 
 **Codex** owns research, content, manifests, retrieval questions and the catalog. **Gemini** owns the [ingestion system](../../knowledge/INGESTION_DESIGN.md), publication controls and retrieval infrastructure. This plan creates no ingestion candidates. Keep planning documents outside the indexed corpus.
 
 ## Phase sequence
 
-Phases 19-22 have review drafts. Phases 23-33 have [source plans](v3-sources/README.md). Cumulative counts are targets. The [enterprise workflow walkthrough](../../knowledge/packs/phase-22/README.md) extends the read-only pilot with a separate test ledger. Phase 23 begins with identity and access controls.
+All 15 phases have [source registers and review packs](v3-sources/README.md). The cumulative column includes the earlier 250 drafts. Preserve the source registers and test fixtures outside the ingestion manifests.
 
 | Phase | Collection | New | Cumulative | Representative deliverable |
 |---|---|---:|---:|---|

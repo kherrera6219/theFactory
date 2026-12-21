@@ -4,7 +4,7 @@
 
 **Deliverable** Concurrent reservation and cancellation fixture
 
-## Quick guidance
+## Two orders competing for the last unit and a repeated cancellation
 
 Prevent double allocation by checking availability and recording a reservation in one atomic operation per tenant, warehouse and item. Release only the outstanding quantity owned by the canceled reservation. Keep physical stock and reserved stock distinct.
 

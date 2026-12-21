@@ -1,0 +1,128 @@
+{
+  "pack": "phase-25",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "63",
+      "query": "How do I preserve PIC implied decimals and size errors when converting COBOL arithmetic to Java BigDecimal?",
+      "expected_id": "P25-01",
+      "top_k": 3
+    },
+    {
+      "agent": "63",
+      "query": "How do I decode COBOL EBCDIC text without changing packed or binary bytes in a .NET importer?",
+      "expected_id": "P25-02",
+      "top_k": 3
+    },
+    {
+      "agent": "63",
+      "query": "Which C# Math.Round midpoint mode matches COBOL ties away from zero at a decimal field assignment?",
+      "expected_id": "P25-03",
+      "top_k": 3
+    },
+    {
+      "agent": "63",
+      "query": "Why does my Java comparator reorder mixed-case mainframe keys or drop duplicate records?",
+      "expected_id": "P25-04",
+      "top_k": 3
+    },
+    {
+      "agent": "64",
+      "query": "How should a C program pass scalar lengths and mutable arrays into a Fortran BIND(C) kernel?",
+      "expected_id": "P25-05",
+      "top_k": 3
+    },
+    {
+      "agent": "64",
+      "query": "How do I parse Fortran unformatted sequential record markers and subrecords safely in Python?",
+      "expected_id": "P25-06",
+      "top_k": 3
+    },
+    {
+      "agent": "64",
+      "query": "What NumPy allclose tolerances and residual checks qualify a Fortran solver replacement near zero?",
+      "expected_id": "P25-07",
+      "top_k": 3
+    },
+    {
+      "agent": "65",
+      "query": "How can I keep VB6 database Null distinct from a cleared textbox in a .NET form?",
+      "expected_id": "P25-08",
+      "top_k": 3
+    },
+    {
+      "agent": "65",
+      "query": "How can Windows Forms reproduce VB6 save validation without duplicate writes on focus changes?",
+      "expected_id": "P25-09",
+      "top_k": 3
+    },
+    {
+      "agent": "66",
+      "query": "How do I prevent Delphi Win64 pointer truncation while preserving Win32 serialized record layouts?",
+      "expected_id": "P25-10",
+      "top_k": 3
+    },
+    {
+      "agent": "66",
+      "query": "How should a Unicode Delphi port pass text to an ANSI plugin with a fixed byte buffer?",
+      "expected_id": "P25-11",
+      "top_k": 3
+    },
+    {
+      "agent": "70",
+      "query": "How do I translate a mainframe commit interval to Spring Batch and verify restart after a writer failure?",
+      "expected_id": "P25-12",
+      "top_k": 3
+    },
+    {
+      "agent": "70",
+      "query": "How do JCL warning and bypass conditions map to Spring Batch ExitStatus transitions?",
+      "expected_id": "P25-13",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How do I host a Windows .NET worker in systemd with correct readiness and graceful cancellation?",
+      "expected_id": "P25-14",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "Why does my .NET 8 Linux port fail to find Windows configuration paths containing backslashes?",
+      "expected_id": "P25-15",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How should a sandboxed macOS app reopen Windows-style recent documents after access is revoked?",
+      "expected_id": "P25-16",
+      "top_k": 3
+    },
+    {
+      "agent": "65",
+      "query": "How do I migrate VBA Currency to a fixed-point column without losing four-place precision?",
+      "expected_id": "P25-17",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "When should a desktop report export move to Android WorkManager and how do retries avoid duplicate uploads?",
+      "expected_id": "P25-18",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How do I reproduce SQL Server DATEDIFF month boundaries in PostgreSQL across time zones?",
+      "expected_id": "P25-19",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Which Oracle empty-string rules should use PostgreSQL NULLIF without converting blanks or omitted updates?",
+      "expected_id": "P25-20",
+      "top_k": 3
+    }
+  ]
+}

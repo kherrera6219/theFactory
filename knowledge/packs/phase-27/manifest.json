@@ -1,0 +1,217 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P27-01",
+      "file": "P27-01-dashboard-type-measure.md",
+      "agents": [
+        "42",
+        "52"
+      ],
+      "source": "USWDS typography",
+      "url": "https://designsystem.digital.gov/components/typography/",
+      "library": "v3_27_dashboard_type_measure",
+      "summary": "Choose a dashboard commentary line length and line height using deadline lookup time and error counts at two widths.",
+      "deliverable": "Incident typography comparison sheet"
+    },
+    {
+      "id": "P27-02",
+      "file": "P27-02-kpi-text-spacing.md",
+      "agents": [
+        "52",
+        "42",
+        "10"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Text Spacing",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html",
+      "library": "v3_27_kpi_text_spacing",
+      "summary": "Exercise simultaneous WCAG text spacing overrides on long KPI labels, units and actions in responsive dashboard cards.",
+      "deliverable": "KPI spacing override test record"
+    },
+    {
+      "id": "P27-03",
+      "file": "P27-03-trend-chart-contrast.md",
+      "agents": [
+        "42",
+        "52"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Non-text Contrast",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html",
+      "library": "v3_27_trend_chart_contrast",
+      "summary": "Score essential trend lines, markers and selection boundaries against relevant adjacent colors, with documented equivalent chart labels.",
+      "deliverable": "Trend chart contrast scorecard"
+    },
+    {
+      "id": "P27-04",
+      "file": "P27-04-dashboard-heading-outline.md",
+      "agents": [
+        "42",
+        "52",
+        "01"
+      ],
+      "source": "W3C WAI Headings",
+      "url": "https://www.w3.org/WAI/tutorials/page-structure/headings/",
+      "library": "v3_27_dashboard_heading_outline",
+      "summary": "Map panel hierarchy to accessible heading levels and compare shortcut navigation with the visible dashboard outline.",
+      "deliverable": "Dashboard heading inventory"
+    },
+    {
+      "id": "P27-05",
+      "file": "P27-05-matrix-local-scroll.md",
+      "agents": [
+        "42",
+        "52",
+        "48"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Reflow",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/reflow.html",
+      "library": "v3_27_matrix_local_scroll",
+      "summary": "Confine two-dimensional comparison scrolling to a table and test surrounding controls for reflow at 320 CSS pixels.",
+      "deliverable": "Comparison matrix reflow record"
+    },
+    {
+      "id": "P27-06",
+      "file": "P27-06-table-density-trials.md",
+      "agents": [
+        "42",
+        "01",
+        "52"
+      ],
+      "source": "IBM Carbon Design System data table usage",
+      "url": "https://carbondesignsystem.com/components/data-table/usage/",
+      "library": "v3_27_table_density_trials",
+      "summary": "Select operational table density using task accuracy, visible rows, completion time and batch action recognition.",
+      "deliverable": "Operational density trial matrix"
+    },
+    {
+      "id": "P27-07",
+      "file": "P27-07-grid-edit-mode.md",
+      "agents": [
+        "42",
+        "52",
+        "10"
+      ],
+      "source": "W3C ARIA Authoring Practices Grid Pattern",
+      "url": "https://www.w3.org/WAI/ARIA/apg/patterns/grid/",
+      "library": "v3_27_grid_edit_mode",
+      "summary": "Define keyboard transitions between grid navigation and editing and preserve the active record after a sort.",
+      "deliverable": "Editable grid keyboard test"
+    },
+    {
+      "id": "P27-08",
+      "file": "P27-08-empty-panel-states.md",
+      "agents": [
+        "42",
+        "01",
+        "10"
+      ],
+      "source": "IBM Carbon Design System empty states",
+      "url": "https://carbondesignsystem.com/patterns/empty-states-pattern/",
+      "library": "v3_27_empty_panel_states",
+      "summary": "Separate first use, zero matches, denied access and request failure with distinct dashboard panel messages and recovery actions.",
+      "deliverable": "Shipment panel state inventory"
+    },
+    {
+      "id": "P27-09",
+      "file": "P27-09-progress-announcements.md",
+      "agents": [
+        "52",
+        "42",
+        "10"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Status Messages",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html",
+      "library": "v3_27_progress_announcements",
+      "summary": "Diagnose excessive screen reader progress announcements and missing final outcomes without moving keyboard focus.",
+      "deliverable": "Live progress transcript and triage tree"
+    },
+    {
+      "id": "P27-10",
+      "file": "P27-10-drilldown-motion.md",
+      "agents": [
+        "42",
+        "52",
+        "10"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Animation from Interactions",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html",
+      "library": "v3_27_drilldown_motion",
+      "summary": "Offer a stable reduced-motion drill-down that preserves selection, destination, context and back navigation.",
+      "deliverable": "Drill-down reduced-motion comparison"
+    },
+    {
+      "id": "P27-11",
+      "file": "P27-11-ordering-without-drag.md",
+      "agents": [
+        "42",
+        "52",
+        "10"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Dragging Movements",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html",
+      "library": "v3_27_ordering_without_drag",
+      "summary": "Test a destination picker against drag ordering, keyboard reordering and cancellation using the same stable record IDs.",
+      "deliverable": "Task reorder parity fixture"
+    },
+    {
+      "id": "P27-12",
+      "file": "P27-12-icon-target-spacing.md",
+      "agents": [
+        "52",
+        "42",
+        "58"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Target Size Minimum",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html",
+      "library": "v3_27_icon_target_spacing",
+      "summary": "Measure crowded icon hit regions and evaluate WCAG target size spacing exceptions separately from glyph dimensions.",
+      "deliverable": "Toolbar target geometry scorecard"
+    },
+    {
+      "id": "P27-13",
+      "file": "P27-13-chart-text-equivalent.md",
+      "agents": [
+        "42",
+        "52",
+        "51"
+      ],
+      "source": "W3C WAI Complex Images",
+      "url": "https://www.w3.org/WAI/tutorials/images/complex/",
+      "library": "v3_27_chart_text_equivalent",
+      "summary": "Provide a short chart summary, long description and accessible table that preserve missing periods, units and filter context.",
+      "deliverable": "Filtered chart text and table template"
+    },
+    {
+      "id": "P27-14",
+      "file": "P27-14-sticky-focus.md",
+      "agents": [
+        "52",
+        "42",
+        "48"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Focus Not Obscured Minimum",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html",
+      "library": "v3_27_sticky_focus",
+      "summary": "Diagnose keyboard focus obscured by sticky filters, banners and overlays and distinguish partial visibility from full visibility.",
+      "deliverable": "Sticky overlay focus diagnosis"
+    },
+    {
+      "id": "P27-15",
+      "file": "P27-15-review-data-reuse.md",
+      "agents": [
+        "01",
+        "42",
+        "52"
+      ],
+      "source": "W3C WCAG 2.2 Understanding Redundant Entry",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/redundant-entry.html",
+      "library": "v3_27_review_data_reuse",
+      "summary": "Choose editable prefill or previous-value selection to reduce redundant entry and propagate corrections through a multistep review.",
+      "deliverable": "Review field reuse matrix"
+    }
+  ]
+}

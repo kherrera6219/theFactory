@@ -1,0 +1,289 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P24-01",
+      "file": "P24-01-catalog.md",
+      "agents": [
+        "08",
+        "05",
+        "51"
+      ],
+      "source": "NIST SP 800-53 Rev. 5 Release 5.2.0",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final",
+      "library": "v3_24_catalog",
+      "summary": "Pin the exact SP 800-53 catalog release assigned by the agency. Keep the control identifier, release and organization-defined parameters together. A stable ID can span changes in wording, references or scope.",
+      "deliverable": "Control revision record"
+    },
+    {
+      "id": "P24-02",
+      "file": "P24-02-baseline.md",
+      "agents": [
+        "08",
+        "44",
+        "56"
+      ],
+      "source": "NIST SP 800-53B Release 5.2.0",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/b/upd1/final",
+      "library": "v3_24_baseline",
+      "summary": "Use SP 800-53B with an approved categorization. Keep the starting security baseline, privacy analysis and agency overlays visible as separate inputs. An application pricing or maturity tier supplies none of these decisions.",
+      "deliverable": "Baseline tailoring worksheet"
+    },
+    {
+      "id": "P24-03",
+      "file": "P24-03-assessment.md",
+      "agents": [
+        "08",
+        "60",
+        "10"
+      ],
+      "source": "NIST SP 800-53A Rev. 5 Release 5.2.0",
+      "url": "https://csrc.nist.gov/pubs/sp/800/53/a/r5/final",
+      "library": "v3_24_assessment",
+      "summary": "Start with an assigned SP 800-53A objective. Identify the objects that can show implementation, who can provide them and the required depth and coverage. Keep unassessed parts distinct from adverse results.",
+      "deliverable": "Assessment objective and evidence log"
+    },
+    {
+      "id": "P24-04",
+      "file": "P24-04-cui-boundary.md",
+      "agents": [
+        "08",
+        "05",
+        "56"
+      ],
+      "source": "NIST SP 800-171 Rev. 3",
+      "url": "https://csrc.nist.gov/pubs/sp/800/171/r3/final",
+      "library": "v3_24_cui_boundary",
+      "summary": "When the agreement adopts SP 800-171 Revision 3, trace controlled unclassified information through processing, storage, transmission and the components that protect those functions. Classify from actual flows and contractual scope.",
+      "deliverable": "CUI flow and component inventory"
+    },
+    {
+      "id": "P24-05",
+      "file": "P24-05-cui-evidence.md",
+      "agents": [
+        "08",
+        "60",
+        "51"
+      ],
+      "source": "NIST SP 800-171A Rev. 3",
+      "url": "https://csrc.nist.gov/pubs/sp/800/171/a/r3/final",
+      "library": "v3_24_cui_evidence",
+      "summary": "For an assessment using SP 800-171A Revision 3, copy the applicable objective identifiers from the approved assessment plan. Link each determination to an object, method, observation date and accountable reviewer.",
+      "deliverable": "Requirement evidence receipt"
+    },
+    {
+      "id": "P24-06",
+      "file": "P24-06-fedramp-scope.md",
+      "agents": [
+        "08",
+        "44",
+        "01"
+      ],
+      "source": "OMB M-24-15 Section III Scope of FedRAMP",
+      "url": "https://www.whitehouse.gov/wp-content/uploads/2024/07/M-24-15-Modernizing-the-Federal-Risk-and-Authorization-Management-Program.pdf",
+      "library": "v3_24_fedramp_scope",
+      "summary": "Evaluate each service against the agency's actual use case. Use the scope provisions in OMB M-24-15 as a dated reference and verify current agency instructions and superseding policy before relying on the result.",
+      "deliverable": "Agency service scope decision"
+    },
+    {
+      "id": "P24-07",
+      "file": "P24-07-inheritance.md",
+      "agents": [
+        "08",
+        "48",
+        "55"
+      ],
+      "source": "FedRAMP CSP Authorization Playbook November 2025",
+      "url": "https://www.fedramp.gov/resources/documents/CSP_Authorization_Playbook.pdf",
+      "library": "v3_24_inheritance",
+      "summary": "Treat the 2025 FedRAMP CSP playbook as historical context. Before assigning inherited responsibilities, confirm the active agency pathway, exact service offering, deployment region and current responsibility matrix with the reviewer.",
+      "deliverable": "Customer and provider responsibility register"
+    },
+    {
+      "id": "P24-08",
+      "file": "P24-08-cmmc-edition.md",
+      "agents": [
+        "08",
+        "01",
+        "05"
+      ],
+      "source": "32 CFR § 170.14 CMMC model",
+      "url": "https://www.ecfr.gov/current/title-32/subtitle-A/chapter-I/subchapter-G/part-170/section-170.14",
+      "library": "v3_24_cmmc_edition",
+      "summary": "Capture the controlling solicitation, assigned CMMC level, rule date and incorporated edition. The reviewed text of 32 CFR 170.14 identifies SP 800-171 R2. Track separately imposed Revision 3 obligations independently.",
+      "deliverable": "CMMC edition crosswalk"
+    },
+    {
+      "id": "P24-09",
+      "file": "P24-09-cmmc-assets.md",
+      "agents": [
+        "08",
+        "48",
+        "54"
+      ],
+      "source": "32 CFR § 170.19 CMMC scoping",
+      "url": "https://www.ecfr.gov/current/title-32/subtitle-A/chapter-I/subchapter-G/part-170/section-170.19",
+      "library": "v3_24_cmmc_assets",
+      "summary": "Use the assigned assessment level and the asset categories in 32 CFR 170.19. Document what each asset does, what data it handles and whether it protects other components. Include external service relationships.",
+      "deliverable": "Assessment scope and provider map"
+    },
+    {
+      "id": "P24-10",
+      "file": "P24-10-stig-match.md",
+      "agents": [
+        "08",
+        "48",
+        "05"
+      ],
+      "source": "NIST SP 800-70 Rev. 5 - National Checklist Program",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-70r5.pdf",
+      "library": "v3_24_stig_match",
+      "summary": "Use NIST SP 800-70 Rev. 5 to structure checklist selection. Obtain the authorized DISA guide and exact release before applying any rule. This exercise demonstrates version matching with fictional identifiers only.",
+      "deliverable": "Platform and guide compatibility matrix"
+    },
+    {
+      "id": "P24-11",
+      "file": "P24-11-scap-coverage.md",
+      "agents": [
+        "08",
+        "60",
+        "05"
+      ],
+      "source": "NIST SP 800-126 Rev. 3 - SCAP 1.3 specification",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-126r3.pdf",
+      "library": "v3_24_scap_coverage",
+      "summary": "Reconcile the applicable guide with the exact automated benchmark. NIST SP 800-126 Rev. 3 describes SCAP 1.3 result processing. Preserve original statuses and distinguish unchecked rules from assessed outcomes.",
+      "deliverable": "Benchmark coverage reconciliation"
+    },
+    {
+      "id": "P24-12",
+      "file": "P24-12-ict-scope.md",
+      "agents": [
+        "08",
+        "52",
+        "01"
+      ],
+      "source": "US Access Board Revised 508 Standards and 255 Guidelines",
+      "url": "https://www.access-board.gov/ict/",
+      "library": "v3_24_ict_scope",
+      "summary": "Break an ICT procurement into deliverables. Check scope, exceptions and the applicable technical provisions for each. Record the edition incorporated by the governing text separately from newer accessibility targets adopted by the team.",
+      "deliverable": "ICT applicability worksheet"
+    },
+    {
+      "id": "P24-13",
+      "file": "P24-13-ict-tests.md",
+      "agents": [
+        "52",
+        "10",
+        "60"
+      ],
+      "source": "Section508.gov ICT Testing Baseline Portfolio",
+      "url": "https://www.section508.gov/test/ict-testing-baseline-portfolio/",
+      "library": "v3_24_ict_tests",
+      "summary": "Select a published ICT testing baseline for each type of content. Record the exact baseline edition, interaction, reviewer, tools and manual observations. Keep native software beyond the selected baseline in a separate test plan.",
+      "deliverable": "Web and document test receipts"
+    },
+    {
+      "id": "P24-14",
+      "file": "P24-14-hipaa-roles.md",
+      "agents": [
+        "08",
+        "56",
+        "01"
+      ],
+      "source": "HHS Covered Entities and Business Associates",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/covered-entities/index.html",
+      "library": "v3_24_hipaa_roles",
+      "summary": "Identify each party, the function it performs and the information it handles. Refer covered entity and business associate determinations to the authorized privacy reviewer. A health-related feature alone does not establish the parties' roles.",
+      "deliverable": "Party and service relationship map"
+    },
+    {
+      "id": "P24-15",
+      "file": "P24-15-ephi-risk.md",
+      "agents": [
+        "56",
+        "08",
+        "05"
+      ],
+      "source": "HHS Guidance on Risk Analysis Requirements under the HIPAA Security Rule",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/security/guidance/guidance-risk-analysis/index.html",
+      "library": "v3_24_ephi_risk",
+      "summary": "Where the responsible reviewer confirms applicability, locate electronic protected health information across creation, use, storage and transmission. Review the current effective requirements alongside HHS risk analysis guidance. Document threats and safeguards for each environment.",
+      "deliverable": "Electronic health information risk entry"
+    },
+    {
+      "id": "P24-16",
+      "file": "P24-16-payment-channel.md",
+      "agents": [
+        "08",
+        "44",
+        "59"
+      ],
+      "source": "PCI SSC Document Library PCI DSS v4.0.1",
+      "url": "https://www.pcisecuritystandards.org/document_library/",
+      "library": "v3_24_payment_channel",
+      "summary": "Identify each payment channel and its operating parties before assessing scope. The PCI SSC library lists PCI DSS v4.0.1. Confirm the edition and applicable dates accepted for the engagement before assigning evidence.",
+      "deliverable": "Payment flow and standard edition register"
+    },
+    {
+      "id": "P24-17",
+      "file": "P24-17-saq.md",
+      "agents": [
+        "08",
+        "01",
+        "51"
+      ],
+      "source": "PCI SSC FAQ 1215 Self-Assessment Questionnaire eligibility",
+      "url": "https://www.pcisecuritystandards.org/faqs/1215/",
+      "library": "v3_24_saq",
+      "summary": "Select a PCI self-assessment pathway only after the compliance-accepting entity confirms the reporting expectations. Evaluate the complete eligibility criteria of the candidate questionnaire against the actual environment.",
+      "deliverable": "Questionnaire eligibility record"
+    },
+    {
+      "id": "P24-18",
+      "file": "P24-18-offline-patches.md",
+      "agents": [
+        "48",
+        "55",
+        "08"
+      ],
+      "source": "NIST SP 800-40 Rev. 4 Enterprise Patch Management Planning",
+      "url": "https://csrc.nist.gov/pubs/sp/800/40/r4/final",
+      "library": "v3_24_offline_patches",
+      "summary": "For a disconnected environment, define an authorized package intake and a version inventory before scheduling updates. Give each asset an outcome and an accountable operator. Track exceptions separately from verified installations.",
+      "deliverable": "Disconnected patch reconciliation log"
+    },
+    {
+      "id": "P24-19",
+      "file": "P24-19-media-record.md",
+      "agents": [
+        "08",
+        "09",
+        "56"
+      ],
+      "source": "NIST SP 800-88 Rev. 2 Guidelines for Media Sanitization",
+      "url": "https://csrc.nist.gov/pubs/sp/800/88/r2/final",
+      "library": "v3_24_media_record",
+      "summary": "Use the organization's approved media sanitization program and the applicable SP 800-88 Rev. 2 guidance. Document asset identity, information sensitivity, disposition intent, hold checks and verification authority before authorizing retirement.",
+      "deliverable": "Media disposition approval receipt"
+    },
+    {
+      "id": "P24-20",
+      "file": "P24-20-module-status.md",
+      "agents": [
+        "08",
+        "05",
+        "48"
+      ],
+      "source": "NIST CMVP Validated Modules",
+      "url": "https://csrc.nist.gov/projects/cryptographic-module-validation-program/validated-modules",
+      "library": "v3_24_module_status",
+      "summary": "Where an adopted policy requires a validated cryptographic module, use the official CMVP entry and associated security policy. Match the deployed artifact, environment and configuration to the documented boundary. Keep conclusions limited to the evaluated module.",
+      "deliverable": "Module certificate applicability scorecard"
+    }
+  ]
+}

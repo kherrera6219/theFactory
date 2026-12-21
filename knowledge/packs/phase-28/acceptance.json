@@ -1,0 +1,128 @@
+{
+  "pack": "phase-28",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "57",
+      "query": "Why does a seeded ridge turn into marsh after regenerating the map?",
+      "expected_id": "P28-01",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Do two Voronoi provinces touching at a single vertex count as neighbors?",
+      "expected_id": "P28-02",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why does the route planner choose a short swamp crossing instead of a cheaper road?",
+      "expected_id": "P28-03",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "How do we detect an unfair spawn advantage near the central objective?",
+      "expected_id": "P28-04",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Can an archer see diagonally past a wall when the ray crosses a grid corner?",
+      "expected_id": "P28-05",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "How can I stop units cutting diagonally between blocked corners?",
+      "expected_id": "P28-06",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Why does the shoreline texture jump at a chunk boundary when I zoom?",
+      "expected_id": "P28-07",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Why do shadows rotate with the camera or appear twice on my map?",
+      "expected_id": "P28-08",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why does skipping an interrupted attack apply damage twice?",
+      "expected_id": "P28-09",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Why do colored lines appear around my sprite only at fractional zoom?",
+      "expected_id": "P28-10",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How many particle effects can overlap during a mass attack before frame time suffers?",
+      "expected_id": "P28-11",
+      "top_k": 3
+    },
+    {
+      "agent": "43",
+      "query": "How do we cancel a queued battle music change when danger disappears?",
+      "expected_id": "P28-12",
+      "top_k": 3
+    },
+    {
+      "agent": "43",
+      "query": "Why does a beat indicator drift away from music after pausing?",
+      "expected_id": "P28-13",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why do linked units point to the wrong squad after loading an older save?",
+      "expected_id": "P28-14",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Which player gets a destination when simultaneous multiplayer moves collide?",
+      "expected_id": "P28-15",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Can a late joining player receive hidden enemy coordinates under fog of war?",
+      "expected_id": "P28-16",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why does tactical AI take a tempting capture and lose its own objective?",
+      "expected_id": "P28-17",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Does surrounding a defender accidentally count the flanking bonus twice?",
+      "expected_id": "P28-18",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "How should one large experience award cross two levels without duplicate unlocks?",
+      "expected_id": "P28-19",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why does resuming a seeded match change the next combat roll?",
+      "expected_id": "P28-20",
+      "top_k": 3
+    }
+  ]
+}

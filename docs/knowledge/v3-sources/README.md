@@ -13,24 +13,28 @@ The [V3 plan](../V3_BUILD_PLAN.md) covers 250 decisions. Each CSV row assigns a 
 | 20. Frameworks, libraries and SDKs | 25 | [phase-20.csv](phase-20.csv) | [Review pack](../../../knowledge/packs/phase-20/README.md) |
 | 21. Database engineering | 20 | [phase-21.csv](phase-21.csv) | [Review pack](../../../knowledge/packs/phase-21/README.md) |
 | 22. Enterprise applications | 20 | [phase-22.csv](phase-22.csv) | [Review pack](../../../knowledge/packs/phase-22/README.md) |
-| 23. Defensive security and cryptography | 20 | [phase-23.csv](phase-23.csv) | Planned |
-| 24. Government and regulated systems | 20 | [phase-24.csv](phase-24.csv) | Planned |
-| 25. Legacy modernization | 20 | [phase-25.csv](phase-25.csv) | Planned |
-| 26. Infrastructure and networking | 15 | [phase-26.csv](phase-26.csv) | Planned |
-| 27. UI/UX and graphics | 15 | [phase-27.csv](phase-27.csv) | Planned |
-| 28. Game development | 20 | [phase-28.csv](phase-28.csv) | Planned |
-| 29. Mobile apps | 10 | [phase-29.csv](phase-29.csv) | Planned |
-| 30. Performance and scalability | 15 | [phase-30.csv](phase-30.csv) | Planned |
-| 31. Agent orchestration | 10 | [phase-31.csv](phase-31.csv) | Planned |
-| 32. Product and business analysis | 10 | [phase-32.csv](phase-32.csv) | Planned |
-| 33. Engineering documentation | 10 | [phase-33.csv](phase-33.csv) | Planned |
+| 23. Defensive security and cryptography | 20 | [phase-23.csv](phase-23.csv) | [Review pack](../../../knowledge/packs/phase-23/README.md) |
+| 24. Government and regulated systems | 20 | [phase-24.csv](phase-24.csv) | [Review pack](../../../knowledge/packs/phase-24/README.md) |
+| 25. Legacy modernization | 20 | [phase-25.csv](phase-25.csv) | [Review pack](../../../knowledge/packs/phase-25/README.md) |
+| 26. Infrastructure and networking | 15 | [phase-26.csv](phase-26.csv) | [Review pack](../../../knowledge/packs/phase-26/README.md) |
+| 27. UI/UX and graphics | 15 | [phase-27.csv](phase-27.csv) | [Review pack](../../../knowledge/packs/phase-27/README.md) |
+| 28. Game development | 20 | [phase-28.csv](phase-28.csv) | [Review pack](../../../knowledge/packs/phase-28/README.md) |
+| 29. Mobile apps | 10 | [phase-29.csv](phase-29.csv) | [Review pack](../../../knowledge/packs/phase-29/README.md) |
+| 30. Performance and scalability | 15 | [phase-30.csv](phase-30.csv) | [Review pack](../../../knowledge/packs/phase-30/README.md) |
+| 31. Agent orchestration | 10 | [phase-31.csv](phase-31.csv) | [Review pack](../../../knowledge/packs/phase-31/README.md) |
+| 32. Product and business analysis | 10 | [phase-32.csv](phase-32.csv) | [Review pack](../../../knowledge/packs/phase-32/README.md) |
+| 33. Engineering documentation | 10 | [phase-33.csv](phase-33.csv) | [Review pack](../../../knowledge/packs/phase-33/README.md) |
 
 ## How to use the research
 
 - All 250 titles and URLs are distinct within V3. Two overlapping proposals were replaced with VBA fixed-point migration and Redis pipeline measurement. Check each proposed decision against previously drafted examples before authoring.
-- Researchers opened 248 references. Two DISA pages (P24-10 and P24-11) returned no usable body. Their search excerpts support topic selection only. Obtain the applicable official release and review the full document before drafting.
+- Researchers opened all 250 listed references. P24-10 and P24-11 use NIST checklist and SCAP methods because the original DISA pages returned no readable content. See the [Phase 24 caveat](../../../knowledge/packs/phase-24/README.md). Verify the exact DISA release before operational use.
 - An opened reference establishes access. Reviewers still need to check the applicable edition, scope, reuse terms and each claim. Write original guidance and synthetic fixtures. Keep quotations, copied manuals and private mission data out of the source register.
 - Codex owns content. Gemini owns ingestion. Only the manifest selects Markdown for preview. Keep CSVs, test questions and planning documents outside the indexed material.
+
+## Phase 33 offline checkpoint
+
+All 250 V3 decisions have drafts. See the [500-document qualification report](../V3_QUALIFICATION.md) for final results and open review items. The following checkpoints are historical.
 
 ## Phase 22 offline checkpoint on 2026-12-21
 

@@ -1,0 +1,68 @@
+{
+  "pack": "phase-29",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "58",
+      "query": "How do I verify Android Back cannot restore protected destinations or saved tabs after sign-out?",
+      "expected_id": "P29-01",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How can I test Flutter deep links against in-app routes on cold launch and warm resume?",
+      "expected_id": "P29-02",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How do I test overlapping Android touch targets when the icon appears smaller than its tappable area?",
+      "expected_id": "P29-03",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How do I test Android camera permission denial and later revocation without losing a form?",
+      "expected_id": "P29-04",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "When should an iOS audio player resume after a call if the user paused during the interruption?",
+      "expected_id": "P29-05",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How do I test Android saved UI state and durable edits separately after rotation and process death?",
+      "expected_id": "P29-06",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How do I test competing offline mobile edits without duplicate notes or silent quantity overwrites?",
+      "expected_id": "P29-07",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How can I verify Android TalkBack and Switch Access users can recover from a form error?",
+      "expected_id": "P29-08",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How should I compare Android battery use for immediate sync versus constrained background batches?",
+      "expected_id": "P29-09",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How do I verify an Android release artifact preserves data during an in-place upgrade?",
+      "expected_id": "P29-10",
+      "top_k": 3
+    }
+  ]
+}

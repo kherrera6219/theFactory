@@ -1,0 +1,98 @@
+{
+  "pack": "phase-26",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "44",
+      "query": "Should two enterprise sites share one regional installation or use independent deployment stamps?",
+      "expected_id": "P26-01",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Which spoke routes and return paths depend on the shared network hub?",
+      "expected_id": "P26-02",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "How do we prove Kubernetes ingress and egress rules isolate unrelated namespaces without breaking DNS?",
+      "expected_id": "P26-03",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Why does a short service name stop resolving after a move while the headless DNS name still works?",
+      "expected_id": "P26-04",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Why are new requests still going to terminating pods during a rollout?",
+      "expected_id": "P26-05",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "When should we choose Local instead of Cluster routing for an external load balancer?",
+      "expected_id": "P26-06",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Who can attach an application route to a shared Kubernetes Gateway listener?",
+      "expected_id": "P26-07",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How should maxSkew behave when one availability zone cannot fit another replica?",
+      "expected_id": "P26-08",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Why is a maintenance drain blocked when one replica is already unavailable?",
+      "expected_id": "P26-09",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Do stacked or external etcd members preserve control-plane quorum after a host failure?",
+      "expected_id": "P26-10",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why is a pod stuck pending with a disk bound in the wrong availability zone?",
+      "expected_id": "P26-11",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Why can an OpenStack workload run out of addresses on one routed provider segment?",
+      "expected_id": "P26-12",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "How can I prove an AWS service request used the private endpoint with internet access disabled?",
+      "expected_id": "P26-13",
+      "top_k": 3
+    },
+    {
+      "agent": "54",
+      "query": "Which outbound services need local substitutes before an air-gapped deployment can start?",
+      "expected_id": "P26-14",
+      "top_k": 3
+    },
+    {
+      "agent": "11",
+      "query": "Why does the replacement Kubernetes node fail offline when a cached worker starts normally?",
+      "expected_id": "P26-15",
+      "top_k": 3
+    }
+  ]
+}

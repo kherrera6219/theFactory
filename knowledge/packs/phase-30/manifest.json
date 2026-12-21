@@ -1,0 +1,218 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P30-01",
+      "file": "P30-01-workload-sizing.md",
+      "agents": [
+        "49",
+        "01",
+        "10"
+      ],
+      "source": "Grafana k6 • Load test types",
+      "url": "https://grafana.com/docs/k6/latest/testing-guides/test-types/",
+      "library": "v3_30_workload_sizing",
+      "summary": "Build a representative workload before sizing capacity. Include operation frequencies, payload distributions, concurrency, cache conditions and a correctness oracle. Count completed correct work separately from attempted traffic.",
+      "deliverable": "Workload profile and sizing evidence"
+    },
+    {
+      "id": "P30-02",
+      "file": "P30-02-soak-growth.md",
+      "agents": [
+        "49",
+        "55",
+        "10"
+      ],
+      "source": "Grafana k6 • Soak testing",
+      "url": "https://grafana.com/docs/k6/latest/testing-guides/test-types/soak-testing/",
+      "library": "v3_30_soak_growth",
+      "summary": "Use a soak test to distinguish cache warmup from sustained resource retention. Compare stable windows across expected cleanup cycles and observe behavior after demand stops. Escalate persistent growth to the owner of the resource that failed to recover.",
+      "deliverable": "Long-duration resource growth diagnosis"
+    },
+    {
+      "id": "P30-03",
+      "file": "P30-03-burst-recovery.md",
+      "agents": [
+        "49",
+        "55",
+        "10"
+      ],
+      "source": "Grafana k6 • Spike testing",
+      "url": "https://grafana.com/docs/k6/latest/testing-guides/test-types/spike-testing/",
+      "library": "v3_30_burst_recovery",
+      "summary": "Score service recovery after a short demand spike. Measure dropped requests, delayed completions and time to regain normal latency. Reconcile every acknowledged operation before accepting the recovery result.",
+      "deliverable": "Burst recovery scorecard and operation reconciliation"
+    },
+    {
+      "id": "P30-04",
+      "file": "P30-04-class-percentiles.md",
+      "agents": [
+        "49",
+        "59",
+        "10"
+      ],
+      "source": "Grafana k6 • Tags and groups",
+      "url": "https://grafana.com/docs/k6/latest/using-k6/tags-and-groups/",
+      "library": "v3_30_class_percentiles",
+      "summary": "Separate latency distributions by operation type, workload size and outcome before comparing performance. Use bounded tags or groups and report the number of observations behind each percentile. Preserve slow minority request classes.",
+      "deliverable": "Operation-specific latency and sample matrix"
+    },
+    {
+      "id": "P30-05",
+      "file": "P30-05-business-throughput.md",
+      "agents": [
+        "49",
+        "04",
+        "10"
+      ],
+      "source": "Grafana k6 • Custom metrics",
+      "url": "https://grafana.com/docs/k6/latest/using-k6/metrics/create-custom-metrics/",
+      "library": "v3_30_business_throughput",
+      "summary": "Measure unique successful business outcomes per second separately from HTTP request throughput. Reconcile submissions, retries and status polls against operation identities. Count one result only after its output passes the business check.",
+      "deliverable": "Unique completion throughput scorecard"
+    },
+    {
+      "id": "P30-06",
+      "file": "P30-06-python-cpu.md",
+      "agents": [
+        "14",
+        "49"
+      ],
+      "source": "Python • Profiling",
+      "url": "https://docs.python.org/3/library/profile.html",
+      "library": "v3_30_python_cpu",
+      "summary": "Compare Python profiler self time with cumulative call time before assigning an optimization. Verify the proposed change without profiling under the same workload. A high cumulative caller may simply coordinate costly children.",
+      "deliverable": "Python hotspot attribution report"
+    },
+    {
+      "id": "P30-07",
+      "file": "P30-07-python-retention.md",
+      "agents": [
+        "14",
+        "49",
+        "55"
+      ],
+      "source": "Python • tracemalloc",
+      "url": "https://docs.python.org/3/library/tracemalloc.html",
+      "library": "v3_30_python_retention",
+      "summary": "Compare Python tracemalloc snapshots around equal work to locate allocations still present after requests complete. Separate retained traced objects from resident process memory and untraced native allocations.",
+      "deliverable": "Allocation traceback and retention comparison"
+    },
+    {
+      "id": "P30-08",
+      "file": "P30-08-node-event-loop.md",
+      "agents": [
+        "15",
+        "49",
+        "55"
+      ],
+      "source": "Node.js • Performance measurement APIs",
+      "url": "https://nodejs.org/api/perf_hooks.html",
+      "library": "v3_30_node_event_loop",
+      "summary": "Distinguish Node.js event loop delay from upstream latency by comparing delay histograms, utilization and request spans. Convert nanoseconds to milliseconds before comparing delay measurements with application response budgets.",
+      "deliverable": "Event loop and upstream timing breakdown"
+    },
+    {
+      "id": "P30-09",
+      "file": "P30-09-go-cpu-profile.md",
+      "agents": [
+        "36",
+        "49",
+        "10"
+      ],
+      "source": "Go • Profiling with pprof",
+      "url": "https://go.dev/blog/pprof",
+      "library": "v3_30_go_cpu_profile",
+      "summary": "Separate expensive callers from CPU-intensive leaves in a Go profile. Validate the proposed improvement with an unprofiled workload and an independent correctness check.",
+      "deliverable": "Annotated Go call path and throughput comparison"
+    },
+    {
+      "id": "P30-10",
+      "file": "P30-10-storage-io-budget.md",
+      "agents": [
+        "09",
+        "49",
+        "55"
+      ],
+      "source": "fio • Flexible I/O tester",
+      "url": "https://fio.readthedocs.io/en/latest/fio_doc.html",
+      "library": "v3_30_storage_io_budget",
+      "summary": "Record a safe fio workload on disposable files, confirm achieved queue depth and validate data integrity before accepting a storage budget.",
+      "deliverable": "Storage workload record and verification results"
+    },
+    {
+      "id": "P30-11",
+      "file": "P30-11-redis-pipeline-depth.md",
+      "agents": [
+        "49",
+        "45",
+        "55"
+      ],
+      "source": "Redis benchmark",
+      "url": "https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/",
+      "library": "v3_30_redis_pipeline_depth",
+      "summary": "Compare pipeline depths with fixed clients and key popularity. Include time spent waiting for a batch to fill when checking the application response budget.",
+      "deliverable": "Pipeline depth comparison and selected latency budget"
+    },
+    {
+      "id": "P30-12",
+      "file": "P30-12-redis-reply-memory.md",
+      "agents": [
+        "45",
+        "49",
+        "59"
+      ],
+      "source": "Redis • Pipelining",
+      "url": "https://redis.io/docs/latest/develop/using-commands/pipelining/",
+      "library": "v3_30_redis_reply_memory",
+      "summary": "Bound queued Redis replies by bytes and time as well as command count. Check reply order and separate commands that depend on an earlier result.",
+      "deliverable": "Redis batch limits and buffer measurements"
+    },
+    {
+      "id": "P30-13",
+      "file": "P30-13-hpa-stabilization.md",
+      "agents": [
+        "49",
+        "48",
+        "55"
+      ],
+      "source": "Kubernetes • Horizontal Pod Autoscaling",
+      "url": "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/",
+      "library": "v3_30_hpa_stabilization",
+      "summary": "Select an autoscaling signal and scale-down window from repeated bursts. Compare latency, readiness and replica churn, including behavior when telemetry is missing.",
+      "deliverable": "Autoscaler policy comparison with telemetry interruption"
+    },
+    {
+      "id": "P30-14",
+      "file": "P30-14-rabbitmq-work-duration.md",
+      "agents": [
+        "49",
+        "55",
+        "48"
+      ],
+      "source": "KEDA • RabbitMQ Queue scaler 2.18",
+      "url": "https://keda.sh/docs/2.18/scalers/rabbitmq-queue/",
+      "library": "v3_30_rabbitmq_work_duration",
+      "summary": "Choose a KEDA RabbitMQ scaling signal by comparing equal-sized queues with different job durations. Capture acknowledgements, outstanding work and actual completion time.",
+      "deliverable": "RabbitMQ scaling trace and completion reconciliation"
+    },
+    {
+      "id": "P30-15",
+      "file": "P30-15-warm-pool-cost.md",
+      "agents": [
+        "04",
+        "49",
+        "48"
+      ],
+      "source": "AWS • EC2 Auto Scaling warm pools",
+      "url": "https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-warm-pools.html",
+      "library": "v3_30_warm_pool_cost",
+      "summary": "Compare EC2 warm pool readiness and cost per correct job with cold launches. Include excess demand, idle costs and replenishment between bursts.",
+      "deliverable": "Warm pool readiness and cost scorecard"
+    }
+  ]
+}

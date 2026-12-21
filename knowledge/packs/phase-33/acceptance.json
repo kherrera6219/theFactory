@@ -1,0 +1,68 @@
+{
+  "pack": "phase-33",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "51",
+      "query": "How can an unfamiliar evaluator reproduce a README capability claim from the tagged checkout?",
+      "expected_id": "P33-01",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How should the release page distinguish supported Windows installers from source archives and missing Arm64 builds?",
+      "expected_id": "P33-02",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "Where should a Windows WSL container installation stop when a clean host lacks virtualization?",
+      "expected_id": "P33-03",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "Why does Compose choose a literal environment value over env_file and when does run -e override it?",
+      "expected_id": "P33-04",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How do we detect an operationId rename in an OpenAPI tutorial that passes a job ID between requests?",
+      "expected_id": "P33-05",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How can Sphinx doctest catch a stale Python response field without automating a native file chooser?",
+      "expected_id": "P33-06",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "Why can an empty PodDisruptionBudget selector affect all pods after migrating to policy/v1?",
+      "expected_id": "P33-07",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "Why is the Compose application waiting when its database container already shows running?",
+      "expected_id": "P33-08",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How should a handbook linkcheck treat redirects, HTTP 429 responses and private links before distribution?",
+      "expected_id": "P33-09",
+      "top_k": 3
+    },
+    {
+      "agent": "51",
+      "query": "How should an archived documentation bookmark coexist with stable and maintenance release instructions?",
+      "expected_id": "P33-10",
+      "top_k": 3
+    }
+  ]
+}

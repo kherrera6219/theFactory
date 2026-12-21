@@ -1,0 +1,68 @@
+{
+  "pack": "phase-32",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "01",
+      "query": "Who decides a disputed requirement when the sponsor and users disagree?",
+      "expected_id": "P32-01",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How can we map departmental handoffs and returned orders accurately?",
+      "expected_id": "P32-02",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do I test decision rules for overlaps and gaps at a boundary?",
+      "expected_id": "P32-03",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "When does replacing a legacy service beat improving it?",
+      "expected_id": "P32-04",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How sensitive is our feature priority to demand and effort estimates?",
+      "expected_id": "P32-05",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Which features can leave the release when capacity drops?",
+      "expected_id": "P32-06",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "What should we do when a dependent team starts before its prerequisite is ready?",
+      "expected_id": "P32-07",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do we handle an approved change and a rejected change after SOW signoff?",
+      "expected_id": "P32-08",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Did our rollout improve completion or did both groups follow the same trend?",
+      "expected_id": "P32-09",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How do we count saved applications completed in a later session without double counting?",
+      "expected_id": "P32-10",
+      "top_k": 3
+    }
+  ]
+}

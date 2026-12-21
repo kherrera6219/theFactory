@@ -1,0 +1,149 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P33-01",
+      "file": "P33-01-evaluator-readme.md",
+      "agents": [
+        "51",
+        "01",
+        "02"
+      ],
+      "source": "GitHub Docs • About the repository README",
+      "url": "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes",
+      "library": "v3_33_evaluator_readme",
+      "summary": "Connect repository README claims to edition-specific demonstrations, prerequisites and limits that an unfamiliar evaluator can reproduce.",
+      "deliverable": "README evaluation path template"
+    },
+    {
+      "id": "P33-02",
+      "file": "P33-02-release-download-matrix.md",
+      "agents": [
+        "51",
+        "07",
+        "11"
+      ],
+      "source": "GitHub Docs • About releases",
+      "url": "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases",
+      "library": "v3_33_release_download_matrix",
+      "summary": "Map a release tag to supported installer assets and source archives, explicitly identifying missing distributions.",
+      "deliverable": "Tagged release download matrix"
+    },
+    {
+      "id": "P33-03",
+      "file": "P33-03-windows-prerequisites.md",
+      "agents": [
+        "51",
+        "48",
+        "09"
+      ],
+      "source": "Docker Docs • Install Docker Desktop on Windows",
+      "url": "https://docs.docker.com/desktop/setup/install/windows-install/",
+      "library": "v3_33_windows_prerequisites",
+      "summary": "Route Windows installers through architecture and container backend prerequisites with a read-only stop before host changes.",
+      "deliverable": "Windows backend prerequisite tree"
+    },
+    {
+      "id": "P33-04",
+      "file": "P33-04-compose-config-precedence.md",
+      "agents": [
+        "51",
+        "48",
+        "11"
+      ],
+      "source": "Docker Docs • Environment variable precedence in Compose",
+      "url": "https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/",
+      "library": "v3_33_compose_config_precedence",
+      "summary": "Document Docker Compose environment precedence for a nonsecret setting through image defaults, service files, explicit values and one-off overrides.",
+      "deliverable": "Configuration source trace template"
+    },
+    {
+      "id": "P33-05",
+      "file": "P33-05-openapi-tutorial.md",
+      "agents": [
+        "51",
+        "59",
+        "44"
+      ],
+      "source": "OpenAPI Initiative • OpenAPI 3.1.1",
+      "url": "https://spec.openapis.org/oas/v3.1.1.html",
+      "library": "v3_33_openapi_tutorial",
+      "summary": "Trace each consumer tutorial step to a pinned OpenAPI operationId, request schema and response field consumed by the next operation.",
+      "deliverable": "Versioned API tutorial trace"
+    },
+    {
+      "id": "P33-06",
+      "file": "P33-06-release-doctests.md",
+      "agents": [
+        "51",
+        "10",
+        "14"
+      ],
+      "source": "Sphinx • Testing snippets with doctest",
+      "url": "https://www.sphinx-doc.org/en/master/usage/extensions/doctest.html",
+      "library": "v3_33_release_doctests",
+      "summary": "Keep Python documentation examples executable with isolated Sphinx doctest setup, expected results, cleanup and explicit manual exceptions.",
+      "deliverable": "Release doctest scenario and exception record"
+    },
+    {
+      "id": "P33-07",
+      "file": "P33-07-pdb-selector-migration.md",
+      "agents": [
+        "51",
+        "46",
+        "48"
+      ],
+      "source": "Kubernetes • Deprecated API migration guide",
+      "url": "https://kubernetes.io/docs/reference/using-api/deprecation-guide/",
+      "library": "v3_33_pdb_selector_migration",
+      "summary": "Migrate Kubernetes PodDisruptionBudget selectors across policy API versions while preserving the intended pod set.",
+      "deliverable": "PodDisruptionBudget selector parity fixture"
+    },
+    {
+      "id": "P33-08",
+      "file": "P33-08-compose-readiness.md",
+      "agents": [
+        "51",
+        "55",
+        "11"
+      ],
+      "source": "Docker Docs • Startup and shutdown order in Compose",
+      "url": "https://docs.docker.com/compose/how-tos/startup-order/",
+      "library": "v3_33_compose_readiness",
+      "summary": "Distinguish a started Docker Compose dependency from a ready database using a bounded health check and a documented escalation path.",
+      "deliverable": "Dependency readiness runbook"
+    },
+    {
+      "id": "P33-09",
+      "file": "P33-09-handbook-link-audit.md",
+      "agents": [
+        "51",
+        "10",
+        "07"
+      ],
+      "source": "Sphinx • Builders and link checking",
+      "url": "https://www.sphinx-doc.org/en/master/usage/builders/index.html",
+      "library": "v3_33_handbook_link_audit",
+      "summary": "Classify handbook link failures, redirects, rate limits and private references with evidence and time-limited exceptions.",
+      "deliverable": "Handbook link audit scorecard"
+    },
+    {
+      "id": "P33-10",
+      "file": "P33-10-docs-version-routing.md",
+      "agents": [
+        "51",
+        "07",
+        "55"
+      ],
+      "source": "Read the Docs • Versions",
+      "url": "https://docs.readthedocs.com/platform/stable/versions.html",
+      "library": "v3_33_docs_version_routing",
+      "summary": "Design documentation routing for stable releases, maintained branches and archived bookmarks with explicit support labels.",
+      "deliverable": "Documentation version routing architecture"
+    }
+  ]
+}

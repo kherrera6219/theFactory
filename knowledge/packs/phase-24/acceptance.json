@@ -1,0 +1,128 @@
+{
+  "pack": "phase-24",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "08",
+      "query": "Which release of the federal control catalog did we adopt for the audit?",
+      "expected_id": "P24-01",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Can an enterprise build tier determine our federal baseline and privacy overlay?",
+      "expected_id": "P24-02",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How do we divide examine, interview and test evidence for a shared control?",
+      "expected_id": "P24-03",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Where does the CUI processing boundary end for a disconnected conversion workstation?",
+      "expected_id": "P24-04",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How can an assessor tell whether a CUI determination statement has current evidence?",
+      "expected_id": "P24-05",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Does an offline agency installation with optional hosted support need a FedRAMP scope review?",
+      "expected_id": "P24-06",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Which cloud controls can we inherit when we enable an add-on outside the provider boundary?",
+      "expected_id": "P24-07",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Should a CMMC Level 2 assessment use SP 800-171 Revision 2 or Revision 3?",
+      "expected_id": "P24-08",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Is a shared management service inside the CMMC scope of an isolated workstation?",
+      "expected_id": "P24-09",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How do we tell whether a STIG release applies to our installed platform version?",
+      "expected_id": "P24-10",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How many STIG rules still require manual evidence after a SCAP assessment?",
+      "expected_id": "P24-11",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "How do revised Section 508 provisions apply to an application, its PDF and its help desk?",
+      "expected_id": "P24-12",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "Can we use the Section 508 web testing baseline for a PDF download and native dialog?",
+      "expected_id": "P24-13",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Who determines covered entity and business associate roles for a health data workflow?",
+      "expected_id": "P24-14",
+      "top_k": 3
+    },
+    {
+      "agent": "56",
+      "query": "How do we include exported ePHI and backup copies in a risk analysis?",
+      "expected_id": "P24-15",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Which payment integration components should we include in our PCI DSS channel map?",
+      "expected_id": "P24-16",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Can a merchant use the same PCI self-assessment questionnaire after adding phone orders?",
+      "expected_id": "P24-17",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How do we show patch coverage for an isolated fleet without a live update feed?",
+      "expected_id": "P24-18",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "What evidence blocks retirement of an offline backup drive under a retention hold?",
+      "expected_id": "P24-19",
+      "top_k": 3
+    },
+    {
+      "agent": "08",
+      "query": "Does the deployed module version and operating environment match a CMVP validation certificate?",
+      "expected_id": "P24-20",
+      "top_k": 3
+    }
+  ]
+}

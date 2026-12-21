@@ -1,0 +1,149 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P32-01",
+      "file": "P32-01-stakeholder-rights.md",
+      "agents": [
+        "01",
+        "02",
+        "46"
+      ],
+      "source": "Association for Project Management • Stakeholder engagement",
+      "url": "https://www.apm.org.uk/resources/find-a-resource/stakeholder-engagement/",
+      "library": "v3_32_stakeholder_rights",
+      "summary": "Separate the people affected by a change from the people authorized to decide it. Capture dissent before approving a requirement.",
+      "deliverable": "Decision rights register with dissent, evidence and named approver."
+    },
+    {
+      "id": "P32-02",
+      "file": "P32-02-order-swimlanes.md",
+      "agents": [
+        "01",
+        "42",
+        "46"
+      ],
+      "source": "OMG • Business Process Model and Notation",
+      "url": "https://www.omg.org/bpmn/",
+      "library": "v3_32_order_swimlanes",
+      "summary": "Reconstruct the current process from observed cases and identify queue delays, ownership changes and returned work.",
+      "deliverable": "Validated current-state swimlane diagram with a timed normal path and rejection loop."
+    },
+    {
+      "id": "P32-03",
+      "file": "P32-03-eligibility-hits.md",
+      "agents": [
+        "01",
+        "44",
+        "10"
+      ],
+      "source": "OMG • Decision Model and Notation",
+      "url": "https://www.omg.org/dmn/",
+      "library": "v3_32_eligibility_hits",
+      "summary": "Test an eligibility decision independently of the workflow and expose overlapping rules or uncovered input values.",
+      "deliverable": "Eligibility fixtures and hit-count report approved by the policy owner."
+    },
+    {
+      "id": "P32-04",
+      "file": "P32-04-service-options.md",
+      "agents": [
+        "01",
+        "02",
+        "04"
+      ],
+      "source": "HM Treasury • The Green Book",
+      "url": "https://www.gov.uk/government/publications/the-green-book-appraisal-and-evaluation-in-central-government",
+      "library": "v3_32_service_options",
+      "summary": "Compare retention, incremental improvements and replacement on one time horizon with explicit cost and performance assumptions.",
+      "deliverable": "Three-option appraisal with outcome threshold and switching assumption."
+    },
+    {
+      "id": "P32-05",
+      "file": "P32-05-priority-sensitivity.md",
+      "agents": [
+        "01",
+        "02",
+        "04"
+      ],
+      "source": "Intercom • RICE prioritization",
+      "url": "https://www.intercom.com/blog/rice-simple-prioritization-for-product-managers/",
+      "library": "v3_32_priority_sensitivity",
+      "summary": "Stress-test a product ranking against uncertain demand and effort before allocating engineering capacity.",
+      "deliverable": "RICE ranking with downside scenario, evidence gaps and decision owner."
+    },
+    {
+      "id": "P32-06",
+      "file": "P32-06-scope-floor.md",
+      "agents": [
+        "01",
+        "02",
+        "10"
+      ],
+      "source": "Agile Business Consortium • MoSCoW prioritisation",
+      "url": "https://www.agilebusiness.org/dsdm-project-framework/moscow-prioritisation.html",
+      "library": "v3_32_scope_floor",
+      "summary": "Protect the smallest usable release by testing each proposed requirement against a credible workaround and reduced capacity.",
+      "deliverable": "Timeboxed scope table with tested workarounds and a capacity cut line."
+    },
+    {
+      "id": "P32-07",
+      "file": "P32-07-schedule-conflict.md",
+      "agents": [
+        "02",
+        "44",
+        "59"
+      ],
+      "source": "Microsoft Learn • Track dependencies in Delivery Plans",
+      "url": "https://learn.microsoft.com/en-us/azure/devops/boards/plans/track-dependencies?view=azure-devops",
+      "library": "v3_32_schedule_conflict",
+      "summary": "Find the missing prerequisite behind a roadmap conflict and choose a sequence that both teams can deliver.",
+      "deliverable": "Revised predecessor schedule with artifact criteria and dual acknowledgment."
+    },
+    {
+      "id": "P32-08",
+      "file": "P32-08-sow-change.md",
+      "agents": [
+        "01",
+        "02",
+        "07"
+      ],
+      "source": "NASA • Requirements management",
+      "url": "https://www.nasa.gov/reference/6-2-requirements-management/",
+      "library": "v3_32_sow_change",
+      "summary": "Trace a proposed scope change through design, tests and delivery commitments while preserving the signed baseline.",
+      "deliverable": "Versioned SOW change register with bidirectional traceability and baseline comparison."
+    },
+    {
+      "id": "P32-09",
+      "file": "P32-09-rollout-impact.md",
+      "agents": [
+        "01",
+        "02",
+        "60"
+      ],
+      "source": "HM Treasury • The Magenta Book",
+      "url": "https://www.gov.uk/government/publications/the-magenta-book",
+      "library": "v3_32_rollout_impact",
+      "summary": "Choose a credible comparison for a phased rollout and avoid attributing a shared trend to the product.",
+      "deliverable": "Evaluation design and comparison table with causal limits and stopping rule."
+    },
+    {
+      "id": "P32-10",
+      "file": "P32-10-transaction-completion.md",
+      "agents": [
+        "01",
+        "42",
+        "49"
+      ],
+      "source": "GOV.UK • Measuring completion rate",
+      "url": "https://www.gov.uk/service-manual/measuring-success/measuring-completion-rate",
+      "library": "v3_32_transaction_completion",
+      "summary": "Count completed applications across visits using durable transaction identity and explicit terminal events.",
+      "deliverable": "Application-level event ledger and reconciled cohort completion rate."
+    }
+  ]
+}

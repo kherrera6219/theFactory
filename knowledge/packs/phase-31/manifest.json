@@ -1,0 +1,149 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P31-01",
+      "file": "P31-01-router-abstention.md",
+      "agents": [
+        "03",
+        "02",
+        "60"
+      ],
+      "source": "Anthropic • Building effective agents",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents",
+      "library": "v3_31_router_abstention",
+      "summary": "Route mixed-language requests using evidence about the requested change. Escalate conflicting targets and measure wrong assignments separately from clarification delays.",
+      "deliverable": "Routing abstention policy comparison"
+    },
+    {
+      "id": "P31-02",
+      "file": "P31-02-advice-or-transfer.md",
+      "agents": [
+        "02",
+        "44",
+        "03"
+      ],
+      "source": "OpenAI Agents SDK • Agent orchestration",
+      "url": "https://openai.github.io/openai-agents-python/multi_agent/",
+      "library": "v3_31_advice_or_transfer",
+      "summary": "Choose between bounded specialist advice and transfer of conversation ownership. Preserve one accountable responder through interruptions and recovery.",
+      "deliverable": "Conversation ownership and interruption trace"
+    },
+    {
+      "id": "P31-03",
+      "file": "P31-03-history-filter.md",
+      "agents": [
+        "01",
+        "05",
+        "56"
+      ],
+      "source": "OpenAI Agents SDK • Handoffs",
+      "url": "https://openai.github.io/openai-agents-python/handoffs/",
+      "library": "v3_31_history_filter",
+      "summary": "Filter the receiving role’s actual conversation input. Preserve authorized decisions and complete tool exchanges while excluding unrelated private material.",
+      "deliverable": "Receiver input disclosure checklist"
+    },
+    {
+      "id": "P31-04",
+      "file": "P31-04-nested-turns.md",
+      "agents": [
+        "03",
+        "04",
+        "41"
+      ],
+      "source": "OpenAI Agents SDK • Running agents",
+      "url": "https://openai.github.io/openai-agents-python/running_agents/",
+      "library": "v3_31_nested_turns",
+      "summary": "Enforce one mission turn allowance across nested agent runs. A new specialist invocation consumes the remaining budget instead of silently renewing it.",
+      "deliverable": "Nested turn accounting trace"
+    },
+    {
+      "id": "P31-05",
+      "file": "P31-05-tool-reapproval.md",
+      "agents": [
+        "05",
+        "08",
+        "60"
+      ],
+      "source": "OpenAI Agents SDK • Human-in-the-loop",
+      "url": "https://openai.github.io/openai-agents-python/human_in_the_loop/",
+      "library": "v3_31_tool_reapproval",
+      "summary": "Bind a human approval to a specific tool operation, resource and argument set. Material changes require a new decision before execution.",
+      "deliverable": "Reviewed tool-operation ledger"
+    },
+    {
+      "id": "P31-06",
+      "file": "P31-06-catalog-change.md",
+      "agents": [
+        "03",
+        "05",
+        "59"
+      ],
+      "source": "Model Context Protocol • Tools 2025-11-25",
+      "url": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools",
+      "library": "v3_31_catalog_change",
+      "summary": "Pause queued work when a connected tool server announces a catalog change. Reconcile tool identity, schema and grants before dispatch.",
+      "deliverable": "Catalog reconciliation log with per-call decisions and dispatch counts."
+    },
+    {
+      "id": "P31-07",
+      "file": "P31-07-interrupt-replies.md",
+      "agents": [
+        "01",
+        "03",
+        "41"
+      ],
+      "source": "LangGraph • Interrupts",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts",
+      "library": "v3_31_interrupt_replies",
+      "summary": "Match each human decision to its paused branch and reject stale or repeated replies before resuming execution.",
+      "deliverable": "Reply-to-interrupt map with checkpoint evidence and duplicate dispositions."
+    },
+    {
+      "id": "P31-08",
+      "file": "P31-08-compaction-score.md",
+      "agents": [
+        "06",
+        "46",
+        "60"
+      ],
+      "source": "Anthropic • Effective context engineering for AI agents",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+      "library": "v3_31_compaction_score",
+      "summary": "Test a compacted handoff against the full mission history using an independent checklist of decisions, blockers and evidence.",
+      "deliverable": "Paired history scorecard with retention counts and downstream repair costs."
+    },
+    {
+      "id": "P31-09",
+      "file": "P31-09-grader-calibration.md",
+      "agents": [
+        "10",
+        "41",
+        "60"
+      ],
+      "source": "Anthropic • Demystifying evals for AI agents",
+      "url": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents",
+      "library": "v3_31_grader_calibration",
+      "summary": "Decide how much review to delegate by measuring grader mistakes and remaining human workload against independent labels.",
+      "deliverable": "Held-out confusion table, ambiguity queue and audit lead decision."
+    },
+    {
+      "id": "P31-10",
+      "file": "P31-10-repair-owner.md",
+      "agents": [
+        "03",
+        "39",
+        "41"
+      ],
+      "source": "LangGraph • Thinking in the Graph API",
+      "url": "https://docs.langchain.com/oss/python/langgraph/thinking-in-langgraph",
+      "library": "v3_31_repair_owner",
+      "summary": "Route the next action from observable failure evidence so repeated repair attempts do not consume the mission budget without progress.",
+      "deliverable": "Failure routing ledger with evidence, bounded retries and escalation cost."
+    }
+  ]
+}

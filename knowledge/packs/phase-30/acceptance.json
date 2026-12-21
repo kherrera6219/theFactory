@@ -1,0 +1,98 @@
+{
+  "pack": "phase-30",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "49",
+      "query": "What mix of user operations should we replay before estimating server capacity?",
+      "expected_id": "P30-01",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Does steady memory growth after a six-hour soak reflect cache warmup or a resource leak?",
+      "expected_id": "P30-02",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How quickly must latency recover after a traffic spike and were any accepted requests lost?",
+      "expected_id": "P30-03",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Why does our overall p95 look good even though large exports are slow?",
+      "expected_id": "P30-04",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How many orders really completed per second after excluding retries and status polls?",
+      "expected_id": "P30-05",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "How do I tell expensive Python self time from a slow function called underneath?",
+      "expected_id": "P30-06",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "Which Python allocations remain alive between batches when process memory keeps rising?",
+      "expected_id": "P30-07",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Is Node event loop lag or a slow remote API causing high request latency?",
+      "expected_id": "P30-08",
+      "top_k": 3
+    },
+    {
+      "agent": "36",
+      "query": "How can I tell whether optimizing a hot Go function actually speeds up invoice processing?",
+      "expected_id": "P30-09",
+      "top_k": 3
+    },
+    {
+      "agent": "09",
+      "query": "How should I benchmark a storage class without touching a production disk?",
+      "expected_id": "P30-10",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Which Redis pipeline depth improves read throughput without slowing user responses too much?",
+      "expected_id": "P30-11",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How should Redis batch sizes change when a few replies contain very large values?",
+      "expected_id": "P30-12",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How can we reduce Kubernetes replica churn between short traffic bursts?",
+      "expected_id": "P30-13",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Why do RabbitMQ jobs miss deadlines when arrival rate and queue counts look normal?",
+      "expected_id": "P30-14",
+      "top_k": 3
+    },
+    {
+      "agent": "04",
+      "query": "When does keeping stopped EC2 instances ready justify the additional cost?",
+      "expected_id": "P30-15",
+      "top_k": 3
+    }
+  ]
+}

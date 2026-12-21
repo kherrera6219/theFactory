@@ -1,0 +1,286 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P28-01",
+      "file": "P28-01-noise-bands.md",
+      "agents": [
+        "57",
+        "42",
+        "10"
+      ],
+      "source": "Godot FastNoiseLite",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_fastnoiselite.html",
+      "library": "v3_28_noise_bands",
+      "summary": "Classify seeded elevation samples into terrain using explicit threshold ties and a recorded noise profile. Verify cell identities as well as terrain counts.",
+      "deliverable": "Elevation profile and replay comparison"
+    },
+    {
+      "id": "P28-02",
+      "file": "P28-02-region-borders.md",
+      "agents": [
+        "57",
+        "44"
+      ],
+      "source": "Red Blob Games Voronoi maps tutorial",
+      "url": "https://www.redblobgames.com/x/2022-voronoi-maps-tutorial/",
+      "library": "v3_28_region_borders",
+      "summary": "Derive strategic neighbors from clipped Voronoi polygon edges. Admit crossings only across a shared boundary of positive length, then verify the objective is reachable.",
+      "deliverable": "Region adjacency graph and miniature crossing fixture"
+    },
+    {
+      "id": "P28-03",
+      "file": "P28-03-weighted-search.md",
+      "agents": [
+        "57",
+        "49",
+        "10"
+      ],
+      "source": "Red Blob Games A* implementation",
+      "url": "https://www.redblobgames.com/pathfinding/a-star/implementation.html",
+      "library": "v3_28_weighted_search",
+      "summary": "Compare Dijkstra against A* on weighted paths. Keep the heuristic admissible as movement costs change and distinguish route cost from search effort.",
+      "deliverable": "Weighted path comparison with expansion counts"
+    },
+    {
+      "id": "P28-04",
+      "file": "P28-04-spawn-distance.md",
+      "agents": [
+        "57",
+        "40",
+        "10"
+      ],
+      "source": "Red Blob Games Multi-source Breadth First Search",
+      "url": "https://www.redblobgames.com/pathfinding/distance-to-any/",
+      "library": "v3_28_spawn_distance",
+      "summary": "Evaluate uniform-cost deployment fairness using separate camp distances and a multi-source nearest-camp field. Record unreachable objectives separately from distance imbalance.",
+      "deliverable": "Opening distance fairness scorecard"
+    },
+    {
+      "id": "P28-05",
+      "file": "P28-05-sight-corners.md",
+      "agents": [
+        "57",
+        "42",
+        "10"
+      ],
+      "source": "Red Blob Games Line drawing on a grid",
+      "url": "https://www.redblobgames.com/grids/line-drawing/",
+      "library": "v3_28_sight_corners",
+      "summary": "Define corner contact for line of sight independently from movement. Compare reverse rays and require the aim preview and attack resolver to use identical blockers.",
+      "deliverable": "Corner visibility fixture and ray trace"
+    },
+    {
+      "id": "P28-06",
+      "file": "P28-06-diagonal-policy.md",
+      "agents": [
+        "57",
+        "10"
+      ],
+      "source": "Godot AStarGrid2D",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_astargrid2d.html",
+      "library": "v3_28_diagonal_policy",
+      "summary": "Choose an explicit diagonal obstacle policy for square tactical movement. Match the heuristic to actual diagonal costs and verify the preview and simulation share one legality check.",
+      "deliverable": "Diagonal movement policy and obstacle matrix"
+    },
+    {
+      "id": "P28-07",
+      "file": "P28-07-shore-mask.md",
+      "agents": [
+        "42",
+        "57",
+        "49"
+      ],
+      "source": "Godot CanvasItem shaders",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/canvas_item_shader.html",
+      "library": "v3_28_shore_mask",
+      "summary": "Anchor shoreline blends in a shared coordinate space. Distinguish local texture repetition from world-aligned mask sampling and verify seam continuity without altering terrain IDs.",
+      "deliverable": "Shoreline seam captures and mask checks"
+    },
+    {
+      "id": "P28-08",
+      "file": "P28-08-light-direction.md",
+      "agents": [
+        "42",
+        "57",
+        "49"
+      ],
+      "source": "Godot 2D lights and shadows",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/2d/2d_lights_and_shadows.html",
+      "library": "v3_28_light_direction",
+      "summary": "Diagnose rotating shadows by isolating baked artwork, runtime light direction and camera transforms. Compare world-space vectors across viewpoints before changing individual sprites.",
+      "deliverable": "Lighting isolation captures and owner decision"
+    },
+    {
+      "id": "P28-09",
+      "file": "P28-09-impact-once.md",
+      "agents": [
+        "57",
+        "42",
+        "10"
+      ],
+      "source": "Godot Using AnimationTree",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html",
+      "library": "v3_28_impact_once",
+      "summary": "Treat the combat event as the authority for damage. Interrupt, skip and replay animation transitions on either side of the impact checkpoint while checking a single damage receipt.",
+      "deliverable": "Animation transition table and combat receipts"
+    },
+    {
+      "id": "P28-10",
+      "file": "P28-10-atlas-bleed.md",
+      "agents": [
+        "42",
+        "57",
+        "49"
+      ],
+      "source": "Godot AtlasTexture",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_atlastexture.html",
+      "library": "v3_28_atlas_bleed",
+      "summary": "Separate bad atlas rectangles, filtering bleed and pivot drift. Compare high-contrast neighbors across zoom levels before changing camera or animation code.",
+      "deliverable": "Atlas edge diagnosis and pivot report"
+    },
+    {
+      "id": "P28-11",
+      "file": "P28-11-effect-budget.md",
+      "agents": [
+        "42",
+        "49",
+        "57"
+      ],
+      "source": "Godot 2D particle systems",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/2d/particle_systems_2d.html",
+      "library": "v3_28_effect_budget",
+      "summary": "Budget particle lifetimes and simultaneous emitters against a named target. Preserve essential hit cues when decorative effects are reduced and verify scene cleanup.",
+      "deliverable": "Particle burst budget and cleanup trace"
+    },
+    {
+      "id": "P28-12",
+      "file": "P28-12-adaptive-music.md",
+      "agents": [
+        "43",
+        "57"
+      ],
+      "source": "Godot AudioStreamInteractive",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_audiostreaminteractive.html",
+      "library": "v3_28_adaptive_music",
+      "summary": "Specify reversible transitions between exploration, alarm and recovery music. Distinguish a queued change from an audible transition and resolve conflicting requests before the next beat.",
+      "deliverable": "Adaptive music transition sheet"
+    },
+    {
+      "id": "P28-13",
+      "file": "P28-13-audio-drift.md",
+      "agents": [
+        "43",
+        "49",
+        "57"
+      ],
+      "source": "Godot Sync the gameplay with audio and music",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/audio/sync_with_audio.html",
+      "library": "v3_28_audio_drift",
+      "summary": "Measure perceived audio and visual offset separately from gameplay timing. Compare sustained drift, initial latency and post-resume alignment against a device-specific budget.",
+      "deliverable": "Audiovisual timing scorecard"
+    },
+    {
+      "id": "P28-14",
+      "file": "P28-14-save-identities.md",
+      "agents": [
+        "57",
+        "46",
+        "41"
+      ],
+      "source": "Godot Saving games",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/io/saving_games.html",
+      "library": "v3_28_save_identities",
+      "summary": "Translate saved entity references through stable IDs before rebuilding live relationships. Validate the complete candidate in memory and retain the original file for recovery.",
+      "deliverable": "Save schema crosswalk and next-turn comparison"
+    },
+    {
+      "id": "P28-15",
+      "file": "P28-15-turn-authority.md",
+      "agents": [
+        "57",
+        "54",
+        "59"
+      ],
+      "source": "Godot High-level multiplayer",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/networking/high_level_multiplayer.html",
+      "library": "v3_28_turn_authority",
+      "summary": "Resolve simultaneous move requests at one authoritative boundary. Separate local prediction from accepted commands and return consistent rejection reasons to both clients.",
+      "deliverable": "Authoritative turn flow and conflict transcript"
+    },
+    {
+      "id": "P28-16",
+      "file": "P28-16-fog-replication.md",
+      "agents": [
+        "57",
+        "54",
+        "10"
+      ],
+      "source": "Godot MultiplayerSynchronizer",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_multiplayersynchronizer.html",
+      "library": "v3_28_fog_replication",
+      "summary": "Define peer-specific replication for hidden units, visible units and last-seen markers. Inspect authorized synthetic traces rather than relying on a hidden sprite.",
+      "deliverable": "Visibility transition matrix and peer traces"
+    },
+    {
+      "id": "P28-17",
+      "file": "P28-17-tactical-search.md",
+      "agents": [
+        "57",
+        "49",
+        "10"
+      ],
+      "source": "UC Berkeley CS188 Minimax",
+      "url": "https://inst.eecs.berkeley.edu/~cs188/textbook/games/minimax.html",
+      "library": "v3_28_tactical_search",
+      "summary": "Compare greedy tactical choices and bounded minimax on a visible deterministic board. Set a reproducible node budget and explicit tie order before timing either strategy.",
+      "deliverable": "AI decision matrix and expansion log"
+    },
+    {
+      "id": "P28-18",
+      "file": "P28-18-combat-spread.md",
+      "agents": [
+        "57",
+        "40",
+        "10"
+      ],
+      "source": "Python statistics module",
+      "url": "https://docs.python.org/3/library/statistics.html",
+      "library": "v3_28_combat_spread",
+      "summary": "Use paired seeded combat fixtures to measure cover, flank and encirclement separately. Compare forecast modifier lists against resolved damage before interpreting win rates.",
+      "deliverable": "Factorial combat balance scorecard"
+    },
+    {
+      "id": "P28-19",
+      "file": "P28-19-xp-thresholds.md",
+      "agents": [
+        "57",
+        "01",
+        "10"
+      ],
+      "source": "Godot Curve",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_curve.html",
+      "library": "v3_28_xp_thresholds",
+      "summary": "Convert a designer curve into a monotonic table of integer experience thresholds. Award each crossed level once and retain an auditable unlock history through reload.",
+      "deliverable": "Progression curve and reward boundary sheet"
+    },
+    {
+      "id": "P28-20",
+      "file": "P28-20-replay-state.md",
+      "agents": [
+        "57",
+        "41",
+        "10"
+      ],
+      "source": "Godot RandomNumberGenerator",
+      "url": "https://docs.godotengine.org/en/stable/classes/class_randomnumbergenerator.html",
+      "library": "v3_28_replay_state",
+      "summary": "Resume a seeded match by restoring the captured state of each gameplay generator on a compatible engine revision. Isolate visual randomness from terrain and combat outcomes.",
+      "deliverable": "Checkpoint state inventory and replay comparison"
+    }
+  ]
+}

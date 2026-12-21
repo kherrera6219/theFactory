@@ -1,0 +1,220 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P26-01",
+      "file": "P26-01-deployment-stamps.md",
+      "agents": [
+        "44",
+        "48",
+        "55"
+      ],
+      "source": "Azure Architecture Center • Deployment Stamps",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/deployment-stamp",
+      "library": "v3_26_deployment_stamps",
+      "summary": "Choose isolated deployment stamps when sites must continue serving their own tenants during a regional dependency failure. Map the routing directory, local state owner and every shared service that can still couple those sites.",
+      "deliverable": "Site dependency and routing diagram"
+    },
+    {
+      "id": "P26-02",
+      "file": "P26-02-hub-spoke-paths.md",
+      "agents": [
+        "54",
+        "48",
+        "05"
+      ],
+      "source": "Azure Architecture Center • Hub-spoke topology",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/networking/architecture/hub-spoke",
+      "library": "v3_26_hub_spoke_paths",
+      "summary": "Trace each hub-and-spoke connection in both directions. Document route ownership, names resolved, forwarding boundaries and the business effect of losing shared network services. A peering diagram alone cannot establish reachability.",
+      "deliverable": "Hub transit and return-path inventory"
+    },
+    {
+      "id": "P26-03",
+      "file": "P26-03-namespace-segmentation.md",
+      "agents": [
+        "54",
+        "05",
+        "48"
+      ],
+      "source": "Kubernetes • Network Policies",
+      "url": "https://kubernetes.io/docs/concepts/services-networking/network-policies/",
+      "library": "v3_26_namespace_segmentation",
+      "summary": "Verify Kubernetes namespace segmentation with a network implementation that enforces NetworkPolicy. Consider both source egress and destination ingress, including the separate path to the cluster resolver. Test permitted and forbidden flows from actual workload identities.",
+      "deliverable": "Namespace traffic acceptance matrix"
+    },
+    {
+      "id": "P26-04",
+      "file": "P26-04-headless-dns.md",
+      "agents": [
+        "54",
+        "48",
+        "55"
+      ],
+      "source": "Kubernetes • DNS for Services and Pods",
+      "url": "https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/",
+      "library": "v3_26_headless_dns",
+      "summary": "Diagnose a missing Kubernetes service name by separating namespace search rules, resolver availability and headless endpoint discovery. Compare answers from the failing workload with known healthy names under the same DNS configuration.",
+      "deliverable": "Namespace lookup and endpoint comparison"
+    },
+    {
+      "id": "P26-05",
+      "file": "P26-05-endpoint-retirement.md",
+      "agents": [
+        "54",
+        "55",
+        "59"
+      ],
+      "source": "Kubernetes • EndpointSlices",
+      "url": "https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/",
+      "library": "v3_26_endpoint_retirement",
+      "summary": "When a discovery client sends new traffic to retiring Kubernetes pods, inspect all EndpointSlices for the service. Distinguish readiness, serving and termination, and evaluate existing connections separately from new endpoint selection.",
+      "deliverable": "EndpointSlice convergence trace"
+    },
+    {
+      "id": "P26-06",
+      "file": "P26-06-traffic-locality.md",
+      "agents": [
+        "54",
+        "48",
+        "49"
+      ],
+      "source": "Kubernetes • Service",
+      "url": "https://kubernetes.io/docs/concepts/services-networking/service/",
+      "library": "v3_26_traffic_locality",
+      "summary": "Choose Kubernetes local or cluster-wide traffic routing according to client address requirements, eligible backend placement and load balancer health checks. Evaluate external and internal policies separately.",
+      "deliverable": "Traffic policy choice and backend distribution"
+    },
+    {
+      "id": "P26-07",
+      "file": "P26-07-gateway-ownership.md",
+      "agents": [
+        "54",
+        "48",
+        "44"
+      ],
+      "source": "Kubernetes • Gateway API",
+      "url": "https://kubernetes.io/docs/concepts/services-networking/gateway/",
+      "library": "v3_26_gateway_ownership",
+      "summary": "Separate GatewayClass implementation, Gateway listeners and application routes. Explicitly assign attachment permissions, backend ownership and cross-namespace references. A route being accepted does not by itself prove traffic reaches the intended service.",
+      "deliverable": "Gateway attachment ownership and status map"
+    },
+    {
+      "id": "P26-08",
+      "file": "P26-08-topology-skew.md",
+      "agents": [
+        "48",
+        "55",
+        "49"
+      ],
+      "source": "Kubernetes • Pod topology spread constraints",
+      "url": "https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/",
+      "library": "v3_26_topology_skew",
+      "summary": "Choose hard or preferred Kubernetes topology spread constraints by balancing domain separation against scheduling during capacity shortages. Measure eligible zones, placement skew and useful ready replicas together.",
+      "deliverable": "Replica placement and capacity matrix"
+    },
+    {
+      "id": "P26-09",
+      "file": "P26-09-disruption-budget.md",
+      "agents": [
+        "55",
+        "48",
+        "11"
+      ],
+      "source": "Kubernetes • Pod disruption budgets",
+      "url": "https://kubernetes.io/docs/tasks/run-application/configure-pdb/",
+      "library": "v3_26_disruption_budget",
+      "summary": "Plan voluntary Kubernetes maintenance around the number of healthy replicas that must remain. Evaluate current unavailability before approving an eviction. A PodDisruptionBudget cannot prevent a hardware failure or replace a rollout strategy.",
+      "deliverable": "Voluntary eviction and readiness evidence"
+    },
+    {
+      "id": "P26-10",
+      "file": "P26-10-etcd-placement.md",
+      "agents": [
+        "44",
+        "48",
+        "55"
+      ],
+      "source": "Kubernetes • High availability topology",
+      "url": "https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/",
+      "library": "v3_26_etcd_placement",
+      "summary": "Compare stacked and external etcd for Kubernetes high availability by tracing host failures through both API capacity and voting membership. Count independent failure domains and verify quorum rather than counting processes.",
+      "deliverable": "Control-plane host and quorum decision matrix"
+    },
+    {
+      "id": "P26-11",
+      "file": "P26-11-volume-binding.md",
+      "agents": [
+        "48",
+        "45",
+        "55"
+      ],
+      "source": "Kubernetes • Storage Classes",
+      "url": "https://kubernetes.io/docs/concepts/storage/storage-classes/",
+      "library": "v3_26_volume_binding",
+      "summary": "Diagnose a pending Kubernetes workload by matching storage topology, claim binding and scheduler eligibility. Delayed binding can align new volumes with consumer placement when the driver supports it. Existing data requires a separate movement decision.",
+      "deliverable": "Volume topology diagnosis and persistence receipt"
+    },
+    {
+      "id": "P26-12",
+      "file": "P26-12-routed-segments.md",
+      "agents": [
+        "54",
+        "48",
+        "44"
+      ],
+      "source": "OpenStack Neutron • Routed provider networks",
+      "url": "https://docs.openstack.org/neutron/latest/admin/config-routed-networks.html",
+      "library": "v3_26_routed_segments",
+      "summary": "Map OpenStack Neutron routed provider network segments to physical attachments, subnets and eligible compute hosts. Reconcile available addresses per segment with placement capacity before promising a new private-cloud workload.",
+      "deliverable": "Private-cloud segment and host placement inventory"
+    },
+    {
+      "id": "P26-13",
+      "file": "P26-13-private-endpoint.md",
+      "agents": [
+        "54",
+        "05",
+        "48"
+      ],
+      "source": "AWS • PrivateLink service access",
+      "url": "https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-aws-services.html",
+      "library": "v3_26_private_endpoint",
+      "summary": "Verify the entire AWS PrivateLink access path from the workload’s resolver to the selected service endpoint. A successful request with public internet available cannot establish which route was used.",
+      "deliverable": "Private endpoint path and dependency receipt"
+    },
+    {
+      "id": "P26-14",
+      "file": "P26-14-disconnected-inventory.md",
+      "agents": [
+        "54",
+        "48",
+        "06",
+        "55"
+      ],
+      "source": "Azure Local • Disconnected operations",
+      "url": "https://learn.microsoft.com/en-us/azure/azure-local/manage/disconnected-operations-overview",
+      "library": "v3_26_disconnected_inventory",
+      "summary": "Inventory every outbound dependency before declaring a private installation ready for disconnected use. Record each destination, trigger, local replacement or unavailable capability, responsible owner and proof from a network-isolated rehearsal.",
+      "deliverable": "Disconnected dependency and ownership register"
+    },
+    {
+      "id": "P26-15",
+      "file": "P26-15-cold-node-images.md",
+      "agents": [
+        "11",
+        "48",
+        "55"
+      ],
+      "source": "Kubernetes • Container images",
+      "url": "https://kubernetes.io/docs/concepts/containers/images/",
+      "library": "v3_26_cold_node_images",
+      "summary": "Qualify a disconnected Kubernetes replacement node with an empty image cache. Verify that every workload, initialization and sidecar image has an approved local source compatible with its pull policy and platform.",
+      "deliverable": "Cold-node provisioning and image recovery evidence"
+    }
+  ]
+}

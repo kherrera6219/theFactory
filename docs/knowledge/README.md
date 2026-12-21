@@ -1,6 +1,6 @@
 # Knowledge Lake playbooks
 
-The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) covers [250 research topics](v3-sources/README.md). Phases 19-22 contribute 85 drafts to the inventory below.
+The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) adds [250 researched topics](v3-sources/README.md) in Phases 19-33. See the [500-document offline results](V3_QUALIFICATION.md) for retrieval limits and review items.
 
 See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-21 · 335 playbooks across 22 draft packs
+Repository inventory · 2026-12-21 · 500 playbooks across 33 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -39,6 +39,17 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 20. Frameworks, libraries and SDKs | [knowledge/packs/phase-20/](../../knowledge/packs/phase-20/) | [manifest.json](../../knowledge/packs/phase-20/manifest.json) | 25 | draft_for_review |
 | 21. Database engineering and optimization | [knowledge/packs/phase-21/](../../knowledge/packs/phase-21/) | [manifest.json](../../knowledge/packs/phase-21/manifest.json) | 20 | draft_for_review |
 | 22. Enterprise application development | [knowledge/packs/phase-22/](../../knowledge/packs/phase-22/) | [manifest.json](../../knowledge/packs/phase-22/manifest.json) | 20 | draft_for_review |
+| 23. Advanced cybersecurity and cryptography | [knowledge/packs/phase-23/](../../knowledge/packs/phase-23/) | [manifest.json](../../knowledge/packs/phase-23/manifest.json) | 20 | draft_for_review |
+| 24. Government and regulated software engineering | [knowledge/packs/phase-24/](../../knowledge/packs/phase-24/) | [manifest.json](../../knowledge/packs/phase-24/manifest.json) | 20 | draft_for_review |
+| 25. Advanced legacy modernization | [knowledge/packs/phase-25/](../../knowledge/packs/phase-25/) | [manifest.json](../../knowledge/packs/phase-25/manifest.json) | 20 | draft_for_review |
+| 26. Cloud, infrastructure and networking | [knowledge/packs/phase-26/](../../knowledge/packs/phase-26/) | [manifest.json](../../knowledge/packs/phase-26/manifest.json) | 15 | draft_for_review |
+| 27. Advanced UI/UX and graphic design | [knowledge/packs/phase-27/](../../knowledge/packs/phase-27/) | [manifest.json](../../knowledge/packs/phase-27/manifest.json) | 15 | draft_for_review |
+| 28. Advanced game development | [knowledge/packs/phase-28/](../../knowledge/packs/phase-28/) | [manifest.json](../../knowledge/packs/phase-28/manifest.json) | 20 | draft_for_review |
+| 29. Mobile application development | [knowledge/packs/phase-29/](../../knowledge/packs/phase-29/) | [manifest.json](../../knowledge/packs/phase-29/manifest.json) | 10 | draft_for_review |
+| 30. Performance and scalability | [knowledge/packs/phase-30/](../../knowledge/packs/phase-30/) | [manifest.json](../../knowledge/packs/phase-30/manifest.json) | 15 | draft_for_review |
+| 31. Advanced AI agent orchestration | [knowledge/packs/phase-31/](../../knowledge/packs/phase-31/) | [manifest.json](../../knowledge/packs/phase-31/manifest.json) | 10 | draft_for_review |
+| 32. Product management and business analysis | [knowledge/packs/phase-32/](../../knowledge/packs/phase-32/) | [manifest.json](../../knowledge/packs/phase-32/manifest.json) | 10 | draft_for_review |
+| 33. Enterprise software documentation | [knowledge/packs/phase-33/](../../knowledge/packs/phase-33/) | [manifest.json](../../knowledge/packs/phase-33/manifest.json) | 10 | draft_for_review |
 
 ## How to use these copies
 
@@ -67,6 +78,17 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-19 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-20 --check-acceptance knowledge/packs/phase-20/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-21 --check-acceptance knowledge/packs/phase-21/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-22 --check-acceptance knowledge/packs/phase-22/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-23 --check-acceptance knowledge/packs/phase-23/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-24 --check-acceptance knowledge/packs/phase-24/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-25 --check-acceptance knowledge/packs/phase-25/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-26 --check-acceptance knowledge/packs/phase-26/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-27 --check-acceptance knowledge/packs/phase-27/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-28 --check-acceptance knowledge/packs/phase-28/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-29 --check-acceptance knowledge/packs/phase-29/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-30 --check-acceptance knowledge/packs/phase-30/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-31 --check-acceptance knowledge/packs/phase-31/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-32 --check-acceptance knowledge/packs/phase-32/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-33 --check-acceptance knowledge/packs/phase-33/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -564,3 +586,245 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P22-18 | [Test tenant isolation on published analytics](../../knowledge/packs/phase-22/P22-18-analytics-isolation.md) | 05, 56, 60 | [Microsoft Fabric • Row-level security](<https://learn.microsoft.com/en-us/fabric/security/service-admin-row-level-security>) |
 | P22-19 | [Choose reporting grain before aggregating order metrics](../../knowledge/packs/phase-22/P22-19-reporting-grain.md) | 45, 01, 60 | [Power BI • Star schema](<https://learn.microsoft.com/en-us/power-bi/guidance/star-schema>) |
 | P22-20 | [Expose stale history after an incremental analytics refresh](../../knowledge/packs/phase-22/P22-20-historical-refresh.md) | 55, 45, 60 | [Power BI • Incremental refresh](<https://learn.microsoft.com/en-us/power-bi/connect-data/incremental-refresh-overview>) |
+
+## Phase 23 · Advanced cybersecurity and cryptography
+
+[Pack guide](../../knowledge/packs/phase-23/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P23-01 | [Select a native desktop sign-in return path](../../knowledge/packs/phase-23/P23-01-native-oauth-return.md) | 05, 48, 58 | [IETF RFC 8252 OAuth 2.0 for Native Apps](<https://www.rfc-editor.org/rfc/rfc8252.html>) |
+| P23-02 | [Define refresh token renewal and forced reauthentication](../../knowledge/packs/phase-23/P23-02-refresh-token-renewal.md) | 05, 59, 10 | [IETF RFC 9700 OAuth 2.0 Security Best Current Practice](<https://www.rfc-editor.org/rfc/rfc9700.html>) |
+| P23-03 | [Bind tenant sign-in configuration to an approved issuer](../../knowledge/packs/phase-23/P23-03-tenant-issuer-discovery.md) | 05, 44, 59 | [OpenID Connect Discovery 1.0 Errata Set 2](<https://openid.net/specs/openid-connect-discovery-1_0.html>) |
+| P23-04 | [Preserve account identity when an SSO email changes](../../knowledge/packs/phase-23/P23-04-sso-account-parity.md) | 05, 45, 56 | [OpenID Connect Core 1.0 Errata Set 2](<https://openid.net/specs/openid-connect-core-1_0.html>) |
+| P23-05 | [Separate API access tokens from sign-in assertions](../../knowledge/packs/phase-23/P23-05-api-token-profile.md) | 05, 59, 10 | [IETF RFC 9068 JWT Profile for OAuth 2.0 Access Tokens](<https://www.rfc-editor.org/rfc/rfc9068.html>) |
+| P23-06 | [Coordinate federated logout across local sessions](../../knowledge/packs/phase-23/P23-06-federated-logout.md) | 05, 48, 59 | [OpenID Connect Back-Channel Logout 1.0 Errata Set 1](<https://openid.net/specs/openid-connect-backchannel-1_0.html>) |
+| P23-07 | [Resolve competing SCIM directory updates](../../knowledge/packs/phase-23/P23-07-scim-write-conflicts.md) | 05, 45, 59 | [IETF RFC 7644 SCIM Protocol](<https://www.rfc-editor.org/rfc/rfc7644.html>) |
+| P23-08 | [Assign responsibilities for federated assertion acceptance](../../knowledge/packs/phase-23/P23-08-federation-trust-record.md) | 05, 08, 44 | [NIST SP 800-63C-4 Federation and Assertions](<https://pages.nist.gov/800-63-4/sp800-63c.html>) |
+| P23-09 | [Set a transport security profile for mixed clients](../../knowledge/packs/phase-23/P23-09-tls-client-profile.md) | 05, 54, 48 | [IETF RFC 9325 TLS and DTLS recommendations](<https://www.rfc-editor.org/rfc/rfc9325.html>) |
+| P23-10 | [Verify TLS service names behind internal aliases](../../knowledge/packs/phase-23/P23-10-tls-service-name.md) | 05, 54, 59 | [IETF RFC 9525 Service Identity in TLS](<https://www.rfc-editor.org/rfc/rfc9525.html>) |
+| P23-11 | [Separate mutual TLS client identity from token binding](../../knowledge/packs/phase-23/P23-11-mtls-token-binding.md) | 05, 54, 59 | [IETF RFC 8705 OAuth Mutual TLS and Certificate-Bound Access Tokens](<https://www.rfc-editor.org/rfc/rfc8705.html>) |
+| P23-12 | [Decide whether HTTPS policy can cover every subdomain](../../knowledge/packs/phase-23/P23-12-hsts-subdomains.md) | 05, 54, 48 | [MDN Strict-Transport-Security](<https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security>) |
+| P23-13 | [Bind encrypted records to their intended metadata](../../knowledge/packs/phase-23/P23-13-tink-record-context.md) | 05, 45, 47 | [Google Tink Authenticated Encryption with Associated Data](<https://developers.google.com/tink/aead>) |
+| P23-14 | [Draw the boundary between data keys and wrapping keys](../../knowledge/packs/phase-23/P23-14-cloud-kms-envelope.md) | 05, 44, 45 | [Google Cloud KMS Envelope encryption](<https://docs.cloud.google.com/kms/docs/envelope-encryption>) |
+| P23-15 | [Constrain managed key use by encryption context](../../knowledge/packs/phase-23/P23-15-aws-kms-context.md) | 05, 08, 45 | [AWS KMS Encryption context](<https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html>) |
+| P23-16 | [Rehearse recovery of a soft-deleted managed key](../../knowledge/packs/phase-23/P23-16-azure-key-recovery.md) | 05, 55, 11 | [Microsoft Learn Azure Key Vault soft-delete](<https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview>) |
+| P23-17 | [Require dependency evidence before managed key deletion](../../knowledge/packs/phase-23/P23-17-aws-key-retirement.md) | 05, 08, 55 | [AWS KMS Deleting AWS KMS keys](<https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html>) |
+| P23-18 | [Evaluate workload hardening against a pinned pod profile](../../knowledge/packs/phase-23/P23-18-kubernetes-pod-profile.md) | 48, 05, 11 | [Kubernetes Pod Security Standards](<https://kubernetes.io/docs/concepts/security/pod-security-standards/>) |
+| P23-19 | [Verify the permitted signer of a release image](../../knowledge/packs/phase-23/P23-19-cosign-signer-policy.md) | 07, 11, 05 | [Sigstore Cosign Verifying Signatures](<https://docs.sigstore.dev/cosign/verifying/verify/>) |
+| P23-20 | [Handle expired trust metadata during offline upgrades](../../knowledge/packs/phase-23/P23-20-tuf-offline-expiry.md) | 48, 11, 05 | [The Update Framework Specification 1.0.37](<https://theupdateframework.github.io/specification/latest/>) |
+
+## Phase 24 · Government and regulated software engineering
+
+[Pack guide](../../knowledge/packs/phase-24/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P24-01 | [Pin a federal security and privacy control catalog](../../knowledge/packs/phase-24/P24-01-catalog.md) | 08, 05, 51 | [NIST SP 800-53 Rev. 5 Release 5.2.0](<https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final>) |
+| P24-02 | [Select the starting baseline and document tailoring](../../knowledge/packs/phase-24/P24-02-baseline.md) | 08, 44, 56 | [NIST SP 800-53B Release 5.2.0](<https://csrc.nist.gov/pubs/sp/800/53/b/upd1/final>) |
+| P24-03 | [Choose an assessment method for a shared control](../../knowledge/packs/phase-24/P24-03-assessment.md) | 08, 60, 10 | [NIST SP 800-53A Rev. 5 Release 5.2.0](<https://csrc.nist.gov/pubs/sp/800/53/a/r5/final>) |
+| P24-04 | [Define the nonfederal CUI processing boundary](../../knowledge/packs/phase-24/P24-04-cui-boundary.md) | 08, 05, 56 | [NIST SP 800-171 Rev. 3](<https://csrc.nist.gov/pubs/sp/800/171/r3/final>) |
+| P24-05 | [Collect objective evidence for an assigned CUI requirement](../../knowledge/packs/phase-24/P24-05-cui-evidence.md) | 08, 60, 51 | [NIST SP 800-171A Rev. 3](<https://csrc.nist.gov/pubs/sp/800/171/a/r3/final>) |
+| P24-06 | [Evaluate FedRAMP scope by agency use case](../../knowledge/packs/phase-24/P24-06-fedramp-scope.md) | 08, 44, 01 | [OMB M-24-15 Section III Scope of FedRAMP](<https://www.whitehouse.gov/wp-content/uploads/2024/07/M-24-15-Modernizing-the-Federal-Risk-and-Authorization-Management-Program.pdf>) |
+| P24-07 | [Verify the limits of inherited cloud responsibilities](../../knowledge/packs/phase-24/P24-07-inheritance.md) | 08, 48, 55 | [FedRAMP CSP Authorization Playbook November 2025](<https://www.fedramp.gov/resources/documents/CSP_Authorization_Playbook.pdf>) |
+| P24-08 | [Resolve the governing CMMC requirement revision](../../knowledge/packs/phase-24/P24-08-cmmc-edition.md) | 08, 01, 05 | [32 CFR § 170.14 CMMC model](<https://www.ecfr.gov/current/title-32/subtitle-A/chapter-I/subchapter-G/part-170/section-170.14>) |
+| P24-09 | [Classify CMMC assessment assets and service providers](../../knowledge/packs/phase-24/P24-09-cmmc-assets.md) | 08, 48, 54 | [32 CFR § 170.19 CMMC scoping](<https://www.ecfr.gov/current/title-32/subtitle-A/chapter-I/subchapter-G/part-170/section-170.19>) |
+| P24-10 | [Match an installed platform to a DISA STIG release](../../knowledge/packs/phase-24/P24-10-stig-match.md) | 08, 48, 05 | [NIST SP 800-70 Rev. 5 - National Checklist Program](<https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-70r5.pdf>) |
+| P24-11 | [Separate SCAP benchmark coverage from manual STIG evidence](../../knowledge/packs/phase-24/P24-11-scap-coverage.md) | 08, 60, 05 | [NIST SP 800-126 Rev. 3 - SCAP 1.3 specification](<https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-126r3.pdf>) |
+| P24-12 | [Map revised Section 508 requirements to an ICT deliverable](../../knowledge/packs/phase-24/P24-12-ict-scope.md) | 08, 52, 01 | [US Access Board Revised 508 Standards and 255 Guidelines](<https://www.access-board.gov/ict/>) |
+| P24-13 | [Select Section 508 testing baselines by content type](../../knowledge/packs/phase-24/P24-13-ict-tests.md) | 52, 10, 60 | [Section508.gov ICT Testing Baseline Portfolio](<https://www.section508.gov/test/ict-testing-baseline-portfolio/>) |
+| P24-14 | [Determine HIPAA party roles before scoping a health application](../../knowledge/packs/phase-24/P24-14-hipaa-roles.md) | 08, 56, 01 | [HHS Covered Entities and Business Associates](<https://www.hhs.gov/hipaa/for-professionals/covered-entities/index.html>) |
+| P24-15 | [Trace electronic protected health information into risk analysis](../../knowledge/packs/phase-24/P24-15-ephi-risk.md) | 56, 08, 05 | [HHS Guidance on Risk Analysis Requirements under the HIPAA Security Rule](<https://www.hhs.gov/hipaa/for-professionals/security/guidance/guidance-risk-analysis/index.html>) |
+| P24-16 | [Match payment channels to the adopted PCI DSS edition](../../knowledge/packs/phase-24/P24-16-payment-channel.md) | 08, 44, 59 | [PCI SSC Document Library PCI DSS v4.0.1](<https://www.pcisecuritystandards.org/document_library/>) |
+| P24-17 | [Check eligibility for a PCI self-assessment pathway](../../knowledge/packs/phase-24/P24-17-saq.md) | 08, 01, 51 | [PCI SSC FAQ 1215 Self-Assessment Questionnaire eligibility](<https://www.pcisecuritystandards.org/faqs/1215/>) |
+| P24-18 | [Document patch stewardship for disconnected deployments](../../knowledge/packs/phase-24/P24-18-offline-patches.md) | 48, 55, 08 | [NIST SP 800-40 Rev. 4 Enterprise Patch Management Planning](<https://csrc.nist.gov/pubs/sp/800/40/r4/final>) |
+| P24-19 | [Select a sanitization record for retired offline media](../../knowledge/packs/phase-24/P24-19-media-record.md) | 08, 09, 56 | [NIST SP 800-88 Rev. 2 Guidelines for Media Sanitization](<https://csrc.nist.gov/pubs/sp/800/88/r2/final>) |
+| P24-20 | [Confirm an applicable cryptographic module validation boundary](../../knowledge/packs/phase-24/P24-20-module-status.md) | 08, 05, 48 | [NIST CMVP Validated Modules](<https://csrc.nist.gov/projects/cryptographic-module-validation-program/validated-modules>) |
+
+## Phase 25 · Advanced legacy modernization
+
+[Pack guide](../../knowledge/packs/phase-25/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P25-01 | [Map COBOL implied-decimal arithmetic to Java BigDecimal](../../knowledge/packs/phase-25/P25-01-cobol-java-decimal.md) | 63, 26, 46 | [Oracle JDK 21 • BigDecimal](<https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html>) |
+| P25-02 | [Decode COBOL EBCDIC text in a C# importer](../../knowledge/packs/phase-25/P25-02-ebcdic-csharp-import.md) | 63, 27, 47 | [Microsoft • Encoding.RegisterProvider](<https://learn.microsoft.com/en-us/dotnet/api/system.text.encoding.registerprovider>) |
+| P25-03 | [Preserve COBOL midpoint rounding in C# decimal rules](../../knowledge/packs/phase-25/P25-03-cobol-csharp-midpoints.md) | 63, 27, 46 | [Microsoft • Math.Round](<https://learn.microsoft.com/en-us/dotnet/api/system.math.round>) |
+| P25-04 | [Reproduce mainframe record collation in a Java comparator](../../knowledge/packs/phase-25/P25-04-mainframe-java-collation.md) | 63, 26, 70 | [Oracle JDK 21 • Comparator](<https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html>) |
+| P25-05 | [Stabilize a Fortran kernel behind a C interface](../../knowledge/packs/phase-25/P25-05-fortran-c-boundary.md) | 64, 20, 46 | [GNU Fortran • Interoperability with C](<https://gcc.gnu.org/onlinedocs/gfortran/Interoperability-with-C.html>) |
+| P25-06 | [Read sequential Fortran binary files in Python](../../knowledge/packs/phase-25/P25-06-fortran-record-markers.md) | 64, 14, 47 | [GNU Fortran • Unformatted sequential records](<https://gcc.gnu.org/onlinedocs/gfortran/File-format-of-unformatted-sequential-files.html>) |
+| P25-07 | [Qualify a NumPy replacement for a Fortran solver](../../knowledge/packs/phase-25/P25-07-numpy-fortran-solver.md) | 64, 14, 10 | [NumPy • allclose](<https://numpy.org/doc/stable/reference/generated/numpy.allclose.html>) |
+| P25-08 | [Preserve VB6 database Null semantics in .NET forms](../../knowledge/packs/phase-25/P25-08-vb6-dbnull-forms.md) | 65, 27, 46 | [Microsoft • Information.IsDBNull](<https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.information.isdbnull>) |
+| P25-09 | [Rebuild VB6 validation order in Windows Forms](../../knowledge/packs/phase-25/P25-09-vb6-winforms-validation.md) | 65, 27, 42 | [Microsoft • Windows Forms event order](<https://learn.microsoft.com/en-us/dotnet/desktop/winforms/order-of-events-in-windows-forms>) |
+| P25-10 | [Port Delphi Win32 component handles to Win64](../../knowledge/packs/phase-25/P25-10-delphi-win64-handles.md) | 66, 48, 46 | [Embarcadero • Delphi 64-bit conversion](<https://docwiki.embarcadero.com/RADStudio/Athens/en/Converting_32-bit_Delphi_Applications_to_64-bit_Windows>) |
+| P25-11 | [Preserve Delphi ANSI plugin boundaries after Unicode conversion](../../knowledge/packs/phase-25/P25-11-delphi-ansi-plugin.md) | 66, 46, 53 | [Embarcadero • Unicode in RAD Studio](<https://docwiki.embarcadero.com/RADStudio/Athens/en/Unicode_in_RAD_Studio>) |
+| P25-12 | [Translate a mainframe commit interval into Spring Batch chunks](../../knowledge/packs/phase-25/P25-12-spring-batch-restart.md) | 70, 26, 47 | [Spring Batch • Chunk-oriented processing](<https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html>) |
+| P25-13 | [Map JCL return code branches to Spring Batch transitions](../../knowledge/packs/phase-25/P25-13-jcl-spring-transitions.md) | 70, 26, 46 | [Spring Batch • Controlling step flow](<https://docs.spring.io/spring-batch/reference/step/controlling-flow.html>) |
+| P25-14 | [Replace a Windows service host with Linux systemd](../../knowledge/packs/phase-25/P25-14-dotnet-systemd-worker.md) | 48, 27, 55 | [Microsoft • UseSystemd](<https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.hosting.systemdhostbuilderextensions.usesystemd>) |
+| P25-15 | [Resolve Windows configuration paths in a Linux .NET port](../../knowledge/packs/phase-25/P25-15-dotnet-linux-paths.md) | 27, 48, 46 | [Microsoft • Unix path handling in .NET 8](<https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/8.0/file-path-backslash>) |
+| P25-16 | [Move Windows document access to a sandboxed macOS app](../../knowledge/packs/phase-25/P25-16-macos-document-access.md) | 48, 46, 42 | [Apple • Accessing files from the macOS App Sandbox](<https://developer.apple.com/tutorials/data/documentation/security/accessing-files-from-the-macos-app-sandbox.md>) |
+| P25-17 | [Port VBA Currency fields to a fixed-point ledger](../../knowledge/packs/phase-25/P25-17-vba-currency-fixed.md) | 65, 45, 47 | [Microsoft VBA Currency data type](<https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/currency-data-type>) |
+| P25-18 | [Move a desktop background export to Android scheduled work](../../knowledge/packs/phase-25/P25-18-desktop-android-export.md) | 58, 29, 55 | [Android Developers • Task scheduling](<https://developer.android.com/develop/background-work/background-tasks/persistent>) |
+| P25-19 | [Translate SQL Server month-boundary counts to PostgreSQL](../../knowledge/packs/phase-25/P25-19-sql-month-boundaries.md) | 45, 47, 46 | [PostgreSQL • Date and time functions](<https://www.postgresql.org/docs/current/functions-datetime.html>) |
+| P25-20 | [Preserve Oracle empty-string business rules in PostgreSQL](../../knowledge/packs/phase-25/P25-20-oracle-postgres-empty.md) | 45, 47, 10 | [PostgreSQL • Conditional expressions](<https://www.postgresql.org/docs/current/functions-conditional.html>) |
+
+## Phase 26 · Cloud, infrastructure and networking
+
+[Pack guide](../../knowledge/packs/phase-26/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P26-01 | [Choose deployment stamps for isolated enterprise sites](../../knowledge/packs/phase-26/P26-01-deployment-stamps.md) | 44, 48, 55 | [Azure Architecture Center • Deployment Stamps](<https://learn.microsoft.com/en-us/azure/architecture/patterns/deployment-stamp>) |
+| P26-02 | [Document hub and spoke traffic paths](../../knowledge/packs/phase-26/P26-02-hub-spoke-paths.md) | 54, 48, 05 | [Azure Architecture Center • Hub-spoke topology](<https://learn.microsoft.com/en-us/azure/architecture/networking/architecture/hub-spoke>) |
+| P26-03 | [Verify Kubernetes namespace segmentation](../../knowledge/packs/phase-26/P26-03-namespace-segmentation.md) | 54, 05, 48 | [Kubernetes • Network Policies](<https://kubernetes.io/docs/concepts/services-networking/network-policies/>) |
+| P26-04 | [Diagnose cluster DNS and headless service lookup](../../knowledge/packs/phase-26/P26-04-headless-dns.md) | 54, 48, 55 | [Kubernetes • DNS for Services and Pods](<https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/>) |
+| P26-05 | [Remove terminating endpoints from service discovery](../../knowledge/packs/phase-26/P26-05-endpoint-retirement.md) | 54, 55, 59 | [Kubernetes • EndpointSlices](<https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/>) |
+| P26-06 | [Select local or cluster-wide traffic routing](../../knowledge/packs/phase-26/P26-06-traffic-locality.md) | 54, 48, 49 | [Kubernetes • Service](<https://kubernetes.io/docs/concepts/services-networking/service/>) |
+| P26-07 | [Assign gateway listener and route ownership](../../knowledge/packs/phase-26/P26-07-gateway-ownership.md) | 54, 48, 44 | [Kubernetes • Gateway API](<https://kubernetes.io/docs/concepts/services-networking/gateway/>) |
+| P26-08 | [Spread replicas across independent failure domains](../../knowledge/packs/phase-26/P26-08-topology-skew.md) | 48, 55, 49 | [Kubernetes • Pod topology spread constraints](<https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/>) |
+| P26-09 | [Plan maintenance around a disruption budget](../../knowledge/packs/phase-26/P26-09-disruption-budget.md) | 55, 48, 11 | [Kubernetes • Pod disruption budgets](<https://kubernetes.io/docs/tasks/run-application/configure-pdb/>) |
+| P26-10 | [Choose stacked or external control-plane storage](../../knowledge/packs/phase-26/P26-10-etcd-placement.md) | 44, 48, 55 | [Kubernetes • High availability topology](<https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/>) |
+| P26-11 | [Bind persistent storage in the correct zone](../../knowledge/packs/phase-26/P26-11-volume-binding.md) | 48, 45, 55 | [Kubernetes • Storage Classes](<https://kubernetes.io/docs/concepts/storage/storage-classes/>) |
+| P26-12 | [Map a private cloud onto routed provider segments](../../knowledge/packs/phase-26/P26-12-routed-segments.md) | 54, 48, 44 | [OpenStack Neutron • Routed provider networks](<https://docs.openstack.org/neutron/latest/admin/config-routed-networks.html>) |
+| P26-13 | [Verify a cloud service uses its private endpoint](../../knowledge/packs/phase-26/P26-13-private-endpoint.md) | 54, 05, 48 | [AWS • PrivateLink service access](<https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-aws-services.html>) |
+| P26-14 | [Inventory every outbound dependency for disconnected operation](../../knowledge/packs/phase-26/P26-14-disconnected-inventory.md) | 54, 48, 06, 55 | [Azure Local • Disconnected operations](<https://learn.microsoft.com/en-us/azure/azure-local/manage/disconnected-operations-overview>) |
+| P26-15 | [Recover an offline worker node with an empty image cache](../../knowledge/packs/phase-26/P26-15-cold-node-images.md) | 11, 48, 55 | [Kubernetes • Container images](<https://kubernetes.io/docs/concepts/containers/images/>) |
+
+## Phase 27 · Advanced UI/UX and graphic design
+
+[Pack guide](../../knowledge/packs/phase-27/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P27-01 | [Set readable type measures for dashboard commentary](../../knowledge/packs/phase-27/P27-01-dashboard-type-measure.md) | 42, 52 | [USWDS typography](<https://designsystem.digital.gov/components/typography/>) |
+| P27-02 | [Preserve labels when users override text spacing](../../knowledge/packs/phase-27/P27-02-kpi-text-spacing.md) | 52, 42, 10 | [W3C WCAG 2.2 Understanding Text Spacing](<https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html>) |
+| P27-03 | [Test non-text contrast in a multi-series trend chart](../../knowledge/packs/phase-27/P27-03-trend-chart-contrast.md) | 42, 52 | [W3C WCAG 2.2 Understanding Non-text Contrast](<https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html>) |
+| P27-04 | [Align visual and programmatic dashboard hierarchy](../../knowledge/packs/phase-27/P27-04-dashboard-heading-outline.md) | 42, 52, 01 | [W3C WAI Headings](<https://www.w3.org/WAI/tutorials/page-structure/headings/>) |
+| P27-05 | [Confine horizontal scrolling to the comparison matrix](../../knowledge/packs/phase-27/P27-05-matrix-local-scroll.md) | 42, 52, 48 | [W3C WCAG 2.2 Understanding Reflow](<https://www.w3.org/WAI/WCAG22/Understanding/reflow.html>) |
+| P27-06 | [Select operational table density by task accuracy](../../knowledge/packs/phase-27/P27-06-table-density-trials.md) | 42, 01, 52 | [IBM Carbon Design System data table usage](<https://carbondesignsystem.com/components/data-table/usage/>) |
+| P27-07 | [Separate grid navigation from cell editing](../../knowledge/packs/phase-27/P27-07-grid-edit-mode.md) | 42, 52, 10 | [W3C ARIA Authoring Practices Grid Pattern](<https://www.w3.org/WAI/ARIA/apg/patterns/grid/>) |
+| P27-08 | [Design truthful empty and unavailable panel states](../../knowledge/packs/phase-27/P27-08-empty-panel-states.md) | 42, 01, 10 | [IBM Carbon Design System empty states](<https://carbondesignsystem.com/patterns/empty-states-pattern/>) |
+| P27-09 | [Prevent live progress announcements from overwhelming users](../../knowledge/packs/phase-27/P27-09-progress-announcements.md) | 52, 42, 10 | [W3C WCAG 2.2 Understanding Status Messages](<https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html>) |
+| P27-10 | [Replace interaction-triggered motion with stable context](../../knowledge/packs/phase-27/P27-10-drilldown-motion.md) | 42, 52, 10 | [W3C WCAG 2.2 Understanding Animation from Interactions](<https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html>) |
+| P27-11 | [Offer a pointer alternative to drag-only ordering](../../knowledge/packs/phase-27/P27-11-ordering-without-drag.md) | 42, 52, 10 | [W3C WCAG 2.2 Understanding Dragging Movements](<https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html>) |
+| P27-12 | [Audit crowded icon targets and spacing exceptions](../../knowledge/packs/phase-27/P27-12-icon-target-spacing.md) | 52, 42, 58 | [W3C WCAG 2.2 Understanding Target Size Minimum](<https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html>) |
+| P27-13 | [Give a complex chart an equivalent textual reading](../../knowledge/packs/phase-27/P27-13-chart-text-equivalent.md) | 42, 52, 51 | [W3C WAI Complex Images](<https://www.w3.org/WAI/tutorials/images/complex/>) |
+| P27-14 | [Keep keyboard focus visible under sticky overlays](../../knowledge/packs/phase-27/P27-14-sticky-focus.md) | 52, 42, 48 | [W3C WCAG 2.2 Understanding Focus Not Obscured Minimum](<https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html>) |
+| P27-15 | [Reduce repeated entry across a multistep review](../../knowledge/packs/phase-27/P27-15-review-data-reuse.md) | 01, 42, 52 | [W3C WCAG 2.2 Understanding Redundant Entry](<https://www.w3.org/WAI/WCAG22/Understanding/redundant-entry.html>) |
+
+## Phase 28 · Advanced game development
+
+[Pack guide](../../knowledge/packs/phase-28/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P28-01 | [Generate replayable elevation bands from noise](../../knowledge/packs/phase-28/P28-01-noise-bands.md) | 57, 42, 10 | [Godot FastNoiseLite](<https://docs.godotengine.org/en/stable/classes/class_fastnoiselite.html>) |
+| P28-02 | [Derive strategic regions from Voronoi neighbors](../../knowledge/packs/phase-28/P28-02-region-borders.md) | 57, 44 | [Red Blob Games Voronoi maps tutorial](<https://www.redblobgames.com/x/2022-voronoi-maps-tutorial/>) |
+| P28-03 | [Choose a least-cost route over mixed terrain](../../knowledge/packs/phase-28/P28-03-weighted-search.md) | 57, 49, 10 | [Red Blob Games A* implementation](<https://www.redblobgames.com/pathfinding/a-star/implementation.html>) |
+| P28-04 | [Detect unfair deployment zones with distance fields](../../knowledge/packs/phase-28/P28-04-spawn-distance.md) | 57, 40, 10 | [Red Blob Games Multi-source Breadth First Search](<https://www.redblobgames.com/pathfinding/distance-to-any/>) |
+| P28-05 | [Resolve corner ties in tactical line of sight](../../knowledge/packs/phase-28/P28-05-sight-corners.md) | 57, 42, 10 | [Red Blob Games Line drawing on a grid](<https://www.redblobgames.com/grids/line-drawing/>) |
+| P28-06 | [Forbid illegal diagonal movement through blocked corners](../../knowledge/packs/phase-28/P28-06-diagonal-policy.md) | 57, 10 | [Godot AStarGrid2D](<https://docs.godotengine.org/en/stable/classes/class_astargrid2d.html>) |
+| P28-07 | [Blend terrain boundaries without visual seams](../../knowledge/packs/phase-28/P28-07-shore-mask.md) | 42, 57, 49 | [Godot CanvasItem shaders](<https://docs.godotengine.org/en/stable/tutorials/shaders/shader_reference/canvas_item_shader.html>) |
+| P28-08 | [Preserve a fixed world light across camera turns](../../knowledge/packs/phase-28/P28-08-light-direction.md) | 42, 57, 49 | [Godot 2D lights and shadows](<https://docs.godotengine.org/en/stable/tutorials/2d/2d_lights_and_shadows.html>) |
+| P28-09 | [Interrupt a combat animation without replaying damage](../../knowledge/packs/phase-28/P28-09-impact-once.md) | 57, 42, 10 | [Godot Using AnimationTree](<https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html>) |
+| P28-10 | [Diagnose texture atlas bleeding at fractional zoom](../../knowledge/packs/phase-28/P28-10-atlas-bleed.md) | 42, 57, 49 | [Godot AtlasTexture](<https://docs.godotengine.org/en/stable/classes/class_atlastexture.html>) |
+| P28-11 | [Bound particle bursts during simultaneous attacks](../../knowledge/packs/phase-28/P28-11-effect-budget.md) | 42, 49, 57 | [Godot 2D particle systems](<https://docs.godotengine.org/en/stable/tutorials/2d/particle_systems_2d.html>) |
+| P28-12 | [Schedule reversible adaptive music transitions](../../knowledge/packs/phase-28/P28-12-adaptive-music.md) | 43, 57 | [Godot AudioStreamInteractive](<https://docs.godotengine.org/en/stable/classes/class_audiostreaminteractive.html>) |
+| P28-13 | [Measure drift between audio playback and visible impacts](../../knowledge/packs/phase-28/P28-13-audio-drift.md) | 43, 49, 57 | [Godot Sync the gameplay with audio and music](<https://docs.godotengine.org/en/stable/tutorials/audio/sync_with_audio.html>) |
+| P28-14 | [Migrate a saved match with stable entity identities](../../knowledge/packs/phase-28/P28-14-save-identities.md) | 57, 46, 41 | [Godot Saving games](<https://docs.godotengine.org/en/stable/tutorials/io/saving_games.html>) |
+| P28-15 | [Assign authority for simultaneous multiplayer commands](../../knowledge/packs/phase-28/P28-15-turn-authority.md) | 57, 54, 59 | [Godot High-level multiplayer](<https://docs.godotengine.org/en/stable/tutorials/networking/high_level_multiplayer.html>) |
+| P28-16 | [Keep hidden units outside a peer visibility set](../../knowledge/packs/phase-28/P28-16-fog-replication.md) | 57, 54, 10 | [Godot MultiplayerSynchronizer](<https://docs.godotengine.org/en/stable/classes/class_multiplayersynchronizer.html>) |
+| P28-17 | [Choose a tactical AI search budget for a visible board](../../knowledge/packs/phase-28/P28-17-tactical-search.md) | 57, 49, 10 | [UC Berkeley CS188 Minimax](<https://inst.eecs.berkeley.edu/~cs188/textbook/games/minimax.html>) |
+| P28-18 | [Estimate the effect of tactical modifiers on combat spread](../../knowledge/packs/phase-28/P28-18-combat-spread.md) | 57, 40, 10 | [Python statistics module](<https://docs.python.org/3/library/statistics.html>) |
+| P28-19 | [Shape progression thresholds without granting duplicate levels](../../knowledge/packs/phase-28/P28-19-xp-thresholds.md) | 57, 01, 10 | [Godot Curve](<https://docs.godotengine.org/en/stable/classes/class_curve.html>) |
+| P28-20 | [Restore generator state at a tactical replay checkpoint](../../knowledge/packs/phase-28/P28-20-replay-state.md) | 57, 41, 10 | [Godot RandomNumberGenerator](<https://docs.godotengine.org/en/stable/classes/class_randomnumbergenerator.html>) |
+
+## Phase 29 · Mobile application development
+
+[Pack guide](../../knowledge/packs/phase-29/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P29-01 | [Define Android Back behavior after sign-out](../../knowledge/packs/phase-29/P29-01-android-signout-back.md) | 58, 29 | [Android navigation back stack](<https://developer.android.com/guide/navigation/backstack>) |
+| P29-02 | [Unify Flutter deep links and in-app navigation](../../knowledge/packs/phase-29/P29-02-flutter-link-routing.md) | 58, 59 | [Flutter deep linking](<https://docs.flutter.dev/ui/navigation/deep-linking>) |
+| P29-03 | [Resolve small or overlapping Android touch targets](../../knowledge/packs/phase-29/P29-03-android-touch-regions.md) | 58, 52, 42 | [Android touch target size](<https://support.google.com/accessibility/android/answer/7101858?hl=en>) |
+| P29-04 | [Handle Android permission refusal and revocation](../../knowledge/packs/phase-29/P29-04-android-permission-recovery.md) | 58, 56 | [Android runtime permissions](<https://developer.android.com/training/permissions/requesting>) |
+| P29-05 | [Recover iOS audio after a call interrupts playback](../../knowledge/packs/phase-29/P29-05-ios-interruption-intent.md) | 58, 43 | [Apple audio session interruption guide, archived](<https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioInterruptions/HandlingAudioInterruptions.html>) |
+| P29-06 | [Restore Android state after process recreation](../../knowledge/packs/phase-29/P29-06-android-draft-restore.md) | 58, 29 | [Android saving UI states](<https://developer.android.com/topic/libraries/architecture/saving-states>) |
+| P29-07 | [Resolve competing offline edits after reconnecting](../../knowledge/packs/phase-29/P29-07-offline-edit-conflicts.md) | 58, 47, 45 | [Android offline-first data layer](<https://developer.android.com/topic/architecture/data-layer/offline-first>) |
+| P29-08 | [Verify Android assistive navigation on device](../../knowledge/packs/phase-29/P29-08-android-assistive-journey.md) | 58, 52 | [Android accessibility testing](<https://developer.android.com/guide/topics/ui/accessibility/testing>) |
+| P29-09 | [Constrain background work to protect battery life](../../knowledge/packs/phase-29/P29-09-android-battery-scheduling.md) | 58, 49 | [Android battery scheduling](<https://developer.android.com/develop/background-work/background-tasks/optimize-battery>) |
+| P29-10 | [Qualify the Android release artifact on a clean device](../../knowledge/packs/phase-29/P29-10-android-release-validation.md) | 58, 11, 10 | [Android release preparation](<https://developer.android.com/studio/publish/preparing>) |
+
+## Phase 30 · Performance and scalability
+
+[Pack guide](../../knowledge/packs/phase-30/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P30-01 | [Define a representative workload before capacity sizing](../../knowledge/packs/phase-30/P30-01-workload-sizing.md) | 49, 01, 10 | [Grafana k6 • Load test types](<https://grafana.com/docs/k6/latest/testing-guides/test-types/>) |
+| P30-02 | [Detect gradual resource growth under sustained traffic](../../knowledge/packs/phase-30/P30-02-soak-growth.md) | 49, 55, 10 | [Grafana k6 • Soak testing](<https://grafana.com/docs/k6/latest/testing-guides/test-types/soak-testing/>) |
+| P30-03 | [Measure recovery after an abrupt traffic spike](../../knowledge/packs/phase-30/P30-03-burst-recovery.md) | 49, 55, 10 | [Grafana k6 • Spike testing](<https://grafana.com/docs/k6/latest/testing-guides/test-types/spike-testing/>) |
+| P30-04 | [Separate slow request classes in latency reports](../../knowledge/packs/phase-30/P30-04-class-percentiles.md) | 49, 59, 10 | [Grafana k6 • Tags and groups](<https://grafana.com/docs/k6/latest/using-k6/tags-and-groups/>) |
+| P30-05 | [Measure completed business throughput separately from HTTP traffic](../../knowledge/packs/phase-30/P30-05-business-throughput.md) | 49, 04, 10 | [Grafana k6 • Custom metrics](<https://grafana.com/docs/k6/latest/using-k6/metrics/create-custom-metrics/>) |
+| P30-06 | [Identify Python CPU hotspots with deterministic profiling](../../knowledge/packs/phase-30/P30-06-python-cpu.md) | 14, 49 | [Python • Profiling](<https://docs.python.org/3/library/profile.html>) |
+| P30-07 | [Locate retained Python allocations between requests](../../knowledge/packs/phase-30/P30-07-python-retention.md) | 14, 49, 55 | [Python • tracemalloc](<https://docs.python.org/3/library/tracemalloc.html>) |
+| P30-08 | [Distinguish Node event loop delay from remote latency](../../knowledge/packs/phase-30/P30-08-node-event-loop.md) | 15, 49, 55 | [Node.js • Performance measurement APIs](<https://nodejs.org/api/perf_hooks.html>) |
+| P30-09 | [Validate a Go CPU profile against an end-to-end benchmark](../../knowledge/packs/phase-30/P30-09-go-cpu-profile.md) | 36, 49, 10 | [Go • Profiling with pprof](<https://go.dev/blog/pprof>) |
+| P30-10 | [Set an I/O budget for storage-sensitive workloads](../../knowledge/packs/phase-30/P30-10-storage-io-budget.md) | 09, 49, 55 | [fio • Flexible I/O tester](<https://fio.readthedocs.io/en/latest/fio_doc.html>) |
+| P30-11 | [Measure the effect of Redis pipeline depth](../../knowledge/packs/phase-30/P30-11-redis-pipeline-depth.md) | 49, 45, 55 | [Redis benchmark](<https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/>) |
+| P30-12 | [Bound Redis pipeline batches by latency and memory](../../knowledge/packs/phase-30/P30-12-redis-reply-memory.md) | 45, 49, 59 | [Redis • Pipelining](<https://redis.io/docs/latest/develop/using-commands/pipelining/>) |
+| P30-13 | [Reduce horizontal scaling oscillation](../../knowledge/packs/phase-30/P30-13-hpa-stabilization.md) | 49, 48, 55 | [Kubernetes • Horizontal Pod Autoscaling](<https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/>) |
+| P30-14 | [Scale RabbitMQ workers using queue demand](../../knowledge/packs/phase-30/P30-14-rabbitmq-work-duration.md) | 49, 55, 48 | [KEDA • RabbitMQ Queue scaler 2.18](<https://keda.sh/docs/2.18/scalers/rabbitmq-queue/>) |
+| P30-15 | [Quantify the cost of prewarmed compute capacity](../../knowledge/packs/phase-30/P30-15-warm-pool-cost.md) | 04, 49, 48 | [AWS • EC2 Auto Scaling warm pools](<https://docs.aws.amazon.com/autoscaling/ec2/userguide/ec2-auto-scaling-warm-pools.html>) |
+
+## Phase 31 · Advanced AI agent orchestration
+
+[Pack guide](../../knowledge/packs/phase-31/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P31-01 | [Choose when the router must abstain](../../knowledge/packs/phase-31/P31-01-router-abstention.md) | 03, 02, 60 | [Anthropic • Building effective agents](<https://www.anthropic.com/engineering/building-effective-agents>) |
+| P31-02 | [Choose between specialist advice and transferring task ownership](../../knowledge/packs/phase-31/P31-02-advice-or-transfer.md) | 02, 44, 03 | [OpenAI Agents SDK • Agent orchestration](<https://openai.github.io/openai-agents-python/multi_agent/>) |
+| P31-03 | [Filter conversation history at the receiving role boundary](../../knowledge/packs/phase-31/P31-03-history-filter.md) | 01, 05, 56 | [OpenAI Agents SDK • Handoffs](<https://openai.github.io/openai-agents-python/handoffs/>) |
+| P31-04 | [Prevent a child run from resetting the delegation turn allowance](../../knowledge/packs/phase-31/P31-04-nested-turns.md) | 03, 04, 41 | [OpenAI Agents SDK • Running agents](<https://openai.github.io/openai-agents-python/running_agents/>) |
+| P31-05 | [Revalidate a pending tool operation after human review](../../knowledge/packs/phase-31/P31-05-tool-reapproval.md) | 05, 08, 60 | [OpenAI Agents SDK • Human-in-the-loop](<https://openai.github.io/openai-agents-python/human_in_the_loop/>) |
+| P31-06 | [Respond to a tool catalog change during a mission](../../knowledge/packs/phase-31/P31-06-catalog-change.md) | 03, 05, 59 | [Model Context Protocol • Tools 2025-11-25](<https://modelcontextprotocol.io/specification/2025-11-25/server/tools>) |
+| P31-07 | [Correlate human replies to concurrent paused tasks](../../knowledge/packs/phase-31/P31-07-interrupt-replies.md) | 01, 03, 41 | [LangGraph • Interrupts](<https://docs.langchain.com/oss/python/langgraph/interrupts>) |
+| P31-08 | [Test what long-running agent compaction must preserve](../../knowledge/packs/phase-31/P31-08-compaction-score.md) | 06, 46, 60 | [Anthropic • Effective context engineering for AI agents](<https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents>) |
+| P31-09 | [Calibrate model graders against independent reviewers](../../knowledge/packs/phase-31/P31-09-grader-calibration.md) | 10, 41, 60 | [Anthropic • Demystifying evals for AI agents](<https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents>) |
+| P31-10 | [Route a failed repair to the role that can resolve it](../../knowledge/packs/phase-31/P31-10-repair-owner.md) | 03, 39, 41 | [LangGraph • Thinking in the Graph API](<https://docs.langchain.com/oss/python/langgraph/thinking-in-langgraph>) |
+
+## Phase 32 · Product management and business analysis
+
+[Pack guide](../../knowledge/packs/phase-32/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P32-01 | [Map stakeholder influence and conflicting decision rights](../../knowledge/packs/phase-32/P32-01-stakeholder-rights.md) | 01, 02, 46 | [Association for Project Management • Stakeholder engagement](<https://www.apm.org.uk/resources/find-a-resource/stakeholder-engagement/>) |
+| P32-02 | [Map the current business process across departments](../../knowledge/packs/phase-32/P32-02-order-swimlanes.md) | 01, 42, 46 | [OMG • Business Process Model and Notation](<https://www.omg.org/bpmn/>) |
+| P32-03 | [Test a business decision table for missing and overlapping rules](../../knowledge/packs/phase-32/P32-03-eligibility-hits.md) | 01, 44, 10 | [OMG • Decision Model and Notation](<https://www.omg.org/dmn/>) |
+| P32-04 | [Compare retaining, improving and replacing a legacy service](../../knowledge/packs/phase-32/P32-04-service-options.md) | 01, 02, 04 | [HM Treasury • The Green Book](<https://www.gov.uk/government/publications/the-green-book-appraisal-and-evaluation-in-central-government>) |
+| P32-05 | [Stress-test a product priority score against uncertain demand](../../knowledge/packs/phase-32/P32-05-priority-sensitivity.md) | 01, 02, 04 | [Intercom • RICE prioritization](<https://www.intercom.com/blog/rice-simple-prioritization-for-product-managers/>) |
+| P32-06 | [Separate minimum usable scope from negotiable commitments](../../knowledge/packs/phase-32/P32-06-scope-floor.md) | 01, 02, 10 | [Agile Business Consortium • MoSCoW prioritisation](<https://www.agilebusiness.org/dsdm-project-framework/moscow-prioritisation.html>) |
+| P32-07 | [Resolve a schedule conflict between roadmap teams](../../knowledge/packs/phase-32/P32-07-schedule-conflict.md) | 02, 44, 59 | [Microsoft Learn • Track dependencies in Delivery Plans](<https://learn.microsoft.com/en-us/azure/devops/boards/plans/track-dependencies?view=azure-devops>) |
+| P32-08 | [Control a requirement change after SOW approval](../../knowledge/packs/phase-32/P32-08-sow-change.md) | 01, 02, 07 | [NASA • Requirements management](<https://www.nasa.gov/reference/6-2-requirements-management/>) |
+| P32-09 | [Distinguish product impact from a coincident trend](../../knowledge/packs/phase-32/P32-09-rollout-impact.md) | 01, 02, 60 | [HM Treasury • The Magenta Book](<https://www.gov.uk/government/publications/the-magenta-book>) |
+| P32-10 | [Define completion when a business transaction spans sessions](../../knowledge/packs/phase-32/P32-10-transaction-completion.md) | 01, 42, 49 | [GOV.UK • Measuring completion rate](<https://www.gov.uk/service-manual/measuring-success/measuring-completion-rate>) |
+
+## Phase 33 · Enterprise software documentation
+
+[Pack guide](../../knowledge/packs/phase-33/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P33-01 | [Build an evaluator path from the repository front page](../../knowledge/packs/phase-33/P33-01-evaluator-readme.md) | 51, 01, 02 | [GitHub Docs • About the repository README](<https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes>) |
+| P33-02 | [Distinguish source archives from supported release artifacts](../../knowledge/packs/phase-33/P33-02-release-download-matrix.md) | 51, 07, 11 | [GitHub Docs • About releases](<https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases>) |
+| P33-03 | [Write an installation prerequisite decision tree for Windows](../../knowledge/packs/phase-33/P33-03-windows-prerequisites.md) | 51, 48, 09 | [Docker Docs • Install Docker Desktop on Windows](<https://docs.docker.com/desktop/setup/install/windows-install/>) |
+| P33-04 | [Publish a configuration precedence reference](../../knowledge/packs/phase-33/P33-04-compose-config-precedence.md) | 51, 48, 11 | [Docker Docs • Environment variable precedence in Compose](<https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/>) |
+| P33-05 | [Trace an integration guide to versioned API operations](../../knowledge/packs/phase-33/P33-05-openapi-tutorial.md) | 51, 59, 44 | [OpenAPI Initiative • OpenAPI 3.1.1](<https://spec.openapis.org/oas/v3.1.1.html>) |
+| P33-06 | [Keep executable documentation examples synchronized with the release](../../knowledge/packs/phase-33/P33-06-release-doctests.md) | 51, 10, 14 | [Sphinx • Testing snippets with doctest](<https://www.sphinx-doc.org/en/master/usage/extensions/doctest.html>) |
+| P33-07 | [Publish an API removal and migration crosswalk](../../knowledge/packs/phase-33/P33-07-pdb-selector-migration.md) | 51, 46, 48 | [Kubernetes • Deprecated API migration guide](<https://kubernetes.io/docs/reference/using-api/deprecation-guide/>) |
+| P33-08 | [Document the difference between startup and service readiness](../../knowledge/packs/phase-33/P33-08-compose-readiness.md) | 51, 55, 11 | [Docker Docs • Startup and shutdown order in Compose](<https://docs.docker.com/compose/how-tos/startup-order/>) |
+| P33-09 | [Audit handbook links and exceptions before distribution](../../knowledge/packs/phase-33/P33-09-handbook-link-audit.md) | 51, 10, 07 | [Sphinx • Builders and link checking](<https://www.sphinx-doc.org/en/master/usage/builders/index.html>) |
+| P33-10 | [Keep supported documentation versions discoverable after handover](../../knowledge/packs/phase-33/P33-10-docs-version-routing.md) | 51, 07, 55 | [Read the Docs • Versions](<https://docs.readthedocs.com/platform/stable/versions.html>) |

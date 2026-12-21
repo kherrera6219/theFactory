@@ -1,0 +1,289 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P23-01",
+      "file": "P23-01-native-oauth-return.md",
+      "agents": [
+        "05",
+        "48",
+        "58"
+      ],
+      "source": "IETF RFC 8252 OAuth 2.0 for Native Apps",
+      "url": "https://www.rfc-editor.org/rfc/rfc8252.html",
+      "library": "v3_23_native_oauth_return",
+      "summary": "Choose a desktop OAuth redirect route by comparing OS ownership verification and loopback listener support. Exercise a public client with an external browser and PKCE.",
+      "deliverable": "Desktop redirect selection and callback test record"
+    },
+    {
+      "id": "P23-02",
+      "file": "P23-02-refresh-token-renewal.md",
+      "agents": [
+        "05",
+        "59",
+        "10"
+      ],
+      "source": "IETF RFC 9700 OAuth 2.0 Security Best Current Practice",
+      "url": "https://www.rfc-editor.org/rfc/rfc9700.html",
+      "library": "v3_23_refresh_token_renewal",
+      "summary": "Define OAuth renewal behavior for a public client, including protected refresh tokens, expiry, revocation and the transition back to interactive sign-in.",
+      "deliverable": "OAuth renewal and reauthentication test cases"
+    },
+    {
+      "id": "P23-03",
+      "file": "P23-03-tenant-issuer-discovery.md",
+      "agents": [
+        "05",
+        "44",
+        "59"
+      ],
+      "source": "OpenID Connect Discovery 1.0 Errata Set 2",
+      "url": "https://openid.net/specs/openid-connect-discovery-1_0.html",
+      "library": "v3_23_tenant_issuer_discovery",
+      "summary": "Bind OpenID Connect discovery to an approved tenant issuer and reject metadata that would silently change the identity provider.",
+      "deliverable": "Tenant issuer registry and discovery verification cases"
+    },
+    {
+      "id": "P23-04",
+      "file": "P23-04-sso-account-parity.md",
+      "agents": [
+        "05",
+        "45",
+        "56"
+      ],
+      "source": "OpenID Connect Core 1.0 Errata Set 2",
+      "url": "https://openid.net/specs/openid-connect-core-1_0.html",
+      "library": "v3_23_sso_account_parity",
+      "summary": "Migrate email-based SSO lookups to verified issuer and subject pairs while preserving account continuity and pairwise subject boundaries.",
+      "deliverable": "External identity mapping and account parity fixture"
+    },
+    {
+      "id": "P23-05",
+      "file": "P23-05-api-token-profile.md",
+      "agents": [
+        "05",
+        "59",
+        "10"
+      ],
+      "source": "IETF RFC 9068 JWT Profile for OAuth 2.0 Access Tokens",
+      "url": "https://www.rfc-editor.org/rfc/rfc9068.html",
+      "library": "v3_23_api_token_profile",
+      "summary": "Test RFC 9068 JWT access token acceptance separately from OpenID Connect sign-in assertions and API scope authorization.",
+      "deliverable": "Resource server token profile acceptance suite"
+    },
+    {
+      "id": "P23-06",
+      "file": "P23-06-federated-logout.md",
+      "agents": [
+        "05",
+        "48",
+        "59"
+      ],
+      "source": "OpenID Connect Back-Channel Logout 1.0 Errata Set 1",
+      "url": "https://openid.net/specs/openid-connect-backchannel-1_0.html",
+      "library": "v3_23_federated_logout",
+      "summary": "Route verified OpenID Connect back-channel logout messages to the correct local sessions and make duplicate delivery harmless.",
+      "deliverable": "Back-channel logout session map and replay results"
+    },
+    {
+      "id": "P23-07",
+      "file": "P23-07-scim-write-conflicts.md",
+      "agents": [
+        "05",
+        "45",
+        "59"
+      ],
+      "source": "IETF RFC 7644 SCIM Protocol",
+      "url": "https://www.rfc-editor.org/rfc/rfc7644.html",
+      "library": "v3_23_scim_write_conflicts",
+      "summary": "Separate stale SCIM updates from permission failures and preserve directory suspensions during reconciliation.",
+      "deliverable": "SCIM conditional update reconciliation record"
+    },
+    {
+      "id": "P23-08",
+      "file": "P23-08-federation-trust-record.md",
+      "agents": [
+        "05",
+        "08",
+        "44"
+      ],
+      "source": "NIST SP 800-63C-4 Federation and Assertions",
+      "url": "https://pages.nist.gov/800-63-4/sp800-63c.html",
+      "library": "v3_23_federation_trust_record",
+      "summary": "Assign assertion acceptance responsibilities to the relying party and identity provider under a selected NIST federation assurance level.",
+      "deliverable": "Completed federation assurance and responsibility record"
+    },
+    {
+      "id": "P23-09",
+      "file": "P23-09-tls-client-profile.md",
+      "agents": [
+        "05",
+        "54",
+        "48"
+      ],
+      "source": "IETF RFC 9325 TLS and DTLS recommendations",
+      "url": "https://www.rfc-editor.org/rfc/rfc9325.html",
+      "library": "v3_23_tls_client_profile",
+      "summary": "Compare TLS endpoint profiles against client support and an approved baseline, using measured negotiations and explicit refusal cases.",
+      "deliverable": "TLS compatibility matrix and negotiation receipts"
+    },
+    {
+      "id": "P23-10",
+      "file": "P23-10-tls-service-name.md",
+      "agents": [
+        "05",
+        "54",
+        "59"
+      ],
+      "source": "IETF RFC 9525 Service Identity in TLS",
+      "url": "https://www.rfc-editor.org/rfc/rfc9525.html",
+      "library": "v3_23_tls_service_name",
+      "summary": "Distinguish application DNS reference identities from network routing aliases when diagnosing a TLS name mismatch.",
+      "deliverable": "TLS reference identity diagnostic record"
+    },
+    {
+      "id": "P23-11",
+      "file": "P23-11-mtls-token-binding.md",
+      "agents": [
+        "05",
+        "54",
+        "59"
+      ],
+      "source": "IETF RFC 8705 OAuth Mutual TLS and Certificate-Bound Access Tokens",
+      "url": "https://www.rfc-editor.org/rfc/rfc8705.html",
+      "library": "v3_23_mtls_token_binding",
+      "summary": "Separate OAuth mutual TLS client authentication from certificate-bound access token enforcement at the protected resource.",
+      "deliverable": "Mutual TLS termination diagram and token binding checks"
+    },
+    {
+      "id": "P23-12",
+      "file": "P23-12-hsts-subdomains.md",
+      "agents": [
+        "05",
+        "54",
+        "48"
+      ],
+      "source": "MDN Strict-Transport-Security",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security",
+      "library": "v3_23_hsts_subdomains",
+      "summary": "Decide when to expand browser HSTS coverage from one host to every subdomain and test the policy lifetime.",
+      "deliverable": "HSTS host inventory and browser coverage decision"
+    },
+    {
+      "id": "P23-13",
+      "file": "P23-13-tink-record-context.md",
+      "agents": [
+        "05",
+        "45",
+        "47"
+      ],
+      "source": "Google Tink Authenticated Encryption with Associated Data",
+      "url": "https://developers.google.com/tink/aead",
+      "library": "v3_23_tink_record_context",
+      "summary": "Use the Tink AEAD interface to bind a stored encrypted record to stable, nonsecret identity metadata.",
+      "deliverable": "Tink associated-data specification and record isolation tests"
+    },
+    {
+      "id": "P23-14",
+      "file": "P23-14-cloud-kms-envelope.md",
+      "agents": [
+        "05",
+        "44",
+        "45"
+      ],
+      "source": "Google Cloud KMS Envelope encryption",
+      "url": "https://docs.cloud.google.com/kms/docs/envelope-encryption",
+      "library": "v3_23_cloud_kms_envelope",
+      "summary": "Map application data keys, Cloud KMS wrapping keys and the storage boundary for envelope encryption with an explicit outage policy.",
+      "deliverable": "Cloud KMS envelope data flow and failure rehearsal"
+    },
+    {
+      "id": "P23-15",
+      "file": "P23-15-aws-kms-context.md",
+      "agents": [
+        "05",
+        "08",
+        "45"
+      ],
+      "source": "AWS KMS Encryption context",
+      "url": "https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html",
+      "library": "v3_23_aws_kms_context",
+      "summary": "Test AWS KMS encryption context policy separately from exact context matching on symmetric decryption.",
+      "deliverable": "AWS KMS context policy cases and audit field review"
+    },
+    {
+      "id": "P23-16",
+      "file": "P23-16-azure-key-recovery.md",
+      "agents": [
+        "05",
+        "55",
+        "11"
+      ],
+      "source": "Microsoft Learn Azure Key Vault soft-delete",
+      "url": "https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview",
+      "library": "v3_23_azure_key_recovery",
+      "summary": "Distinguish Azure Key Vault soft-deleted keys from missing privileges and document the recovery window without touching live keys.",
+      "deliverable": "Azure Key Vault recovery decision and operator handoff"
+    },
+    {
+      "id": "P23-17",
+      "file": "P23-17-aws-key-retirement.md",
+      "agents": [
+        "05",
+        "08",
+        "55"
+      ],
+      "source": "AWS KMS Deleting AWS KMS keys",
+      "url": "https://docs.aws.amazon.com/kms/latest/developerguide/deleting-keys.html",
+      "library": "v3_23_aws_key_retirement",
+      "summary": "Score a proposed AWS KMS key retirement against dependency coverage, cancellation ownership and a documented deadline.",
+      "deliverable": "AWS KMS retirement scorecard and cancellation rehearsal"
+    },
+    {
+      "id": "P23-18",
+      "file": "P23-18-kubernetes-pod-profile.md",
+      "agents": [
+        "48",
+        "05",
+        "11"
+      ],
+      "source": "Kubernetes Pod Security Standards",
+      "url": "https://kubernetes.io/docs/concepts/security/pod-security-standards/",
+      "library": "v3_23_kubernetes_pod_profile",
+      "summary": "Score rendered Linux pod manifests offline against a versioned Kubernetes Restricted profile and retain explicit exception decisions.",
+      "deliverable": "Versioned pod security scorecard and manifest comparison"
+    },
+    {
+      "id": "P23-19",
+      "file": "P23-19-cosign-signer-policy.md",
+      "agents": [
+        "07",
+        "11",
+        "05"
+      ],
+      "source": "Sigstore Cosign Verifying Signatures",
+      "url": "https://docs.sigstore.dev/cosign/verifying/verify/",
+      "library": "v3_23_cosign_signer_policy",
+      "summary": "Verify a release image digest against the expected Cosign keyless signer identity and issuer before promotion.",
+      "deliverable": "Cosign keyless signer and image promotion tests"
+    },
+    {
+      "id": "P23-20",
+      "file": "P23-20-tuf-offline-expiry.md",
+      "agents": [
+        "48",
+        "11",
+        "05"
+      ],
+      "source": "The Update Framework Specification 1.0.37",
+      "url": "https://theupdateframework.github.io/specification/latest/",
+      "library": "v3_23_tuf_offline_expiry",
+      "summary": "Diagnose expired TUF update metadata in disconnected environments while preserving the installed application and requesting a fresh bundle.",
+      "deliverable": "Offline TUF expiry diagnosis and recovery rehearsal"
+    }
+  ]
+}

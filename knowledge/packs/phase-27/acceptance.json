@@ -1,0 +1,98 @@
+{
+  "pack": "phase-27",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "42",
+      "query": "Which dashboard commentary line length helps an incident lead locate a deadline accurately?",
+      "expected_id": "P27-01",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "How do we verify KPI card labels and units survive all four text spacing overrides?",
+      "expected_id": "P27-02",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How should a chart selection band affect non-text contrast checks on trend lines and markers?",
+      "expected_id": "P27-03",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How can a heading shortcut user find the exceptions panel from the dashboard overview?",
+      "expected_id": "P27-04",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How do we confine horizontal scrolling to a supplier comparison matrix at 320 CSS pixels?",
+      "expected_id": "P27-05",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Which table row density reduces bulk selection errors without hiding the batch action?",
+      "expected_id": "P27-06",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How should F2 and Escape switch grid editing modes while preserving the active row after sorting?",
+      "expected_id": "P27-07",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Which empty panel message and recovery action distinguish no matches from denied access or timeout?",
+      "expected_id": "P27-08",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "Why does the screen reader repeat progress percentages or miss the final import status?",
+      "expected_id": "P27-09",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How can a zooming chart drill-down respect reduced motion while keeping the selected region?",
+      "expected_id": "P27-10",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How can a dispatcher reorder tasks without dragging using a single pointer and cancel a move?",
+      "expected_id": "P27-11",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "How do we test the spacing exception for undersized icon targets in a compact toolbar?",
+      "expected_id": "P27-12",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How should a chart description and data table communicate missing periods and the peak value?",
+      "expected_id": "P27-13",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "Why does reverse Tab hide the focused field beneath a sticky filter bar at zoom?",
+      "expected_id": "P27-14",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "When should a multistep review prefill earlier data or let the user select a previous address?",
+      "expected_id": "P27-15",
+      "top_k": 3
+    }
+  ]
+}

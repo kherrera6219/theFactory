@@ -1,0 +1,142 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P29-01",
+      "file": "P29-01-android-signout-back.md",
+      "agents": [
+        "58",
+        "29"
+      ],
+      "source": "Android navigation back stack",
+      "url": "https://developer.android.com/guide/navigation/backstack",
+      "library": "v3_29_android_signout_back",
+      "summary": "Test Android Back after sign-out across nested navigation stacks, saved tabs and process recreation. Require a signed-out destination before any protected content can reappear.",
+      "deliverable": "Signed-out Android navigation matrix with account-switch and saved-stack evidence"
+    },
+    {
+      "id": "P29-02",
+      "file": "P29-02-flutter-link-routing.md",
+      "agents": [
+        "58",
+        "59"
+      ],
+      "source": "Flutter deep linking",
+      "url": "https://docs.flutter.dev/ui/navigation/deep-linking",
+      "library": "v3_29_flutter_link_routing",
+      "summary": "Test Flutter deep links and in-app navigation against a shared destination contract. Compare cold and warm launches, duplicate link delivery, invalid IDs and the resulting Back behavior.",
+      "deliverable": "Flutter cold, warm and in-app route equivalence table"
+    },
+    {
+      "id": "P29-03",
+      "file": "P29-03-android-touch-regions.md",
+      "agents": [
+        "58",
+        "52",
+        "42"
+      ],
+      "source": "Android touch target size",
+      "url": "https://support.google.com/accessibility/android/answer/7101858?hl=en",
+      "library": "v3_29_android_touch_regions",
+      "summary": "Measure Android interactive bounds independently of icon artwork. Verify small adjacent actions with center, edge and gap taps at several display densities.",
+      "deliverable": "Android hit-region measurement sheet with boundary tap outcomes"
+    },
+    {
+      "id": "P29-04",
+      "file": "P29-04-android-permission-recovery.md",
+      "agents": [
+        "58",
+        "56"
+      ],
+      "source": "Android runtime permissions",
+      "url": "https://developer.android.com/training/permissions/requesting",
+      "library": "v3_29_android_permission_recovery",
+      "summary": "Verify Android runtime permission refusal and revocation at feature use. Protect draft work, provide an alternative action and require a fresh grant check before camera access.",
+      "deliverable": "Camera permission transition matrix and inspection draft continuity evidence"
+    },
+    {
+      "id": "P29-05",
+      "file": "P29-05-ios-interruption-intent.md",
+      "agents": [
+        "58",
+        "43"
+      ],
+      "source": "Apple audio session interruption guide, archived",
+      "url": "https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioInterruptions/HandlingAudioInterruptions.html",
+      "library": "v3_29_ios_interruption_intent",
+      "summary": "Validate iOS audio interruption recovery on a supported device. Combine playback intent, interruption options and session activation outcome before deciding whether to resume.",
+      "deliverable": "iOS interruption event trace with intent, session and audible outcomes"
+    },
+    {
+      "id": "P29-06",
+      "file": "P29-06-android-draft-restore.md",
+      "agents": [
+        "58",
+        "29"
+      ],
+      "source": "Android saving UI states",
+      "url": "https://developer.android.com/topic/libraries/architecture/saving-states",
+      "library": "v3_29_android_draft_restore",
+      "summary": "Separate Android UI restoration from durable edit recovery. Compare activity rotation, system process loss and a fresh launch using the same saved draft and navigation context.",
+      "deliverable": "Android process and activity recreation matrix with draft revision readbacks"
+    },
+    {
+      "id": "P29-07",
+      "file": "P29-07-offline-edit-conflicts.md",
+      "agents": [
+        "58",
+        "47",
+        "45"
+      ],
+      "source": "Android offline-first data layer",
+      "url": "https://developer.android.com/topic/architecture/data-layer/offline-first",
+      "library": "v3_29_offline_edit_conflicts",
+      "summary": "Test competing offline edits with per-field merge rules, base revisions and stable operation IDs. Require explicit conflict resolution for contested values and deduplicate retried mutations.",
+      "deliverable": "Offline edit replay table with conflict choices and converged device revisions"
+    },
+    {
+      "id": "P29-08",
+      "file": "P29-08-android-assistive-journey.md",
+      "agents": [
+        "58",
+        "52"
+      ],
+      "source": "Android accessibility testing",
+      "url": "https://developer.android.com/guide/topics/ui/accessibility/testing",
+      "library": "v3_29_android_assistive_journey",
+      "summary": "Verify a complete Android workflow using TalkBack and Switch Access on a device. Pair automated findings with focus order, spoken state, error recovery and successful task completion.",
+      "deliverable": "TalkBack and Switch Access journey record with automated findings and completion evidence"
+    },
+    {
+      "id": "P29-09",
+      "file": "P29-09-android-battery-scheduling.md",
+      "agents": [
+        "58",
+        "49"
+      ],
+      "source": "Android battery scheduling",
+      "url": "https://developer.android.com/develop/background-work/background-tasks/optimize-battery",
+      "library": "v3_29_android_battery_scheduling",
+      "summary": "Evaluate Android background scheduling by comparing urgent sync completion and deferred work against battery measurements under matched constraints. Count pending jobs so unfinished work cannot masquerade as savings.",
+      "deliverable": "Matched scheduling experiment with deadlines, queue completion and energy readings"
+    },
+    {
+      "id": "P29-10",
+      "file": "P29-10-android-release-validation.md",
+      "agents": [
+        "58",
+        "11",
+        "10"
+      ],
+      "source": "Android release preparation",
+      "url": "https://developer.android.com/studio/publish/preparing",
+      "library": "v3_29_android_release_validation",
+      "summary": "Qualify an Android release build through both clean installation and supported upgrade. Verify delivered package identity, production settings, startup and continuity of existing user data.",
+      "deliverable": "Android installed release identity and clean-install versus upgrade evidence"
+    }
+  ]
+}

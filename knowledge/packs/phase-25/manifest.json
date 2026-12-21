@@ -1,0 +1,289 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P25-01",
+      "file": "P25-01-cobol-java-decimal.md",
+      "agents": [
+        "63",
+        "26",
+        "46"
+      ],
+      "source": "Oracle JDK 21 • BigDecimal",
+      "url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html",
+      "library": "v3_25_cobol_java_decimal",
+      "summary": "Translate COBOL implied decimals to Java BigDecimal using the receiving field's precision, recorded rounding boundaries and overflow branch. Compare intermediate values as well as stored cents.",
+      "deliverable": "Paired COBOL and Java assignment trace with receiver precision and overflow flags"
+    },
+    {
+      "id": "P25-02",
+      "file": "P25-02-ebcdic-csharp-import.md",
+      "agents": [
+        "63",
+        "27",
+        "47"
+      ],
+      "source": "Microsoft • Encoding.RegisterProvider",
+      "url": "https://learn.microsoft.com/en-us/dotnet/api/system.text.encoding.registerprovider",
+      "library": "v3_25_ebcdic_csharp_import",
+      "summary": "Read COBOL EBCDIC character spans in a C# importer after selecting the source CCSID and verifying .NET encoding support. Preserve adjacent packed and binary fields byte for byte.",
+      "deliverable": "C# importer byte-span fixture and deployment encoding verification record"
+    },
+    {
+      "id": "P25-03",
+      "file": "P25-03-cobol-csharp-midpoints.md",
+      "agents": [
+        "63",
+        "27",
+        "46"
+      ],
+      "source": "Microsoft • Math.Round",
+      "url": "https://learn.microsoft.com/en-us/dotnet/api/system.math.round",
+      "library": "v3_25_cobol_csharp_midpoints",
+      "summary": "Map a documented COBOL midpoint rule to C# decimal rounding. Compare signed ties, nearby non-ties and repeated assignments to expose both default midpoint behavior and double rounding.",
+      "deliverable": "Signed midpoint and neighboring-value test table with assignment scales"
+    },
+    {
+      "id": "P25-04",
+      "file": "P25-04-mainframe-java-collation.md",
+      "agents": [
+        "63",
+        "26",
+        "70"
+      ],
+      "source": "Oracle JDK 21 • Comparator",
+      "url": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html",
+      "library": "v3_25_mainframe_java_collation",
+      "summary": "Verify Java record sorting against a mainframe export with an explicit character rank table, fixed key width and equal-key policy. Preserve duplicates and significant padding.",
+      "deliverable": "Mainframe and Java sorted record sequences with rank table and duplicate checks"
+    },
+    {
+      "id": "P25-05",
+      "file": "P25-05-fortran-c-boundary.md",
+      "agents": [
+        "64",
+        "20",
+        "46"
+      ],
+      "source": "GNU Fortran • Interoperability with C",
+      "url": "https://gcc.gnu.org/onlinedocs/gfortran/Interoperability-with-C.html",
+      "library": "v3_25_fortran_c_boundary",
+      "summary": "Expose a Fortran numerical kernel to C with BIND(C), interoperable scalar kinds and explicit copy versus mutation behavior. Verify the wrapper with native results and guarded buffers.",
+      "deliverable": "Fortran wrapper and C prototype contract with native comparison fixtures"
+    },
+    {
+      "id": "P25-06",
+      "file": "P25-06-fortran-record-markers.md",
+      "agents": [
+        "64",
+        "14",
+        "47"
+      ],
+      "source": "GNU Fortran • Unformatted sequential records",
+      "url": "https://gcc.gnu.org/onlinedocs/gfortran/File-format-of-unformatted-sequential-files.html",
+      "library": "v3_25_fortran_record_markers",
+      "summary": "Reconstruct GNU Fortran sequential unformatted records in Python using the producer's marker width, byte order and continuation convention. Reject broken framing before unpacking any values.",
+      "deliverable": "Python record framing worksheet with byte offsets and corruption fixtures"
+    },
+    {
+      "id": "P25-07",
+      "file": "P25-07-numpy-fortran-solver.md",
+      "agents": [
+        "64",
+        "14",
+        "10"
+      ],
+      "source": "NumPy • allclose",
+      "url": "https://numpy.org/doc/stable/reference/generated/numpy.allclose.html",
+      "library": "v3_25_numpy_fortran_solver",
+      "summary": "Qualify a NumPy solver against a trusted Fortran run with explicit shapes, reference direction, near-zero tolerances and a separate residual check. Record excluded workloads and the numerical owner's decision.",
+      "deliverable": "Numerical parity scorecard recording component errors and residual failures"
+    },
+    {
+      "id": "P25-08",
+      "file": "P25-08-vb6-dbnull-forms.md",
+      "agents": [
+        "65",
+        "27",
+        "46"
+      ],
+      "source": "Microsoft • Information.IsDBNull",
+      "url": "https://learn.microsoft.com/en-us/dotnet/api/microsoft.visualbasic.information.isdbnull",
+      "library": "v3_25_vb6_dbnull_forms",
+      "summary": "Preserve VB6 database Null fields in .NET by distinguishing DBNull, unbound controls, explicit clearing and empty text. Verify updates with typed database readbacks.",
+      "deliverable": "Nullable alias transition table with save intent and database readbacks"
+    },
+    {
+      "id": "P25-09",
+      "file": "P25-09-vb6-winforms-validation.md",
+      "agents": [
+        "65",
+        "27",
+        "42"
+      ],
+      "source": "Microsoft • Windows Forms event order",
+      "url": "https://learn.microsoft.com/en-us/dotnet/desktop/winforms/order-of-events-in-windows-forms",
+      "library": "v3_25_vb6_winforms_validation",
+      "summary": "Test VB6 to Windows Forms validation order across keyboard, mouse and cancellation paths. Preserve edits, prevent invalid writes and detect duplicate event subscriptions.",
+      "deliverable": "Keyboard and pointer event trace with validation and persistence counts"
+    },
+    {
+      "id": "P25-10",
+      "file": "P25-10-delphi-win64-handles.md",
+      "agents": [
+        "66",
+        "48",
+        "46"
+      ],
+      "source": "Embarcadero • Delphi 64-bit conversion",
+      "url": "https://docwiki.embarcadero.com/RADStudio/Athens/en/Converting_32-bit_Delphi_Applications_to_64-bit_Windows",
+      "library": "v3_25_delphi_win64_handles",
+      "summary": "Move Delphi component handles to Win64 using native-width types while retaining fixed file layouts. Verify high-bit round trips with a synthetic token and compare serialized bytes against Win32.",
+      "deliverable": "Win32 and Win64 handle round-trip results with binary record offsets"
+    },
+    {
+      "id": "P25-11",
+      "file": "P25-11-delphi-ansi-plugin.md",
+      "agents": [
+        "66",
+        "46",
+        "53"
+      ],
+      "source": "Embarcadero • Unicode in RAD Studio",
+      "url": "https://docwiki.embarcadero.com/RADStudio/Athens/en/Unicode_in_RAD_Studio",
+      "library": "v3_25_delphi_ansi_plugin",
+      "summary": "Keep a Delphi Unicode application compatible with an ANSI plugin through an explicit encoding adapter. Verify byte capacity, null termination, unsupported characters and buffer lifetime.",
+      "deliverable": "ANSI adapter interface record and byte-capacity boundary tests"
+    },
+    {
+      "id": "P25-12",
+      "file": "P25-12-spring-batch-restart.md",
+      "agents": [
+        "70",
+        "26",
+        "47"
+      ],
+      "source": "Spring Batch • Chunk-oriented processing",
+      "url": "https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html",
+      "library": "v3_25_spring_batch_restart",
+      "summary": "Map a legacy mainframe commit interval to Spring Batch chunk transactions. Verify restart position and external effect deduplication using a controlled failure inside the second chunk.",
+      "deliverable": "Chunk restart timeline with committed rows and external effect identities"
+    },
+    {
+      "id": "P25-13",
+      "file": "P25-13-jcl-spring-transitions.md",
+      "agents": [
+        "70",
+        "26",
+        "46"
+      ],
+      "source": "Spring Batch • Controlling step flow",
+      "url": "https://docs.spring.io/spring-batch/reference/step/controlling-flow.html",
+      "library": "v3_25_jcl_spring_transitions",
+      "summary": "Translate JCL return codes into explicit Spring Batch ExitStatus transitions. Replay warning, failure, skipped-step and unknown-code branches against source job traces.",
+      "deliverable": "JCL condition table mapped to Spring Batch exit names and paired job traces"
+    },
+    {
+      "id": "P25-14",
+      "file": "P25-14-dotnet-systemd-worker.md",
+      "agents": [
+        "48",
+        "27",
+        "55"
+      ],
+      "source": "Microsoft • UseSystemd",
+      "url": "https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.hosting.systemdhostbuilderextensions.usesystemd",
+      "library": "v3_25_dotnet_systemd_worker",
+      "summary": "Host a former Windows .NET service under Linux systemd. Separate worker logic from host notifications, bind readiness to initialization and verify cancellation with the deployment account.",
+      "deliverable": "Linux service lifecycle diagram and readiness, shutdown and restart evidence"
+    },
+    {
+      "id": "P25-15",
+      "file": "P25-15-dotnet-linux-paths.md",
+      "agents": [
+        "27",
+        "48",
+        "46"
+      ],
+      "source": "Microsoft • Unix path handling in .NET 8",
+      "url": "https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/8.0/file-path-backslash",
+      "library": "v3_25_dotnet_linux_paths",
+      "summary": "Diagnose missing configuration after a Windows service moves to Linux on .NET 8. Separate path separators, literal Unix filenames, drive prefixes, base directories and access failures.",
+      "deliverable": "Linux configuration resolution decision log and alternate launch-directory tests"
+    },
+    {
+      "id": "P25-16",
+      "file": "P25-16-macos-document-access.md",
+      "agents": [
+        "48",
+        "46",
+        "42"
+      ],
+      "source": "Apple • Accessing files from the macOS App Sandbox",
+      "url": "https://developer.apple.com/tutorials/data/documentation/security/accessing-files-from-the-macos-app-sandbox.md",
+      "library": "v3_25_macos_document_access",
+      "summary": "Replace Windows recent-file paths with authorized macOS document access. Resolve security-scoped bookmarks on reopen, recover stale references and preserve pending edits when access disappears.",
+      "deliverable": "Recent-document authorization state table and protected draft recovery trace"
+    },
+    {
+      "id": "P25-17",
+      "file": "P25-17-vba-currency-fixed.md",
+      "agents": [
+        "65",
+        "45",
+        "47"
+      ],
+      "source": "Microsoft VBA Currency data type",
+      "url": "https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/currency-data-type",
+      "library": "v3_25_vba_currency_fixed",
+      "summary": "Map VBA Currency values to signed integers scaled by 10,000. Validate decimal precision and range before conversion and preserve the smallest positive and negative units in round-trip tests.",
+      "deliverable": "Scaled integer mapping with signed endpoint and excess-precision fixtures"
+    },
+    {
+      "id": "P25-18",
+      "file": "P25-18-desktop-android-export.md",
+      "agents": [
+        "58",
+        "29",
+        "55"
+      ],
+      "source": "Android Developers • Task scheduling",
+      "url": "https://developer.android.com/develop/background-work/background-tasks/persistent",
+      "library": "v3_25_desktop_android_export",
+      "summary": "Move a desktop export to Android WorkManager when it must survive process loss. Persist input identity, constrain scheduling and prevent duplicate files after interrupted publication.",
+      "deliverable": "Android export state transitions and duplicate-publication interruption test"
+    },
+    {
+      "id": "P25-19",
+      "file": "P25-19-sql-month-boundaries.md",
+      "agents": [
+        "45",
+        "47",
+        "46"
+      ],
+      "source": "PostgreSQL • Date and time functions",
+      "url": "https://www.postgresql.org/docs/current/functions-datetime.html",
+      "library": "v3_25_sql_month_boundaries",
+      "summary": "Reproduce SQL Server month-boundary counting in PostgreSQL for a documented business time zone. Compare calendar month indices across end-of-month, reversed and cross-zone fixtures.",
+      "deliverable": "Calendar month index mapping and paired source-target timezone cases"
+    },
+    {
+      "id": "P25-20",
+      "file": "P25-20-oracle-postgres-empty.md",
+      "agents": [
+        "45",
+        "47",
+        "10"
+      ],
+      "source": "PostgreSQL • Conditional expressions",
+      "url": "https://www.postgresql.org/docs/current/functions-conditional.html",
+      "library": "v3_25_oracle_postgres_empty",
+      "summary": "Preserve confirmed Oracle zero-length text behavior in selected PostgreSQL fields using NULLIF. Distinguish omitted updates, explicit empty strings, spaces and derived empty results.",
+      "deliverable": "Field-specific empty-string normalization table with aggregate and update checks"
+    }
+  ]
+}

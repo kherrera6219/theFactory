@@ -1,0 +1,128 @@
+{
+  "pack": "phase-23",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "05",
+      "query": "Which native desktop OAuth return path works when the OS cannot claim an HTTPS link?",
+      "expected_id": "P23-01",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "What happens to a public client when a rotating refresh token expires or is revoked?",
+      "expected_id": "P23-02",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How should a multi-tenant OpenID Connect client validate discovery metadata against an approved issuer?",
+      "expected_id": "P23-03",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Will changing an SSO email merge two accounts with different OpenID issuers or pairwise subjects?",
+      "expected_id": "P23-04",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do we reject an ID token or wrong audience at an RFC 9068 inventory API?",
+      "expected_id": "P23-05",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How does back-channel logout terminate one relying-party session without closing the same user's other device?",
+      "expected_id": "P23-06",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Why did a SCIM If-Match update fail after an administrator suspended a directory account?",
+      "expected_id": "P23-07",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Who owns assurance evidence and approved attributes for a NIST federation assertion at the relying party?",
+      "expected_id": "P23-08",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Which TLS transport profile supports a managed scanner limited to TLS 1.2 and newer desktops?",
+      "expected_id": "P23-09",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Why does the TLS certificate name fail when the expected DNS service uses an internal routing alias?",
+      "expected_id": "P23-10",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Where should certificate-bound OAuth access tokens be checked when mutual TLS terminates at a gateway?",
+      "expected_id": "P23-11",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Is includeSubDomains safe for our browser HSTS policy when a training subdomain still uses HTTP?",
+      "expected_id": "P23-12",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How do we bind Tink AEAD encrypted records to stable metadata without breaking reads after a rename?",
+      "expected_id": "P23-13",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Where do data keys and wrapping keys live during Cloud KMS envelope encryption and an outage?",
+      "expected_id": "P23-14",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "How can we distinguish an AWS KMS encryption context mismatch from a key policy denial?",
+      "expected_id": "P23-15",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Can a soft-deleted Azure key with purge protection be recovered before the recorded purge date?",
+      "expected_id": "P23-16",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "What dependency evidence should hold AWS KMS key deletion when an old archive still needs the key?",
+      "expected_id": "P23-17",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How do we catch a Kubernetes init container privilege escalation exception in an offline Restricted profile review?",
+      "expected_id": "P23-18",
+      "top_k": 3
+    },
+    {
+      "agent": "07",
+      "query": "How should Cosign distinguish a release signer from a staging workflow using the same OIDC issuer?",
+      "expected_id": "P23-19",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "How should an offline updater handle expired TUF timestamp metadata without replacing the installed version?",
+      "expected_id": "P23-20",
+      "top_k": 3
+    }
+  ]
+}
