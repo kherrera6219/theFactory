@@ -9,9 +9,11 @@ This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
 
-## Gemini — Knowledge Lake ingestion pilot (2026-12-20)
+## Gemini - Knowledge Lake playbooks and ingestion (2026-12-21)
 
-- [ ] Follow the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). First build an offline preview of the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json). Expect 12 playbooks, excluding the README and example SOW. Verify zero database writes, outbound requests and paid calls during preview. Keep drafts hidden until approved.
+- [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.
+- [ ] Follow the [playbook build plan](knowledge/PLAYBOOK_BUILD_PLAN.md). Match existing language drafts to the [source checklist](knowledge/theFactory-Knowledge-Phases.csv) by topic before assigning further IDs. Preserve existing work and cover the 15 enterprise topics.
+- [ ] Verify publication and retrieval independently against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 
 ---
 

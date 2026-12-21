@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Gemini handoff — Knowledge Lake ingestion, 2026-12-20.** Read the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). The [12 Phase 1 playbooks](../knowledge/packs/phase-01/README.md) are local drafts. The importer, publication workflow and live ingestion are pending. Start with the offline preview in [Current TODO](CURRENT_TODO.md). The linked cases are specifications and have not been run against a live importer.
+> **Gemini handoff - Knowledge Lake, 2026-12-21.** Read the [playbook build plan](knowledge/PLAYBOOK_BUILD_PLAN.md) and [96-source checklist](knowledge/theFactory-Knowledge-Phases.csv) before assigning pack IDs. Language drafts found under phase-05 overlap planned Phase 7. Preserve them and reconcile topics before generating more. The [ingestion design](../knowledge/INGESTION_DESIGN.md) is a separate workstream. Offline preview and durable publication tooling exist. Check [Current TODO](CURRENT_TODO.md) and verify live state separately.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

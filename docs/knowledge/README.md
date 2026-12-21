@@ -1,5 +1,7 @@
 # Knowledge Lake playbooks
 
+See the [seven-phase build plan](PLAYBOOK_BUILD_PLAN.md) and [96-source checklist](theFactory-Knowledge-Phases.csv) for planned coverage and instructions for Gemini.
+
 Document version: 2026.12.20
 Last updated: 2026-12-20
 Status: Draft
