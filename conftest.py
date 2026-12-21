@@ -78,7 +78,11 @@ def pytest_sessionfinish(session, exitstatus: int) -> None:
         "output",
         "workspaces",
     }
-    leaked = new_entries - ignored
+    leaked = {
+        name
+        for name in (new_entries - ignored)
+        if not name.startswith(".coverage.")
+    }
 
     # Clean up transient runtime outputs created by tests if they were not initially present
     for transient_dir in ("backups", "output", "workspaces"):
