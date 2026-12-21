@@ -13,6 +13,8 @@ Repository inventory · 2026-12-21 · 500 playbooks across 33 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
+Read the [quality review](V3_QC_REVIEW.md) and [per-playbook results](V3_QC_RESULTS.csv) before publication. The review includes role-only matches on unrelated queries and source verification gaps.
+
 ## Ingestion sources
 
 | Pack | Source folder | Manifest | Playbooks | Status |
