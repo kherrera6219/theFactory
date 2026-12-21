@@ -1,6 +1,6 @@
 {
   "pack": "phase-01",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "status": "proposed",
   "ranking": "Use the staged pilot alone in authorized review mode. Repeat after publication as the real role. Require the expected document in the first three results unless top_k is specified.",
   "queries": [

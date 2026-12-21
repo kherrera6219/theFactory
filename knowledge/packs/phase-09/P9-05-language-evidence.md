@@ -4,9 +4,9 @@
 
 **Deliverable** Target-to-language confidence matrix
 
-## Quick guidance
+## Which projects actually ship from a mixed-language archive?
 
-Use language detection as a discovery hint. Classify source, generated files, vendor trees, documentation and data separately. Tie language claims to an executable target or workflow. Preserve uncertain file types and conflicting evidence instead of forcing one repository-wide language.
+To identify which projects ship in a mixed-language archive, trace release manifests, executable targets and scheduled jobs to their source files. Language percentages can hide a small batch program. Separate samples, third-party code and generated outputs. Preserve uncertainty where deployment evidence is missing.
 
 ## How to apply it
 
@@ -16,6 +16,8 @@ Use language detection as a discovery hint. Classify source, generated files, ve
 ## Worked example
 
 A JavaScript dashboard dominates the source archive. A short COBOL job produces its daily balances. Inventory both targets and the data handoff before deciding which specialist owns the requested change.
+
+An archive containing three languages may ship only one application and a small batch job. Trace release scripts, manifests and startup commands back to each executable. List sample projects and build tools separately. If release instructions are absent, report candidate targets and confidence rather than guessing from file counts.
 
 ## Acceptance check
 

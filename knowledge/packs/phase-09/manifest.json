@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -73,7 +73,7 @@
       "source": "GitHub Linguist • Language detection",
       "url": "https://github.com/github-linguist/linguist/blob/main/docs/how-linguist-works.md",
       "library": "discovery_language_evidence",
-      "summary": "Use language detection as a discovery hint. Classify source, generated files, vendor trees, documentation and data separately. Tie language claims to an executable target or workflow. Preserve uncertain file types and conflicting evidence instead of forcing one repository-wide language.",
+      "summary": "To identify which projects ship in a mixed-language archive, trace release manifests, executable targets and scheduled jobs to their source files. Language percentages can hide a small batch program. Separate samples, third-party code and generated outputs. Preserve uncertainty where deployment evidence is missing.",
       "deliverable": "Target-to-language confidence matrix"
     },
     {

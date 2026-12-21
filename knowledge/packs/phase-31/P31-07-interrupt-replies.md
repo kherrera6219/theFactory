@@ -4,9 +4,9 @@
 
 **Deliverable** Reply-to-interrupt map with checkpoint evidence and duplicate dispositions.
 
-## Quick guidance
+## Two agents paused for approval
 
-Match each human decision to its paused branch and reject stale or repeated replies before resuming execution.
+When several agents are paused for approval, map each human answer to the authorized respondent, question revision and branch checkpoint. Accept valid replies out of order. An identical retry must not resume another branch or repeat a side effect.
 
 ## Implementation pattern
 
@@ -16,9 +16,11 @@ Use this pattern when multiple branches await input at once. Require a durable c
 
 Run 82 asks Design for a theme and Operations for a region. Operations replies first with “west”. Design answers “dark” later. A duplicate “west” arrives during an unrelated budget question. A queue that consumes the next available answer could treat a region as budget approval.
 
+Treat submit as an operation on one pending question, even when the operator answers the second one first. If the user clicks twice or the client retries after a timeout, return the recorded outcome for that reply. Never use arrival order to choose which branch resumes.
+
 ## Acceptance check
 
-Deliver those replies in order against recorded checkpoints. Verify each answered branch applies one decision, no duplicate side effect appears and the budget branch stays paused. Retain rejected reply IDs.
+Deliver the replies out of issue order against recorded checkpoints. Verify each answered branch applies one decision, no duplicate side effect appears and the budget branch stays paused. Retain rejected reply IDs.
 
 ## Reference
 

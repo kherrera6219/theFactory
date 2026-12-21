@@ -4,9 +4,9 @@
 
 **Deliverable** Request allowance and omissions report
 
-## Quick guidance
+## A short task exceeds the context limit
 
-Estimate the assembled provider request including system instructions, tools, history and attachments. Resolve the effective model and its separate input, output and combined limits. Reserve room for the response before loading optional knowledge.
+Estimate the assembled provider request including instructions, history, files and tools. Reserve output space within the model limits. When optional playbook context is missing, unavailable or too large, continue without it. Keep mandatory requirements and disclose any assumptions that still need verification.
 
 ## How to apply it
 
@@ -15,6 +15,8 @@ Use a compatible local counter or an approved provider count operation only when
 ## Worked example
 
 For a hypothetical combined limit of 32,000 tokens, reserve 6,000 output and 2,000 margin. An 18,000-token base leaves at most 6,000 for knowledge, subject to any tighter input or cost limit.
+
+Measure the complete request before and after adding tools, attached files and retrieved guides. Reserve room for the response. If optional guidance cannot fit, omit it and continue with the original task. Never truncate mandatory instructions or count a cache discount as extra context capacity.
 
 ## Acceptance check
 

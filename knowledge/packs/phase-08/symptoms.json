@@ -1,6 +1,6 @@
 {
   "pack": "phase-08",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "status": "proposed",
   "ranking": "Regression questions used during editing. Expect the intended document among the first three. Use separate unseen questions for qualification.",
   "queries": [

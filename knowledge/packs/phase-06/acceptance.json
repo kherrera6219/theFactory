@@ -1,6 +1,6 @@
 {
   "pack": "phase-06",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "status": "proposed",
   "ranking": "Expect the target among the first three authorized results.",
   "queries": [

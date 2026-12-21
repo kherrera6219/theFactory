@@ -4,9 +4,9 @@
 
 **Deliverable** Decision rights register with dissent, evidence and named approver.
 
-## Resolving a disputed requirement between the sponsor and affected users
+## Who decides when a sponsor and users disagree?
 
-Separate the people affected by a change from the people authorized to decide it. Capture dissent before approving a requirement.
+When the sponsor and users disagree on a disputed requirement, identify who decides under the approved delegation. Document the impact, dissent and signed choice. Escalate if the decision owner lacks authority.
 
 ## Engineering template
 
@@ -15,6 +15,8 @@ For each contested requirement, the PM records its identifier, affected groups, 
 ## Worked example
 
 During replacement of an expense system, R17 requires immediate closure after submission. Finance wants a fixed record. Field staff need to correct receipts after reconnecting. The operations director funds the pilot. The finance controller owns the closure rule. Contractors remain outside this employee pilot because their invoices follow another workflow. The controller permits a linked correction while preserving the original submission.
+
+Record the disputed requirement, the decision delegated to the sponsor and the rights retained by affected users or policy owners. If the sponsor funds the project but cannot change the rule, route the disagreement to the named authority and keep both positions in the decision log.
 
 ## Acceptance check
 

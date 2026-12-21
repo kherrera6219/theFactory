@@ -21,9 +21,8 @@ An account lookup succeeds for 0007, then misses for 0008. The replacement must 
 
 Compare a hit followed by a miss, duplicate alternate keys, end of file and a simulated locked record. Document any difference in retry or commit behavior.
 
-## References
+## Reference
 
-- [IBM i • ILE RPG reference](https://www.ibm.com/docs/it/ssw_ibm_i_76/pdf/sc092508.pdf)
-- [IBM • ILE RPG programmer guide](https://www.ibm.com/docs/en/ssw_ibm_i_76/pdf/sc092507.pdf)
+[IBM developerWorks - Decoupling RPG database IO using Rational Open Access](https://www.ibm.com/support/pages/system/files/inline-files/i-roaforsql-pdf.pdf)
 
-IBM references located through search excerpts only. Confirm the full manuals against the installed release before approving dialect-specific guidance. Original theFactory guidance prepared 2026-12-20. Use the [pack review rules](README.md) before applying it.
+The worked CHAIN and %FOUND example illustrates keyed access. Confirm file definitions, access path, lock behavior and commitment control on the installed IBM i release. If unavailable, simulate a hit then a miss and mark the result as a hypothesis pending source replay.

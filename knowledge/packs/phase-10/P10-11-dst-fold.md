@@ -15,11 +15,11 @@ For ambiguous local times, preserve the instant, local wall time, zone and offse
 
 ## Worked example
 
-On 2024-11-03 in America/Los_Angeles, 01:30 at UTC-07 and 01:30 at UTC-08 represent distinct instants one hour apart. A replacement keyed only by local date and time would merge two events.
+On 2024-11-03 the source ledger recorded two Los Angeles transactions at 01:30, one at UTC-07 and one at UTC-08. Convert to 08:30 and 09:30 UTC respectively. Keep both transaction IDs and compare totals before and after the port.
 
 ## Acceptance check
 
-Round-trip both explicit offsets to separate instants. Confirm the behavior for a missing offset and a spring clock gap matches the approved policy.
+Round-trip the two source rows through the replacement. Require two distinct UTC instants, the original offsets, unchanged transaction IDs and an identical sum. Include a separate nonexistent-hour row and compare its rejection to the legacy result. Fail a port that merges either row.
 
 ## Reference
 

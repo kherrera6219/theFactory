@@ -3,9 +3,9 @@
 **Suggested agent IDs**  01, 02, 04, 41  
 **Deliverable**  Measurement plan
 
-## Quick guidance
+## Cost per accepted output and blocked work
 
-For success metrics, name the user outcome, population, baseline, target, time window, measurement method and owner. Pair speed and cost with a correctness check. Include blocked runs in the denominator and label unmeasured baselines unknown.
+Set a measurable outcome, owner, time window and correctness gate. Calculate acceptance rate as accepted outputs divided by all comparable attempts, including blocked attempts. Calculate spend per accepted output as total spending on those attempts divided by accepted outputs. With zero acceptances the unit cost is undefined.
 
 ## How to apply it
 
@@ -16,6 +16,8 @@ For success metrics, name the user outcome, population, baseline, target, time w
 ## Worked example
 
 Illustrative target for a fixed migration fixture. Finish within 30 minutes with exact cent totals and an unchanged input digest. If two of three attempts pass and total spend is $9, report 2/3 accepted and $4.50 per accepted output.
+
+For a second fixture, two blocked attempts cost $3 in total. Report 0/2 accepted and $3 spent. Leave unit cost unavailable. Reporting zero would incorrectly reward the unsuccessful run.
 
 ## Acceptance check
 

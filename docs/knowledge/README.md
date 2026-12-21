@@ -13,7 +13,7 @@ Repository inventory · 2026-12-21 · 500 playbooks across 33 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
-Read the [quality review](V3_QC_REVIEW.md) and [per-playbook results](V3_QC_RESULTS.csv) before publication. The review includes role-only matches on unrelated queries and source verification gaps.
+See the [30 corrections and fallback checks](V3_QC_RETEST.md) and [current row-level results](V3_QC_RETEST.csv). The [initial quality review](V3_QC_REVIEW.md) and [original results](V3_QC_RESULTS.csv) remain historical evidence.
 
 ## Ingestion sources
 
@@ -102,7 +102,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 1 · Planning and acceptance
 
-[Pack guide](../../knowledge/packs/phase-01/README.md) · Version 1.0.0 · Review due 2027-03-20
+[Pack guide](../../knowledge/packs/phase-01/README.md) · Version 1.0.1 · Review due 2027-03-20
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -155,17 +155,17 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 4 · Legacy modernization and migration
 
-[Pack guide](../../knowledge/packs/phase-04/README.md) · Version 1.0.0 · Review due 2027-03-20
+[Pack guide](../../knowledge/packs/phase-04/README.md) · Version 1.0.1 · Review due 2027-03-20
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
-| P4-01 | [Decode COBOL records before translating business rules](../../knowledge/packs/phase-04/P4-01-cobol-layout.md) | 61, 63, 47 | [IBM • Upgrading OS/VS COBOL source](<https://www.ibm.com/docs/en/cobol-zos/6.4.0?topic=programs-upgrading-osvs-cobol-source>) |
-| P4-02 | [Recover the z/OS batch job contract](../../knowledge/packs/phase-04/P4-02-jcl-batch.md) | 70, 47, 55 | [IBM • z/OS JCL](<https://www.ibm.com/docs/en/zos-basic-skills?topic=zc-doing-work-zos-how-you-submit-control-monitor-jobs-using-jcl-sdsf>) |
+| P4-01 | [Decode COBOL records before translating business rules](../../knowledge/packs/phase-04/P4-01-cobol-layout.md) | 61, 63, 47 | [IBM Enterprise COBOL for z/OS V5.2 Programming Guide](<https://publibfp.dhe.ibm.com/epubs/pdf/igy5pg20.pdf>) |
+| P4-02 | [Recover the z/OS batch job contract](../../knowledge/packs/phase-04/P4-02-jcl-batch.md) | 70, 47, 55 | [IBM Redbooks - ABCs of z/OS System Programming, Volume 1](<https://www.redbooks.ibm.com/redbooks/pdfs/sg246981.pdf>) |
 | P4-03 | [Map legacy fields to PostgreSQL without silent changes](../../knowledge/packs/phase-04/P4-03-postgres-types.md) | 45, 47 | [PostgreSQL • Data types](<https://www.postgresql.org/docs/current/datatype.html>) |
 | P4-04 | [Reconcile consistent snapshots under concurrent updates](../../knowledge/packs/phase-04/P4-04-postgres-isolation.md) | 45, 47, 10 | [PostgreSQL • Transaction isolation](<https://www.postgresql.org/docs/current/transaction-iso.html>) |
 | P4-05 | [Inventory VB6 forms and COM dependencies](../../knowledge/packs/phase-04/P4-05-vb6-inventory.md) | 65, 46, 48 | [Microsoft • VB6 support statement](<https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-basic-6/visual-basic-6-support-policy>) |
 | P4-06 | [Translate legacy values into explicit C# contracts](../../knowledge/packs/phase-04/P4-06-csharp-boundary.md) | 27 | [Microsoft • C# documentation](<https://learn.microsoft.com/en-us/dotnet/csharp/>) |
-| P4-07 | [Preserve IBM i RPG keyed record behavior](../../knowledge/packs/phase-04/P4-07-rpg-files.md) | 67, 47 | [IBM i • ILE RPG reference](<https://www.ibm.com/docs/it/ssw_ibm_i_76/pdf/sc092508.pdf>) |
+| P4-07 | [Preserve IBM i RPG keyed record behavior](../../knowledge/packs/phase-04/P4-07-rpg-files.md) | 67, 47 | [IBM developerWorks - Decoupling RPG database IO using Rational Open Access](<https://www.ibm.com/support/pages/system/files/inline-files/i-roaforsql-pdf.pdf>) |
 | P4-08 | [Preserve Java application behavior during refactoring](../../knowledge/packs/phase-04/P4-08-java-contract.md) | 26 | [Java • Dev.java Learn](<https://dev.java/learn/>) |
 | P4-09 | [Move a Java 8 workload to JDK 21 in controlled steps](../../knowledge/packs/phase-04/P4-09-jdk21.md) | 26, 46 | [Oracle • JDK 21 Migration Guide](<https://docs.oracle.com/en/java/javase/21/migrate/>) |
 | P4-10 | [Preserve PHP array keys and missing values](../../knowledge/packs/phase-04/P4-10-php-values.md) | 17 | [PHP • Manual](<https://www.php.net/manual/en/>) |
@@ -201,7 +201,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 6 · Product design and entertainment
 
-[Pack guide](../../knowledge/packs/phase-06/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-06/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -220,14 +220,14 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P6-13 | [Separate problem discovery from choosing a solution](../../knowledge/packs/phase-06/P6-13-double-diamond.md) | 01, 42 | [Design Council • Double Diamond](<https://www.designcouncil.org.uk/our-resources/the-double-diamond/>) |
 | P6-14 | [Turn a product goal into a reviewable increment](../../knowledge/packs/phase-06/P6-14-product-goal.md) | 01, 02, 10 | [Scrum Guide](<https://scrumguides.org/scrum-guide.html>) |
 | P6-15 | [Adapt navigation to Apple device and window contexts](../../knowledge/packs/phase-06/P6-15-apple-navigation.md) | 42, 58 | [Apple • Human Interface Guidelines](<https://developer.apple.com/design/human-interface-guidelines/>) |
-| P6-16 | [Map Material components to semantic color and type roles](../../knowledge/packs/phase-06/P6-16-material-roles.md) | 42, 58 | [Google • Material Design 3](<https://m3.material.io/>) |
+| P6-16 | [Map Material components to semantic color and type roles](../../knowledge/packs/phase-06/P6-16-material-roles.md) | 42, 58 | [Android Developers - Material Design 3 in Compose](<https://developer.android.com/develop/ui/compose/designsystems/material3>) |
 | P6-17 | [Assign Godot match state and scene ownership](../../knowledge/packs/phase-06/P6-17-godot-scenes.md) | 57, 44, 49 | [Godot • Scene organization](<https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html>) |
 | P6-18 | [Keep Godot terrain visuals and collision aligned](../../knowledge/packs/phase-06/P6-18-godot-layers.md) | 57, 42 | [Godot • Using TileMaps](<https://docs.godotengine.org/en/stable/tutorials/2d/using_tilemaps.html>) |
 | P6-19 | [Qualify a glTF asset for the target renderer](../../knowledge/packs/phase-06/P6-19-gltf-assets.md) | 42, 57, 49 | [Khronos • glTF](<https://www.khronos.org/gltf/>) |
 
 ## Phase 7 · Additional specialist languages
 
-[Pack guide](../../knowledge/packs/phase-07/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-07/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -235,7 +235,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P7-02 | [Make C++ resource ownership visible in interfaces](../../knowledge/packs/phase-07/P7-02-cpp-raii.md) | 21, 19 | [C++ Core Guidelines](<https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines>) |
 | P7-03 | [Design Rust ownership and recoverable errors](../../knowledge/packs/phase-07/P7-03-rust-result.md) | 22 | [Rust • The Rust Book](<https://doc.rust-lang.org/book/>) |
 | P7-04 | [Keep Ruby text decoding and I/O failures explicit](../../knowledge/packs/phase-07/P7-04-ruby-encoding.md) | 16 | [Ruby • API docs](<https://docs.ruby-lang.org/en/>) |
-| P7-05 | [Control Kotlin nullability and coroutine lifetimes](../../knowledge/packs/phase-07/P7-05-kotlin-coroutines.md) | 29 | [Kotlin • Documentation](<https://kotlinlang.org/docs/home.html>) |
+| P7-05 | [Control Kotlin nullability and coroutine lifetimes](../../knowledge/packs/phase-07/P7-05-kotlin-coroutines.md) | 29 | [Android Developers - Best practices for coroutines](<https://developer.android.com/kotlin/coroutines/coroutines-best-practices>) |
 | P7-06 | [Model Scala 3 outcomes with explicit cases](../../knowledge/packs/phase-07/P7-06-scala-types.md) | 28 | [Scala • Scala 3 Book](<https://docs.scala-lang.org/scala3/book/introduction.html>) |
 | P7-07 | [Match Zig allocation and cleanup to the pinned release](../../knowledge/packs/phase-07/P7-07-zig-allocators.md) | 23 | [Zig • Language reference](<https://ziglang.org/documentation/>) |
 | P7-08 | [Detect silent vector recycling and missingness in R](../../knowledge/packs/phase-07/P7-08-r-recycling.md) | 33 | [R Project • Manuals](<https://cran.r-project.org/manuals.html>) |
@@ -247,7 +247,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 8 · Production build diagnosis and repair
 
-[Pack guide](../../knowledge/packs/phase-08/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-08/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -264,11 +264,11 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P8-11 | [Stop repeated paid repair attempts on mission resume](../../knowledge/packs/phase-08/P8-11-retry-budget.md) | 03, 04, 41 | [Google SRE • Addressing cascading failures](<https://sre.google/sre-book/addressing-cascading-failures/>) |
 | P8-12 | [Detect missing tests before treating a suite as green](../../knowledge/packs/phase-08/P8-12-pytest-collection.md) | 10, 14, 41 | [pytest • Invocation and usage](<https://docs.pytest.org/en/stable/how-to/usage.html>) |
 | P8-13 | [Report flaky browser tests without hiding the first failure](../../knowledge/packs/phase-08/P8-13-browser-retries.md) | 10, 41, 49 | [Playwright • Retries](<https://playwright.dev/docs/test-retries>) |
-| P8-14 | [Compare two builds before claiming reproducibility](../../knowledge/packs/phase-08/P8-14-build-parity.md) | 11, 07, 60 | [Reproducible Builds • Definitions](<https://reproducible-builds.org/docs/definition/>) |
+| P8-14 | [Compare two builds before claiming reproducibility](../../knowledge/packs/phase-08/P8-14-build-parity.md) | 11, 07, 60 | [Debian Policy Manual - Reproducibility, section 4.15](<https://www.debian.org/doc/debian-policy/ch-source.html#reproducibility>) |
 
 ## Phase 9 · Legacy repository discovery
 
-[Pack guide](../../knowledge/packs/phase-09/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-09/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -289,7 +289,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 10 · Porting and behavioral equivalence
 
-[Pack guide](../../knowledge/packs/phase-10/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-10/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -310,7 +310,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 11 · Data conversion and cutover
 
-[Pack guide](../../knowledge/packs/phase-11/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-11/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -331,7 +331,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 12 · Architecture and integration
 
-[Pack guide](../../knowledge/packs/phase-12/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-12/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -352,7 +352,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 13 · Test strategy and release gates
 
-[Pack guide](../../knowledge/packs/phase-13/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-13/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -373,7 +373,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 14 · Desktop packaging and offline operation
 
-[Pack guide](../../knowledge/packs/phase-14/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-14/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -415,7 +415,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 16 · Operations and service recovery
 
-[Pack guide](../../knowledge/packs/phase-16/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-16/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -436,7 +436,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 17 · Agent coordination and resource budgets
 
-[Pack guide](../../knowledge/packs/phase-17/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-17/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -478,7 +478,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 19 · Advanced architecture and design patterns
 
-[Pack guide](../../knowledge/packs/phase-19/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-19/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -618,7 +618,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 24 · Government and regulated software engineering
 
-[Pack guide](../../knowledge/packs/phase-24/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-24/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -645,7 +645,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 25 · Advanced legacy modernization
 
-[Pack guide](../../knowledge/packs/phase-25/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-25/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -743,7 +743,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 29 · Mobile application development
 
-[Pack guide](../../knowledge/packs/phase-29/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-29/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -751,7 +751,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P29-02 | [Unify Flutter deep links and in-app navigation](../../knowledge/packs/phase-29/P29-02-flutter-link-routing.md) | 58, 59 | [Flutter deep linking](<https://docs.flutter.dev/ui/navigation/deep-linking>) |
 | P29-03 | [Resolve small or overlapping Android touch targets](../../knowledge/packs/phase-29/P29-03-android-touch-regions.md) | 58, 52, 42 | [Android touch target size](<https://support.google.com/accessibility/android/answer/7101858?hl=en>) |
 | P29-04 | [Handle Android permission refusal and revocation](../../knowledge/packs/phase-29/P29-04-android-permission-recovery.md) | 58, 56 | [Android runtime permissions](<https://developer.android.com/training/permissions/requesting>) |
-| P29-05 | [Recover iOS audio after a call interrupts playback](../../knowledge/packs/phase-29/P29-05-ios-interruption-intent.md) | 58, 43 | [Apple audio session interruption guide, archived](<https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioInterruptions/HandlingAudioInterruptions.html>) |
+| P29-05 | [Recover iOS audio after a call interrupts playback](../../knowledge/packs/phase-29/P29-05-ios-interruption-intent.md) | 58, 43 | [Apple - Handling audio interruptions](<https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions.md>) |
 | P29-06 | [Restore Android state after process recreation](../../knowledge/packs/phase-29/P29-06-android-draft-restore.md) | 58, 29 | [Android saving UI states](<https://developer.android.com/topic/libraries/architecture/saving-states>) |
 | P29-07 | [Resolve competing offline edits after reconnecting](../../knowledge/packs/phase-29/P29-07-offline-edit-conflicts.md) | 58, 47, 45 | [Android offline-first data layer](<https://developer.android.com/topic/architecture/data-layer/offline-first>) |
 | P29-08 | [Verify Android assistive navigation on device](../../knowledge/packs/phase-29/P29-08-android-assistive-journey.md) | 58, 52 | [Android accessibility testing](<https://developer.android.com/guide/topics/ui/accessibility/testing>) |
@@ -760,7 +760,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 30 · Performance and scalability
 
-[Pack guide](../../knowledge/packs/phase-30/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-30/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -782,7 +782,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 31 · Advanced AI agent orchestration
 
-[Pack guide](../../knowledge/packs/phase-31/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-31/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|
@@ -799,7 +799,7 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 
 ## Phase 32 · Product management and business analysis
 
-[Pack guide](../../knowledge/packs/phase-32/README.md) · Version 1.0.0 · Review due 2027-03-21
+[Pack guide](../../knowledge/packs/phase-32/README.md) · Version 1.0.1 · Review due 2027-03-21
 
 | ID | Local playbook | Suggested agents | Publisher reference |
 |---|---|---|---|

@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Knowledge Lake ownership - 2026-12-21.** Codex completed [500 playbook drafts](knowledge/README.md) through Phase 33. See [V3 offline evidence](knowledge/V3_QUALIFICATION.md). Gemini owns [ingestion](../knowledge/INGESTION_DESIGN.md). Verify the deployed reader past 200 records and scope filtering. Exclude source registers and questions from ingestion. No live publication is implied.
+> **Knowledge Lake ownership - 2026-12-21.** Codex revised the 30 flagged drafts in 20 packs. See the [retest and Gemini handoff](knowledge/V3_QC_RETEST.md). Gemini owns ingestion. Prioritize explicit offline precedence, malformed optional responses and role-only hits. No live publication is implied.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

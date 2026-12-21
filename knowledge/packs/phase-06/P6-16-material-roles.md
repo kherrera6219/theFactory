@@ -20,9 +20,8 @@ An active destination uses a secondary container and its corresponding on-second
 
 Inspect selected plus focused states, large fonts and the smallest layout. Verify legibility and confirm that changing the color scheme never changes an action’s meaning.
 
-## References
+## Reference
 
-- [Google • Material Design 3](https://m3.material.io/)
-- [Focused reference](https://m3.material.io/styles/color/roles)
+[Android Developers - Material Design 3 in Compose](https://developer.android.com/develop/ui/compose/designsystems/material3)
 
-Original theFactory guidance prepared 2026-12-21. Verify the applicable platform and version. See the [pack guide](README.md).
+Use the color scheme and typography examples for Compose. For other platforms, map the same roles to the approved local theme and compare actual rendered states. Check foreground and container pairs in both light and dark themes.

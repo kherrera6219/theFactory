@@ -4,7 +4,7 @@
 
 **Deliverable** Expected and actual package inventory
 
-## Quick guidance
+## A published archive lacks a local declaration
 
 Compare the intended npm release inventory with the actual tarball. Inspect entry points, declarations, assets and exclusion rules. Validate a clean consumer using only the packaged artifact. Keep publication separate from this local inspection.
 
@@ -20,6 +20,8 @@ A declaration generated locally can be missing from the published archive even w
 ## Worked example
 
 A workspace package compiles because another project reads source directly. Its tarball includes dist/index.js but omits the declaration file promised by the types field. Correct the packaging selection and test the rebuilt archive.
+
+When a declaration exists locally but is missing after installation, compare the packed file list with the published archive for that exact version. Install only that archive in an isolated consumer. Distinguish a missing file from a present file hidden by the export map.
 
 ## Acceptance check
 

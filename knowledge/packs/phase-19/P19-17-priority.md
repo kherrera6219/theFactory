@@ -9,10 +9,12 @@ The service owner approves a synthetic ten-minute surge test. Keep ordinary jobs
 | Measure | Example gate | Evidence |
 |---|---|---|
 | Urgent queue wait | p95 at most 2 seconds | Enqueue and start times |
-| Oldest waiting ordinary job | At most 60 seconds throughout | Queue age samples every second |
+| Oldest waiting ordinary job | At most 60 seconds throughout | Enqueue-to-dispatch intervals and unfinished ages at test end |
 | Ordinary dispatches | At least one per complete block of ten while backlogged | Ordered dispatch log |
 
 Exclude canceled jobs and report counts. An empty ordinary queue cannot demonstrate fairness.
+
+Use a monotonic clock. Count a waiting job at the start with its actual original enqueue time. A job waiting 59.8 seconds at one poll and dispatched 0.5 seconds later waited 60.3 seconds. The next poll misses this breach.
 
 ## Acceptance check
 

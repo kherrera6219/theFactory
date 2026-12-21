@@ -4,7 +4,7 @@
 
 **Deliverable** Worker ownership and integration log
 
-## Quick guidance
+## Two simultaneous workers changed a shared contract
 
 Use separate Git worktrees or equivalent isolated candidate directories for independent repairs. Pin the same starting commit, assign file ownership and serialize integration. Linked worktrees share repository state and are not a security sandbox.
 
@@ -18,6 +18,8 @@ Parallel workers can avoid overwriting the same files by checking both planned o
 ## Worked example
 
 A renderer fix and a simulation fix use separate directories. Both also change types.ts. Stop automatic integration, designate the contract owner and retest both consumers after one agreed type change.
+
+If workers edited the same interface from different branches, preserve both candidates. Assign the contract to one owner, compare against the common base, reconcile signatures and rerun both consumers. A clean text merge can still break a caller.
 
 ## Acceptance check
 

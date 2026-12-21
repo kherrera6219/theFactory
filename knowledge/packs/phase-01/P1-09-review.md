@@ -3,9 +3,9 @@
 **Suggested agent IDs**  12, 13, 18, 19, 24, 25, 30, 31, 50, 62  
 **Deliverable**  Review findings linked to tests
 
-## Quick guidance
+## Trace a working patch back to the customer request
 
-For code review, trace a requirement through the diff and tests. Inspect design, behavior, complexity, naming, comments, failure paths and documentation. Separate blocking findings from suggestions. Attach evidence to the exact revision reviewed.
+In code review, trace a working patch through the approved requirement, diff and tests. A patch that works still needs authorization. Ask for the missing ticket ID before you approve it. Reproduce defects against the tested revision and separate blocking findings from optional suggestions.
 
 ## How to apply it
 
@@ -16,6 +16,8 @@ For code review, trace a requirement through the diff and tests. Inspect design,
 ## Worked example
 
 A preview looks correct for positive inputs, but the parser drops a minus sign. AC-01 fails on the refund fixture. Block the change on the incorrect total, request a regression case and leave a naming preference as optional.
+
+Before signing off, connect the code change to the approved acceptance criteria. If a patch works but no one can trace it to what the customer asked for, separate it from the requested revision. Ask the scope owner to decide whether to approve the extra behavior.
 
 ## Acceptance check
 

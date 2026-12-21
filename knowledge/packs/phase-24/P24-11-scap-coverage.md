@@ -9,6 +9,7 @@
 Reconcile the applicable guide with the exact automated benchmark. NIST SP 800-126 Rev. 3 describes SCAP 1.3 result processing. Preserve original statuses and distinguish unchecked rules from assessed outcomes.
 
 ## Quality scorecard
+
 The assessment lead compares unique rule IDs in a fictional approved guide with a saved result set. First confirm platform, version, release and profile. Reject mismatched sets before counting.
 
 | Measure | Synthetic result | Review criterion |
@@ -19,6 +20,10 @@ The assessment lead compares unique rule IDs in a fictional approved guide with 
 | Remaining applicable rules | 1 unchecked and 1 manual-only | Assign both to reviewers |
 
 Automated decision coverage is 8 of 10 applicable rules. This metric says nothing about whether the failed rule has been resolved.
+
+## Evidence when disconnected
+
+Record both guide and benchmark identifiers, releases, profile, result timestamp and reviewer. If either file is unavailable, exercise the arithmetic with fictional IDs only. Leave release coverage unknown and do not count unmatched findings as passes.
 
 ## Acceptance check
 

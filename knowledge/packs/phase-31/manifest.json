@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -100,7 +100,7 @@
       "source": "LangGraph • Interrupts",
       "url": "https://docs.langchain.com/oss/python/langgraph/interrupts",
       "library": "v3_31_interrupt_replies",
-      "summary": "Match each human decision to its paused branch and reject stale or repeated replies before resuming execution.",
+      "summary": "When several agents are paused for approval, map each human answer to the authorized respondent, question revision and branch checkpoint. Accept valid replies out of order. An identical retry must not resume another branch or repeat a side effect.",
       "deliverable": "Reply-to-interrupt map with checkpoint evidence and duplicate dispositions."
     },
     {

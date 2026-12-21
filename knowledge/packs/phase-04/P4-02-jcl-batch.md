@@ -21,9 +21,8 @@ A synthetic job extracts records, reconciles totals and publishes a report. Reco
 
 Demonstrate success, warning, failure and restart. Exactly one report is produced for the same batch identity. No live scheduler or destination is contacted.
 
-## References
+## Reference
 
-- [IBM • z/OS JCL](https://www.ibm.com/docs/en/zos-basic-skills?topic=zc-doing-work-zos-how-you-submit-control-monitor-jobs-using-jcl-sdsf)
-- [IBM • JCL concepts](https://www.ibm.com/docs/en/zos-basic-skills?topic=collection-basic-jcl-concepts)
+[IBM Redbooks - ABCs of z/OS System Programming, Volume 1](https://www.redbooks.ibm.com/redbooks/pdfs/sg246981.pdf)
 
-IBM references located through search excerpts only. Confirm the full manuals against the installed release before approving dialect-specific guidance. Original theFactory guidance prepared 2026-12-20. Use the [pack review rules](README.md) before applying it.
+Use the JOB, EXEC and DD discussion to inventory the chain. Resolve scheduler overrides, return codes and restart permissions from the supplied job and site runbook. Without those records, produce a proposed dependency map and leave replay authorization open.

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -16,7 +16,7 @@
       "source": "Association for Project Management • Stakeholder engagement",
       "url": "https://www.apm.org.uk/resources/find-a-resource/stakeholder-engagement/",
       "library": "v3_32_stakeholder_rights",
-      "summary": "Separate the people affected by a change from the people authorized to decide it. Capture dissent before approving a requirement.",
+      "summary": "When the sponsor and users disagree on a disputed requirement, identify who decides under the approved delegation. Document the impact, dissent and signed choice. Escalate if the decision owner lacks authority.",
       "deliverable": "Decision rights register with dissent, evidence and named approver."
     },
     {

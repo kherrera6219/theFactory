@@ -21,9 +21,8 @@ Use a synthetic PIC S9(3)V99 COMP-3 fixture under a declared C-positive and D-ne
 
 Both records decode correctly and total zero. A truncated final byte or an invalid digit yields a recorded rejection. Compare field values individually because opposite errors can cancel.
 
-## References
+## Reference
 
-- [IBM • Upgrading OS/VS COBOL source](https://www.ibm.com/docs/en/cobol-zos/6.4.0?topic=programs-upgrading-osvs-cobol-source)
-- [IBM • Packed decimal sign conventions](https://www.ibm.com/docs/en/cobol-zos/6.4.0?topic=arithmetic-sign-representation-zoned-packed-decimal-data)
+[IBM Enterprise COBOL for z/OS V5.2 Programming Guide](https://publibfp.dhe.ibm.com/epubs/pdf/igy5pg20.pdf)
 
-IBM references located through search excerpts only. Confirm the full manuals against the installed release before approving dialect-specific guidance. Original theFactory guidance prepared 2026-12-20. Use the [pack review rules](README.md) before applying it.
+Use the packed-decimal and sign representation sections as historical background. The worked example declares its sign convention. Verify the actual compiler release, copybook and NUMPROC settings with a source-system fixture before accepting other signs.

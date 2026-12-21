@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -134,7 +134,7 @@
       "source": "Google • Gemini token counting",
       "url": "https://ai.google.dev/gemini-api/docs/tokens",
       "library": "coordination_request_fit",
-      "summary": "Estimate the assembled provider request including system instructions, tools, history and attachments. Resolve the effective model and its separate input, output and combined limits. Reserve room for the response before loading optional knowledge.",
+      "summary": "Estimate the assembled provider request including instructions, history, files and tools. Reserve output space within the model limits. When optional playbook context is missing, unavailable or too large, continue without it. Keep mandatory requirements and disclose any assumptions that still need verification.",
       "deliverable": "Request allowance and omissions report"
     },
     {

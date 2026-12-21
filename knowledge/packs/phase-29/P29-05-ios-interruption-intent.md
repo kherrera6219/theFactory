@@ -10,7 +10,7 @@ Validate iOS audio interruption recovery on a supported device. Combine playback
 
 ## Acceptance criteria library
 
-A playback tester loads a short local track and records its position and user-selected state. On interruption begin, preserve intent separately from the player's observed pause. Track subsequent user commands. For this player, automatic continuation requires an eligible end event, retained play intent and successful session reactivation. The archived guidance requires verification against the shipping SDK and device.
+A playback tester loads a short local track and records its position and user-selected state. On interruption begin, preserve intent separately from the player's observed pause. Track subsequent user commands. For this player, automatic continuation requires an eligible end event, retained play intent and successful session reactivation. Record the SDK and device version. A resume option cannot override a later user pause.
 
 ## Worked example
 
@@ -22,4 +22,6 @@ Test an already paused track, absent resume permission and failed activation. Re
 
 ## Reference
 
-[Apple audio session interruption guide, archived](https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioInterruptions/HandlingAudioInterruptions.html)
+[Apple - Handling audio interruptions](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions.md)
+
+Use the current interruption notification and resume-option documentation. On a simulator without a representative call interruption, test the state machine with synthetic events and keep device playback verification pending.

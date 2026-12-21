@@ -4,7 +4,7 @@
 
 **Deliverable** Capacity allocation and overload policy
 
-## Quick guidance
+## Background exports starving interactive connections
 
 Use bulkhead isolation to reserve capacity for critical workloads. Bound queues and concurrency per class. Check shared lower-level resources as well as worker counts.
 
@@ -15,6 +15,8 @@ Measure how many connections, threads and queue slots tasks hold. Plan limits ac
 ## Worked example
 
 Divide twelve available connections between exports and interactive lookups. If both pools share one saturated worker queue, exports can still starve lookups. Test both constraints.
+
+Trace incoming requests through the shared connection pool. Under an export backlog, reserve interactive capacity and cap background concurrency. Verify that canceled exports return their connections and that an ordinary interactive request still meets its latency target.
 
 ## Acceptance check
 

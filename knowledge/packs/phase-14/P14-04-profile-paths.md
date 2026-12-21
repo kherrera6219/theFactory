@@ -4,7 +4,7 @@
 
 **Deliverable** Profile location and migration map
 
-## Quick guidance
+## Saved preferences disappear after a desktop rename
 
 Record resolved Electron userData and sessionData locations before and after upgrades. A product rename can change the default profile path. Keep configuration, durable projects and disposable browser caches distinct. Plan explicit, reversible profile migration.
 
@@ -16,6 +16,8 @@ Record resolved Electron userData and sessionData locations before and after upg
 ## Worked example
 
 After a name change, a clean settings screen appears while the previous profile remains intact. Compare the resolved paths under the same account before deciding that data was lost.
+
+When an application changes names, compare its old and new resolved profile paths before writing defaults. If both profiles contain saved preferences, preserve both and record a user-approved merge policy. Reopen the renamed desktop application twice to detect repeated migration.
 
 ## Acceptance check
 

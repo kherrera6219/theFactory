@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -214,8 +214,8 @@
         "42",
         "58"
       ],
-      "source": "Google • Material Design 3",
-      "url": "https://m3.material.io/",
+      "source": "Android Developers - Material Design 3 in Compose",
+      "url": "https://developer.android.com/develop/ui/compose/designsystems/material3",
       "library": "design_material_roles",
       "summary": "In Material Design 3, pair container colors with their intended content roles. Use typography roles to express hierarchy. Distinguish persistent selection from pressed, focused and disabled states. Choose navigation components according to space and task.",
       "deliverable": "Component role table and theme screenshots"

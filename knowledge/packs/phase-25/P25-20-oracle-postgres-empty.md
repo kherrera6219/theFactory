@@ -20,6 +20,9 @@ A report counts populated aliases across four rows containing null, empty text, 
 
 Compare source and target counts, null predicates and update readbacks. Submit an omitted alias, an empty alias and a blank alias against the same starting row in separate tests. Reject global trimming or conversions applied to unrelated columns.
 
-## Reference
+Confirm the Oracle version and column types with a fixture. Oracle cautions that treatment of zero-length character values may change. Keep the intentional empty note as a separate target-only case.
 
-[PostgreSQL • Conditional expressions](https://www.postgresql.org/docs/current/functions-conditional.html)
+## References
+
+- [Oracle Database - Nulls](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/Nulls.html)
+- [PostgreSQL • Conditional expressions](https://www.postgresql.org/docs/current/functions-conditional.html)

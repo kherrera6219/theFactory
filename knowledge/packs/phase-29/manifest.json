@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -65,8 +65,8 @@
         "58",
         "43"
       ],
-      "source": "Apple audio session interruption guide, archived",
-      "url": "https://developer.apple.com/library/archive/documentation/Audio/Conceptual/AudioSessionProgrammingGuide/HandlingAudioInterruptions/HandlingAudioInterruptions.html",
+      "source": "Apple - Handling audio interruptions",
+      "url": "https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions.md",
       "library": "v3_29_ios_interruption_intent",
       "summary": "Validate iOS audio interruption recovery on a supported device. Combine playback intent, interruption options and session activation outcome before deciding whether to resume.",
       "deliverable": "iOS interruption event trace with intent, session and audible outcomes"

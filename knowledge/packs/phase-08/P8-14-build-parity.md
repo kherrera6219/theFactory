@@ -25,6 +25,6 @@ Verify one identical pair and one pair differing in metadata. Record the differi
 
 ## Reference
 
-[Reproducible Builds • Definitions](https://reproducible-builds.org/docs/definition/)
+[Debian Policy Manual - Reproducibility, section 4.15](https://www.debian.org/doc/debian-policy/ch-source.html#reproducibility)
 
-Original theFactory guidance prepared 2026-12-21. The example and review criteria are local recommendations. See the [pack guide](README.md).
+Debian defines its comparison conditions for source packages. For a desktop installer, declare the inputs, paths, toolchain and signed or unsigned artifacts separately. Record any differences without applying a Debian-specific exception to another platform.

@@ -7,7 +7,7 @@ Seventeen playbooks for read-only discovery, implementation planning and indepen
 - Pod E inspects approved copies only. Record the source revision, dialect, build flags, data layout and input digest. Never run unknown binaries, register controls, submit jobs or write to a production system during discovery.
 - The migration lead identifies the behavior to preserve, explicit changes and missing evidence. Assign implementation to the selected target specialist. Route any approved executable comparison through the existing isolated sandbox. Keep original and candidate outputs separate.
 - Compare individual records, errors, side effects and totals. A matching total can conceal two offsetting errors. A missing baseline or unsupported runtime leaves equivalence unverified. Require independent review of differences and a rollback rehearsal before a separate cutover decision.
-- The examples are synthetic. IBM references for P4-01, P4-02 and P4-07 were available through search excerpts only. Confirm the exact manuals and runtime settings before relying on them. PHP 8.0 and JDK 21 are scoped migration examples, not default deployment choices.
+- The examples are synthetic. P4-01, P4-02 and P4-07 link to IBM background material and examples. Confirm the exact manuals and runtime settings before relying on them. PHP 8.0 and JDK 21 are scoped migration examples, not default deployment choices.
 
 ## Playbook index
 

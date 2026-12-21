@@ -4,7 +4,7 @@
 
 **Deliverable** Cross-platform path discrepancy list
 
-## Quick guidance
+## Uppercase and lowercase file names after a Windows move
 
 Compare every import path with the recorded spelling in the source tree. Enable consistent casing checks in the relevant TypeScript project and verify a clean checkout on the target filesystem. Check assets and generated references independently.
 
@@ -18,6 +18,8 @@ When moving from Windows, compare names at the directory level as well as the fi
 ## Worked example
 
 The tree holds CombatResolver.ts but an import requests combatResolver. The development machine resolves both names. A separate mismatch in textures/Forest.png survives compilation because it is fetched by URL.
+
+A checkout may contain two file names that differ only by case, or one import may use the wrong spelling. Inspect the tracked paths before renaming. For a case-only rename use an intermediate name and verify the final tree in a fresh case-sensitive checkout.
 
 ## Acceptance check
 

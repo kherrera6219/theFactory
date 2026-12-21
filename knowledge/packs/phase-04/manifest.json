@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "reviewed": "2026-12-20",
+  "version": "1.0.1",
+  "reviewed": "2026-12-21",
   "review_due": "2027-03-20",
   "curator": "AGENT-06-IS",
   "status": "draft_for_review",
@@ -13,8 +13,8 @@
         "63",
         "47"
       ],
-      "source": "IBM • Upgrading OS/VS COBOL source",
-      "url": "https://www.ibm.com/docs/en/cobol-zos/6.4.0?topic=programs-upgrading-osvs-cobol-source",
+      "source": "IBM Enterprise COBOL for z/OS V5.2 Programming Guide",
+      "url": "https://publibfp.dhe.ibm.com/epubs/pdf/igy5pg20.pdf",
       "library": "migration_cobol_layout",
       "summary": "For COBOL migration, identify the compiler dialect, copybook revision, record boundaries, code page and field-level USAGE. Decode signed packed decimals with the approved layout and implied scale. Keep the raw bytes. Compare decoded fields and reject counts before translating business rules.",
       "deliverable": "Copybook-to-field map and byte fixtures"
@@ -27,8 +27,8 @@
         "47",
         "55"
       ],
-      "source": "IBM • z/OS JCL",
-      "url": "https://www.ibm.com/docs/en/zos-basic-skills?topic=zc-doing-work-zos-how-you-submit-control-monitor-jobs-using-jcl-sdsf",
+      "source": "IBM Redbooks - ABCs of z/OS System Programming, Volume 1",
+      "url": "https://www.redbooks.ibm.com/redbooks/pdfs/sg246981.pdf",
       "library": "migration_jcl_batch",
       "summary": "Map z/OS JCL JOB, EXEC and DD statements into a batch dependency plan. Resolve procedures, overrides, datasets, return-code conditions, restart points and downstream side effects. Recover scheduler inputs separately. Verify a simulated restart does not publish duplicate outputs.",
       "deliverable": "Step graph, condition table and restart rehearsal"
@@ -93,8 +93,8 @@
         "67",
         "47"
       ],
-      "source": "IBM i • ILE RPG reference",
-      "url": "https://www.ibm.com/docs/it/ssw_ibm_i_76/pdf/sc092508.pdf",
+      "source": "IBM developerWorks - Decoupling RPG database IO using Rational Open Access",
+      "url": "https://www.ibm.com/support/pages/system/files/inline-files/i-roaforsql-pdf.pdf",
       "library": "migration_rpg_files",
       "summary": "For IBM i ILE RPG, capture source form, external file descriptions, key order, indicators, decimal fields and commitment control. Map CHAIN and sequential reads to explicit outcomes. Preserve not-found, error and locking behavior independently.",
       "deliverable": "Record access and indicator decision table"

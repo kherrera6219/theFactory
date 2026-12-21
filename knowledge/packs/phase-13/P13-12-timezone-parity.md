@@ -14,11 +14,11 @@ Capture the source of time zone rules on each host. Use fixed UTC inputs to deri
 
 ## Worked example
 
-In America/Los_Angeles on 2020-11-01, 08:30 and 09:30 UTC both display as 01:30 local time. Their offsets differ. A scheduler keyed only by local text can merge the two legitimate events.
+A scheduler runs once at 01:30 Europe/London on 2024-10-27. Its policy selects the later occurrence. Inject 00:30 UTC and 01:30 UTC in that order, then restart the worker and replay both ticks. Run a second worker without zone data or cached zone objects.
 
 ## Acceptance check
 
-Verify distinct UTC identities, offsets and local displays. Confirm the specified behavior for an ambiguous local input. Missing zone data must never silently substitute a different zone.
+Require no dispatch at fold 0, one at fold 1 and no duplicate after restart. The worker without zone data must report the missing dependency and leave that job pending. Never substitute host time.
 
 ## Reference
 

@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "reviewed": "2026-12-20",
+  "version": "1.0.1",
+  "reviewed": "2026-12-21",
   "review_due": "2027-03-20",
   "curator": "AGENT-06-IS",
   "status": "draft_for_review",
@@ -44,7 +44,7 @@
       "source": "GOV.UK • Performance metrics",
       "url": "https://www.gov.uk/service-manual/measuring-success/how-to-set-performance-metrics-for-your-service",
       "library": "planning_metrics",
-      "summary": "For success metrics, name the user outcome, population, baseline, target, time window, measurement method and owner. Pair speed and cost with a correctness check. Include blocked runs in the denominator and label unmeasured baselines unknown.",
+      "summary": "Set a measurable outcome, owner, time window and correctness gate. Calculate acceptance rate as accepted outputs divided by all comparable attempts, including blocked attempts. Calculate spend per accepted output as total spending on those attempts divided by accepted outputs. With zero acceptances the unit cost is undefined.",
       "deliverable": "Measurement plan"
     },
     {
@@ -136,7 +136,7 @@
       "source": "Google • What to look for in a code review",
       "url": "https://google.github.io/eng-practices/review/reviewer/looking-for.html",
       "library": "planning_review",
-      "summary": "For code review, trace a requirement through the diff and tests. Inspect design, behavior, complexity, naming, comments, failure paths and documentation. Separate blocking findings from suggestions. Attach evidence to the exact revision reviewed.",
+      "summary": "In code review, trace a working patch through the approved requirement, diff and tests. A patch that works still needs authorization. Ask for the missing ticket ID before you approve it. Reproduce defects against the tested revision and separate blocking findings from optional suggestions.",
       "deliverable": "Review findings linked to tests"
     },
     {

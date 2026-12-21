@@ -14,11 +14,11 @@ For each candidate local timestamp, check its possible instants against source o
 
 ## Worked example
 
-In America/Los_Angeles on 2020-11-01, 01:30 at UTC−07 and 01:30 at UTC−08 are an hour apart. If both offsets are recorded, retain both instants and their separate event identities.
+A New York import contains 2024-03-10 02:15 without an offset. That clock reading falls in the spring gap. A second row at 03:15 is valid. Under the fixture policy, quarantine the first row and import only the second. Silently advancing the invalid time would create a false duplicate.
 
 ## Acceptance check
 
-Test an ordinary hour, both repeated occurrences and a spring-forward gap. An offset-free ambiguous input must follow the agreed exception policy.
+Reconcile two input rows against one accepted row and one exception. Preserve the original text and reason. Repeat with a fall-back hour lacking an offset. Require an explicit source decision before accepting the ambiguous row.
 
 ## Reference
 

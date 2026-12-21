@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "reviewed": "2026-12-21",
   "review_due": "2027-03-21",
   "curator": "AGENT-06-IS",
@@ -61,8 +61,8 @@
       "agents": [
         "29"
       ],
-      "source": "Kotlin • Documentation",
-      "url": "https://kotlinlang.org/docs/home.html",
+      "source": "Android Developers - Best practices for coroutines",
+      "url": "https://developer.android.com/kotlin/coroutines/coroutines-best-practices",
       "library": "specialist_kotlin_coroutines",
       "summary": "Treat Java platform types as potentially nullable until the boundary is checked. Use structured concurrency so work belongs to the requesting scope. Propagate cancellation, release resources on exit and prevent an obsolete result from replacing current UI state.",
       "deliverable": "Interop and cancellation scenarios"

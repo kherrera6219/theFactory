@@ -4,7 +4,7 @@
 
 **Deliverable** Random-choice replay transcript
 
-## Quick guidance
+## Different combat outcomes from the same seed
 
 A shared seed does not guarantee identical random draws across languages. Decide whether the contract requires exact sequence compatibility or equivalent behavior under controlled choices. Record generator, version, draw order and range conventions.
 
@@ -16,6 +16,8 @@ A shared seed does not guarantee identical random draws across languages. Decide
 ## Worked example
 
 A port adds a cosmetic particle draw before calculating attack damage. The next shared seed value shifts. Replaying labeled combat draws reveals whether the damage rule changed or the random stream was consumed differently.
+
+When two languages give a different combat result, capture the first turn, actor order, draw number and mapped value that diverge. Replay a fixed draw sequence through both combat engines. If damage now agrees, isolate the random stream before changing game rules.
 
 ## Acceptance check
 

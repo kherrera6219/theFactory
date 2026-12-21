@@ -14,7 +14,7 @@ Have two reviewers independently label held-out outputs without seeing the grade
 
 ## Worked example
 
-Of 40 cases, humans pass 20, fail 15 and flag five as ambiguous. The grader accepts 18 good cases and one failure. It sends the rest to review. That leaves 21 reviews, three disagreements on 35 definite labels and a false acceptance rate of 1/15 among failures.
+Of 40 cases, humans pass 20, fail 15 and flag five as ambiguous. The grader accepts 18 good cases and one failure. It sends the rest to review. The 21 deferrals include two good cases, 14 failures and all five ambiguous cases. Deferral is an abstention. No negative verdict was issued. The false acceptance rate among known failures is 1/15. Manual work falls by 19 of 40 reviews (47.5%), but one false acceptance violates the gate.
 
 ## Acceptance check
 

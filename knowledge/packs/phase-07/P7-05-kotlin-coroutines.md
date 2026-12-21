@@ -20,9 +20,8 @@ A Java lookup returns null for an unknown record. The Kotlin screen shows an emp
 
 Simulate null, a thrown I/O error, cancellation and a late success. No stale screen update or erroneous failure banner appears. Verify child jobs finish or cancel with their owner.
 
-## References
+## Reference
 
-- [Kotlin • Documentation](https://kotlinlang.org/docs/home.html)
-- [Focused reference](https://kotlinlang.org/docs/cancellation-and-timeouts.html)
+[Android Developers - Best practices for coroutines](https://developer.android.com/kotlin/coroutines/coroutines-best-practices)
 
-Original theFactory guidance prepared 2026-12-21. Verify the applicable platform and version. See the [pack guide](README.md).
+Use the coroutine ownership and cancellation guidance for Android. In a JVM-only project, inject a test scope and simulate a late callback after cancellation. For Java nullability, inspect the actual annotations and verify the boundary with a null-returning stub.

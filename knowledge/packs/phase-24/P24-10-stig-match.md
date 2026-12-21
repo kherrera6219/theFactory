@@ -9,6 +9,7 @@
 Use NIST SP 800-70 Rev. 5 to structure checklist selection. Obtain the authorized DISA guide and exact release before applying any rule. This exercise demonstrates version matching with fictional identifiers only.
 
 ## Decision matrix
+
 The platform custodian records vendor, edition, build, role, guide ID, release, publication date and source location alongside the authority's approved baseline.
 
 | Observed condition | Decision | Evidence |
@@ -19,6 +20,10 @@ The platform custodian records vendor, edition, build, role, guide ID, release, 
 | Matching title, missing release metadata | Hold | Request the original distribution |
 
 For each selected rule, keep the applicability rationale separate from the implementation result.
+
+## Evidence when disconnected
+
+Record the installed build, guide identifier, release, publication date, applicability paragraph and authorized copy location. If the site cannot supply the exact guide, continue the inventory and compatibility analysis. Leave rule decisions pending.
 
 ## Acceptance check
 
