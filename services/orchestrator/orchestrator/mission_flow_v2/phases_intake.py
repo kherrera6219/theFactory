@@ -442,6 +442,14 @@ async def _prepare_pm_intake(
         metadata["approved_sow_id"] = sow_id
         metadata["approved_sow_digest"] = approved_sow.get("digest")
     else:
+        knowledge_scope = str(metadata.get("knowledge_scope") or "organization").strip() or "organization"
+        knowledge_owner = str(metadata.get("knowledge_owner") or "default").strip() or "default"
+        existing_snap = metadata.get("knowledge_snapshot")
+        existing_snap_id = (
+            str(existing_snap.get("snapshot_id") or "").strip() or None
+            if isinstance(existing_snap, dict)
+            else None
+        )
         feature_contract = await _pkg().generate_pm_feature_contract(
             prompt=str(mission.prompt or ""),
             mission_type=mission_type,
@@ -453,6 +461,10 @@ async def _prepare_pm_intake(
             source_code=source_code,
             conversation_context=conversation_context,
             user_intent=user_intent,
+            mission_id=mission_id,
+            knowledge_snapshot_id=existing_snap_id,
+            knowledge_scope=knowledge_scope,
+            knowledge_owner=knowledge_owner,
         )
 
     ambiguity_score = feature_contract.get("ambiguity_score", 0.0)
@@ -506,6 +518,14 @@ async def _prepare_pm_intake(
                 "prior_ambiguity_score": ambiguity_score,
             },
         )
+        existing_snap = metadata.get("knowledge_snapshot")
+        if not isinstance(existing_snap, dict) and isinstance(feature_contract.get("knowledge_snapshot"), dict):
+            existing_snap = feature_contract["knowledge_snapshot"]
+        existing_snap_id = (
+            str(existing_snap.get("snapshot_id") or "").strip() or None
+            if isinstance(existing_snap, dict)
+            else None
+        )
         feature_contract = await _pkg().generate_pm_feature_contract(
             prompt=str(mission.prompt or ""),
             mission_type=mission_type,
@@ -516,6 +536,10 @@ async def _prepare_pm_intake(
             global_style_directives=getattr(mission, "global_style_directives", []),
             conversation_context=conversation_context,
             user_intent="finalize_plan",
+            mission_id=mission_id,
+            knowledge_snapshot_id=existing_snap_id,
+            knowledge_scope=str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
+            knowledge_owner=str(metadata.get("knowledge_owner") or "default").strip() or "default",
         )
         ambiguity_score = feature_contract.get("ambiguity_score", 0.0)
 
@@ -597,6 +621,9 @@ async def _prepare_pm_intake(
     metadata["feature_contract"] = feature_contract
     metadata["mission_charter"] = mission_charter
     metadata["risk_assessment"] = feature_contract.get("risk_assessment")
+    fc_snap = feature_contract.get("knowledge_snapshot")
+    if isinstance(fc_snap, dict) and fc_snap.get("snapshot_id"):
+        metadata["knowledge_snapshot"] = fc_snap
 
     if not _chain_event_exists(metadata, "MISSION_PM_INTAKE"):
         append_chain_event(
@@ -850,6 +877,9 @@ async def _prepare_ceo_delegation(
         **_mission_context(mission, metadata),
         "feature_contract": metadata.get("feature_contract"),
         "mission_charter": metadata.get("mission_charter"),
+        "knowledge_snapshot": metadata.get("knowledge_snapshot"),
+        "knowledge_scope": str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
+        "knowledge_owner": str(metadata.get("knowledge_owner") or "default").strip() or "default",
     }
     delegation = await _pkg().generate_ceo_delegation(
         mission_context=mission_context,

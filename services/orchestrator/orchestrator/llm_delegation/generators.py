@@ -152,6 +152,11 @@ async def generate_pm_feature_contract(
     workspace_aim: dict[str, Any] | None = None,
     workspace_chunks: list[dict[str, Any]] | None = None,
     language_maturity_summary: str | None = None,
+    knowledge_pack_service: Any = None,
+    knowledge_snapshot_id: str | None = None,
+    knowledge_scope: str = "organization",
+    knowledge_owner: str = "default",
+    mission_id: str | None = None,
 ) -> dict[str, Any]:
     recommendation = _pkg()._pm_recommendation()
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
@@ -194,6 +199,21 @@ async def generate_pm_feature_contract(
             change_order=change_order,
             prior_cost=prior_cost,
         )
+    from ..knowledge_pack_planning import assemble_planning_knowledge_context
+
+    knowledge_ctx = assemble_planning_knowledge_context(
+        query=prompt,
+        provider=provider,
+        model=model,
+        tier="planning",
+        scope=knowledge_scope,
+        owner=knowledge_owner,
+        language=str(requested_target_language or "general"),
+        agent_id="01",
+        snapshot_id=knowledge_snapshot_id,
+        mission_id=mission_id,
+        service=knowledge_pack_service,
+    )
     pm_prompt = _build_pm_feature_contract_prompt(
         prompt=prompt,
         mission_type=mission_type,
@@ -210,6 +230,7 @@ async def generate_pm_feature_contract(
         workspace_aim=workspace_aim,
         workspace_chunks=workspace_chunks,
         language_maturity_summary=language_maturity_summary,
+        knowledge_pack_block=knowledge_ctx.get("prompt_block", ""),
     )
     # The contract is where an unidentified product name becomes an
     # authoritative premise, so this is the one call that gets to look things
@@ -261,6 +282,15 @@ async def generate_pm_feature_contract(
         workspace_aim=workspace_aim,
     )
     _attach_grounding_provenance(normalized, parsed)
+    if knowledge_ctx.get("selected") or knowledge_ctx.get("snapshot_id"):
+        normalized["knowledge_snapshot"] = {
+            "snapshot_id": knowledge_ctx.get("snapshot_id"),
+            "pack_revisions": knowledge_ctx.get("pack_revisions") or {},
+            "selected_ids": [s["id"] for s in (knowledge_ctx.get("selected") or [])],
+            "omitted_ids": list(knowledge_ctx.get("omitted_ids") or []),
+            "total_tokens": int(knowledge_ctx.get("total_tokens") or 0),
+            "budget_tokens": int(knowledge_ctx.get("budget_tokens") or 0),
+        }
     if str(user_intent or "").strip().lower() == "finalize_plan":
         normalized["intake_status"] = "ready"
         normalized["ambiguity_score"] = min(float(normalized.get("ambiguity_score", 0.0)), 0.35)
@@ -416,8 +446,36 @@ async def generate_logic_clusters(
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
+    cluster_ctx = dict(mission_context) if isinstance(mission_context, dict) else {}
+    if not cluster_ctx.get("knowledge_pack_block"):
+        from ..knowledge_pack_planning import assemble_planning_knowledge_context
+
+        fc_snap = (
+            ((cluster_ctx.get("feature_contract") or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
+            if isinstance(cluster_ctx.get("feature_contract"), dict)
+            else None
+        )
+        k_ctx = assemble_planning_knowledge_context(
+            query=str(
+                (mission_contract.get("contract_summary") if isinstance(mission_contract, dict) else "")
+                or cluster_ctx.get("prompt")
+                or ""
+            ),
+            provider=provider,
+            model=model,
+            tier="planning",
+            scope=str(cluster_ctx.get("knowledge_scope") or "organization"),
+            owner=str(cluster_ctx.get("knowledge_owner") or "default"),
+            language=str(requested_target_language or "general"),
+            agent_id="02",
+            snapshot_id=cluster_ctx.get("knowledge_snapshot_id") or fc_snap,
+            service=cluster_ctx.get("knowledge_pack_service"),
+        )
+        if k_ctx.get("prompt_block"):
+            cluster_ctx["knowledge_pack_block"] = k_ctx["prompt_block"]
+
     prompt = _build_logic_clusters_prompt(
-        mission_context=mission_context,
+        mission_context=cluster_ctx,
         mission_contract=mission_contract,
         ceo_delegation=ceo_delegation,
         requested_target_language=requested_target_language,
@@ -510,8 +568,37 @@ async def generate_ceo_delegation(
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
+    deleg_ctx = dict(mission_context) if isinstance(mission_context, dict) else {}
+    if not deleg_ctx.get("knowledge_pack_block"):
+        from ..knowledge_pack_planning import assemble_planning_knowledge_context
+
+        fc_snap = (
+            ((deleg_ctx.get("feature_contract") or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
+            if isinstance(deleg_ctx.get("feature_contract"), dict)
+            else None
+        )
+        k_ctx = assemble_planning_knowledge_context(
+            query=str(
+                deleg_ctx.get("prompt")
+                or (deleg_ctx.get("feature_contract") or {}).get("summary", "")
+                if isinstance(deleg_ctx.get("feature_contract"), dict)
+                else deleg_ctx.get("prompt") or ""
+            ),
+            provider=provider,
+            model=model,
+            tier="planning",
+            scope=str(deleg_ctx.get("knowledge_scope") or "organization"),
+            owner=str(deleg_ctx.get("knowledge_owner") or "default"),
+            language=str(requested_target_language or "general"),
+            agent_id="02",
+            snapshot_id=deleg_ctx.get("knowledge_snapshot_id") or fc_snap,
+            service=deleg_ctx.get("knowledge_pack_service"),
+        )
+        if k_ctx.get("prompt_block"):
+            deleg_ctx["knowledge_pack_block"] = k_ctx["prompt_block"]
+
     prompt = _build_prompt(
-        mission_context=mission_context,
+        mission_context=deleg_ctx,
         recommended_provider=provider,
         recommended_model=model,
     )

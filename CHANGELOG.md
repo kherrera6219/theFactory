@@ -6,6 +6,25 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-21
+
+### Added
+- **Governed Knowledge Lake Ingestion & 96-Playbook Library (`V015`):**
+  - Additive PostgreSQL schema (`services/orchestrator/orchestrator/migrations/V015_knowledge_packs.sql`) with immutable `knowledge_*` tables preserving all legacy `mission_knowledge` rows and readers untouched.
+  - Curated 7-pack library (`knowledge/packs/phase-01`..`phase-07`, **96 playbooks**) cataloged in `docs/knowledge/README.md`, with offline previewer and acceptance verification (`scripts/preview_knowledge_pack.py`, `scripts/manage_knowledge_packs.py`).
+  - Full governance lifecycle (`stage` → `approve` exact digest → `publish` with generation locking → `rollback` / `revoke`), atomic `FOR UPDATE SKIP LOCKED` job leases (`state='leased'`) with expired-lease reclamation, and background `knowledge_pack_worker_loop` in `orchestrator/main.py`.
+  - Precomputed vector reuse (`EmbeddingReuseCache`) across Qdrant and Milvus with dimension fitting and read-back verification (`qdrant_store.point_exists`, `milvus_store.point_exists`), `qdrant_store.search_knowledge`, `ScopedResultCache`, and Qdrant → Milvus → PostgreSQL RRF hybrid retrieval via `POST /internal/knowledge-packs/query`.
+  - Snapshot-pinned planning context (`knowledge_pack_planning.py`) propagated end-to-end through `phases_intake.py`, `routes/internal.py`, PM intake, and CEO delegation before `FETCH`, plus Mission Control `/databases` **Knowledge Lake Packs** console (`KnowledgePacksPanel.tsx`) with scope/owner selectors, preview diff counts (`added`/`changed`/`unchanged`/`removed`), local-first cost disclosure, and sanitized `x-operator-id` forwarding from `api-gateway`.
+- **New Structured Documentation Framework:**
+  - Introduced task-oriented [`docs/HANDBOOK.md`](docs/HANDBOOK.md) as the primary navigation entry point, the 16-area [`docs/engineering-drafts/`](docs/engineering-drafts/) engineering reference set, the 7-guide [`docs/setup/`](docs/setup/README.md) source onboarding path, the [`docs/knowledge/README.md`](docs/knowledge/README.md) 96-playbook catalog, and CI-enforced metadata/link checks via `scripts/validate_documentation.py`.
+- **Verified Brownfield `7/7` & Gemini 4 Prompt Caching Proof:**
+  - Live strict brownfield modernization scorecard reached **`7/7` honest passes** (`docs/evidence/brownfield_benchmark_2026-12-21.json`).
+  - Confirmed Gemini 4 `systemInstruction` implicit prompt caching (`~80%–88.8%` cache hit rate) in live runs.
+
+### Fixed
+- **Knowledge Lake Worker, Sigma Handler & Intake Gaps (`GAP-KL-01`–`GAP-KL-05`):** Resolved `TypeError` when passing precomputed vectors to `qdrant_store.upsert_knowledge` and `milvus_store.upsert_knowledge`, replaced blocking `asyncio.run` inside active event loops with synchronous `vector_for_content`, prevented false divergence warnings on `pack-rev:*` Sigma events, fixed `workspace_indexer.py` scoped upsert, and aligned `KnowledgePacksPanel.tsx` preview diff count to `diff.changed`.
+- **Security, Dependency & CI Hardening:** Resolved CodeQL alerts `#652`–`#655`, applied 21 Dependabot upgrades (harmonized Python services, Next.js `16.5.3` / React `19.3.1` / Vitest `5.1.2`, and GitHub Actions), fixed documentation link/metadata validation, resolved `.cmd-palette-trigger` WCAG `label-content-name-mismatch` (`command-palette.tsx`), and aligned `tests/services/test_api_gateway_helpers_unit.py` with `_VAULT_MAX_BYTES = 24576`.
+
 ## [2.4.0] - 2026-12-20
 
 ### Added

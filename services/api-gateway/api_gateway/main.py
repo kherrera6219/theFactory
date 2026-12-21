@@ -2364,15 +2364,21 @@ async def _proxy_post_internal(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     timeout: float = 4.0,
+    extra_headers: dict[str, str] | None = None,
 ) -> Any:
     internal_key = _require_internal_service_api_key()
+    headers = {"x-api-key": internal_key}
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if k.lower() != "x-api-key" and v:
+                headers[k] = str(v)
     try:
         async with _create_internal_client(timeout=timeout) as client:
             response = await client.post(
                 f"{ORCHESTRATOR_URL}{path}",
                 json=json_body,
                 params=params,
-                headers={"x-api-key": internal_key},
+                headers=headers,
             )
     except httpx.RequestError as exc:
         LOGGER.warning("orchestrator internal mutation failed for %s: %s", path, exc)
@@ -2609,4 +2615,166 @@ async def trigger_gateway_backup(
 ) -> dict[str, Any]:
     _require_admin_access(x_api_key=x_api_key, authorization=authorization)
     return await _proxy_post_internal("/internal/maintenance/backup")
+
+
+# ---------------------------------------------------------------------------
+# Knowledge Lake Pack Management Proxies (Step 5)
+# ---------------------------------------------------------------------------
+
+
+def _operator_header_from_auth(
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+    role: str = "admin",
+) -> dict[str, str]:
+    """Derive a sanitized x-operator-id header without ever forwarding secrets."""
+    import re
+
+    bearer_token = _extract_bearer_token(authorization)
+    if bearer_token:
+        try:
+            claims = _decode_oidc_token(bearer_token)
+            raw_id = str(claims.get("email") or claims.get("sub") or "").strip()
+            cleaned = re.sub(r"[^A-Za-z0-9_.@:-]", "", raw_id)[:128].strip()
+            if cleaned:
+                return {"x-operator-id": cleaned}
+        except HTTPException:
+            pass
+    fallback = "gateway-admin" if role == "admin" else "gateway-reader"
+    return {"x-operator-id": fallback}
+
+
+@app.get("/v1/knowledge-packs")
+async def list_knowledge_packs_proxy(
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_get_internal("/internal/knowledge-packs")
+
+
+@app.get("/v1/knowledge-packs/{pack_name}/revisions")
+async def get_knowledge_pack_revisions_proxy(
+    pack_name: str,
+    scope: str = Query(default="organization"),
+    owner: str = Query(default="default"),
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_get_internal(
+        f"/internal/knowledge-packs/{pack_name}/revisions",
+        params={"scope": scope, "owner": owner},
+    )
+
+
+@app.post("/v1/knowledge-packs/preview")
+async def preview_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal("/internal/knowledge-packs/preview", json_body=payload, timeout=15.0)
+
+
+@app.post("/v1/knowledge-packs/stage")
+async def stage_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/stage",
+        json_body=payload,
+        timeout=30.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
+@app.post("/v1/knowledge-packs/approve")
+async def approve_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/approve",
+        json_body=payload,
+        timeout=15.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
+@app.post("/v1/knowledge-packs/publish")
+async def publish_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/publish",
+        json_body=payload,
+        timeout=30.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
+@app.post("/v1/knowledge-packs/query")
+async def query_knowledge_packs_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal("/internal/knowledge-packs/query", json_body=payload, timeout=15.0)
+
+
+@app.post("/v1/knowledge-packs/rollback")
+async def rollback_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/rollback",
+        json_body=payload,
+        timeout=15.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
+@app.post("/v1/knowledge-packs/revoke")
+async def revoke_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/revoke",
+        json_body=payload,
+        timeout=15.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
+@app.post("/v1/knowledge-packs/jobs/process")
+async def process_knowledge_pack_jobs_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/jobs/process",
+        json_body=payload,
+        timeout=60.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
 

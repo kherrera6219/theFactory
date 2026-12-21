@@ -93,6 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     p_st = sub.add_parser("status", help="List registered packs and pending jobs.")
     p_st.add_argument("--revision-id", default=None)
 
+    p_jobs = sub.add_parser("process-jobs", help="Process queued/retryable mirror jobs.")
+    p_jobs.add_argument("--revision-id", default=None)
+    p_jobs.add_argument("--limit", type=int, default=50)
+
     args = parser.parse_args(argv)
     service, pool_opened = _make_service()
     try:
@@ -148,6 +152,16 @@ def main(argv: list[str] | None = None) -> int:
                 revision_id=args.revision_id,
                 operator_id=args.operator,
                 reason=args.reason,
+            )
+        elif args.command == "process-jobs":
+            from orchestrator.knowledge_pack_worker import process_pending_jobs
+
+            settings = load_settings()
+            result = process_pending_jobs(
+                service.store,
+                settings=settings,
+                revision_id=args.revision_id,
+                limit=args.limit,
             )
         else:
             result = {

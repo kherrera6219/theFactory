@@ -4,7 +4,7 @@ import hashlib
 import json
 from typing import Any
 
-from .knowledge_embeddings import payload_embedding_metadata, vector_for_content
+from .knowledge_embeddings import _fit_dimensions, payload_embedding_metadata, vector_for_content
 from .settings import Settings
 
 try:
@@ -188,16 +188,23 @@ def upsert_knowledge(
     knowledge_id: str,
     content: dict[str, Any],
     created_at: str,
+    *,
+    vector: list[float] | None = None,
 ) -> None:
     ensure_collection(settings)
     client = _client(settings)
     timeout = _rpc_timeout(settings)
+    fitted_vector = (
+        _fit_dimensions(list(vector), settings.milvus_vector_size)
+        if vector is not None
+        else _vector_for_content(settings, mission_id, knowledge_id, content)
+    )
     upsert_kwargs: dict[str, Any] = {
         "collection_name": settings.milvus_collection,
         "data": [
             {
                 "id": _point_id(mission_id, knowledge_id),
-                "vector": _vector_for_content(settings, mission_id, knowledge_id, content),
+                "vector": fitted_vector,
                 "mission_id": mission_id,
                 "knowledge_id": knowledge_id,
                 "content": _compact_milvus_content(content),
@@ -209,6 +216,31 @@ def upsert_knowledge(
     if timeout is not None:
         upsert_kwargs["timeout"] = timeout
     client.upsert(**upsert_kwargs)
+
+
+def point_exists(settings: Settings, mission_id: str, knowledge_id: str) -> bool:
+    """Return True if the record can be read back from Milvus."""
+    if not settings.milvus_enabled:
+        return False
+    ensure_collection(settings)
+    client = _client(settings)
+    timeout = _rpc_timeout(settings)
+    query_kwargs: dict[str, Any] = {
+        "collection_name": settings.milvus_collection,
+        "filter": (
+            f'mission_id == "{_escape_filter_value(mission_id)}" '
+            f'and knowledge_id == "{_escape_filter_value(knowledge_id)}"'
+        ),
+        "output_fields": ["knowledge_id"],
+        "limit": 1,
+    }
+    if timeout is not None:
+        query_kwargs["timeout"] = timeout
+    try:
+        rows = client.query(**query_kwargs)
+    except Exception:
+        return False
+    return bool(rows)
 
 
 def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:
@@ -255,7 +287,7 @@ def search_knowledge(
     limit = max(1, min(int(top_k or 5), 50))
     search_kwargs: dict[str, Any] = {
         "collection_name": settings.milvus_collection,
-        "data": [query_vector],
+        "data": [_fit_dimensions(list(query_vector), settings.milvus_vector_size)],
         "limit": limit,
         "output_fields": ["mission_id", "knowledge_id", "content", "created_at"],
     }

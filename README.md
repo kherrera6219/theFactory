@@ -4,14 +4,15 @@
 
 **Build, change and port software from a reviewed statement of work.**
 
-Import a ZIP or start with a request. Review the scope, choose a model provider and inspect the generated files and test evidence before accepting delivery. The v2.4.0 registry defines 70 roles and 20 target languages.
+Import a ZIP or start with a request. Review the scope, choose a model provider and inspect the generated files and test evidence before accepting delivery. The v2.5.0 registry defines 70 roles, 20 target languages, and a governed 96-playbook Knowledge Lake.
 
-[![Release](https://img.shields.io/badge/release-v2.4.0-7c3aed)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v2.5.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
 [![Security](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml)
 [![Coverage](https://img.shields.io/badge/coverage%20gate-80%25%2B-2563eb)](docs/TESTING_QUALITY_GATES.md)
 [![Agents](https://img.shields.io/badge/agents-70%20zero--idle-0d9488)](#the-70-agent-fleet--4-tier-model-routing)
 [![Languages](https://img.shields.io/badge/languages-20%20verified-0d9488)](docs/LANGUAGE_MATURITY.md)
+[![Knowledge Lake](https://img.shields.io/badge/Knowledge%20Lake-96%20playbooks%20%C2%B7%207%20packs-0284c7)](#governed-knowledge-lake--96-playbook-library)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)](pyproject.toml)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -20,13 +21,13 @@ Import a ZIP or start with a request. Review the scope, choose a model provider 
 
 <br/>
 
-**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
+**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--96-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
 
 <br/>
 
-<img src="docs/screenshots/16-mission-detail.png" alt="theFactory Mission Control v2.4.0 showing a delivered C brownfield repair mission with live token ticker, expanded role activation, and honest verification status" width="920">
+<img src="docs/screenshots/16-mission-detail.png" alt="theFactory Mission Control showing a delivered C brownfield repair mission with live token ticker, expanded role activation, and honest verification status" width="920">
 
-<sub>Mission Control <code>v2.4.0</code> — Live progress, token &amp; thinking-token telemetry, on-demand expanded roles, and honest verification badges.</sub>
+<sub>Mission Control — Live progress, token &amp; thinking-token telemetry, on-demand expanded roles, and honest verification badges (<code>v2.5.0</code> adds the Knowledge Lake Packs console on <code>/databases</code>).</sub>
 
 </div>
 
@@ -43,7 +44,7 @@ Most AI coding tools optimize for single-file autocomplete. **theFactory** is en
 - **Autonomous self-repair & honest verification** — Failed builds diagnose root causes, apply targeted multi-file fixes while retaining strictly error-reducing partial progress, and escalate cleanly to PM Chat with selectable recovery options when human judgment is needed.
 - **Deployment choices** — Run the service stack locally with Docker and select a provider. Provider calls can incur charges and transmit selected content. Review [data flows](docs/engineering-drafts/DATA_FLOWS.md) before importing private source.
 
-| Dimension | Typical AI Code Assistant | theFactory `v2.4.0` |
+| Dimension | Typical AI Code Assistant | theFactory `v2.5.0` |
 |---|---|---|
 | **Workflow** | Ad-hoc prompt → edit loop | 11-phase idempotent state machine (`Mission Flow v2`) + 7-phase Smelt Cycle |
 | **Scoping** | Implicit chat context | Pinned, editable SOW feature contract with acceptance criteria & spend cap |
@@ -76,7 +77,7 @@ The results below describe specific runs. See [benchmark methodology](docs/engin
 ### Option A — Windows Desktop App (Recommended)
 
 1. Start Docker Desktop with Linux containers. Use a trusted installer for the intended release or follow the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
-2. For v2.4.0, run `theFactory-MissionControl-Setup-2.4.0.exe`. Complete first-run setup with an approved provider key.
+2. For v2.5.0, run `theFactory-MissionControl-Setup-2.5.0.exe`. Complete first-run setup with an approved provider key.
 3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/engineering-drafts/OPERATE.md#first-mission).
 
 > [!TIP]
@@ -108,6 +109,29 @@ make up-condensed
 ```
 
 Open **[http://localhost:3100](http://localhost:3100)** once containers report healthy.
+
+---
+
+## Governed Knowledge Lake & 96-Playbook Library
+
+theFactory `v2.5.0` introduces an additive, immutable **Knowledge Lake Pack** system (`V015_knowledge_packs.sql`) alongside the existing `mission_knowledge` store. All **96 curated engineering playbooks** live inside the repository across **7 versioned packs** and follow a strict local-first review workflow before agents can retrieve them.
+
+| Pack | Focus | Playbooks |
+|---|---|---:|
+| **`phase-01`** | Planning, user stories, metrics, boundaries & acceptance | `12` |
+| **`phase-02`** | Build reliability, TypeScript/Vite/Phaser, Docker & recovery | `12` |
+| **`phase-03`** | Vector retrieval (Qdrant/Milvus/Neo4j), provenance & prompt caching | `8` |
+| **`phase-04`** | Legacy modernization & migration playbooks | `17` |
+| **`phase-05`** | Enterprise engineering, security & compliance | `15` |
+| **`phase-06`** | Product design, UX & entertainment | `19` |
+| **`phase-07`** | Additional specialist languages | `13` |
+
+- **Governed publication lifecycle:** `preview` (offline, 0 DB writes, `$0.00`) → `stage` draft → `approve` exact SHA-256 digest → `publish` with optimistic generation locking, plus `rollback` and instant `revoke` (bumps `auth_epoch` and flags pinned mission snapshots).
+- **Durable multi-store mirroring:** Background worker claims jobs atomically with `FOR UPDATE SKIP LOCKED` (`state='leased'`), reclaims expired leases, reuses precomputed vectors via `EmbeddingReuseCache` across Qdrant and Milvus, and verifies read-back before marking jobs `verified`.
+- **Hybrid failover & snapshot pinning:** Retrieval serves through `ScopedResultCache` and Qdrant → Milvus → PostgreSQL RRF fallback. PM intake and CEO delegation pin an immutable `knowledge_snapshot` prior to `FETCH`, injecting complete playbooks without mid-document clipping.
+- **Operator UI:** Manage packs, scope (`organization` / `project`), owner, preview diffs, revisions, mirror jobs, and test queries from **Mission Control → `/databases`**.
+
+Browse all 96 playbooks in [`docs/knowledge/README.md`](docs/knowledge/README.md) or inspect the architecture in [`knowledge/INGESTION_DESIGN.md`](knowledge/INGESTION_DESIGN.md).
 
 ---
 
@@ -283,7 +307,7 @@ SANDBOX_SECURITY_FLAGS: tuple[str, ...] = (
 
 ## Mission Control Operator Console
 
-Available as both the standalone Windows desktop app and web console at `http://localhost:3100`. All screenshots below were captured live from `v2.4.0`.
+Available as both the standalone Windows desktop app and web console at `http://localhost:3100`. Screenshots below reflect the core Mission Control UI views (captured on `v2.4.0`; `v2.5.0` extends `/databases` with the Knowledge Lake Packs console).
 
 <table>
   <tr>
@@ -369,6 +393,9 @@ Available as both the standalone Windows desktop app and web console at `http://
 | `make sweep` | Schema, health, readiness, and metrics debug sweep. |
 | `make sandbox-images` | Build digest-pinned offline test-runner images for all 20 languages. |
 | `python scripts/manage_topology.py --status` | Inspect active topology and container census. |
+| `python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-01` | Offline Knowledge Lake pack validation & diff preview (`0` DB writes, `$0.00`). |
+| `python scripts/manage_knowledge_packs.py --help` | Stage, approve, publish, rollback, revoke, and drain Knowledge Lake mirror jobs. |
+| `python scripts/validate_documentation.py` | Verify documentation metadata headers, internal links, and diagram sets. |
 | `python scripts/run_brownfield_benchmark.py --mode offline` | Validate the 7-project MIT brownfield corpus offline. |
 | `python scripts/test_20_languages_verification.py` | Functional verification across all 20 language toolchains. |
 | `python scripts/test_all_agents_validation.py` | Validate lifecycle and telemetry across all 70 agents. |
@@ -377,10 +404,23 @@ Available as both the standalone Windows desktop app and web console at `http://
 
 ## Documentation Index
 
+### Structured Documentation Framework
+
+theFactory now uses a **task-oriented, CI-validated documentation framework** designed so operators, evaluators, contributors, and AI agents share a single verified source of truth:
+
+- **[`docs/HANDBOOK.md`](docs/HANDBOOK.md)** — Primary entry point organized by operator task (*"I want to…"*) and a 17-area engineering reference matrix.
+- **[`docs/engineering-drafts/`](docs/engineering-drafts/)** — Modular, source-anchored guides covering installation, operation, architecture, 70 roles, routing, data flows, security, benchmarks, configuration, and troubleshooting.
+- **[`docs/setup/README.md`](docs/setup/README.md)** — Linear 7-guide onboarding path from fresh clone and secrets through stack verification and Windows packaging.
+- **[`docs/knowledge/README.md`](docs/knowledge/README.md)** — Catalog of all 96 Knowledge Lake playbooks sharing one Markdown source with the pack importer.
+- **Automated quality gate** — `scripts/validate_documentation.py` runs in CI to validate metadata headers, internal Markdown links, docstring coverage, migration guides, and architecture diagrams.
+
+### Core Guides
+
 | Guide | Description |
 |---|---|
 | [**Engineering handbook**](docs/HANDBOOK.md) | Choose a task, review architecture, follow a mission or troubleshoot an installation |
 | [**`docs/setup/README.md`**](docs/setup/README.md) | Step-by-step setup guide from GitHub clone to first mission |
+| [**`docs/knowledge/README.md`**](docs/knowledge/README.md) | Catalog of all 96 curated Knowledge Lake playbooks across 7 packs |
 | [**`docs/ARCHITECTURE.md`**](docs/ARCHITECTURE.md) | System architecture, data stores, and service boundaries |
 | [**`docs/MISSION_FLOW_V2.md`**](docs/MISSION_FLOW_V2.md) | 11-phase lifecycle state machine & recovery semantics |
 | [**`docs/LANGUAGE_MATURITY.md`**](docs/LANGUAGE_MATURITY.md) | 20-language live verification & maturity scorecard |
@@ -388,7 +428,7 @@ Available as both the standalone Windows desktop app and web console at `http://
 | [**`docs/TESTING_QUALITY_GATES.md`**](docs/TESTING_QUALITY_GATES.md) | Test suites, coverage thresholds, and CI gates |
 | [**`docs/ELECTRON_INSTALLER.md`**](docs/ELECTRON_INSTALLER.md) | Windows desktop app packaging, TLS certs & upgrade guide |
 | [**`docs/DOCUMENTATION_INDEX.md`**](docs/DOCUMENTATION_INDEX.md) | Complete index of specs, runbooks, and evidence reports |
-| [**`CHANGELOG.md`**](CHANGELOG.md) | Release notes through `v2.4.0` |
+| [**`CHANGELOG.md`**](CHANGELOG.md) | Release notes through `v2.5.0` |
 
 ---
 

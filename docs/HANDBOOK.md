@@ -1,11 +1,11 @@
 # theFactory engineering handbook
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.21
+Last updated: 2026-12-21
 Status: Reference
 Audience: Evaluators, operators, contributors and maintainers
 
-**v2.4.0 · Source baseline `24ea79b0`** · [Repository](../README.md) · [Full catalog](DOCUMENTATION_INDEX.md) · [Review status](engineering-drafts/REVIEW.md)
+**v2.5.0** · [Repository](../README.md) · [Full catalog](DOCUMENTATION_INDEX.md) · [Review status](engineering-drafts/REVIEW.md)
 
 theFactory turns a request or a repository snapshot into a scoped software project. Review what the Product Manager proposes, approve a statement of work, monitor the build and inspect the delivered files. A blocked mission preserves a decision point. The operator decides whether to authorize more work or accept the result.
 
@@ -46,10 +46,11 @@ theFactory turns a request or a repository snapshot into a scoped software proje
 | 10 · Deployment | [Windows packaging](setup/06-windows-desktop-build-and-install.md) | [Stack profiles](setup/04-launch-and-verify-stack.md) |
 | 11 · Operations | [Health and recovery](engineering-drafts/OPERATIONS.md) | [Operations runbook](OPERATIONS_RUNBOOK.md) |
 | 12 · Testing | [Quality gates](TESTING_QUALITY_GATES.md) | [Independent acceptance worksheet](engineering-drafts/QUALIFICATION.md) |
-| 13 · Benchmarks | [Evaluation method](engineering-drafts/BENCHMARKS.md) | [Dated scorecard](evidence/brownfield_benchmark_2026-12-18.json) |
+| 13 · Benchmarks | [Evaluation method](engineering-drafts/BENCHMARKS.md) | [Dated scorecard](evidence/brownfield_benchmark_2026-12-21.json) |
 | 14 · Troubleshooting | [Symptom guide](engineering-drafts/TROUBLESHOOTING.md) | [Error codes](ERROR_CODES.md) |
 | 15 · Configuration | [Configuration guide](engineering-drafts/CONFIGURATION.md) | [Environment variables](engineering-drafts/ENVIRONMENT.md) |
 | 16 · Decisions | [Governing decisions](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | [Design traceability](DESIGN_TRACEABILITY.md) |
+| 17 · Knowledge Lake | [96 playbooks](knowledge/README.md) | [Ingestion design](../knowledge/INGESTION_DESIGN.md) |
 
 ## Evidence and maintenance
 

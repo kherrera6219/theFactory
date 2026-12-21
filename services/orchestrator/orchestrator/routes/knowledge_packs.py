@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,9 +20,12 @@ from ..knowledge_pack_service import (
     PackValidationError,
     PostgresKnowledgePackStore,
 )
+from ..knowledge_pack_worker import ScopedResultCache
 from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
 
 router = APIRouter(prefix="/internal/knowledge-packs", tags=["knowledge-packs"])
+_RESULT_CACHE = ScopedResultCache()
+_SAFE_OPERATOR_RE = re.compile(r"[^A-Za-z0-9_.@:-]")
 
 
 def _build_service(request: Request) -> KnowledgePackService:
@@ -70,7 +74,13 @@ def _handle_domain_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail=f"Knowledge pack error: {type(exc).__name__}")
 
 
-def _actor_id(auth: AuthContext | Any) -> str:
+def _actor_id(auth: AuthContext | Any, request: Request | None = None) -> str:
+    if request is not None:
+        raw = str(request.headers.get("x-operator-id") or "").strip()
+        if raw:
+            cleaned = _SAFE_OPERATOR_RE.sub("", raw)[:128].strip()
+            if cleaned:
+                return cleaned
     subject = getattr(auth, "subject", None) or getattr(auth, "actor", None)
     return str(subject or "operator").strip() or "operator"
 
@@ -166,7 +176,7 @@ def stage_knowledge_pack(
             body.pack_name,
             scope=body.scope,
             owner=body.owner,
-            operator_id=_actor_id(auth),
+            operator_id=_actor_id(auth, request),
             idempotency_key=body.idempotency_key,
             expected_digest=body.expected_digest,
             expected_generation=body.expected_generation,
@@ -185,7 +195,7 @@ def approve_knowledge_pack(
     try:
         return service.approve(
             import_id=body.import_id,
-            approver_id=_actor_id(auth),
+            approver_id=_actor_id(auth, request),
             expected_digest=body.expected_digest,
         )
     except Exception as exc:  # noqa: BLE001
@@ -202,7 +212,7 @@ def publish_knowledge_pack(
     try:
         return service.publish(
             import_id=body.import_id,
-            publisher_id=_actor_id(auth),
+            publisher_id=_actor_id(auth, request),
             expected_generation=body.expected_generation,
             expected_digest=body.expected_digest,
             policy=body.policy,
@@ -217,17 +227,40 @@ def query_knowledge_packs(
     request: Request,
     _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
+    from ..knowledge_pack_worker import (
+        _build_default_milvus_search,
+        _build_default_qdrant_search,
+        hybrid_query_packs,
+    )
+
+    settings = getattr(request.app.state, "settings", None)
     service = _build_service(request)
     try:
-        return service.query(
-            body.query,
+        if body.review_import_id:
+            return service.query(
+                body.query,
+                scope=body.scope,
+                owner=body.owner,
+                language=body.language,
+                agent_id=body.agent_id,
+                top_k=body.top_k,
+                snapshot_id=body.snapshot_id,
+                review_import_id=body.review_import_id,
+            )
+        return hybrid_query_packs(
+            service,
+            query=body.query,
             scope=body.scope,
             owner=body.owner,
             language=body.language,
             agent_id=body.agent_id,
             top_k=body.top_k,
             snapshot_id=body.snapshot_id,
-            review_import_id=body.review_import_id,
+            qdrant_search=_build_default_qdrant_search(settings),
+            milvus_search=_build_default_milvus_search(settings),
+            qdrant_available=bool(getattr(settings, "qdrant_enabled", False)) if settings else False,
+            milvus_available=bool(getattr(settings, "milvus_enabled", False)) if settings else False,
+            result_cache=_RESULT_CACHE,
         )
     except Exception as exc:  # noqa: BLE001
         raise _handle_domain_error(exc) from exc
@@ -245,7 +278,7 @@ def rollback_knowledge_pack(
             pack_key=body.pack_key,
             target_revision_id=body.target_revision_id,
             expected_generation=body.expected_generation,
-            operator_id=_actor_id(auth),
+            operator_id=_actor_id(auth, request),
             reason=body.reason,
         )
     except Exception as exc:  # noqa: BLE001
@@ -264,8 +297,63 @@ def revoke_knowledge_pack(
             pack_key=body.pack_key,
             doc_version_id=body.doc_version_id,
             revision_id=body.revision_id,
-            operator_id=_actor_id(auth),
+            operator_id=_actor_id(auth, request),
             reason=body.reason,
         )
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_domain_error(exc) from exc
+
+
+class ProcessJobsRequest(BaseModel):
+    revision_id: str | None = Field(default=None, max_length=128)
+    limit: int = Field(default=50, ge=1, le=500)
+
+
+@router.get("/{pack_name}/revisions")
+def get_knowledge_pack_revisions(
+    pack_name: str,
+    request: Request,
+    scope: str = "organization",
+    owner: str = "default",
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    from ..knowledge_pack_service import _store_status_summary, make_pack_key
+
+    service = _build_service(request)
+    try:
+        pack_key = make_pack_key(scope, owner, pack_name)
+        pack = service.store.get_pack(pack_key)
+        revisions = service.store.list_revisions(pack_key) if pack else []
+        active_rev_id = pack.get("active_revision_id") if pack else None
+        jobs = service.store.list_jobs(revision_id=active_rev_id) if active_rev_id else []
+        return {
+            "pack_key": pack_key,
+            "pack": pack,
+            "revisions": revisions,
+            "store_status": _store_status_summary(jobs),
+            "jobs": jobs,
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_domain_error(exc) from exc
+
+
+@router.post("/jobs/process")
+def process_knowledge_pack_jobs(
+    body: ProcessJobsRequest,
+    request: Request,
+    _auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    from ..knowledge_pack_worker import process_pending_jobs
+
+    settings = getattr(request.app.state, "settings", None)
+    service = _build_service(request)
+    try:
+        stats = process_pending_jobs(
+            service.store,
+            settings=settings,
+            revision_id=body.revision_id,
+            limit=body.limit,
+        )
+        return {"revision_id": body.revision_id, **stats}
     except Exception as exc:  # noqa: BLE001
         raise _handle_domain_error(exc) from exc

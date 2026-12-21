@@ -302,6 +302,39 @@ def _langgraph_runtime_payload(app: FastAPI) -> dict[str, Any]:
         ),
     }
 
+async def knowledge_pack_worker_loop(app: FastAPI) -> None:
+    """Periodically drain queued and retryable Knowledge Lake mirror jobs."""
+    from .knowledge_pack_service import PostgresKnowledgePackStore  # noqa: PLC0415
+    from .knowledge_pack_worker import process_pending_jobs  # noqa: PLC0415
+
+    while True:
+        try:
+            settings = app.state.settings
+            interval = max(
+                5.0,
+                float(getattr(settings, "knowledge_pack_worker_interval_seconds", 15.0) or 15.0),
+            )
+            await asyncio.sleep(interval)
+            if not getattr(settings, "knowledge_packs_enabled", True):
+                continue
+            _, db_ready = await ensure_runtime_ready(app)
+            if not db_ready:
+                continue
+            stats = await asyncio.to_thread(
+                process_pending_jobs,
+                PostgresKnowledgePackStore(),
+                settings=settings,
+                limit=25,
+                worker_id="orchestrator-bg-worker",
+            )
+            if stats.get("processed", 0) > 0:
+                LOGGER.info("knowledge_pack_worker_loop processed batch: %s", stats)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("knowledge pack worker loop iteration failed")
+
+
 async def knowledge_lake_refresh_loop(app: FastAPI) -> None:
     """Periodically refresh bootstrap docs for all supported languages in the knowledge lake."""
     from .is_agent import _KNOWLEDGE_LAKE_ID, SUPPORTED_LANGUAGES, run_fetch_phase  # noqa: PLC0415
@@ -355,6 +388,41 @@ async def _handle_sigma_knowledge_ready(message: dict[str, Any]) -> None:
 
     if not mission_id:
         LOGGER.debug("Sigma knowledge_ready event without mission_id; ignoring")
+        return
+
+    if mission_id.startswith("pack-rev:"):
+        revision_id = mission_id.split("pack-rev:", 1)[1].strip()
+        if not revision_id:
+            LOGGER.debug("Sigma knowledge_ready pack-rev event without revision_id; ignoring")
+            return
+
+        def _revision_exists(rev_id: str) -> bool:
+            from .storage_core import get_connection  # noqa: PLC0415
+
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT 1 FROM knowledge_revisions WHERE revision_id = %s LIMIT 1",
+                        (rev_id,),
+                    )
+                    return cur.fetchone() is not None
+
+        exists = False
+        try:
+            exists = await asyncio.to_thread(_revision_exists, revision_id)
+        except Exception as exc:
+            LOGGER.debug("Sigma pack-rev check failed for %s: %s", revision_id, exc)
+        if exists:
+            LOGGER.info(
+                "Sigma knowledge_ready confirmed: pack revision=%s languages=%s present in knowledge_revisions",
+                revision_id,
+                languages,
+            )
+        else:
+            LOGGER.warning(
+                "Sigma knowledge_ready received for pack revision=%s but no row found in knowledge_revisions",
+                revision_id,
+            )
         return
 
     settings = app.state.settings
@@ -667,6 +735,7 @@ async def lifespan(app: FastAPI):
     app.state.self_heal_task = asyncio.create_task(runtime_self_heal_loop(app))
     app.state.agent_heartbeat_task = asyncio.create_task(agent_heartbeat_loop(app))
     app.state.knowledge_refresh_task = asyncio.create_task(knowledge_lake_refresh_loop(app))
+    app.state.knowledge_pack_worker_task = asyncio.create_task(knowledge_pack_worker_loop(app))
     app.state.stale_consumer_reap_task = asyncio.create_task(stale_consumer_reap_loop(app))
     app.state.protocol_bus_consumer_task = asyncio.create_task(
         protocol_bus_consumer_loop(app)
@@ -691,6 +760,12 @@ async def lifespan(app: FastAPI):
         knowledge_refresh_task.cancel()
         with suppress(asyncio.CancelledError):
             await knowledge_refresh_task
+
+    knowledge_pack_worker_task = getattr(app.state, "knowledge_pack_worker_task", None)
+    if knowledge_pack_worker_task is not None:
+        knowledge_pack_worker_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await knowledge_pack_worker_task
 
     stale_consumer_reap_task = getattr(app.state, "stale_consumer_reap_task", None)
     if stale_consumer_reap_task is not None:

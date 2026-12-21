@@ -414,10 +414,10 @@ export function CommandPaletteTrigger() {
     document.dispatchEvent(new Event("command-palette-open"));
   }
   return (
-    <button type="button" className="cmd-palette-trigger" onClick={open} aria-label="Open command palette (Ctrl+K)">
+    <button type="button" className="cmd-palette-trigger" onClick={open} aria-label="Search… (Open command palette, Ctrl+K)">
       <span className="cmd-palette-trigger-icon" aria-hidden="true">⌕</span>
       <span className="cmd-palette-trigger-label">Search…</span>
-      <kbd className="cmd-palette-trigger-badge">Ctrl+K</kbd>
+      <kbd className="cmd-palette-trigger-badge" aria-hidden="true">Ctrl+K</kbd>
     </button>
   );
 }

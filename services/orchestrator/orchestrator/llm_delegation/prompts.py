@@ -108,10 +108,14 @@ def _build_prompt(
     if style_directives:
         style_note = f"\nTEAM STYLE DIRECTIVES: {'; '.join(style_directives)}. Ensure these are propagated to all assigned pod managers and specialists."
 
+    pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
+    knowledge_note = f"\n{pack_block}\n" if pack_block else ""
+
     return (
         "You are AGENT-02-CEO in a strict chain-of-command runtime. Act as a strategic executive.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         "Return only JSON with keys: pod_manager_agent_id, specialist_agent_id, rationale.\n\n"
+        f"{knowledge_note}"
         f"Mission type: {mission_type}\n"
         f"Target language: {language}\n"
         f"Strategic guidance: {strategy}{complexity_note}{risk_note}{style_note}\n\n"
@@ -349,6 +353,7 @@ def _build_pm_feature_contract_prompt(
     workspace_aim: dict[str, Any] | None = None,
     workspace_chunks: list[dict[str, Any]] | None = None,
     language_maturity_summary: str | None = None,
+    knowledge_pack_block: str = "",
 ) -> str:
     safe_prompt, _prompt_truncated, _orig_chars = _clean_prompt_with_truncation_notice(
         prompt, max_length=64_000
@@ -429,6 +434,8 @@ def _build_pm_feature_contract_prompt(
     if language_maturity_summary:
         maturity_context = f"\n{language_maturity_summary.strip()}\n\n"
 
+    pack_context = f"\n{knowledge_pack_block.strip()}\n\n" if str(knowledge_pack_block or "").strip() else ""
+
     conversation_context_text = ""
     if isinstance(conversation_context, dict) and conversation_context:
         conversation_context_text = (
@@ -459,7 +466,7 @@ def _build_pm_feature_contract_prompt(
         f"User intent: {safe_user_intent}\n"
         "Requested target language: "
         f"{_clean_text(requested_target_language or 'auto', max_length=32).lower()}\n"
-        f"{docs_context}{style_context}"
+        f"{pack_context}{docs_context}{style_context}"
         f"Operator request: {safe_prompt}\n"
         f"{conversation_context_text}"
         f"{aim_context}{chunks_context}{maturity_context}"
@@ -1101,10 +1108,13 @@ def _build_logic_clusters_prompt(
         "  - REDUCE_DEPENDENCIES: include a dependency_absorption cluster.\n"
     )
     risk_context = _format_upstream_risks(mission_context)
+    pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
+    knowledge_note = f"\n{pack_block}\n" if pack_block else ""
     return (
         "You are AGENT-02-CEO. Decompose this mission contract into logic clusters.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         "Return only JSON. No markdown, prose, or code fences.\n\n"
+        f"{knowledge_note}"
         f"Mission type: {mission_type}\n"
         f"Requested target language: {safe_language}\n"
         f"Mission summary: {contract_summary}\n"

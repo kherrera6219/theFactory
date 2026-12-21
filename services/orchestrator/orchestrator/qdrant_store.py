@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from .knowledge_embeddings import payload_embedding_metadata, vector_for_content
+from .knowledge_embeddings import _fit_dimensions, payload_embedding_metadata, vector_for_content
 from .settings import Settings
 from .storage_core import factory_json_dumps
 
@@ -164,11 +164,17 @@ def upsert_knowledge(
     knowledge_id: str,
     content: dict[str, Any],
     created_at: str,
+    *,
+    vector: list[float] | None = None,
 ) -> None:
     ensure_collection(settings)
 
     point_id = _point_id(mission_id, knowledge_id)
-    vector = _vector_for_content(settings, mission_id, knowledge_id, content)
+    fitted_vector = (
+        _fit_dimensions(list(vector), settings.qdrant_vector_size)
+        if vector is not None
+        else _vector_for_content(settings, mission_id, knowledge_id, content)
+    )
     payload = {
         "mission_id": mission_id,
         "knowledge_id": knowledge_id,
@@ -184,12 +190,80 @@ def upsert_knowledge(
             "points": [
                 {
                     "id": point_id,
-                    "vector": vector,
+                    "vector": fitted_vector,
                     "payload": payload,
                 }
             ]
         },
     )
+
+
+def point_exists(settings: Settings, mission_id: str, knowledge_id: str) -> bool:
+    """Return True if the deterministic point ID can be read back from Qdrant."""
+    if not settings.qdrant_enabled:
+        return False
+    ensure_collection(settings)
+    point_id = _point_id(mission_id, knowledge_id)
+    try:
+        resp = _request_json(
+            settings,
+            "GET",
+            f"/collections/{settings.qdrant_collection}/points/{point_id}",
+        )
+    except Exception:
+        return False
+    result = resp.get("result")
+    return isinstance(result, dict) and bool(result.get("id"))
+
+
+def search_knowledge(
+    settings: Settings,
+    query_vector: list[float],
+    *,
+    mission_id: str | None = None,
+    top_k: int = 5,
+) -> list[dict[str, Any]]:
+    """Cosine vector search over the mirrored Qdrant knowledge collection."""
+    if not settings.qdrant_enabled or not query_vector:
+        return []
+    ensure_collection(settings)
+    limit = max(1, min(int(top_k or 5), 50))
+    body: dict[str, Any] = {
+        "vector": _fit_dimensions(list(query_vector), settings.qdrant_vector_size),
+        "limit": limit,
+        "with_payload": True,
+        "with_vector": False,
+    }
+    if mission_id:
+        body["filter"] = {"must": [{"key": "mission_id", "match": {"value": mission_id}}]}
+    response = _request_json(
+        settings,
+        "POST",
+        f"/collections/{settings.qdrant_collection}/points/search",
+        payload=body,
+    )
+    points = response.get("result", [])
+    if not isinstance(points, list):
+        return []
+    records: list[dict[str, Any]] = []
+    for point in points:
+        if not isinstance(point, dict):
+            continue
+        payload = point.get("payload", {})
+        if not isinstance(payload, dict):
+            continue
+        record = _point_payload_to_record(payload)
+        records.append(
+            {
+                "mission_id": record["mission_id"],
+                "knowledge_id": record["knowledge_id"] or str(point.get("id", "")),
+                "content": record["content"],
+                "created_at": record["created_at"],
+                "score": float(point.get("score") or 0.0),
+                "backend": "qdrant",
+            }
+        )
+    return records
 
 
 def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:

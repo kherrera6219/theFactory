@@ -182,6 +182,10 @@ async def create_pm_feature_contract(
             workspace_aim=workspace_aim,
             workspace_chunks=workspace_chunks,
             language_maturity_summary=maturity_summary,
+            mission_id=str(payload.get("mission_id") or "").strip() or None,
+            knowledge_scope=str(payload.get("knowledge_scope") or "organization").strip() or "organization",
+            knowledge_owner=str(payload.get("knowledge_owner") or "default").strip() or "default",
+            knowledge_snapshot_id=str(payload.get("knowledge_snapshot_id") or "").strip() or None,
         )
     finally:
         current_vault_secrets.reset(token_vault)

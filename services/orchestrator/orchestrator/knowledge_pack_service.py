@@ -495,6 +495,26 @@ class KnowledgePackStore(Protocol):
         review_import_id: str | None = None,
     ) -> list[dict[str, Any]]: ...
     def resume_pending_jobs(self, *, revision_id: str | None = None) -> list[dict[str, Any]]: ...
+    def claim_pending_jobs(
+        self,
+        *,
+        worker_id: str,
+        revision_id: str | None = None,
+        limit: int = 50,
+        max_retries: int = 5,
+        lease_seconds: int = 120,
+    ) -> list[dict[str, Any]]: ...
+    def get_document_version(self, doc_version_id: str) -> dict[str, Any] | None: ...
+    def update_job_state(
+        self,
+        job_id: str,
+        *,
+        state: str,
+        verified_digest: str | None = None,
+        embedding_cache_key: str | None = None,
+        error_class: str | None = None,
+        increment_retry: bool = False,
+    ) -> dict[str, Any] | None: ...
 
 
 @dataclass
@@ -1018,6 +1038,99 @@ class InMemoryKnowledgePackStore:
                 if job["state"] == "queued":
                     out.append(dict(job))
             return out
+
+    def claim_pending_jobs(
+        self,
+        *,
+        worker_id: str,
+        revision_id: str | None = None,
+        limit: int = 50,
+        max_retries: int = 5,
+        lease_seconds: int = 120,
+    ) -> list[dict[str, Any]]:
+        from datetime import timedelta
+
+        now_dt = datetime.now(UTC)
+        now_iso = now_dt.isoformat()
+        expires_iso = (now_dt + timedelta(seconds=max(1, int(lease_seconds)))).isoformat()
+        claimed: list[dict[str, Any]] = []
+        with self._lock:
+            for job in self.jobs.values():
+                if len(claimed) >= max(1, int(limit)):
+                    break
+                if revision_id and job["revision_id"] != revision_id:
+                    continue
+                state = str(job.get("state") or "")
+                retries = int(job.get("retry_count") or 0)
+                eligible = False
+                if state == "queued":
+                    eligible = True
+                elif state == "failed" and retries < max_retries:
+                    next_at_raw = job.get("next_attempt_at")
+                    if not next_at_raw:
+                        eligible = True
+                    else:
+                        try:
+                            next_dt = datetime.fromisoformat(str(next_at_raw).replace("Z", "+00:00"))
+                            eligible = next_dt <= now_dt
+                        except ValueError:
+                            eligible = True
+                elif state == "leased":
+                    lease_raw = job.get("lease_expires_at")
+                    if lease_raw:
+                        try:
+                            lease_dt = datetime.fromisoformat(str(lease_raw).replace("Z", "+00:00"))
+                            eligible = lease_dt <= now_dt
+                        except ValueError:
+                            eligible = True
+                if not eligible:
+                    continue
+                job["state"] = "leased"
+                job["lease_owner"] = str(worker_id or "orchestrator-worker")
+                job["lease_expires_at"] = expires_iso
+                job["updated_at"] = now_iso
+                claimed.append(dict(job))
+        return claimed
+
+    def get_document_version(self, doc_version_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            doc = self.documents.get(doc_version_id)
+            return dict(doc) if doc else None
+
+    def update_job_state(
+        self,
+        job_id: str,
+        *,
+        state: str,
+        verified_digest: str | None = None,
+        embedding_cache_key: str | None = None,
+        error_class: str | None = None,
+        increment_retry: bool = False,
+        backoff_seconds: float = 0.0,
+    ) -> dict[str, Any] | None:
+        from datetime import timedelta
+
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job:
+                return None
+            job["state"] = state
+            job["lease_owner"] = None
+            job["lease_expires_at"] = None
+            if verified_digest is not None:
+                job["verified_digest"] = verified_digest
+            if embedding_cache_key is not None:
+                job["embedding_cache_key"] = embedding_cache_key
+            if error_class is not None:
+                job["error_class"] = error_class
+            if increment_retry:
+                job["retry_count"] = int(job.get("retry_count") or 0) + 1
+            if state == "failed" and backoff_seconds > 0:
+                job["next_attempt_at"] = (datetime.now(UTC) + timedelta(seconds=backoff_seconds)).isoformat()
+            elif state != "failed":
+                job["next_attempt_at"] = None
+            job["updated_at"] = _now_iso()
+            return dict(job)
 
 
 class PostgresKnowledgePackStore:
@@ -1832,6 +1945,162 @@ class PostgresKnowledgePackStore:
 
     def resume_pending_jobs(self, *, revision_id: str | None = None) -> list[dict[str, Any]]:
         return self.list_jobs(revision_id=revision_id, state="queued")
+
+    def claim_pending_jobs(
+        self,
+        *,
+        worker_id: str,
+        revision_id: str | None = None,
+        limit: int = 50,
+        max_retries: int = 5,
+        lease_seconds: int = 120,
+    ) -> list[dict[str, Any]]:
+        rev_clause = "AND revision_id = %s" if revision_id else ""
+        params: list[Any] = [int(max_retries)]
+        if revision_id:
+            params.append(revision_id)
+        params.append(max(1, int(limit)))
+        with get_connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                        WITH candidates AS (
+                            SELECT job_id
+                            FROM knowledge_jobs
+                            WHERE (
+                                state = 'queued'
+                                OR (
+                                    state = 'failed'
+                                    AND retry_count < %s
+                                    AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())
+                                )
+                                OR (
+                                    state = 'leased'
+                                    AND lease_expires_at IS NOT NULL
+                                    AND lease_expires_at <= NOW()
+                                )
+                            )
+                            {rev_clause}
+                            ORDER BY created_at ASC
+                            FOR UPDATE SKIP LOCKED
+                            LIMIT %s
+                        )
+                        UPDATE knowledge_jobs j
+                        SET state = 'leased',
+                            lease_owner = %s,
+                            lease_expires_at = NOW() + (%s * INTERVAL '1 second'),
+                            updated_at = NOW()
+                        FROM candidates c
+                        WHERE j.job_id = c.job_id
+                        RETURNING j.job_id, j.pack_key, j.revision_id, j.doc_version_id,
+                                  j.target_store, j.operation, j.index_profile, j.state,
+                                  j.retry_count, j.lease_owner, j.lease_expires_at,
+                                  j.created_at, j.updated_at
+                        """,
+                        (*params, str(worker_id or "orchestrator-worker"), max(1, int(lease_seconds))),
+                    )
+                    rows = cur.fetchall()
+        return [
+            {
+                "job_id": r[0],
+                "pack_key": r[1],
+                "revision_id": r[2],
+                "doc_version_id": r[3],
+                "target_store": r[4],
+                "operation": r[5],
+                "index_profile": r[6],
+                "state": r[7],
+                "retry_count": int(r[8]),
+                "lease_owner": r[9],
+                "lease_expires_at": _to_iso(r[10]),
+                "created_at": _to_iso(r[11]),
+                "updated_at": _to_iso(r[12]),
+            }
+            for r in rows
+        ]
+
+    def get_document_version(self, doc_version_id: str) -> dict[str, Any] | None:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT doc_version_id, pack_key, scope, owner, logical_doc_id,
+                           library, language, title, summary, deliverable, source,
+                           url, agents_json, raw_sha256, normalized_sha256, full_text,
+                           revoked
+                    FROM knowledge_documents
+                    WHERE doc_version_id = %s
+                    """,
+                    (doc_version_id,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "doc_version_id": row[0],
+            "pack_key": row[1],
+            "scope": row[2],
+            "owner": row[3],
+            "logical_doc_id": row[4],
+            "library": row[5],
+            "language": row[6],
+            "title": row[7],
+            "summary": row[8],
+            "deliverable": row[9],
+            "source": row[10],
+            "url": row[11],
+            "agents": _json_to_list(row[12]),
+            "raw_sha256": row[13],
+            "normalized_sha256": row[14],
+            "full_text": row[15],
+            "revoked": bool(row[16]),
+        }
+
+    def update_job_state(
+        self,
+        job_id: str,
+        *,
+        state: str,
+        verified_digest: str | None = None,
+        embedding_cache_key: str | None = None,
+        error_class: str | None = None,
+        increment_retry: bool = False,
+    ) -> dict[str, Any] | None:
+        retry_expr = "retry_count + 1" if increment_retry else "retry_count"
+        next_attempt_expr = (
+            f"NOW() + (LEAST(300, 5 * POWER(2, {retry_expr})) * INTERVAL '1 second')"
+            if state == "failed"
+            else "NULL"
+        )
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    UPDATE knowledge_jobs
+                    SET state = %s,
+                        lease_owner = NULL,
+                        lease_expires_at = NULL,
+                        verified_digest = COALESCE(%s, verified_digest),
+                        embedding_cache_key = COALESCE(%s, embedding_cache_key),
+                        error_class = COALESCE(%s, error_class),
+                        retry_count = {retry_expr},
+                        next_attempt_at = {next_attempt_expr},
+                        updated_at = NOW()
+                    WHERE job_id = %s
+                    RETURNING job_id, state, retry_count, updated_at
+                    """,
+                    (state, verified_digest, embedding_cache_key, error_class, job_id),
+                )
+                row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "job_id": row[0],
+            "state": row[1],
+            "retry_count": int(row[2]),
+            "updated_at": _to_iso(row[3]),
+        }
 
     @staticmethod
     def _row_to_import(row: Any) -> dict[str, Any]:

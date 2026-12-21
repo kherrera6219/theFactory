@@ -6,6 +6,7 @@ import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
 import { StatusBadge, SystemMessage } from "../../components/status";
 import { useConfirm } from "../../components/dialog-provider";
+import { KnowledgePacksPanel } from "./KnowledgePacksPanel";
 import { getGatewayHealth, getOperationsSummary, pruneAuditTables } from "../../lib/api-client";
 import { formatDateTime } from "../../lib/format";
 import { useLastRefreshed } from "../../lib/use-last-refreshed";
@@ -393,6 +394,7 @@ export default function DatabasesPage() {
           </>
         )}
       </Panel>
+      <KnowledgePacksPanel />
     </div>
   );
 }
