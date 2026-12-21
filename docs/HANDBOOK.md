@@ -1,0 +1,58 @@
+# theFactory engineering handbook
+
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Reference
+Audience: Evaluators, operators, contributors and maintainers
+
+**v2.4.0 · Source baseline `24ea79b0`** · [Repository](../README.md) · [Full catalog](DOCUMENTATION_INDEX.md) · [Review status](engineering-drafts/REVIEW.md)
+
+theFactory turns a request or a repository snapshot into a scoped software project. Review what the Product Manager proposes, approve a statement of work, monitor the build and inspect the delivered files. A blocked mission preserves a decision point. The operator decides whether to authorize more work or accept the result.
+
+## Choose a task
+
+| I want to… | Start here | Check the result |
+|---|---|---|
+| Install on Windows | [Desktop installation](engineering-drafts/INSTALL.md#desktop) | Check Docker Desktop, complete setup and open the intended profile. |
+| Run the source stack | [Seven setup guides](setup/README.md) | Confirm [three separate service checks](engineering-drafts/OPERATIONS.md#first-response). |
+| Try a small build | [Minutes converter](engineering-drafts/OPERATE.md#first-mission) | Test normal, zero, negative and boundary inputs. |
+| Change or port a ZIP | [Repository workflow](engineering-drafts/OPERATE.md#change-or-port-a-repository) | Compare the original and replacement with identical inputs. |
+| Resolve a blocked mission | [Troubleshooting by symptom](engineering-drafts/TROUBLESHOOTING.md) | Identify the failed stage and the change that would justify another attempt. |
+| Evaluate private deployment | [Security architecture](engineering-drafts/SECURITY_ARCHITECTURE.md) | Trace source, credentials and network destinations before importing private files. |
+| Contribute to the application | [Developer walkthrough](engineering-drafts/DEVELOP.md) | Follow a PM request from UI to orchestrator and identify relevant tests. |
+
+## What to expect
+
+| Capability | What this version provides | What still needs proof |
+|---|---|---|
+| Model routing | Provider settings, role presets and overrides | Verify availability and cost with the configured provider. Planning can incur charges before a build starts. |
+| Repository modernization | Scoped imports, language routing and checks against expected behavior | Access to a source dialect does not imply the original runs. Verify parity with fixtures or an executable baseline. |
+| Local operation | Windows shell or web console backed by a container stack | Docker Desktop is still a Windows prerequisite for the documented desktop path. The [embedded engine](EMBEDDED_ENGINE_PLAN.md) is a proposal. |
+| Quality control | Runtime checks, reports and blocked delivery states | Verify actual inputs, test scope and exported revision. A report alone cannot establish complete coverage. |
+
+## Engineering reference
+
+| Area | Guide | Additional reference |
+|---|---|---|
+| 01 · Product | [Overview](00_PRODUCT_OVERVIEW.md) | [Scope and limits](WHAT_THEFACTORY_IS_AND_IS_NOT.md) |
+| 02 · Getting started | [Installation paths](engineering-drafts/INSTALL.md) | [Source prerequisites](setup/01-prerequisites-and-clone.md) |
+| 03 · Using the application | [Illustrated walkthrough](engineering-drafts/OPERATE.md) | [Operator manual](user/OPERATOR_GUIDE.md) |
+| 04 · Architecture | [Mission lifecycle](engineering-drafts/SYSTEM.md) | [Service architecture](ARCHITECTURE.md) |
+| 05 · Agents | [70 roles](engineering-drafts/ROLES.md) | [Routing](engineering-drafts/ROUTING.md) and [activation](engineering-drafts/ACTIVATION.md) |
+| 06 · Development | [Contribution workflow](engineering-drafts/DEVELOP.md) | [Onboarding](DEVELOPER_ONBOARDING_GUIDE.md) |
+| 07 · Interfaces | [API guide](API_INTEGRATION_GUIDE.md) | [API catalog](api/README.md) and [event envelopes](PROTOCOL_ENVELOPES.md) |
+| 08 · Data | [Data flows](engineering-drafts/DATA_FLOWS.md) | [Storage](STORAGE_LAYER.md) |
+| 09 · Security | [Trust boundaries](engineering-drafts/SECURITY_ARCHITECTURE.md) | [Sensitive source handling](SENSITIVE_CODE_HANDLING_POLICY.md) |
+| 10 · Deployment | [Windows packaging](setup/06-windows-desktop-build-and-install.md) | [Stack profiles](setup/04-launch-and-verify-stack.md) |
+| 11 · Operations | [Health and recovery](engineering-drafts/OPERATIONS.md) | [Operations runbook](OPERATIONS_RUNBOOK.md) |
+| 12 · Testing | [Quality gates](TESTING_QUALITY_GATES.md) | [Independent acceptance worksheet](engineering-drafts/QUALIFICATION.md) |
+| 13 · Benchmarks | [Evaluation method](engineering-drafts/BENCHMARKS.md) | [Dated scorecard](evidence/brownfield_benchmark_2026-12-18.json) |
+| 14 · Troubleshooting | [Symptom guide](engineering-drafts/TROUBLESHOOTING.md) | [Error codes](ERROR_CODES.md) |
+| 15 · Configuration | [Configuration guide](engineering-drafts/CONFIGURATION.md) | [Environment variables](engineering-drafts/ENVIRONMENT.md) |
+| 16 · Decisions | [Governing decisions](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | [Design traceability](DESIGN_TRACEABILITY.md) |
+
+## Evidence and maintenance
+
+The linked engineering guides describe a reviewed source snapshot. Their draft status indicates pending independent qualification. Use the [acceptance worksheet](engineering-drafts/QUALIFICATION.md) for a specific release. Historical scores apply only to the recorded run.
+
+For maintainers, the [baseline inventory](engineering-drafts/INVENTORY.md) records earlier paths. Keep benchmark artifacts and decisions at their existing locations. Update the affected guide when settings, installation steps, routing or checks change, then rerun documentation validation and record unresolved differences in the [review queue](engineering-drafts/REVIEW.md).

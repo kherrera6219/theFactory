@@ -1,7 +1,7 @@
 # Step 02 — Environment Configuration, Secrets and Model Fleet Setup
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
 
@@ -182,7 +182,7 @@ LLM_CODEGEN_THINKING_LEVEL=medium
 KNOWLEDGE_EMBEDDING_PROVIDER=gemini
 ```
 
-With `GEMINI_MODEL=gemini-4-tiered`, the Orchestrator routes all **70 agents** automatically by responsibility (100% Gemini 4):
+With the Gemini tiered preset and no effective override, the integration map assigns the 70 registered roles as follows. An assignment is not a running worker.
 - **`gemini-4-carbon`** (`13` T1 flagship agents): `AGENT-02-CEO`, `05-SECURITY`, `08-COMPLIANCE`, `41-RQCA`, `42-DESIGNER`, `44-ARCHITECT`, `46-MIGRATION`, `50-REVIEWER`, `56-PRIVACY`, `60-VALIDATOR`, `61-PODE-MGR`, `62-PODE-AUDIT`, `68-ASSEMBLY` (32,768 output cap, deepest reasoning)
 - **`gemini-4-neon`** (`38` T2 advanced agents): `PM`, `TESTER`, `DEPABS`, `AUDIO`, 4 Pod Managers, 19 Language Specialists, `DATABASE`, `DATA-MIGRATION`, `PERFORMANCE`, `NETWORK`, `SRE`, `GAME`, `COBOL`, `FORTRAN`, `RPG`, `ADA`, `MAINFRAME` (65,536 output cap)
 - **`gemini-4-helium`** (`7` T3 production agents): `PLATFORM`, `ACCESSIBILITY`, `LOCALIZATION`, `MOBILE`, `INTEGRATION`, `VB`, `PASCAL` (65,536 output cap, efficient medium reasoning)
@@ -203,14 +203,15 @@ ANTHROPIC_API_KEY=sk-ant-...
 ANTHROPIC_MODEL=claude-opus-5-5
 ```
 
-### Option C — 100% Air-Gapped Local LLM (Ollama / vLLM)
+### Option C — Local inference for a source deployment
 
 ```env
 LLM_PROVIDER=ollama
 OLLAMA_BASE_URL=http://host.docker.internal:11434
 KNOWLEDGE_EMBEDDING_PROVIDER=none
 ```
-> When running Ollama on the host workstation alongside containerized services on Docker Desktop, use `http://host.docker.internal:11434`.
+
+> The provider reads `OLLAMA_BASE_URL` inside the calling service. The base Compose file does not forward this name explicitly. Verify the effective endpoint before relying on this example. On Docker Desktop, the host may be reachable as `host.docker.internal`. Validate embeddings, research, downloads and updates separately using the [network inventory](../engineering-drafts/DATA_FLOWS.md#network-destinations-to-inventory).
 
 ---
 

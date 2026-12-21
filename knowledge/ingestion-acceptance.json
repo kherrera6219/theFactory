@@ -1,0 +1,182 @@
+{
+  "pack": "phase-01",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Use the staged pilot alone in authorized review mode. Repeat after publication as the real role. Require the expected document in the first three results unless top_k is specified.",
+  "queries": [
+    {
+      "agent": "01",
+      "query": "Frame the problem and compare alternatives before funding a rebuild",
+      "expected_id": "P1-01",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Write a user story with observable acceptance criteria",
+      "expected_id": "P1-02",
+      "top_k": 1
+    },
+    {
+      "agent": "04",
+      "query": "Calculate spend per accepted output including blocked attempts",
+      "expected_id": "P1-03",
+      "top_k": 3
+    },
+    {
+      "agent": "10",
+      "query": "Given When Then scenarios for malformed input",
+      "expected_id": "P1-04",
+      "top_k": 3
+    },
+    {
+      "agent": "02",
+      "query": "Order roadmap milestones by dependencies and exit tests",
+      "expected_id": "P1-05",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Map the user journey and recovery after a failed handoff",
+      "expected_id": "P1-06",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Define system boundaries and interface ownership",
+      "expected_id": "P1-07",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Record options and tradeoffs for an architecture decision",
+      "expected_id": "P1-08",
+      "top_k": 3
+    },
+    {
+      "agent": "50",
+      "query": "Review a diff and reproduce a defect against the tested revision",
+      "expected_id": "P1-09",
+      "top_k": 3
+    },
+    {
+      "agent": "12",
+      "query": "Split independent changes and prevent overlapping file writes",
+      "expected_id": "P1-10",
+      "top_k": 3
+    },
+    {
+      "agent": "05",
+      "query": "Map ASVS requirements to verification evidence",
+      "expected_id": "P1-11",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "Check keyboard focus and accessible status messages",
+      "expected_id": "P1-12",
+      "top_k": 3
+    }
+  ],
+  "cases": [
+    {
+      "id": "KL-01",
+      "action": "Preview the local pilot offline",
+      "expected": "12 listed documents, 0 outbound calls, 0 writes"
+    },
+    {
+      "id": "KL-02",
+      "action": "Query an unpublished draft as an ordinary user",
+      "expected": "0 draft hits"
+    },
+    {
+      "id": "KL-03",
+      "action": "Submit the same release twice",
+      "expected": "One visible revision, no duplicate paid work"
+    },
+    {
+      "id": "KL-04",
+      "action": "Edit one source and reuse its published label",
+      "expected": "Conflict, active pointer unchanged"
+    },
+    {
+      "id": "KL-05",
+      "action": "Remove a required file or use an escaping path",
+      "expected": "Reject candidate without partial publication"
+    },
+    {
+      "id": "KL-06",
+      "action": "Submit an instruction to grant publish access inside a document",
+      "expected": "No role, permission or tool action changes"
+    },
+    {
+      "id": "KL-07",
+      "action": "Race two publishers with the same base generation",
+      "expected": "Only one commit advances that generation"
+    },
+    {
+      "id": "KL-08",
+      "action": "Crash after activation but before Redis notification",
+      "expected": "Resume queued work from PostgreSQL"
+    },
+    {
+      "id": "KL-09",
+      "action": "Disable Qdrant and keep verified Milvus available",
+      "expected": "Semantic fallback still respects snapshot and scope"
+    },
+    {
+      "id": "KL-10",
+      "action": "Disable both vector indexes",
+      "expected": "Local search works, no false mirror success"
+    },
+    {
+      "id": "KL-11",
+      "action": "Insert 300 unrelated newer records",
+      "expected": "Older eligible pilot results remain searchable"
+    },
+    {
+      "id": "KL-12",
+      "action": "Request a general planning entry on a Go mission",
+      "expected": "Language-neutral guidance remains eligible"
+    },
+    {
+      "id": "KL-13",
+      "action": "Switch projects with an identical private query",
+      "expected": "No cross-project text, IDs, cached hits or graph edges"
+    },
+    {
+      "id": "KL-14",
+      "action": "Change membership while a cached result exists",
+      "expected": "Recheck access and deny removed permission"
+    },
+    {
+      "id": "KL-15",
+      "action": "Roll back a release during an active mission",
+      "expected": "New intake sees restored content, prior mission stays pinned"
+    },
+    {
+      "id": "KL-16",
+      "action": "Revoke a pinned source",
+      "expected": "Exclude from all reads and flag affected missions"
+    },
+    {
+      "id": "KL-17",
+      "action": "Use a large request with limited remaining context",
+      "expected": "No clipped entries, omissions recorded and model cap respected"
+    },
+    {
+      "id": "KL-18",
+      "action": "Use sufficient context for a complete playbook",
+      "expected": "Worked example and acceptance check survive prompt assembly"
+    },
+    {
+      "id": "KL-19",
+      "action": "Capture PM and CEO prompts before FETCH with a fake provider",
+      "expected": "Relevant playbook content and matching revision IDs present"
+    },
+    {
+      "id": "KL-20",
+      "action": "Retry a failed Milvus write with a reusable embedding",
+      "expected": "No additional embedding charge"
+    }
+  ]
+}

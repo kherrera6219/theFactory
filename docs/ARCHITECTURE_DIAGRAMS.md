@@ -1,7 +1,7 @@
 # Architecture Diagrams
 
-Document version: 2026.10.26
-Last updated: 2026-10-26
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
@@ -20,7 +20,7 @@ For the detailed runtime, identity, approval, artifact, and telemetry flows, see
 | Container view | Shows the main runtime services and relationships inside the platform |
 | Mission lifecycle state view | Shows canonical mission-state progression and the optional v2 path |
 | Mission runtime sequence | Shows the end-to-end mission execution path |
-| Multi-agent topology view | Shows the 43-agent hierarchy and delegation structure |
+| Multi-agent topology view | Original 43-role delegation diagram. See the [complete directory](engineering-drafts/ROLES.md) and [expanded activation flow](engineering-drafts/ACTIVATION.md) for roles 44–70. |
 | Data and knowledge plane view | Shows streams, persistence, vector stores, graph store, and artifacts |
 | Deployment profile view | Shows the base stack and overlay-based runtime modes |
 | Security and trust-boundary view | Shows auth boundaries, service keys, and TLS-protected internal paths |

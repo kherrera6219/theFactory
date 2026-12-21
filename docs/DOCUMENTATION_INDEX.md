@@ -1,13 +1,13 @@
 # theFactory Documentation Index
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
-Status: Canonical  
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Canonical
 Audience: All contributors
 
-**Version:** 2026.12.12  
-**Maintained by:** Documentation Guild  
-**Last reviewed:** 2026-12-12
+**Version:** 2026.12.20
+**Maintained by:** Documentation Guild
+**Last reviewed:** 2026-12-20
 
 This index maps the active theFactory documentation set. Historical source
 material, superseded phase plans, run-specific evidence, and archived review
@@ -17,6 +17,8 @@ are not listed as current implementation truth unless called out explicitly.
 ---
 
 ## How to Use This Index
+
+Start in the [engineering handbook](HANDBOOK.md) for the 16 subject areas. Use the [variable index](engineering-drafts/ENVIRONMENT.md) for configuration names or [troubleshooting](engineering-drafts/TROUBLESHOOTING.md) for a blocked workflow.
 
 - **New Setup / Fresh GitHub Clone** start with [Step-by-Step Setup Suite](setup/README.md) (`docs/setup/01` through `07`)
 - **Operators** start with [Product Overview](#product--system-overview) and [Deployment & DR](#deployment--operations)
@@ -30,13 +32,13 @@ are not listed as current implementation truth unless called out explicitly.
 
 | File | Description | Audience |
 |---|---|---|
-| [setup/README.md](setup/README.md) | Deployment track selector (`Condensed`, `Windows Desktop`, `Full-Dedicated`, `Air-Gapped`) and ordered checklist | All |
+| [setup/README.md](setup/README.md) | Deployment track selector (`Condensed`, `Windows Desktop`, `Full-Dedicated`, `Local inference`) and ordered checklist | All |
 | [setup/01-prerequisites-and-clone.md](setup/01-prerequisites-and-clone.md) | Hardware/tooling prerequisites, cloning from GitHub, `.venv` & `npm ci` setup | Operators, Developers |
 | [setup/02-environment-and-secrets.md](setup/02-environment-and-secrets.md) | `.env` creation, 64-hex cryptographic secret families, Gemini 4 Tiered / OpenAI / Anthropic / Ollama configuration | Operators, DevOps |
-| [setup/03-tls-certificates-and-sandbox-images.md](setup/03-tls-certificates-and-sandbox-images.md) | Mutual-TLS certificates (`deploy/.local/`) and building the 10 digest-pinned offline sandbox images | DevOps, Security |
-| [setup/04-launch-and-verify-stack.md](setup/04-launch-and-verify-stack.md) | Launching Condensed vs Full-Dedicated stacks, `/readyz` & `4/26/11` verification, safe teardown | Operators, DevOps |
+| [setup/03-tls-certificates-and-sandbox-images.md](setup/03-tls-certificates-and-sandbox-images.md) | Mutual-TLS certificates (`deploy/.local/`) and building the 12 sandbox images | DevOps, Security |
+| [setup/04-launch-and-verify-stack.md](setup/04-launch-and-verify-stack.md) | Launching Condensed vs Full-Dedicated stacks, `/readyz` & role distribution checks, safe teardown | Operators, DevOps |
 | [setup/05-first-mission-and-operator-workflows.md](setup/05-first-mission-and-operator-workflows.md) | Mission Control Vault/Settings, greenfield SOW, `/repo` brownfield import, QC blocker & spend-cap workflows | Operators, QA |
-| [setup/06-windows-desktop-build-and-install.md](setup/06-windows-desktop-build-and-install.md) | Building & installing `theFactory-MissionControl-Setup-0.1.0.exe`, `%APPDATA%` layout, clean upgrades | Windows Operators |
+| [setup/06-windows-desktop-build-and-install.md](setup/06-windows-desktop-build-and-install.md) | Building & installing `theFactory-MissionControl-Setup-2.4.0.exe`, `%APPDATA%` layout, clean upgrades | Windows Operators |
 | [setup/07-verification-gates-and-troubleshooting.md](setup/07-verification-gates-and-troubleshooting.md) | Full CI quality gates (`ruff`, `pytest`, `validate_documentation.py`, Vitest, Playwright) and troubleshooting matrix | Developers, QA |
 
 ---
@@ -216,7 +218,7 @@ are not listed as current implementation truth unless called out explicitly.
 | [OPERATIONS_RUNBOOK.md](OPERATIONS_RUNBOOK.md) | Day-to-day operations runbook — incident response, alert triage, and escalation procedures | Operators |
 | [RELEASE_TRUST_PROMOTION_GATE.md](RELEASE_TRUST_PROMOTION_GATE.md) | Release trust gate, attestation expectations, and promotion evidence requirements | Maintainers, Operators |
 | [RUNTIME_QC_AND_TEST_ENVIRONMENTS.md](RUNTIME_QC_AND_TEST_ENVIRONMENTS.md) | Runtime QC system and test environment management | Developers, Operators |
-| [ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md) | Windows desktop app and NSIS installer (`theFactory-MissionControl-Setup-0.1.0.exe`) architecture, build, and release guide | Operators, Maintainers |
+| [ELECTRON_INSTALLER.md](ELECTRON_INSTALLER.md) | Windows desktop app and NSIS installer (`theFactory-MissionControl-Setup-2.4.0.exe`) architecture, build, and release guide | Operators, Maintainers |
 | [runbooks/dr_validation_runbook.md](runbooks/dr_validation_runbook.md) | Disaster-recovery validation procedure | Operators |
 | [runbooks/protocol_bus_incident_runbook.md](runbooks/protocol_bus_incident_runbook.md) | Protocol Bus incident triage and recovery procedure | Operators |
 | [runbooks/dedicated_agent_canary_runbook.md](runbooks/dedicated_agent_canary_runbook.md) | Dedicated-agent canary validation procedure | Operators |
@@ -262,7 +264,7 @@ Point-in-time findings. Each states its own status; none is a current specificat
 
 ## Documentation Coverage Status
 
-All high, medium, and low priority undocumented modules have been resolved. The tracker below is the full historical record and current status.
+This historical tracker records previously reviewed modules. Compare against the current source tree before claiming complete coverage.
 
 | Code File | Priority | Status | Doc |
 |---|---|---|---|
@@ -311,4 +313,4 @@ All high, medium, and low priority undocumented modules have been resolved. The 
 | `contract_oracle.py` + `equivalence_execution.py` | 🟠 Medium | ✅ Documented | [SUPPORTING_MODULES.md](SUPPORTING_MODULES.md) |
 | `sandbox_exec.py` + `sandbox_runner.py` | 🔴 High | ✅ Documented | [SUPPORTING_MODULES.md](SUPPORTING_MODULES.md) |
 
-> The documentation gap tracker is now fully clear. Every orchestrator module is documented. New undocumented modules should be added here as they are introduced.
+> Consult the [verification queue](engineering-drafts/REVIEW.md) for remaining evidence and review needs.

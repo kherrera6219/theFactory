@@ -1,11 +1,11 @@
 # Step 04 — Launching the Stack, Health Checks and Topology Management
 
-Document version: 2026.12.18  
-Last updated: 2026-12-18  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
 
-This step builds and starts the containerized theFactory control plane, verifies readiness and the 43-agent Gemini 4 tier distribution, and shows how to inspect topologies or stop safely without wiping persistent data.
+Start one deployment, then verify the console, gateway and orchestrator separately. The registry has 70 roles. The number of containers depends on the topology.
 
 ---
 
@@ -25,9 +25,9 @@ make up-condensed
 
 ---
 
-## 2. Launch Option B — Full-Dedicated 43-Agent Fleet *(High Isolation)*
+## 2. Launch option B — dedicated worker profile
 
-Use Full-Dedicated mode only when testing isolated per-agent containers (requires 32–64 GB RAM):
+Use the dedicated overlay for deployments that need separate worker containers. Check its service list before sizing the host. A registered role may share a worker or report a synthesized heartbeat.
 
 ```powershell
 # First ensure TOPOLOGY_MODE=full-dedicated in .env, then run:
@@ -47,18 +47,20 @@ All host-published bindings default to loopback (`127.0.0.1`) so services are no
 
 | Service | Host URL | Purpose | Health Check |
 |---|---|---|---|
-| **Mission Control UI** | `http://localhost:3100` | Next.js 16 Operator UI & PM Chat | `GET /api/health` |
+| **Mission Control UI** | `http://localhost:3100` | Next.js 16 Operator UI & PM Chat | `GET /` and open the console |
 | **API Gateway** | `http://127.0.0.1:8100` | Public/authenticated mission intake & SSE proxy | `GET /readyz` |
-| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & 43-agent state machine | `GET /livez` |
+| **Orchestrator** | `http://127.0.0.1:8101` | Mission Flow v2 engine & mission state machine | `GET /livez` |
 | **Protocol Bus MCP** | `http://127.0.0.1:8102` | Redis 6-lane protocol bus server | `GET /health` |
 | **Dashboard (Legacy/Ops)** | `http://127.0.0.1:8180` | Telemetry overview service | Container healthcheck |
-| **PostgreSQL / PgBouncer** | `127.0.0.1:5433` (direct) / `127.0.0.1:5432` (pooled) | System-of-record DB (`ulr`) + TLS `verify-full` | Container healthcheck |
+| **PostgreSQL / PgBouncer** | `127.0.0.1:5433` (direct) / `127.0.0.1:5432` (pooled with sample environment, Compose fallback 5434) | System-of-record DB (`ulr`) + TLS `verify-full` | Container healthcheck |
 | **Redis** | `127.0.0.1:6380` | 6 Protocol streams & ephemeral out-of-band Vault | Container healthcheck |
 | **Qdrant / Milvus / Neo4j** | `:6334`, `:19530`, `:7474`/`:7687` | Knowledge Lake vectors & structural graph | Container healthchecks |
 | **SeaweedFS Object Store** | `127.0.0.1:9000` | S3-compatible artifact & legal-hold store | Container healthcheck |
 | **Jaeger Tracing UI** | `http://127.0.0.1:16686` | Distributed OpenTelemetry traces across all services | Browser / `:16686` |
 
-### Verify Gateway Readiness & Live 70-Agent Model Distribution
+### Verify readiness and the default role distribution
+
+Use the [three service probes](../engineering-drafts/OPERATIONS.md#first-response). On the reviewed local web console `/api/health` returned 404. Confirm the actual host ports before interpreting any response. The following additional checks assume the default ports and an authorized local session.
 
 **Windows (PowerShell):**
 ```powershell
@@ -95,13 +97,13 @@ Expected output for default `GEMINI_MODEL=gemini-4-tiered` across the 70-agent f
 }
 ```
 
-### Verify All 6 Always-On Data Stores & Protocol Bus Lanes
+### Verify the six data stores and protocol bus
 
-All six data stores stay always-on in Condensed mode (`db_ready`, `redis_healthy`, `qdrant_ready`, `milvus_ready`, `neo4j_ready`, `object_storage_ready`), and `AGENT-03-BROKER` subscribes to `lanes=['delta', 'rho', 'sigma']` (`ProtocolBusConsumer`):
+Use the same project, environment and Compose files used at launch. These examples assume the condensed source stack. For an installed desktop deployment, identify its separate project before inspecting status. Missing fields are unknown. Verify a matching record in each store before claiming end-to-end operation.
 
 ```powershell
-docker exec thefactory-app-orchestrator-1 python -c "import urllib.request, json; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=10).read()); print({k: d.get(k) for k in ('ok','db_ready','redis_healthy','qdrant_ready','milvus_ready','neo4j_ready','object_storage_ready','agents_total')})"
-docker logs --tail 40 thefactory-app-orchestrator-1 2>&1 | Select-String "ProtocolBusConsumer"
+docker compose --env-file .env -f deploy/docker-compose.yaml exec -T orchestrator python -c "import urllib.request, json; d=json.loads(urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=10).read()); print({k: d.get(k) for k in ('ok','db_ready','redis_healthy','qdrant_ready','milvus_ready','neo4j_ready','object_storage_ready','agents_total')})"
+docker compose --env-file .env -f deploy/docker-compose.yaml logs --tail 40 orchestrator 2>&1 | Select-String "ProtocolBusConsumer"
 ```
 
 Inspect active topology status at any time:
@@ -122,12 +124,12 @@ docker compose -f deploy/docker-compose.monitoring.yaml up -d
 
 ---
 
-## 5. Stopping the Stack Safely (Preserving Data vs. Wiping)
+## 5. Stop the stack after evaluation
 
-Ordinary `down` commands **preserve all persistent volumes** (`postgres-data`, `redis-data`, `qdrant-data`, `neo4j-data`, `milvus-data`, `object-store-data`, `mission-control-vault`):
+**Skip this section during setup.** Continue to Step 05 while the stack is running. Once all active work has finished, the commands below remove the selected containers and network while retaining named volumes. Confirm project identity and backups first.
 
 ```powershell
-# Safe stop (Condensed) — keeps all missions, artifacts, and vault keys:
+# Condensed source stack
 docker compose --env-file .env -f deploy/docker-compose.yaml down
 # Or: make down-condensed
 

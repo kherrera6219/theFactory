@@ -2,9 +2,9 @@
 
 # 🏭 theFactory
 
-**Local-first, governed AI software manufacturing — from Statement of Work to sandbox-verified delivery.**
+**Build, change and port software from a reviewed statement of work.**
 
-*theFactory builds, modernizes, debugs, secures, ports, and validates multi-file software across 20 languages using 70 specialized agents, hardened offline Docker sandboxes, multi-provider model routing, and cryptographic delivery evidence.*
+Import a ZIP or start with a request. Review the scope, choose a model provider and inspect the generated files and test evidence before accepting delivery. The v2.4.0 registry defines 70 roles and 20 target languages.
 
 [![Release](https://img.shields.io/badge/release-v2.4.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
@@ -16,9 +16,11 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+**[Engineering handbook](docs/HANDBOOK.md)** · **[Install](docs/engineering-drafts/INSTALL.md)** · **[Run a first mission](docs/engineering-drafts/OPERATE.md)** · **[Troubleshoot](docs/engineering-drafts/TROUBLESHOOTING.md)**
+
 <br/>
 
-**[Quick Start](#quick-start)** · **[Benchmarks](#verified-benchmarks--engineering-proof)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
+**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Architecture](#architecture--execution-pipeline)** · **[70-Agent Fleet](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
 
 <br/>
 
@@ -37,9 +39,9 @@ Most AI coding tools optimize for single-file autocomplete. **theFactory** is en
 - **Contract-first manufacturing** — Scope work in plain language in PM Studio Chat, choose a build tier (**Prototype / MVP**, **Full Working v1**, or **Enterprise-Grade**), and lock an editable Statement of Work (SOW) before a single token is spent on code generation.
 - **70-agent organization, zero idle spend** — Work routes deterministically through Pods A–D (execution), Pod E (read-only legacy discovery), and specialized support roles; unselected agents consume zero prompts and zero tokens.
 - **Brownfield & legacy modernization ready** — Import ZIP archives, local folders, or Git repos into isolated Git workspaces with preflight readiness checks, AST indexing, baseline preservation tests, and cross-language porting.
-- **Offline, hostile-by-default sandboxes** — Every build executes in unprivileged, read-only, `--network=none` Docker containers with vendored test runners, offline Python & Node/`npm` dependency staging, and contract-oracle behavioral equivalence.
+- **Isolated tests** — The sandbox runner can execute generated projects in non-root containers with networking disabled. Inspect the reported verification scope for the chosen language and dependencies.
 - **Autonomous self-repair & honest verification** — Failed builds diagnose root causes, apply targeted multi-file fixes while retaining strictly error-reducing partial progress, and escalate cleanly to PM Chat with selectable recovery options when human judgment is needed.
-- **Local-first control & cryptographic evidence** — Bring your own Gemini, OpenAI, Anthropic, or air-gapped Ollama/vLLM models with an encrypted local vault, spend caps, 6-store persistence, SHA-256 `.zip` bundles, `.patch` diffs, and `ECDSA-P256-SHA256`-signed CycloneDX 1.5 SBOMs.
+- **Deployment choices** — Run the service stack locally with Docker and select a provider. Provider calls can incur charges and transmit selected content. Review [data flows](docs/engineering-drafts/DATA_FLOWS.md) before importing private source.
 
 | Dimension | Typical AI Code Assistant | theFactory `v2.4.0` |
 |---|---|---|
@@ -49,23 +51,23 @@ Most AI coding tools optimize for single-file autocomplete. **theFactory** is en
 | **Execution Safety** | Runs on host or privileged VM | Non-root `--network=none`, `--read-only`, `--cap-drop=ALL` via `docker-socket-proxy` |
 | **Verification** | Trusts model claims | Vendored offline test suites, incremental wave `tsc` gates, preservation & behavioral equivalence |
 | **Auditability** | Ephemeral chat history | Digest-chained PostgreSQL ledger, SeaweedFS artifacts, signed CycloneDX 1.5 SBOM |
-| **Deployment** | Cloud IDE lock-in | Windows desktop app, Docker Compose stack, or air-gapped Ollama/vLLM |
+| **Deployment** | Cloud IDE lock-in | Windows desktop app, Docker Compose stack, or a separately configured local model endpoint |
 
 ---
 
-## Verified Benchmarks & Engineering Proof
+## Benchmarks and verification
 
-Every claim below links directly to reproducible fixtures, test suites, or recorded evidence artifacts in this repository:
+The results below describe specific runs. See [benchmark methodology](docs/engineering-drafts/BENCHMARKS.md) for the distinction between a fixture check, a scored mission and a usable export.
 
-| Benchmark / Gate | Latest Verified Result | Evidence |
+| Benchmark / Gate | Recorded result or scope | Evidence |
 |---|---|---|
 | **20-Language Live Specialist Validation** | **`20/20`** languages `COMPLETE` with contract-oracle equivalence `PASS` | [`docs/LANGUAGE_MATURITY.md`](docs/LANGUAGE_MATURITY.md) |
-| **Strict Brownfield Modernization Suite** | **`6/7`** honest passes baseline (re-run in progress on `v2.4.0` with Node/`npm` provisioner) | [`docs/evidence/brownfield_benchmark_latest.md`](docs/evidence/brownfield_benchmark_latest.md) |
-| **Complex Multi-Slice Regression Fixture** | **58-file** *Sovereigns of the Arcane* TypeScript/Phaser fixture (`6/6` tests pass incl. `$0.00` live sandbox typecheck) | [`tests/fixtures/sovereigns_61de505c/`](tests/fixtures/sovereigns_61de505c/) · [`test_sovereigns_61de505c_fixture.py`](services/orchestrator/tests/test_sovereigns_61de505c_fixture.py) |
-| **Automated Quality & Security Gates** | `140/140` orchestrator pytest · `301` Vitest · `25/25` Playwright E2E · `23/23` production audit · `0` open npm Dependabot alerts | [`docs/TESTING_QUALITY_GATES.md`](docs/TESTING_QUALITY_GATES.md) · [`scripts/production_review_audit.py`](scripts/production_review_audit.py) |
+| **Brownfield modernization** | **`7/7`** honest live passes (`2026-12-21`, incl. `12/12` Go port equivalence and `7/7` Express/Node `npm` provisioning). | [Dated scorecard](docs/evidence/brownfield_benchmark_2026-12-21.json) |
+| **Complex multi-file regression** | The 58-file TypeScript/Phaser fixture preserves a prior blocked mission for regression testing. | [Fixture and limitations](tests/fixtures/sovereigns_61de505c/README.md) |
+| **Release checks** | Review the candidate evidence for tests, packaging, recovery and delivery. | [Acceptance worksheet](docs/engineering-drafts/QUALIFICATION.md) |
 
 > [!NOTE]
-> **Honest verification by design.** `DRY_RUN`, `ADVISORY`, fallback generation, `started_only` smoke checks, and stubbed typechecks (`typecheck_with_external_stubs`) never count as full passes. Failed behavioral equivalence checks auto-block `PORT` and `IMPORT_MODERNIZE` deliveries, and imported customer files in `baseline` are never removed by cleanup.
+> A recorded score is only as broad as the checks performed. Review missing dependencies, skipped work and reported failures alongside each result.
 
 ---
 
@@ -73,30 +75,33 @@ Every claim below links directly to reproducible fixtures, test suites, or recor
 
 ### Option A — Windows Desktop App (Recommended)
 
-1. Build or download **`theFactory-MissionControl-Setup-2.4.0.exe`** (per-user NSIS installer; build from `apps/mission-control` with `npm run electron:package` — output: `apps/mission-control/dist/installers/`).
-2. Run the installer. Mission Control launches on a persisted localhost port with an embedded server, system tray controller, pre-cached Docker image detection, and an encrypted `%APPDATA%` API key vault.
-3. Open **Settings → API Key Vault Slots**, enter a provider key (Gemini 4 tiered defaults), and launch your first mission from **Chat**.
+1. Start Docker Desktop with Linux containers. Use a trusted installer for the intended release or follow the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
+2. For v2.4.0, run `theFactory-MissionControl-Setup-2.4.0.exe`. Complete first-run setup with an approved provider key.
+3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/engineering-drafts/OPERATE.md#first-mission).
 
 > [!TIP]
 > See [`docs/ELECTRON_INSTALLER.md`](docs/ELECTRON_INSTALLER.md) for installer options, certificate preservation, and upgrade behavior.
 
 ### Option B — Docker Compose Stack (From Source)
 
-Full walkthrough in [**`docs/setup/README.md`**](docs/setup/README.md).
+For a fresh checkout, follow [prerequisites](docs/setup/01-prerequisites-and-clone.md) and [secret initialization](docs/setup/02-environment-and-secrets.md) before starting services. The Bash example assumes Docker, Make and a supported Python installation.
 
 ```bash
 # 1. Clone and configure environment
 git clone https://github.com/kherrera6219/theFactory.git
 cd theFactory
-cp .env.example .env
-# Replace CHANGE_ME_* values (see docs/setup/02-environment-and-secrets.md)
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt -r services/api-gateway/requirements.txt -r services/orchestrator/requirements.txt
+cp -n .env.example .env
+```
+
+Complete [environment setup](docs/setup/02-environment-and-secrets.md) now. Replace placeholders and choose the provider before continuing. Stop if validation fails. The Make targets include certificate and image preparation.
+
+```bash
 python scripts/check_env.py
 
-# 2. Generate local TLS certs and build vendored offline sandbox images
-make tls-certs
-make sandbox-images
-
-# 3. Launch in condensed mode (default: shared pod workers, lower RAM)
+# 2. Launch in condensed mode (default: shared pod workers, lower RAM)
 make up-condensed
 # Or full dedicated mode (isolated per-language worker containers):
 # make up-full-dedicated
@@ -179,7 +184,7 @@ Every message conforms to `schemas/event.envelope.schema.json` and propagates W3
 
 ## The 70-Agent Fleet & 4-Tier Model Routing
 
-All 70 roles are defined in `agent_registry.py` with frozen `RoleContract` schemas, 8-part personas, and deterministic zero-idle activation (`expanded_roles.py`). Default routing is **100% Google Gemini 4** with **Unified Prompt Caching (`V014`)** and automatic Pod Auditor escalation to T1 on complex findings:
+The [role directory](docs/engineering-drafts/ROLES.md) covers 70 registered roles. Roles 44–70 also declare explicit `RoleContract` metadata. [Activation](docs/engineering-drafts/ACTIVATION.md) depends on scope, settings and available evidence. The table summarizes the repository presets. Check provider availability and the effective model for each call.
 
 | Tier | Role Profile | Count | Gemini 4 (Default) | OpenAI (Optional) | Anthropic (Optional) |
 |---|---|:---:|---|---|---|
@@ -188,7 +193,7 @@ All 70 roles are defined in `agent_registry.py` with frozen `RoleContract` schem
 | **T3 — Production** | Platform, Accessibility, Localization, Mobile, Integration, VB, Pascal | `7` | `gemini-4-helium` | `gpt-6.1-terra` | `claude-sonnet-5-5` |
 | **T4 — Economy** | 4 Pod Audits, Broker, Accountant, IS, VC, HW, Deploy, TestData, Documentation | `12` | `gemini-4-hydrogen` | `gpt-6-luna` | `claude-haiku-5-5` |
 
-> **Air-gapped local LLMs:** Set `LLM_PROVIDER=ollama`, `OLLAMA_BASE_URL=http://localhost:11434`, and `KNOWLEDGE_EMBEDDING_PROVIDER=none` to run fully offline (default chat model: `qwen2.5-coder:7b`). Invalid providers fail closed.
+> **Local inference** requires a model endpoint reachable from the calling service. Verify the effective provider and separate embedding, research, update and dependency settings before making an offline claim. See [configuration](docs/engineering-drafts/CONFIGURATION.md).
 
 <details>
 <summary><b>Inspect the full 70-agent organization (Pods A–E &amp; Support Ring)</b></summary>
@@ -342,7 +347,7 @@ Available as both the standalone Windows desktop app and web console at `http://
 - **Zero-Trust OIDC & mTLS:** Strict claims (`sub`, `iss`, `aud`, `tenant_id`/`tid`) via `OIDC_STRICT_CLAIMS=true` and optional mutual TLS between `api-gateway`, `orchestrator`, and `sandbox-runner`. See [`.env.enterprise.example`](.env.enterprise.example).
 - **Local Console Origin Guard:** [`apps/mission-control/proxy.ts`](apps/mission-control/proxy.ts) rejects DNS-rebound `Host` headers (`421`) and cross-site/foreign-`Origin` requests (`403`). The Windows desktop app enforces a per-launch `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`).
 - **Signed Artifacts:** Export `git apply`-ready `.patch` diffs, SHA-256 `.zip` bundles, and `ECDSA-P256-SHA256`-signed CycloneDX 1.5 SBOMs bound to the artifact digest.
-- **Zero-Loss Topology Switching:** Switch between lightweight condensed mode (shared pod workers) and full dedicated mode (per-language isolated containers) with `python scripts/manage_topology.py --mode condensed|dedicated` without losing volumes.
+- **Topology changes** — Preview the intended service set with `python scripts/manage_topology.py --mode dedicated --dry-run`. Record the current project and verify backup coverage before switching. See [operations](docs/engineering-drafts/OPERATIONS.md).
 
 ---
 
@@ -374,6 +379,7 @@ Available as both the standalone Windows desktop app and web console at `http://
 
 | Guide | Description |
 |---|---|
+| [**Engineering handbook**](docs/HANDBOOK.md) | Choose a task, review architecture, follow a mission or troubleshoot an installation |
 | [**`docs/setup/README.md`**](docs/setup/README.md) | Step-by-step setup guide from GitHub clone to first mission |
 | [**`docs/ARCHITECTURE.md`**](docs/ARCHITECTURE.md) | System architecture, data stores, and service boundaries |
 | [**`docs/MISSION_FLOW_V2.md`**](docs/MISSION_FLOW_V2.md) | 11-phase lifecycle state machine & recovery semantics |

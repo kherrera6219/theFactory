@@ -9,9 +9,15 @@ This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
 
+## Gemini — Knowledge Lake ingestion pilot (2026-12-20)
+
+- [ ] Follow the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). First build an offline preview of the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json). Expect 12 playbooks, excluding the README and example SOW. Verify zero database writes, outbound requests and paid calls during preview. Keep drafts hidden until approved.
+
 ---
 
 ## `v2.4.0` Release (2026-12-20)
+
+- [ ] **Documentation review** — [Handbook](HANDBOOK.md) integrated locally. The [plan](ENTERPRISE_DOCUMENTATION_PLAN.md) records outstanding evidence for the final candidate. Keep [independent checks](engineering-drafts/QUALIFICATION.md) open until a reviewer supplies results. No application changes are part of this task.
 
 - [x] **`v2.4.0` — 43 → 70 Agent Expansion Plan (Phases 0–6) & Full Persona/Protocol/4-Tier Parity** — Implemented frozen `RoleContract` metadata and all 27 new roles (`AGENT-44-ARCHITECT` .. `AGENT-60-VALIDATOR` + read-only Pod E `AGENT-61-PODE-MGR` .. `AGENT-70-MAINFRAME`) with full 8-part personas (`agent_personas.py` incl. `"legacy_analyst"` category & 70 bespoke `master_instruction` strings), role-specific protocols/topics/Knowledge Lake store bindings (`agent_integrations.py`), generalized `support_delta_verdicts` isolation (`main.py`), live bus/audit/Knowledge Lake emissions (`phases_build.py`, `phases_runtime.py`), and **4-tier model routing (`13 T1 / 38 T2 / 7 T3 / 12 T4` across Gemini `Carbon/Neon/Helium/Hydrogen`, OpenAI `Astra/Sol/Terra/Luna`, and Claude `Fable/Opus/Sonnet/Haiku`)**. Added deterministic zero-idle `expanded_roles.py` wired into `phases_build.py`, `prompts.py` (stable prefix), and `phases_runtime.py` (`AGENT-60-VALIDATOR` digest-bound requirement matrix & stale-digest invalidation).
 - [x] **`v2.4.0` — Mission Control UI, Dark-Theme `CostPanel` Contrast & Version Bump** — Expanded `STATIC_AGENT_SLOTS` and 4-tier preset counts (`13 / 38 / 7 / 12`) in `model-options.ts`, updated `settings/page.tsx` prose (`70 agents` + 4-tier legacy warning), fixed dark-theme KPI text contrast in `CostPanel.tsx` (`var(--color-text-primary, #f8fafc)`), updated `mission-control-extended.spec.ts` (`70` agents), and bumped `pyproject.toml`, `shell-footer.tsx`, `apps/mission-control/package.json`, and `package-lock.json` to **`2.4.0`**.

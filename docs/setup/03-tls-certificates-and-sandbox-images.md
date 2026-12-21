@@ -1,13 +1,13 @@
 # Step 03 — Mutual-TLS Certificates and Offline Sandbox Images
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, DevOps engineers, and security engineers
 
 Before starting the Docker stack, complete two one-time host preparation steps:
 1. Generate local **X.509 v3 mutual-TLS (mTLS) certificates** for PostgreSQL and Redis.
-2. Build the **10 digest-pinned offline sandbox test-runner images** (`deploy/sandbox-images/`) used by `AGENT-41-RQCA`, `browser-smoke`, and Contract-Oracle equivalence checks.
+2. Build the **12 sandbox images** specified by the [Makefile](../../Makefile), including Go and the browser runner.
 
 ---
 
@@ -35,17 +35,17 @@ Verify the generated certificate bundles exist under `deploy/.local/`:
 
 ---
 
-## 2. Build the 10 Digest-Pinned Offline Sandbox Images
+## 2. Build the 12 sandbox images
 
-Generated code from any mission is executed **inside ephemeral `--network=none --read-only` containers** orchestrated solely through `sandbox-runner` (`orchestrator/sandbox_exec.py`). None of those containers download packages during tests; all runtimes and test frameworks (`pytest`, `vitest`, `jsdom`, `vite`, `typescript`, `junit5`, `.NET 10`, `Zig 0.13.0`, `Mathics3`, etc.) are vendored directly inside `deploy/sandbox-images/`.
+Runtime checks use temporary containers. Prepare images and dependencies before running generated code. See [the execution boundary](../engineering-drafts/SECURITY_ARCHITECTURE.md#generated-code-execution) for how the runner contacts Docker.
 
-Build all 10 sandbox images (`--profile sandbox-images`):
+From the repository root, build the same image set as `make sandbox-images`. Use PowerShell line continuation exactly as shown.
 
 ```powershell
 docker compose -f deploy/docker-compose.yaml --profile sandbox-images build `
   sandbox-test-python sandbox-test-java sandbox-test-kotlin sandbox-test-scala `
   sandbox-test-php sandbox-test-r sandbox-test-node sandbox-csharp `
-  sandbox-zig sandbox-mathematica
+  sandbox-zig sandbox-mathematica sandbox-test-go sandbox-browser
 ```
 
 Or on Linux/macOS / with GNU Make:
@@ -59,7 +59,8 @@ Verify that the expected `thefactory/sandbox-*:1` images built cleanly:
 docker images "thefactory/sandbox-*" --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"
 ```
 
-You should see 10 images:
+Confirm the following 12 tags. Additional cached images may also appear.
+
 - `thefactory/sandbox-test-python:1`
 - `thefactory/sandbox-test-node:1` *(includes Node 22 + Vitest + jsdom + TypeScript + Vite + deterministic `browser-smoke`)*
 - `thefactory/sandbox-test-java:1`
@@ -70,6 +71,8 @@ You should see 10 images:
 - `thefactory/sandbox-csharp:1`
 - `thefactory/sandbox-zig:1`
 - `thefactory/sandbox-mathematica:1`
+- `thefactory/sandbox-test-go:1`
+- `thefactory/sandbox-browser:1`
 
 > **Governance Gate:** Run the supply-chain pinning verifier if you modify any Dockerfile under `deploy/sandbox-images/`:
 > ```powershell
@@ -82,7 +85,7 @@ You should see 10 images:
 ## Checklist Before Proceeding
 
 - [ ] `deploy/.local/postgres-certs/` and `deploy/.local/redis-certs/` generated
-- [ ] All 10 `thefactory/sandbox-*:1` images built locally
+- [ ] All 12 `thefactory/sandbox-*:1` images built locally
 - [ ] `scripts/verify_sandbox_images.py` exits `0`
 
 **Next step:** [Step 04 — Launching the Stack, Health Checks & Topology Management](04-launch-and-verify-stack.md)

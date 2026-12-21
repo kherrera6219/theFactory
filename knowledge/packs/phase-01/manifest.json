@@ -1,0 +1,191 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-20",
+  "review_due": "2027-03-20",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P1-01",
+      "file": "P1-01-discovery.md",
+      "agents": [
+        "01",
+        "02"
+      ],
+      "source": "GOV.UK • Discovery",
+      "url": "https://www.gov.uk/service-manual/agile-delivery/how-the-discovery-phase-works",
+      "library": "planning_discovery",
+      "summary": "For mission discovery, identify the affected user, current workaround, measurable harm and constraints. Compare a small intervention with a rebuild. Mark assumptions and name the evidence that would stop or change the project.",
+      "deliverable": "Discovery brief"
+    },
+    {
+      "id": "P1-02",
+      "file": "P1-02-stories.md",
+      "agents": [
+        "01",
+        "42",
+        "10"
+      ],
+      "source": "GOV.UK • Writing user stories",
+      "url": "https://www.gov.uk/service-manual/agile-delivery/writing-user-stories",
+      "library": "planning_stories",
+      "summary": "For a user story, describe a specific actor, desired action and reason. Give the story a stable ID. Define observable success and failure, then link each criterion to evidence. Keep implementation tasks separate.",
+      "deliverable": "Story and acceptance ledger"
+    },
+    {
+      "id": "P1-03",
+      "file": "P1-03-metrics.md",
+      "agents": [
+        "01",
+        "02",
+        "04",
+        "41"
+      ],
+      "source": "GOV.UK • Performance metrics",
+      "url": "https://www.gov.uk/service-manual/measuring-success/how-to-set-performance-metrics-for-your-service",
+      "library": "planning_metrics",
+      "summary": "For success metrics, name the user outcome, population, baseline, target, time window, measurement method and owner. Pair speed and cost with a correctness check. Include blocked runs in the denominator and label unmeasured baselines unknown.",
+      "deliverable": "Measurement plan"
+    },
+    {
+      "id": "P1-04",
+      "file": "P1-04-scenarios.md",
+      "agents": [
+        "01",
+        "10",
+        "40",
+        "41"
+      ],
+      "source": "Cucumber • Gherkin reference",
+      "url": "https://cucumber.io/docs/gherkin/reference/",
+      "library": "planning_scenarios",
+      "summary": "For acceptance scenarios, link each criterion to a known starting state, one user action and an observable result. Cover success, a boundary and failure. Record fixture version and execution evidence. A scenario without a run remains unverified.",
+      "deliverable": "Acceptance scenario set"
+    },
+    {
+      "id": "P1-05",
+      "file": "P1-05-roadmap.md",
+      "agents": [
+        "01",
+        "02",
+        "44"
+      ],
+      "source": "GOV.UK • Developing a roadmap",
+      "url": "https://www.gov.uk/service-manual/agile-delivery/developing-a-roadmap",
+      "library": "planning_roadmap",
+      "summary": "For a product roadmap, order outcomes by value, risk and dependency. Give each milestone an owner, entry evidence, exit test and decision point. Separate approved work from options and revise the plan when evidence changes.",
+      "deliverable": "Outcome roadmap"
+    },
+    {
+      "id": "P1-06",
+      "file": "P1-06-journey.md",
+      "agents": [
+        "01",
+        "42",
+        "52"
+      ],
+      "source": "GOV.UK • Creating an experience map",
+      "url": "https://www.gov.uk/service-manual/user-research/creating-an-experience-map",
+      "library": "planning_journey",
+      "summary": "For experience mapping, trace the trigger, user actions, channels, handoffs, delays, failures and recovery through completion. Separate observations from assumptions. Link each high-impact pain point to a story or research question.",
+      "deliverable": "Journey map with evidence labels"
+    },
+    {
+      "id": "P1-07",
+      "file": "P1-07-boundaries.md",
+      "agents": [
+        "02",
+        "44",
+        "59"
+      ],
+      "source": "C4 model",
+      "url": "https://c4model.com/",
+      "library": "planning_boundaries",
+      "summary": "For architecture planning, show people, external systems and trust boundaries first. Add applications and data stores where useful. Label each relationship with purpose, direction, data and owner. Freeze the shared interface before assigning independent work.",
+      "deliverable": "Context diagram and interface inventory"
+    },
+    {
+      "id": "P1-08",
+      "file": "P1-08-decisions.md",
+      "agents": [
+        "02",
+        "44",
+        "51"
+      ],
+      "source": "MADR • Architectural decision records",
+      "url": "https://adr.github.io/madr/",
+      "library": "planning_decisions",
+      "summary": "For a consequential architecture decision, record status, context, options, criteria, tradeoffs, owner and review trigger. Link evidence and supersede earlier decisions explicitly. Keep unapproved options out of the delivery contract.",
+      "deliverable": "Decision record"
+    },
+    {
+      "id": "P1-09",
+      "file": "P1-09-review.md",
+      "agents": [
+        "12",
+        "13",
+        "18",
+        "19",
+        "24",
+        "25",
+        "30",
+        "31",
+        "50",
+        "62"
+      ],
+      "source": "Google • What to look for in a code review",
+      "url": "https://google.github.io/eng-practices/review/reviewer/looking-for.html",
+      "library": "planning_review",
+      "summary": "For code review, trace a requirement through the diff and tests. Inspect design, behavior, complexity, naming, comments, failure paths and documentation. Separate blocking findings from suggestions. Attach evidence to the exact revision reviewed.",
+      "deliverable": "Review findings linked to tests"
+    },
+    {
+      "id": "P1-10",
+      "file": "P1-10-slicing.md",
+      "agents": [
+        "12",
+        "18",
+        "24",
+        "30",
+        "44",
+        "50",
+        "61"
+      ],
+      "source": "Google • Small CLs",
+      "url": "https://google.github.io/eng-practices/review/developer/small-cls.html",
+      "library": "planning_slicing",
+      "summary": "For work decomposition, isolate one coherent behavior per change. Declare dependencies, file ownership, contracts and a passing check. Keep tightly coupled edits together. Split mechanical churn from behavioral changes. Serialize conflicting writes.",
+      "deliverable": "Dependency and ownership plan"
+    },
+    {
+      "id": "P1-11",
+      "file": "P1-11-security.md",
+      "agents": [
+        "05",
+        "08",
+        "10",
+        "44"
+      ],
+      "source": "OWASP • ASVS 5.0.0",
+      "url": "https://owasp.org/www-project-application-security-verification-standard/",
+      "library": "planning_security",
+      "summary": "For application security planning, identify sensitive data, actors, permissions and trust boundaries. Select applicable versioned ASVS requirements for web components. Map each to an owner, test and evidence. Flag missing evidence and document exclusions.",
+      "deliverable": "Security applicability and evidence matrix"
+    },
+    {
+      "id": "P1-12",
+      "file": "P1-12-accessibility.md",
+      "agents": [
+        "01",
+        "42",
+        "52",
+        "10"
+      ],
+      "source": "W3C • WCAG 2.2",
+      "url": "https://www.w3.org/TR/WCAG22/",
+      "library": "planning_accessibility",
+      "summary": "For accessible web interfaces, identify critical tasks and the agreed WCAG target. Test keyboard access, visible focus, error identification and status messages. Record manual and automated evidence per screen. Include failure and recovery states.",
+      "deliverable": "Accessibility acceptance checklist"
+    }
+  ]
+}

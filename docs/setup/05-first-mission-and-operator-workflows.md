@@ -1,18 +1,20 @@
 # Step 05 — First Mission and Operator Workflows
 
-Document version: 2026.12.20  
-Last updated: 2026-12-20  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, QA reviewers, and product teams
 
 With the stack healthy at `http://localhost:3100`, this step guides you through configuring Mission Control, launching your first greenfield build, running brownfield repository modernization/porting, and understanding autonomous QC repair vs. PM Chat escalation.
+
+For an illustrated example with expected outputs and a ZIP port, follow the [operator walkthrough](../engineering-drafts/OPERATE.md). PM planning can incur API charges before you start a build.
 
 ---
 
 ## 1. Open Mission Control & Verify Vault / Model Routing
 
 1. Open **`http://localhost:3100`** in your browser.
-2. If `OPERATOR_SESSION_BYPASS` is `false`, unlock the console using the `MISSION_CONTROL_ADMIN_KEY` value from your `.env`.
+2. If prompted, unlock the console using the operator credential for this deployment. The base Compose file supplies a true fallback for `OPERATOR_SESSION_BYPASS`. Confirm the [effective access policy](../engineering-drafts/SECURITY_ARCHITECTURE.md#entry-points-and-authority) before shared use.
 3. Navigate to **`Settings`** (`http://localhost:3100/settings`):
    - **Section 1 (Runtime):** Confirms `Agent topology`, `Knowledge embeddings`, and gateway connectivity.
    - **Section 2 (API Key Vault Slots):** Displays all **72** vault slots (**70** agents + `KNOWLEDGE-EMBEDDING-API-KEY` + `GITHUB-TOKEN`) with each agent's live resolved Gemini 4 model (`gemini-4-carbon`, `gemini-4-neon`, `gemini-4-helium`, or `gemini-4-hydrogen`). You can optionally store per-agent or bulk API keys in the encrypted vault and click **Test** to run a live provider preflight check (`x-goog-api-key` / `x-api-key`).
@@ -20,7 +22,7 @@ With the stack healthy at `http://localhost:3100`, this step guides you through 
      - **`Gemini 4 Tiered (Carbon / Neon / Helium / Hydrogen)`** *(Recommended default — `13 / 38 / 7 / 12`)*
      - Opt-in presets (**`OpenAI Tiered`**, **`Claude Tiered`**) or any of the 12 individual model pins.
 
-> **Vault Out-of-Band Security:** API keys entered in Settings are encrypted on disk (AES-256-GCM using `MISSION_CONTROL_ADMIN_KEY`) and injected per mission into Redis (`mission-vault:<id>`) at runtime — they never enter `missions.metadata_json`, PostgreSQL, or Redis intake streams.
+> Verify the configured [vault backend and mission credential lifetime](../engineering-drafts/SECURITY_ARCHITECTURE.md#two-credential-lifetimes). A volatile vault does not preserve saved keys across restarts. Keep keys out of chat, project files and diagnostic reports.
 
 ---
 
@@ -51,8 +53,8 @@ With the stack healthy at `http://localhost:3100`, this step guides you through 
 ## 3. Run a Brownfield Import / Modernization / Port Mission (`/repo`)
 
 1. Open **`Repo Import`** (`http://localhost:3100/repo`).
-2. Supply your existing repository via **ZIP Upload**, **Local Folder**, or **GitHub URL** (plus mission type: `Modernization / Refactor`, `Bug Fix`, `Feature Add`, or `Port` with a target-language selector across all 20 languages).
-3. Review the AST-backed repository index, baseline tests, and signed approval fingerprint, then click **Draft SOW with PM** to open PM Chat with full workspace context and `MIGRATION_NOTES.md` generation.
+2. Open **ZIP Archive**, choose a sanitized repository copy and select **Import ZIP**. Inspect the file list and identify any missing manifests, tests or entry points.
+3. Choose **Analyze**, **Update**, **Add Feature**, **Port** or **Refactor**. For a port select the target language. Choose **Generate Repository Review**, inspect the scope and select **Apply Review Gate**. Then choose **Draft SOW with PM**. Review the contract before starting a paid mission.
 4. Brownfield missions enforce **Baseline Preservation Gates**: delivered changes must pass (`PRESERVED`) without regressing existing tests (`REGRESSED` blocks delivery cleanly).
 
 ---
@@ -69,7 +71,7 @@ When a mission reaches `VERIFIED` and hits a compile/cross-file/Vitest/smoke/pre
    - Live-monitored Mission Detail pages automatically route back to **`/chat?resolveBlockedMissionId=<id>`** (and show a **QC Blocker Resolution** banner with **Resolve in PM Chat (Choose Options)** or **Auto-Research & Fix Now**).
    - Pick an option pill (or enter custom instructions) and submit to resume via `POST /v1/missions/{id}/resolve-qc-block`.
 3. **4× Spend Cap Pauses:**
-   - If a large multi-slice build crosses its 4× quote cap cleanly, click **Continue mission** in `CostPanel` (`POST /v1/missions/{id}/continue-spend`) to resume completion gates without restarting codegen.
+   - Review the cost and remaining checks in Mission Detail. **Keep paused** avoids authorizing additional calls. **Continue mission** can incur more charges. See [how the cap is estimated](../engineering-drafts/OPERATE.md#review-cost-before-approval).
 
 ---
 

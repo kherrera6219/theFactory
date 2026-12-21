@@ -1,13 +1,13 @@
 # Operations Runbook
 
-Document version: 2026.07.06  
-Last updated: 2026-07-06  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, maintainers, and on-call responders
 
 ## Compose File Pairing — Read This Before Restarting Anything
 
-If this deployment is running the full-dedicated-agent topology (41 per-language
+If this deployment is running the full-dedicated-agent topology (dedicated
 agent containers, `TOPOLOGY_MODE=full-dedicated`), **always** recreate or restart
 services with both compose files together:
 
@@ -16,12 +16,12 @@ docker compose --env-file .env -f deploy/docker-compose.yaml -f deploy/docker-co
 ```
 
 `docker-compose.full-dedicated-agents.yaml` is an **overlay only** — it patches
-the `orchestrator` service's environment and adds the 41 `agent-XX-*` services,
+the `orchestrator` service's environment and adds the 37 `agent-XX-*` services,
 but does not redefine `api-gateway`, `mission-control`, or the pod workers.
 Running a command against `deploy/docker-compose.yaml` **alone** (e.g. a quick
 `docker compose -f deploy/docker-compose.yaml up -d orchestrator` to pick up an
 image rebuild) will recreate that service under the *base* topology/environment,
-desyncing it from the 41 dedicated agent containers that were never touched and
+desyncing it from the dedicated worker containers that were never touched and
 still expect the overlay's environment (e.g. `TOPOLOGY_MODE`). This has already
 caused one full restart-cascade incident (401s on agent heartbeats, degraded PM
 fallback output, `INTERNAL_SERVICE_API_KEY`/Postgres credential confusion) — see
@@ -104,7 +104,7 @@ containers — they already pass the correct two-file combination and
 
 1. Check runtime snapshot includes all agents:
    - `curl -H "x-api-key: operator-key" http://localhost:8100/v1/operations/agents | jq ".total_agents"`
-   - expected: `41`
+   - Compare returned IDs with the [70-role registry](engineering-drafts/ROLES.md). Count missing heartbeats, active workers and dedicated service definitions separately.
 2. Validate persona profile object exists:
    - `curl -H "x-api-key: operator-key" http://localhost:8100/v1/operations/agents | jq ".agents[0].persona_profile | keys"`
 3. Validate standards/evidence extension fields:
@@ -114,6 +114,8 @@ containers — they already pass the correct two-file combination and
    - `curl -H "x-api-key: operator-key" http://localhost:8100/v1/operations/agent-integrations | jq ".persona_profile_framework, .persona_profile_extensions, .standards_evidence_last_verified"`
 
 ## Auth Checks
+
+Use only a disposable mission in a separate test deployment for the following state transitions. They can terminate a running mission. For routine diagnosis use [read-only probes](engineering-drafts/OPERATIONS.md#first-response).
 
 1. Valid mutation:
    - `curl -X POST http://localhost:8100/v1/missions/<mission_id>/state -H "x-api-key: operator-key" -H "Content-Type: application/json" -d "{\"new_state\":\"FAILED\",\"expected_state\":\"RUNNING\"}"`
@@ -157,7 +159,7 @@ containers — they already pass the correct two-file combination and
 6. Verify dedicated worker consumer groups exist after startup or Redis restart:
    - `docker exec deploy-orchestrator-1 python -c "import os, redis; r=redis.Redis.from_url(os.environ['REDIS_URL'], decode_responses=True); print(r.xinfo_groups('missions.state'))"`
 7. Current dedicated coverage note:
-   - The overlay now provisions dedicated PM/CEO/support/pod-audit containers plus specialist workers across the full 41-agent runtime, including Go, Haskell, and OCaml.
+   - The [overlay](../deploy/docker-compose.full-dedicated-agents.yaml) defines 37 agent services. The [base configuration](../deploy/docker-compose.yaml) declares four dedicated pod manager workers under the profile. These 41 service definitions differ from the 70 registered roles. Check the resolved deployment for actual process counts.
 
 ## Redis TLS Checks
 

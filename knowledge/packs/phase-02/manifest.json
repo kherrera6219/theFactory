@@ -1,0 +1,176 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-20",
+  "review_due": "2027-03-20",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P2-01",
+      "file": "P2-01-npm-preflight.md",
+      "agents": [
+        "39",
+        "41",
+        "15"
+      ],
+      "source": "npm v11 • npm ci",
+      "url": "https://docs.npmjs.com/cli/v11/commands/npm-ci/",
+      "library": "reliability_npm_preflight",
+      "summary": "Before an offline Node build, compare the manifest, lockfile, install settings and runner inventory. Resolve required packages from the actual workspace. Classify an unavailable locked dependency separately from an invalid import. Retry only when relevant evidence changes.",
+      "deliverable": "Dependency preflight report"
+    },
+    {
+      "id": "P2-02",
+      "file": "P2-02-project-build.md",
+      "agents": [
+        "15",
+        "41"
+      ],
+      "source": "TypeScript • Project references",
+      "url": "https://www.typescriptlang.org/docs/handbook/project-references.html",
+      "library": "reliability_project_build",
+      "summary": "For TypeScript project references, locate the solution configuration, inspect the dependency graph and verify composite projects before compiling. Distinguish missing declarations, excluded files and stale outputs from source errors. Recheck the dependent project after a producer changes.",
+      "deliverable": "Build graph and first failing dependency"
+    },
+    {
+      "id": "P2-03",
+      "file": "P2-03-typescript-contracts.md",
+      "agents": [
+        "15",
+        "41"
+      ],
+      "source": "TypeScript • Handbook",
+      "url": "https://www.typescriptlang.org/docs/handbook/intro.html",
+      "library": "reliability_typescript_contracts",
+      "summary": "Define TypeScript public exports before parallel work. Narrow unknown input at runtime, model mutually exclusive outcomes with a discriminated union and preserve valid zero values. Verify positive and negative consumers against the actual public entry point.",
+      "deliverable": "Public API contract and consumer checks"
+    },
+    {
+      "id": "P2-04",
+      "file": "P2-04-async-state.md",
+      "agents": [
+        "15",
+        "10"
+      ],
+      "source": "MDN • JavaScript Guide",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide",
+      "library": "reliability_async_state",
+      "summary": "For JavaScript promises, return or await each dependent operation. Define who owns error handling, cancellation and cleanup. When requests can overlap, commit a result only if it belongs to the current operation. Test reverse completion order with controlled promises.",
+      "deliverable": "Async state transition table"
+    },
+    {
+      "id": "P2-05",
+      "file": "P2-05-phaser-scenes.md",
+      "agents": [
+        "15",
+        "57",
+        "39",
+        "41"
+      ],
+      "source": "Phaser • API reference",
+      "url": "https://docs.phaser.io/",
+      "library": "reliability_phaser_scenes",
+      "summary": "Match Phaser examples to the installed major version. Verify offline package resolution, scene registration, asset loading and input ownership. Exercise scene restart and wake independently. A typecheck using declarations alone cannot establish that a playable scene launches.",
+      "deliverable": "Scene lifecycle and restart test record"
+    },
+    {
+      "id": "P2-06",
+      "file": "P2-06-vite-bundle.md",
+      "agents": [
+        "15",
+        "48",
+        "11",
+        "41"
+      ],
+      "source": "Vite • Building for production",
+      "url": "https://vite.dev/guide/build.html",
+      "library": "reliability_vite_bundle",
+      "summary": "For Vite delivery, identify the actual build root, HTML entry, output folder and public base. Validate emitted assets, dynamic imports and nested routes in the deployment environment. A successful development preview cannot establish packaged readiness.",
+      "deliverable": "Deployment asset inventory and launch receipt"
+    },
+    {
+      "id": "P2-07",
+      "file": "P2-07-playwright-journeys.md",
+      "agents": [
+        "10",
+        "41",
+        "15"
+      ],
+      "source": "Playwright • Best practices",
+      "url": "https://playwright.dev/docs/best-practices",
+      "library": "reliability_playwright_journeys",
+      "summary": "Test observable behavior from isolated Playwright fixtures. Prefer accessible roles and labels, wait for meaningful states and capture traces on retries. For canvas applications, verify a visible outcome beyond the existence of the canvas. Preserve first-run failures even when a retry passes.",
+      "deliverable": "Journey receipt with initial and retry outcomes"
+    },
+    {
+      "id": "P2-08",
+      "file": "P2-08-electron-boundaries.md",
+      "agents": [
+        "48",
+        "15",
+        "05"
+      ],
+      "source": "Electron • Security recommendations",
+      "url": "https://www.electronjs.org/docs/latest/tutorial/security",
+      "library": "reliability_electron_boundaries",
+      "summary": "For an Electron desktop build, inventory renderer privileges and preload methods. Keep isolation and sandboxing enabled, validate IPC senders and arguments in the privileged process, and restrict navigation to approved destinations. Verify the packaged configuration.",
+      "deliverable": "Window and capability review matrix"
+    },
+    {
+      "id": "P2-09",
+      "file": "P2-09-docker-build.md",
+      "agents": [
+        "11",
+        "48",
+        "39"
+      ],
+      "source": "Docker • Build best practices",
+      "url": "https://docs.docker.com/build/building/best-practices/",
+      "library": "reliability_docker_build",
+      "summary": "For Docker packaging, record the target platform, pin approved inputs, minimize build context and separate builder tools from runtime artifacts. Verify a clean build and exercise the final runtime image through the approved sandbox. A warm cache can hide missing inputs.",
+      "deliverable": "Image input inventory and runtime check"
+    },
+    {
+      "id": "P2-10",
+      "file": "P2-10-python-ledger.md",
+      "agents": [
+        "14",
+        "10",
+        "47"
+      ],
+      "source": "Python • Standard library",
+      "url": "https://docs.python.org/3/library/",
+      "library": "reliability_python_ledger",
+      "summary": "For a Python ledger import, parse decimal values from validated text, preserve sign and units, and define scale and rounding explicitly. Check non-finite values and bounds before aggregation. Test zero, refunds and unsupported precision against an independent integer-cent oracle.",
+      "deliverable": "Numeric conversion policy and reconciliation tests"
+    },
+    {
+      "id": "P2-11",
+      "file": "P2-11-hypothesis-properties.md",
+      "agents": [
+        "10",
+        "40",
+        "14"
+      ],
+      "source": "Hypothesis • Documentation",
+      "url": "https://hypothesis.readthedocs.io/en/latest/",
+      "library": "reliability_hypothesis_properties",
+      "summary": "For property-based testing, choose an invariant before writing generators. Generate representative valid and invalid cases separately. Compare results with an independent oracle and save a minimized failure as a named regression case. Report the actual test run and environment.",
+      "deliverable": "Invariant catalog and regression fixture"
+    },
+    {
+      "id": "P2-12",
+      "file": "P2-12-validation-policy.md",
+      "agents": [
+        "05",
+        "44",
+        "10"
+      ],
+      "source": "OWASP • Cheat Sheet Series",
+      "url": "https://cheatsheetseries.owasp.org/",
+      "library": "reliability_validation_policy",
+      "summary": "For each input boundary, specify allowed structure, size and semantic constraints. Validate in the trusted component before state changes. Check authorization independently, use safe output handling and record rejection behavior without exposing private payloads.",
+      "deliverable": "Input rules and permission test matrix"
+    }
+  ]
+}

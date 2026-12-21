@@ -1,9 +1,11 @@
 # Mission Control Operator Guide
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, reviewers, and technical users
+
+[Illustrated first mission](../engineering-drafts/OPERATE.md) · [Resolve a blocked task](../engineering-drafts/TROUBLESHOOTING.md)
 
 > **Need Installation Steps?** See [`../setup/README.md`](../setup/README.md) for full from-GitHub deployment instructions.
 
@@ -20,7 +22,7 @@ This guide explains how to use theFactory through Mission Control for the main o
 - `Projects`
   - per-project audit timeline across missions and agents
 - `Agents`
-  - 41-agent runtime topology and persona drill-down
+- [70 registered roles](../engineering-drafts/ROLES.md), assignment status and persona details
 - `Mission History`
   - every mission with In progress / Blocked / Complete / Failed filters and search
 - `Protocol Bus`

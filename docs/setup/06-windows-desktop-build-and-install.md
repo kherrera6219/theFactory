@@ -1,7 +1,7 @@
 # Step 06 — Building, Installing and Upgrading the Windows Desktop Application
 
-Document version: 2026.12.20  
-Last updated: 2026-12-20  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Windows operators, release engineers, and desktop maintainers
 
@@ -47,14 +47,15 @@ Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2
 ## 3. Install on Windows (Per-User Default vs. Silent Upgrade)
 
 ### Interactive Install (Recommended for Workstation Users)
-Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe`.
+Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.4.0.exe`.
 - Choose **Only for me** (`%LOCALAPPDATA%\Programs\theFactory Mission Control\`) so no UAC prompt is required when the app generates local TLS certificates or updates resources.
 - Review the prerequisite check page (confirms Docker Desktop + WSL 2).
 - Complete setup and launch **theFactory Mission Control**.
 
+- On first launch, provide an approved key in the setup wizard. Verify the provider and effective model before starting a mission.
 ### Automated / Silent Per-User Install (PowerShell)
 ```powershell
-$setup = "C:\software\Holygrail\theFactory\apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe"
+$setup = (Resolve-Path -LiteralPath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.4.0.exe").Path
 Start-Process -FilePath $setup -ArgumentList "/CURRENTUSER /S" -Wait
 ```
 
@@ -64,7 +65,7 @@ Start-Process -FilePath $setup -ArgumentList "/CURRENTUSER /S" -Wait
 
 ## 4. Persistent Desktop Runtime Layout (`%APPDATA%`)
 
-All mutable desktop state is intentionally stored outside the install directory so **uninstall and reinstall preserve your missions, vault keys, and outputs by default**:
+The desktop stores mutable data outside the installation directory. The default removal option keeps data. **Remove everything** requests a purge. Verify a separate backup before any removal.
 
 | Path | Purpose |
 |---|---|
@@ -76,26 +77,14 @@ All mutable desktop state is intentionally stored outside the install directory 
 
 ---
 
-## 5. Clean Uninstall & Reinstall Procedure (Upgrading Local Builds)
+## 5. Upgrade or reinstall a local build
 
-When rebuilding the desktop app after code edits:
+1. Complete or safely pause active work. Confirm a recoverable backup and keep the previous installer.
+2. Quit Mission Control from its tray menu. Closing the window may leave it running.
+3. Use the installer for the target release. A normal upgrade does not require a forced process stop or a data purge. If testing removal on a disposable profile, select **Keep my data (recommended)**.
+4. Reopen the app under the same account. Confirm startup, provider settings and a known mission and its files. If history is missing, follow [recovery checks](../engineering-drafts/OPERATIONS.md#decide-what-to-do-next) before creating new projects.
 
-```powershell
-# 1. Stop any running Mission Control process
-Stop-Process -Name "theFactory Mission Control" -Force -ErrorAction SilentlyContinue
-
-# 2. Run the NSIS uninstaller silently (preserves %APPDATA% data and Docker volumes)
-$uninstaller = "$env:LOCALAPPDATA\Programs\theFactory Mission Control\Uninstall theFactory Mission Control.exe"
-if (Test-Path $uninstaller) {
-  Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
-}
-
-# 3. Rebuild & reinstall silently per-user
-npm --prefix apps/mission-control run electron:package
-Start-Process -FilePath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-2.1.0.exe" -ArgumentList "/CURRENTUSER /S" -Wait
-```
-
-On first start after reinstall, Mission Control verifies Docker Desktop, refreshes `GEMINI_MODEL=gemini-4-tiered` / release defaults in `backend.env` (keeping your API keys and generated secrets untouched), mints TLS certs if needed, and starts the `thefactory-app` stack cleanly.
+Record the version pair and observed data retention in the [acceptance worksheet](../engineering-drafts/QUALIFICATION.md).
 
 ---
 

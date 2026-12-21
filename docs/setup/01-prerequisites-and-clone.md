@@ -1,7 +1,7 @@
 # Step 01 — Prerequisites and Cloning from GitHub
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators, DevOps engineers, and developers
 
@@ -16,8 +16,8 @@ This step prepares your workstation, pulls a clean copy of `theFactory` from Git
 | **OS** | Windows 11/10 (x64, WSL 2), Ubuntu 22.04+, or macOS 14+ (Apple Silicon / Intel) | Windows 11 x64 w/ WSL 2 backend or Ubuntu 24.04 LTS |
 | **CPU** | 4 logical cores | 8+ logical cores (12+ for Full-Dedicated) |
 | **RAM** | 16 GB | 32 GB (Docker Desktop allocated ≥12 GB) |
-| **Free Disk Space** | 40 GB SSD | 60+ GB SSD (covers 10 offline sandbox images + service layers + workspaces) |
-| **Docker Privileges** | Non-root user able to run `docker compose` (`sandbox-runner` mounts `/var/run/docker.sock`) | Docker Desktop 4.30+ or Docker Engine 24+ + Compose v2 |
+| **Free Disk Space** | 40 GB SSD | 60+ GB SSD (covers 12 offline sandbox images + service layers + workspaces) |
+| **Docker Privileges** | Non-root user able to run `docker compose` (`docker-proxy` mounts `/var/run/docker.sock`) | Docker Desktop 4.30+ or Docker Engine 24+ + Compose v2 |
 
 > **Linux / WSL 2 Memory Tip:** For Milvus, Neo4j, Qdrant, PostgreSQL, and concurrent builds in Docker Desktop on Windows, give WSL 2 at least **12 GB** in `%USERPROFILE%\.wslconfig` (`memory=12GB`).
 
@@ -41,14 +41,14 @@ Verify each tool is installed and meets the minimum version before cloning:
 
 ## 3. Clone the Repository from GitHub
 
-Choose a clean workspace path with no Spaces or Unicode characters where Docker can bind-mount `.sandbox-workspace` cleanly:
+Choose a short, writable workspace where Docker can mount `.sandbox-workspace`. The Windows example uses a folder under your user profile.
 
 **Windows (PowerShell):**
 ```powershell
-New-Item -ItemType Directory -Force -Path C:\software\Holygrail | Out-Null
-Set-Location C:\software\Holygrail
+New-Item -ItemType Directory -Force -Path "$HOME\source" | Out-Null
+Set-Location -LiteralPath "$HOME\source"
 git clone https://github.com/kherrera6219/theFactory.git
-Set-Location C:\software\Holygrail\theFactory
+Set-Location -LiteralPath .\theFactory
 git status -sb
 git log -n 3 --oneline
 ```

@@ -1,9 +1,11 @@
 # Windows Installer and Desktop App
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
-Status: Canonical (`theFactory-MissionControl-Setup-0.1.0.exe`; see [`setup/06-windows-desktop-build-and-install.md`](setup/06-windows-desktop-build-and-install.md))  
+Document version: 2026.12.20
+Last updated: 2026-12-20
+Status: Reference
 Audience: Maintainers, release managers, operators
+
+The [current installation procedure](setup/06-windows-desktop-build-and-install.md) covers the v2.4.0 build. Earlier installer results below describe their original versions.
 
 `theFactory-MissionControl-Setup-<version>.exe` installs Mission Control as a
 normal Windows application. The factory itself -- orchestrator, gateway,

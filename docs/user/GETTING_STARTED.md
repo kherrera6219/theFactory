@@ -1,9 +1,11 @@
 # Getting Started
 
-Document version: 2026.12.12  
-Last updated: 2026-12-12  
+Document version: 2026.12.20
+Last updated: 2026-12-20
 Status: Canonical  
 Audience: Operators and developers
+
+[Choose an installation path](../engineering-drafts/INSTALL.md) · [Run a worked example](../engineering-drafts/OPERATE.md)
 
 > **Full Step-by-Step GitHub Setup Guide:** If setting up from a fresh clone, start at [`../setup/README.md`](../setup/README.md).
 
