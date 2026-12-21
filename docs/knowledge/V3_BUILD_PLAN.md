@@ -2,7 +2,7 @@
 
 Document version: 2026.12.21
 Last updated: 2026-12-21
-Status: Planned · 0 of 250 additions authored
+Status: In progress - 250 decisions mapped, 65 drafted, 185 remaining
 Audience: Playbook authors, reviewers and ingestion engineers
 
 ## Scope and ownership
@@ -13,7 +13,7 @@ The [catalog](README.md) contains 96 V1 and 154 V2 drafts. V3 proposes 250 addit
 
 ## Phase sequence
 
-Each row is planned. The final column shows a representative deliverable for the phase. The cumulative count includes V1 and V2.
+Phases 19-21 have review drafts. Phases 22-33 have [source plans](v3-sources/README.md). Cumulative counts are targets. Start the next round with the Phase 22 inventory adjustment and approval workflow. Check its scope against the Phase 19 read-only pilot and Phase 21 data constraints.
 
 | Phase | Collection | New | Cumulative | Representative deliverable |
 |---|---|---:|---:|---|

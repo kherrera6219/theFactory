@@ -9,7 +9,7 @@ Last updated: 2026-12-21
 Status: Draft
 Audience: Maintainers, operators, and AI coding agents
 
-Repository inventory · 2026-12-21 · 250 playbooks across 18 draft packs
+Repository inventory · 2026-12-21 · 315 playbooks across 21 draft packs
 
 The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. Each manifest lists the exact files to ingest. Use this catalog to open a playbook or check its publisher. Edit the original in its pack so the documentation and importer share one copy.
 
@@ -35,6 +35,9 @@ The [pack directory](../../knowledge/packs/) holds the actual Markdown copies. E
 | 16. Operations and service recovery | [knowledge/packs/phase-16/](../../knowledge/packs/phase-16/) | [manifest.json](../../knowledge/packs/phase-16/manifest.json) | 14 | draft_for_review |
 | 17. Agent coordination and resource budgets | [knowledge/packs/phase-17/](../../knowledge/packs/phase-17/) | [manifest.json](../../knowledge/packs/phase-17/manifest.json) | 14 | draft_for_review |
 | 18. Production readiness and handover | [knowledge/packs/phase-18/](../../knowledge/packs/phase-18/) | [manifest.json](../../knowledge/packs/phase-18/manifest.json) | 14 | draft_for_review |
+| 19. Advanced architecture and design patterns | [knowledge/packs/phase-19/](../../knowledge/packs/phase-19/) | [manifest.json](../../knowledge/packs/phase-19/manifest.json) | 20 | draft_for_review |
+| 20. Frameworks, libraries and SDKs | [knowledge/packs/phase-20/](../../knowledge/packs/phase-20/) | [manifest.json](../../knowledge/packs/phase-20/manifest.json) | 25 | draft_for_review |
+| 21. Database engineering and optimization | [knowledge/packs/phase-21/](../../knowledge/packs/phase-21/) | [manifest.json](../../knowledge/packs/phase-21/manifest.json) | 20 | draft_for_review |
 
 ## How to use these copies
 
@@ -59,6 +62,9 @@ python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-15 --check
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-16 --check-acceptance knowledge/packs/phase-16/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-17 --check-acceptance knowledge/packs/phase-17/acceptance.json
 python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-18 --check-acceptance knowledge/packs/phase-18/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-19 --check-acceptance knowledge/packs/phase-19/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-20 --check-acceptance knowledge/packs/phase-20/acceptance.json
+python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-21 --check-acceptance knowledge/packs/phase-21/acceptance.json
 ```
 
 1. Select a pack folder above. Resolve each manifest file relative to that folder. Use the local Markdown body for ingestion. Publisher links are for reference checks. Do not import this catalog, unlisted guides or test fixtures as playbooks.
@@ -443,3 +449,89 @@ When adding a pack, update the table and links in this catalog and rerun the pre
 | P18-12 | [Design bug report fields for support to reproduce failures safely](../../knowledge/packs/phase-18/P18-12-defect-intake.md) | 10, 51, 56 | [GitHub Docs • Issue form syntax](<https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms>) |
 | P18-13 | [Record a release decision when evidence disagrees](../../knowledge/packs/phase-18/P18-13-go-no-go.md) | 02, 11, 60 | [Google SRE • Reliable product launches](<https://sre.google/sre-book/reliable-product-launches/>) |
 | P18-14 | [Plan retirement and handover of a superseded service](../../knowledge/packs/phase-18/P18-14-retirement.md) | 01, 46, 55, 56 | [GOV.UK • Retiring your service](<https://www.gov.uk/service-manual/agile-delivery/retiring-your-service>) |
+
+## Phase 19 · Advanced architecture and design patterns
+
+[Pack guide](../../knowledge/packs/phase-19/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P19-01 | [Choose a modular monolith or services for a legacy inventory export](../../knowledge/packs/phase-19/P19-01-modular.md) | 02, 01, 44 | [Martin Fowler · Monolith First](<https://martinfowler.com/bliki/MonolithFirst.html>) |
+| P19-02 | [Invert dependencies with inventory ports and adapters](../../knowledge/packs/phase-19/P19-02-ports.md) | 44, 01, 02 | [Microsoft · Common web application architectures - .NET](<https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures>) |
+| P19-03 | [Diagnose a stale CQRS read model after import](../../knowledge/packs/phase-19/P19-03-cqrs.md) | 01, 44, 02, 41 | [Microsoft · CQRS Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs>) |
+| P19-04 | [Separate bounded contexts for warehouse and sales](../../knowledge/packs/phase-19/P19-04-contexts.md) | 44, 01, 46 | [Martin Fowler · Bounded Context](<https://martinfowler.com/bliki/BoundedContext.html>) |
+| P19-05 | [Choose the aggregate root for stock reservations](../../knowledge/packs/phase-19/P19-05-aggregate.md) | 44, 45, 10 | [Martin Fowler · DDD Aggregate](<https://martinfowler.com/bliki/DDD_Aggregate.html>) |
+| P19-06 | [Scope .NET dependency injection for a singleton worker with a scoped database context](../../knowledge/packs/phase-19/P19-06-lifetimes.md) | 27, 44, 10 | [Microsoft · Dependency injection guidelines - .NET](<https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines>) |
+| P19-07 | [Enforce Java layer dependencies with ArchUnit](../../knowledge/packs/phase-19/P19-07-archunit.md) | 26, 50, 44 | [ArchUnit User Guide](<https://www.archunit.org/userguide/html/000_Index.html>) |
+| P19-08 | [Rebuild event sourced state without repeating effects](../../knowledge/packs/phase-19/P19-08-replay.md) | 44, 45, 10 | [Microsoft · Event Sourcing Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing>) |
+| P19-09 | [Move legacy reads behind a strangler facade](../../knowledge/packs/phase-19/P19-09-strangler.md) | 46, 44, 59 | [Microsoft · Strangler Fig Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig>) |
+| P19-10 | [Refresh a materialized view without partial totals](../../knowledge/packs/phase-19/P19-10-view.md) | 45, 44, 49 | [Microsoft · Materialized View Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/materialized-view>) |
+| P19-11 | [Trace stale cache-aside reads after invalidation](../../knowledge/packs/phase-19/P19-11-cache.md) | 49, 44, 45 | [Microsoft · Cache-Aside Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside>) |
+| P19-12 | [Decide when clients need separate backends](../../knowledge/packs/phase-19/P19-12-bff.md) | 44, 58, 42 | [Microsoft · Backends for Frontends Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/backends-for-frontends>) |
+| P19-13 | [Handle partial gateway aggregation failures](../../knowledge/packs/phase-19/P19-13-gateway.md) | 59, 44, 10 | [Microsoft · Gateway Aggregation Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-aggregation>) |
+| P19-14 | [Place a telemetry sidecar beside a worker](../../knowledge/packs/phase-19/P19-14-sidecar.md) | 48, 55, 44 | [Microsoft · Sidecar Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/sidecar>) |
+| P19-15 | [Transfer oversized payloads with a claim check](../../knowledge/packs/phase-19/P19-15-claims.md) | 59, 48, 44 | [Microsoft · Claim Check pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/claim-check>) |
+| P19-16 | [Restart pipes and filters at a safe boundary](../../knowledge/packs/phase-19/P19-16-filters.md) | 44, 47, 10 | [Microsoft · Pipes and Filters pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/pipes-and-filters>) |
+| P19-17 | [Prevent starvation in priority queues](../../knowledge/packs/phase-19/P19-17-priority.md) | 49, 55, 10 | [Microsoft · Priority Queue Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/priority-queue>) |
+| P19-18 | [Scale competing consumers without reordering records](../../knowledge/packs/phase-19/P19-18-consumers.md) | 44, 49, 59 | [Microsoft · Competing Consumers Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/competing-consumers>) |
+| P19-19 | [Fence a former leader after lease expiry](../../knowledge/packs/phase-19/P19-19-election.md) | 55, 44, 48 | [Microsoft · Leader Election Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/leader-election>) |
+| P19-20 | [Select a shard key for uneven tenants](../../knowledge/packs/phase-19/P19-20-shards.md) | 45, 49, 44 | [Microsoft · Sharding Pattern](<https://learn.microsoft.com/en-us/azure/architecture/patterns/sharding>) |
+
+## Phase 20 · Frameworks, libraries and SDKs
+
+[Pack guide](../../knowledge/packs/phase-20/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P20-01 | [Reset a React editor when record identity changes](../../knowledge/packs/phase-20/P20-01-react-identity.md) | 15, 42 | [React component state identity](<https://react.dev/learn/preserving-and-resetting-state>) |
+| P20-02 | [Read a React external store without unstable snapshots](../../knowledge/packs/phase-20/P20-02-react-snapshot.md) | 15, 49 | [React useSyncExternalStore](<https://react.dev/reference/react/useSyncExternalStore>) |
+| P20-03 | [Choose a Next.js server or client component](../../knowledge/packs/phase-20/P20-03-next-boundary.md) | 15, 44 | [Next.js Server and Client Components](<https://nextjs.org/docs/app/getting-started/server-and-client-components>) |
+| P20-04 | [Select a Next.js cache invalidation strategy after editing](../../knowledge/packs/phase-20/P20-04-next-freshness.md) | 15, 45 | [Next.js revalidation](<https://nextjs.org/docs/app/getting-started/revalidating>) |
+| P20-05 | [Cancel stale Vue watcher work](../../knowledge/packs/phase-20/P20-05-vue-watchers.md) | 15, 42 | [Vue watchers](<https://vuejs.org/guide/essentials/watchers.html>) |
+| P20-06 | [Test Angular HTTP requests without a live backend](../../knowledge/packs/phase-20/P20-06-angular-http.md) | 15, 10 | [Angular HTTP testing](<https://angular.dev/guide/http/testing>) |
+| P20-07 | [Own shared resources through FastAPI lifespan](../../knowledge/packs/phase-20/P20-07-fastapi-lifespan.md) | 14, 55 | [FastAPI lifespan](<https://fastapi.tiangolo.com/advanced/lifespan/>) |
+| P20-08 | [Filter FastAPI output through a response model](../../knowledge/packs/phase-20/P20-08-fastapi-response.md) | 14, 05 | [FastAPI response models](<https://fastapi.tiangolo.com/tutorial/response-model/>) |
+| P20-09 | [Delay Django side effects until a transaction commits](../../knowledge/packs/phase-20/P20-09-django-commit.md) | 14, 45 | [Django 5.2 transactions](<https://docs.djangoproject.com/en/5.2/topics/db/transactions/>) |
+| P20-10 | [Isolate Flask configurations using application factories](../../knowledge/packs/phase-20/P20-10-flask-factory.md) | 14, 10 | [Flask application factories](<https://flask.palletsprojects.com/en/stable/patterns/appfactories/>) |
+| P20-11 | [Diagnose ASP.NET Core middleware short circuits](../../knowledge/packs/phase-20/P20-11-aspnet-order.md) | 27, 59 | [ASP.NET Core middleware](<https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-10.0>) |
+| P20-12 | [Choose named or typed HTTP clients in .NET](../../knowledge/packs/phase-20/P20-12-dotnet-clients.md) | 27, 59 | [Microsoft IHttpClientFactory](<https://learn.microsoft.com/en-us/dotnet/core/extensions/httpclient-factory>) |
+| P20-13 | [Explain Spring Boot configuration overrides](../../knowledge/packs/phase-20/P20-13-spring-config.md) | 26, 48 | [Spring Boot externalized configuration](<https://docs.spring.io/spring-boot/reference/features/external-config.html>) |
+| P20-14 | [Choose Spring Boot slice or full context tests](../../knowledge/packs/phase-20/P20-14-spring-tests.md) | 26, 10 | [Spring Boot application testing](<https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html>) |
+| P20-15 | [Respect Node writable stream backpressure](../../knowledge/packs/phase-20/P20-15-node-streams.md) | 15, 49 | [Node.js streams](<https://nodejs.org/api/stream.html>) |
+| P20-16 | [Route Express async failures to one error handler](../../knowledge/packs/phase-20/P20-16-express-errors.md) | 15, 59 | [Express error handling](<https://expressjs.com/en/guide/error-handling.html>) |
+| P20-17 | [Register Electron custom protocols on the correct session](../../knowledge/packs/phase-20/P20-17-electron-protocol.md) | 48, 15 | [Electron protocol](<https://www.electronjs.org/docs/latest/api/protocol>) |
+| P20-18 | [Define a Tauri command bridge with typed results](../../knowledge/packs/phase-20/P20-18-tauri-commands.md) | 48, 22, 15 | [Tauri calling Rust](<https://v2.tauri.app/develop/calling-rust/>) |
+| P20-19 | [Align Flutter platform channels across host implementations](../../knowledge/packs/phase-20/P20-19-flutter-channel.md) | 58, 59 | [Flutter platform channels](<https://docs.flutter.dev/platform-integration/platform-channels>) |
+| P20-20 | [Regenerate React Native TurboModule bindings](../../knowledge/packs/phase-20/P20-20-rn-codegen.md) | 58, 15 | [React Native Turbo Native Modules](<https://reactnative.dev/docs/turbo-native-modules-introduction>) |
+| P20-21 | [Align Phaser canvas scaling with pointer selection](../../knowledge/packs/phase-20/P20-21-phaser-scale.md) | 57, 15, 42 | [Phaser Scale Manager](<https://docs.phaser.io/phaser/concepts/scale-manager>) |
+| P20-22 | [Load external images into a Godot runtime](../../knowledge/packs/phase-20/P20-22-godot-runtime.md) | 57, 48 | [Godot runtime file loading](<https://docs.godotengine.org/en/stable/tutorials/io/runtime_file_loading_and_saving.html>) |
+| P20-23 | [Separate TanStack Query caches by request identity](../../knowledge/packs/phase-20/P20-23-query-keys.md) | 15, 59 | [TanStack Query keys](<https://tanstack.com/query/v5/docs/framework/react/guides/query-keys>) |
+| P20-24 | [Handle transformed Zod schema results](../../knowledge/packs/phase-20/P20-24-zod-boundary.md) | 15, 10 | [Zod basics](<https://zod.dev/basics>) |
+| P20-25 | [Select the appropriate Python gRPC streaming shape](../../knowledge/packs/phase-20/P20-25-grpc-stream.md) | 14, 59 | [gRPC Python basics](<https://grpc.io/docs/languages/python/basics/>) |
+
+## Phase 21 · Database engineering and optimization
+
+[Pack guide](../../knowledge/packs/phase-21/README.md) · Version 1.0.0 · Review due 2027-03-21
+
+| ID | Local playbook | Suggested agents | Publisher reference |
+|---|---|---|---|
+| P21-01 | [Normalize supplier facts without rewriting invoice history](../../knowledge/packs/phase-21/P21-01-supplier-history.md) | 45, 44 | [Microsoft • Database normalization](<https://learn.microsoft.com/en-us/office/troubleshoot/access/database-normalization-description>) |
+| P21-02 | [Enforce cross-row invariants with PostgreSQL constraints](../../knowledge/packs/phase-21/P21-02-reservation-key.md) | 45, 10 | [PostgreSQL • Constraints](<https://www.postgresql.org/docs/current/ddl-constraints.html>) |
+| P21-03 | [Read PostgreSQL execution plans before changing a query](../../knowledge/packs/phase-21/P21-03-plan-scorecard.md) | 45, 49 | [PostgreSQL • Using EXPLAIN](<https://www.postgresql.org/docs/current/using-explain.html>) |
+| P21-04 | [Correct correlated-column selectivity estimates](../../knowledge/packs/phase-21/P21-04-correlated-filters.md) | 45, 49 | [PostgreSQL • Planner statistics](<https://www.postgresql.org/docs/current/planner-stats.html>) |
+| P21-05 | [Choose a partial index for active work only](../../knowledge/packs/phase-21/P21-05-partial-index.md) | 45, 49 | [PostgreSQL • Partial indexes](<https://www.postgresql.org/docs/current/indexes-partial.html>) |
+| P21-06 | [Prove range partition pruning at month boundaries](../../knowledge/packs/phase-21/P21-06-range-pruning.md) | 45, 55 | [PostgreSQL • Table partitioning](<https://www.postgresql.org/docs/current/ddl-partitioning.html>) |
+| P21-07 | [Reconcile PostgreSQL logical replication conflicts](../../knowledge/packs/phase-21/P21-07-subscriber-conflicts.md) | 45, 55, 47 | [PostgreSQL • Logical replication conflicts](<https://www.postgresql.org/docs/current/logical-replication-conflicts.html>) |
+| P21-08 | [Isolate SQL Server plan regressions with Query Store](../../knowledge/packs/phase-21/P21-08-query-store.md) | 45, 49, 55 | [Microsoft • Query Store monitoring](<https://learn.microsoft.com/en-us/sql/relational-databases/performance/monitoring-performance-by-using-the-query-store?view=sql-server-ver17>) |
+| P21-09 | [Select included columns for a SQL Server covering index](../../knowledge/packs/phase-21/P21-09-included-columns.md) | 45, 49 | [Microsoft • Included columns](<https://learn.microsoft.com/en-us/sql/relational-databases/indexes/create-indexes-with-included-columns?view=sql-server-ver17>) |
+| P21-10 | [Choose statement or transaction snapshots in SQL Server](../../knowledge/packs/phase-21/P21-10-sqlserver-snapshots.md) | 45, 44, 10 | [Microsoft • Transaction locking and row versioning](<https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide?view=sql-server-ver17>) |
+| P21-11 | [Order MySQL composite index columns for mixed queries](../../knowledge/packs/phase-21/P21-11-mysql-key-order.md) | 45, 49 | [MySQL 8.4 • Multiple-column indexes](<https://dev.mysql.com/doc/refman/8.4/en/multiple-column-indexes.html>) |
+| P21-12 | [Recover an InnoDB deadlock without double posting](../../knowledge/packs/phase-21/P21-12-innodb-deadlock.md) | 45, 59, 10 | [MySQL 8.4 • InnoDB deadlocks](<https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks-handling.html>) |
+| P21-13 | [Gate MySQL replica reads on an executed GTID](../../knowledge/packs/phase-21/P21-13-gtid-read.md) | 45, 55, 59 | [MySQL 8.4 • GTID functions](<https://dev.mysql.com/doc/refman/8.4/en/gtid-functions.html>) |
+| P21-14 | [Diagnose SQLite temporary sorting in desktop lists](../../knowledge/packs/phase-21/P21-14-sqlite-sort.md) | 45, 48, 49 | [SQLite • EXPLAIN QUERY PLAN](<https://www.sqlite.org/eqp.html>) |
+| P21-15 | [Verify SQLite foreign keys on every connection](../../knowledge/packs/phase-21/P21-15-sqlite-fk.md) | 45, 48, 10 | [SQLite • Foreign key support](<https://www.sqlite.org/foreignkeys.html>) |
+| P21-16 | [Recover a stale SQLite WAL reader before writing](../../knowledge/packs/phase-21/P21-16-sqlite-snapshot.md) | 45, 48, 41 | [SQLite • Isolation](<https://www.sqlite.org/isolation.html>) |
+| P21-17 | [Choose Redis eviction behavior for disposable caches](../../knowledge/packs/phase-21/P21-17-redis-eviction.md) | 55, 45, 44 | [Redis • Key eviction](<https://redis.io/docs/latest/develop/reference/eviction/>) |
+| P21-18 | [Index Qdrant payload filters by field type](../../knowledge/packs/phase-21/P21-18-qdrant-filters.md) | 06, 45, 49 | [Qdrant • Indexing](<https://qdrant.tech/documentation/concepts/indexing/>) |
+| P21-19 | [Choose Milvus consistency for newly inserted documents](../../knowledge/packs/phase-21/P21-19-milvus-visibility.md) | 06, 45, 60 | [Milvus • Consistency](<https://milvus.io/docs/consistency.md>) |
+| P21-20 | [Find Neo4j traversal fan-out with PROFILE](../../knowledge/packs/phase-21/P21-20-neo4j-profile.md) | 45, 46, 49 | [Neo4j • Understanding query plans](<https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/>) |

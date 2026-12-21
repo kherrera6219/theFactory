@@ -1,0 +1,336 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P20-01",
+      "file": "P20-01-react-identity.md",
+      "agents": [
+        "15",
+        "42"
+      ],
+      "source": "React component state identity",
+      "url": "https://react.dev/learn/preserving-and-resetting-state",
+      "library": "framework_react_identity",
+      "summary": "In React 18 and 19, component state belongs to a position in the rendered tree. Use stable record IDs for sibling keys. Change the key of the editor subtree when switching records should intentionally reset local state.",
+      "deliverable": "Implementation pattern for React component state identity"
+    },
+    {
+      "id": "P20-02",
+      "file": "P20-02-react-snapshot.md",
+      "agents": [
+        "15",
+        "49"
+      ],
+      "source": "React useSyncExternalStore",
+      "url": "https://react.dev/reference/react/useSyncExternalStore",
+      "library": "framework_react_snapshot",
+      "summary": "For React 18 and 19 useSyncExternalStore, provide a stable subscription function, an unsubscribe action and a consistent snapshot. Return the same snapshot identity when store data is unchanged. Publish a new immutable value after a meaningful change.",
+      "deliverable": "Implementation pattern for React useSyncExternalStore"
+    },
+    {
+      "id": "P20-03",
+      "file": "P20-03-next-boundary.md",
+      "agents": [
+        "15",
+        "44"
+      ],
+      "source": "Next.js Server and Client Components",
+      "url": "https://nextjs.org/docs/app/getting-started/server-and-client-components",
+      "library": "framework_next_boundary",
+      "summary": "For Next.js 16 App Router, put interactive state and browser APIs behind the smallest useful client boundary. Keep server-only dependencies on the server. Pass client components only supported serializable data intended for display.",
+      "deliverable": "Decision matrix for Next.js Server and Client Components"
+    },
+    {
+      "id": "P20-04",
+      "file": "P20-04-next-freshness.md",
+      "agents": [
+        "15",
+        "45"
+      ],
+      "source": "Next.js revalidation",
+      "url": "https://nextjs.org/docs/app/getting-started/revalidating",
+      "library": "framework_next_freshness",
+      "summary": "For Next.js 16 App Router tagged cache entries, choose the post-mutation freshness contract explicitly. Use updateTag in a Server Action for immediate read-your-writes. Use revalidateTag with the max profile for background refresh when stale reads are acceptable.",
+      "deliverable": "Decision matrix for Next.js revalidation"
+    },
+    {
+      "id": "P20-05",
+      "file": "P20-05-vue-watchers.md",
+      "agents": [
+        "15",
+        "42"
+      ],
+      "source": "Vue watchers",
+      "url": "https://vuejs.org/guide/essentials/watchers.html",
+      "library": "framework_vue_watchers",
+      "summary": "For Vue 3.5 and later, register onWatcherCleanup synchronously before awaiting work. Cancel a stale request when the watched source changes and guard completion using the current request identity. Treat expected cancellation separately from genuine errors.",
+      "deliverable": "Implementation pattern for Vue watchers"
+    },
+    {
+      "id": "P20-06",
+      "file": "P20-06-angular-http.md",
+      "agents": [
+        "15",
+        "10"
+      ],
+      "source": "Angular HTTP testing",
+      "url": "https://angular.dev/guide/http/testing",
+      "library": "framework_angular_http",
+      "summary": "In Angular 20 tests, configure provideHttpClient before provideHttpClientTesting when both are used. Exercise the real service against HttpTestingController, assert the outgoing request and explicitly supply the fake response. Verify unexpected traffic at teardown.",
+      "deliverable": "Implementation pattern for Angular HTTP testing"
+    },
+    {
+      "id": "P20-07",
+      "file": "P20-07-fastapi-lifespan.md",
+      "agents": [
+        "14",
+        "55"
+      ],
+      "source": "FastAPI lifespan",
+      "url": "https://fastapi.tiangolo.com/advanced/lifespan/",
+      "library": "framework_fastapi_lifespan",
+      "summary": "For FastAPI 0.115 with the lifespan context manager, initialize a shared resource before yielding and release it on exit. Treat each application process as a separate owner. Make partially completed startup recoverable.",
+      "deliverable": "Implementation pattern for FastAPI lifespan"
+    },
+    {
+      "id": "P20-08",
+      "file": "P20-08-fastapi-response.md",
+      "agents": [
+        "14",
+        "05"
+      ],
+      "source": "FastAPI response models",
+      "url": "https://fastapi.tiangolo.com/tutorial/response-model/",
+      "library": "framework_fastapi_response",
+      "summary": "With FastAPI 0.115 and Pydantic 2, declare a public response model separate from persistence and input types. Return ordinary model data through the response pipeline so output validation and filtering apply. Test the actual serialized response.",
+      "deliverable": "Implementation pattern for FastAPI response models"
+    },
+    {
+      "id": "P20-09",
+      "file": "P20-09-django-commit.md",
+      "agents": [
+        "14",
+        "45"
+      ],
+      "source": "Django 5.2 transactions",
+      "url": "https://docs.djangoproject.com/en/5.2/topics/db/transactions/",
+      "library": "framework_django_commit",
+      "summary": "For Django 5.2, use transaction.on_commit for noncritical work that should run only after a successful commit on the selected database connection. A callback registered inside a rolled-back savepoint is discarded. Callback failure cannot undo a completed commit.",
+      "deliverable": "Implementation pattern for Django 5.2 transactions"
+    },
+    {
+      "id": "P20-10",
+      "file": "P20-10-flask-factory.md",
+      "agents": [
+        "14",
+        "10"
+      ],
+      "source": "Flask application factories",
+      "url": "https://flask.palletsprojects.com/en/stable/patterns/appfactories/",
+      "library": "framework_flask_factory",
+      "summary": "For Flask 3.1, create each app with an application factory, load instance settings before initializing extensions and resolve request-specific state through the active context. Keep global extension objects free of mutable per-app configuration.",
+      "deliverable": "Implementation pattern for Flask application factories"
+    },
+    {
+      "id": "P20-11",
+      "file": "P20-11-aspnet-order.md",
+      "agents": [
+        "27",
+        "59"
+      ],
+      "source": "ASP.NET Core middleware",
+      "url": "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-10.0",
+      "library": "framework_aspnet_order",
+      "summary": "For ASP.NET Core 10, trace request middleware in registration order and response handling in reverse order for components that continue the pipeline. A terminal handler can intentionally prevent downstream middleware from executing.",
+      "deliverable": "Implementation pattern for ASP.NET Core middleware"
+    },
+    {
+      "id": "P20-12",
+      "file": "P20-12-dotnet-clients.md",
+      "agents": [
+        "27",
+        "59"
+      ],
+      "source": "Microsoft IHttpClientFactory",
+      "url": "https://learn.microsoft.com/en-us/dotnet/core/extensions/httpclient-factory",
+      "library": "framework_dotnet_clients",
+      "summary": "For .NET 10 IHttpClientFactory, choose named clients for centrally configured destinations selected at runtime or typed clients for strongly defined integration behavior. Keep transport configuration, client lifetimes and request-specific headers separate.",
+      "deliverable": "Decision matrix for Microsoft IHttpClientFactory"
+    },
+    {
+      "id": "P20-13",
+      "file": "P20-13-spring-config.md",
+      "agents": [
+        "26",
+        "48"
+      ],
+      "source": "Spring Boot externalized configuration",
+      "url": "https://docs.spring.io/spring-boot/reference/features/external-config.html",
+      "library": "framework_spring_config",
+      "summary": "For Spring Boot 4.2, trace a configuration property through the ordered external property sources and selected profiles. Confirm the bound runtime value using a non-sensitive example. Record the winning source and distinguish a missing setting from an intentional override.",
+      "deliverable": "Implementation pattern for Spring Boot externalized configuration"
+    },
+    {
+      "id": "P20-14",
+      "file": "P20-14-spring-tests.md",
+      "agents": [
+        "26",
+        "10"
+      ],
+      "source": "Spring Boot application testing",
+      "url": "https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html",
+      "library": "framework_spring_tests",
+      "summary": "For Spring Boot 4.2, select a focused test slice for a specific framework boundary and a full application context for production wiring. State exactly which beans are replaced. A loaded context does not establish a successful network request.",
+      "deliverable": "Decision matrix for Spring Boot application testing"
+    },
+    {
+      "id": "P20-15",
+      "file": "P20-15-node-streams.md",
+      "agents": [
+        "15",
+        "49"
+      ],
+      "source": "Node.js streams",
+      "url": "https://nodejs.org/api/stream.html",
+      "library": "framework_node_streams",
+      "summary": "For Node.js 22 writable streams, a false return from write means the producer should pause until drain or termination. The chunk has already been accepted. Prefer a managed stream pipeline when its cancellation and cleanup semantics fit.",
+      "deliverable": "Implementation pattern for Node.js streams"
+    },
+    {
+      "id": "P20-16",
+      "file": "P20-16-express-errors.md",
+      "agents": [
+        "15",
+        "59"
+      ],
+      "source": "Express error handling",
+      "url": "https://expressjs.com/en/guide/error-handling.html",
+      "library": "framework_express_errors",
+      "summary": "In Express 5, handlers returning a rejected promise pass the error into the router. Detached callbacks need an explicit error path. Register error middleware after the routes and ensure one component owns response completion.",
+      "deliverable": "Implementation pattern for Express error handling"
+    },
+    {
+      "id": "P20-17",
+      "file": "P20-17-electron-protocol.md",
+      "agents": [
+        "48",
+        "15"
+      ],
+      "source": "Electron protocol",
+      "url": "https://www.electronjs.org/docs/latest/api/protocol",
+      "library": "framework_electron_protocol",
+      "summary": "For Electron 42, register a protocol handler on the session used by the target window. Distinguish scheme privilege registration before application readiness from installing the actual handler on an available session. Grant only the required behavior.",
+      "deliverable": "Implementation pattern for Electron protocol"
+    },
+    {
+      "id": "P20-18",
+      "file": "P20-18-tauri-commands.md",
+      "agents": [
+        "48",
+        "22",
+        "15"
+      ],
+      "source": "Tauri calling Rust",
+      "url": "https://v2.tauri.app/develop/calling-rust/",
+      "library": "framework_tauri_commands",
+      "summary": "For Tauri 2, define the frontend invocation name, serialized arguments, Rust command signature and success or rejection payload as one contract. Register the command with the application builder and verify it under the intended window policy.",
+      "deliverable": "Implementation pattern for Tauri calling Rust"
+    },
+    {
+      "id": "P20-19",
+      "file": "P20-19-flutter-channel.md",
+      "agents": [
+        "58",
+        "59"
+      ],
+      "source": "Flutter platform channels",
+      "url": "https://docs.flutter.dev/platform-integration/platform-channels",
+      "library": "framework_flutter_channel",
+      "summary": "For Flutter 3 platform channels, pair each channel name and method with an explicit argument, result and error contract. Match the codec and supported value types across Dart and each host implementation.",
+      "deliverable": "Implementation pattern for Flutter platform channels"
+    },
+    {
+      "id": "P20-20",
+      "file": "P20-20-rn-codegen.md",
+      "agents": [
+        "58",
+        "15"
+      ],
+      "source": "React Native Turbo Native Modules",
+      "url": "https://reactnative.dev/docs/turbo-native-modules-introduction",
+      "library": "framework_rn_codegen",
+      "summary": "For the React Native 0.82 New Architecture, keep the TurboModule specification, Codegen configuration and host implementations aligned. Regenerate bindings and rebuild each affected native application after changing the native interface.",
+      "deliverable": "Implementation pattern for React Native Turbo Native Modules"
+    },
+    {
+      "id": "P20-21",
+      "file": "P20-21-phaser-scale.md",
+      "agents": [
+        "57",
+        "15",
+        "42"
+      ],
+      "source": "Phaser Scale Manager",
+      "url": "https://docs.phaser.io/phaser/concepts/scale-manager",
+      "library": "framework_phaser_scale",
+      "summary": "For Phaser 4, choose whether the Scale Manager preserves a fixed logical playfield or changes its dimensions with the parent. Keep canvas display size, camera transforms and pointer conversion in one coordinated policy.",
+      "deliverable": "Implementation pattern for Phaser Scale Manager"
+    },
+    {
+      "id": "P20-22",
+      "file": "P20-22-godot-runtime.md",
+      "agents": [
+        "57",
+        "48"
+      ],
+      "source": "Godot runtime file loading",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/io/runtime_file_loading_and_saving.html",
+      "library": "framework_godot_runtime",
+      "summary": "For Godot 4, distinguish resources imported with the project from external image files supplied after export. Use a runtime image decoder for an approved external file and construct the display texture only after successful decoding.",
+      "deliverable": "Implementation pattern for Godot runtime file loading"
+    },
+    {
+      "id": "P20-23",
+      "file": "P20-23-query-keys.md",
+      "agents": [
+        "15",
+        "59"
+      ],
+      "source": "TanStack Query keys",
+      "url": "https://tanstack.com/query/v5/docs/framework/react/guides/query-keys",
+      "library": "framework_query_keys",
+      "summary": "For TanStack Query v5, include every changing request dependency that affects returned data in a serializable query key. Isolate account and warehouse scope, page and filters. Keep credentials out of cache identifiers.",
+      "deliverable": "Implementation pattern for TanStack Query keys"
+    },
+    {
+      "id": "P20-24",
+      "file": "P20-24-zod-boundary.md",
+      "agents": [
+        "15",
+        "10"
+      ],
+      "source": "Zod basics",
+      "url": "https://zod.dev/basics",
+      "library": "framework_zod_boundary",
+      "summary": "For Zod 4, distinguish the schema input type from its output after transformations. Use the parsed success value downstream. Select asynchronous parsing when a refinement or transformation awaits external work.",
+      "deliverable": "Implementation pattern for Zod basics"
+    },
+    {
+      "id": "P20-25",
+      "file": "P20-25-grpc-stream.md",
+      "agents": [
+        "14",
+        "59"
+      ],
+      "source": "gRPC Python basics",
+      "url": "https://grpc.io/docs/languages/python/basics/",
+      "library": "framework_grpc_stream",
+      "summary": "For Python grpcio 1.x, select RPC shape by request and response cardinality and who must make progress first. Match the service definition to caller iteration and completion behavior. Treat stream exhaustion and terminal errors as distinct outcomes.",
+      "deliverable": "Decision matrix for gRPC Python basics"
+    }
+  ]
+}

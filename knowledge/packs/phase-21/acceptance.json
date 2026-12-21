@@ -1,0 +1,128 @@
+{
+  "pack": "phase-21",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "45",
+      "query": "Should normalizing a supplier name change old invoice history?",
+      "expected_id": "P21-01",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How do we prevent two concurrent requests reserving the same equipment slot?",
+      "expected_id": "P21-02",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "What should I compare in PostgreSQL EXPLAIN ANALYZE besides total time?",
+      "expected_id": "P21-03",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why are row estimates wrong only when I filter on both city and ZIP code?",
+      "expected_id": "P21-04",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Should a queue with very few pending jobs use a PostgreSQL partial index?",
+      "expected_id": "P21-05",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does a monthly report scan every PostgreSQL partition?",
+      "expected_id": "P21-06",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why is a PostgreSQL subscriber missing a row even though replication is running?",
+      "expected_id": "P21-07",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Did SQL Server get slower after a plan change or did traffic just increase?",
+      "expected_id": "P21-08",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Which SQL Server columns should be included rather than indexed as keys?",
+      "expected_id": "P21-09",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why do repeated reads change under SQL Server read committed snapshot?",
+      "expected_id": "P21-10",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How should a MySQL index support both account history and date-only reports?",
+      "expected_id": "P21-11",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How can an InnoDB deadlock be retried without posting a payment twice?",
+      "expected_id": "P21-12",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does a successful MySQL write disappear on the next replica read?",
+      "expected_id": "P21-13",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does SQLite use a temporary B-tree for ORDER BY on my desktop list?",
+      "expected_id": "P21-14",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does SQLite reject orphan records on one connection but allow them on another?",
+      "expected_id": "P21-15",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why does a stale SQLite WAL read fail to become a writer after another save?",
+      "expected_id": "P21-16",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "Which Redis eviction policy fits a cache sharing memory with important job state?",
+      "expected_id": "P21-17",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "How can I speed up Qdrant searches filtered by tenant and numeric ranges?",
+      "expected_id": "P21-18",
+      "top_k": 3
+    },
+    {
+      "agent": "06",
+      "query": "Why can a new Milvus document be found by the writer but not another client?",
+      "expected_id": "P21-19",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Why do Neo4j dependency paths multiply rows and database hits in PROFILE?",
+      "expected_id": "P21-20",
+      "top_k": 3
+    }
+  ]
+}

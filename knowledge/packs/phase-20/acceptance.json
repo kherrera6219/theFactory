@@ -1,0 +1,158 @@
+{
+  "pack": "phase-20",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the intended document among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "15",
+      "query": "How can React keep unsaved text during sorting but reset it on record switch?",
+      "expected_id": "P20-01",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does React keep rendering when my external store snapshot never changes?",
+      "expected_id": "P20-02",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Should a Next.js App Router page become a client component for one filter button?",
+      "expected_id": "P20-03",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does Next.js show the previous quantity immediately after saving a change?",
+      "expected_id": "P20-04",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "How do I stop an obsolete Vue watcher from overwriting a newer selection?",
+      "expected_id": "P20-05",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "How can Angular tests inspect the exact HTTP request and reject extra requests?",
+      "expected_id": "P20-06",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "Who opens and closes a shared FastAPI connection pool across requests?",
+      "expected_id": "P20-07",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "How do I stop FastAPI from returning extra internal fields to clients?",
+      "expected_id": "P20-08",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "How should Django discard a deferred cache update after a nested transaction rolls back?",
+      "expected_id": "P20-09",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "How do I keep two Flask instances from sharing configuration during tests?",
+      "expected_id": "P20-10",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "Why is ASP.NET Core middleware skipped for one route?",
+      "expected_id": "P20-11",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "When should a .NET service choose named HTTP clients instead of typed clients?",
+      "expected_id": "P20-12",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "Why does Spring Boot use a different value than the profile configuration file?",
+      "expected_id": "P20-13",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "Why does a Spring controller slice pass while the full application cannot start?",
+      "expected_id": "P20-14",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does a Node export consume memory faster than the destination can write?",
+      "expected_id": "P20-15",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Which async errors reach Express error middleware after the Express 5 upgrade?",
+      "expected_id": "P20-16",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why does an Electron custom protocol work in the default session but fail in a partition?",
+      "expected_id": "P20-17",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Why is a Rust command unavailable from my Tauri frontend?",
+      "expected_id": "P20-18",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "How can Flutter detect a method channel name or codec mismatch between iOS and Android?",
+      "expected_id": "P20-19",
+      "top_k": 3
+    },
+    {
+      "agent": "58",
+      "query": "Why does React Native still call an old native signature after a TypeScript edit?",
+      "expected_id": "P20-20",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why do Phaser pointer hits drift after resizing the game canvas?",
+      "expected_id": "P20-21",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why does a replacement image work in the Godot editor but fail after export?",
+      "expected_id": "P20-22",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does TanStack Query show inventory from a previous warehouse or filter?",
+      "expected_id": "P20-23",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does the Zod parsed output differ from my original input?",
+      "expected_id": "P20-24",
+      "top_k": 3
+    },
+    {
+      "agent": "14",
+      "query": "When should a Python gRPC endpoint use unary or streaming responses?",
+      "expected_id": "P20-25",
+      "top_k": 3
+    }
+  ]
+}

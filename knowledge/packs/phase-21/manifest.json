@@ -1,0 +1,281 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P21-01",
+      "file": "P21-01-supplier-history.md",
+      "agents": [
+        "45",
+        "44"
+      ],
+      "source": "Microsoft • Database normalization",
+      "url": "https://learn.microsoft.com/en-us/office/troubleshoot/access/database-normalization-description",
+      "library": "dbeng_supplier_history",
+      "summary": "Normalize current supplier facts where one authority should own updates. Preserve issued names and addresses as historical facts when the invoice contract requires them. Decide whether edits propagate by field and time, then verify both current and historical reports.",
+      "deliverable": "Fact ownership and history matrix"
+    },
+    {
+      "id": "P21-02",
+      "file": "P21-02-reservation-key.md",
+      "agents": [
+        "45",
+        "10"
+      ],
+      "source": "PostgreSQL • Constraints",
+      "url": "https://www.postgresql.org/docs/current/ddl-constraints.html",
+      "library": "dbeng_reservation_key",
+      "summary": "When two concurrent requests claim the same equipment slot, enforce scoped uniqueness on the complete non-null reservation key in PostgreSQL. Use row checks for a valid interval. A row check alone cannot exclude competing claims in other rows. Use this approach only for fixed discrete slots.",
+      "deliverable": "Concurrent equipment reservation checks"
+    },
+    {
+      "id": "P21-03",
+      "file": "P21-03-plan-scorecard.md",
+      "agents": [
+        "45",
+        "49"
+      ],
+      "source": "PostgreSQL • Using EXPLAIN",
+      "url": "https://www.postgresql.org/docs/current/using-explain.html",
+      "library": "dbeng_plan_scorecard",
+      "summary": "Review PostgreSQL plans on identical fixtures and parameter sets. Separate estimated cost from elapsed time. Inspect actual row counts per loop, buffer activity and spill indicators. EXPLAIN ANALYZE runs the statement, so use an authorized read-only query on isolated test data.",
+      "deliverable": "Before-and-after query scorecard"
+    },
+    {
+      "id": "P21-04",
+      "file": "P21-04-correlated-filters.md",
+      "agents": [
+        "45",
+        "49"
+      ],
+      "source": "PostgreSQL • Planner statistics",
+      "url": "https://www.postgresql.org/docs/current/planner-stats.html",
+      "library": "dbeng_correlated_filters",
+      "summary": "For PostgreSQL planner errors on correlated columns, compare single predicates against the conjunction. Check statistics freshness first. Evaluate extended dependency or multicolumn frequency statistics for matching workloads, then measure estimates on parameter pairs outside the tuning set.",
+      "deliverable": "Selectivity diagnostic tree"
+    },
+    {
+      "id": "P21-05",
+      "file": "P21-05-partial-index.md",
+      "agents": [
+        "45",
+        "49"
+      ],
+      "source": "PostgreSQL • Partial indexes",
+      "url": "https://www.postgresql.org/docs/current/indexes-partial.html",
+      "library": "dbeng_partial_index",
+      "summary": "Consider a PostgreSQL partial index when a stable, selective predicate identifies frequently read work. Verify the planner can establish that actual queries imply its predicate. Measure both pending-job selection and the write cost of changing status.",
+      "deliverable": "Queue index decision matrix"
+    },
+    {
+      "id": "P21-06",
+      "file": "P21-06-range-pruning.md",
+      "agents": [
+        "45",
+        "55"
+      ],
+      "source": "PostgreSQL • Table partitioning",
+      "url": "https://www.postgresql.org/docs/current/ddl-partitioning.html",
+      "library": "dbeng_range_pruning",
+      "summary": "Define monthly PostgreSQL range partitions with inclusive starts and exclusive ends in one declared time basis. Inspect plans for partition pruning under the deployed query form. Distinguish excluded partitions from partitions merely returning zero rows.",
+      "deliverable": "Partition boundary acceptance cases"
+    },
+    {
+      "id": "P21-07",
+      "file": "P21-07-subscriber-conflicts.md",
+      "agents": [
+        "45",
+        "55",
+        "47"
+      ],
+      "source": "PostgreSQL • Logical replication conflicts",
+      "url": "https://www.postgresql.org/docs/current/logical-replication-conflicts.html",
+      "library": "dbeng_subscriber_conflicts",
+      "summary": "Diagnose logical replication conflicts separately from transport lag. A constraint violation can stop apply, while an incoming update or delete for a missing subscriber row can be skipped. Resolve discrepancies by the intended source of truth before restoring reader trust.",
+      "deliverable": "Subscriber discrepancy decision tree"
+    },
+    {
+      "id": "P21-08",
+      "file": "P21-08-query-store.md",
+      "agents": [
+        "45",
+        "49",
+        "55"
+      ],
+      "source": "Microsoft • Query Store monitoring",
+      "url": "https://learn.microsoft.com/en-us/sql/relational-databases/performance/monitoring-performance-by-using-the-query-store?view=sql-server-ver17",
+      "library": "dbeng_query_store",
+      "summary": "Use SQL Server Query Store to compare plan identities, time intervals, execution counts and weighted runtime measures for the same query. Separate changes in call volume and parameter mix from plan regressions. Check capture completeness before recommending intervention.",
+      "deliverable": "Plan history and workload comparison"
+    },
+    {
+      "id": "P21-09",
+      "file": "P21-09-included-columns.md",
+      "agents": [
+        "45",
+        "49"
+      ],
+      "source": "Microsoft • Included columns",
+      "url": "https://learn.microsoft.com/en-us/sql/relational-databases/indexes/create-indexes-with-included-columns?view=sql-server-ver17",
+      "library": "dbeng_included_columns",
+      "summary": "Separate SQL Server nonclustered index keys used for filtering or ordering from nonkey included columns used for projection. Compare lookup cost against leaf size, update overhead and actual selectivity before approving a covering index.",
+      "deliverable": "Covering index cost matrix"
+    },
+    {
+      "id": "P21-10",
+      "file": "P21-10-sqlserver-snapshots.md",
+      "agents": [
+        "45",
+        "44",
+        "10"
+      ],
+      "source": "Microsoft • Transaction locking and row versioning",
+      "url": "https://learn.microsoft.com/en-us/sql/relational-databases/sql-server-transaction-locking-and-row-versioning-guide?view=sql-server-ver17",
+      "library": "dbeng_sqlserver_snapshots",
+      "summary": "SQL Server read committed snapshot gives versioned statement-level reads under READ COMMITTED. SNAPSHOT isolation can provide a consistent view across a transaction. Select the required boundary explicitly and test update conflicts separately from ordinary read behavior.",
+      "deliverable": "Two-session isolation acceptance cases"
+    },
+    {
+      "id": "P21-11",
+      "file": "P21-11-mysql-key-order.md",
+      "agents": [
+        "45",
+        "49"
+      ],
+      "source": "MySQL 8.4 • Multiple-column indexes",
+      "url": "https://dev.mysql.com/doc/refman/8.4/en/multiple-column-indexes.html",
+      "library": "dbeng_mysql_key_order",
+      "summary": "For MySQL composite indexes, compare the access paths supported by the leading columns. Match equality filters, range bounds and ordering to actual queries. A useful account-first index may still leave a date-only report expensive.",
+      "deliverable": "Composite index workload matrix"
+    },
+    {
+      "id": "P21-12",
+      "file": "P21-12-innodb-deadlock.md",
+      "agents": [
+        "45",
+        "59",
+        "10"
+      ],
+      "source": "MySQL 8.4 • InnoDB deadlocks",
+      "url": "https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks-handling.html",
+      "library": "dbeng_innodb_deadlock",
+      "summary": "Identify the InnoDB deadlock victim and the operations that acquired locks in conflicting orders. Retry an aborted business transaction as a bounded unit. Distinguish deadlocks from lock wait timeouts and unknown commit outcomes before replaying any work.",
+      "deliverable": "Transaction retry decision tree"
+    },
+    {
+      "id": "P21-13",
+      "file": "P21-13-gtid-read.md",
+      "agents": [
+        "45",
+        "55",
+        "59"
+      ],
+      "source": "MySQL 8.4 • GTID functions",
+      "url": "https://dev.mysql.com/doc/refman/8.4/en/gtid-functions.html",
+      "library": "dbeng_gtid_read",
+      "summary": "Use a committed MySQL GTID as a read-after-write barrier when the deployment supports it. A bounded WAIT_FOR_EXECUTED_GTID_SET result distinguishes replica readiness from timeout. Start the subsequent read on the confirmed replica under a fresh snapshot.",
+      "deliverable": "Read-after-write routing contract"
+    },
+    {
+      "id": "P21-14",
+      "file": "P21-14-sqlite-sort.md",
+      "agents": [
+        "45",
+        "48",
+        "49"
+      ],
+      "source": "SQLite • EXPLAIN QUERY PLAN",
+      "url": "https://www.sqlite.org/eqp.html",
+      "library": "dbeng_sqlite_sort",
+      "summary": "Use SQLite EXPLAIN QUERY PLAN to separate row lookup from sorting. A temporary B-tree for ORDER BY can show that the chosen access path does not supply the requested order. Compare a compatible index with the existing plan on representative devices.",
+      "deliverable": "Desktop list sort diagnosis"
+    },
+    {
+      "id": "P21-15",
+      "file": "P21-15-sqlite-fk.md",
+      "agents": [
+        "45",
+        "48",
+        "10"
+      ],
+      "source": "SQLite • Foreign key support",
+      "url": "https://www.sqlite.org/foreignkeys.html",
+      "library": "dbeng_sqlite_fk",
+      "summary": "Verify SQLite foreign key support and enforcement on every connection before transactions begin. A schema declaration alone cannot guarantee enforcement. Check existing data separately because enabling enforcement cannot repair old orphan rows.",
+      "deliverable": "Connection enforcement acceptance suite"
+    },
+    {
+      "id": "P21-16",
+      "file": "P21-16-sqlite-snapshot.md",
+      "agents": [
+        "45",
+        "48",
+        "41"
+      ],
+      "source": "SQLite • Isolation",
+      "url": "https://www.sqlite.org/isolation.html",
+      "library": "dbeng_sqlite_snapshot",
+      "summary": "In SQLite WAL mode a read transaction can retain an older snapshot. If another writer commits, an attempted write from the stale snapshot can fail with SQLITE_BUSY_SNAPSHOT. Restart the read and re-evaluate the intended edit before writing.",
+      "deliverable": "WAL edit recovery decision tree"
+    },
+    {
+      "id": "P21-17",
+      "file": "P21-17-redis-eviction.md",
+      "agents": [
+        "55",
+        "45",
+        "44"
+      ],
+      "source": "Redis • Key eviction",
+      "url": "https://redis.io/docs/latest/develop/reference/eviction/",
+      "library": "dbeng_redis_eviction",
+      "summary": "Classify Redis keys by whether an eviction can be repaired from authoritative storage. Choose eviction policy and memory headroom for each workload. Expendable cache entries and indispensable workflow state have different failure costs.",
+      "deliverable": "Memory pressure policy matrix"
+    },
+    {
+      "id": "P21-18",
+      "file": "P21-18-qdrant-filters.md",
+      "agents": [
+        "06",
+        "45",
+        "49"
+      ],
+      "source": "Qdrant • Indexing",
+      "url": "https://qdrant.tech/documentation/concepts/indexing/",
+      "library": "dbeng_qdrant_filters",
+      "summary": "Match Qdrant payload indexes to the actual field type and filter operation. Compare filtered lookup speed and relevance before and after indexing. Enforce access constraints independently of the index and test highly selective and broad filters separately.",
+      "deliverable": "Filtered vector search scorecard"
+    },
+    {
+      "id": "P21-19",
+      "file": "P21-19-milvus-visibility.md",
+      "agents": [
+        "06",
+        "45",
+        "60"
+      ],
+      "source": "Milvus • Consistency",
+      "url": "https://milvus.io/docs/consistency.md",
+      "library": "dbeng_milvus_visibility",
+      "summary": "Choose Milvus consistency according to the visibility promise. Compare Session, Strong and Bounded Staleness under two clients. A writer observing its own insert does not prove an independent reviewer can see the published revision.",
+      "deliverable": "Cross-client visibility decision matrix"
+    },
+    {
+      "id": "P21-20",
+      "file": "P21-20-neo4j-profile.md",
+      "agents": [
+        "45",
+        "46",
+        "49"
+      ],
+      "source": "Neo4j • Understanding query plans",
+      "url": "https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/",
+      "library": "dbeng_neo4j_profile",
+      "summary": "Use Cypher EXPLAIN to inspect estimates and PROFILE for actual operator rows and database hits on a safe test query. Find the first traversal that multiplies paths. Preserve the distinction between unique reachable nodes and every valid path.",
+      "deliverable": "Traversal fan-out decision tree"
+    }
+  ]
+}

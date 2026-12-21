@@ -5,7 +5,7 @@ Last updated: 2026-12-20
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
-> **Knowledge Lake ownership - 2026-12-21.** Codex authored 96 V1 and 154 V2 drafts. The [V3 plan](knowledge/V3_BUILD_PLAN.md) proposes 250 more, beginning with Phase 19 architecture. Codex owns playbooks. Gemini owns the [ingestion system](../knowledge/INGESTION_DESIGN.md) and should use only existing manifests in the [250-entry catalog](knowledge/README.md). Check the legacy 200-row fallback separately from the pack service using the [offline qualification report](knowledge/V2_QUALIFICATION.md). Live approval, publication and retrieval are separate decisions.
+> **Knowledge Lake ownership - 2026-12-21.** Codex owns the [315 drafts](knowledge/README.md) and [V3 research register](knowledge/v3-sources/README.md). Phases 19-21 are ready for review. Phase 22 is next. Gemini owns [ingestion](../knowledge/INGESTION_DESIGN.md). Import only reviewed manifest entries. Exclude planning CSVs and test fixtures. Check the legacy 200-row fallback separately. No live publication is implied.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 

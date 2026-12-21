@@ -13,7 +13,8 @@ as current work.
 
 - [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.
 - [x] Codex completed [250 playbooks](knowledge/README.md) across 18 draft packs. See the [offline qualification results](knowledge/V2_QUALIFICATION.md).
-- [ ] Codex — When V3 authoring starts, follow the [enterprise engineering plan](knowledge/V3_BUILD_PLAN.md). Check 20 Phase 19 architecture topics for overlap and pilot three structured resources before expanding the pack.
+- [x] Codex mapped [250 V3 decisions](knowledge/v3-sources/README.md) and drafted 65 playbooks in Phases 19-21.
+- [ ] Codex - Continue with [Phase 22](knowledge/V3_BUILD_PLAN.md). Recheck retrieval regressions with independent wording and verify full DISA sources before drafting P24-10 and P24-11.
 - [ ] Gemini should verify the legacy keyword fallback beyond 200 rows, independently of the newer scoped pack search. Check older entries with realistic wording and record the retrieval path.
 - [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 

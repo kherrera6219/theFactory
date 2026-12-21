@@ -1,0 +1,128 @@
+{
+  "pack": "phase-19",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expected among the first three results for the suggested role.",
+  "queries": [
+    {
+      "agent": "02",
+      "query": "Should we split our legacy inventory export into microservices or start with a modular monolith?",
+      "expected_id": "P19-01",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Which ports and adapters keep our stock rules separate from CSV parsing?",
+      "expected_id": "P19-02",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Why is the CQRS inventory report stale after a successful import?",
+      "expected_id": "P19-03",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Do sales and warehouse mean the same thing by available stock?",
+      "expected_id": "P19-04",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Where does the aggregate root enforce concurrent stock reservations?",
+      "expected_id": "P19-05",
+      "top_k": 3
+    },
+    {
+      "agent": "27",
+      "query": "Why does a singleton worker reuse a scoped database context across jobs?",
+      "expected_id": "P19-06",
+      "top_k": 3
+    },
+    {
+      "agent": "26",
+      "query": "How can ArchUnit catch forbidden Java package dependencies?",
+      "expected_id": "P19-07",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "How do we replay historical events without sending duplicate notifications?",
+      "expected_id": "P19-08",
+      "top_k": 3
+    },
+    {
+      "agent": "46",
+      "query": "Can we move one legacy lookup behind a strangler facade and reverse routing?",
+      "expected_id": "P19-09",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "How do we refresh a materialized view without exposing partial totals?",
+      "expected_id": "P19-10",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "Why does an old cache value reappear after invalidation?",
+      "expected_id": "P19-11",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Does a mobile scanner need its own backend for frontend?",
+      "expected_id": "P19-12",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "What should our aggregation gateway return when one upstream times out?",
+      "expected_id": "P19-13",
+      "top_k": 3
+    },
+    {
+      "agent": "48",
+      "query": "Should we collect telemetry with a sidecar or a shared collector?",
+      "expected_id": "P19-14",
+      "top_k": 3
+    },
+    {
+      "agent": "59",
+      "query": "How long should a claim check retain an oversized message payload?",
+      "expected_id": "P19-15",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Which filter in our import pipeline should restart after validation fails?",
+      "expected_id": "P19-16",
+      "top_k": 3
+    },
+    {
+      "agent": "49",
+      "query": "How do we detect starvation of routine jobs in a priority queue?",
+      "expected_id": "P19-17",
+      "top_k": 3
+    },
+    {
+      "agent": "44",
+      "query": "Can competing consumers process different products while preserving per-item order?",
+      "expected_id": "P19-18",
+      "top_k": 3
+    },
+    {
+      "agent": "55",
+      "query": "How do we stop an old leader writing after its lease expires?",
+      "expected_id": "P19-19",
+      "top_k": 3
+    },
+    {
+      "agent": "45",
+      "query": "Which shard key handles one unusually large tenant?",
+      "expected_id": "P19-20",
+      "top_k": 3
+    }
+  ]
+}

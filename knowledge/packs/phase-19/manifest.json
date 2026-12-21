@@ -1,0 +1,290 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P19-01",
+      "file": "P19-01-modular.md",
+      "agents": [
+        "02",
+        "01",
+        "44"
+      ],
+      "source": "Martin Fowler · Monolith First",
+      "url": "https://martinfowler.com/bliki/MonolithFirst.html",
+      "library": "enterprise_arch_modular",
+      "summary": "Select a deployment boundary using release independence, operational ownership and the freshness requirement.",
+      "deliverable": "Deployment decision and extraction trigger"
+    },
+    {
+      "id": "P19-02",
+      "file": "P19-02-ports.md",
+      "agents": [
+        "44",
+        "01",
+        "02"
+      ],
+      "source": "Microsoft · Common web application architectures - .NET",
+      "url": "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures",
+      "library": "enterprise_arch_ports",
+      "summary": "Keep stock policy independent of file formats and storage. Let the use case own narrow interfaces and wire concrete adapters at startup.",
+      "deliverable": "Boundary diagram and port contract"
+    },
+    {
+      "id": "P19-03",
+      "file": "P19-03-cqrs.md",
+      "agents": [
+        "01",
+        "44",
+        "02",
+        "41"
+      ],
+      "source": "Microsoft · CQRS Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs",
+      "library": "enterprise_arch_cqrs",
+      "summary": "Compare the accepted import version, projector checkpoint and visible report before choosing to retry. Keep reads explicitly versioned.",
+      "deliverable": "Version trace and recovery decision"
+    },
+    {
+      "id": "P19-04",
+      "file": "P19-04-contexts.md",
+      "agents": [
+        "44",
+        "01",
+        "46"
+      ],
+      "source": "Martin Fowler · Bounded Context",
+      "url": "https://martinfowler.com/bliki/BoundedContext.html",
+      "library": "enterprise_arch_contexts",
+      "summary": "Record which team defines each quantity before sharing models. A field called available may carry different business promises.",
+      "deliverable": "Context map and translation examples"
+    },
+    {
+      "id": "P19-05",
+      "file": "P19-05-aggregate.md",
+      "agents": [
+        "44",
+        "45",
+        "10"
+      ],
+      "source": "Martin Fowler · DDD Aggregate",
+      "url": "https://martinfowler.com/bliki/DDD_Aggregate.html",
+      "library": "enterprise_arch_aggregate",
+      "summary": "Enforce a reservation invariant within one consistency boundary. Identify which concurrent changes must succeed or fail together.",
+      "deliverable": "Reservation invariant and race fixture"
+    },
+    {
+      "id": "P19-06",
+      "file": "P19-06-lifetimes.md",
+      "agents": [
+        "27",
+        "44",
+        "10"
+      ],
+      "source": "Microsoft · Dependency injection guidelines - .NET",
+      "url": "https://learn.microsoft.com/en-us/dotnet/core/extensions/dependency-injection-guidelines",
+      "library": "enterprise_arch_lifetimes",
+      "summary": "Give each background job its own scope for short-lived resources. Assign disposal to the component that owns creation.",
+      "deliverable": "Lifetime map and disposal trace"
+    },
+    {
+      "id": "P19-07",
+      "file": "P19-07-archunit.md",
+      "agents": [
+        "26",
+        "50",
+        "44"
+      ],
+      "source": "ArchUnit User Guide",
+      "url": "https://www.archunit.org/userguide/html/000_Index.html",
+      "library": "enterprise_arch_archunit",
+      "summary": "Turn a dependency rule into a test over compiled application classes. Confirm that the rule sees the intended packages.",
+      "deliverable": "Layer test with a negative control"
+    },
+    {
+      "id": "P19-08",
+      "file": "P19-08-replay.md",
+      "agents": [
+        "44",
+        "45",
+        "10"
+      ],
+      "source": "Microsoft · Event Sourcing Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing",
+      "library": "enterprise_arch_replay",
+      "summary": "Separate replayable state changes from outbound actions and retain event ordering. Compare reconstruction from a snapshot with reconstruction from origin.",
+      "deliverable": "Replay ledger and effect count"
+    },
+    {
+      "id": "P19-09",
+      "file": "P19-09-strangler.md",
+      "agents": [
+        "46",
+        "44",
+        "59"
+      ],
+      "source": "Microsoft · Strangler Fig Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/strangler-fig",
+      "library": "enterprise_arch_strangler",
+      "summary": "Replace one read route at a time. Keep one authoritative writer while comparing old and new results for identical inputs.",
+      "deliverable": "Route map and rollback comparison"
+    },
+    {
+      "id": "P19-10",
+      "file": "P19-10-view.md",
+      "agents": [
+        "45",
+        "44",
+        "49"
+      ],
+      "source": "Microsoft · Materialized View Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/materialized-view",
+      "library": "enterprise_arch_view",
+      "summary": "Build a complete reporting generation before making it visible. Retain the last verified generation until readers can switch safely.",
+      "deliverable": "Generation switch and reconciliation record"
+    },
+    {
+      "id": "P19-11",
+      "file": "P19-11-cache.md",
+      "agents": [
+        "49",
+        "44",
+        "45"
+      ],
+      "source": "Microsoft · Cache-Aside Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside",
+      "library": "enterprise_arch_cache",
+      "summary": "Trace the order of reads, writes and cache fills before changing expiry. Include tenant and generation in the cache identity.",
+      "deliverable": "Timeline of cache fills and versions"
+    },
+    {
+      "id": "P19-12",
+      "file": "P19-12-bff.md",
+      "agents": [
+        "44",
+        "58",
+        "42"
+      ],
+      "source": "Microsoft · Backends for Frontends Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/backends-for-frontends",
+      "library": "enterprise_arch_bff",
+      "summary": "Compare client-specific backends with a shared API using payload, release ownership and policy consistency.",
+      "deliverable": "Client boundary decision"
+    },
+    {
+      "id": "P19-13",
+      "file": "P19-13-gateway.md",
+      "agents": [
+        "59",
+        "44",
+        "10"
+      ],
+      "source": "Microsoft · Gateway Aggregation Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/gateway-aggregation",
+      "library": "enterprise_arch_gateway",
+      "summary": "Declare which upstream results are indispensable. Distinguish an unavailable optional result from a valid empty value.",
+      "deliverable": "Partial response contract"
+    },
+    {
+      "id": "P19-14",
+      "file": "P19-14-sidecar.md",
+      "agents": [
+        "48",
+        "55",
+        "44"
+      ],
+      "source": "Microsoft · Sidecar Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/sidecar",
+      "library": "enterprise_arch_sidecar",
+      "summary": "Compare a library, a per-worker companion and a shared collector using failure isolation, deployment coupling and resource cost.",
+      "deliverable": "Telemetry placement record"
+    },
+    {
+      "id": "P19-15",
+      "file": "P19-15-claims.md",
+      "agents": [
+        "59",
+        "48",
+        "44"
+      ],
+      "source": "Microsoft · Claim Check pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/claim-check",
+      "library": "enterprise_arch_claims",
+      "summary": "Move large payloads outside the queue and define reference lifetime, authorized access and cleanup before dispatch.",
+      "deliverable": "Reference lifecycle contract"
+    },
+    {
+      "id": "P19-16",
+      "file": "P19-16-filters.md",
+      "agents": [
+        "44",
+        "47",
+        "10"
+      ],
+      "source": "Microsoft · Pipes and Filters pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/pipes-and-filters",
+      "library": "enterprise_arch_filters",
+      "summary": "Make intermediate contracts explicit so a failed transformation can restart from a compatible checkpoint.",
+      "deliverable": "Restart map and checkpoint identity"
+    },
+    {
+      "id": "P19-17",
+      "file": "P19-17-priority.md",
+      "agents": [
+        "49",
+        "55",
+        "10"
+      ],
+      "source": "Microsoft · Priority Queue Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/priority-queue",
+      "library": "enterprise_arch_priority",
+      "summary": "Measure both urgent latency and oldest ordinary work under sustained priority traffic. Reserve progress for lower classes.",
+      "deliverable": "Priority queue fairness scorecard"
+    },
+    {
+      "id": "P19-18",
+      "file": "P19-18-consumers.md",
+      "agents": [
+        "44",
+        "49",
+        "59"
+      ],
+      "source": "Microsoft · Competing Consumers Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/competing-consumers",
+      "library": "enterprise_arch_consumers",
+      "summary": "Choose a unit of ordering before adding workers. Parallelize independent keys and serialize dependent changes per key.",
+      "deliverable": "Ordering keys and concurrency trace"
+    },
+    {
+      "id": "P19-19",
+      "file": "P19-19-election.md",
+      "agents": [
+        "55",
+        "44",
+        "48"
+      ],
+      "source": "Microsoft · Leader Election Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/leader-election",
+      "library": "enterprise_arch_election",
+      "summary": "Check that the write target can reject obsolete authority after a new coordinator takes over. A paused process can outlive its lease.",
+      "deliverable": "Leadership transition trace"
+    },
+    {
+      "id": "P19-20",
+      "file": "P19-20-shards.md",
+      "agents": [
+        "45",
+        "49",
+        "44"
+      ],
+      "source": "Microsoft · Sharding Pattern",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/sharding",
+      "library": "enterprise_arch_shards",
+      "summary": "Compare concentration, query fan-out and migration cost using the busiest tenant. Reject distribution assumptions based on averages alone.",
+      "deliverable": "Shard distribution and routing matrix"
+    }
+  ]
+}
