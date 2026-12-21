@@ -23,7 +23,11 @@ Use the [96-source checklist](theFactory-Knowledge-Phases.csv) to choose work. E
 | 6 | Product design, UI, accessibility, graphics, game systems and audio | 19 | A user journey with visual, interaction and accessibility checks |
 | 7 | Additional specialist languages | 13 | Version-specific boundary cases and expected results per language |
 
-The first five packs contain 64 draft entries matching the first 64 checklist rows. Next are 19 product design and entertainment entries, followed by 13 language entries. Confirm the three IBM references in Phase 4 against the relevant full manuals before approval.
+All seven packs now contain 96 draft entries matching the 96 planned source rows in order. Confirm the three IBM references in Phase 4 against the relevant full manuals before approval.
+
+## Offline verification on 2026-12-21
+
+All seven manifests passed preview. Phase 6 passed 19 of 19 retrieval fixtures and Phase 7 passed 13 of 13. A separate keyword check used all 96 Markdown bodies in memory under one general language scope, with one question per playbook. The intended entry ranked first for 93 questions and second for P4-10, P7-01 and P7-03. The questions came from the pack fixtures, the Phase 1 acceptance file and the Phase 2 and 3 README tables. These are authoring checks using known questions. They do not measure unseen-query accuracy, live vector search, role isolation or publication.
 
 ## Authoring and review
 

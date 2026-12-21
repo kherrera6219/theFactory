@@ -1,0 +1,86 @@
+{
+  "pack": "phase-07",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the target among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "20",
+      "query": "When can a negative length become an unsigned C size?",
+      "expected_id": "P7-01",
+      "top_k": 3
+    },
+    {
+      "agent": "21",
+      "query": "How does C++ RAII handle an exception midway through acquiring resources?",
+      "expected_id": "P7-02",
+      "top_k": 3
+    },
+    {
+      "agent": "22",
+      "query": "When should a Rust parser borrow text and return Result rather than panic?",
+      "expected_id": "P7-03",
+      "top_k": 3
+    },
+    {
+      "agent": "16",
+      "query": "Why does changing a Ruby encoding label fail to transcode file contents?",
+      "expected_id": "P7-04",
+      "top_k": 3
+    },
+    {
+      "agent": "29",
+      "query": "How should Kotlin handle a Java platform type and cancel obsolete coroutine work?",
+      "expected_id": "P7-05",
+      "top_k": 3
+    },
+    {
+      "agent": "28",
+      "query": "How can a Scala 3 enum make pattern matching exhaustive across a JVM boundary?",
+      "expected_id": "P7-06",
+      "top_k": 3
+    },
+    {
+      "agent": "23",
+      "query": "How should a Zig error union release partially initialized allocations?",
+      "expected_id": "P7-07",
+      "top_k": 3
+    },
+    {
+      "agent": "33",
+      "query": "Why can R recycle a shorter vector without warning and distort totals?",
+      "expected_id": "P7-08",
+      "top_k": 3
+    },
+    {
+      "agent": "32",
+      "query": "Why did MATLAB combine a row and column into a matrix instead of paired values?",
+      "expected_id": "P7-09",
+      "top_k": 3
+    },
+    {
+      "agent": "34",
+      "query": "How should Julia methods handle nonstandard array axes and type instability?",
+      "expected_id": "P7-10",
+      "top_k": 3
+    },
+    {
+      "agent": "35",
+      "query": "When does Wolfram RuleDelayed differ from an immediate replacement rule?",
+      "expected_id": "P7-11",
+      "top_k": 3
+    },
+    {
+      "agent": "37",
+      "query": "How do GHC warnings reveal incomplete Haskell patterns in a pinned build?",
+      "expected_id": "P7-12",
+      "top_k": 3
+    },
+    {
+      "agent": "38",
+      "query": "How do OCaml mli signatures and exhaustive variant matches prevent interface drift?",
+      "expected_id": "P7-13",
+      "top_k": 3
+    }
+  ]
+}

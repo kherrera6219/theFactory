@@ -1,0 +1,122 @@
+{
+  "pack": "phase-06",
+  "version": "1.0.0",
+  "status": "proposed",
+  "ranking": "Expect the target among the first three authorized results.",
+  "queries": [
+    {
+      "agent": "42",
+      "query": "What prototype fidelity should we use to test a confusing workflow?",
+      "expected_id": "P6-01",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Where does keyboard focus go when a modal dialog closes?",
+      "expected_id": "P6-02",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How do design tokens keep spacing typography and color consistent?",
+      "expected_id": "P6-03",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How can a Fluent desktop sidebar stop clipping the main workspace?",
+      "expected_id": "P6-04",
+      "top_k": 3
+    },
+    {
+      "agent": "09",
+      "query": "Which Web Vitals separate loading delay from layout shift and input latency?",
+      "expected_id": "P6-05",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How should Arabic text and mixed direction identifiers appear in a translated interface?",
+      "expected_id": "P6-06",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Will a flanking bonus encourage maneuver or make defending pointless?",
+      "expected_id": "P6-07",
+      "top_k": 3
+    },
+    {
+      "agent": "15",
+      "query": "Why does a slow frame rate change the simulation after pause and resume?",
+      "expected_id": "P6-08",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "How do axial hex coordinates compute neighbors and shortest distance?",
+      "expected_id": "P6-09",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why do mountain tiles face different directions after terrain variation?",
+      "expected_id": "P6-10",
+      "top_k": 3
+    },
+    {
+      "agent": "52",
+      "query": "How can players understand a battle forecast with audio muted or color cues unavailable?",
+      "expected_id": "P6-11",
+      "top_k": 3
+    },
+    {
+      "agent": "43",
+      "query": "How do Web Audio mute controls survive a suspended context and scene restart?",
+      "expected_id": "P6-12",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "How does Double Diamond help validate a proposed product redesign?",
+      "expected_id": "P6-13",
+      "top_k": 3
+    },
+    {
+      "agent": "01",
+      "query": "Which Scrum backlog items satisfy a shared Definition of Done?",
+      "expected_id": "P6-14",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "How should an iPhone detail view adapt to an iPad split view?",
+      "expected_id": "P6-15",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "Which Material Design 3 color roles belong on a selected action?",
+      "expected_id": "P6-16",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "Why do Godot scene changes duplicate signals after restarting a match?",
+      "expected_id": "P6-17",
+      "top_k": 3
+    },
+    {
+      "agent": "57",
+      "query": "How should Godot TileMapLayer collisions line up with painted terrain?",
+      "expected_id": "P6-18",
+      "top_k": 3
+    },
+    {
+      "agent": "42",
+      "query": "What glTF validation catches missing textures and animation scale errors?",
+      "expected_id": "P6-19",
+      "top_k": 3
+    }
+  ]
+}

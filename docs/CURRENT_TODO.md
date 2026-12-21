@@ -12,7 +12,7 @@ as current work.
 ## Knowledge Lake ownership (2026-12-21)
 
 - [x] Preview the [Phase 1 manifest](../knowledge/packs/phase-01/manifest.json) offline. All 12 retrieval checks passed.
-- [x] Codex prepared [Phase 5 enterprise content](../knowledge/packs/phase-05/README.md). All 15 offline retrieval checks passed. Codex owns the remaining [playbook phases](knowledge/PLAYBOOK_BUILD_PLAN.md).
+- [x] Codex completed the [96 planned playbooks](knowledge/README.md), including [Phase 6 design](../knowledge/packs/phase-06/README.md) and [Phase 7 languages](../knowledge/packs/phase-07/README.md). All 32 new importer retrieval checks passed offline.
 - [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 
 ---

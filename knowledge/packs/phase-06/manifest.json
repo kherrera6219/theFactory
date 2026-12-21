@@ -1,0 +1,265 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P6-01",
+      "file": "P6-01-prototype.md",
+      "agents": [
+        "42",
+        "52",
+        "01"
+      ],
+      "source": "GOV.UK • Prototyping",
+      "url": "https://www.gov.uk/service-manual/design/making-prototypes",
+      "library": "design_prototype",
+      "summary": "Choose the cheapest prototype that can answer a specific user question. Decide what evidence would change the design before building. Use synthetic data and distinguish simulated behavior from working features.",
+      "deliverable": "Prototype decision and observation sheet"
+    },
+    {
+      "id": "P6-02",
+      "file": "P6-02-dialog-focus.md",
+      "agents": [
+        "42",
+        "52"
+      ],
+      "source": "WAI • ARIA Authoring Practices",
+      "url": "https://www.w3.org/WAI/ARIA/apg/",
+      "library": "design_dialog_focus",
+      "summary": "Prefer native controls. For a modal dialog, provide an accessible name, intentional initial focus, contained Tab navigation and a reachable dismissal action. Return focus to the opener or the next logical task when it closes.",
+      "deliverable": "Keyboard interaction and focus-return map"
+    },
+    {
+      "id": "P6-03",
+      "file": "P6-03-design-tokens.md",
+      "agents": [
+        "42",
+        "51"
+      ],
+      "source": "US Web Design System • Design tokens",
+      "url": "https://designsystem.digital.gov/design-tokens/",
+      "library": "design_design_tokens",
+      "summary": "Define shared design tokens for spacing, type and color. Map values to semantic roles, then bind components to those roles. Document allowed exceptions and test complete state combinations across themes.",
+      "deliverable": "Token table with state examples"
+    },
+    {
+      "id": "P6-04",
+      "file": "P6-04-fluent-layout.md",
+      "agents": [
+        "42",
+        "48"
+      ],
+      "source": "Microsoft • Fluent 2",
+      "url": "https://fluent2.microsoft.design/",
+      "library": "design_fluent_layout",
+      "summary": "For a Fluent 2 desktop layout, preserve task hierarchy under resizing, display scaling and longer labels. Decide which panes collapse, which controls remain available and which region scrolls. Use consistent alignment and spacing.",
+      "deliverable": "Window size and display-scale matrix"
+    },
+    {
+      "id": "P6-05",
+      "file": "P6-05-web-vitals.md",
+      "agents": [
+        "09",
+        "49",
+        "42"
+      ],
+      "source": "web.dev • Web Vitals",
+      "url": "https://web.dev/articles/vitals",
+      "library": "design_web_vitals",
+      "summary": "Measure Largest Contentful Paint, Interaction to Next Paint and Cumulative Layout Shift separately. Label field data and controlled lab results. Track the 75th percentile by relevant device population when sufficient field measurements exist.",
+      "deliverable": "Performance budget and measurement report"
+    },
+    {
+      "id": "P6-06",
+      "file": "P6-06-localization.md",
+      "agents": [
+        "42",
+        "53"
+      ],
+      "source": "W3C • Internationalization quick tips",
+      "url": "https://www.w3.org/International/quicktips/",
+      "library": "design_localization",
+      "summary": "Keep text Unicode throughout. Declare language and direction independently, isolate mixed-direction identifiers and allow translated labels to expand. Format numbers, dates and plural messages for the selected locale while preserving canonical stored values.",
+      "deliverable": "Locale and bidirectional layout matrix"
+    },
+    {
+      "id": "P6-07",
+      "file": "P6-07-mda.md",
+      "agents": [
+        "57",
+        "01",
+        "42"
+      ],
+      "source": "MDA • Mechanics, Dynamics, Aesthetics",
+      "url": "https://users.cs.northwestern.edu/~hunicke/MDA.pdf",
+      "library": "design_mda",
+      "summary": "Use Mechanics, Dynamics, Aesthetics to connect a game rule to observable play and intended player experience. State the predicted behavior and a competing explanation. Change one rule at a time and collect both action data and player feedback.",
+      "deliverable": "Balance hypothesis and playtest protocol"
+    },
+    {
+      "id": "P6-08",
+      "file": "P6-08-game-clock.md",
+      "agents": [
+        "15",
+        "57",
+        "49"
+      ],
+      "source": "MDN • Anatomy of a video game",
+      "url": "https://developer.mozilla.org/en-US/docs/Games/Anatomy",
+      "library": "design_game_clock",
+      "summary": "Separate game state advancement from rendering. For continuous movement use elapsed time with an explicit stepping policy. For turn-based rules process each accepted command once. Define pause, resume and long-frame behavior independently from visual animation.",
+      "deliverable": "Clock policy and replay trace"
+    },
+    {
+      "id": "P6-09",
+      "file": "P6-09-hex-grid.md",
+      "agents": [
+        "57",
+        "42",
+        "10"
+      ],
+      "source": "Red Blob Games • Hexagonal grids",
+      "url": "https://www.redblobgames.com/grids/hexagons/",
+      "library": "design_hex_grid",
+      "summary": "Choose one authoritative hex grid representation and orientation. For axial coordinates q and r derive s = -q-r. On an unobstructed unit-cost grid the distance is the maximum absolute difference across q, r and s. Terrain costs and obstacles require separate pathfinding.",
+      "deliverable": "Coordinate contract and path fixtures"
+    },
+    {
+      "id": "P6-10",
+      "file": "P6-10-terrain-art.md",
+      "agents": [
+        "57",
+        "42"
+      ],
+      "source": "Tiled • Terrain sets",
+      "url": "https://doc.mapeditor.org/en/stable/manual/terrain/",
+      "library": "design_terrain_art",
+      "summary": "Use terrain edge or corner labels to select compatible artwork before choosing variants. Preserve intentional directional features such as lighting, ridgelines and shadows. Restrict rotation and mirroring per asset. Keep terrain rules independent of sprite choice.",
+      "deliverable": "Terrain adjacency atlas and transform allowlist"
+    },
+    {
+      "id": "P6-11",
+      "file": "P6-11-accessible-combat.md",
+      "agents": [
+        "52",
+        "57",
+        "43"
+      ],
+      "source": "Xbox Accessibility Guidelines",
+      "url": "https://learn.microsoft.com/en-us/gaming/accessibility/guidelines",
+      "library": "design_accessible_combat",
+      "summary": "Make a combat forecast readable without relying on sound or color alone. Provide scalable text, explicit state labels, configurable controls and alternatives to rapid timed input when appropriate. Include the result and cause in a reviewable history.",
+      "deliverable": "Accessible cue and input matrix"
+    },
+    {
+      "id": "P6-12",
+      "file": "P6-12-audio-lifecycle.md",
+      "agents": [
+        "43",
+        "15"
+      ],
+      "source": "MDN • Web Audio best practices",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices",
+      "library": "design_audio_lifecycle",
+      "summary": "Start or resume Web Audio through an appropriate user interaction. Route music and effects through separate gain controls and a master mute. Preserve preferences across scene changes. Treat interrupted playback as recoverable and keep gameplay usable without audio.",
+      "deliverable": "Audio routing and lifecycle checklist"
+    },
+    {
+      "id": "P6-13",
+      "file": "P6-13-double-diamond.md",
+      "agents": [
+        "01",
+        "42"
+      ],
+      "source": "Design Council • Double Diamond",
+      "url": "https://www.designcouncil.org.uk/our-resources/the-double-diamond/",
+      "library": "design_double_diamond",
+      "summary": "Use the Double Diamond stages Discover, Define, Develop and Deliver to separate evidence about a problem from preferences about a solution. Mark assumptions, explore alternatives and revisit the problem when observations contradict the brief.",
+      "deliverable": "Decision brief with evidence and alternatives"
+    },
+    {
+      "id": "P6-14",
+      "file": "P6-14-product-goal.md",
+      "agents": [
+        "01",
+        "02",
+        "10"
+      ],
+      "source": "Scrum Guide",
+      "url": "https://scrumguides.org/scrum-guide.html",
+      "library": "design_product_goal",
+      "summary": "When using Scrum, connect the Product Goal to an ordered Product Backlog and a coherent Sprint Goal. Use a shared Definition of Done for the Increment. Keep item-specific acceptance criteria separate from the quality requirements that apply to all completed work.",
+      "deliverable": "Goal, backlog order and completion evidence"
+    },
+    {
+      "id": "P6-15",
+      "file": "P6-15-apple-navigation.md",
+      "agents": [
+        "42",
+        "58"
+      ],
+      "source": "Apple • Human Interface Guidelines",
+      "url": "https://developer.apple.com/design/human-interface-guidelines/",
+      "library": "design_apple_navigation",
+      "summary": "Use Apple Human Interface Guidelines for the target platform. Model navigation as selection, hierarchy and presentation state. Preserve the current task as available space changes. Match controls to supported touch, pointer, keyboard and accessibility inputs.",
+      "deliverable": "Platform navigation and restoration matrix"
+    },
+    {
+      "id": "P6-16",
+      "file": "P6-16-material-roles.md",
+      "agents": [
+        "42",
+        "58"
+      ],
+      "source": "Google • Material Design 3",
+      "url": "https://m3.material.io/",
+      "library": "design_material_roles",
+      "summary": "In Material Design 3, pair container colors with their intended content roles. Use typography roles to express hierarchy. Distinguish persistent selection from pressed, focused and disabled states. Choose navigation components according to space and task.",
+      "deliverable": "Component role table and theme screenshots"
+    },
+    {
+      "id": "P6-17",
+      "file": "P6-17-godot-scenes.md",
+      "agents": [
+        "57",
+        "44",
+        "49"
+      ],
+      "source": "Godot • Scene organization",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html",
+      "library": "design_godot_scenes",
+      "summary": "In Godot, decide which scene owns match state, which nodes display it and which objects persist across scene transitions. Keep reusable children independent of arbitrary tree paths. Define the lifetime of signals, timers and global services.",
+      "deliverable": "Scene ownership and signal inventory"
+    },
+    {
+      "id": "P6-18",
+      "file": "P6-18-godot-layers.md",
+      "agents": [
+        "57",
+        "42"
+      ],
+      "source": "Godot • Using TileMaps",
+      "url": "https://docs.godotengine.org/en/stable/tutorials/2d/using_tilemaps.html",
+      "library": "design_godot_layers",
+      "summary": "Match Godot tile APIs to the installed engine version. Separate ground, overlays and collision responsibilities. Give movement rules one authoritative source. Verify terrain painting, navigation and physics independently after edits.",
+      "deliverable": "Layer definitions and collision test map"
+    },
+    {
+      "id": "P6-19",
+      "file": "P6-19-gltf-assets.md",
+      "agents": [
+        "42",
+        "57",
+        "49"
+      ],
+      "source": "Khronos • glTF",
+      "url": "https://www.khronos.org/gltf/",
+      "library": "design_gltf_assets",
+      "summary": "Use glTF for a selected 3D pipeline with explicit unit, transform, material and animation expectations. Validate the exported artifact, referenced buffers and textures. Check required extensions against the actual target renderer and record the runtime cost.",
+      "deliverable": "3D asset acceptance sheet"
+    }
+  ]
+}

@@ -1,0 +1,167 @@
+{
+  "version": "1.0.0",
+  "reviewed": "2026-12-21",
+  "review_due": "2027-03-21",
+  "curator": "AGENT-06-IS",
+  "status": "draft_for_review",
+  "entries": [
+    {
+      "id": "P7-01",
+      "file": "P7-01-c-conversions.md",
+      "agents": [
+        "20",
+        "19"
+      ],
+      "source": "C • cppreference",
+      "url": "https://en.cppreference.com/w/c.html",
+      "library": "specialist_c_conversions",
+      "summary": "For C, pin the language standard, compiler, target ABI and integer widths. Check sign, range and multiplication before converting a length to size_t or calculating allocation bytes. Document ownership and the lifetime of every returned pointer.",
+      "deliverable": "Conversion and lifetime review table"
+    },
+    {
+      "id": "P7-02",
+      "file": "P7-02-cpp-raii.md",
+      "agents": [
+        "21",
+        "19"
+      ],
+      "source": "C++ Core Guidelines",
+      "url": "https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines",
+      "library": "specialist_cpp_raii",
+      "summary": "Use C++ RAII to bind each owned resource to an object with deterministic cleanup. Choose value semantics or unique ownership by default. Document borrowed lifetime, ownership transfers and exception guarantees. Retain shared ownership only where multiple owners genuinely need it.",
+      "deliverable": "Resource ownership and exception guarantees"
+    },
+    {
+      "id": "P7-03",
+      "file": "P7-03-rust-result.md",
+      "agents": [
+        "22"
+      ],
+      "source": "Rust • The Rust Book",
+      "url": "https://doc.rust-lang.org/book/",
+      "library": "specialist_rust_result",
+      "summary": "Use Rust borrowing for temporary access and owned data when results must outlive the source. Return Result for recoverable failures and Option for expected absence. Define the trait boundary around caller needs. Keep parsing tests separate from external I/O.",
+      "deliverable": "Ownership contract and error variant tests"
+    },
+    {
+      "id": "P7-04",
+      "file": "P7-04-ruby-encoding.md",
+      "agents": [
+        "16"
+      ],
+      "source": "Ruby • API docs",
+      "url": "https://docs.ruby-lang.org/en/",
+      "library": "specialist_ruby_encoding",
+      "summary": "Match Ruby documentation to the locked interpreter. Distinguish external bytes, declared encoding and transcoded text. Validate the source encoding before transformation. Keep I/O failures distinct from invalid text and preserve the collection’s missing-value semantics.",
+      "deliverable": "Encoding and collection behavior matrix"
+    },
+    {
+      "id": "P7-05",
+      "file": "P7-05-kotlin-coroutines.md",
+      "agents": [
+        "29"
+      ],
+      "source": "Kotlin • Documentation",
+      "url": "https://kotlinlang.org/docs/home.html",
+      "library": "specialist_kotlin_coroutines",
+      "summary": "Treat Java platform types as potentially nullable until the boundary is checked. Use structured concurrency so work belongs to the requesting scope. Propagate cancellation, release resources on exit and prevent an obsolete result from replacing current UI state.",
+      "deliverable": "Interop and cancellation scenarios"
+    },
+    {
+      "id": "P7-06",
+      "file": "P7-06-scala-types.md",
+      "agents": [
+        "28"
+      ],
+      "source": "Scala • Scala 3 Book",
+      "url": "https://docs.scala-lang.org/scala3/book/introduction.html",
+      "library": "specialist_scala_types",
+      "summary": "Use Scala 3 algebraic data types to represent a closed set of outcomes. Match every meaningful case explicitly. Convert Java nulls and exceptions at the boundary. Pin the Scala compiler, JVM target and compatible binary dependencies.",
+      "deliverable": "Outcome model and compiler evidence"
+    },
+    {
+      "id": "P7-07",
+      "file": "P7-07-zig-allocators.md",
+      "agents": [
+        "23"
+      ],
+      "source": "Zig • Language reference",
+      "url": "https://ziglang.org/documentation/",
+      "library": "specialist_zig_allocators",
+      "summary": "Pin the Zig compiler release and consult the matching standard library. Define who supplies the allocator, who frees the returned slice and what the error union communicates. Use defer for unconditional scope cleanup and errdefer for cleanup on error returns during construction.",
+      "deliverable": "Allocator ownership table and error tests"
+    },
+    {
+      "id": "P7-08",
+      "file": "P7-08-r-recycling.md",
+      "agents": [
+        "33"
+      ],
+      "source": "R Project • Manuals",
+      "url": "https://cran.r-project.org/manuals.html",
+      "library": "specialist_r_recycling",
+      "summary": "In R, verify lengths, row identities, factor levels and missing-value semantics before vectorized operations. Exact-multiple recycling can produce plausible but unintended results without warning. Pin the R release, packages, locale and random seed for reproducible comparisons.",
+      "deliverable": "R shape, key and missingness checks"
+    },
+    {
+      "id": "P7-09",
+      "file": "P7-09-matlab-shapes.md",
+      "agents": [
+        "32"
+      ],
+      "source": "MathWorks • MATLAB",
+      "url": "https://www.mathworks.com/help/matlab/",
+      "library": "specialist_matlab_shapes",
+      "summary": "Record MATLAB release, required toolboxes, numeric classes and expected dimensions. Check orientations before element-wise arithmetic. Distinguish matrix multiplication from element-wise multiplication and deliberate implicit expansion. Verify one-based indexing and column-major linear access.",
+      "deliverable": "Shape assertions and toolbox inventory"
+    },
+    {
+      "id": "P7-10",
+      "file": "P7-10-julia-dispatch.md",
+      "agents": [
+        "34"
+      ],
+      "source": "Julia • Manual",
+      "url": "https://docs.julialang.org/en/v1/",
+      "library": "specialist_julia_dispatch",
+      "summary": "Pin Julia, Project.toml and the resolved environment. Review multiple dispatch for supported argument types and ambiguous methods. Use array axes or eachindex for generic arrays. Distinguish compilation time from steady-state execution when measuring a numerical kernel.",
+      "deliverable": "Dispatch matrix and reproducible benchmark notes"
+    },
+    {
+      "id": "P7-11",
+      "file": "P7-11-wolfram-rules.md",
+      "agents": [
+        "35"
+      ],
+      "source": "Wolfram Language • Documentation",
+      "url": "https://reference.wolfram.com/language/",
+      "library": "specialist_wolfram_rules",
+      "summary": "In Wolfram Language, distinguish exact values from machine approximations and immediate Rule from RuleDelayed. Record assumptions, kernel version and evaluation state. Verify replacement order and pattern scope in a fresh session before porting symbolic expressions.",
+      "deliverable": "Symbolic evaluation and precision fixtures"
+    },
+    {
+      "id": "P7-12",
+      "file": "P7-12-ghc-warnings.md",
+      "agents": [
+        "37"
+      ],
+      "source": "Haskell • GHC user guide",
+      "url": "https://ghc.gitlab.haskell.org/ghc/doc/users_guide/",
+      "library": "specialist_ghc_warnings",
+      "summary": "Record GHC version, language edition, extensions and effective warning flags for each component. Review incomplete patterns, partial functions and lazy evaluation at I/O boundaries. Reproduce the package build with its declared dependencies and compiler constraints.",
+      "deliverable": "Compiler profile and totality checks"
+    },
+    {
+      "id": "P7-13",
+      "file": "P7-13-ocaml-modules.md",
+      "agents": [
+        "38"
+      ],
+      "source": "OCaml • Documentation",
+      "url": "https://ocaml.org/docs",
+      "library": "specialist_ocaml_modules",
+      "summary": "Define OCaml module contracts in .mli interfaces where appropriate. Keep representation details private. Use variants and exhaustive pattern matching to distinguish normal absence from failure. Pin the compiler, package switch, Dune language version and dependency constraints.",
+      "deliverable": "Public signature and variant coverage report"
+    }
+  ]
+}
