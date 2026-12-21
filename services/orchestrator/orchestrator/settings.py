@@ -238,6 +238,14 @@ def _as_bool(raw: str | None, default: bool) -> bool:
     return raw.strip().lower() in TRUTHY_VALUES
 
 
+def resolve_research_mode(mode: str | None, legacy_enabled: bool) -> str:
+    """Only an unset mode may inherit the legacy web opt-in."""
+    value = str(mode or "").strip().lower()
+    if not value:
+        return "restricted" if legacy_enabled else "offline"
+    return value if value in {"restricted", "standard", "enterprise"} else "offline"
+
+
 def load_settings() -> Settings:
     if Path("/app/schemas").exists() and Path("/app/protocol").exists():
         repo_root = Path("/app")
@@ -480,15 +488,9 @@ def load_settings() -> Settings:
         standards_web_research_enabled=_as_bool(
             os.getenv("STANDARDS_WEB_RESEARCH_ENABLED", "false"), False
         ),
-        research_mode=(
-            os.getenv("RESEARCH_MODE", "").strip().lower()
-            if os.getenv("RESEARCH_MODE", "").strip().lower()
-            in {"offline", "restricted", "standard", "enterprise"}
-            else (
-                "restricted"
-                if _as_bool(os.getenv("STANDARDS_WEB_RESEARCH_ENABLED", "false"), False)
-                else "offline"
-            )
+        research_mode=resolve_research_mode(
+            os.getenv("RESEARCH_MODE"),
+            _as_bool(os.getenv("STANDARDS_WEB_RESEARCH_ENABLED"), False),
         ),
         security_engineering_enabled=_as_bool(
             os.getenv("SECURITY_ENGINEERING_ENABLED", "true"), True

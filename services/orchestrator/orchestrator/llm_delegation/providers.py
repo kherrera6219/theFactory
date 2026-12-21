@@ -687,8 +687,9 @@ async def _call_gemini(
     # search, Google runs the query, and the answer comes back with
     # groundingMetadata naming the sources. No crawler and no new egress host —
     # this is the same endpoint every call already uses.
-    from .config import GEMINI_GROUNDING_ENABLED, current_grounding_enabled
-    grounding_requested = bool(current_grounding_enabled.get()) and GEMINI_GROUNDING_ENABLED
+    from .config import grounding_allowed
+
+    grounding_requested = grounding_allowed()
     if grounding_requested:
         payload["tools"] = [{"google_search": {}}]
     # Pass the API key via the x-goog-api-key header rather than a ?key= query

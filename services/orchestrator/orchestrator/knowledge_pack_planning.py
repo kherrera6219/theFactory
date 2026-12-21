@@ -34,6 +34,30 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(cleaned) + 3) // 4)
 
 
+def _usable_hits(response: Any) -> list[dict[str, Any]]:
+    """Ignore malformed optional guidance without losing valid sibling results."""
+    hits = response.get("results") if isinstance(response, dict) else None
+    if not isinstance(hits, list):
+        LOGGER.debug("Skipping invalid knowledge pack response")
+        return []
+    usable = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        if not isinstance(hit.get("id"), str) or not hit["id"].strip():
+            continue
+        if any(
+            hit.get(field) is not None and not isinstance(hit[field], str)
+            for field in ("revision_id", "pack_key", "title", "source", "url", "deliverable", "full_text", "summary")
+        ):
+            continue
+        if (hit.get("full_text") or "").strip() or (hit.get("summary") or "").strip():
+            usable.append(hit)
+    if len(usable) != len(hits):
+        LOGGER.debug("Skipped %d invalid knowledge pack results", len(hits) - len(usable))
+    return usable
+
+
 def _format_full_playbook(doc: dict[str, Any]) -> str:
     rev = str(doc.get("revision_id") or "unpinned")
     doc_id = str(doc.get("id") or "")
@@ -195,7 +219,7 @@ def assemble_planning_knowledge_context(
         LOGGER.debug("knowledge_pack_planning query skipped: %s", exc)
         return {**empty, "snapshot_id": active_snapshot_id, "pack_revisions": pack_revisions}
 
-    hits = resp.get("results") or []
+    hits = _usable_hits(resp)
     if not hits:
         return {**empty, "snapshot_id": active_snapshot_id, "pack_revisions": pack_revisions}
 
@@ -228,7 +252,7 @@ def assemble_planning_knowledge_context(
 
         full_block = _format_full_playbook(hit)
         full_tokens = estimate_tokens(full_block)
-        if used_tokens + full_tokens <= budget_tokens:
+        if (hit.get("full_text") or "").strip() and used_tokens + full_tokens <= budget_tokens:
             blocks.append(full_block)
             used_tokens += full_tokens
             selected.append(
@@ -244,7 +268,7 @@ def assemble_planning_knowledge_context(
 
         summary_block = _format_summary_playbook(hit)
         summary_tokens = estimate_tokens(summary_block)
-        if used_tokens + summary_tokens <= budget_tokens:
+        if (hit.get("summary") or "").strip() and used_tokens + summary_tokens <= budget_tokens:
             blocks.append(summary_block)
             used_tokens += summary_tokens
             selected.append(

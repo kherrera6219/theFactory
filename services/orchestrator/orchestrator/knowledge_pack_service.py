@@ -537,14 +537,16 @@ def _rank_documents(
             elif q_phrase and q_phrase in summary_norm:
                 score += 2.0
 
+        # Metadata can reorder matching documents, never create a match.
+        if score <= 0:
+            continue
         agents = doc.get("agents") or []
         if resolved_agent and resolved_agent in agents:
             score += 1.5
         if norm_lang != "general" and doc_lang == norm_lang:
             score += 0.5
 
-        if score > 0.0:
-            scored.append((round(score, 4), str(doc.get("logical_doc_id") or ""), doc))
+        scored.append((round(score, 4), str(doc.get("logical_doc_id") or ""), doc))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
     results: list[dict[str, Any]] = []

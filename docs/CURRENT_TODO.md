@@ -15,7 +15,8 @@ as current work.
 - [x] Codex completed [250 playbooks](knowledge/README.md) across 18 draft packs. See the [offline qualification results](knowledge/V2_QUALIFICATION.md).
 - [x] Codex drafted [250 V3 playbooks](knowledge/v3-sources/README.md) through Phase 33, bringing the [catalog](knowledge/README.md) to 500.
 - [x] Codex revised [30 playbooks and retested the collection](knowledge/V3_QC_RETEST.md).
-- [ ] Gemini should test malformed response handling, explicit offline mode with the legacy web flag enabled and no-match queries before automated use. Verify the assigned DISA releases for P24-10 and P24-11 before relying on them. Compare matched V2 and V3 missions in an authorized test environment.
+- [x] Codex fixed optional lookup handling, offline precedence and metadata-only search matches. See [runtime test results](knowledge/V3_QC_RETEST.md).
+- [ ] Verify the fixes on the deployed stack. Confirm the assigned DISA releases for P24-10 and P24-11 before relying on them. Compare matched V2 and V3 missions in an authorized test environment.
 - [ ] Gemini should verify the legacy keyword fallback beyond 200 rows, independently of the newer scoped pack search. Check older entries with realistic wording and record the retrieval path.
 - [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
 

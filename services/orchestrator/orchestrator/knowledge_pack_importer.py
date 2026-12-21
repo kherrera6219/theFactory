@@ -613,11 +613,13 @@ def preview_lexical_query(
             elif q_phrase and q_phrase in summary_norm:
                 score += 2.0
 
+        # Keep preview eligibility consistent with runtime lexical search.
+        if score <= 0:
+            continue
         if resolved_agent and resolved_agent in (doc.get("agents") or []):
             score += 1.5
 
-        if score > 0.0:
-            scored.append((round(score, 4), str(doc.get("id") or ""), doc))
+        scored.append((round(score, 4), str(doc.get("id") or ""), doc))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
     results: list[dict[str, Any]] = []

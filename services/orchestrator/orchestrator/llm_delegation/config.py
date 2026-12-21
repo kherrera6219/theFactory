@@ -10,6 +10,7 @@ import httpx
 
 from ..agent_registry import AGENT_REGISTRY
 from ..mission_flow import POD_MANAGER_BY_LANGUAGE, SPECIALIST_BY_LANGUAGE
+from ..settings import resolve_research_mode
 
 LOGGER = logging.getLogger(__name__)
 
@@ -81,6 +82,16 @@ current_grounding_enabled: ContextVar[bool] = ContextVar(
     "current_grounding_enabled",
     default=False,
 )
+
+
+def grounding_allowed() -> bool:
+    """Preserve the independent Gemini opt-in unless explicit research policy forbids it."""
+    if not GEMINI_GROUNDING_ENABLED or not current_grounding_enabled.get():
+        return False
+    mode = os.getenv("RESEARCH_MODE", "").strip()
+    return not mode or resolve_research_mode(mode, legacy_enabled=False) != "offline"
+
+
 # Per-call adaptive reasoning effort (minimal | low | medium | high) and telemetry tags.
 current_thinking_level: ContextVar[str | None] = ContextVar(
     "current_thinking_level",

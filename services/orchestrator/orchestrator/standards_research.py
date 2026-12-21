@@ -4,7 +4,7 @@ Researches and compiles the industry standards, technical controls, and
 verification targets that match the mission's domain and chosen ``build_tier``.
 Uses a deterministic vetted catalog as the baseline (works 100% offline),
 optionally fetches allowlisted spec pages via ``agent_tools._tool_research_fetch``
-when ``STANDARDS_WEB_RESEARCH_ENABLED=true``, and enriches the dossier via
+when the effective research mode permits it, and enriches the dossier via
 ``AGENT-06-IS``.
 """
 
@@ -15,6 +15,8 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
+
+from .settings import resolve_research_mode
 
 LOGGER = logging.getLogger(__name__)
 
@@ -364,19 +366,13 @@ async def generate_standards_dossier(
     )
     fallback = _fallback_standards_dossier(mission_id=mission_id, scope=resolved_scope)
 
-    research_mode = str(getattr(settings, "research_mode", "") or "").strip().lower()
-    if research_mode not in {"offline", "restricted", "standard", "enterprise"}:
-        research_mode = (
-            "restricted"
-            if settings is not None and bool(getattr(settings, "standards_web_research_enabled", False))
-            else "offline"
-        )
+    research_mode = resolve_research_mode(
+        getattr(settings, "research_mode", None),
+        getattr(settings, "standards_web_research_enabled", False) is True,
+    )
     fallback["research_mode"] = research_mode
     fetched_refs: list[dict[str, str]] = []
-    if settings is not None and (
-        research_mode in {"restricted", "standard", "enterprise"}
-        or bool(getattr(settings, "standards_web_research_enabled", False))
-    ):
+    if research_mode != "offline":
         fetched_refs = await _fetch_optional_web_references(fallback["standards"])
         fallback["fetched_references"] = fetched_refs
     fallback["source_attribution"] = (

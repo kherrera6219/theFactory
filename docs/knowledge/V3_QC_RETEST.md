@@ -2,7 +2,7 @@
 
 Document version: 2026.12.21
 Last updated: 2026-12-21
-Status: 30 drafts revised, runtime follow-up open
+Status: 30 drafts revised, runtime fixes tested locally, deployment pending
 Audience: Editors, Gemini and ingestion reviewers
 
 ## What changed
@@ -28,7 +28,15 @@ The first result matched 444 of 500 standard targets, up from 441. The same ques
 
 Use the V3 qualification procedure with the in-memory pack service. Replay the original questions, agent IDs and expected IDs with top_k 500. Include the three supplemental sets above. The retest memoized tokenization in the test process only. The original combined attempt after editing missed P1-03, and two role probes remained below third. During summary refinement P32-08 temporarily fell to fourth for the export change question. Keep that probe to catch future collisions with P1-09.
 
-## Gemini handoff for optional knowledge lookups
+## Optional lookup fixes and local verification
+
+The [regression tests](../../services/orchestrator/tests/test_optional_knowledge_fallback.py) cover the previously observed failures below. The PM still calls its model with the original request after a timeout or null response. Planning skips malformed results and preserves usable siblings. A summary alone is labeled as a summary. Missing optional knowledge does not itself authorize a network request.
+
+Explicit offline mode overrides the legacy web flag and disables Gemini search grounding. Invalid nonempty modes also disable these two paths. Blank mode preserves the legacy defaults. See [configuration](../engineering-drafts/CONFIGURATION.md) for the distinction between research and model API access.
+
+In-memory search returned no matches for the original unrelated query across all 70 roles. The 500 standard questions retained their target within the first three results. Preview and runtime lexical ranking both require text relevance before applying metadata bonuses. Verify the deployed database and vector paths separately after rollout.
+
+## Historical observations before the runtime fixes
 
 **Expected behavior.** Continue from the approved scope, local project files and model knowledge when optional guidance is unavailable or irrelevant. Record the reason once. Treat uncertain facts as assumptions. When current facts are necessary and the operator permits retrieval, use the existing research policy and approved public sources. Keep private project text, credentials and records out of external queries. If a source cannot be verified, continue independent tasks and leave only the dependent assertion or approval open. Preserve required QC, access restrictions and source evidence gates.
 
