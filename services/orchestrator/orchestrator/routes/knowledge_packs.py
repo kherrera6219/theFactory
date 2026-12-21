@@ -40,6 +40,8 @@ def _build_service(request: Request) -> KnowledgePackService:
             detail="Knowledge Lake packs are disabled (KNOWLEDGE_PACKS_ENABLED=false)",
         )
     catalog_dir = getattr(settings, "knowledge_packs_dir", "knowledge/packs")
+    extra_dir = str(getattr(settings, "knowledge_packs_extra_dir", "") or "").strip()
+    extra_dirs = (extra_dir,) if extra_dir else ()
     vector_flags = {
         "qdrant": bool(getattr(settings, "qdrant_enabled", True)),
         "milvus": bool(getattr(settings, "milvus_enabled", True)),
@@ -48,6 +50,7 @@ def _build_service(request: Request) -> KnowledgePackService:
     return KnowledgePackService(
         PostgresKnowledgePackStore(),
         catalog_dir=catalog_dir,
+        extra_catalog_dirs=extra_dirs,
         vector_stores_enabled=vector_flags,
     )
 
@@ -333,6 +336,31 @@ def get_knowledge_pack_revisions(
             "store_status": _store_status_summary(jobs),
             "jobs": jobs,
         }
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_domain_error(exc) from exc
+
+
+class UploadRequest(BaseModel):
+    archive_b64: str = Field(..., min_length=1, max_length=15_000_000)
+    pack_name: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/upload")
+def upload_knowledge_pack(
+    body: UploadRequest,
+    request: Request,
+    _auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    import base64
+    import binascii
+
+    service = _build_service(request)
+    try:
+        archive_bytes = base64.b64decode(body.archive_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="archive_b64 must be valid base64") from exc
+    try:
+        return service.upload_archive(archive_bytes, pack_name=body.pack_name)
     except Exception as exc:  # noqa: BLE001
         raise _handle_domain_error(exc) from exc
 

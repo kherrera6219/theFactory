@@ -576,6 +576,63 @@ async def _retry_with_corrected_tests(
     )
 
 
+async def _attach_repair_playbooks(
+    codegen_ctx: dict[str, Any],
+    *,
+    metadata: dict[str, Any],
+    target_lang: str,
+    error_text: str,
+    specialist_agent_id: str | None = None,
+) -> None:
+    """Attach up to 2 snapshot-pinned repair playbooks without replacing build context."""
+    import re
+
+    from ..knowledge_pack_planning import assemble_planning_knowledge_context
+
+    query = f"repair triage {target_lang} {str(error_text or '')[:300]}".strip()
+    if not query:
+        return
+    snap = metadata.get("knowledge_snapshot")
+    snap_id = (
+        str(snap.get("snapshot_id") or "").strip() or None
+        if isinstance(snap, dict)
+        else None
+    )
+    match = re.search(r"AGENT-(\d+)", str(specialist_agent_id or ""), re.IGNORECASE)
+    short_agent = match.group(1) if match else "41"
+    try:
+        ctx = await asyncio.to_thread(
+            assemble_planning_knowledge_context,
+            query=query,
+            provider="gemini",
+            model="gemini-4-neon",
+            tier="planning",
+            operator_cap_tokens=6_000,
+            scope=str(metadata.get("knowledge_scope") or "organization"),
+            owner=str(metadata.get("knowledge_owner") or "default"),
+            language=str(target_lang or "general"),
+            agent_id=short_agent,
+            snapshot_id=snap_id,
+            top_k=2,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("attach_repair_playbooks skipped: %s", exc)
+        return
+    block = str(ctx.get("prompt_block") or "").strip()
+    if not block:
+        return
+    existing = str(codegen_ctx.get("knowledge_pack_block") or "").strip()
+    codegen_ctx["knowledge_pack_block"] = f"{existing}\n\n{block}" if existing else block
+    repair_ids = [
+        str(s["id"])
+        for s in (ctx.get("selected") or [])
+        if isinstance(s, dict) and s.get("id")
+    ]
+    if repair_ids:
+        prev = list(metadata.get("knowledge_repair_playbooks") or [])
+        metadata["knowledge_repair_playbooks"] = sorted(set(prev + repair_ids))
+
+
 def _evaluate_runtime_qc_gate(
     *,
     enforcement_enabled: bool,
@@ -1155,6 +1212,13 @@ async def _prepare_runtime_qc(
                 ):
                     if isinstance(metadata.get(_stable_key), dict):
                         _repair_ctx_payload[_stable_key] = metadata[_stable_key]
+                await _attach_repair_playbooks(
+                    _repair_ctx_payload,
+                    metadata=metadata,
+                    target_lang=target_language,
+                    error_text=str(execution.get("stderr_preview") or repair_context or ""),
+                    specialist_agent_id=specialist_agent_id,
+                )
                 _rep_tok = current_phase_category.set("qc_repair")
                 try:
                     repaired_output = await _pkg().generate_code_from_contract(
@@ -1915,24 +1979,32 @@ async def _maybe_run_security_qc_and_repair(
                 if isinstance(f, dict) and str(f.get("file") or "").strip()
             }
         )
+        _sec_ctx_payload = {
+            **_mission_context(mission, metadata),
+            "feature_contract": metadata.get("feature_contract"),
+            "specialist_plan": metadata.get("specialist_plan"),
+            "standards_dossier": standards_dossier,
+            "security_architecture_spec": security_spec,
+            "security_qc_feedback": {
+                "verdict": report.get("verdict"),
+                "high_critical_count": report.get("high_critical_count", 0),
+                "target_files": target_sec_files,
+                "findings": report.get("findings") or [],
+                "remediation_actions": report.get("remediation_actions") or [],
+                "previous_code": current_code[:80000],
+            },
+        }
+        await _attach_repair_playbooks(
+            _sec_ctx_payload,
+            metadata=metadata,
+            target_lang=target_language,
+            error_text="security vulnerability remediation " + " ".join(str(f)[:120] for f in (report.get("findings") or [])[:3]),
+            specialist_agent_id="AGENT-05-SECURITY",
+        )
         sec_repair_tok = current_phase_category.set("security_repair")
         try:
             repaired = await _pkg().generate_code_from_contract(
-                mission_context={
-                    **_mission_context(mission, metadata),
-                    "feature_contract": metadata.get("feature_contract"),
-                    "specialist_plan": metadata.get("specialist_plan"),
-                    "standards_dossier": standards_dossier,
-                    "security_architecture_spec": security_spec,
-                    "security_qc_feedback": {
-                        "verdict": report.get("verdict"),
-                        "high_critical_count": report.get("high_critical_count", 0),
-                        "target_files": target_sec_files,
-                        "findings": report.get("findings") or [],
-                        "remediation_actions": report.get("remediation_actions") or [],
-                        "previous_code": current_code[:80000],
-                    },
-                },
+                mission_context=_sec_ctx_payload,
                 specialist_agent_id=specialist_agent_id,
                 mission_contract=(
                     metadata.get("mission_contract")

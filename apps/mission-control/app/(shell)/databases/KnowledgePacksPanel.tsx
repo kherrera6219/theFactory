@@ -24,6 +24,7 @@ import {
   revokeKnowledgePack,
   rollbackKnowledgePack,
   stageKnowledgePack,
+  uploadKnowledgePack,
   type KnowledgePackRevisionsResponse,
   type KnowledgePackSummary,
 } from "../../lib/api-client";
@@ -193,6 +194,27 @@ export function KnowledgePacksPanel() {
     });
   }
 
+  async function handleUploadZip(file: File) {
+    await runAction("Upload pack ZIP", async () => {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        binary += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      }
+      const res = await uploadKnowledgePack({ archive_b64: btoa(binary) });
+      const packId = String(res.pack_id ?? "");
+      setPreviewResult(res);
+      setStatusMessage(
+        `Uploaded custom pack ${packId}: ${String(res.eligible_count ?? 0)} eligible doc(s) validated offline. Ready to stage.`,
+      );
+      await loadPacks();
+      if (packId) {
+        setSelectedPack(packId);
+        await loadRevisions(packId);
+      }
+    });
+  }
+
   async function handleRollback(targetRevId: string) {
     if (!revisionsData?.pack) return;
     await runAction("Rollback", async () => {
@@ -267,6 +289,20 @@ export function KnowledgePacksPanel() {
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void handleProcessJobs()}>
           Process Mirror Jobs
         </button>
+        <label className="secondary-button" style={{ cursor: busy ? "not-allowed" : "pointer" }}>
+          Upload Pack (.zip)
+          <input
+            type="file"
+            accept=".zip,application/zip"
+            disabled={busy}
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void handleUploadZip(f);
+            }}
+          />
+        </label>
       </div>
       <div className="muted" style={{ fontSize: "0.8rem", marginBottom: "0.75rem" }}>
         Local-first policy: preview and staging write zero external data ($0.00). External embedding APIs are

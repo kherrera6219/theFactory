@@ -559,6 +559,70 @@ def _aim_prompt_summary(metadata: dict[str, Any]) -> dict[str, Any] | None:
     return {key: aim.get(key) for key in _AIM_PROMPT_KEYS if key in aim}
 
 
+async def _knowledge_pack_block_for(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    target_lang: str,
+    specialist_agent_id: str | None = None,
+    query_override: str | None = None,
+    budget_cap_tokens: int = 12_000,
+    top_k: int = 4,
+) -> tuple[str, list[str]]:
+    """Assemble snapshot-pinned Knowledge Lake playbooks for specialist codegen."""
+    import re
+
+    from ..knowledge_pack_planning import assemble_planning_knowledge_context
+
+    snap = metadata.get("knowledge_snapshot")
+    snap_id = (
+        str(snap.get("snapshot_id") or "").strip() or None
+        if isinstance(snap, dict)
+        else None
+    )
+    query = str(
+        query_override
+        or getattr(mission, "prompt", "")
+        or getattr(mission, "title", "")
+        or target_lang
+    ).strip()
+    if not query:
+        return "", []
+    match = re.search(r"AGENT-(\d+)", str(specialist_agent_id or ""), re.IGNORECASE)
+    short_agent = match.group(1) if match else None
+    try:
+        ctx = await asyncio.to_thread(
+            assemble_planning_knowledge_context,
+            query=query,
+            provider="gemini",
+            model="gemini-4-neon",
+            tier="planning",
+            operator_cap_tokens=budget_cap_tokens,
+            scope=str(metadata.get("knowledge_scope") or "organization"),
+            owner=str(metadata.get("knowledge_owner") or "default"),
+            language=str(target_lang or "general"),
+            agent_id=short_agent,
+            snapshot_id=snap_id,
+            mission_id=str(getattr(mission, "mission_id", "") or "") or None,
+            top_k=top_k,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("knowledge_pack_block_for skipped: %s", exc)
+        return "", []
+    if not snap_id and ctx.get("snapshot_id"):
+        metadata["knowledge_snapshot"] = {
+            "snapshot_id": ctx.get("snapshot_id"),
+            "pack_revisions": ctx.get("pack_revisions") or {},
+            "selected_ids": [s["id"] for s in (ctx.get("selected") or []) if isinstance(s, dict) and s.get("id")],
+        }
+    selected_ids = [
+        str(s["id"])
+        for s in (ctx.get("selected") or [])
+        if isinstance(s, dict) and s.get("id")
+    ]
+    return str(ctx.get("prompt_block") or ""), selected_ids
+
+
 async def _knowledge_context_for(
     *,
     settings: Any,
@@ -711,6 +775,14 @@ async def _execute_sliced_specialist_codegen(
         mission_id=mission_id,
         target_lang=target_lang,
     )
+    knowledge_pack_block, selected_playbook_ids = await _knowledge_pack_block_for(
+        mission=mission,
+        metadata=metadata,
+        target_lang=target_lang,
+        specialist_agent_id=specialist_agent_id,
+    )
+    if selected_playbook_ids:
+        metadata["knowledge_context_playbooks"] = selected_playbook_ids
     from ..llm_delegation.config import select_adaptive_thinking_level as _select_mission_thinking
 
     _planned_deliverables = (
@@ -829,6 +901,8 @@ async def _execute_sliced_specialist_codegen(
                 _slice_ctx["application_intelligence_map"] = aim_summary
             if knowledge_context:
                 _slice_ctx["knowledge_context"] = knowledge_context
+            if knowledge_pack_block:
+                _slice_ctx["knowledge_pack_block"] = knowledge_pack_block
             if port_source_logicnodes:
                 _slice_ctx["port_source_logicnodes"] = port_source_logicnodes
                 _slice_ctx["port_source_language"] = metadata.get("port_source_language", "")
@@ -1471,6 +1545,15 @@ async def _execute_single_shot_specialist_codegen(
     )
     if knowledge_context:
         _codegen_context["knowledge_context"] = knowledge_context
+    single_pack_block, single_playbook_ids = await _knowledge_pack_block_for(
+        mission=mission,
+        metadata=metadata,
+        target_lang=target_lang,
+        specialist_agent_id=specialist_agent_id,
+    )
+    if single_pack_block:
+        _codegen_context["knowledge_pack_block"] = single_pack_block
+        metadata["knowledge_context_playbooks"] = single_playbook_ids
     if isinstance(metadata.get("visual_design_brief"), dict):
         _codegen_context["visual_design_brief"] = metadata["visual_design_brief"]
     if isinstance(metadata.get("audio_design_brief"), dict):

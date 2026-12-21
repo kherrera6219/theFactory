@@ -462,3 +462,98 @@ def test_gap_kl02_sigma_pack_rev_avoids_legacy_is_stocked() -> None:
         )
         fake_cur.execute.assert_called_once()
         assert "knowledge_revisions" in fake_cur.execute.call_args[0][0]
+
+
+def test_codegen_prompt_parts_places_playbooks_in_stable_prefix() -> None:
+    from orchestrator.llm_delegation.prompts import _build_codegen_prompt_parts
+
+    sentinel_block = (
+        "Reference Knowledge Lake Playbooks:\n"
+        "### [P2-03] Protect public TypeScript contracts\n"
+        "## Worked example\nexport interface SafeContract { id: string; }\n"
+    )
+    stable, dynamic = _build_codegen_prompt_parts(
+        mission_context={
+            "mission_id": "m-prefix",
+            "knowledge_pack_block": sentinel_block,
+        },
+        mission_contract={"contract_summary": "Build API"},
+        logicnodes=[],
+        target_language="typescript",
+        specialist_agent_id="AGENT-15-JAVASCRIPT",
+        recommended_provider="gemini",
+        recommended_model="gemini-4-neon",
+    )
+    assert "P2-03" in stable
+    assert "## Worked example" in stable
+    assert "SafeContract" in stable
+    assert "P2-03" not in dynamic
+
+
+def test_heading_chunking_preserves_exact_coverage() -> None:
+    from orchestrator.knowledge_pack_service import chunk_document_text
+
+    doc = (
+        "# Playbook Title\n\n"
+        + ("Intro context describing why this practice matters. " * 6)
+        + "\n\n## Guidance\n\n"
+        + ("Keep contracts strict and validate inputs at boundaries. " * 6)
+        + "\n\n## Worked example\n\n```python\ndef add(a: int, b: int) -> int:\n    return a + b\n```\n"
+        + ("Verify positive, zero, and negative cases thoroughly. " * 4)
+        + "\n\n## Acceptance check\n\n"
+        + ("All unit tests pass cleanly with zero skipped assertions. " * 5)
+    )
+    chunks = chunk_document_text(doc, target_chars=4000, max_chars=5000)
+    assert len(chunks) >= 2
+    assert "".join(c["chunk_text"] for c in chunks) == doc
+    assert chunks[0]["char_start"] == 0
+    assert chunks[-1]["char_end"] == len(doc)
+    for prev, cur in zip(chunks, chunks[1:], strict=False):
+        assert prev["char_end"] == cur["char_start"]
+
+
+def test_upload_pack_archive_accepts_valid_and_rejects_zip_slip(tmp_path: Path) -> None:
+    import io
+    import zipfile
+
+    import pytest
+    from orchestrator.knowledge_pack_service import (
+        PackValidationError,
+        list_registered_packs,
+        upload_pack_archive,
+    )
+
+    builtin = tmp_path / "builtin"
+    extra = tmp_path / "extra"
+    builtin.mkdir()
+    extra.mkdir()
+
+    # Build a valid ZIP from phase-01
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in (PACKS_ROOT / "phase-01").rglob("*"):
+            if p.is_file():
+                zf.write(p, arcname=f"custom-p1/{p.relative_to(PACKS_ROOT / 'phase-01').as_posix()}")
+    uploaded = upload_pack_archive(buf.getvalue(), extra, pack_name="custom-p1")
+    assert uploaded["pack_id"] == "custom-p1"
+    assert uploaded["source"] == "custom"
+    assert uploaded["eligible_count"] == 12
+    listed = list_registered_packs(builtin, extra_catalog_dirs=[extra])
+    assert any(p["pack_id"] == "custom-p1" and p["source"] == "custom" for p in listed)
+
+    # Zip-slip archive MUST be rejected with zero files written outside/inside.
+    evil = io.BytesIO()
+    with zipfile.ZipFile(evil, "w") as zf:
+        zf.writestr("../escape.txt", "boom")
+    with pytest.raises(PackValidationError, match="Unsafe path"):
+        upload_pack_archive(evil.getvalue(), extra)
+    assert not (tmp_path / "escape.txt").exists()
+
+    # Invalid/missing manifest MUST be rejected cleanly with zero leftovers.
+    bad = io.BytesIO()
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("notes.md", "# Not a pack\n")
+    before = set(extra.iterdir())
+    with pytest.raises(PackValidationError, match="manifest.json"):
+        upload_pack_archive(bad.getvalue(), extra)
+    assert set(extra.iterdir()) == before

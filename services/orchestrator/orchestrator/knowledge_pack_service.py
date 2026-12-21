@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
 import uuid
@@ -32,6 +33,8 @@ from .knowledge_pack_importer import (
     strip_document_bodies,
 )
 from .storage_core import _json_to_dict, _json_to_list, _to_iso, get_connection
+
+LOGGER = logging.getLogger(__name__)
 
 PARSER_VERSION = "v1"
 TOKENIZER_VERSION = "v1"
@@ -117,36 +120,61 @@ def _make_job_id(
     return f"kjob_{_sha256_text(raw)[:24]}"
 
 
-def resolve_registered_pack_dir(catalog_dir: str | Path, pack_name: str) -> Path:
-    """Resolve *pack_name* strictly inside *catalog_dir* (no arbitrary paths)."""
+def _catalog_roots(
+    catalog_dir: str | Path,
+    extra_catalog_dirs: list[str | Path] | tuple[str | Path, ...] | None = None,
+) -> list[tuple[Path, str]]:
+    roots: list[tuple[Path, str]] = [(Path(catalog_dir), "builtin")]
+    for extra in extra_catalog_dirs or ():
+        s = str(extra or "").strip()
+        if s:
+            roots.append((Path(s), "custom"))
+    return roots
+
+
+def resolve_registered_pack_dir(
+    catalog_dir: str | Path,
+    pack_name: str,
+    *,
+    extra_catalog_dirs: list[str | Path] | tuple[str | Path, ...] | None = None,
+) -> Path:
+    """Resolve *pack_name* strictly inside registered catalog dirs (custom overrides builtin)."""
     name = str(pack_name or "").strip()
     if not name or "/" in name or "\\" in name or ".." in name or name.startswith("."):
         raise PackValidationError(f"Invalid registered pack name '{pack_name}'")
-    base = Path(catalog_dir).resolve()
-    if not base.exists() or not base.is_dir():
+    roots = _catalog_roots(catalog_dir, extra_catalog_dirs)
+    # Check custom directories first so uploaded packs can override/extend built-ins cleanly.
+    for root, _source in reversed(roots):
+        if not root.exists() or not root.is_dir():
+            continue
+        base = root.resolve()
+        candidate = (base / name).resolve()
+        if not candidate.is_relative_to(base) or candidate == base:
+            raise PackValidationError(f"Pack name '{pack_name}' escapes registered catalog")
+        if candidate.is_dir() and (candidate / "manifest.json").is_file():
+            return candidate
+    if not any(r.exists() and r.is_dir() for r, _ in roots):
         raise NotFoundError(f"Knowledge pack catalog directory not found: {catalog_dir}")
-    candidate = (base / name).resolve()
-    if not candidate.is_relative_to(base) or candidate == base:
-        raise PackValidationError(f"Pack name '{pack_name}' escapes registered catalog")
-    if not candidate.is_dir() or not (candidate / "manifest.json").is_file():
-        raise NotFoundError(f"Registered pack '{pack_name}' not found")
-    return candidate
+    raise NotFoundError(f"Registered pack '{pack_name}' not found")
 
 
-def list_registered_packs(catalog_dir: str | Path) -> list[dict[str, Any]]:
-    """List valid pack directories inside *catalog_dir* with offline metadata only."""
-    base = Path(catalog_dir)
-    if not base.exists() or not base.is_dir():
-        return []
-    items: list[dict[str, Any]] = []
-    for child in sorted(base.iterdir(), key=lambda p: p.name):
-        if not child.is_dir() or child.is_symlink():
+def list_registered_packs(
+    catalog_dir: str | Path,
+    *,
+    extra_catalog_dirs: list[str | Path] | tuple[str | Path, ...] | None = None,
+) -> list[dict[str, Any]]:
+    """List valid pack directories across builtin + custom catalog dirs (offline metadata only)."""
+    by_id: dict[str, dict[str, Any]] = {}
+    for base, source in _catalog_roots(catalog_dir, extra_catalog_dirs):
+        if not base.exists() or not base.is_dir():
             continue
-        if not (child / "manifest.json").is_file():
-            continue
-        report = preview_pack(child)
-        items.append(
-            {
+        for child in sorted(base.iterdir(), key=lambda p: p.name):
+            if not child.is_dir() or child.is_symlink():
+                continue
+            if not (child / "manifest.json").is_file():
+                continue
+            report = preview_pack(child)
+            by_id[report["pack_id"]] = {
                 "pack_id": report["pack_id"],
                 "version": report["version"],
                 "release_status": report["release_status"],
@@ -155,9 +183,120 @@ def list_registered_packs(catalog_dir: str | Path) -> list[dict[str, Any]]:
                 "candidate_digest": report["candidate_digest"],
                 "valid": report["valid"],
                 "error_count": len(report["validation_errors"]),
+                "source": source,
             }
+    return [by_id[k] for k in sorted(by_id)]
+
+
+MAX_PACK_ARCHIVE_BYTES = 10 * 1024 * 1024
+MAX_PACK_EXTRACTED_BYTES = 25 * 1024 * 1024
+MAX_PACK_ARCHIVE_FILES = 200
+
+
+def upload_pack_archive(
+    archive_bytes: bytes,
+    target_dir: str | Path,
+    *,
+    pack_name: str | None = None,
+) -> dict[str, Any]:
+    """Safely extract, offline-validate, and install a custom pack ``.zip`` archive."""
+    import io
+    import shutil
+    import stat
+    import tempfile
+    import zipfile
+
+    if not archive_bytes:
+        raise PackValidationError("Pack archive is empty")
+    if len(archive_bytes) > MAX_PACK_ARCHIVE_BYTES:
+        raise PackValidationError(
+            f"Pack archive exceeds maximum compressed size of {MAX_PACK_ARCHIVE_BYTES} bytes"
         )
-    return items
+    dest_root = Path(target_dir).resolve()
+    dest_root.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="kpack_upload_", dir=str(dest_root)) as tmp:
+        stage_root = Path(tmp)
+        try:
+            with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
+                infos = zf.infolist()
+                if len(infos) > MAX_PACK_ARCHIVE_FILES:
+                    raise PackValidationError(
+                        f"Pack archive exceeds maximum file count ({MAX_PACK_ARCHIVE_FILES})"
+                    )
+                total_uncompressed = 0
+                for info in infos:
+                    raw_name = info.filename.replace("\\", "/")
+                    if (
+                        not raw_name
+                        or raw_name.startswith("/")
+                        or ":" in raw_name.split("/", 1)[0]
+                        or ".." in raw_name.split("/")
+                    ):
+                        raise PackValidationError(f"Unsafe path in pack archive: {info.filename}")
+                    mode = (info.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        raise PackValidationError(f"Symlinks are forbidden in pack archives: {info.filename}")
+                    if info.is_dir():
+                        continue
+                    total_uncompressed += int(info.file_size or 0)
+                    if total_uncompressed > MAX_PACK_EXTRACTED_BYTES:
+                        raise PackValidationError(
+                            f"Pack archive exceeds maximum uncompressed size of {MAX_PACK_EXTRACTED_BYTES} bytes"
+                        )
+                    out_path = (stage_root / raw_name).resolve()
+                    if not out_path.is_relative_to(stage_root.resolve()):
+                        raise PackValidationError(f"Archive path escapes staging directory: {info.filename}")
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, out_path.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+        except zipfile.BadZipFile as exc:
+            raise PackValidationError("Invalid ZIP archive") from exc
+
+        # Unwrap a single top-level folder if manifest.json lives inside it.
+        candidate_dir = stage_root
+        if not (candidate_dir / "manifest.json").is_file():
+            subdirs = [p for p in stage_root.iterdir() if p.is_dir()]
+            if len(subdirs) == 1 and (subdirs[0] / "manifest.json").is_file():
+                candidate_dir = subdirs[0]
+            else:
+                raise PackValidationError("Pack archive must contain manifest.json at root or top-level folder")
+
+        report = preview_pack(candidate_dir)
+        if not report.get("valid"):
+            raise PackValidationError(
+                "Uploaded pack failed offline validation",
+                errors=report.get("validation_errors") or [],
+            )
+        chosen_name = str(pack_name or report.get("pack_id") or "").strip()
+        if (
+            not chosen_name
+            or "/" in chosen_name
+            or "\\" in chosen_name
+            or ".." in chosen_name
+            or chosen_name.startswith(".")
+        ):
+            raise PackValidationError(f"Invalid pack ID '{chosen_name}'")
+        final_dir = (dest_root / chosen_name).resolve()
+        if not final_dir.is_relative_to(dest_root) or final_dir == dest_root:
+            raise PackValidationError(f"Pack destination escapes catalog: '{chosen_name}'")
+        backup_dir: Path | None = None
+        if final_dir.exists():
+            backup_dir = dest_root / f".bak_{chosen_name}_{uuid.uuid4().hex[:8]}"
+            shutil.move(str(final_dir), str(backup_dir))
+        try:
+            shutil.move(str(candidate_dir), str(final_dir))
+        except Exception:
+            if backup_dir and backup_dir.exists():
+                shutil.move(str(backup_dir), str(final_dir))
+            raise
+        if backup_dir and backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+    slim = strip_document_bodies(report)
+    slim["pack_id"] = chosen_name
+    slim["source"] = "custom"
+    return slim
 
 
 def chunk_document_text(
@@ -165,16 +304,75 @@ def chunk_document_text(
     *,
     target_chars: int = DEFAULT_CHUNK_TARGET_CHARS,
     max_chars: int = DEFAULT_CHUNK_MAX_CHARS,
+    split_on_headings: bool = True,
 ) -> list[dict[str, Any]]:
     """Split *text* into contiguous chunks with complete ``[0, len(text))`` coverage.
 
-    Short playbooks (``<= target_chars``) stay whole in a single chunk.
-    Larger documents split cleanly on Markdown headings and paragraph boundaries
-    without breaking fenced code blocks, guaranteeing exact source offsets.
+    Markdown playbooks with multiple ``## `` sections outside code fences split cleanly
+    on section boundaries when ``len(text) >= 600`` (merging tiny sections), while
+    shorter documents stay whole in a single chunk and exact source offsets hold.
     """
     n = len(text)
     if n == 0:
         return []
+
+    if split_on_headings and n >= 600 and n <= target_chars:
+        h2_points: list[tuple[int, str]] = []
+        in_fence = False
+        pos = 0
+        for line in text.splitlines(keepends=True):
+            stripped = line.lstrip()
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                in_fence = not in_fence
+            elif not in_fence and re.match(r"^##\s+\S", stripped):
+                h2_points.append((pos, stripped.lstrip("#").strip()))
+            pos += len(line)
+        if len(h2_points) >= 2:
+            merged: list[tuple[int, str]] = []
+            cur_start = 0
+            cur_section = "root"
+            first_match = _HEADING_SPLIT_RE.match(text)
+            if first_match:
+                cur_section = first_match.group(1).lstrip("#").strip()
+            for pt_pos, pt_section in h2_points:
+                if pt_pos > cur_start and (pt_pos - cur_start) >= 150:
+                    merged.append((cur_start, pt_section, pt_pos, cur_section))
+                    cur_start = pt_pos
+                    cur_section = pt_section
+                elif pt_pos == cur_start:
+                    cur_section = pt_section
+            if merged:
+                out_chunks: list[dict[str, Any]] = []
+                for seq_i, (s_i, _nxt, e_i, sec_i) in enumerate(merged):
+                    part = text[s_i:e_i]
+                    out_chunks.append(
+                        {
+                            "seq": seq_i,
+                            "section_path": sec_i,
+                            "char_start": s_i,
+                            "char_end": e_i,
+                            "chunk_text": part,
+                            "text_digest": _sha256_text(part),
+                            "parser_version": PARSER_VERSION,
+                            "tokenizer_version": TOKENIZER_VERSION,
+                        }
+                    )
+                if cur_start < n:
+                    tail = text[cur_start:n]
+                    out_chunks.append(
+                        {
+                            "seq": len(out_chunks),
+                            "section_path": cur_section,
+                            "char_start": cur_start,
+                            "char_end": n,
+                            "chunk_text": tail,
+                            "text_digest": _sha256_text(tail),
+                            "parser_version": PARSER_VERSION,
+                            "tokenizer_version": TOKENIZER_VERSION,
+                        }
+                    )
+                return out_chunks
+
     if n <= target_chars:
         title_match = _HEADING_SPLIT_RE.search(text)
         section = title_match.group(1).lstrip("#").strip() if title_match else "root"
@@ -1937,6 +2135,110 @@ class PostgresKnowledgePackStore:
             for r in rows
         ]
 
+    def search_eligible_documents(
+        self,
+        *,
+        query: str,
+        scope: str,
+        owner: str,
+        snapshot_id: str | None = None,
+        review_import_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Prefilter eligible documents via the PostgreSQL ``search_tsv`` GIN index."""
+        q_clean = str(query or "").strip()
+        if not q_clean:
+            return []
+        safe_limit = max(1, min(int(limit or 50), 200))
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                if review_import_id:
+                    cur.execute(
+                        """
+                        SELECT d.doc_version_id, d.pack_key, m.revision_id, d.logical_doc_id,
+                               d.library, d.language, d.title, d.summary, d.deliverable,
+                               d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        FROM knowledge_imports i
+                        JOIN knowledge_memberships m ON m.revision_id = i.revision_id
+                        JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
+                        JOIN knowledge_chunks c ON c.doc_version_id = d.doc_version_id
+                        WHERE i.import_id = %s AND i.scope = %s AND i.owner = %s
+                          AND d.revoked = FALSE
+                          AND c.search_tsv @@ websearch_to_tsquery('english', %s)
+                        GROUP BY d.doc_version_id, d.pack_key, m.revision_id, d.logical_doc_id,
+                                 d.library, d.language, d.title, d.summary, d.deliverable,
+                                 d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        ORDER BY MAX(ts_rank_cd(c.search_tsv, websearch_to_tsquery('english', %s))) DESC
+                        LIMIT %s
+                        """,
+                        (review_import_id, scope, owner, q_clean, q_clean, safe_limit),
+                    )
+                elif snapshot_id:
+                    cur.execute(
+                        """
+                        SELECT d.doc_version_id, d.pack_key, kv.value, d.logical_doc_id,
+                               d.library, d.language, d.title, d.summary, d.deliverable,
+                               d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        FROM knowledge_snapshots s
+                        CROSS JOIN LATERAL jsonb_each_text(s.pack_revisions_json) AS kv(key, value)
+                        JOIN knowledge_packs p ON p.pack_key = kv.key
+                        JOIN knowledge_memberships m ON m.revision_id = kv.value
+                        JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
+                        JOIN knowledge_chunks c ON c.doc_version_id = d.doc_version_id
+                        WHERE s.snapshot_id = %s AND s.scope = %s AND s.owner = %s
+                          AND p.scope = %s AND p.owner = %s AND d.revoked = FALSE
+                          AND c.search_tsv @@ websearch_to_tsquery('english', %s)
+                        GROUP BY d.doc_version_id, d.pack_key, kv.value, d.logical_doc_id,
+                                 d.library, d.language, d.title, d.summary, d.deliverable,
+                                 d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        ORDER BY MAX(ts_rank_cd(c.search_tsv, websearch_to_tsquery('english', %s))) DESC
+                        LIMIT %s
+                        """,
+                        (snapshot_id, scope, owner, scope, owner, q_clean, q_clean, safe_limit),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT d.doc_version_id, d.pack_key, p.active_revision_id, d.logical_doc_id,
+                               d.library, d.language, d.title, d.summary, d.deliverable,
+                               d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        FROM knowledge_packs p
+                        JOIN knowledge_revisions r ON r.revision_id = p.active_revision_id
+                        JOIN knowledge_memberships m ON m.revision_id = p.active_revision_id
+                        JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
+                        JOIN knowledge_chunks c ON c.doc_version_id = d.doc_version_id
+                        WHERE p.scope = %s AND p.owner = %s
+                          AND r.state = 'published' AND d.revoked = FALSE
+                          AND c.search_tsv @@ websearch_to_tsquery('english', %s)
+                        GROUP BY d.doc_version_id, d.pack_key, p.active_revision_id, d.logical_doc_id,
+                                 d.library, d.language, d.title, d.summary, d.deliverable,
+                                 d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        ORDER BY MAX(ts_rank_cd(c.search_tsv, websearch_to_tsquery('english', %s))) DESC
+                        LIMIT %s
+                        """,
+                        (scope, owner, q_clean, q_clean, safe_limit),
+                    )
+                rows = cur.fetchall()
+        return [
+            {
+                "doc_version_id": r[0],
+                "pack_key": r[1],
+                "revision_id": r[2],
+                "logical_doc_id": r[3],
+                "library": r[4],
+                "language": r[5],
+                "title": r[6],
+                "summary": r[7],
+                "deliverable": r[8],
+                "source": r[9],
+                "url": r[10],
+                "agents": _json_to_list(r[11]),
+                "full_text": r[12],
+                "normalized_sha256": r[13],
+            }
+            for r in rows
+        ]
+
     def resume_pending_jobs(self, *, revision_id: str | None = None) -> list[dict[str, Any]]:
         return self.list_jobs(revision_id=revision_id, state="queued")
 
@@ -2143,10 +2445,14 @@ class KnowledgePackService:
         store: KnowledgePackStore,
         *,
         catalog_dir: str | Path = "knowledge/packs",
+        extra_catalog_dirs: list[str | Path] | tuple[str | Path, ...] | None = None,
         vector_stores_enabled: dict[str, bool] | None = None,
     ) -> None:
         self.store = store
         self.catalog_dir = Path(catalog_dir)
+        self.extra_catalog_dirs = tuple(
+            Path(d) for d in (extra_catalog_dirs or ()) if str(d or "").strip()
+        )
         self.vector_stores_enabled = (
             dict(vector_stores_enabled)
             if vector_stores_enabled is not None
@@ -2154,7 +2460,27 @@ class KnowledgePackService:
         )
 
     def list_packs(self) -> list[dict[str, Any]]:
-        return list_registered_packs(self.catalog_dir)
+        return list_registered_packs(
+            self.catalog_dir,
+            extra_catalog_dirs=self.extra_catalog_dirs,
+        )
+
+    def upload_archive(
+        self,
+        archive_bytes: bytes,
+        *,
+        pack_name: str | None = None,
+    ) -> dict[str, Any]:
+        import tempfile
+
+        target = self.extra_catalog_dirs[0] if self.extra_catalog_dirs else Path(tempfile.gettempdir()) / "thefactory-knowledge-packs"
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            target = Path(tempfile.gettempdir()) / "thefactory-knowledge-packs"
+        if target not in self.extra_catalog_dirs:
+            self.extra_catalog_dirs = (*self.extra_catalog_dirs, target)
+        return upload_pack_archive(archive_bytes, target, pack_name=pack_name)
 
     def preview(
         self,
@@ -2163,7 +2489,11 @@ class KnowledgePackService:
         scope: str = "organization",
         owner: str = "default",
     ) -> dict[str, Any]:
-        pack_dir = resolve_registered_pack_dir(self.catalog_dir, pack_name)
+        pack_dir = resolve_registered_pack_dir(
+            self.catalog_dir,
+            pack_name,
+            extra_catalog_dirs=self.extra_catalog_dirs,
+        )
         pack_key = make_pack_key(scope, owner, pack_dir.name)
         pack_row = self.store.get_pack(pack_key)
         active_docs = self.store.get_active_documents_map(pack_key)
@@ -2191,7 +2521,11 @@ class KnowledgePackService:
     ) -> dict[str, Any]:
         if not str(idempotency_key or "").strip():
             raise PackValidationError("idempotency_key is required")
-        pack_dir = resolve_registered_pack_dir(self.catalog_dir, pack_name)
+        pack_dir = resolve_registered_pack_dir(
+            self.catalog_dir,
+            pack_name,
+            extra_catalog_dirs=self.extra_catalog_dirs,
+        )
         pack_key = make_pack_key(scope, owner, pack_dir.name)
         active_docs = self.store.get_active_documents_map(pack_key)
         report = preview_pack(
@@ -2313,12 +2647,29 @@ class KnowledgePackService:
         snapshot_id: str | None = None,
         review_import_id: str | None = None,
     ) -> dict[str, Any]:
-        docs = self.store.list_eligible_documents(
-            scope=scope,
-            owner=owner,
-            snapshot_id=snapshot_id,
-            review_import_id=review_import_id,
-        )
+        docs: list[dict[str, Any]] = []
+        search_fn = getattr(self.store, "search_eligible_documents", None)
+        if callable(search_fn):
+            try:
+                prefiltered = search_fn(
+                    query=query,
+                    scope=scope,
+                    owner=owner,
+                    snapshot_id=snapshot_id,
+                    review_import_id=review_import_id,
+                    limit=max(top_k * 6, 50),
+                )
+                if len(prefiltered) >= top_k:
+                    docs = prefiltered
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("search_eligible_documents fallback to full scan: %s", exc)
+        if not docs:
+            docs = self.store.list_eligible_documents(
+                scope=scope,
+                owner=owner,
+                snapshot_id=snapshot_id,
+                review_import_id=review_import_id,
+            )
         hits = _rank_documents(
             docs,
             query=query,
@@ -2355,4 +2706,5 @@ __all__ = [
     "list_registered_packs",
     "make_pack_key",
     "resolve_registered_pack_dir",
+    "upload_pack_archive",
 ]

@@ -514,6 +514,7 @@ services:
       KNOWLEDGE_EMBEDDING_API_KEY: ${KNOWLEDGE_EMBEDDING_API_KEY:-}
       KNOWLEDGE_EMBEDDING_TIMEOUT_SECONDS: ${KNOWLEDGE_EMBEDDING_TIMEOUT_SECONDS:-10.0}
       KNOWLEDGE_REFRESH_ENABLED: ${KNOWLEDGE_REFRESH_ENABLED:-true}
+      KNOWLEDGE_PACKS_EXTRA_DIR: ${KNOWLEDGE_PACKS_EXTRA_DIR:-/data/knowledge-packs}
       NEO4J_ENABLED: ${NEO4J_ENABLED:-true}
       NEO4J_URL: ${NEO4J_URL:-http://neo4j:7474}
       NEO4J_USERNAME: ${NEO4J_USERNAME:-neo4j}
@@ -669,6 +670,7 @@ services:
       # Must resolve to the same directory as SANDBOX_WORKSPACE_HOST_ROOT.
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace
       - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache:ro
+      - knowledge-packs-data:/data/knowledge-packs
     ports:
       - "${ORCHESTRATOR_HOST_BIND:-127.0.0.1}:${ORCHESTRATOR_HOST_PORT:-8101}:8001"
     depends_on:
@@ -1364,6 +1366,7 @@ volumes:
   milvus-data:
   mission-control-vault:
   dep-cache:
+  knowledge-packs-data:
 
 networks:
   hgr-network:

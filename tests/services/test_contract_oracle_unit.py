@@ -316,7 +316,13 @@ def test_call_vectors_are_skipped_outside_python(monkeypatch) -> None:
 
 
 def test_go_cli_vector_uses_the_go_runtime(monkeypatch) -> None:
-    _, sandbox = _run(monkeypatch, [CLI], [("5\n", 0, False)], language="go", code="package main")
+    _, sandbox = _run(
+        monkeypatch,
+        [CLI],
+        [("5\n", 0, False)],
+        language="go",
+        code="package main\nfunc main() {}",
+    )
     assert sandbox.calls[0]["base_image"].startswith("golang:")
     assert sandbox.calls[0]["command"].endswith("&& /tmp/a.out 2 3")
 
@@ -355,7 +361,8 @@ def test_behavioural_failure_is_advisory_by_default() -> None:
     enriched = attach_behavioural_report(
         _correctness_report(), {"status": "failed", "findings": ["cv-1 wrong"]}
     )
-    assert enriched["passed"] and not enriched["blocking"]
+    assert enriched["passed"] is False and not enriched["blocking"]
+    assert enriched["status"] == "failed"
     assert enriched["findings"] == ["[behavioural] cv-1 wrong"]
     assert enriched["behavioural_enforcement_enabled"] is False
 

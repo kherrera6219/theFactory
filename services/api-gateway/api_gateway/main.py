@@ -2764,6 +2764,21 @@ async def revoke_knowledge_pack_proxy(
     )
 
 
+@app.post("/v1/knowledge-packs/upload")
+async def upload_knowledge_pack_proxy(
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> Any:
+    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
+    return await _proxy_post_internal(
+        "/internal/knowledge-packs/upload",
+        json_body=payload,
+        timeout=60.0,
+        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
+    )
+
+
 @app.post("/v1/knowledge-packs/jobs/process")
 async def process_knowledge_pack_jobs_proxy(
     payload: dict[str, Any],

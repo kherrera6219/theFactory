@@ -65,6 +65,7 @@ class Settings:
     knowledge_refresh_enabled: bool = True
     knowledge_packs_enabled: bool = True
     knowledge_packs_dir: str = "knowledge/packs"
+    knowledge_packs_extra_dir: str = ""
     neo4j_url: str = "http://neo4j:7474"
     neo4j_enabled: bool = True
     neo4j_username: str = "neo4j"
@@ -401,6 +402,7 @@ def load_settings() -> Settings:
         ),
         knowledge_packs_dir=os.getenv("KNOWLEDGE_PACKS_DIR", "knowledge/packs").strip()
         or "knowledge/packs",
+        knowledge_packs_extra_dir=os.getenv("KNOWLEDGE_PACKS_EXTRA_DIR", "").strip(),
         neo4j_enabled=_as_bool(os.getenv("NEO4J_ENABLED", "true"), True)
         and bool(os.getenv("NEO4J_URL", "http://neo4j:7474").strip()),
         neo4j_username=os.getenv("NEO4J_USERNAME", "neo4j"),

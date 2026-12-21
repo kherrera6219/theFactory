@@ -1043,3 +1043,13 @@ export async function processKnowledgePackJobs(body: {
     body: JSON.stringify(body),
   });
 }
+
+export async function uploadKnowledgePack(body: {
+  archive_b64: string;
+  pack_name?: string;
+}): Promise<Record<string, unknown>> {
+  return fetchJson(missionApiUrl("/v1/knowledge-packs/upload"), {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}

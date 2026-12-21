@@ -671,6 +671,8 @@ def _build_codegen_prompt_parts(
             logicnode_lines.append(_clean_text(json.dumps(node, sort_keys=True), max_length=220))
     risk_context = _format_upstream_risks(mission_context)
     knowledge_context = _format_knowledge_context(mission_context.get("knowledge_context"))
+    raw_pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
+    knowledge_pack_block = f"{raw_pack_block}\n\n" if raw_pack_block else ""
     hw_context = build_hw_context_block(
         mission_type=str(mission_context.get("mission_type") or "BUILD_NEW"),
         language=target_language,
@@ -1020,6 +1022,7 @@ def _build_codegen_prompt_parts(
         f"{experience_block}"
         f"{expanded_block}"
         f"{knowledge_context}"
+        f"{knowledge_pack_block}"
         f"{risk_context}"
         f"{hw_context}"
         f"{port_source_context}"

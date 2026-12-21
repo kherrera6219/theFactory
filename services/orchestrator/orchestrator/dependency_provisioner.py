@@ -658,9 +658,13 @@ def _find_cached_artifact(cache_dir: Path, name: str, ecosystem: str) -> Path | 
     norm = normalize_package_name(name)
     alt = norm.replace("-", "_")
     short = norm.split("/")[-1].split(":")[-1]
+    excluded_parts = {"_npm_stage", "node_modules", "site-packages"}
     candidates = [
-        p for p in cache_dir.rglob("*")
-        if p.is_file() and p.name != "provisioning_manifest.json"
+        p
+        for p in cache_dir.rglob("*")
+        if p.is_file()
+        and p.name != "provisioning_manifest.json"
+        and not (excluded_parts & set(p.relative_to(cache_dir).parts))
     ]
     for path in sorted(candidates):
         low = path.name.lower()

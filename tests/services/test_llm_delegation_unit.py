@@ -298,10 +298,12 @@ def test_generate_code_from_contract_uses_llm_result(monkeypatch) -> None:
         lambda _agent_id: {"provider": "openai", "model": "gpt-5.5"},
     )
 
-    async def _call_with_recommendation(*, recommendation, prompt, call_context):
+    async def _call_with_recommendation(
+        *, recommendation, prompt, call_context, system_prompt: str | None = None
+    ):
         assert recommendation["model"] == "gpt-5.5"
         assert "specialist codegen" in call_context
-        assert "Build hello" in prompt
+        assert "Build hello" in f"{system_prompt or ''}\n{prompt}"
         return (
             {
                 "generated_code": "def hello() -> str:\n    return 'world'\n",

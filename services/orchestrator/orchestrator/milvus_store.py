@@ -285,9 +285,11 @@ def search_knowledge(
     client = _client(settings)
     timeout = _rpc_timeout(settings)
     limit = max(1, min(int(top_k or 5), 50))
+    vec_size = int(getattr(settings, "milvus_vector_size", 0) or 0)
+    fitted_query = _fit_dimensions(list(query_vector), vec_size) if vec_size > 0 else list(query_vector)
     search_kwargs: dict[str, Any] = {
         "collection_name": settings.milvus_collection,
-        "data": [_fit_dimensions(list(query_vector), settings.milvus_vector_size)],
+        "data": [fitted_query],
         "limit": limit,
         "output_fields": ["mission_id", "knowledge_id", "content", "created_at"],
     }
