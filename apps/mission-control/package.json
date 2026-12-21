@@ -137,7 +137,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.11.3",
-    "@lhci/cli": "^0.17.0",
+    "@lhci/cli": "^0.18.0",
     "@playwright/test": "^1.60.0",
     "@types/node": "26.0.1",
     "@types/react": "19.3.0",
