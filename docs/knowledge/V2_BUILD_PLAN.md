@@ -7,6 +7,8 @@ Audience: Maintainers, operators and AI coding agents
 
 ## Scope
 
+The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) continues from this baseline with Phases 19–33.
+
 V1 supplied [96 foundation documents](PLAYBOOK_BUILD_PLAN.md). The proposed V2 target is 250 total, including V1. Eleven new packs of 14 would add 154. Pack numbers continue from V1 to keep IDs unique. Each independent pack starts at version 1.0.0. V2 denotes the collection roadmap, not a software release or a publication state.
 
 **Authoring complete** · All 11 V2 packs are drafted. The [catalog](README.md) lists 154 V2 additions and 96 V1 entries. See the [250-document offline evaluation](V2_QUALIFICATION.md) before approval or publication.

@@ -7,6 +7,8 @@ Audience: Gemini, AGENT-06-IS, authors and reviewers
 
 ## Start here
 
+For the next authoring cycle, use the [V3 enterprise engineering plan](V3_BUILD_PLAN.md). The [V2 plan](V2_BUILD_PLAN.md) covers Phases 8–18. This document records the original seven phases.
+
 Use the [96-source checklist](theFactory-Knowledge-Phases.csv) to choose work. Each row gives the planned phase, order, source, suggested agents, content objective, URL and review trigger. The [catalog](README.md) links to the authored documents. The [ingestion design](../../knowledge/INGESTION_DESIGN.md) covers the separate publication system.
 
 **Ownership.** Codex authors playbooks, manifests, retrieval fixtures and the catalog. Gemini builds the ingestion and retrieval system using those packs. The overlapping untracked drafts were removed at the operator’s request. Phase 5 follows the original checklist. Language coverage remains in Phase 7.

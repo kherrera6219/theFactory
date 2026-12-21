@@ -1,5 +1,7 @@
 # Knowledge Lake playbooks
 
+The [V3 enterprise engineering plan](V3_BUILD_PLAN.md) proposes 250 additions in Phases 19–33. The inventory below includes only authored playbooks.
+
 See the [V2 production engineering plan](V2_BUILD_PLAN.md), [V1 foundation plan](PLAYBOOK_BUILD_PLAN.md) and [original 96-source checklist](theFactory-Knowledge-Phases.csv). Each phase below links to the source documents used in its manifest.
 
 Document version: 2026.12.21
