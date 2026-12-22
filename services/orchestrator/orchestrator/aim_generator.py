@@ -101,6 +101,7 @@ async def generate_aim(
     feature_contract: dict[str, Any],
     settings: Any,
     workspace_id: str | None = None,
+    source_filename: str | None = None,
 ) -> dict[str, Any]:
     """Generate a bounded, source-safe Application Intelligence Map."""
     from .llm_delegation import (
@@ -132,6 +133,7 @@ async def generate_aim(
         extraction_summary = _extract_all_languages(
             source_code=source_code,
             primary_language=requested_target_language,
+            source_filename=source_filename,
         )
     recommendation = _ceo_recommendation()
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
@@ -204,8 +206,13 @@ async def generate_aim(
     return aim
 
 
-def _extract_all_languages(*, source_code: str, primary_language: str | None) -> dict[str, Any]:
-    files = _parse_source_bundle(source_code[:MAX_SOURCE_CHARS])
+def _extract_all_languages(
+    *,
+    source_code: str,
+    primary_language: str | None,
+    source_filename: str | None = None,
+) -> dict[str, Any]:
+    files = _parse_source_bundle(source_code[:MAX_SOURCE_CHARS], source_filename=source_filename)
     domain_counts: dict[str, int] = {}
     detected_imports: list[str] = []
     detected_languages: set[str] = set()
@@ -337,10 +344,15 @@ def _extract_file(language: str, content: str) -> dict[str, Any]:
         }
 
 
-def _parse_source_bundle(source_code: str) -> list[dict[str, Any]]:
+def _parse_source_bundle(
+    source_code: str,
+    *,
+    source_filename: str | None = None,
+) -> list[dict[str, Any]]:
     matches = list(_SOURCE_BUNDLE_FILE_PATTERN.finditer(source_code))
     if not matches:
-        return [_source_file_entry("inline_source.txt", source_code)]
+        default_name = str(source_filename or "").strip() or "inline_source.txt"
+        return [_source_file_entry(default_name, source_code)]
 
     files: list[dict[str, Any]] = []
     for index, match in enumerate(matches):

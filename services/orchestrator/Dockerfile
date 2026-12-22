@@ -52,7 +52,8 @@ RUN apt-get update \
     && python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
     && rm -rf /usr/local/lib/python3.11/ensurepip /var/lib/apt/lists/* \
     && useradd --system --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
+    && mkdir -p /data/knowledge-packs \
+    && chown -R appuser:appuser /app /data/knowledge-packs
 USER appuser
 # Liveness probe: /health returns 200 whenever the process is serving, even if
 # an optional service (Qdrant/Neo4j/object storage) is unavailable. Container

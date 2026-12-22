@@ -12,6 +12,7 @@ from ..agent_scaling import (
     scaling_decision_from_metadata,
 )
 from ..aim_generator import mission_requires_aim
+from ..build_tiers import BUILD_TIER_TO_DEPTH_MODE, normalize_build_tier
 from ..llm_delegation import (
     generate_logic_clusters,
     generate_mission_contract,
@@ -400,9 +401,22 @@ async def _prepare_pm_intake(
             conversation_context = dict(conversation_context)
             conversation_context["repository_context"] = repository_context
     user_intent = str(metadata.get("user_intent") or "").strip() or None
-    mission_type = str(metadata.get("mission_type") or "BUILD_NEW").strip().upper()
+    from shared_runtime.mission_types import normalize_mission_type
+
+    _mission_type_attr = getattr(mission, "mission_type", None)
+    _mission_type_val = getattr(_mission_type_attr, "value", _mission_type_attr)
+    raw_mission_type = (
+        metadata.get("mission_type")
+        or (_mission_type_val if isinstance(_mission_type_val, str) and _mission_type_val.strip() else None)
+        or "BUILD_NEW"
+    )
+    mission_type = normalize_mission_type(raw_mission_type)
     depth_mode = str(metadata.get("depth_mode") or "STANDARD").strip().upper()
     output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
+    explicit_build_tier = normalize_build_tier(str(metadata.get("build_tier") or ""))
+    if explicit_build_tier is not None:
+        metadata["build_tier"] = explicit_build_tier
+        metadata["build_tier_explicit"] = True
     pm_attachments = await _resolve_attachment_content(
         mission_id=mission_id,
         attachments=getattr(mission, "attachments", []),
@@ -450,22 +464,36 @@ async def _prepare_pm_intake(
             if isinstance(existing_snap, dict)
             else None
         )
-        feature_contract = await _pkg().generate_pm_feature_contract(
-            prompt=str(mission.prompt or ""),
-            mission_type=mission_type,
-            depth_mode=depth_mode,
-            output_mode=output_mode,
-            requested_target_language=mission.requested_target_language,
-            attachments=pm_attachments,
-            global_style_directives=getattr(mission, "global_style_directives", []),
-            source_code=source_code,
-            conversation_context=conversation_context,
-            user_intent=user_intent,
-            mission_id=mission_id,
-            knowledge_snapshot_id=existing_snap_id,
-            knowledge_scope=knowledge_scope,
-            knowledge_owner=knowledge_owner,
-        )
+        _fc_kwargs: dict[str, Any] = {
+            "prompt": str(mission.prompt or ""),
+            "mission_type": mission_type,
+            "depth_mode": depth_mode,
+            "output_mode": output_mode,
+            "requested_target_language": mission.requested_target_language,
+            "attachments": pm_attachments,
+            "global_style_directives": getattr(mission, "global_style_directives", []),
+            "conversation_context": conversation_context,
+            "user_intent": user_intent,
+            "mission_id": mission_id,
+            "knowledge_snapshot_id": existing_snap_id,
+            "knowledge_scope": knowledge_scope,
+            "knowledge_owner": knowledge_owner,
+        }
+        if explicit_build_tier is not None:
+            _fc_kwargs["explicit_build_tier"] = explicit_build_tier
+        try:
+            feature_contract = await _pkg().generate_pm_feature_contract(
+                source_code=source_code,
+                **_fc_kwargs,
+            )
+        except TypeError as exc:
+            if "explicit_build_tier" not in str(exc):
+                raise
+            _fc_kwargs.pop("explicit_build_tier", None)
+            feature_contract = await _pkg().generate_pm_feature_contract(
+                source_code=source_code,
+                **_fc_kwargs,
+            )
 
     ambiguity_score = feature_contract.get("ambiguity_score", 0.0)
 
@@ -526,21 +554,30 @@ async def _prepare_pm_intake(
             if isinstance(existing_snap, dict)
             else None
         )
-        feature_contract = await _pkg().generate_pm_feature_contract(
-            prompt=str(mission.prompt or ""),
-            mission_type=mission_type,
-            depth_mode=depth_mode,
-            output_mode=output_mode,
-            requested_target_language=mission.requested_target_language,
-            attachments=pm_attachments,
-            global_style_directives=getattr(mission, "global_style_directives", []),
-            conversation_context=conversation_context,
-            user_intent="finalize_plan",
-            mission_id=mission_id,
-            knowledge_snapshot_id=existing_snap_id,
-            knowledge_scope=str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
-            knowledge_owner=str(metadata.get("knowledge_owner") or "default").strip() or "default",
-        )
+        _fc_kwargs_fin: dict[str, Any] = {
+            "prompt": str(mission.prompt or ""),
+            "mission_type": mission_type,
+            "depth_mode": depth_mode,
+            "output_mode": output_mode,
+            "requested_target_language": mission.requested_target_language,
+            "attachments": pm_attachments,
+            "global_style_directives": getattr(mission, "global_style_directives", []),
+            "conversation_context": conversation_context,
+            "user_intent": "finalize_plan",
+            "mission_id": mission_id,
+            "knowledge_snapshot_id": existing_snap_id,
+            "knowledge_scope": str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
+            "knowledge_owner": str(metadata.get("knowledge_owner") or "default").strip() or "default",
+        }
+        if explicit_build_tier is not None:
+            _fc_kwargs_fin["explicit_build_tier"] = explicit_build_tier
+        try:
+            feature_contract = await _pkg().generate_pm_feature_contract(**_fc_kwargs_fin)
+        except TypeError as exc:
+            if "explicit_build_tier" not in str(exc):
+                raise
+            _fc_kwargs_fin.pop("explicit_build_tier", None)
+            feature_contract = await _pkg().generate_pm_feature_contract(**_fc_kwargs_fin)
         ambiguity_score = feature_contract.get("ambiguity_score", 0.0)
 
     # Circuit breaker. The operator already said "finalize" (or has been parked twice for
@@ -609,6 +646,9 @@ async def _prepare_pm_intake(
                     )
         return False
 
+    if explicit_build_tier is not None and isinstance(feature_contract, dict):
+        feature_contract["build_tier"] = explicit_build_tier
+        feature_contract["recommended_depth_mode"] = BUILD_TIER_TO_DEPTH_MODE[explicit_build_tier]
     mission_charter = build_mission_charter(
         mission_id=mission_id,
         prompt=str(mission.prompt or ""),
@@ -693,13 +733,28 @@ async def _prepare_pm_intake(
         }
         if workspace_id is not None:
             aim_kwargs["workspace_id"] = workspace_id
+        _src_filename = str(
+            metadata.get("source_filename") or metadata.get("port_source_filename") or ""
+        ).strip() or None
+        if _src_filename is not None:
+            aim_kwargs["source_filename"] = _src_filename
         try:
             aim = await _pkg().generate_aim(**aim_kwargs)
         except TypeError as exc:
-            if "workspace_id" not in str(exc):
+            if "source_filename" in str(exc):
+                aim_kwargs.pop("source_filename", None)
+                try:
+                    aim = await _pkg().generate_aim(**aim_kwargs)
+                except TypeError as exc2:
+                    if "workspace_id" not in str(exc2):
+                        raise
+                    aim_kwargs.pop("workspace_id", None)
+                    aim = await _pkg().generate_aim(**aim_kwargs)
+            elif "workspace_id" in str(exc):
+                aim_kwargs.pop("workspace_id", None)
+                aim = await _pkg().generate_aim(**aim_kwargs)
+            else:
                 raise
-            aim_kwargs.pop("workspace_id", None)
-            aim = await _pkg().generate_aim(**aim_kwargs)
         metadata["application_intelligence_map"] = aim
         if not _chain_event_exists(metadata, "MISSION_AIM_GENERATED"):
             append_chain_event(

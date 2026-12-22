@@ -14,6 +14,14 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from shared_runtime.mission_types import (
+    UnknownMissionTypeError,
+    normalize_data_classification,
+    normalize_depth_mode,
+    normalize_mission_type,
+    normalize_output_mode,
+)
+
 from .. import storage
 from ..audit_events import record_audit_event
 from ..auth import AuthContext
@@ -21,6 +29,8 @@ from ..lifecycle_interface import get_lifecycle_engine_name
 from ..mission_attention import is_completion_blocked
 from ..mission_vault import split_vault, store_vault
 from ..models import (
+    DataClassification,
+    DepthMode,
     MissionBuildArtifactRecord,
     MissionClarifyRequest,
     MissionCreate,
@@ -28,6 +38,8 @@ from ..models import (
     MissionResolveQcBlockRequest,
     MissionState,
     MissionStateUpdate,
+    MissionType,
+    OutputMode,
 )
 from ..project_identity import resolve_project_id, with_project_identity
 from ..workspace import bind_mission_workspace, workspace_from_mission_metadata
@@ -125,6 +137,56 @@ async def create_mission(
             )
     metadata = with_project_identity(clean_metadata, mission_id=payload.mission_id)
     metadata["lifecycle_engine"] = get_lifecycle_engine_name(app.state.settings)
+    resolved_mission_type = payload.mission_type
+    resolved_depth_mode = payload.depth_mode
+    resolved_output_mode = payload.output_mode
+    resolved_data_classification = payload.data_classification
+    try:
+        raw_mission_type = (
+            payload.mission_type.value
+            if payload.mission_type is not None
+            else metadata.get("mission_type")
+        )
+        if raw_mission_type is not None and str(raw_mission_type).strip():
+            norm_mtype = normalize_mission_type(raw_mission_type)
+            metadata["mission_type"] = norm_mtype
+            if resolved_mission_type is None:
+                resolved_mission_type = MissionType(norm_mtype)
+
+        raw_depth_mode = (
+            payload.depth_mode.value
+            if payload.depth_mode is not None
+            else metadata.get("depth_mode")
+        )
+        if raw_depth_mode is not None and str(raw_depth_mode).strip():
+            norm_depth = normalize_depth_mode(raw_depth_mode)
+            metadata["depth_mode"] = norm_depth
+            if resolved_depth_mode is None:
+                resolved_depth_mode = DepthMode(norm_depth)
+
+        raw_output_mode = (
+            payload.output_mode.value
+            if payload.output_mode is not None
+            else metadata.get("output_mode")
+        )
+        if raw_output_mode is not None and str(raw_output_mode).strip():
+            norm_output = normalize_output_mode(raw_output_mode)
+            metadata["output_mode"] = norm_output
+            if resolved_output_mode is None:
+                resolved_output_mode = OutputMode(norm_output)
+
+        raw_classification = (
+            payload.data_classification.value
+            if payload.data_classification is not None
+            else metadata.get("data_classification")
+        )
+        if raw_classification is not None and str(raw_classification).strip():
+            norm_cls = normalize_data_classification(raw_classification)
+            metadata["data_classification"] = norm_cls
+            if resolved_data_classification is None:
+                resolved_data_classification = DataClassification(norm_cls)
+    except UnknownMissionTypeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     await asyncio.to_thread(
         bind_mission_workspace,
         payload.mission_id,
@@ -137,10 +199,10 @@ async def create_mission(
         mission_id=payload.mission_id,
         prompt=payload.prompt,
         requested_target_language=payload.requested_target_language,
-        mission_type=payload.mission_type,
-        depth_mode=payload.depth_mode,
-        output_mode=payload.output_mode,
-        data_classification=payload.data_classification,
+        mission_type=resolved_mission_type,
+        depth_mode=resolved_depth_mode,
+        output_mode=resolved_output_mode,
+        data_classification=resolved_data_classification,
         metadata=metadata,
         project_id=project_id,
         lifecycle_engine=metadata["lifecycle_engine"],

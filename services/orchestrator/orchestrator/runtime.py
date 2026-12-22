@@ -758,6 +758,43 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
     try:
         engine = get_lifecycle_engine(settings)
         await engine.advance(app, mission_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.error(
+            "Unhandled lifecycle failure for mission %s: %s",
+            mission_id,
+            exc,
+            exc_info=exc,
+        )
+        try:
+            current = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+            if current is not None and current.state not in {
+                MissionState.complete,
+                MissionState.failed,
+            }:
+                fail_meta = dict(current.metadata) if isinstance(current.metadata, dict) else {}
+                fail_meta["failure_reason"] = f"Lifecycle crashed: {type(exc).__name__}: {exc}"
+                await asyncio.to_thread(
+                    storage.update_mission_metadata,
+                    settings,
+                    mission_id,
+                    fail_meta,
+                )
+                await asyncio.to_thread(
+                    storage.transition_mission_state,
+                    settings,
+                    mission_id,
+                    current.state,
+                    MissionState.failed,
+                    "MISSION_FAILED",
+                )
+        except Exception as persist_exc:  # noqa: BLE001
+            LOGGER.warning(
+                "Could not transition crashed mission %s to FAILED: %s",
+                mission_id,
+                persist_exc,
+            )
     finally:
         current_mission_id.reset(token_mid)
         current_settings.reset(token_set)

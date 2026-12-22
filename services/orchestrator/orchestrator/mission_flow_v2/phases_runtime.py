@@ -654,6 +654,47 @@ def _evaluate_runtime_qc_gate(
     return ready, qc_or_pres_blocked, spend_paused
 
 
+def _resolve_effective_spend_cap_usd(
+    metadata: dict[str, Any],
+    feature: dict[str, Any],
+    estimate: dict[str, Any],
+    saved_spend: Any,
+) -> float | None:
+    """Resolve effective spend cap, giving caller-supplied caps precedence over server quote."""
+    for raw in (
+        metadata.get("spend_cap_usd"),
+        metadata.get("max_spend_usd"),
+        feature.get("spend_cap_usd"),
+    ):
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            parsed = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if parsed > 0:
+            return parsed
+    cap_usd = estimate.get("cap_usd")
+    if cap_usd is None and isinstance(saved_spend, dict):
+        cap_usd = saved_spend.get("cap_usd")
+    if cap_usd is None or isinstance(cap_usd, bool):
+        return None
+    try:
+        return float(cap_usd)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_spend_policy(metadata: dict[str, Any], feature: dict[str, Any]) -> str:
+    """Resolve spend-cap policy, honoring caller metadata['on_spend_cap'] first."""
+    from ..sow_store import SPEND_POLICIES, spend_policy_from_contract
+
+    raw = str(metadata.get("on_spend_cap") or "").strip().lower()
+    if raw in SPEND_POLICIES:
+        return raw
+    return spend_policy_from_contract(feature)
+
+
 async def _refresh_spend_cap_state(
     *,
     settings: Any,
@@ -662,19 +703,17 @@ async def _refresh_spend_cap_state(
 ) -> tuple[str, bool]:
     """Evaluate mission spend cap against the live cost ledger (fail closed on strict policy)."""
     from ..llm_cost_ledger import get_mission_token_usage, register_mission_spend_policy
-    from ..sow_store import check_mission_spend_cap, spend_policy_from_contract
+    from ..sow_store import check_mission_spend_cap
 
     feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
     estimate = feature.get("cost_estimate") if isinstance(feature.get("cost_estimate"), dict) else {}
-    cap_usd = estimate.get("cap_usd")
     saved_spend = metadata.get("spend_cap")
-    if cap_usd is None and isinstance(saved_spend, dict):
-        cap_usd = saved_spend.get("cap_usd")
+    cap_usd = _resolve_effective_spend_cap_usd(metadata, feature, estimate, saved_spend)
 
     operator_override = (
         isinstance(saved_spend, dict) and saved_spend.get("operator_override") is True
     )
-    policy = "continue" if operator_override else spend_policy_from_contract(feature)
+    policy = "continue" if operator_override else _resolve_spend_policy(metadata, feature)
 
     if cap_usd is None:
         if operator_override:
@@ -888,20 +927,17 @@ async def _prepare_runtime_qc(
         generated_output.get("language") or "python"
     )
     from ..llm_cost_ledger import register_mission_spend_policy
-    from ..sow_store import spend_policy_from_contract
 
     _fc = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
     _est = _fc.get("cost_estimate") if isinstance(_fc.get("cost_estimate"), dict) else {}
     _saved = metadata.get("spend_cap")
-    _cap = _est.get("cap_usd")
-    if _cap is None and isinstance(_saved, dict):
-        _cap = _saved.get("cap_usd")
+    _cap = _resolve_effective_spend_cap_usd(metadata, _fc, _est, _saved)
     if _cap is not None:
         _override = isinstance(_saved, dict) and _saved.get("operator_override") is True
         register_mission_spend_policy(
             mission.mission_id,
             cap_usd=float(_cap),
-            policy="continue" if _override else spend_policy_from_contract(_fc),
+            policy="continue" if _override else _resolve_spend_policy(metadata, _fc),
             operator_override=_override,
         )
 
@@ -1781,6 +1817,7 @@ async def _prepare_runtime_qc(
                         or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
                     )
                 )
+                _val_report["blocking"] = validation_blocked
                 metadata["requirement_validation_blocked"] = validation_blocked
                 _val_event = (
                     "MISSION_REQUIREMENT_VALIDATION_PASSED"
@@ -2100,8 +2137,17 @@ async def _maybe_run_security_qc_and_repair(
                     ),
                 )
 
-    metadata["security_qc_report"] = report
     s_verdict = str(report.get("verdict") or "WARN").upper()
+    should_block = bool(
+        s_verdict == "FAIL"
+        and (
+            _setting_bool(settings, "security_qc_enforcement_enabled", False)
+            or build_tier == "enterprise_grade"
+        )
+    )
+    report["blocking"] = should_block
+    metadata["security_qc_report"] = report
+    metadata["security_qc_blocked"] = should_block
     event_type = (
         "MISSION_SECURITY_QC_PASSED"
         if s_verdict == "PASS"
@@ -2176,13 +2222,6 @@ async def _maybe_run_security_qc_and_repair(
         settings,
         mission.mission_id,
         metadata,
-    )
-    should_block = bool(
-        s_verdict == "FAIL"
-        and (
-            _setting_bool(settings, "security_qc_enforcement_enabled", False)
-            or build_tier == "enterprise_grade"
-        )
     )
     return updated or mission, should_block
 
@@ -2483,15 +2522,17 @@ async def _maybe_run_visual_audio_qc_and_polish(
                 "mute_control_detected": bool(report.get("mute_control_detected")),
             },
         )
+    should_block = bool(
+        _setting_bool(settings, "visual_qc_enforcement_enabled", False)
+        and v_verdict == "FAIL"
+    )
+    report["blocking"] = should_block
+    metadata["visual_qc_blocked"] = should_block
     updated = await asyncio.to_thread(
         _pkg().storage.update_mission_metadata,
         settings,
         mission.mission_id,
         metadata,
-    )
-    should_block = bool(
-        _setting_bool(settings, "visual_qc_enforcement_enabled", False)
-        and v_verdict == "FAIL"
     )
     return updated or mission, should_block
 

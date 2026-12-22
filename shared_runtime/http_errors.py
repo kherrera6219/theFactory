@@ -6,7 +6,7 @@ stdlib-only and usable without FastAPI installed.
 Provides:
 - :func:`extract_correlation_id` — reuses ``request.state.correlation_id``,
   ``X-Request-Id``, or ``X-Correlation-Id`` (capped to 128 chars), otherwise
-  generates a UUID hex string.
+  generates a UUID string.
 - :func:`sanitize_validation_errors` — clones FastAPI/Pydantic validation error
   entries, redacts PII/secrets from ``msg`` and ``input``, and caps oversized
   ``input`` previews while preserving ``loc``, ``msg``, and ``type``.
@@ -55,7 +55,7 @@ def extract_correlation_id(request: Request) -> str:
     ).strip()
     if header:
         return header[:_MAX_CORRELATION_ID_LEN]
-    return uuid.uuid4().hex
+    return str(uuid.uuid4())
 
 
 def redact_error_value(value: Any) -> Any:

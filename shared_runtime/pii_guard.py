@@ -74,6 +74,17 @@ def _is_source_file_path_match(text: str, match: re.Match[str]) -> bool:
     return bool(_FILE_PATH_TAIL_RE.match(tail))
 
 
+_CORRELATION_ID_PREFIX_RE = re.compile(
+    r"""(?i)(?:correlation[_-]?id|request[_-]?id|trace[_-]?id|error[_-]?id)\s*['"]?\s*[:=]\s*['"]?\s*$"""
+)
+
+
+def _is_correlation_id_context(text: str, match: re.Match[str]) -> bool:
+    """Return True when an API_KEY_HEX match is a correlation/request/trace/error ID value."""
+    prefix = text[max(0, match.start() - 32):match.start()]
+    return bool(_CORRELATION_ID_PREFIX_RE.search(prefix))
+
+
 def detect_pii(text: str) -> list[PiiMatch]:
     """Return all PII matches found in *text*, ordered by position."""
     if not text:
@@ -89,6 +100,8 @@ def detect_pii(text: str) -> list[PiiMatch]:
             ):
                 continue
             if pii_type == "API_KEY_B64" and _is_source_file_path_match(text, m):
+                continue
+            if pii_type == "API_KEY_HEX" and _is_correlation_id_context(text, m):
                 continue
             matches.append(PiiMatch(
                 pii_type=pii_type,

@@ -157,6 +157,7 @@ async def generate_pm_feature_contract(
     knowledge_scope: str = "organization",
     knowledge_owner: str = "default",
     mission_id: str | None = None,
+    explicit_build_tier: str | None = None,
 ) -> dict[str, Any]:
     recommendation = _pkg()._pm_recommendation()
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
@@ -304,6 +305,7 @@ async def generate_pm_feature_contract(
         mission_type=mission_type,
         conversation_context=conversation_context,
         user_intent=user_intent,
+        explicit_build_tier=explicit_build_tier,
     )
 
     return attach_cost_estimate(

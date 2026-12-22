@@ -118,8 +118,12 @@ def resolve_build_tier(
     depth_mode: str | None = None,
     feature_contract: dict[str, Any] | None = None,
     conversation_context: dict[str, Any] | None = None,
+    explicit_build_tier: str | None = None,
 ) -> str:
     """Resolve the active build tier, defaulting to ``full_v1``."""
+    from_explicit = normalize_build_tier(explicit_build_tier)
+    if from_explicit:
+        return from_explicit
     if isinstance(feature_contract, dict):
         from_contract = normalize_build_tier(str(feature_contract.get("build_tier") or ""))
         if from_contract:
@@ -178,6 +182,7 @@ def attach_build_tier_to_feature_contract(
     mission_type: str = "BUILD_NEW",
     conversation_context: dict[str, Any] | None = None,
     user_intent: str | None = None,
+    explicit_build_tier: str | None = None,
 ) -> dict[str, Any]:
     """Stamp ``build_tier`` / ``recommended_depth_mode`` and optionally prepend the choice question.
 
@@ -187,7 +192,7 @@ def attach_build_tier_to_feature_contract(
     already clarifying (``needs_clarification``) or already emitting structured
     questions, and the user did not explicitly state a tier or ask to finalize.
     """
-    explicit_tier = detect_explicit_build_tier(
+    explicit_tier = normalize_build_tier(explicit_build_tier) or detect_explicit_build_tier(
         prompt,
         conversation_context=conversation_context,
         depth_mode=depth_mode,

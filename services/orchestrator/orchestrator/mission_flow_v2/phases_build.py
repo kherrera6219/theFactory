@@ -1893,6 +1893,190 @@ async def _fail_mission_without_code(
     return False
 
 
+def _extract_expanded_source_inputs(metadata: dict[str, Any]) -> tuple[str, list[str]]:
+    """Collect inline/imported source code and real file paths for Pod E discovery."""
+    source_text = str(metadata.get("imported_source_code") or metadata.get("source_code") or "")
+    paths: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_path: Any) -> None:
+        if isinstance(raw_path, dict):
+            raw_path = raw_path.get("path") or raw_path.get("filename")
+        cleaned = str(raw_path or "").strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            paths.append(cleaned)
+
+    for key in ("imported_file_paths", "source_files"):
+        raw_list = metadata.get(key)
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                _add(item)
+    for key in ("source_filename", "port_source_filename"):
+        val = metadata.get(key)
+        if isinstance(val, str) and val.strip():
+            _add(val)
+    aim = metadata.get("application_intelligence_map")
+    if isinstance(aim, dict) and isinstance(aim.get("files"), list):
+        for entry in aim["files"]:
+            if isinstance(entry, dict):
+                p = str(entry.get("path") or "").strip()
+                if p == "inline_source.txt" and paths:
+                    continue
+                if p:
+                    _add(p)
+    return source_text, paths
+
+
+async def _ensure_expanded_roles_and_pod_e(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    target_language: str,
+) -> dict[str, Any]:
+    """Deterministically plan expanded roles (44..70) and run read-only Pod E analysis."""
+    from ..expanded_roles import (
+        plan_expanded_role_activations,
+        run_pod_e_legacy_analysis,
+    )
+
+    exp_fc = (
+        metadata.get("feature_contract")
+        if isinstance(metadata.get("feature_contract"), dict)
+        else None
+    )
+    exp_mc = (
+        metadata.get("mission_contract")
+        if isinstance(metadata.get("mission_contract"), dict)
+        else None
+    )
+    exp_prompt = str(getattr(mission, "prompt", "") or "")
+    exp_mtype = str(metadata.get("mission_type") or "BUILD_NEW")
+    exp_tier = str(metadata.get("build_tier") or "full_v1")
+    exp_complexity = str((exp_fc or {}).get("estimated_complexity") or metadata.get("complexity") or "medium")
+    exp_source, exp_file_paths = _extract_expanded_source_inputs(metadata)
+    existing_plan = metadata.get("expanded_role_plan")
+    if isinstance(existing_plan, dict) and existing_plan.get("schema_version") == "expanded_role_plan.v1":
+        role_plan = existing_plan
+    else:
+        role_plan = plan_expanded_role_activations(
+            prompt=exp_prompt,
+            mission_type=exp_mtype,
+            build_tier=exp_tier,
+            complexity=exp_complexity,
+            feature_contract=exp_fc,
+            mission_contract=exp_mc,
+            source_code=exp_source,
+            file_paths=exp_file_paths,
+            expanded_roster_enabled=_setting_bool(settings, "expanded_roster_enabled", True),
+            pod_e_enabled=_setting_bool(settings, "pod_e_legacy_analysis_enabled", True),
+        )
+        metadata["expanded_role_plan"] = role_plan
+        if role_plan.get("selected_roles"):
+            append_chain_event(
+                metadata,
+                event_type="MISSION_EXPANDED_ROLES_PLANNED",
+                agent_id="AGENT-02-CEO",
+                details={
+                    "selected_count": len(role_plan["selected_roles"]),
+                    "selected_roles": role_plan["selected_roles"][:15],
+                    "pod_e_dialects": role_plan.get("pod_e_dialects") or [],
+                },
+            )
+    if role_plan.get("pod_e_dialects") and not isinstance(metadata.get("pod_e_analysis"), dict):
+        pod_e_report = run_pod_e_legacy_analysis(
+            mission_id=mission_id,
+            dialects=list(role_plan["pod_e_dialects"]),
+            source_code=exp_source,
+            file_paths=exp_file_paths,
+        )
+        metadata["pod_e_analysis"] = pod_e_report
+        append_chain_event(
+            metadata,
+            event_type="MISSION_POD_E_LEGACY_ANALYZED",
+            agent_id="AGENT-61-PODE-MGR",
+            details={
+                "dialects": pod_e_report.get("dialects") or [],
+                "unsupported_count": len(pod_e_report.get("unsupported_constructs") or []),
+                "original_executed": False,
+            },
+        )
+        try:
+            from ..audit_events import record_support_agent_action as _record_exp_action
+
+            await _record_exp_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-61-PODE-MGR",
+                event_type="MISSION_POD_E_LEGACY_ANALYZED",
+                payload_summary={
+                    "dialects": pod_e_report.get("dialects") or [],
+                    "unsupported_count": len(pod_e_report.get("unsupported_constructs") or []),
+                    "original_executed": False,
+                },
+            )
+            await _record_exp_action(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-62-PODE-AUDIT",
+                event_type="MISSION_POD_E_TRACEABILITY_AUDIT",
+                status="WARNING" if pod_e_report.get("unsupported_constructs") else "SUCCESS",
+                payload_summary={
+                    "dialects": pod_e_report.get("dialects") or [],
+                    "traceability_status": (pod_e_report.get("traceability_audit") or {}).get("status"),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Pod E audit ledger write skipped for %s: %s", mission_id, type(exc).__name__)
+        try:
+            from ..protocol_bus_producer import send_delta_audit
+
+            pe_trace = pod_e_report.get("traceability_audit") or {}
+            pe_status = str(pe_trace.get("status") or "PASS").lower()
+            await asyncio.to_thread(
+                send_delta_audit,
+                settings=settings,
+                sender="AGENT-62-PODE-AUDIT",
+                recipient="broadcast",
+                audit_result=pe_status,
+                verification_method="pod_e_traceability",
+                tolerance_score=1.0 if pe_status == "pass" else 0.7,
+                findings={
+                    "mission_id": mission_id,
+                    "dialects": pod_e_report.get("dialects") or [],
+                    "unsupported_count": len(pod_e_report.get("unsupported_constructs") or []),
+                    "original_executed": False,
+                },
+                correlation_id=f"delta-{mission_id}-pod-e-traceability",
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Delta Pod E dispatch skipped for %s: %s", mission_id, type(exc).__name__)
+        try:
+            pe_dialects = ", ".join(pod_e_report.get("dialects") or [])
+            pe_unsup = ", ".join(str(u) for u in (pod_e_report.get("unsupported_constructs") or [])[:6])
+            await asyncio.to_thread(
+                knowledge_lake.index_mission_lesson,
+                settings=settings,
+                mission_id=mission_id,
+                category="legacy_discovery",
+                topic="-".join(pod_e_report.get("dialects") or [])[:48] or "pod-e",
+                language=target_language,
+                summary=f"Pod E legacy discovery ({pe_dialects}): {pe_unsup or 'clean inventory'}",
+                details={
+                    "dialects": pod_e_report.get("dialects") or [],
+                    "original_executed": False,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Knowledge Lake Pod E write skipped for %s: %s", mission_id, type(exc).__name__)
+    return role_plan
+
+
 async def _prepare_specialist_plan(
     *,
     app: Any,
@@ -1906,6 +2090,23 @@ async def _prepare_specialist_plan(
         return False
 
     metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+
+    # Register caller-supplied or contract spend cap before any build-phase LLM calls run.
+    from ..llm_cost_ledger import register_mission_spend_policy as _reg_spend
+    from .phases_runtime import _resolve_effective_spend_cap_usd, _resolve_spend_policy
+
+    _early_fc = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
+    _early_est = _early_fc.get("cost_estimate") if isinstance(_early_fc.get("cost_estimate"), dict) else {}
+    _early_saved = metadata.get("spend_cap")
+    _early_cap = _resolve_effective_spend_cap_usd(metadata, _early_fc, _early_est, _early_saved)
+    if _early_cap is not None:
+        _early_override = isinstance(_early_saved, dict) and _early_saved.get("operator_override") is True
+        _reg_spend(
+            mission_id,
+            cap_usd=float(_early_cap),
+            policy="continue" if _early_override else _resolve_spend_policy(metadata, _early_fc),
+            operator_override=_early_override,
+        )
 
     # PORT two-phase: run extraction phase on first pass
     if (
@@ -1922,6 +2123,16 @@ async def _prepare_specialist_plan(
         )
         for key, value in extraction_updates.items():
             metadata[key] = value
+        await _ensure_expanded_roles_and_pod_e(
+            app=app,
+            settings=settings,
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            target_language=str(
+                metadata.get("port_target_language") or mission.requested_target_language or "python"
+            ),
+        )
         updated = await asyncio.to_thread(
             _pkg().storage.update_mission_metadata, settings, mission_id, metadata
         )
@@ -1988,6 +2199,7 @@ async def _prepare_specialist_plan(
             _prompt_text,
             depth_mode=str(metadata.get("depth_mode") or getattr(mission, "depth_mode", "") or ""),
             feature_contract=_fc,
+            explicit_build_tier=str(metadata.get("build_tier") or "").strip() or None,
         )
         metadata["build_tier"] = _build_tier
 
@@ -2345,141 +2557,23 @@ async def _prepare_specialist_plan(
                 LOGGER.debug("Beta audio design dispatch skipped for %s: %s", mission_id, type(exc).__name__)
 
     # Expanded 43 -> 70 roster: deterministic activation (zero LLM tokens for unselected roles).
-    from ..expanded_roles import (
-        generate_prebuild_specialty_briefs,
-        plan_expanded_role_activations,
-        run_pod_e_legacy_analysis,
-    )
+    from ..expanded_roles import generate_prebuild_specialty_briefs
 
     _exp_fc = (
         metadata.get("feature_contract")
         if isinstance(metadata.get("feature_contract"), dict)
         else None
     )
-    _exp_mc = (
-        metadata.get("mission_contract")
-        if isinstance(metadata.get("mission_contract"), dict)
-        else None
-    )
     _exp_prompt = str(getattr(mission, "prompt", "") or "")
-    _exp_mtype = str(metadata.get("mission_type") or "BUILD_NEW")
     _exp_tier = str(metadata.get("build_tier") or "full_v1")
-    _exp_complexity = str((_exp_fc or {}).get("estimated_complexity") or metadata.get("complexity") or "medium")
-    _exp_source = str(metadata.get("imported_source_code") or "")
-    _exp_files_raw = metadata.get("imported_file_paths") or metadata.get("source_files") or []
-    _exp_file_paths = [str(p) for p in _exp_files_raw] if isinstance(_exp_files_raw, list) else []
-    _role_plan = plan_expanded_role_activations(
-        prompt=_exp_prompt,
-        mission_type=_exp_mtype,
-        build_tier=_exp_tier,
-        complexity=_exp_complexity,
-        feature_contract=_exp_fc,
-        mission_contract=_exp_mc,
-        source_code=_exp_source,
-        file_paths=_exp_file_paths,
-        expanded_roster_enabled=_setting_bool(settings, "expanded_roster_enabled", True),
-        pod_e_enabled=_setting_bool(settings, "pod_e_legacy_analysis_enabled", True),
+    _role_plan = await _ensure_expanded_roles_and_pod_e(
+        app=app,
+        settings=settings,
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        target_language=_pre_target_lang,
     )
-    metadata["expanded_role_plan"] = _role_plan
-    if _role_plan.get("selected_roles"):
-        append_chain_event(
-            metadata,
-            event_type="MISSION_EXPANDED_ROLES_PLANNED",
-            agent_id="AGENT-02-CEO",
-            details={
-                "selected_count": len(_role_plan["selected_roles"]),
-                "selected_roles": _role_plan["selected_roles"][:15],
-                "pod_e_dialects": _role_plan.get("pod_e_dialects") or [],
-            },
-        )
-    if _role_plan.get("pod_e_dialects") and not isinstance(metadata.get("pod_e_analysis"), dict):
-        _pod_e_report = run_pod_e_legacy_analysis(
-            mission_id=mission_id,
-            dialects=list(_role_plan["pod_e_dialects"]),
-            source_code=_exp_source,
-            file_paths=_exp_file_paths,
-        )
-        metadata["pod_e_analysis"] = _pod_e_report
-        append_chain_event(
-            metadata,
-            event_type="MISSION_POD_E_LEGACY_ANALYZED",
-            agent_id="AGENT-61-PODE-MGR",
-            details={
-                "dialects": _pod_e_report.get("dialects") or [],
-                "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
-                "original_executed": False,
-            },
-        )
-        try:
-            from ..audit_events import record_support_agent_action as _record_exp_action
-
-            await _record_exp_action(
-                app,
-                mission_id=mission_id,
-                mission=mission,
-                agent_id="AGENT-61-PODE-MGR",
-                event_type="MISSION_POD_E_LEGACY_ANALYZED",
-                payload_summary={
-                    "dialects": _pod_e_report.get("dialects") or [],
-                    "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
-                    "original_executed": False,
-                },
-            )
-            await _record_exp_action(
-                app,
-                mission_id=mission_id,
-                mission=mission,
-                agent_id="AGENT-62-PODE-AUDIT",
-                event_type="MISSION_POD_E_TRACEABILITY_AUDIT",
-                status="WARNING" if _pod_e_report.get("unsupported_constructs") else "SUCCESS",
-                payload_summary={
-                    "dialects": _pod_e_report.get("dialects") or [],
-                    "traceability_status": (_pod_e_report.get("traceability_audit") or {}).get("status"),
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Pod E audit ledger write skipped for %s: %s", mission_id, type(exc).__name__)
-        try:
-            from ..protocol_bus_producer import send_delta_audit
-
-            _pe_trace = _pod_e_report.get("traceability_audit") or {}
-            _pe_status = str(_pe_trace.get("status") or "PASS").lower()
-            await asyncio.to_thread(
-                send_delta_audit,
-                settings=settings,
-                sender="AGENT-62-PODE-AUDIT",
-                recipient="broadcast",
-                audit_result=_pe_status,
-                verification_method="pod_e_traceability",
-                tolerance_score=1.0 if _pe_status == "pass" else 0.7,
-                findings={
-                    "mission_id": mission_id,
-                    "dialects": _pod_e_report.get("dialects") or [],
-                    "unsupported_count": len(_pod_e_report.get("unsupported_constructs") or []),
-                    "original_executed": False,
-                },
-                correlation_id=f"delta-{mission_id}-pod-e-traceability",
-            )
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Delta Pod E dispatch skipped for %s: %s", mission_id, type(exc).__name__)
-        try:
-            _pe_dialects = ", ".join(_pod_e_report.get("dialects") or [])
-            _pe_unsup = ", ".join(str(u) for u in (_pod_e_report.get("unsupported_constructs") or [])[:6])
-            await asyncio.to_thread(
-                knowledge_lake.index_mission_lesson,
-                settings=settings,
-                mission_id=mission_id,
-                category="legacy_discovery",
-                topic="-".join(_pod_e_report.get("dialects") or [])[:48] or "pod-e",
-                language=_pre_target_lang,
-                summary=f"Pod E legacy discovery ({_pe_dialects}): {_pe_unsup or 'clean inventory'}",
-                details={
-                    "dialects": _pod_e_report.get("dialects") or [],
-                    "original_executed": False,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Knowledge Lake Pod E write skipped for %s: %s", mission_id, type(exc).__name__)
     if (
         _pre_output_mode != "ANALYZE_ONLY"
         and _role_plan.get("selected_roles")

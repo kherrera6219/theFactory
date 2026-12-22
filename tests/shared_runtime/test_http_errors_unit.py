@@ -121,6 +121,20 @@ def test_redact_and_sanitize_helpers_cover_nested_and_long_values():
     assert "AIzaSyA123456789012345678901234567890123" not in str(sanitized[1]["ctx"])
 
 
+def test_generated_correlation_id_is_not_redacted_as_hex_api_key():
+    from starlette.requests import Request
+
+    from shared_runtime.http_errors import extract_correlation_id
+    from shared_runtime.pii_guard import redact_pii
+
+    req = Request({"type": "http", "headers": []})
+    corr_id = extract_correlation_id(req)
+    assert "-" in corr_id
+    cleaned, matches = redact_pii(f"correlation_id={corr_id}")
+    assert corr_id in cleaned
+    assert matches == []
+
+
 def test_all_fastapi_services_install_standard_error_handlers(monkeypatch):
     monkeypatch.setenv("SERVICE_API_KEY", "test-service-key-not-real")
     from agent_runtime.main import app as agent_runtime_app

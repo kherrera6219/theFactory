@@ -49,6 +49,17 @@ class TestDetectPii:
         matches = detect_pii("key=abcdef1234567890abcdef1234567890abcdef12")
         assert any(m.pii_type in {"API_KEY_HEX", "PASSWORD_KV"} for m in matches)
 
+    def test_preserves_hex_correlation_id_but_redacts_raw_hex_secret(self):
+        hex_id = "ed82c98890eb4ed8a7d96c4a32046a86"
+        cleaned_corr, corr_matches = redact_pii(f"{{'correlation_id': '{hex_id}'}}")
+        assert hex_id in cleaned_corr
+        assert corr_matches == []
+
+        cleaned_raw, raw_matches = redact_pii(f"raw secret value {hex_id}")
+        assert hex_id not in cleaned_raw
+        assert "[REDACTED-KEY]" in cleaned_raw
+        assert any(m.pii_type == "API_KEY_HEX" for m in raw_matches)
+
     def test_detects_password_kv(self):
         matches = detect_pii("password=supersecretvalue123")
         assert any(m.pii_type == "PASSWORD_KV" for m in matches)

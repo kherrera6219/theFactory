@@ -816,6 +816,66 @@ async def _prepare_delivery_summary(
         },
         content_hash_source=delivery_summary,
     )
+    if _setting_bool(settings, "neo4j_enabled", False):
+        try:
+            from datetime import UTC, datetime
+
+            from .. import neo4j_store as _neo4j
+
+            now_iso = datetime.now(UTC).isoformat()
+            raw_files = generated_output.get("files") if isinstance(generated_output, dict) else []
+            file_paths = [
+                str(f.get("path"))
+                for f in (raw_files or [])
+                if isinstance(f, dict) and f.get("path")
+            ][:100]
+            rqc_rep = metadata.get("runtime_qc_report") if isinstance(metadata.get("runtime_qc_report"), dict) else {}
+            sqc_rep = metadata.get("security_qc_report") if isinstance(metadata.get("security_qc_report"), dict) else {}
+            rvr_rep = (
+                metadata.get("requirement_validation_report")
+                if isinstance(metadata.get("requirement_validation_report"), dict)
+                else {}
+            )
+            exp_plan = metadata.get("expanded_role_plan") if isinstance(metadata.get("expanded_role_plan"), dict) else {}
+            snap = metadata.get("knowledge_snapshot") if isinstance(metadata.get("knowledge_snapshot"), dict) else {}
+            summary_payload = {
+                "delivery_title": delivery_summary.get("delivery_title"),
+                "build_tier": _deliv_build_tier,
+                "target_language": mission.requested_target_language,
+                "runtime_qc_verdict": rqc_rep.get("verdict"),
+                "security_qc_verdict": sqc_rep.get("verdict"),
+                "requirement_validation_verdict": rvr_rep.get("verdict"),
+                "file_count": len(file_paths),
+                "degraded": is_degraded,
+            }
+            knowledge_payload = {
+                "title": delivery_summary.get("delivery_title"),
+                "summary": delivery_summary.get("summary"),
+                "target_language": mission.requested_target_language,
+                "build_tier": _deliv_build_tier,
+                "knowledge_snapshot_id": snap.get("snapshot_id"),
+                "expanded_roles": list(exp_plan.get("selected_roles") or []),
+                "files": file_paths,
+            }
+            await asyncio.to_thread(
+                _neo4j.upsert_audit_report,
+                settings,
+                mission.mission_id,
+                f"delivery-{mission.mission_id}",
+                "COMPLETE",
+                summary_payload,
+                now_iso,
+            )
+            await asyncio.to_thread(
+                _neo4j.upsert_knowledge,
+                settings,
+                mission.mission_id,
+                f"delivery-summary-{mission.mission_id}",
+                knowledge_payload,
+                now_iso,
+            )
+        except Exception as neo_exc:  # noqa: BLE001
+            LOGGER.debug("neo4j sync on delivered mission %s skipped: %s", mission.mission_id, neo_exc)
     updated = await asyncio.to_thread(
         _pkg().storage.update_mission_metadata,
         settings,

@@ -269,6 +269,9 @@ async def run_port_extraction_phase(
     source_aim: dict[str, Any] = {}
     if isinstance(source_code, str) and source_code.strip():
         try:
+            _src_filename = str(
+                metadata.get("source_filename") or metadata.get("port_source_filename") or ""
+            ).strip() or None
             source_aim = await generate_aim(
                 mission_id=mission_id,
                 source_code=source_code,
@@ -277,6 +280,7 @@ async def run_port_extraction_phase(
                 requested_target_language=source_language,
                 feature_contract=metadata.get("feature_contract") or {},
                 settings=settings,
+                source_filename=_src_filename,
             )
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("port_coordinator: AIM extraction failed for mission %s: %s", mission_id, exc)
