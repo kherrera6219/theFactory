@@ -15,7 +15,7 @@ Start with a request or import an existing repository. Agree on the scope, choos
 [![Knowledge Lake](https://img.shields.io/badge/Knowledge%20Lake-500%20playbooks%20%C2%B7%2033%20draft%20packs-0284c7)](#governed-knowledge-lake--500-playbook-library)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)](pyproject.toml)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
 **[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
 
@@ -224,4 +224,10 @@ Start with the **[numbered master index](docs/MASTER_INDEX.md)** for document id
 
 ## License
 
-theFactory is open-source software licensed under the [MIT License](LICENSE).
+theFactory is **source-available** under the [PolyForm Noncommercial License 1.0.0](LICENSE). Public inspection, noncommercial use, modification, and distribution are welcome within the license terms. Uses outside those permissions require a separate written license from the copyright holder.
+
+For commercial evaluation, licensing, enterprise integration, OEM or partnership inquiries, contact [Kevin Herrera](mailto:kherrera3250@gmail.com). See the [licensing strategy](docs/LICENSE_STRATEGY.md) for scope, permitted organizations, and earlier releases. Third-party components retain their own licenses.
+
+<div align="center">
+<sub>Built by the Holy Grail Refinery Team · 2026</sub>
+</div>

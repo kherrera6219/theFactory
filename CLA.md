@@ -2,7 +2,7 @@
 
 **theFactory — Contributor License Agreement**
 
-Version 1.1 | Effective Date: 2026-10-26
+Version 2.0 | Effective Date: 2026-12-21
 Copyright Holder: Kevin Eloy Herrera ("Author")
 
 ---
@@ -12,9 +12,10 @@ Copyright Holder: Kevin Eloy Herrera ("Author")
 This Contributor License Agreement ("Agreement") clarifies the intellectual
 property rights granted by contributors to the Author in connection with any
 contribution made to theFactory (the "Project"). This Agreement protects both
-you (the contributor) and the Author, and ensures that the Project and all
-contributions remain fully available under permissive open-source terms (MIT
-License) without restriction.
+you (the contributor) and the Author, and permits the Author to distribute
+contributions under source-available and separate commercial licensing terms.
+It applies prospectively to contributions submitted under this version; it
+does not alter permissions granted under earlier agreements.
 
 By submitting a pull request, patch, issue with attached code, or any other
 material contribution to the Project, **you agree to the terms of this
@@ -40,8 +41,8 @@ no-charge, royalty-free, irrevocable copyright license** to:
 
   (a) reproduce, prepare derivative works of, publicly display, publicly
       perform, sublicense, and distribute your Contributions and derivative
-      works thereof under the terms of the MIT License and permissive
-      open-source licenses; and
+      works thereof under the PolyForm Noncommercial License 1.0.0, separate
+      commercial licenses, or other license terms selected by the Author; and
 
   (b) sublicense the foregoing rights to third parties through multiple
       tiers of sublicensees.
@@ -83,13 +84,14 @@ Contribution with the Project.
 
 ---
 
-## 5. Open Source Licensing Acknowledgment
+## 5. Source-Available and Commercial Licensing Acknowledgment
 
-You understand and agree that the Author licenses theFactory — including
-your Contribution — under the **MIT License** described in `LICENSE`.
-Your Contribution will be licensed and distributed under the MIT open-source
-license, and may be used, modified, and sublicensed freely in accordance
-with that license.
+You understand and agree that the Author may license theFactory, including
+your Contribution, under the **PolyForm Noncommercial License 1.0.0** in
+`LICENSE` and under separate commercial or other licensing terms. You retain
+copyright in your Contribution, subject to the rights granted in this
+Agreement. Prior license grants remain in effect for copies previously licensed
+under those terms.
 
 ---
 
@@ -102,13 +104,15 @@ your Contribution **"AS IS"**, without warranties of any kind.
 
 ## 7. How to Sign This CLA
 
-For small or first-time contributions, you may sign by adding your name to
-the list below in a pull request:
+For contributions submitted after this version takes effect, explicitly
+acknowledge version 2.0 by adding your name below in a pull request or by
+providing a separately executed agreement. Signatures under version 1.1
+remain in the repository history and are not treated as acceptance of v2.0.
 
 ```
 | Name | GitHub Username | Date | Email (optional) |
 |------|----------------|------|------------------|
-| Kevin Eloy Herrera | @kherrera6219 | 2026-06-07 | kherrera3250@gmail.com |
+
 ```
 
 For significant contributions or enterprise contributors, a separately

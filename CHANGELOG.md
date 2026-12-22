@@ -6,6 +6,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Changed
+- **First-party licensing:** transitioned prospectively from MIT to PolyForm Noncommercial 1.0.0 (source-available), with separate commercial licensing available. Prior MIT grants and independent third-party licenses remain unchanged. Updated contributor agreement, package metadata, installer license source, and legal documentation.
+
 ## [2.5.0] - 2026-12-21
 
 ### Added

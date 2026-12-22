@@ -1,13 +1,27 @@
 # Documentation revision history
 
-Document version: 2026.12.21.2
+Document version: 2026.12.21.3
 Last updated: 2026-12-21
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.21.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.21.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.21.3 · Application 2.5.0
+
+Record PolyForm Noncommercial 1.0.0 licensing transition across tracked legal, README and handoff docs.
+
+- TF-01-005 · 1.1.0 · theFactory
+- TF-11-008 · 1.1.0 · Contributing to theFactory
+- TF-14-003 · 1.1.0 · Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)
+- TF-25-002 · 1.1.0 · Current Handoff
+- TF-25-003 · 1.1.0 · Changelog
+- TF-26-001 · 1.1.0 · Current TODO
+- TF-28-002 · 1.1.0 · License Strategy
+- TF-28-003 · 1.1.0 · Terms of Service — theFactory
+- TF-28-007 · 1.1.0 · Contributor License Agreement (CLA)
 
 ## 2026.12.21.2 · Application 2.5.0
 

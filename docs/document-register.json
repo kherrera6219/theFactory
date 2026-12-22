@@ -482,6 +482,22 @@
         "TF-19-009": "1.0.0",
         "TF-04-011": "1.0.0"
       }
+    },
+    {
+      "release": "2026.12.21.3",
+      "application": "2.5.0",
+      "summary": "Record PolyForm Noncommercial 1.0.0 licensing transition across tracked legal, README and handoff docs.",
+      "changes": {
+        "TF-01-005": "1.1.0",
+        "TF-11-008": "1.1.0",
+        "TF-14-003": "1.1.0",
+        "TF-25-002": "1.1.0",
+        "TF-25-003": "1.1.0",
+        "TF-26-001": "1.1.0",
+        "TF-28-002": "1.1.0",
+        "TF-28-003": "1.1.0",
+        "TF-28-007": "1.1.0"
+      }
     }
   ],
   "documents": {
@@ -581,12 +597,13 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0a4641f5f0dd638995343846c7e88cb13381d834b7e0d86dc83553010efcef7b"
+      "sha256": "264fe0ae1669db4d0f1060189f0ee041638657dda97b7b7fbe554c60992319e7",
+      "modified": "2026-12-21"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
@@ -1219,12 +1236,13 @@
     "TF-11-008": {
       "path": "CONTRIBUTING.md",
       "title": "Contributing to theFactory",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "b28dacdfb84122f10c8debcf3e6f085f9cb5b02693f946a6df2d3cbe0654b70e"
+      "sha256": "6c83894b5ea17badc9564005d75971412c7f1ccfc17cbcf84e5291b2f9132dcb",
+      "modified": "2026-12-21"
     },
     "TF-11-009": {
       "path": "docs/codex/DEFINITION_OF_DONE.md",
@@ -1381,12 +1399,13 @@
     "TF-14-003": {
       "path": "docs/PRIVACY_POLICY.md",
       "title": "Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "Draft",
       "owner": "Security",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "c464922c7d5393eb1660f5bd3ad048b3667c48bdf7bb561a866d321b0443b842"
+      "sha256": "e88e2bd8644edc8018a880615ae1b4eb05ea5db6ba35721907ea1743c4557b1a",
+      "modified": "2026-12-21"
     },
     "TF-14-004": {
       "path": "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
@@ -2245,32 +2264,35 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "d3f167c5d8676d3b65b615bc446a5468ca1995dac7d78876c29e092c3c172d47"
+      "sha256": "0c0c92ba89d64618077578bf1abfd8db1a59aafe533f295c205e8aa1d4892456",
+      "modified": "2026-12-21"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "ac6081f563aa4d413379c2170b48f99d50b2354daa68f64602738bc21ca1f9c2"
+      "sha256": "14d7b79c1bf6f42938896db28a4e861f10beba2558f4653dc5f6771d1d67d065",
+      "modified": "2026-12-21"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "df88234ddec023db84466c65bb419a133dac3db5e706a4e10dacefce218f19c5"
+      "sha256": "38221786d8277815e327643b4200ecb50800242b2d635b4ac354c8088c2106c6",
+      "modified": "2026-12-21"
     },
     "TF-26-002": {
       "path": "docs/WORK_QUEUE.md",
@@ -2346,22 +2368,24 @@
     "TF-28-002": {
       "path": "docs/LICENSE_STRATEGY.md",
       "title": "License Strategy",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "f215ab5f5d8470d3d11f2eabcbaf332a41711fd267139d83c3138bf8f69706b6"
+      "sha256": "64b8b80d8a6b4d4b735058701b2cf0286bf238b526c02d7c2bce50cb6e5f0616",
+      "modified": "2026-12-21"
     },
     "TF-28-003": {
       "path": "docs/TERMS_OF_SERVICE.md",
       "title": "Terms of Service — theFactory",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "d4762391655430a89c0277f8b290e8035419f0bf540eb900f6fe971ec9c6bca3"
+      "sha256": "a7fd76e8a1e87fa4f2215f98f7c0e761ccf44a32369df95cd55edfd78506da18",
+      "modified": "2026-12-21"
     },
     "TF-28-004": {
       "path": "docs/engineering-drafts/README.md",
@@ -2396,12 +2420,13 @@
     "TF-28-007": {
       "path": "CLA.md",
       "title": "Contributor License Agreement (CLA)",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "76a673f880b4ee8613a3343ac10f3607283cab48991cacc59029ed8eb5ed6086"
+      "sha256": "2ebb02568940ffd48a16e4cbc3eabade3b9b6f78dd304096ed776a4e881aabf3",
+      "modified": "2026-12-21"
     },
     "TF-28-008": {
       "path": "docs/REPOSITORY_BUILD_MAP_2026-06-13.md",
