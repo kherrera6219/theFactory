@@ -1194,13 +1194,18 @@ async def _prepare_security_compliance_report(
     app: Any,
     settings: Any,
     mission: Any,
+    force_refresh: bool = False,
 ) -> tuple[Any, bool, dict[str, Any]]:
     metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
     if not mission_requires_security_compliance(metadata):
         return mission, True, {"skipped": True, "reason": "no mission artifact to scan"}
 
     cached_report = metadata.get("security_compliance_report")
-    if isinstance(cached_report, dict) and not cached_report.get("skipped"):
+    if (
+        not force_refresh
+        and isinstance(cached_report, dict)
+        and not cached_report.get("skipped")
+    ):
         # This completion-gate preparer re-runs its entire body on every
         # retry (e.g. an orchestrator restart recovering a mission still
         # blocked by a later gate). Without this guard, the report would be

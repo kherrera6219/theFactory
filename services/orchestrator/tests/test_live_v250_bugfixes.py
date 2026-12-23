@@ -634,3 +634,290 @@ async def test_fail_mission_without_code_surfaces_spend_cap_exceeded() -> None:
     last_details = mission.metadata["chain_trace"][-1]["details"]
     assert last_details["gate"] == "spend_cap"
     assert last_details["spend_cap_exceeded"]["cap_usd"] == 0.001
+
+
+# ── Post-repair equivalence / security compliance gates & HMAC Bus signing ──
+
+
+@pytest.mark.asyncio
+async def test_post_repair_equivalence_failure_blocks_completion() -> None:
+    settings = _make_settings(neo4j_enabled=False)
+    app = _make_app(settings)
+    mission = _make_mission(state=MissionState.verified)
+    inserted_events: list[str] = []
+    quarantined: list[str] = []
+    delivery_mock = AsyncMock(return_value=mission)
+
+    with (
+        patch("orchestrator.mission_flow_v2.lifecycle._pkg") as mock_pkg,
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle.quarantine_blocked_delivery",
+            side_effect=lambda _s, mid: quarantined.append(mid),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_equivalence_report",
+            new=AsyncMock(
+                side_effect=[
+                    (mission, True, {"report_id": "eq-pre"}),
+                    (mission, False, {"report_id": "eq-post", "status": "blocked", "summary": "Post-repair mismatch"}),
+                ]
+            ),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_security_compliance_report",
+            new=AsyncMock(return_value=(mission, True, {"report_id": "sc-pre"})),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_dependency_absorption_reports",
+            new=AsyncMock(return_value=(mission, True, {"report_id": "da-1"})),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_depabs_execution",
+            new=AsyncMock(return_value=mission),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_runtime_qc",
+            new=AsyncMock(return_value=(mission, True, {"verdict": "PASS", "repair_succeeded": True})),
+        ),
+        patch("orchestrator.mission_flow_v2.lifecycle._prepare_delivery_summary", new=delivery_mock),
+    ):
+        pkg = mock_pkg.return_value
+        pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.update_mission_metadata = (
+            lambda _s, _id, md: setattr(mission, "metadata", md) or mission
+        )
+        pkg.storage.insert_mission_event = (
+            lambda _s, _id, _prev, _new, evt: inserted_events.append(evt)
+        )
+        ready = await v2_lifecycle._advance_verified_to_complete(
+            app=app,
+            settings=settings,
+            validator=MagicMock(),
+            emit_state_event_fn=AsyncMock(),
+            mission_id=mission.mission_id,
+            completion_check_fn=AsyncMock(return_value=(True, {})),
+        )
+
+    assert ready is False
+    assert delivery_mock.await_count == 0
+    assert quarantined == [mission.mission_id]
+    assert mission.metadata["completion_blocked"] is True
+    assert mission.metadata["block_reason"] == "Post-repair mismatch"
+    assert "MISSION_COMPLETION_BLOCKED" in inserted_events
+    assert "MISSION_EQUIVALENCE_BLOCKED" in inserted_events
+
+
+@pytest.mark.asyncio
+async def test_post_repair_security_compliance_failure_blocks_completion() -> None:
+    settings = _make_settings(neo4j_enabled=False)
+    app = _make_app(settings)
+    mission = _make_mission(state=MissionState.verified)
+    inserted_events: list[str] = []
+    quarantined: list[str] = []
+    sec_calls: list[dict[str, Any]] = []
+    delivery_mock = AsyncMock(return_value=mission)
+
+    async def _fake_sec(*, force_refresh: bool = False, **_kwargs: Any) -> tuple[Any, bool, dict[str, Any]]:
+        sec_calls.append({"force_refresh": force_refresh})
+        if len(sec_calls) == 1:
+            return mission, True, {"report_id": "sc-pre"}
+        return mission, False, {"report_id": "sc-post", "status": "blocked", "summary": "Post-repair secret leak"}
+
+    with (
+        patch("orchestrator.mission_flow_v2.lifecycle._pkg") as mock_pkg,
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle.quarantine_blocked_delivery",
+            side_effect=lambda _s, mid: quarantined.append(mid),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_equivalence_report",
+            new=AsyncMock(return_value=(mission, True, {"report_id": "eq-ok"})),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_security_compliance_report",
+            new=_fake_sec,
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_dependency_absorption_reports",
+            new=AsyncMock(return_value=(mission, True, {"report_id": "da-1"})),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_depabs_execution",
+            new=AsyncMock(return_value=mission),
+        ),
+        patch(
+            "orchestrator.mission_flow_v2.lifecycle._prepare_runtime_qc",
+            new=AsyncMock(return_value=(mission, True, {"verdict": "PASS", "repair_succeeded": True})),
+        ),
+        patch("orchestrator.mission_flow_v2.lifecycle._prepare_delivery_summary", new=delivery_mock),
+    ):
+        pkg = mock_pkg.return_value
+        pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.update_mission_metadata = (
+            lambda _s, _id, md: setattr(mission, "metadata", md) or mission
+        )
+        pkg.storage.insert_mission_event = (
+            lambda _s, _id, _prev, _new, evt: inserted_events.append(evt)
+        )
+        ready = await v2_lifecycle._advance_verified_to_complete(
+            app=app,
+            settings=settings,
+            validator=MagicMock(),
+            emit_state_event_fn=AsyncMock(),
+            mission_id=mission.mission_id,
+            completion_check_fn=AsyncMock(return_value=(True, {})),
+        )
+
+    assert ready is False
+    assert sec_calls == [{"force_refresh": False}, {"force_refresh": True}]
+    assert delivery_mock.await_count == 0
+    assert quarantined == [mission.mission_id]
+    assert mission.metadata["completion_blocked"] is True
+    assert mission.metadata["block_reason"] == "Post-repair secret leak"
+    assert "MISSION_COMPLETION_BLOCKED" in inserted_events
+    assert "MISSION_SECURITY_COMPLIANCE_BLOCKED" in inserted_events
+
+
+@pytest.mark.asyncio
+async def test_prepare_security_compliance_report_force_refresh_bypasses_cache() -> None:
+    settings = _make_settings()
+    app = _make_app(settings)
+    mission = _make_mission(
+        state=MissionState.verified,
+        metadata={
+            "generated_output": {"generated_code": "x = 1\n", "language": "python"},
+            "security_compliance_report": {"report_id": "stale-pre", "blocking": False, "passed": True},
+        },
+    )
+    rebuilt = {
+        "report_id": "fresh-post",
+        "status": "blocked",
+        "passed": False,
+        "blocking": True,
+        "risk_level": "high",
+        "findings": [{"id": "sec-1"}],
+    }
+    with (
+        patch("orchestrator.mission_flow_v2.phases_delivery._pkg") as mock_pkg,
+        patch(
+            "orchestrator.mission_flow_v2.phases_delivery.build_security_compliance_report",
+            return_value=rebuilt,
+        ) as mock_build,
+    ):
+        mock_pkg.return_value.storage.update_mission_metadata = (
+            lambda _s, _id, md: setattr(mission, "metadata", md) or mission
+        )
+        mock_pkg.return_value.record_audit_event = AsyncMock()
+        _m_cached, ready_cached, rep_cached = await v2_delivery._prepare_security_compliance_report(
+            app=app, settings=settings, mission=mission
+        )
+        assert ready_cached is True and rep_cached["report_id"] == "stale-pre"
+        assert mock_build.call_count == 0
+
+        _m_fresh, ready_fresh, rep_fresh = await v2_delivery._prepare_security_compliance_report(
+            app=app, settings=settings, mission=mission, force_refresh=True
+        )
+        assert ready_fresh is False and rep_fresh["report_id"] == "fresh-post"
+        assert mock_build.call_count == 1
+
+
+def test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orchestrator import protocol_bus_producer
+    from protocol_bus import mcp_server
+
+    class _FakeRedis:
+        def __init__(self) -> None:
+            self._seen: set[str] = set()
+
+        async def set(self, key: str, *_args: Any, nx: bool = False, **_kwargs: Any) -> bool:
+            if nx and key in self._seen:
+                return False
+            self._seen.add(key)
+            return True
+
+        async def publish(self, *_args: Any, **_kwargs: Any) -> int:
+            return 1
+
+        async def xlen(self, *_args: Any) -> int:
+            return 0
+
+        async def xadd(self, *_args: Any, **_kwargs: Any) -> str:
+            return "1-0"
+
+    monkeypatch.setattr(mcp_server, "MCP_API_KEY", "test-mcp-key")
+    monkeypatch.setattr(mcp_server, "AGENT_HMAC_SIGNING_ENABLED", True)
+    monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO", "super-secret-ceo-hmac-key")
+    mcp_server.app.state.redis = _FakeRedis()
+    client = TestClient(mcp_server.app)
+
+    class _FakeResp:
+        def __init__(self, status: int) -> None:
+            self.status = status
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> bool:
+            return False
+
+    seen_headers: list[dict[str, str]] = []
+
+    def _fake_urlopen(req: Any, timeout: float = 5.0) -> _FakeResp:
+        _ = timeout
+        hdrs = {k.lower(): v for k, v in req.header_items()}
+        seen_headers.append(hdrs)
+        resp = client.post(
+            "/send",
+            content=req.data,
+            headers=hdrs,
+        )
+        return _FakeResp(resp.status_code)
+
+    settings = SimpleNamespace(
+        protocol_bus_url="http://protocol-bus-mcp:8090",
+        protocol_bus_api_key="test-mcp-key",
+    )
+    with patch("orchestrator.protocol_bus_producer.urlopen", side_effect=_fake_urlopen):
+        ok_signed = protocol_bus_producer.send_alpha_directive(
+            settings=settings,
+            sender="AGENT-02-CEO",
+            recipient="AGENT-12-PODA-MGR",
+            target_pod="Pod A",
+            directive_type="plan_ready",
+            directive={"mission_id": "m-hmac-1"},
+        )
+        assert ok_signed is True
+        assert seen_headers[-1].get("x-agent-signature")
+
+        # Unsigned sender fails closed with HTTP 401 when signing is enabled
+        monkeypatch.delenv("AGENT_HMAC_SECRET_02_CEO", raising=False)
+        ok_unsigned = protocol_bus_producer.send_alpha_directive(
+            settings=settings,
+            sender="AGENT-02-CEO",
+            recipient="AGENT-12-PODA-MGR",
+            target_pod="Pod A",
+            directive_type="plan_ready",
+            directive={"mission_id": "m-hmac-2"},
+        )
+        assert ok_unsigned is False
+        assert "x-agent-signature" not in seen_headers[-1]
+
+        # Wrong secret also fails closed with HTTP 401
+        monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO", "wrong-secret-value")
+        monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO_SERVER", "unused")
+        orig_secret_fn = mcp_server._agent_hmac_secret
+        monkeypatch.setattr(mcp_server, "_agent_hmac_secret", lambda _aid: "super-secret-ceo-hmac-key")
+        try:
+            ok_wrong = protocol_bus_producer.send_alpha_directive(
+                settings=settings,
+                sender="AGENT-02-CEO",
+                recipient="AGENT-12-PODA-MGR",
+                target_pod="Pod A",
+                directive_type="plan_ready",
+                directive={"mission_id": "m-hmac-3"},
+            )
+            assert ok_wrong is False
+        finally:
+            monkeypatch.setattr(mcp_server, "_agent_hmac_secret", orig_secret_fn)

@@ -125,6 +125,111 @@ async def _delta_audit_gate(*, settings: Any, mission: Any) -> tuple[bool, dict[
     return True, {}
 
 
+async def _record_verified_gate_block(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+    gate_name: str,
+    event_type: str,
+    report: dict[str, Any] | None,
+    default_reason: str,
+) -> bool:
+    """Persist completion block, quarantine output, sync Neo4j, emit events, return False."""
+    rep = report if isinstance(report, dict) else {}
+    meta = with_chain_defaults(
+        mission.metadata,
+        mission.requested_target_language,
+    )
+    reason = str(rep.get("summary") or default_reason)
+    details: dict[str, Any] = {
+        "gate": gate_name,
+        "reason": reason,
+        "report_id": rep.get("report_id"),
+        "status": rep.get("status"),
+    }
+    meta["completion_blocked"] = True
+    meta["block_reason"] = reason
+    append_chain_event(
+        meta,
+        event_type="MISSION_COMPLETION_BLOCKED",
+        agent_id=CEO_AGENT_ID,
+        details=details,
+    )
+    await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata,
+        settings,
+        mission_id,
+        meta,
+    )
+    await asyncio.to_thread(
+        quarantine_blocked_delivery,
+        settings,
+        mission_id,
+    )
+    await asyncio.to_thread(
+        _pkg().storage.insert_mission_event,
+        settings,
+        mission_id,
+        MissionState.verified,
+        MissionState.verified,
+        "MISSION_COMPLETION_BLOCKED",
+    )
+    await asyncio.to_thread(
+        _pkg().storage.insert_mission_event,
+        settings,
+        mission_id,
+        MissionState.verified,
+        MissionState.verified,
+        event_type,
+    )
+    if _setting_bool(settings, "neo4j_enabled", False):
+        try:
+            from datetime import UTC, datetime
+
+            from .. import neo4j_store as _neo4j
+
+            await asyncio.to_thread(
+                _neo4j.upsert_audit_report,
+                settings,
+                mission_id,
+                f"blocked-{gate_name}",
+                "BLOCKED",
+                dict(details),
+                datetime.now(UTC).isoformat(),
+            )
+        except Exception as neo_exc:  # noqa: BLE001
+            LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
+    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    redis_client = getattr(app.state, "redis", None)
+    if redis_ready and redis_client is not None:
+        try:
+            await emit_state_event_fn(
+                settings=settings,
+                validator=validator,
+                redis_client=redis_client,
+                mission=mission,
+                event_type=event_type,
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "v2: failed to emit %s block event for mission %s: %s",
+                gate_name,
+                mission_id,
+                type(exc).__name__,
+            )
+    LOGGER.info(
+        "v2: mission %s blocked by %s report %s",
+        mission_id,
+        gate_name,
+        rep.get("report_id"),
+    )
+    return False
+
+
 async def _advance_verified_to_complete(
     *,
     app: Any,
@@ -220,95 +325,18 @@ async def _advance_verified_to_complete(
         mission=mission,
     )
     if not equivalence_ready:
-        eq_meta = with_chain_defaults(
-            mission.metadata,
-            mission.requested_target_language,
+        return await _record_verified_gate_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+            gate_name="equivalence",
+            event_type="MISSION_EQUIVALENCE_BLOCKED",
+            report=equivalence_report,
+            default_reason="Equivalence verification did not pass, so the mission may not complete",
         )
-        eq_reason = str(
-            equivalence_report.get("summary")
-            or "Equivalence verification did not pass, so the mission may not complete"
-        )
-        eq_details: dict[str, Any] = {
-            "gate": "equivalence",
-            "reason": eq_reason,
-            "report_id": equivalence_report.get("report_id"),
-            "status": equivalence_report.get("status"),
-        }
-        eq_meta["completion_blocked"] = True
-        eq_meta["block_reason"] = eq_reason
-        append_chain_event(
-            eq_meta,
-            event_type="MISSION_COMPLETION_BLOCKED",
-            agent_id=CEO_AGENT_ID,
-            details=eq_details,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission_id,
-            eq_meta,
-        )
-        await asyncio.to_thread(
-            quarantine_blocked_delivery,
-            settings,
-            mission_id,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_COMPLETION_BLOCKED",
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_EQUIVALENCE_BLOCKED",
-        )
-        if _setting_bool(settings, "neo4j_enabled", False):
-            try:
-                from datetime import UTC, datetime
-
-                from .. import neo4j_store as _neo4j
-
-                await asyncio.to_thread(
-                    _neo4j.upsert_audit_report,
-                    settings,
-                    mission_id,
-                    "blocked-equivalence",
-                    "BLOCKED",
-                    dict(eq_details),
-                    datetime.now(UTC).isoformat(),
-                )
-            except Exception as neo_exc:  # noqa: BLE001
-                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-        redis_ready = bool(getattr(app.state, "redis_ready", False))
-        redis_client = getattr(app.state, "redis", None)
-        if redis_ready and redis_client is not None:
-            try:
-                await emit_state_event_fn(
-                    settings=settings,
-                    validator=validator,
-                    redis_client=redis_client,
-                    mission=mission,
-                    event_type="MISSION_EQUIVALENCE_BLOCKED",
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "v2: failed to emit equivalence block event for mission %s: %s",
-                    mission_id,
-                    type(exc).__name__,
-                )
-        LOGGER.info(
-            "v2: mission %s blocked by equivalence report %s",
-            mission_id,
-            equivalence_report.get("report_id"),
-        )
-        return False
 
     (
         mission,
@@ -320,96 +348,18 @@ async def _advance_verified_to_complete(
         mission=mission,
     )
     if not security_compliance_ready:
-        sec_meta = with_chain_defaults(
-            mission.metadata,
-            mission.requested_target_language,
+        return await _record_verified_gate_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+            gate_name="security_compliance",
+            event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
+            report=security_compliance_report,
+            default_reason="Security/compliance verification did not pass, so the mission may not complete",
         )
-        sec_reason = str(
-            security_compliance_report.get("summary")
-            or "Security/compliance verification did not pass, so the mission may not complete"
-        )
-        sec_details: dict[str, Any] = {
-            "gate": "security_compliance",
-            "reason": sec_reason,
-            "report_id": security_compliance_report.get("report_id"),
-            "status": security_compliance_report.get("status"),
-        }
-        sec_meta["completion_blocked"] = True
-        sec_meta["block_reason"] = sec_reason
-        append_chain_event(
-            sec_meta,
-            event_type="MISSION_COMPLETION_BLOCKED",
-            agent_id=CEO_AGENT_ID,
-            details=sec_details,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission_id,
-            sec_meta,
-        )
-        await asyncio.to_thread(
-            quarantine_blocked_delivery,
-            settings,
-            mission_id,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_COMPLETION_BLOCKED",
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_SECURITY_COMPLIANCE_BLOCKED",
-        )
-        if _setting_bool(settings, "neo4j_enabled", False):
-            try:
-                from datetime import UTC, datetime
-
-                from .. import neo4j_store as _neo4j
-
-                await asyncio.to_thread(
-                    _neo4j.upsert_audit_report,
-                    settings,
-                    mission_id,
-                    "blocked-security_compliance",
-                    "BLOCKED",
-                    dict(sec_details),
-                    datetime.now(UTC).isoformat(),
-                )
-            except Exception as neo_exc:  # noqa: BLE001
-                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-        redis_ready = bool(getattr(app.state, "redis_ready", False))
-        redis_client = getattr(app.state, "redis", None)
-        if redis_ready and redis_client is not None:
-            try:
-                await emit_state_event_fn(
-                    settings=settings,
-                    validator=validator,
-                    redis_client=redis_client,
-                    mission=mission,
-                    event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "v2: failed to emit security/compliance block event for "
-                    "mission %s: %s",
-                    mission_id,
-                    type(exc).__name__,
-                )
-        LOGGER.info(
-            "v2: mission %s blocked by security/compliance report %s",
-            mission_id,
-            security_compliance_report.get("report_id"),
-        )
-        return False
 
     mission, dependency_absorption_ready, dependency_absorption_report = (
         await _prepare_dependency_absorption_reports(
@@ -419,96 +369,18 @@ async def _advance_verified_to_complete(
         )
     )
     if not dependency_absorption_ready:
-        dep_meta = with_chain_defaults(
-            mission.metadata,
-            mission.requested_target_language,
+        return await _record_verified_gate_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+            gate_name="dependency_absorption",
+            event_type="MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
+            report=dependency_absorption_report,
+            default_reason="Dependency absorption verification did not pass, so the mission may not complete",
         )
-        dep_reason = str(
-            dependency_absorption_report.get("summary")
-            or "Dependency absorption verification did not pass, so the mission may not complete"
-        )
-        dep_details: dict[str, Any] = {
-            "gate": "dependency_absorption",
-            "reason": dep_reason,
-            "report_id": dependency_absorption_report.get("report_id"),
-            "status": dependency_absorption_report.get("status"),
-        }
-        dep_meta["completion_blocked"] = True
-        dep_meta["block_reason"] = dep_reason
-        append_chain_event(
-            dep_meta,
-            event_type="MISSION_COMPLETION_BLOCKED",
-            agent_id=CEO_AGENT_ID,
-            details=dep_details,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission_id,
-            dep_meta,
-        )
-        await asyncio.to_thread(
-            quarantine_blocked_delivery,
-            settings,
-            mission_id,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_COMPLETION_BLOCKED",
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
-        )
-        if _setting_bool(settings, "neo4j_enabled", False):
-            try:
-                from datetime import UTC, datetime
-
-                from .. import neo4j_store as _neo4j
-
-                await asyncio.to_thread(
-                    _neo4j.upsert_audit_report,
-                    settings,
-                    mission_id,
-                    "blocked-dependency_absorption",
-                    "BLOCKED",
-                    dict(dep_details),
-                    datetime.now(UTC).isoformat(),
-                )
-            except Exception as neo_exc:  # noqa: BLE001
-                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-        redis_ready = bool(getattr(app.state, "redis_ready", False))
-        redis_client = getattr(app.state, "redis", None)
-        if redis_ready and redis_client is not None:
-            try:
-                await emit_state_event_fn(
-                    settings=settings,
-                    validator=validator,
-                    redis_client=redis_client,
-                    mission=mission,
-                    event_type="MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "v2: failed to emit dependency absorption block event for "
-                    "mission %s: %s",
-                    mission_id,
-                    type(exc).__name__,
-                )
-        LOGGER.info(
-            "v2: mission %s blocked by dependency absorption report %s",
-            mission_id,
-            dependency_absorption_report.get("report_id"),
-        )
-        return False
 
     mission = await _prepare_depabs_execution(
         app=app,
@@ -706,11 +578,47 @@ async def _advance_verified_to_complete(
             settings=settings,
             mission=mission,
         )
-        mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
-            app=app,
-            settings=settings,
-            mission=mission,
-        )
+        if not _eq_ok:
+            return await _record_verified_gate_block(
+                app=app,
+                settings=settings,
+                validator=validator,
+                emit_state_event_fn=emit_state_event_fn,
+                mission=mission,
+                mission_id=mission_id,
+                gate_name="equivalence",
+                event_type="MISSION_EQUIVALENCE_BLOCKED",
+                report=_eq_rep,
+                default_reason="Post-repair equivalence verification did not pass, so the mission may not complete",
+            )
+        try:
+            mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
+                app=app,
+                settings=settings,
+                mission=mission,
+                force_refresh=True,
+            )
+        except TypeError as exc:
+            if "force_refresh" not in str(exc):
+                raise
+            mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
+                app=app,
+                settings=settings,
+                mission=mission,
+            )
+        if not _sec_ok:
+            return await _record_verified_gate_block(
+                app=app,
+                settings=settings,
+                validator=validator,
+                emit_state_event_fn=emit_state_event_fn,
+                mission=mission,
+                mission_id=mission_id,
+                gate_name="security_compliance",
+                event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
+                report=_sec_rep,
+                default_reason="Post-repair security/compliance verification did not pass, so the mission may not complete",
+            )
 
     # S2-06: Deploy readiness assessment
     mission = (

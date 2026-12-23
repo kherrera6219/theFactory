@@ -14,12 +14,25 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from typing import Any
 from urllib.error import URLError
 from urllib.request import Request, urlopen  # noqa: S310 — only http/https; patched in tests
 
+from shared_runtime.agent_auth import sign_agent_message
+
 LOGGER = logging.getLogger(__name__)
+
+
+def _agent_hmac_secret(agent_id: str) -> str | None:
+    """Resolve optional per-agent HMAC signing secret matching protocol-bus-mcp."""
+    short_code = agent_id.strip().upper()
+    if short_code.startswith("AGENT-"):
+        short_code = short_code[len("AGENT-"):]
+    env_name = f"AGENT_HMAC_SECRET_{short_code.replace('-', '_')}"
+    secret = os.getenv(env_name, "").strip()
+    return secret or None
 
 
 def _protocol_bus_url(settings: Any) -> str | None:
@@ -76,15 +89,19 @@ def send_protocol_message(
 
     try:
         body = json.dumps(request_body, separators=(",", ":")).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "X-API-Key": _protocol_bus_api_key(settings),
+            "X-Agent-Id": sender,
+        }
+        secret = _agent_hmac_secret(sender)
+        if secret:
+            headers["X-Agent-Signature"] = sign_agent_message(sender, secret, payload)
         req = Request(
             f"{bus_url.rstrip('/')}/send",
             data=body,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-API-Key": _protocol_bus_api_key(settings),
-                "X-Agent-Id": sender,
-            },
+            headers=headers,
         )
         with urlopen(req, timeout=timeout) as resp:  # nosec B310
             status = resp.status
