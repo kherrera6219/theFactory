@@ -671,6 +671,19 @@ def has_mission_spend_policy(mission_id: str) -> bool:
     return str(mission_id or "").strip() in _MISSION_SPEND_POLICIES
 
 
+def get_mission_spend_cap_block(mission_id: str) -> dict[str, Any] | None:
+    """Return details if an outbound call for *mission_id* was blocked by spend_cap_exceeded."""
+    policy_info = _MISSION_SPEND_POLICIES.get(str(mission_id or "").strip())
+    if not isinstance(policy_info, dict) or not policy_info.get("spend_cap_exceeded"):
+        return None
+    return {
+        "cap_usd": policy_info.get("last_cap_usd", policy_info.get("cap_usd")),
+        "actual_usd": policy_info.get("last_actual_usd"),
+        "projected_usd": policy_info.get("last_projected_usd"),
+        "policy": policy_info.get("policy", "pause"),
+    }
+
+
 def estimate_call_cost_usd(
     *,
     provider: str,
@@ -732,6 +745,10 @@ async def try_reserve_mission_spend(
         estimate = max(0.0, float(estimated_usd))
         projected = float(actual) + inflight_total + estimate
         if projected > float(latest_cap):
+            latest_policy["spend_cap_exceeded"] = True
+            latest_policy["last_actual_usd"] = float(actual)
+            latest_policy["last_projected_usd"] = float(projected)
+            latest_policy["last_cap_usd"] = float(latest_cap)
             return False, "spend_cap_exceeded"
         inflight_map[reservation_id] = estimate
         return True, "reserved"

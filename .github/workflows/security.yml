@@ -36,7 +36,9 @@ jobs:
         run: |
           pip-audit -r services/api-gateway/requirements.txt
           pip-audit -r services/agent-runtime/requirements.txt
-          pip-audit -r services/orchestrator/requirements.txt
+          # pillow 13.0.0 (transitive via python-pptx) has CVE-2026-137940 in ImageMath (unused here);
+          # fix lands in pillow 13.1.0 (not yet on PyPI). Remove this ignore once 13.1.0 releases.
+          pip-audit -r services/orchestrator/requirements.txt --ignore-vuln CVE-2026-137940
           pip-audit -r services/dashboard/requirements.txt
           pip-audit -r services/pod-worker/requirements.txt
           pip-audit -r services/audit-worker/requirements.txt

@@ -1832,10 +1832,41 @@ async def _fail_mission_without_code(
         "orchestrator log names the timeout. Relaunch, or split the SOW into "
         "smaller slices."
     )
+    from ..llm_cost_ledger import get_mission_spend_cap_block
     from ..llm_delegation.health import quota_exhausted_providers
 
+    spend_block = get_mission_spend_cap_block(mission_id)
     exhausted = quota_exhausted_providers()
-    if exhausted:
+    if spend_block is not None:
+        cap_val = spend_block.get("cap_usd")
+        actual_val = spend_block.get("actual_usd")
+        proj_val = spend_block.get("projected_usd")
+        if isinstance(actual_val, (int, float)) and isinstance(cap_val, (int, float)):
+            proj_part = (
+                f", ${float(proj_val):.4f} projected"
+                if isinstance(proj_val, (int, float))
+                else ""
+            )
+            reason = (
+                f"{reason}: mission spend cap exceeded "
+                f"(${float(actual_val):.4f} spent{proj_part} vs ${float(cap_val):.4f} cap)"
+            )
+        else:
+            reason = f"{reason}: mission spend cap exceeded (spend_cap_exceeded)"
+        hint = (
+            "Raise spend_cap_usd or approve continuing spend "
+            "(POST /missions/{id}/continue-spend or CostPanel Continue), then relaunch."
+        )
+        metadata["spend_cap_hit"] = True
+        metadata["spend_cap"] = {
+            "state": "pause",
+            "policy": str(spend_block.get("policy") or "pause"),
+            "cap_usd": cap_val,
+            "actual_usd": actual_val,
+            "projected_usd": proj_val,
+            "operator_override": False,
+        }
+    elif exhausted:
         # Name the real cause: the provider account refused every call.
         reason = (
             f"{reason}: the LLM provider account is out of quota ("
@@ -1855,6 +1886,9 @@ async def _fail_mission_without_code(
         "failed_slice_id": failed_slice,
         "hint": hint,
     }
+    if spend_block is not None:
+        details["gate"] = "spend_cap"
+        details["spend_cap_exceeded"] = spend_block
     if exhausted:
         details["provider_quota_exhausted"] = exhausted
     append_chain_event(

@@ -544,3 +544,93 @@ async def test_refresh_spend_cap_honors_caller_spend_cap_usd_override() -> None:
     assert metadata["spend_cap_hit"] is True
     assert metadata["spend_cap"]["cap_usd"] == 0.001
     assert metadata["spend_cap"]["policy"] == "pause"
+
+
+@pytest.mark.asyncio
+async def test_try_reserve_mission_spend_records_and_clears_spend_cap_block() -> None:
+    from orchestrator import llm_cost_ledger as ledger
+
+    mid = "mission-spend-block-rec"
+    ledger.register_mission_spend_policy(mid, cap_usd=0.01, policy="pause")
+    try:
+        with patch(
+            "orchestrator.llm_cost_ledger.get_mission_token_usage",
+            new=AsyncMock(return_value={"estimated_cost_usd": 0.008}),
+        ):
+            ok, reason = await ledger.try_reserve_mission_spend(
+                settings=_make_settings(),
+                mission_id=mid,
+                estimated_usd=0.005,
+                reservation_id="res-1",
+            )
+        assert ok is False
+        assert reason == "spend_cap_exceeded"
+        block = ledger.get_mission_spend_cap_block(mid)
+        assert block is not None
+        assert block["cap_usd"] == 0.01
+        assert block["actual_usd"] == 0.008
+        assert pytest.approx(block["projected_usd"], rel=1e-6) == 0.013
+        assert block["policy"] == "pause"
+    finally:
+        ledger.clear_mission_spend_policy(mid)
+
+    assert ledger.get_mission_spend_cap_block(mid) is None
+
+
+@pytest.mark.asyncio
+async def test_fail_mission_without_code_surfaces_spend_cap_exceeded() -> None:
+    from orchestrator import llm_cost_ledger as ledger
+
+    mid = "mission-fail-spend-cap"
+    settings = _make_settings()
+    app = _make_app(settings)
+    mission = _make_mission(mission_id=mid, state=MissionState.specialist_assigned)
+    ledger.register_mission_spend_policy(mid, cap_usd=0.001, policy="pause")
+    try:
+        with (
+            patch(
+                "orchestrator.llm_cost_ledger.get_mission_token_usage",
+                new=AsyncMock(return_value={"estimated_cost_usd": 0.1063}),
+            ),
+            patch("orchestrator.mission_flow_v2.phases_build._pkg") as mock_pkg,
+            patch(
+                "orchestrator.llm_delegation.health.quota_exhausted_providers",
+                return_value={},
+            ),
+        ):
+            ok, reason = await ledger.try_reserve_mission_spend(
+                settings=settings,
+                mission_id=mid,
+                estimated_usd=0.02,
+                reservation_id="res-2",
+            )
+            assert ok is False and reason == "spend_cap_exceeded"
+            mock_pkg.return_value.storage.update_mission_metadata = (
+                lambda _s, _id, md: setattr(mission, "metadata", md) or mission
+            )
+            mock_pkg.return_value.storage.transition_mission_state = (
+                lambda _s, _id, _old, new_state, _evt: setattr(mission, "state", new_state) or mission
+            )
+            result = await v2_build._fail_mission_without_code(
+                app=app,
+                settings=settings,
+                validator=MagicMock(),
+                emit_state_event_fn=AsyncMock(),
+                mission=mission,
+                mission_id=mid,
+                metadata=mission.metadata,
+                generated_output={"source": "fallback", "model": "gemini-4-neon", "failed_slice_id": "slice-1"},
+                specialist_agent_id="AGENT-14-PYTHON",
+            )
+    finally:
+        ledger.clear_mission_spend_policy(mid)
+
+    assert result is False
+    assert "mission spend cap exceeded" in mission.metadata["failure_reason"]
+    assert "$0.1063 spent" in mission.metadata["failure_reason"]
+    assert "$0.0010 cap" in mission.metadata["failure_reason"]
+    assert mission.metadata["spend_cap_hit"] is True
+    assert mission.metadata["spend_cap"]["state"] == "pause"
+    last_details = mission.metadata["chain_trace"][-1]["details"]
+    assert last_details["gate"] == "spend_cap"
+    assert last_details["spend_cap_exceeded"]["cap_usd"] == 0.001
