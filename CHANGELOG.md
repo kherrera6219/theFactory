@@ -9,6 +9,16 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ### Changed
 - **First-party licensing:** transitioned prospectively from MIT to PolyForm Noncommercial 1.0.0 (source-available), with separate commercial licensing available. Prior MIT grants and independent third-party licenses remain unchanged. Updated contributor agreement, package metadata, installer license source, and legal documentation.
 
+### Added
+- **Live Knowledge Lake verification (`v2.5.0`):** verified all `33/33` active Knowledge Lake packs (`500` playbooks) on the deployed stack at `$0.00` — `12/12` `knowledge/ingestion-acceptance.json` queries (`10` rank #1, `2` rank #2), `KL-01` offline preview (`12` docs), `KL-02` draft isolation (`ordinary_hits=0`), `KL-11` >200-row legacy keyword fallback (`294` rows, rank #1 hit), and `KL-12` language-neutral Go query.
+- **Per-agent Protocol Bus HMAC signing (`dbf115c5`):** `protocol_bus_producer.py` now signs the JSON payload and sends `X-Agent-Signature` whenever `AGENT_HMAC_SECRET_<NORM>` is configured, matching `protocol_bus.mcp_server` verification.
+
+### Fixed
+- **8 live-test bugs (`19bf0333`, re-verified live at `$2.02`):** preserved explicit `build_tier` (`enterprise_grade` gates and docs), fixed `/data/knowledge-packs` ownership (`appuser`), enforced `POST /missions` enum validation (`422` on invalid `metadata.mission_type`), ran deterministic Pod E on two-phase `PORT` and honored inline `source_code`/`source_filename`, synced completed missions to Neo4j (`HAS_AUDIT_REPORT`, `HAS_KNOWLEDGE`), emitted hyphenated UUIDv4 `correlation_id` values with `pii_guard.py` exemption, honored caller `spend_cap_usd` overrides before build LLM calls, and fixed a bonus `NameError` in `lifecycle.py`.
+- **Fail-closed post-repair gates (`dbf115c5`):** `_advance_verified_to_complete` now forces fresh post-repair equivalence and security-compliance reports (`force_refresh=True` on `_prepare_security_compliance_report`) and enforces both readiness flags via `_record_verified_gate_block()`.
+- **Spend-cap visibility & security hardening (`5bec038a`, `2372cf77`, `29fe738b`):** surfaced exact `spend_cap_exceeded` spend vs cap on empty-codegen failure, upgraded `pypdf` `6.21.4` → `7.2.0` (`CVE-2026-150312` / Dependabot `#285`), switched `scripts/architecture_atlas.py` to `defusedxml` (Bandit B314), and narrowly ignored unfixed `pillow 13.0.0` `CVE-2026-137940` until `13.1.0` releases.
+- **CI test isolation:** set `redis_ready=True` in `test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies` so fresh `pytest -n auto` workers do not return `HTTP 503`.
+
 ## [2.5.0] - 2026-12-21
 
 ### Added

@@ -1,7 +1,7 @@
 # Combined Work Queue
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical execution order (agent roster frozen at 70 pending Phases 1–3 regression evidence)
 Audience: Maintainers and AI coding agents
 
@@ -162,9 +162,8 @@ Cheap self-contained hardening follows, then evidence, then features.
 
 ## Next up
 
-1. ~~Redeploy + object-store migration~~ (done 2026-09-27); next: stuck missions +
-   coverage re-run (see `docs/CURRENT_TODO.md`, 2026-09-27).
-2. First public release: tag `v*`, make GHCR packages public, consider code signing
+1. **Current handoff:** Read `docs/HANDOFF_CURRENT.md` → **"Start here (2026-12-23)"** (manual UAC reinstall of `theFactory-MissionControl-Setup-2.5.0.exe`, flagship `v2.5.0` *Sovereigns of the Arcane* benchmark, `pillow>=13.1.0` CVE-ignore cleanup, and DISA `P24-10`/`P24-11` confirmation).
+2. First public release: tag `v2.5.0`, make GHCR packages public, consider code signing
    (`docs/ELECTRON_INSTALLER.md` → Releasing).
 3. #13 measure behavioural equivalence (≥20 missions), #10 polish, #14 release.
 4. ~~Spend cap at 4x the quote, plus an SOW choice to stop or keep going~~ (PR #737, 2026-12-01); ~~resume a mission paused at the cap~~ (merged `07e7bea`, pending live desktop confirmation).
@@ -246,4 +245,4 @@ the usage example did not yield invocation args and tests did not run.
 - [x] **Desktop Hardening & Dependabot (`#756`–`#758`):** Live progress indicators (`mission-progress.ts`), `ShellFooter`, RQCA repair metadata preservation, `MISSION_CONTROL_DESKTOP_TOKEN` (`X-Desktop-Auth`), NSIS `route-cache` cleanup, and all 14 Mission Control npm Dependabot alerts remediated (`0` open alerts across `main`).
 - [x] **11-Language Tier 1 Specialist Live Validation (`#759`–`#760`):** Verified all 11 Tier 1 specialists (`python`, `javascript`, `typescript`, `ruby`, `php`, `rust`, `go`, `java`, `csharp`, `kotlin`, `scala`) reach `COMPLETE` + `contract_oracle` behavioural equivalence `passed`, rebuilt container/installer, reinstalled locally, and refreshed all 16 `docs/screenshots/*.png` views (`docs/evidence/tier1_specialist_*_20261209.json`).
 - [x] **9-Language Tier 2/3 Specialist Live Validation & Alert Cleanup (2026-12-10):** Validated all 9 remaining languages (`r`, `julia`, `matlab`, `cpp`, `zig`, `mathematica`, `ocaml`, `c`, `haskell`) — **20/20** total languages now `COMPLETE` + `contract_oracle` equivalence `passed` (`docs/evidence/tier23_specialist_*_20261210.json`), with pinned `thefactory/sandbox-zig:1` & `thefactory/sandbox-mathematica:1` images and `0` open `missions-completion-blocked` alerts.
-- [x] **Strict Brownfield Suite `7/7` Honest Pass & Gemini 4 Implicit Caching Fixes (2026-12-21):** Fixed library-vs-CLI detection, multi-file Go module staging (`12/12` Go port equivalence), `AGENT-60-VALIDATOR` `generated_code` fallback & PascalCase test matching, `MISSION_EQUIVALENCE_BLOCKED` polling + `--only`/`--merge-from`, and `70 registered` UI label to achieve **`7/7` honest live passes** (`docs/evidence/brownfield_benchmark_2026-12-21.json`). Proved Gemini 4 implicit caching (`systemInstruction` matches `contents` at `~80%` on `gemini-4-neon`, `88.8%` live on `gemini-4-carbon`), propagated compact `source_code` (`<= 32_000` chars) into sliced `systemInstruction`, stabilized mission-level `thinkingLevel` across codegen/retry slices, and added `prefix_sha`/`prefix_chars` cache observability.
+- [x] **`v2.5.0` Live Bug Closure, Security Hardening, Gate Enforcement & Knowledge Lake Verification (2026-12-21..23):** Fixed all 8 live-test bugs (`19bf0333`, re-verified live for `$2.02`), merged PolyForm Noncommercial 1.0.0 + numbered doc releases (`eb2ad66e`), surfaced `spend_cap_exceeded` (`5bec038a`), bumped `pypdf==7.2.0` (`2372cf77`, closing Dependabot `#285`), switched `architecture_atlas.py` to `defusedxml` (`29fe738b`, Bandit B314), enforced fail-closed post-repair equivalence & security-compliance gates + per-agent Protocol Bus HMAC signing (`dbf115c5`), fixed fresh-worker `redis_ready=True` isolation in `test_live_v250_bugfixes.py`, live-verified all `33/33` Knowledge Lake packs (`500` playbooks, `12/12` acceptance queries, `KL-01`/`KL-02`/`KL-11`/`KL-12`) at `$0.00`, rebuilt all 7 `:v2.5.0` Docker images, and rebuilt signed `theFactory-MissionControl-Setup-2.5.0.exe` (awaiting manual UAC reinstall).

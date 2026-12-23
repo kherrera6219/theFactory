@@ -1,13 +1,26 @@
 # Documentation revision history
 
-Document version: 2026.12.21.3
-Last updated: 2026-12-21
+Document version: 2026.12.23.1
+Last updated: 2026-12-23
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.21.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.23.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.23.1 · Application 2.5.0
+
+Update v2.5.0 handoff, TODO, work queue, status, mission flow, protocol envelopes, AGENTS and changelog for new chat
+
+- TF-01-003 · 1.0.1 · Implementation Status
+- TF-06-001 · 1.0.1 · Mission Flow v2 - Internals Reference
+- TF-07-001 · 1.0.1 · Protocol Envelopes
+- TF-11-006 · 1.0.1 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-25-002 · 1.1.1 · Current Handoff
+- TF-25-003 · 1.1.1 · Changelog
+- TF-26-001 · 1.1.1 · Current TODO
+- TF-26-002 · 1.0.1 · Combined Work Queue
 
 ## 2026.12.21.3 · Application 2.5.0
 

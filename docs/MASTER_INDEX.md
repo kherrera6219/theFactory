@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.21.3
-Last updated: 2026-12-21
+Document version: 2026.12.23.1
+Last updated: 2026-12-23
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.21.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.23.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -87,7 +87,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-01-001 | [Product Overview](00_PRODUCT_OVERVIEW.md) | 1.0.0 | In Review | Product |
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
-| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.0 | In Review | Product |
+| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
 | TF-01-005 | [theFactory](../README.md) | 1.1.0 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
@@ -159,7 +159,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-06-001 | [Mission Flow v2 - Internals Reference](MISSION_FLOW_V2.md) | 1.0.0 | In Review | Orchestration |
+| TF-06-001 | [Mission Flow v2 - Internals Reference](MISSION_FLOW_V2.md) | 1.0.1 | In Review | Orchestration |
 | TF-06-002 | [Mission Taxonomy](MISSION_TAXONOMY.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-003 | [LogicNode & Refined-IR Reference](LOGICNODE_SCHEMA.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-004 | [Orchestrator Service — `main.py` Reference](ORCHESTRATOR_MAIN.md) | 1.0.0 | In Review | Orchestration |
@@ -174,7 +174,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-07-001 | [Protocol Envelopes](PROTOCOL_ENVELOPES.md) | 1.0.0 | In Review | Orchestration |
+| TF-07-001 | [Protocol Envelopes](PROTOCOL_ENVELOPES.md) | 1.0.1 | In Review | Orchestration |
 | TF-07-002 | [Project Continuity Bus](PROJECT_CONTINUITY_BUS.md) | 1.0.0 | In Review | Orchestration |
 | TF-07-003 | [theFactory — Event-Driven Control Plane (EDCP) Phase Plan](EDCP_PHASE_PLAN.md) | 1.0.0 | Draft | Orchestration |
 | TF-07-004 | [Protocol Bus Program Roadmap](PROTOCOL_BUS_PROGRAM_ROADMAP.md) | 1.0.0 | In Review | Orchestration |
@@ -242,7 +242,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-003 | [Production Standards References](PRODUCTION_STANDARDS_REFERENCES.md) | 1.0.0 | In Review | Engineering |
 | TF-11-004 | [Diagram Standards](DIAGRAM_STANDARDS.md) | 1.0.0 | In Review | Engineering |
 | TF-11-005 | [Developer onboarding and request trace](engineering-drafts/DEVELOP.md) | 1.0.0 | Draft | Engineering |
-| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.0 | In Review | Engineering |
+| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.1 | In Review | Engineering |
 | TF-11-007 | [Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0.0 | In Review | Engineering |
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.1.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |
@@ -468,8 +468,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.0 | In Review | Release |
-| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.0 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.1 | In Review | Release |
+| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 26
@@ -478,8 +478,8 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.0 | Draft | Product |
-| TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.0 | Draft | Product |
+| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.1 | Draft | Product |
+| TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.1 | Draft | Product |
 | TF-26-003 | [The 10/10 Enterprise Upgrade Plan: theFactory (HGR)](TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md) | 1.0.0 | Draft | Product |
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-005 | [theFactory   Phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) | 1.0.0 | Draft | Product |

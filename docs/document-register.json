@@ -498,6 +498,21 @@
         "TF-28-003": "1.1.0",
         "TF-28-007": "1.1.0"
       }
+    },
+    {
+      "release": "2026.12.23.1",
+      "application": "2.5.0",
+      "summary": "Update v2.5.0 handoff, TODO, work queue, status, mission flow, protocol envelopes, AGENTS and changelog for new chat",
+      "changes": {
+        "TF-01-003": "1.0.1",
+        "TF-06-001": "1.0.1",
+        "TF-07-001": "1.0.1",
+        "TF-11-006": "1.0.1",
+        "TF-25-002": "1.1.1",
+        "TF-25-003": "1.1.1",
+        "TF-26-001": "1.1.1",
+        "TF-26-002": "1.0.1"
+      }
     }
   ],
   "documents": {
@@ -577,12 +592,13 @@
     "TF-01-003": {
       "path": "docs/IMPLEMENTATION_STATUS.md",
       "title": "Implementation Status",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "1a1b70d99de73b9fc1e8f442b5ddc47424b8aab67ff88ffff98c33d030353efd"
+      "sha256": "be730cb3decbf43b151515b22a2e2d100983e41da45d09b22ebb0b03639ae68a",
+      "modified": "2026-12-23"
     },
     "TF-01-004": {
       "path": "docs/ACCESSIBILITY_STATEMENT.md",
@@ -862,13 +878,14 @@
     "TF-06-001": {
       "path": "docs/MISSION_FLOW_V2.md",
       "title": "Mission Flow v2 - Internals Reference",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Orchestration",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "69024a895753dcf73fea40257538be9719c6909bde3740f54c1143a909190dba",
-      "authority": "Mission lifecycle"
+      "sha256": "f94c7c32d65d410b626a590ef1644fc813297a34d3e96e4df2018e3244130e69",
+      "authority": "Mission lifecycle",
+      "modified": "2026-12-23"
     },
     "TF-06-002": {
       "path": "docs/MISSION_TAXONOMY.md",
@@ -903,13 +920,14 @@
     "TF-07-001": {
       "path": "docs/PROTOCOL_ENVELOPES.md",
       "title": "Protocol Envelopes",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Orchestration",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "112be5eadd096dc94c04a27d7cba2ae24f2dfc9d4f917540ded34109a9b4c26d",
-      "authority": "Protocol lanes"
+      "sha256": "2e954ca0f5266a43ce9108059af98fb6513083a1c0aa1a545b2d99f969cb76bc",
+      "authority": "Protocol lanes",
+      "modified": "2026-12-23"
     },
     "TF-07-002": {
       "path": "docs/PROJECT_CONTINUITY_BUS.md",
@@ -1216,12 +1234,13 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "2080324fd891f457092527ef91d202a627ff4357387cef2479e84aec392f9f2e"
+      "sha256": "22cc3946e48bcb672b17c5f508152c0ece40552b53e04fffcefbfc100d8dac99",
+      "modified": "2026-12-23"
     },
     "TF-11-007": {
       "path": "CODE_OF_CONDUCT.md",
@@ -2264,45 +2283,46 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0c0c92ba89d64618077578bf1abfd8db1a59aafe533f295c205e8aa1d4892456",
-      "modified": "2026-12-21"
+      "sha256": "519c1f766fb403ac0a39405f8043c4448d559823cf278bfee4b51766850436bc",
+      "modified": "2026-12-23"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "14d7b79c1bf6f42938896db28a4e861f10beba2558f4653dc5f6771d1d67d065",
-      "modified": "2026-12-21"
+      "sha256": "583c56d64f09754b303edf5cbb8c6c205b407a6ecfb7c8c1e8c7460f2907e558",
+      "modified": "2026-12-23"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "38221786d8277815e327643b4200ecb50800242b2d635b4ac354c8088c2106c6",
-      "modified": "2026-12-21"
+      "sha256": "4a8485f73e497a739f8c9269fea9f762b5d27a9a1b199b8f32257650e4a95ebf",
+      "modified": "2026-12-23"
     },
     "TF-26-002": {
       "path": "docs/WORK_QUEUE.md",
       "title": "Combined Work Queue",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "183c353ac8c3c2abd822b796294f418caf2cbb0971c74e61677684d15a46a8c6"
+      "sha256": "78a61f98d5beb1ff900698a1db10e77b4022bca9a75fed583862cab65c0cd302",
+      "modified": "2026-12-23"
     },
     "TF-26-003": {
       "path": "docs/TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md",

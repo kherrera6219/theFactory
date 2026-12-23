@@ -1,7 +1,7 @@
 # Implementation Status
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical
 Audience: Operators, developers, maintainers, and auditors
 
@@ -11,7 +11,7 @@ Audience: Operators, developers, maintainers, and auditors
 
 ## Product Status
 
-This snapshot covers theFactory **v2.5.0** in the [backend](../pyproject.toml) and [Mission Control](../apps/mission-control/package.json), reviewed against source revision `4af89844`. It describes what this checkout implements. Confirm the running image tag, installer build and effective configuration separately. A source version alone establishes neither a public release nor production qualification.
+This snapshot covers theFactory **v2.5.0** in the [backend](../pyproject.toml) and [Mission Control](../apps/mission-control/package.json), updated through post-stabilization revision `dbf115c5` (plus the accompanying handoff and CI test-isolation fix). It describes what this checkout implements. Confirm the running image tag, installer build and effective configuration separately. A source version alone establishes neither a public release nor production qualification.
 
 | Area | Implemented capability | Boundary to verify |
 |---|---|---|
@@ -48,15 +48,20 @@ To reproduce the distinction, combine the [Tier 1 batch](evidence/tier1_speciali
 
 ### Local regression checks
 
-The [December 21 sweep](BUG_SWEEP_2026-12-21.md) reports 313 frontend unit tests, 25 isolated Chrome journeys and 132 targeted Python tests passing after fixes. The broader Python run stopped before a final report. Its 38 failure markers lack individual tracebacks. Keep this separate from the targeted checks and any CI result.
+The [December 21 sweep](BUG_SWEEP_2026-12-21.md) reported 313 frontend unit tests, 25 isolated Chrome journeys and 132 targeted Python tests passing after initial fixes. Post-stabilization verification through `dbf115c5` adds:
+
+- **Full isolated backend suite:** ~2,967 passed, 0 failed, `82.84%` coverage (above the `80%` gate) after fixing fresh-worker `redis_ready=True` isolation in `test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies`.
+- **Security and static analysis:** `Security Checks` (`pip-audit`, `bandit -ll`, `Trivy`) and `CodeQL` passed with `0` open Dependabot alerts (`pypdf==7.2.0` for `CVE-2026-150312`, `defusedxml` in `scripts/architecture_atlas.py` for Bandit B314, and a temporary narrow `--ignore-vuln CVE-2026-137940` for unused `pillow 13.0.0` `ImageMath` until `13.1.0` releases).
+- **Live bug re-verification (`$2.02` across 4 missions):** All 8 live-test bugs from `19bf0333` re-verified live (`enterprise_grade` preservation & docs, `/data/knowledge-packs` ownership, `POST /missions` `422` validation, Pod E `PORT` + inline `source_code`/`source_filename`, Neo4j delivery graph sync, hyphenated UUIDv4 `correlation_id` PII exemption, and caller `spend_cap_usd` override).
+- **Live Knowledge Lake acceptance (`$0.00`):** `33/33` active packs (`500` playbooks) published and live; `12/12` `knowledge/ingestion-acceptance.json` queries passed (`10` at rank #1, `2` at rank #2), along with `KL-01` offline preview, `KL-02` draft isolation, `KL-11` >200-row legacy keyword fallback (`294` rows, rank #1 hit), and `KL-12` language-neutral Go query.
 
 ## Remaining Release Gaps
 
 | Decision | Evidence still required |
 |---|---|
-| Can this build ship? | Record a clean, isolated backend run and candidate-specific CI results under the [quality gates](TESTING_QUALITY_GATES.md). Review [release promotion requirements](RELEASE_TRUST_PROMOTION_GATE.md). |
-| Does the packaged desktop work for standard users? | Install the candidate with restricted write access to its installation directory. Verify new user-data TLS mounts, startup, restart and readiness using the [desktop guide](ELECTRON_INSTALLER.md). |
-| Is local knowledge available? | Match approved digests to published revisions, inspect retrieval for representative queries and confirm optional misses permit work to proceed. See [fallback checks](knowledge/V3_QC_RETEST.md). |
+| Can this build ship? | Confirm green CI on the handoff/test-fix commit under the [quality gates](TESTING_QUALITY_GATES.md), remove the temporary `pillow` CVE ignore once `13.1.0` publishes, and review [release promotion requirements](RELEASE_TRUST_PROMOTION_GATE.md). |
+| Does the packaged desktop work for standard users? | `theFactory-MissionControl-Setup-2.5.0.exe` (`186.9 MB`) is rebuilt and signed; complete manual interactive UAC uninstall/reinstall into `C:\Program Files\theFactory Mission Control` (blocked in unattended shells with exit `1223`), then verify new user-data TLS mounts, startup, restart and readiness using the [desktop guide](ELECTRON_INSTALLER.md). |
+| Is local knowledge available? | Live verification is complete (`33/33` active packs, `12/12` acceptance queries, `KL-01`/`KL-02`/`KL-11`/`KL-12`). Remaining follow-ups: confirm DISA release versions for `P24-10`/`P24-11` and optionally compare matched V2 vs V3 missions in an authorized test environment. |
 | Can a specific project move safely? | Run baseline, preservation and paired comparisons appropriate to the source and target. Record uncovered paths, human approvals, recovery evidence and residual risks. |
 
 ## Shipped Defaults

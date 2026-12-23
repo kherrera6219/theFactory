@@ -1,7 +1,7 @@
 # Protocol Envelopes
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical
 Audience: Maintainers, AI coding agents, auditors and bus consumer developers
 
@@ -58,7 +58,7 @@ An unknown value raises `ProtocolValidationError` in the normalization helpers. 
 
 The producer supplies `schema_version`, `protocol`, `sender`, `recipient`, `correlation_id`, `priority` and `payload`. It creates a protocol-prefixed UUID when no correlation ID is passed. The server validates the lane payload separately and adds message identity and time. The request limits the correlation ID to 120 characters.
 
-The server requires `X-API-Key` and a matching `X-Agent-Id`. Enabling `AGENT_HMAC_SIGNING_ENABLED` also requires a valid `X-Agent-Signature`. The current generic orchestrator producer sends the first two headers and does not add the signature. Verify issuer support before deploying a configuration that requires signatures.
+The server requires `X-API-Key` and a matching `X-Agent-Id`. Enabling `AGENT_HMAC_SIGNING_ENABLED` also requires a valid `X-Agent-Signature`. `protocol_bus_producer.py` signs the JSON `payload` and sends `X-Agent-Signature` via `shared_runtime.agent_auth.sign_agent_message` whenever the sender's per-agent HMAC secret (`AGENT_HMAC_SECRET_<NORM>`) is configured in the environment (matching `mcp_server.py`'s `verify_agent_message`), while remaining backward-compatible when `AGENT_HMAC_SIGNING_ENABLED` is disabled.
 
 ### Reading a result
 

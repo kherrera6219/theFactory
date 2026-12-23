@@ -1,7 +1,7 @@
 # Mission Flow v2 - Internals Reference
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical
 Audience: Developers, operators, maintainers and auditors
 
@@ -82,7 +82,7 @@ The driver checks the following before the final state write. Some controls depe
 
 A blocked mission can remain at `VERIFIED`. A QC decision request, spend pause and failed build require different responses. Resolve a decision through the PM handoff, review remaining funds for a budget pause, or correct the reported prerequisite before retrying. Repeating a blocked attempt without changing its inputs can incur more spend.
 
-**Verification limit.** After a successful runtime repair, `_advance_verified_to_complete` refreshes equivalence and security reports. The driver currently discards the refreshed readiness flags. Review the final reports and artifact digest before approving delivery, even for a completed mission. Check whether each result was enforced, advisory, skipped or never executed.
+**Post-repair gate enforcement.** After a successful runtime repair, `_advance_verified_to_complete` forces fresh post-repair equivalence and security-compliance reports (`force_refresh=True` on `_prepare_security_compliance_report`) and enforces both readiness flags via `_record_verified_gate_block()`. If either gate fails, it quarantines the output, sets `completion_blocked=True` / `block_reason`, syncs Neo4j, and holds the mission at `VERIFIED`. Operators should still inspect the final reports, artifact digest, and whether each check was enforced, advisory, skipped, or not executed before approving delivery.
 
 ## Brownfield workspaces and delivery
 

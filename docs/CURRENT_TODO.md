@@ -1,7 +1,7 @@
 # Current TODO
 
-Document version: 2026.12.20
-Last updated: 2026-12-20
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -12,7 +12,7 @@ as current work.
 ## Licensing transition (2026-12-21)
 
 - [x] Update the public source license and related contributor, package, and documentation terms to PolyForm Noncommercial 1.0.0; preserve earlier MIT grants and third-party notices. See [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md).
-- [ ] Sync the desktop checkout and rebuild the installer with the updated license before distributing a new build. Confirm legal review before executing separate commercial agreements.
+- [ ] Sync the desktop checkout and rebuild the installer with the updated license — `theFactory-MissionControl-Setup-2.5.0.exe` (`186.9 MB`) is rebuilt and signed with PolyForm Noncommercial 1.0.0 terms; complete manual interactive UAC uninstall/reinstall and confirm legal review before executing separate commercial agreements.
 
 ## Knowledge Lake ownership (2026-12-21)
 
@@ -21,11 +21,24 @@ as current work.
 - [x] Codex drafted [250 V3 playbooks](knowledge/v3-sources/README.md) through Phase 33, bringing the [catalog](knowledge/README.md) to 500.
 - [x] Codex revised [30 playbooks and retested the collection](knowledge/V3_QC_RETEST.md).
 - [x] Codex fixed optional lookup handling, offline precedence and metadata-only search matches. See [runtime test results](knowledge/V3_QC_RETEST.md).
-- [ ] Verify the fixes on the deployed stack. Confirm the assigned DISA releases for P24-10 and P24-11 before relying on them. Compare matched V2 and V3 missions in an authorized test environment.
-- [ ] Gemini should verify the legacy keyword fallback beyond 200 rows, independently of the newer scoped pack search. Check older entries with realistic wording and record the retrieval path.
-- [ ] Gemini owns ingestion only. Verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json). Keep drafts hidden until approved.
+- [x] Verify the fixes on the deployed stack (`$0.00` live acceptance: `33/33` active packs / `500` playbooks, `12/12` `knowledge/ingestion-acceptance.json` queries, `KL-01` offline preview, `KL-02` draft isolation, `KL-12` language-neutral Go query).
+- [ ] Confirm the assigned DISA releases for `P24-10` and `P24-11` before relying on them, and compare matched V2 and V3 missions in an authorized test environment.
+- [x] Verify the legacy keyword fallback beyond 200 rows (`KL-11`: `total_rows=294`, rank #1 hit on `kl11-old-target`, cleaned back to `73` rows).
+- [x] Ingest and verify publication and retrieval against the [ingestion design](../knowledge/INGESTION_DESIGN.md) and [acceptance cases](../knowledge/ingestion-acceptance.json) (`33/33` active packs published, drafts isolated with `ordinary_hits=0`).
 
 ---
+
+## `v2.5.0` Stabilization & Release Readiness (2026-12-23)
+
+- [x] **8 live-test bug fixes + live re-verification (`19bf0333`, `$2.02` across 4 missions)** — Preserved explicit `build_tier` (`enterprise_grade` gates + docs), fixed `/data/knowledge-packs` ownership (`appuser`), validated `POST /missions` enums (`422`), enabled Pod E on two-phase `PORT` + inline `source_code`/`source_filename`, synced completed missions to Neo4j, emitted hyphenated UUIDv4 `correlation_id` with `pii_guard.py` exemption, and honored caller `spend_cap_usd` overrides.
+- [x] **Security, spend-cap & atlas hardening (`5bec038a`, `2372cf77`, `29fe738b`)** — Surfaced `spend_cap_exceeded` details in `_fail_mission_without_code()`, bumped `pypdf==7.2.0` (`CVE-2026-150312` / Dependabot `#285`), switched `scripts/architecture_atlas.py` to `defusedxml` (Bandit B314), and narrowly ignored unfixed `pillow 13.0.0` `CVE-2026-137940` until `13.1.0` releases (`0` open Dependabot alerts, `Security Checks` & `CodeQL` green).
+- [x] **Fail-closed post-repair gates, per-agent Bus HMAC & CI test fix (`dbf115c5` + follow-up)** — Enforced refreshed post-repair equivalence and security-compliance gates (`_record_verified_gate_block`, `force_refresh=True`), signed `protocol_bus_producer.py` messages with `X-Agent-Signature` when `AGENT_HMAC_SECRET_<NORM>` is set, and fixed fresh-worker `redis_ready=True` isolation in `test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies`.
+- [x] **Live Knowledge Lake acceptance (`$0.00`)** — `33/33` active packs (`500` playbooks), `12/12` `knowledge/ingestion-acceptance.json` queries (`10` rank #1, `2` rank #2), `KL-01`, `KL-02`, `KL-11` (`294` rows), and `KL-12` passed.
+- [x] **Docker `:v2.5.0` stack rebuild & installer build** — All 7 `:v2.5.0` images rebuilt (`orchestrator` rebuilt again at `dbf115c5`, `21/21` containers up, `readyz=200`), and `theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes) rebuilt and signed.
+- [ ] **Manual UAC desktop uninstall & reinstall** — Run `Uninstall theFactory Mission Control.exe` and `theFactory-MissionControl-Setup-2.5.0.exe` interactively (unattended silent install exited `1223` due to UAC), then verify launch and `%APPDATA%` TLS cert storage.
+- [ ] **Flagship `v2.5.0` repeat benchmark** — Run fresh *Sovereigns of the Arcane* mission ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) measuring build quality, 70-role routing, Knowledge Lake context, and Gemini 4 prompt caching savings.
+- [ ] **Remove temporary `pillow` CVE ignore** — Upgrade to `pillow>=13.1.0` once published and drop `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`.
+- [ ] **Public `v2.5.0` release** — Tag `v2.5.0` and publish GHCR packages when ready.
 
 ## `v2.4.0` Release (2026-12-20)
 
@@ -108,7 +121,7 @@ as current work.
 - **Open follow-ups (resolved 2026-12-09):** RQCA surgical repair now preserves the original `filename`, `dependencies`, `usage_example`, and `provisioning_manifest` across partial repair bundles so re-QC does not degrade to HTML `DRY_RUN`; `GENERATED_OUTPUT_CREATED` now falls back to `len(generated_code or code)` for `code_length_chars`.
 - **Tests:** slice-scoped prompt, continuation joining, breaker not tripped by truncation, retry/timeout, codegen request budget, empty-slice, per-file retry, empty-codegen + planner-context, imported-source (brownfield), and Tester-framework cases; backend suite, Vitest and e2e pass. The fourth rerun's result is recorded below.
 
-**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-19)" has the current state (`v2.2.0` released, post-release fixes & per-agent overrides deployed, `45` vault slots intact, and `v2.2.0` benchmark / `v2.3.0` roadmap queued).
+**Start here:** `docs/HANDOFF_CURRENT.md` → "Start here (2026-12-23)" has the current state (`v2.5.0` stabilized through `dbf115c5`, 8 live-test bugs fixed and re-verified, Knowledge Lake `33/33` packs / `500` playbooks live-verified at `$0.00`, Docker `:v2.5.0` stack healthy, signed installer rebuilt and awaiting manual UAC reinstall).
 
 **COMPLETE — 2026-11-23 (later): Mission Control page-by-page review fixes and PM chat timeout.**
 - **PM chat "fallback" was a browser timeout:** `createPmFeatureContract` aborted after 30 s while a grounded, high-effort SOW takes 30–60 s (Gemini is allowed 180 s). The chat then silently substituted a Builder preview labelled "local fallback" while the real contract finished server-side seconds later. Timeouts are now aligned (gateway 220 s → Next route 230 s → browser 240 s), Chat reports a real PM failure and keeps the message instead of substituting a Builder result, and `_call_gemini` logs unparseable replies. Verified: "build me a RPG version of pac man" returned a real contract in ~35 s.

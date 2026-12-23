@@ -849,7 +849,8 @@ def test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies(
     monkeypatch.setattr(mcp_server, "MCP_API_KEY", "test-mcp-key")
     monkeypatch.setattr(mcp_server, "AGENT_HMAC_SIGNING_ENABLED", True)
     monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO", "super-secret-ceo-hmac-key")
-    mcp_server.app.state.redis = _FakeRedis()
+    monkeypatch.setattr(mcp_server.app.state, "redis", _FakeRedis(), raising=False)
+    monkeypatch.setattr(mcp_server.app.state, "redis_ready", True, raising=False)
     client = TestClient(mcp_server.app)
 
     class _FakeResp:

@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.23
+Last updated: 2026-12-23
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -9,17 +9,49 @@ Audience: Maintainers, operators, and AI coding agents
 
 **Documentation handoff for Gemini and contributors.** Use the [master index](MASTER_INDEX.md) for permanent IDs. Keep filenames stable. When changing a tracked guide, follow the [revision workflow](DOCUMENTATION_STANDARDS.md#maintainer-workflow) and commit the updated register, index and change log with the guide. Avoid mixing unrelated pending edits into a release. Knowledge pack manifests remain under the existing ingestion process.
 
-**Source review follow-up.** Check the post-repair completion branch in mission_flow_v2/lifecycle.py. It collects refreshed equivalence and security results without branching on their readiness flags before deployment assessment. Add negative tests for both outcomes. Verify the generic producer against the Protocol Bus with per-agent signing enabled before recommending that configuration. See [mission flow](MISSION_FLOW_V2.md) and [protocols](PROTOCOL_ENVELOPES.md).
+**Source review follow-up — resolved (`dbf115c5`).** Both items were implemented and verified: `_advance_verified_to_complete` in `mission_flow_v2/lifecycle.py` now forces refreshed post-repair equivalence and security-compliance reports (`force_refresh=True` in `phases_delivery.py`) and enforces both readiness flags via `_record_verified_gate_block()`, and `protocol_bus_producer.py` signs messages with per-agent HMAC (`X-Agent-Signature`) when `AGENT_HMAC_SECRET_<NORM>` is configured. See [mission flow](MISSION_FLOW_V2.md) and [protocols](PROTOCOL_ENVELOPES.md).
 
 > **Licensing transition — 2026-12-21.** The owner approved PolyForm Noncommercial 1.0.0 for current first-party material and separate commercial licensing. See [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md). Preserve earlier MIT grants, third-party licenses, and historical notes. Future contributions use the current CLA. Existing installers need rebuilding before distribution under the new terms.
 
-> **Knowledge Lake ownership - 2026-12-21.** Codex revised 30 drafts and fixed optional lookup handling, explicit offline precedence and role-only matches. See [local test results](knowledge/V3_QC_RETEST.md). Gemini owns ingestion. Verify the deployed search paths after rollout. No publication or stack restart was performed.
+> **Knowledge Lake ownership - 2026-12-23.** All `33/33` packs (`500` playbooks) are ingested and live-verified at `$0.00` (`12/12` `knowledge/ingestion-acceptance.json` queries, `KL-01` offline preview, `KL-02` draft isolation, `KL-11` >200-row legacy keyword fallback across `294` rows, and `KL-12` language-neutral Go query). Optional lookup handling, offline precedence, and role-only matches are documented in [local test results](knowledge/V3_QC_RETEST.md). Remaining follow-ups: confirm DISA release versions for `P24-10`/`P24-11` and optional matched V2 vs V3 comparison.
 
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 
 ---
 
-## Start here (2026-12-20) - `v2.4.0` Release: 43 → 70 Agent Expansion (Phases 0–6) & `CostPanel` Dark Contrast Fix
+## Start here (2026-12-23) - `v2.5.0` Stabilization, Live Bug Closure, Knowledge Lake Verification & New-Chat Handoff
+
+Use this section as the clean entry point when starting a new chat on **`v2.5.0`** (`HEAD` synced with `origin/main` at `dbf115c5` plus the accompanying handoff/CI-fix commit).
+
+### 1. Commits & Code State (`19bf0333` → `dbf115c5` + handoff/CI fix)
+
+- **`19bf0333` — Fixed all 8 live-test bugs (Tests 1–6) + bonus `NameError` in `lifecycle.py`:** Preserved explicit `build_tier` end-to-end (`enterprise_grade` gates + docs), fixed `/data/knowledge-packs` ownership (`appuser` `10001:999`), validated `POST /missions` enums in top-level & `metadata` (`422` on `"NEW_BUILD"`), enabled deterministic Pod E on two-phase `PORT` + inline `source_code`/`source_filename` handling, synced completed missions to Neo4j (`HAS_AUDIT_REPORT`, `HAS_KNOWLEDGE`), emitted hyphenated UUIDv4 `correlation_id` with `pii_guard.py` exemption, and honored caller `spend_cap_usd` overrides before build LLM calls. Re-verified live across 4 missions (`$2.02` total).
+- **`eb2ad66e` — Merge & Licensing/Docs Control:** Merged remote PolyForm Noncommercial 1.0.0 transition (`69ca9f93`) with numbered documentation releases (`9402910a`) and offline architecture atlas (`e8ffe072`), updating the register to `2026.12.21.3`.
+- **`5bec038a` — Spend-Cap Failure Visibility & Temporary CVE Ignore:** Tracked `spend_cap_exceeded` in `llm_cost_ledger.py` and surfaced exact spend vs cap in `_fail_mission_without_code()`; narrowly ignored unfixed `pillow 13.0.0` `CVE-2026-137940` (`ImageMath`, unused in repo, fix in unreleased `13.1.0`) in `.github/workflows/security.yml`.
+- **`2372cf77` & `29fe738b` — Security Closure:** Bumped `pypdf==6.21.4` → `pypdf==7.2.0` (closed Dependabot `#285` / `CVE-2026-150312`) and switched `scripts/architecture_atlas.py` to `defusedxml.ElementTree` (resolved Bandit B314; repo-wide `bandit -ll` = 0 Medium/High).
+- **`dbf115c5` + CI test-isolation fix — Fail-Closed Post-Repair Gates & Per-Agent Bus HMAC:** Added `_record_verified_gate_block()` and `force_refresh=True` on `_prepare_security_compliance_report()` so post-repair equivalence and security-compliance gates fail closed before `COMPLETE`; added per-agent HMAC signing (`X-Agent-Signature`) in `protocol_bus_producer.py` matching `protocol_bus.mcp_server`; and set `redis_ready=True` via `monkeypatch.setattr` in `test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies` so fresh `pytest -n auto` CI workers no longer return `HTTP 503`.
+
+### 2. Live Knowledge Lake Verification (`$0.00`)
+
+- `33/33` active Knowledge Lake packs (`500` playbooks) published and live (`73` legacy `__knowledge_lake__` rows after cleanup).
+- `12/12` [`knowledge/ingestion-acceptance.json`](../knowledge/ingestion-acceptance.json) queries passed (`10` at rank #1, `2` at rank #2).
+- `KL-01` offline preview (`valid=True`, `doc_count=12`), `KL-02` draft isolation (`ordinary_hits=0`), `KL-11` >200-row legacy keyword fallback (`total_rows=294`, rank #1 hit on `kl11-old-target`), and `KL-12` language-neutral Go query (`P1-01` returned) all passed.
+
+### 3. Live Stack & Desktop App State
+
+- **Docker stack (`thefactory-app`):** All 7 `:v2.5.0` images rebuilt at `eb2ad66e` (`orchestrator` rebuilt again at `dbf115c5`); `21/21` containers up, `readyz=200` on `8100` & `8101`.
+- **Windows installer rebuilt & signed:** `apps/mission-control/dist/installers/theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes, built at `eb2ad66e`; no UI/Electron/`deploy/` files changed since).
+- **Pending manual user step (Windows UAC):** Unattended silent uninstall/install into `C:\Program Files\theFactory Mission Control` is blocked by UAC (install exited `1223`), so `C:\Program Files\theFactory Mission Control\theFactory Mission Control.exe` is still the `12/21/2026 2:06 AM` build. Run `Uninstall theFactory Mission Control.exe` and `theFactory-MissionControl-Setup-2.5.0.exe` interactively and click **Yes** on UAC. `%APPDATA%\theFactory Mission Control\vault\vault.json` (`46,918` bytes) is untouched and preserved across reinstall.
+- **Untouched working-tree files (NEVER stage/commit):** `apps/mission-control/next-env.d.ts`, `docs/EMBEDDED_ENGINE_PLAN.md`.
+
+### 4. Next Steps for New Chat (ordered)
+
+1. Confirm manual UAC desktop uninstall + reinstall of `theFactory-MissionControl-Setup-2.5.0.exe` and verify clean launch (including `%APPDATA%` TLS cert storage).
+2. Run a fresh `v2.5.0` flagship *Sovereigns of the Arcane* benchmark ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) to measure end-to-end build quality, 70-role routing, Knowledge Lake context, and Gemini 4 prompt caching savings.
+3. Once `pillow>=13.1.0` publishes on PyPI, upgrade `pillow` and remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`.
+4. Confirm DISA release versions for `P24-10`/`P24-11`, optionally run a matched V2 vs V3 mission comparison, and prepare the first public `v2.5.0` tag / GHCR release when ready.
+
+## Earlier (2026-12-20) - `v2.4.0` Release: 43 → 70 Agent Expansion (Phases 0–6) & `CostPanel` Dark Contrast Fix
 
 Completed the full **43 → 70 Agent Expansion Plan** ([`EXPANDED_AGENT_ROSTER_PLAN.md`](EXPANDED_AGENT_ROSTER_PLAN.md), Phases 0–6) while preserving the condensed deployment topology, all 6 always-on data stores, and **zero idle token spend**:
 
