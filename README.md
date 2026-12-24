@@ -60,7 +60,7 @@ Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`
 1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.5.0.exe` (and `SHA256SUMS.txt` to verify integrity) from [GitHub Releases (v2.5.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
 2. Run `theFactory-MissionControl-Setup-2.5.0.exe` and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
 3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
-4. **Uninstalling:** NSIS generates `Uninstall theFactory Mission Control.exe` in the install folder and registers **theFactory Mission Control** under Windows **Settings → Apps → Installed apps**, with an option to keep or remove your local app data and vault.
+4. **Uninstalling:** Use the **Uninstall theFactory Mission Control** shortcut on your Desktop, run `Uninstall theFactory Mission Control.exe` in the install folder, or open Windows **Settings → Apps → Installed apps** (with an option to keep or remove your local app data and vault).
 
 > [!TIP]
 > See [`docs/ELECTRON_INSTALLER.md`](docs/ELECTRON_INSTALLER.md) for installer options, certificate preservation, and upgrade behavior.

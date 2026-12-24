@@ -137,9 +137,16 @@ FunctionEnd
 !endif ; !BUILD_UNINSTALLER
 
 !macro customInstall
+  ${If} $installMode == "all"
+    StrCpy $0 "/allusers"
+  ${Else}
+    StrCpy $0 "/currentuser"
+  ${EndIf}
   CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+  CreateShortCut "$DESKTOP\Uninstall ${SHORTCUT_NAME}.lnk" "$INSTDIR\${UNINSTALL_FILENAME}" "$0" "$INSTDIR\${UNINSTALL_FILENAME}" 0
   ${If} ${FileExists} "$PROFILE\Desktop"
     CreateShortCut "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+    CreateShortCut "$PROFILE\Desktop\Uninstall ${SHORTCUT_NAME}.lnk" "$INSTDIR\${UNINSTALL_FILENAME}" "$0" "$INSTDIR\${UNINSTALL_FILENAME}" 0
   ${EndIf}
   ; Clean up orphaned all-users uninstall entry if its executable was removed.
   ${IfNot} ${FileExists} "$PROGRAMFILES64\${PRODUCT_NAME}\${APP_EXECUTABLE_FILENAME}"
@@ -253,8 +260,18 @@ FunctionEnd
     DeleteRegValue HKCU "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}"
     DeleteRegValue HKCU "${FACTORY_STARTUP_APPROVED_KEY}" "${FACTORY_AUTOSTART_NAME}"
     Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    Delete "$DESKTOP\Uninstall ${SHORTCUT_NAME}.lnk"
     ${If} ${FileExists} "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk"
       Delete "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk"
+    ${EndIf}
+    ${If} ${FileExists} "$PROFILE\Desktop\Uninstall ${SHORTCUT_NAME}.lnk"
+      Delete "$PROFILE\Desktop\Uninstall ${SHORTCUT_NAME}.lnk"
+    ${EndIf}
+    ${If} $installMode == "all"
+      SetShellVarContext all
+      Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+      Delete "$DESKTOP\Uninstall ${SHORTCUT_NAME}.lnk"
+      SetShellVarContext current
     ${EndIf}
 
     ; Remove Next.js standalone runtime cache left outside the static asar payload.

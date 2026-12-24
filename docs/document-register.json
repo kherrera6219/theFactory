@@ -523,6 +523,14 @@
         "TF-25-002": "1.1.2",
         "TF-26-001": "1.1.2"
       }
+    },
+    {
+      "release": "2026.12.23.3",
+      "application": "2.5.0",
+      "summary": "Add Desktop uninstall shortcut to NSIS installer and document it in README",
+      "changes": {
+        "TF-01-005": "1.1.2"
+      }
     }
   ],
   "documents": {
@@ -623,12 +631,12 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "4a00858914fd2e868f0af7c3ce57aa22be5bbcf6be97a8d4b510f8e050da24db",
+      "sha256": "1ffabf6ac432d873186b28cde2eb2376301ed8c31b646694c169d440bd6fdcfb",
       "modified": "2026-12-23"
     },
     "TF-02-001": {

@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.23.2
+Document version: 2026.12.23.3
 Last updated: 2026-12-23
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.23.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.23.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.23.3 · Application 2.5.0
+
+Add Desktop uninstall shortcut to NSIS installer and document it in README
+
+- TF-01-005 · 1.1.2 · theFactory
 
 ## 2026.12.23.2 · Application 2.5.0
 
