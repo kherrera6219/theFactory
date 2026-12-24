@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -32,8 +33,44 @@ async function bundleTsModuleForPreview(
 ): Promise<string | null> {
   try {
     const esbuild = await import("esbuild");
+    const realRoot = realpathSync(path.resolve(serveRoot));
+    const isWithinPreviewRoot = (candidatePath: string): boolean => {
+      try {
+        const realFile = realpathSync(candidatePath);
+        const rel = path.relative(realRoot, realFile);
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    };
+    const previewPlugin = {
+      name: "preview-css-and-containment",
+      setup(build: import("esbuild").PluginBuild) {
+        build.onLoad({ filter: /.*/, namespace: "file" }, (args) => {
+          if (!isWithinPreviewRoot(args.path)) {
+            return { errors: [{ text: "Preview import escapes mission output root." }] };
+          }
+          return null;
+        });
+        build.onLoad({ filter: /\.css$/i, namespace: "file" }, async (args) => {
+          if (!isWithinPreviewRoot(args.path)) {
+            return { errors: [{ text: "CSS import escapes preview root." }] };
+          }
+          const css = await readFile(args.path, "utf8");
+          return {
+            contents:
+              `(() => { if (typeof document === "undefined") return; ` +
+              `const s = document.createElement("style"); ` +
+              `s.setAttribute("data-preview-css", ${JSON.stringify(path.basename(args.path))}); ` +
+              `s.textContent = ${JSON.stringify(css)}; ` +
+              `document.head.appendChild(s); })();`,
+            loader: "js",
+          };
+        });
+      },
+    };
     try {
-      const out = esbuild.buildSync({
+      const out = await esbuild.build({
         entryPoints: [filePath],
         bundle: true,
         write: false,
@@ -41,13 +78,15 @@ async function bundleTsModuleForPreview(
         platform: "browser",
         target: "es2022",
         absWorkingDir: serveRoot,
+        plugins: [previewPlugin],
         loader: {
-          ".css": "empty",
           ".svg": "dataurl",
           ".png": "dataurl",
           ".jpg": "dataurl",
           ".jpeg": "dataurl",
           ".webp": "dataurl",
+          ".gif": "dataurl",
+          ".woff2": "dataurl",
         },
         logLevel: "silent",
       });

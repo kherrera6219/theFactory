@@ -21,6 +21,15 @@ const packageVersion = JSON.parse(
 const nextConfig = {
   reactStrictMode: true,
   serverExternalPackages: ["esbuild"],
+  outputFileTracingExcludes: {
+    "*": [
+      "./dist/**",
+      "dist/**",
+      "./playwright-report/**",
+      "./test-results/**",
+      "./.git/**",
+    ],
+  },
   env: {
     NEXT_PUBLIC_APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION || packageVersion,
   },

@@ -83,13 +83,14 @@ describe("local preview session API & asset serving", () => {
     expect(htmlText).toContain(`/api/local/preview/${token}/${missionId}/assets/app.js`);
     expect(htmlText).toContain("thefactory-preview");
 
-    // Transpiles & bundles TypeScript modules on the fly via esbuild
+    // Transpiles & bundles TypeScript modules and CSS imports on the fly via esbuild
     const tsSrcDir = path.join(tempRoot, missionId, "dist", "src");
     mkdirSync(tsSrcDir, { recursive: true });
+    writeFileSync(path.join(tsSrcDir, "styles.css"), ".hud { color: #22d3ee; }\n", "utf8");
     writeFileSync(path.join(tsSrcDir, "helper.ts"), "export const answer: number = 42;\n", "utf8");
     writeFileSync(
       path.join(tsSrcDir, "main.ts"),
-      "import { answer } from './helper';\nconsole.log('ans', answer);\n",
+      "import './styles.css';\nimport { answer } from './helper';\nconsole.log('ans', answer);\n",
       "utf8",
     );
     const tsRes = await GET_ASSET(
@@ -101,6 +102,26 @@ describe("local preview session API & asset serving", () => {
     const tsBody = await tsRes.text();
     expect(tsBody).toContain("42");
     expect(tsBody).not.toContain(": number");
+    expect(tsBody).toContain('document.createElement("style")');
+    expect(tsBody).toContain("#22d3ee");
+
+    // Blocks CSS imports that escape preview serveRoot
+    writeFileSync(
+      path.join(tempRoot, missionId, "outside.css"),
+      ".leak { content: 'SECRET_OUTSIDE_CSS_MARKER'; }\n",
+      "utf8",
+    );
+    writeFileSync(
+      path.join(tsSrcDir, "escape.ts"),
+      "import '../../outside.css';\nexport const ok = true;\n",
+      "utf8",
+    );
+    const escRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/src/escape.ts`),
+      { params: Promise.resolve({ token, missionId, asset: ["src", "escape.ts"] }) },
+    );
+    const escBody = await escRes.text();
+    expect(escBody).not.toContain("SECRET_OUTSIDE_CSS_MARKER");
 
     // Serves bundled JS asset
     const jsRes = await GET_ASSET(

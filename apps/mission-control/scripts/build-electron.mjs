@@ -60,6 +60,11 @@ try {
         fs.cpSync(path.join(nextDir, 'static'), path.join(standaloneDir, '.next', 'static'), {
             recursive: true,
         });
+        const tracedDistDir = path.join(standaloneDir, 'dist');
+        if (fs.existsSync(tracedDistDir)) {
+            console.log('Removing traced dist/ from standalone bundle...');
+            fs.rmSync(tracedDistDir, { recursive: true, force: true });
+        }
     }
 
     // 5. Compile Electron TS
