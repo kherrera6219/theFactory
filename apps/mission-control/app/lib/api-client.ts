@@ -828,6 +828,7 @@ export async function createWorkspaceReview(payload: {
   selectedFiles?: Array<{ path: string; overlay_action: "include" | "reference" }>;
   sourceRef?: string;
   displayName?: string;
+  forkFromHead?: boolean;
 }): Promise<RepoReviewResponse> {
   return fetchJson<RepoReviewResponse>("/api/repo/review", {
     method: "POST",
@@ -837,6 +838,7 @@ export async function createWorkspaceReview(payload: {
       subdirectory: payload.subdirectory ?? "/",
       mission_type: payload.missionType ?? "analyze",
       description: payload.description ?? "",
+      ...(payload.forkFromHead ? { fork_from_head: true } : {}),
       ...(payload.targetLanguage ? { target_language: payload.targetLanguage } : {}),
       ...(payload.selectedFiles ? { selected_files: payload.selectedFiles } : {}),
       ...(payload.sourceRef ? { source_ref: payload.sourceRef } : {}),

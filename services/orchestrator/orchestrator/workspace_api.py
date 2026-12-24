@@ -249,10 +249,19 @@ def review_workspace_from_payload(
     settings: Any,
 ) -> dict[str, Any]:
     """Build a RepoReviewResponse directly from an existing Git workspace."""
+    fork_from_head = bool(payload.get("fork_from_head"))
     try:
-        ws = MissionWorkspace.open(workspace_id, settings=settings)
+        if fork_from_head:
+            ws = MissionWorkspace.fork_from_head(
+                workspace_id,
+                display_name=str(payload.get("display_name") or "").strip() or None,
+                settings=settings,
+            )
+        else:
+            ws = MissionWorkspace.open(workspace_id, settings=settings)
     except WorkspaceError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        status_code = 400 if "no files to resume" in str(exc).lower() else 404
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
     subdirectory = _normalize_subdirectory(
         payload.get("subdirectory") or ws.metadata.get("selected_subdirectory") or "/"

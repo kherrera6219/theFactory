@@ -1,7 +1,6 @@
 """storage_missions.py — Mission CRUD, state-event log, and partition-result recording."""
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from .agent_scaling import (
@@ -27,7 +26,13 @@ from .models import (
 )
 from .project_identity import resolve_project_id, with_project_identity
 from .settings import Settings
-from .storage_core import _json_to_dict, _to_iso, get_connection, psycopg
+from .storage_core import (
+    _json_to_dict,
+    _to_iso,
+    get_connection,
+    psycopg,
+    safe_pg_json_dumps,
+)
 
 FETCH_MISSION_SQL = """
     SELECT
@@ -278,7 +283,7 @@ def _mission_upsert_params(
         record.mission_id,
         record.prompt,
         record.requested_target_language,
-        json.dumps(metadata).replace("\\u0000", ""),
+        safe_pg_json_dumps(metadata),
         project_id,
         record.state.value,
         record.created_at,
@@ -378,7 +383,7 @@ def update_mission_metadata(
             cur.execute(
                 UPDATE_MISSION_METADATA_SQL,
                 (
-                    json.dumps(normalized_metadata).replace("\\u0000", ""),
+                    safe_pg_json_dumps(normalized_metadata),
                     project_id,
                     mission_id,
                 ),
@@ -679,9 +684,9 @@ def _locked_mission_metadata_update(
                 cur.execute(
                     LOCKED_UPDATE_MISSION_METADATA_SQL,
                     (
-                        json.dumps(
+                        safe_pg_json_dumps(
                             with_project_identity(updated_metadata, mission_id=mission_id)
-                        ).replace("\\u0000", ""),
+                        ),
                         resolve_project_id(updated_metadata, mission_id=mission_id),
                         mission_id,
                     ),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import hashlib
@@ -25,6 +26,9 @@ from .config import (
     ANTHROPIC_TIMEOUT_SECONDS,
     ANTHROPIC_VERSION,
     GEMINI_BASE_URL,
+    GEMINI_EXPLICIT_CACHE_ENABLED,
+    GEMINI_EXPLICIT_CACHE_MIN_CHARS,
+    GEMINI_EXPLICIT_CACHE_TTL_SECONDS,
     GEMINI_TIMEOUT_SECONDS,
     LLM_SAFETY_BLOCK_ENABLED,
     OLLAMA_BASE_URL,
@@ -578,6 +582,164 @@ async def _call_anthropic(
     return parsed
 
 
+_GEMINI_EXPLICIT_CACHES: dict[tuple[str, str, str], tuple[str, float]] = {}
+_GEMINI_EXPLICIT_CACHE_UNSUPPORTED: dict[tuple[str, str], float] = {}
+_GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS: set[str] = set()
+_GEMINI_CACHE_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
+_GEMINI_MAX_EXPLICIT_CACHES = 64
+
+
+def reset_gemini_explicit_caches() -> None:
+    """Clear in-process explicit Gemini context caches (used by tests)."""
+    _GEMINI_EXPLICIT_CACHES.clear()
+    _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.clear()
+    _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS.clear()
+    _GEMINI_CACHE_LOCKS.clear()
+
+
+async def _get_or_create_gemini_explicit_cache(
+    *,
+    model: str,
+    system_prompt: str,
+    prefix_sha: str,
+    gemini_api_key: str,
+    call_context: str,
+) -> str | None:
+    """Create or reuse a shared Gemini ``cachedContents`` handle for ``prefix_sha``."""
+    key_fingerprint = hashlib.sha256(gemini_api_key.encode("utf-8")).hexdigest()[:8]
+    cache_key = (model, prefix_sha, key_fingerprint)
+    unsupported_key = (model, prefix_sha)
+    now = time.monotonic()
+
+    cached = _GEMINI_EXPLICIT_CACHES.get(cache_key)
+    if cached and cached[1] > now:
+        return cached[0]
+    if model in _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS:
+        return None
+    unsupported_until = _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.get(unsupported_key)
+    if unsupported_until and unsupported_until > now:
+        return None
+
+    lock = _GEMINI_CACHE_LOCKS.setdefault(cache_key, asyncio.Lock())
+    async with lock:
+        now = time.monotonic()
+        cached = _GEMINI_EXPLICIT_CACHES.get(cache_key)
+        if cached and cached[1] > now:
+            return cached[0]
+        if model in _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS:
+            return None
+        unsupported_until = _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.get(unsupported_key)
+        if unsupported_until and unsupported_until > now:
+            return None
+
+        ttl_str = f"{GEMINI_EXPLICIT_CACHE_TTL_SECONDS}s"
+        headers = {"content-type": "application/json", "x-goog-api-key": gemini_api_key}
+        cache_url = f"{GEMINI_BASE_URL}/cachedContents"
+        cache_payload: dict[str, Any] = {
+            "model": f"models/{model}",
+            "displayName": f"thefactory-{prefix_sha}",
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "ttl": ttl_str,
+        }
+        resp = await _pkg()._post_with_retry(
+            cache_url,
+            json_payload=cache_payload,
+            headers=headers,
+            timeout=min(60.0, GEMINI_TIMEOUT_SECONDS),
+            call_context=f"{call_context} gemini cache-create",
+        )
+        if resp is not None and resp.status_code == 400:
+            err_text = ""
+            try:
+                err_text = resp.text[:400]
+            except Exception:  # noqa: BLE001
+                err_text = ""
+            if "contents" in err_text.lower():
+                fallback_payload: dict[str, Any] = {
+                    "model": f"models/{model}",
+                    "displayName": f"thefactory-{prefix_sha}",
+                    "systemInstruction": {
+                        "parts": [
+                            {
+                                "text": (
+                                    "Follow all role, architecture, and mission contract "
+                                    "instructions in the cached context below."
+                                )
+                            }
+                        ]
+                    },
+                    "contents": [{"role": "user", "parts": [{"text": system_prompt}]}],
+                    "ttl": ttl_str,
+                }
+                resp = await _pkg()._post_with_retry(
+                    cache_url,
+                    json_payload=fallback_payload,
+                    headers=headers,
+                    timeout=min(60.0, GEMINI_TIMEOUT_SECONDS),
+                    call_context=f"{call_context} gemini cache-create-contents",
+                )
+        if resp is None:
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+            return None
+        if resp.status_code >= 400:
+            err_body = ""
+            try:
+                err_body = resp.text[:240]
+            except Exception:  # noqa: BLE001
+                err_body = "<unreadable body>"
+            if "not supported" in err_body.lower():
+                _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS.add(model)
+                LOGGER.info(
+                    "%s gemini explicit cache not supported for model=%s; using inline systemInstruction for process lifetime",
+                    call_context,
+                    model,
+                )
+            else:
+                LOGGER.warning(
+                    "%s gemini explicit cache failed status=%s model=%s prefix_sha=%s body=%s",
+                    call_context,
+                    resp.status_code,
+                    model,
+                    prefix_sha,
+                    err_body,
+                )
+                _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+            return None
+        try:
+            cache_body = resp.json()
+        except ValueError:
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+            return None
+        cache_name = str(cache_body.get("name") or "").strip()
+        if not cache_name.startswith("cachedContents/"):
+            LOGGER.warning(
+                "%s gemini explicit cache returned unexpected name=%r model=%s prefix_sha=%s",
+                call_context,
+                cache_name,
+                model,
+                prefix_sha,
+            )
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+            return None
+        if len(_GEMINI_EXPLICIT_CACHES) >= _GEMINI_MAX_EXPLICIT_CACHES:
+            oldest_key = min(_GEMINI_EXPLICIT_CACHES, key=lambda k: _GEMINI_EXPLICIT_CACHES[k][1])
+            _GEMINI_EXPLICIT_CACHES.pop(oldest_key, None)
+        _GEMINI_EXPLICIT_CACHES[cache_key] = (
+            cache_name,
+            time.monotonic() + max(60, GEMINI_EXPLICIT_CACHE_TTL_SECONDS - 60),
+        )
+        LOGGER.info(
+            "%s gemini explicit cache created: name=%s model=%s prefix_sha=%s chars=%d usage=%s",
+            call_context,
+            cache_name,
+            model,
+            prefix_sha,
+            len(system_prompt),
+            cache_body.get("usageMetadata"),
+        )
+        return cache_name
+
+
 def _extract_gemini_cached_tokens(usage_meta: Any) -> int:
     """Defensively extract cached input token counts across Gemini REST schema variants."""
     if not isinstance(usage_meta, dict):
@@ -645,22 +807,47 @@ async def _call_gemini(
     if not gemini_parts:
         gemini_parts.append({"text": prompt})
 
-    payload: dict[str, Any] = {"contents": [{"role": "user", "parts": gemini_parts}]}
-    if system_prompt:
-        payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+    from .config import grounding_allowed
+
+    is_codegen = "codegen" in str(call_context or "").lower()
+    grounding_requested = grounding_allowed()
     _prefix_chars = len(system_prompt) if system_prompt else 0
     _prefix_sha = (
         hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:12]
         if system_prompt
         else "none"
     )
+    explicit_cache_name: str | None = None
+    explicit_cache_key: tuple[str, str, str] | None = None
+    if (
+        is_codegen
+        and system_prompt
+        and not grounding_requested
+        and GEMINI_EXPLICIT_CACHE_ENABLED
+        and len(system_prompt) >= GEMINI_EXPLICIT_CACHE_MIN_CHARS
+    ):
+        key_fingerprint = hashlib.sha256(gemini_api_key.encode("utf-8")).hexdigest()[:8]
+        explicit_cache_key = (model, _prefix_sha, key_fingerprint)
+        explicit_cache_name = await _get_or_create_gemini_explicit_cache(
+            model=model,
+            system_prompt=system_prompt,
+            prefix_sha=_prefix_sha,
+            gemini_api_key=gemini_api_key,
+            call_context=call_context,
+        )
+
+    payload: dict[str, Any] = {"contents": [{"role": "user", "parts": gemini_parts}]}
+    if explicit_cache_name:
+        payload["cachedContent"] = explicit_cache_name
+    elif system_prompt:
+        payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
     # Gemini 3.x sets thinking via generationConfig.thinkingConfig.thinkingLevel
     # (camelCase REST fields; valid levels: minimal | low | medium | high). The
     # earlier flat snake_case "thinking_level" was rejected with HTTP 400.
     payload["generationConfig"] = {
         "thinkingConfig": {"thinkingLevel": _GEMINI_THINKING_LEVEL},
     }
-    if "codegen" in str(call_context or "").lower():
+    if is_codegen:
         # Thinking tokens share the output budget. Use adaptive reasoning effort
         # when set per-slice/file, falling back to LLM_CODEGEN_THINKING_LEVEL.
         from .config import (
@@ -687,9 +874,6 @@ async def _call_gemini(
     # search, Google runs the query, and the answer comes back with
     # groundingMetadata naming the sources. No crawler and no new egress host —
     # this is the same endpoint every call already uses.
-    from .config import grounding_allowed
-
-    grounding_requested = grounding_allowed()
     if grounding_requested:
         payload["tools"] = [{"google_search": {}}]
     # Pass the API key via the x-goog-api-key header rather than a ?key= query
@@ -701,6 +885,38 @@ async def _call_gemini(
         timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
         call_context=f"{call_context} gemini",
     )
+    if (
+        explicit_cache_name
+        and response is not None
+        and response.status_code in {400, 404}
+    ):
+        err_body = ""
+        try:
+            err_body = response.text[:240]
+        except Exception:  # noqa: BLE001
+            err_body = "<unreadable body>"
+        LOGGER.warning(
+            "%s gemini cachedContent %s rejected (status=%s); falling back to inline systemInstruction: %s",
+            call_context,
+            explicit_cache_name,
+            response.status_code,
+            err_body,
+        )
+        if explicit_cache_key is not None:
+            _GEMINI_EXPLICIT_CACHES.pop(explicit_cache_key, None)
+        if response.status_code == 400:
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[(model, _prefix_sha)] = time.monotonic() + 1800
+        explicit_cache_name = None
+        payload.pop("cachedContent", None)
+        if system_prompt:
+            payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+        response = await _pkg()._post_with_retry(
+            f"{GEMINI_BASE_URL}/models/{model}:generateContent",
+            json_payload=payload,
+            headers={"content-type": "application/json", "x-goog-api-key": gemini_api_key},
+            timeout=_timeout_for_call(call_context, GEMINI_TIMEOUT_SECONDS),
+            call_context=f"{call_context} gemini inline-fallback",
+        )
     if response is None:
         return None
     if response.status_code >= 400:

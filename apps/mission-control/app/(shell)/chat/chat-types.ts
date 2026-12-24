@@ -126,6 +126,14 @@ export type ContinuationContext = {
   deliverySummary?: string;
   changeOrder?: boolean;
   priorSowId?: string;
+  priorPrompt?: string;
+  failureReason?: string;
+  recoveredWorkspace?: {
+    workspaceId: string;
+    sourceWorkspaceId: string;
+    fileCount: number;
+    files: string[];
+  };
   priorCost?: {
     likely_usd?: number | null;
     high_usd?: number | null;

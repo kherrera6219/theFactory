@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from typing import Any
 
 from .models import MissionBuildArtifactRecord
 from .settings import Settings
-from .storage_core import _json_to_dict, _to_iso, get_connection
+from .storage_core import _json_to_dict, _to_iso, get_connection, safe_pg_json_dumps
 
 LOGGER = logging.getLogger(__name__)
 
@@ -73,7 +72,7 @@ def upsert_audit_report(
                     mission_id,
                     audit_id,
                     status,
-                    json.dumps(report).replace("\\u0000", ""),
+                    safe_pg_json_dumps(report),
                     created_at,
                 ),
             )
@@ -216,7 +215,7 @@ def upsert_review_approval(
                     scope,
                     fingerprint,
                     summary,
-                    json.dumps(metadata).replace("\\u0000", ""),
+                    safe_pg_json_dumps(metadata),
                     receipt_digest,
                     storage_backend,
                     approved_at,
@@ -419,8 +418,8 @@ def upsert_build_artifact(
                     storage_ref,
                     digest_sha256,
                     max(0, int(size_bytes)),
-                    json.dumps(manifest).replace("\\u0000", ""),
-                    json.dumps(verification).replace("\\u0000", ""),
+                    safe_pg_json_dumps(manifest),
+                    safe_pg_json_dumps(verification),
                     build_log,
                     artifact_text,
                     created_at,
@@ -554,7 +553,7 @@ def insert_testdata_manifest(
                 """,
                 (
                     mission_id,
-                    json.dumps(manifest).replace("\\u0000", ""),
+                    safe_pg_json_dumps(manifest),
                     language,
                     base_image,
                     test_framework,
@@ -667,8 +666,8 @@ def insert_runtime_qc_report(
                     execution_result.get("base_image"),
                     execution_result.get("stdout_preview"),
                     execution_result.get("stderr_preview"),
-                    json.dumps(execution_result).replace("\\u0000", ""),
-                    json.dumps(qc_assessment).replace("\\u0000", ""),
+                    safe_pg_json_dumps(execution_result),
+                    safe_pg_json_dumps(qc_assessment),
                     execution_result.get("started_at"),
                     execution_result.get("completed_at"),
                 ),

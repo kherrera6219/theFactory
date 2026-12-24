@@ -699,6 +699,7 @@ export async function POST(request: Request) {
       subdirectory: normalizedSubdirectory,
       mission_type: body.mission_type || "analyze",
       description: body.description || "",
+      ...(body.fork_from_head === true ? { fork_from_head: true } : {}),
       ...(explicitTargetLanguage
         ? {
             requested_target_language: explicitTargetLanguage,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildClarificationPrompt,
   buildSelectedClarificationAnswersText,
+  continuationPromptText,
   emptySowFields,
   hasRecoverableContinuationBaseline,
 } from "./chat-helpers";
@@ -83,5 +84,45 @@ describe("PM Studio clarification helpers (Phase 5)", () => {
         artifactRefs: [],
       }),
     ).toBe(true);
+    expect(
+      hasRecoverableContinuationBaseline({
+        missionId: "mission-partial-ws",
+        state: "FAILED",
+        title: "Partial Workspace Run",
+        outputFolder: undefined,
+        artifactRefs: [],
+        recoveredWorkspace: {
+          workspaceId: "ws-forked-123",
+          sourceWorkspaceId: "ws-mission-partial-ws",
+          fileCount: 37,
+          files: ["index.html", "src/engine/gameState.ts"],
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it("pre-fills continuation prompt with recovered partial workspace files and original spec", () => {
+    const files = Array.from({ length: 42 }, (_, idx) => `src/mod_${idx}.ts`);
+    const prompt = continuationPromptText({
+      missionId: "mission-af899c31",
+      state: "FAILED",
+      title: "Sovereigns of the Arcane",
+      targetLanguage: "typescript",
+      artifactRefs: [],
+      failureReason: "Code generation returned no files for slice slice-15",
+      priorPrompt: "Build Sovereigns of the Arcane in TypeScript.",
+      recoveredWorkspace: {
+        workspaceId: "ws-forked-af899c31",
+        sourceWorkspaceId: "ws-mission-af899c31",
+        fileCount: files.length,
+        files,
+      },
+    });
+    expect(prompt).toContain("Recovered partial workspace: ws-forked-af899c31 (42 files preserved from mission-af899c31).");
+    expect(prompt).toContain("Previous stop reason: Code generation returned no files for slice slice-15");
+    expect(prompt).toContain("Already-built files (42): src/mod_0.ts");
+    expect(prompt).toContain("... (+2 more)");
+    expect(prompt).toContain("Original mission specification:\nBuild Sovereigns of the Arcane in TypeScript.");
+    expect(prompt).toContain("Finish implementing the original specification above on top of the 42 already-built files");
   });
 });

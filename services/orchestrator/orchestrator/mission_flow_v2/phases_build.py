@@ -748,7 +748,9 @@ async def _execute_sliced_specialist_codegen(
     # A greenfield build delivers exactly what its slices wrote; a brownfield
     # one delivers the edited repository.
     greenfield = not (
-        str(metadata.get("source_code") or "").strip() or metadata.get("repo_import")
+        str(metadata.get("source_code") or "").strip()
+        or metadata.get("repo_import")
+        or metadata.get("recovered_prior_workspace")
     )
     # Every slice commits into this workspace -- an empty one for a greenfield
     # build -- so the slices are recorded and the tree is exported whole.
@@ -942,9 +944,9 @@ async def _execute_sliced_specialist_codegen(
         from ..workspace import _is_synthetic_generated_placeholder
 
         # Filter out synthetic root placeholders (e.g. ``generated.typescript``)
-        # whenever multiple slice files are expected or any real file was returned.
+        # whenever slice targets are known or any real file was returned.
         slice_expected = [str(f) for f in (slice_spec.get("files") or []) if str(f).strip()]
-        if parsed and (len(slice_expected) > 1 or any(not _is_synthetic_generated_placeholder(p) for p in parsed)):
+        if parsed and (bool(slice_expected) or any(not _is_synthetic_generated_placeholder(p) for p in parsed)):
             parsed = {
                 p: c for p, c in parsed.items() if not _is_synthetic_generated_placeholder(p)
             }
@@ -959,10 +961,16 @@ async def _execute_sliced_specialist_codegen(
                 # instead of writing a root-level ``generated.typescript`` blob.
                 parsed = {}
             else:
-                fallback_name = str(
-                    output.get("filename")
-                    or (slice_expected or [_default_entry_filename(target_lang)])[0]
-                )
+                raw_out_filename = str(output.get("filename") or "").strip()
+                if raw_out_filename and _is_synthetic_generated_placeholder(raw_out_filename):
+                    raw_out_filename = ""
+                if len(slice_expected) == 1:
+                    # Single-file slice/recovery calls explicitly asked for this
+                    # target path; never let a normalized synthetic placeholder
+                    # (``generated.<lang>``) shadow or drop recovered raw code.
+                    fallback_name = slice_expected[0]
+                else:
+                    fallback_name = raw_out_filename or _default_entry_filename(target_lang)
                 if not _is_synthetic_generated_placeholder(fallback_name):
                     parsed = {fallback_name: code_text}
         return parsed, output

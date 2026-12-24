@@ -622,6 +622,55 @@ class MissionWorkspace:
         )
 
     @classmethod
+    def fork_from_head(
+        cls,
+        source_workspace_id: str,
+        *,
+        workspace_id: str | None = None,
+        root: Path | None = None,
+        display_name: str | None = None,
+        settings: Any = None,
+    ) -> MissionWorkspace:
+        """Fork a prior workspace's current HEAD files into a fresh baseline workspace.
+
+        Keeps the original mission's workspace untouched for audit history while
+        committing all existing HEAD files as the new workspace's ``baseline`` so
+        ``branch(new_mission_id)`` preserves prior progress instead of checking out
+        an empty greenfield ``baseline``.
+        """
+        source_ws = cls.open(source_workspace_id, root=root, settings=settings)
+        source_head = source_ws.current_head()
+        files_map: dict[str, bytes] = {}
+        for entry in source_ws.list_files():
+            rel = str(entry.get("path") or "").strip().replace("\\", "/")
+            if (
+                not rel
+                or rel.startswith(".thefactory")
+                or "/__pycache__/" in f"/{rel}/"
+                or rel.endswith(".pyc")
+            ):
+                continue
+            target = _ensure_contained_path(source_ws.workspace_dir, rel)
+            if target.exists() and target.is_file():
+                files_map[rel] = target.read_bytes()
+        if not files_map:
+            raise WorkspaceError(
+                f"Workspace {source_workspace_id!r} has no files to resume from."
+            )
+        forked = cls.create_from_files(
+            files_map,
+            workspace_id=workspace_id,
+            root=root or source_ws.root,
+            display_name=display_name or source_ws.metadata.get("display_name") or source_workspace_id,
+            source_ref=f"resume:{source_ws.workspace_id}@{source_head[:12]}",
+            settings=settings,
+        )
+        forked.metadata["forked_from_workspace_id"] = source_ws.workspace_id
+        forked.metadata["forked_from_commit"] = source_head
+        cls._write_meta_file(forked.workspace_dir, forked.metadata)
+        return forked
+
+    @classmethod
     def restore_version_to_new_workspace(
         cls,
         source_ws: MissionWorkspace,
@@ -982,6 +1031,35 @@ def _has_configured_workspace_root(settings: Any) -> bool:
     return bool(os.getenv("WORKSPACE_ROOT", "").strip())
 
 
+def resolve_prior_mission_workspace_id(
+    prior_mission_id: str,
+    *,
+    metadata: dict[str, Any] | None = None,
+    settings: Any = None,
+) -> str | None:
+    """Return a prior mission's workspace_id only when it exists and contains files."""
+    candidates: list[str] = []
+    if isinstance(metadata, dict):
+        ws_meta = metadata.get("workspace")
+        if isinstance(ws_meta, dict):
+            explicit = str(ws_meta.get("workspace_id") or "").strip()
+            if explicit:
+                candidates.append(explicit)
+    safe_prior = re.sub(r"[^A-Za-z0-9._-]+", "-", str(prior_mission_id or "").strip()).strip("-")
+    if safe_prior:
+        derived = f"ws-{safe_prior}"[:120]
+        if derived not in candidates:
+            candidates.append(derived)
+    for candidate in candidates:
+        try:
+            ws = MissionWorkspace.open(candidate, settings=settings)
+        except WorkspaceError:
+            continue
+        if len(ws.list_files()) > 0:
+            return ws.workspace_id
+    return None
+
+
 def bind_mission_workspace(
     mission_id: str,
     metadata: dict[str, Any],
@@ -992,15 +1070,65 @@ def bind_mission_workspace(
     if not _has_configured_workspace_root(settings):
         return None
 
+    safe_mission = re.sub(r"[^A-Za-z0-9._-]+", "-", str(mission_id or "").strip()).strip("-")
+    default_ws_id = f"ws-{safe_mission}"[:120] if safe_mission else None
     ws = workspace_from_mission_metadata(metadata, settings=settings)
+    if (
+        ws is not None
+        and default_ws_id
+        and ws.workspace_id != default_ws_id
+        and (
+            ws.metadata.get("mission_id") not in {None, "", mission_id}
+            or (
+                bool(str(metadata.get("continued_from_mission_id") or "").strip())
+                and ws.current_head() != ws.base_commit
+            )
+        )
+        and len(ws.list_files()) > 0
+    ):
+        source_ws_id = ws.workspace_id
+        ws = MissionWorkspace.fork_from_head(
+            source_ws_id,
+            workspace_id=default_ws_id,
+            display_name=str(
+                metadata.get("project_name")
+                or ws.metadata.get("display_name")
+                or mission_id
+            ),
+            settings=settings,
+        )
+        metadata["recovered_prior_workspace"] = {
+            "source_workspace_id": source_ws_id,
+            "workspace_id": ws.workspace_id,
+            "file_count": len(ws.list_files()),
+        }
+
     if ws is None:
-        safe_mission = re.sub(r"[^A-Za-z0-9._-]+", "-", str(mission_id or "").strip()).strip("-")
-        default_ws_id = f"ws-{safe_mission}"[:120] if safe_mission else None
         if default_ws_id:
             try:
                 ws = MissionWorkspace.open(default_ws_id, settings=settings)
             except WorkspaceError:
                 ws = None
+
+        if ws is None:
+            prior_mission_id = str(metadata.get("continued_from_mission_id") or "").strip()
+            if prior_mission_id:
+                prior_ws_id = resolve_prior_mission_workspace_id(
+                    prior_mission_id,
+                    settings=settings,
+                )
+                if prior_ws_id:
+                    ws = MissionWorkspace.fork_from_head(
+                        prior_ws_id,
+                        workspace_id=default_ws_id,
+                        display_name=str(metadata.get("project_name") or mission_id),
+                        settings=settings,
+                    )
+                    metadata["recovered_prior_workspace"] = {
+                        "source_workspace_id": prior_ws_id,
+                        "workspace_id": ws.workspace_id,
+                        "file_count": len(ws.list_files()),
+                    }
 
         if ws is None:
             raw_source = metadata.get("source_code")

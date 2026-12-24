@@ -162,6 +162,30 @@ export default function ChatPage() {
             : mission.prompt?.slice(0, 80) || continueMissionId;
         const priorContract = chainTrace?.feature_contract;
         const priorCost = priorContract?.cost_estimate;
+        const metaWs = metadata.workspace as { workspace_id?: unknown } | undefined;
+        const priorWorkspaceId =
+          (typeof metaWs?.workspace_id === "string" && metaWs.workspace_id.trim()) ||
+          `ws-${continueMissionId}`;
+        let recoveredReview: RepoReviewResponse | null = null;
+        if (
+          priorWorkspaceId &&
+          (!outputFolder?.exists ||
+            artifacts.length === 0 ||
+            String(mission.state || "").toUpperCase() !== "COMPLETE")
+        ) {
+          recoveredReview = await createWorkspaceReview({
+            workspaceId: priorWorkspaceId,
+            subdirectory: "/",
+            missionType: "update",
+            description: `Resume and complete prior mission ${continueMissionId}`,
+            displayName: missionName,
+            forkFromHead: true,
+          }).catch(() => null);
+        }
+        if (cancelled) {
+          return;
+        }
+        const hasRecoveredWs = Boolean(recoveredReview && recoveredReview.files.length > 0);
         const context: ContinuationContext = {
           missionId: continueMissionId,
           state: mission.state,
@@ -185,6 +209,25 @@ export default function ChatPage() {
           deliverySummary: chainTrace?.delivery_summary?.delivery_summary,
           changeOrder: true,
           priorSowId: typeof mission.metadata?.sow_id === "string" ? mission.metadata.sow_id : undefined,
+          priorPrompt:
+            hasRecoveredWs && typeof mission.prompt === "string" && mission.prompt.trim()
+              ? mission.prompt.trim()
+              : undefined,
+          failureReason:
+            hasRecoveredWs &&
+            typeof metadata.failure_reason === "string" &&
+            metadata.failure_reason.trim()
+              ? metadata.failure_reason.trim()
+              : undefined,
+          recoveredWorkspace:
+            hasRecoveredWs && recoveredReview
+              ? {
+                  workspaceId: recoveredReview.repository.workspace_id || priorWorkspaceId,
+                  sourceWorkspaceId: priorWorkspaceId,
+                  fileCount: recoveredReview.files.length,
+                  files: recoveredReview.files.map((f) => f.path),
+                }
+              : undefined,
           priorCost: priorCost
             ? {
                 likely_usd: priorCost.likely_usd,
@@ -194,6 +237,11 @@ export default function ChatPage() {
               }
             : undefined,
         };
+        if (hasRecoveredWs && recoveredReview) {
+          repoImportRef.current = recoveredReview;
+          setRepoImport(recoveredReview);
+          setPreferredOfficialType("IMPORT_MODERNIZE");
+        }
         setContinuationContext(context);
         setMessages([
           initialWelcomeMessage(),
@@ -201,8 +249,10 @@ export default function ChatPage() {
             id: makeId("pm-continue"),
             role: "pm",
             text:
-              `Continuing mission ${continueMissionId} (${missionName}) as a change order. ` +
-              "I loaded the prior output and the last factory quote so we can scope the delta before you accept a new SOW.",
+              hasRecoveredWs && recoveredReview
+                ? `Resuming mission ${continueMissionId} (${missionName}). I automatically recovered ${recoveredReview.files.length} working files already saved in the prior mission's Git workspace (along with the original specification) — your previous progress is preserved. Review the pre-filled request below and click Send to finish the remaining work.`
+                : `Continuing mission ${continueMissionId} (${missionName}) as a change order. ` +
+                  "I loaded the prior output and the last factory quote so we can scope the delta before you accept a new SOW.",
             ts: timestamp,
           },
         ]);
@@ -1001,6 +1051,12 @@ export default function ChatPage() {
                 output_folder: continuationContext.outputFolder,
                 artifact_refs: continuationContext.artifactRefs,
                 delivery_title: continuationContext.deliveryTitle,
+                ...(continuationContext.recoveredWorkspace
+                  ? {
+                      recovered_workspace_id: continuationContext.recoveredWorkspace.workspaceId,
+                      recovered_file_count: continuationContext.recoveredWorkspace.fileCount,
+                    }
+                  : {}),
               }
             : undefined,
           contract: {

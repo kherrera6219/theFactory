@@ -63,6 +63,21 @@ _FENCED_BLOCK_RE = re.compile(r"```[A-Za-z0-9_+-]*\r?\n([\s\S]*?)```")
 _JSON_CONTENT_FIELD_RE = re.compile(
     r'"(?:content|code|generated_code)"\s*:\s*"((?:\\.|[^"\\])*)"'
 )
+_LOOSE_JSON_CONTENT_FIELD_RE = re.compile(
+    r'"(?:content|generated_code|code)"\s*:\s*"([\s\S]+?)"\s*(?:,\s*"(?:filename|path|language|description|dependencies|usage_example|files)"|\s*\})',
+)
+_JSON_UNESCAPE_MAP = {
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    '"': '"',
+    "\\": "\\",
+}
+_JSON_UNESCAPE_RE = re.compile(r'\\([nrt"\\])')
+
+
+def _unescape_loose_json_string(raw: str) -> str:
+    return _JSON_UNESCAPE_RE.sub(lambda m: _JSON_UNESCAPE_MAP[m.group(1)], raw)
 
 
 def extract_recovered_file_content(raw_text: str, target_path: str = "") -> str | None:
@@ -80,16 +95,20 @@ def extract_recovered_file_content(raw_text: str, target_path: str = "") -> str 
         try:
             unescaped = json.loads(f'"{raw_escaped}"')
         except Exception:  # noqa: BLE001
-            unescaped = (
-                raw_escaped.replace("\\n", "\n")
-                .replace("\\t", "\t")
-                .replace('\\"', '"')
-                .replace("\\\\", "\\")
-            )
+            unescaped = _unescape_loose_json_string(raw_escaped)
         if len(unescaped) > len(best_json_body):
             best_json_body = unescaped
     if len(best_json_body.strip()) >= 100:
         return best_json_body
+    # 1b. Loose JSON field match when an unescaped inner quote (e.g. HTML attr
+    # inside a TS template literal) breaks strict string scanning.
+    best_loose_body = ""
+    for match in _LOOSE_JSON_CONTENT_FIELD_RE.finditer(text):
+        unescaped = _unescape_loose_json_string(match.group(1))
+        if len(unescaped) > len(best_loose_body):
+            best_loose_body = unescaped
+    if len(best_loose_body.strip()) >= 100:
+        return best_loose_body
     # 2. Try the largest markdown fenced code block
     fences = [m.group(1) for m in _FENCED_BLOCK_RE.finditer(text) if len(m.group(1).strip()) >= 100]
     if fences:

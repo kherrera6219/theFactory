@@ -397,6 +397,29 @@ export function artifactFilename(artifact: { manifest?: unknown; artifact_id: st
 }
 
 export function continuationPromptText(context: ContinuationContext): string {
+  const recovered = context.recoveredWorkspace;
+  if (recovered && recovered.fileCount > 0) {
+    const filePreview = recovered.files.slice(0, 40).join(", ");
+    const fileSuffix =
+      recovered.files.length > 40 ? `, ... (+${recovered.files.length - 40} more)` : "";
+    const isComplete = String(context.state || "").toUpperCase() === "COMPLETE";
+    const lines = [
+      `Continue work on existing mission ${context.missionId}.`,
+      `Recovered partial workspace: ${recovered.workspaceId} (${recovered.fileCount} files preserved from ${context.missionId}).`,
+      `Previous mission status: ${context.state}.`,
+      context.targetLanguage ? `Previous target language: ${context.targetLanguage}.` : null,
+      context.failureReason ? `Previous stop reason: ${context.failureReason}` : null,
+      `Already-built files (${recovered.fileCount}): ${filePreview}${fileSuffix}`,
+      context.priorPrompt && !isComplete
+        ? `Original mission specification:\n${context.priorPrompt.slice(0, 14_000)}`
+        : null,
+      isComplete
+        ? "Next change request:"
+        : `Next change request:\nFinish implementing the original specification above on top of the ${recovered.fileCount} already-built files in this workspace. Preserve existing working files and implement only the remaining missing modules, wiring, and tests.`,
+    ];
+    return lines.filter((line): line is string => Boolean(line)).join("\n");
+  }
+
   const artifactLines = context.artifactRefs.length > 0
     ? context.artifactRefs
         .slice(0, 8)
@@ -470,11 +493,17 @@ export function initialWelcomeMessage(): ChatMessage {
   };
 }
 
-/** Returns false when continuing a failed mission that produced no output folder or artifacts. */
+/** Returns false when continuing a failed mission that produced no output folder, artifacts, or recovered workspace. */
 export function hasRecoverableContinuationBaseline(
   continuationContext: ContinuationContext | null | undefined,
 ): boolean {
   if (!continuationContext) {
+    return true;
+  }
+  if (
+    continuationContext.recoveredWorkspace &&
+    continuationContext.recoveredWorkspace.fileCount > 0
+  ) {
     return true;
   }
   const hasOutput = Boolean(

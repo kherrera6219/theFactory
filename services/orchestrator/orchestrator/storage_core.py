@@ -284,3 +284,30 @@ def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
         "table_counts": table_counts,
         "retention_days_default": 90,
     }
+
+
+def _strip_nul_chars(value: Any) -> Any:
+    """Recursively strip actual NUL bytes (``\\x00``) before JSON serialization.
+
+    PostgreSQL ``jsonb`` rejects encoded NUL bytes (``\\u0000``), but calling
+    ``.replace("\\\\u0000", "")`` on the output of ``json.dumps`` corrupts
+    literal ``\\u0000`` inside source regexes (e.g. ``/[\\u0000-\\u001f]/g``
+    becomes invalid JSON escape ``\\-``).
+    """
+    if isinstance(value, str):
+        return value.replace("\x00", "") if "\x00" in value else value
+    if isinstance(value, dict):
+        return {
+            _strip_nul_chars(k): _strip_nul_chars(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_strip_nul_chars(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_nul_chars(item) for item in value)
+    return value
+
+
+def safe_pg_json_dumps(value: Any, **kwargs: Any) -> str:
+    """Serialize *value* for PostgreSQL ``json``/``jsonb`` without corrupting escapes."""
+    return json.dumps(_strip_nul_chars(value), **kwargs)

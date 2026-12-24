@@ -66,6 +66,15 @@ GEMINI_GROUNDING_ENABLED = (
     os.getenv("GEMINI_GROUNDING_ENABLED", "true").strip().lower()
     in {"1", "true", "yes"}
 )
+GEMINI_EXPLICIT_CACHE_ENABLED = os.getenv(
+    "GEMINI_EXPLICIT_CACHE_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+GEMINI_EXPLICIT_CACHE_MIN_CHARS = max(
+    4096, int(os.getenv("GEMINI_EXPLICIT_CACHE_MIN_CHARS", "16000"))
+)
+GEMINI_EXPLICIT_CACHE_TTL_SECONDS = max(
+    300, min(7200, int(os.getenv("GEMINI_EXPLICIT_CACHE_TTL_SECONDS", "1800")))
+)
 
 current_mission_id: ContextVar[str | None] = ContextVar("current_mission_id", default=None)
 current_settings: ContextVar[Any | None] = ContextVar("current_settings", default=None)

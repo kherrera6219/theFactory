@@ -287,5 +287,11 @@ FunctionEnd
       ; reinstall must find it or the old database can no longer be opened.
       DetailPrint "Kept application data in $R8 (configuration and secrets for your kept data)"
     ${EndIf}
+
+    ; Restore shell context so electron-builder's subsequent DeleteRegKey
+    ; SHELL_CONTEXT removes the HKLM uninstall key on all-users uninstalls.
+    ${If} $installMode == "all"
+      SetShellVarContext all
+    ${EndIf}
   ${endIf}
 !macroend
