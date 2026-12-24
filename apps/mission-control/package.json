@@ -1,8 +1,12 @@
 {
   "name": "mission-control",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kherrera6219/theFactory.git"
+  },
   "main": "dist/electron/electron/main.js",
   "scripts": {
     "tokens:sync": "node scripts/sync-design-tokens.mjs",
@@ -146,14 +150,14 @@
     "@types/yauzl": "^3.4.0",
     "@vitest/coverage-v8": "^5.1.2",
     "cross-env": "^7.0.3",
-    "electron": "^42.11.16",
+    "electron": "^45.8.2",
     "electron-builder": "^26.15.3",
     "esbuild": "0.28.2",
     "jsdom": "31.3.0",
     "openapi-typescript": "^7.13.0",
     "patch-package": "^8.0.1",
     "ts-node": "^10.9.2",
-    "typescript": "6.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }

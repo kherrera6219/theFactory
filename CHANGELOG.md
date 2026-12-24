@@ -6,6 +6,23 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-24
+
+### Added
+- **Post-Build Cross-Slice Gap Analysis (`docs/POST_BUILD_PREVIEW_PLAN.md`):** Added `services/orchestrator/orchestrator/gap_analysis.py` (`AGENT-59-INTEGRATION`, `AGENT-60-VALIDATOR`, `AGENT-50-REVIEWER`) combining universal truncation scans, cross-slice browser wiring checks, speculative `import.meta.glob` dynamic-discovery warnings, requirement-to-evidence validation, and live sweep defects into `gap_analysis_report.v1` with digest-chained `MISSION_GAP_ANALYSIS_COMPLETED` audit events.
+- **Dedicated Live Error & Debugging Sweep (UI + Non-UI):**
+  - Upgraded `deploy/sandbox-images/browser/visual-qc` and `visual_qc.py` to sweep up to 6 visible enabled UI controls (`interactionSweep`), record `deadClicks` and `errorSweepVerdict`, exit non-zero on uncaught sweep errors, and flag `needs_visual_repair` on `pageErrors`, `consoleErrors`, or `deadClicks`.
+  - Added `services/orchestrator/orchestrator/entrypoint_sweep.py` (`AGENT-10-TESTER`) running sandboxed boot/syntax smoke checks for non-UI Python, Node, Go, and Rust entrypoints strictly through `sandbox_exec.run_in_sandbox()`.
+  - Added 1 bounded automatic gap/sweep surgical repair pass in `phases_runtime.py` with functional-QC rollback and `MISSION_GAP_SWEEP_REPAIRED` audit events.
+- **Opt-In Post-Build Live App Preview & Gap Scorecard in Mission Control:**
+  - Added token-gated local preview session manager and API routes (`/api/local/preview`, `/api/local/preview/[token]/[missionId]/[[...asset]]`) with strict path traversal/dotfile blocking, root-relative HTML rewriting, runtime console bridge, and read-only opaque-iframe `Sec-Fetch-Site` exemption in `request-origin-guard.ts`.
+  - Added `LivePreviewPane.tsx` (sandboxed iframe without `allow-same-origin`, live runtime console drawer, reload/stop controls, and non-UI entrypoint sweep summary), **Preview App** / **Open Folder** buttons in `OutputHeader.tsx` & `/missions/output`, and the **Gap & Live Error Sweep** scorecard in `RequirementReceiptsPane.tsx`.
+
+### Fixed
+- **Universal truncation guard & full-workspace repair merge:** Extended `file_tree.detect_truncated_source()` with cross-format truncation-marker detection (`...[truncated]`, `[truncated at N]`), HTML `<style>`/`<script>`/`</html>` checks, CSS brace/comment checks, and `scan_bundle_truncation()`; extended `cross_file_check.check_browser_bundle()` to flag `truncated_file` and `missing_stylesheet_href`; hardened `rqca_repair.merge_repaired_files()` with `original_files`, `fallback_target_path`, headerless-reply refusal on multi-file trees, and truncated-replacement rejection across all 3 call sites in `phases_runtime.py`.
+- **Previous `v2.5.0` stabilization commits (`a7c9a197`):** NSIS `customUnInstall` `SetShellVarContext all` fix, single-file raw-slice recovery + loose JSON unescaping, explicit Gemini context-caching deduplication + unsupported-model backoff, automatic prior Git workspace resume on `?continueMissionId=<id>`, and PostgreSQL `jsonb` `safe_pg_json_dumps()` NUL stripping across all 10 write sites.
+- **CI, Release & Dependency Maintenance:** Fixed `ci.yml` SBOM `upload-release-assets: false` (`403` on tag pushes), switched `restore-full-readme.yml` to manual `workflow_dispatch` only, added `repository` metadata in `apps/mission-control/package.json` (fixes `electron-builder` `Cannot read properties of null (reading 'channel')`), excluded `dist` in `apps/mission-control/.dockerignore`, and applied Dependabot upgrades `electron` `42.11.16` → `^45.8.2` (#819) and `typescript` `6.0.2` → `7.1.2` (#821).
+
 ### Changed
 - **First-party licensing:** transitioned prospectively from MIT to PolyForm Noncommercial 1.0.0 (source-available), with separate commercial licensing available. Prior MIT grants and independent third-party licenses remain unchanged. Updated contributor agreement, package metadata, installer license source, and legal documentation.
 

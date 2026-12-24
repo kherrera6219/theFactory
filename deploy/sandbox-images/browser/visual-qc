@@ -327,28 +327,71 @@ async function main() {
       return { textLen: text.length, textSample: text.slice(0, 200), htmlLen, canvasCount: canvases.length, buttonCount: buttons.length, muteControlDetected };
     });
 
-    // Execute primary user journey interaction (Start / Play / Launch CTA + inputs + canvas click)
+    // Execute multi-control live error & debugging sweep (up to 6 visible enabled controls)
+    const MAX_SWEEP_CONTROLS = 6;
     const clickedLabels = [];
-    const ctaClicked = await page.evaluate(() => {
+    const interactionSweep = [];
+    const deadClicks = [];
+    const initialErrCount = pageErrors.length;
+
+    const candidateLabels = await page.evaluate((limit) => {
       const buttons = Array.from(document.querySelectorAll('button, [role="button"], a[href]'));
-      const target = buttons.find((el) => {
+      const seen = new Set();
+      const ordered = [];
+      for (const el of buttons) {
         const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0 || el.disabled) return false;
-        const txt = `${el.innerText || ''} ${el.getAttribute('aria-label') || ''}`.toLowerCase();
-        return /start|play|launch|begin|enter|new game|deploy|submit|continue/.test(txt);
-      }) || buttons.find((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && !el.disabled;
-      });
-      if (target) {
-        const label = (target.innerText || target.getAttribute('aria-label') || target.tagName).trim().slice(0, 60);
-        target.click();
-        return label;
+        if (rect.width <= 0 || rect.height <= 0 || el.disabled) continue;
+        const style = window.getComputedStyle(el);
+        if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity || '1') < 0.1) continue;
+        const label = (el.innerText || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (!label || seen.has(label)) continue;
+        seen.add(label);
+        const priority = /start|play|launch|begin|enter|new game|campaign|skirmish|tutorial|deploy|submit|continue|settings/i.test(label) ? 0 : 1;
+        ordered.push({ label, priority });
       }
-      return null;
-    });
-    if (ctaClicked) clickedLabels.push(ctaClicked);
-    await page.waitForTimeout(600);
+      ordered.sort((a, b) => a.priority - b.priority);
+      return ordered.slice(0, limit).map((item) => item.label);
+    }, MAX_SWEEP_CONTROLS);
+
+    for (const targetLabel of candidateLabels) {
+      const before = await page.evaluate(() => ({
+        htmlLen: document.body?.innerHTML?.length || 0,
+        textSample: (document.body?.innerText || '').trim().slice(0, 200),
+      }));
+      const prevPageErrs = pageErrors.length;
+      const prevConsoleErrs = consoleErrors.length;
+      const clicked = await page.evaluate((labelToClick) => {
+        const buttons = Array.from(document.querySelectorAll('button, [role="button"], a[href]'));
+        const target = buttons.find((el) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0 || el.disabled) return false;
+          const label = (el.innerText || el.getAttribute('aria-label') || el.id || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 60);
+          return label === labelToClick;
+        });
+        if (target) {
+          target.click();
+          return true;
+        }
+        return false;
+      }, targetLabel);
+      if (!clicked) continue;
+      clickedLabels.push(targetLabel);
+      await page.waitForTimeout(350);
+      const after = await page.evaluate(() => ({
+        htmlLen: document.body?.innerHTML?.length || 0,
+        textSample: (document.body?.innerText || '').trim().slice(0, 200),
+      }));
+      const newPageErrors = pageErrors.length - prevPageErrs;
+      const newConsoleErrors = consoleErrors.length - prevConsoleErrs;
+      const domChanged = after.htmlLen !== before.htmlLen || after.textSample !== before.textSample;
+      interactionSweep.push({ label: targetLabel, domChanged, newPageErrors, newConsoleErrors });
+      if (newPageErrors > 0) {
+        deadClicks.push(targetLabel);
+      }
+      // Once a primary CTA transitions cleanly into a new screen/canvas view, stop clicking menu buttons.
+      if (domChanged && newPageErrors === 0 && clickedLabels.length >= 2) break;
+    }
+
     await page.keyboard.press('Enter').catch(() => {});
     await page.keyboard.press('Space').catch(() => {});
     await page.keyboard.press('ArrowRight').catch(() => {});
@@ -359,7 +402,7 @@ async function main() {
         await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5).catch(() => {});
       }
     }
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(500);
 
     const activeBuf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false });
     const postMetrics = await page.evaluate(() => {
@@ -459,17 +502,32 @@ async function main() {
 
     const journeyChanged =
       clickedLabels.length > 0 &&
-      (postMetrics.htmlLen !== initialMetrics.htmlLen ||
+      (interactionSweep.some((entry) => entry.domChanged && entry.newPageErrors === 0) ||
+        postMetrics.htmlLen !== initialMetrics.htmlLen ||
         postMetrics.textSample !== initialMetrics.textSample ||
         !initialBuf.equals(activeBuf));
+
+    const newSweepErrors = pageErrors.length - initialErrCount;
+    if (clickedLabels.length > 0 && !journeyChanged && deadClicks.length === 0) {
+      deadClicks.push(...clickedLabels);
+    }
+    const errorSweepFailed =
+      pageErrors.length > 0 ||
+      consoleErrors.length > 0 ||
+      deadClicks.length > 0 ||
+      (clickedLabels.length > 0 && !journeyChanged);
+    const errorSweepVerdict = errorSweepFailed ? 'FAIL' : 'PASS';
+    const allClickedErrored =
+      interactionSweep.length > 0 && interactionSweep.every((entry) => entry.newPageErrors > 0);
 
     const audio = {
       ...(postMetrics.audio || {}),
       muteControlDetected: Boolean(initialMetrics.muteControlDetected || postMetrics.muteControlDetected),
     };
 
-    finish(pageErrors.length > 0 ? 1 : 0, {
+    finish((pageErrors.length > 0 || allClickedErrored || newSweepErrors > 0) ? 1 : 0, {
       verdict: pageErrors.length > 0 ? 'FAIL' : 'PASS',
+      errorSweepVerdict,
       page: pageRel,
       viewport: '1280x800',
       overflowPx: postMetrics.overflowPx,
@@ -479,6 +537,8 @@ async function main() {
       canvasNonBlank: postMetrics.canvasNonBlank,
       distinctColors: postMetrics.distinctColors,
       clickedLabels,
+      interactionSweep,
+      deadClicks,
       journeyChanged,
       consoleErrors: consoleErrors.slice(0, 10),
       pageErrors: pageErrors.slice(0, 10),

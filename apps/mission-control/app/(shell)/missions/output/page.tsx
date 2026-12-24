@@ -9,12 +9,17 @@ import { FileTreePane } from './components/FileTreePane';
 import { CodeViewerPane } from './components/CodeViewerPane';
 import { ArtifactMetaPane } from './components/ArtifactMetaPane';
 import { ComparisonReplayPane } from './components/ComparisonReplayPane';
+import { LivePreviewPane } from './components/LivePreviewPane';
 import { RequirementReceiptsPane } from './components/RequirementReceiptsPane';
 import { EmptyState, SystemMessage } from '../../../components/status';
 import {
   approveReviewArtifact,
   getMissionOutputFolderStatus,
+  openMissionOutputFolder,
+  startMissionPreview,
+  stopMissionPreview,
   type MissionOutputFolderStatus,
+  type MissionPreviewSession,
 } from '../../../lib/api-client';
 import { copyToClipboard } from '../../../lib/clipboard';
 
@@ -48,6 +53,9 @@ function OutputPageContent() {
   const [copiedPath, setCopiedPath] = useState(false);
 
   const [folderStatus, setFolderStatus] = useState<MissionOutputFolderStatus | null>(null);
+  const [previewSession, setPreviewSession] = useState<MissionPreviewSession | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
@@ -182,6 +190,39 @@ function OutputPageContent() {
     }
   }, [folderStatus]);
 
+  useEffect(() => {
+    if (!missionId) return;
+    return () => {
+      void stopMissionPreview(missionId).catch(() => {});
+    };
+  }, [missionId]);
+
+  const handleTogglePreview = useCallback(async () => {
+    if (!missionId) return;
+    setPreviewError(null);
+    if (previewSession) {
+      await stopMissionPreview(missionId).catch(() => {});
+      setPreviewSession(null);
+      return;
+    }
+    setPreviewLoading(true);
+    try {
+      const session = await startMissionPreview(missionId);
+      setPreviewSession(session);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'Unable to start app preview.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [missionId, previewSession]);
+
+  const handleOpenFolder = useCallback(() => {
+    if (!missionId) return;
+    void openMissionOutputFolder(missionId).catch((err) => {
+      setPreviewError(err instanceof Error ? err.message : 'Unable to open output folder.');
+    });
+  }, [missionId]);
+
   if (!missionId) {
     return (
       <div className="page shell-page">
@@ -228,7 +269,31 @@ function OutputPageContent() {
         accepted={accepted}
         accepting={accepting}
         onAccept={() => void handleAccept()}
+        canPreview={Boolean(folderStatus?.exists)}
+        previewActive={Boolean(previewSession)}
+        previewLoading={previewLoading}
+        onTogglePreview={() => void handleTogglePreview()}
+        canOpenFolder={Boolean(folderStatus?.exists && folderStatus.canOpenFolder)}
+        onOpenFolder={handleOpenFolder}
       />
+
+      {previewError && (
+        <div style={{ marginBottom: 'var(--space-4)' }}>
+          <SystemMessage tone="critical" title="Live preview error">
+            <p>{previewError}</p>
+          </SystemMessage>
+        </div>
+      )}
+
+      {previewSession && (
+        <LivePreviewPane
+          missionId={missionId}
+          mission={mission}
+          session={previewSession}
+          onStop={() => void handleTogglePreview()}
+          onOpenFolder={folderStatus?.canOpenFolder ? handleOpenFolder : undefined}
+        />
+      )}
 
       {acceptError && (
         <div style={{ marginBottom: 'var(--space-4)' }}>

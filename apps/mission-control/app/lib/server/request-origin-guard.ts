@@ -19,6 +19,7 @@
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const PREVIEW_ASSET_PATH_RE = /^\/api\/local\/preview\/[a-f0-9]{64}\/mission-[a-zA-Z0-9-]+(?:\/|$)/;
 
 export type GuardRequest = {
   method: string;
@@ -87,7 +88,10 @@ export function evaluateRequest(request: GuardRequest, env: GuardEnv): GuardDeci
       !request.pathname.startsWith("/api/") &&
       SAFE_METHODS.has(request.method.toUpperCase()) &&
       request.headers.get("sec-fetch-mode")?.toLowerCase() === "navigate";
-    if (!isPageNavigation) {
+    const isPreviewAssetRead =
+      SAFE_METHODS.has(request.method.toUpperCase()) &&
+      PREVIEW_ASSET_PATH_RE.test(request.pathname);
+    if (!isPageNavigation && !isPreviewAssetRead) {
       return { ok: false, status: 403, reason: "Cross-site request refused." };
     }
   }

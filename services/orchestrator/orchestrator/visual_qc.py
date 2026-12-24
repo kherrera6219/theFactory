@@ -255,7 +255,21 @@ async def capture_visual_audio_telemetry(
                         "canvasCount": int(parsed.get("canvasCount") or 0),
                         "canvasNonBlank": bool(parsed.get("canvasNonBlank")),
                         "distinctColors": int(parsed.get("distinctColors") or 0),
-                        "clickedLabels": list(parsed.get("clickedLabels") or [])[:5],
+                        "clickedLabels": list(parsed.get("clickedLabels") or [])[:6],
+                        "interactionSweep": list(parsed.get("interactionSweep") or [])[:6],
+                        "deadClicks": list(parsed.get("deadClicks") or [])[:6],
+                        "errorSweepVerdict": str(
+                            parsed.get("errorSweepVerdict")
+                            or (
+                                "FAIL"
+                                if (
+                                    parsed.get("pageErrors")
+                                    or parsed.get("consoleErrors")
+                                    or parsed.get("deadClicks")
+                                )
+                                else "PASS"
+                            )
+                        ).upper(),
                         "journeyChanged": bool(parsed.get("journeyChanged")),
                         "consoleErrors": list(parsed.get("consoleErrors") or [])[:10],
                         "pageErrors": list(parsed.get("pageErrors") or [])[:10],
@@ -391,7 +405,17 @@ def _deterministic_evaluation(
         if metrics.get("pageErrors"):
             layout_defects.append(f"Uncaught page errors during render: {metrics['pageErrors'][0]}")
             visual_score -= 25
-        if metrics.get("clickedLabels") and not metrics.get("journeyChanged"):
+        console_errs = metrics.get("consoleErrors") or []
+        if console_errs:
+            journey_findings.append(f"Console error(s) during live sweep: {str(console_errs[0])[:160]}")
+            ux_journey_score -= min(20, 8 * len(console_errs))
+        dead_clicks = metrics.get("deadClicks") or []
+        if dead_clicks:
+            journey_findings.append(
+                f"Dead/errored UI control(s) during live sweep: {', '.join(str(d) for d in dead_clicks[:4])}."
+            )
+            ux_journey_score -= 25
+        elif metrics.get("clickedLabels") and not metrics.get("journeyChanged"):
             journey_findings.append("Clicking primary CTA did not visibly update DOM/canvas state.")
             ux_journey_score -= 25
         elif not metrics.get("clickedLabels") and static_audit.get("has_canvas"):
@@ -444,6 +468,9 @@ def _deterministic_evaluation(
     needs_repair = bool(
         (telemetry.get("capture_mode") == "chromium_live" and int(metrics.get("canvasCount") or 0) > 0 and not metrics.get("canvasNonBlank"))
         or (int(metrics.get("overflowPx") or 0) > 32)
+        or bool(metrics.get("pageErrors"))
+        or bool(metrics.get("consoleErrors"))
+        or bool(metrics.get("deadClicks"))
         or (audio_verdict == "MISSING")
         or (modern and visual_score < 70)
         or (ux_journey_score < 70)

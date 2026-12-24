@@ -22,9 +22,12 @@ import posixpath
 import re
 from typing import Any
 
-from .file_tree import parse_file_tree
+from .file_tree import parse_file_tree, scan_bundle_truncation
 
 _SCRIPT_SRC_RE = re.compile(r"<script\b[^>]*\bsrc\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+_LINK_TAG_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+_REL_STYLESHEET_RE = re.compile(r"\brel\s*=\s*[\"'][^\"']*\bstylesheet\b[^\"']*[\"']", re.IGNORECASE)
+_HREF_ATTR_RE = re.compile(r"\bhref\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 _CALL_RE = re.compile(r"\.\s*([A-Za-z_$][\w$]*)\s*\(")
 _DEFINITION_RES = (
     # class / object-literal method:  name(args) {   async name(...) {   get name() {
@@ -313,6 +316,17 @@ def check_browser_bundle(bundle: str) -> list[dict[str, Any]]:
         return []
     findings: list[dict[str, Any]] = []
 
+    for trunc in scan_bundle_truncation(bundle):
+        findings.append({
+            "kind": "truncated_file",
+            "file": trunc["file"],
+            "line": 1,
+            "message": (
+                f"{trunc['file']} appears truncated or structurally broken "
+                f"({', '.join(trunc['issues'])})"
+            ),
+        })
+
     for page, html in pages.items():
         base = posixpath.dirname(page)
         for match in _SCRIPT_SRC_RE.finditer(html):
@@ -326,6 +340,24 @@ def check_browser_bundle(bundle: str) -> list[dict[str, Any]]:
                     "file": page,
                     "line": _line_of(html, match.start()),
                     "message": f"{page} loads <script src=\"{src}\"> but the bundle has no {resolved}",
+                })
+        for link_match in _LINK_TAG_RE.finditer(html):
+            tag = link_match.group(0)
+            if not _REL_STYLESHEET_RE.search(tag):
+                continue
+            href_match = _HREF_ATTR_RE.search(tag)
+            if not href_match:
+                continue
+            href = href_match.group(1).split("?")[0].split("#")[0].strip()
+            if not href or re.match(r"^(?:[a-z]+:)?//", href, re.IGNORECASE) or href.startswith("data:"):
+                continue
+            resolved = posixpath.normpath(posixpath.join(base, href.lstrip("/")))
+            if resolved not in files:
+                findings.append({
+                    "kind": "missing_stylesheet_href",
+                    "file": page,
+                    "line": _line_of(html, link_match.start()),
+                    "message": f"{page} loads stylesheet <link href=\"{href}\"> but the bundle has no {resolved}",
                 })
 
     defined: dict[str, str] = {}

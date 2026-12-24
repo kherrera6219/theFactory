@@ -1,10 +1,6 @@
 name: restore-full-readme
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/restore-full-readme.yml"
-      - "scripts/restore_full_readme.py"
 permissions:
   contents: write
 jobs:

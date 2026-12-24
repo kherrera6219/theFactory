@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.23
-Last updated: 2026-12-23
+Document version: 2026.12.24
+Last updated: 2026-12-24
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -19,7 +19,21 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-23) - `v2.5.0` Stabilization, Live Bug Closure, Knowledge Lake Verification & New-Chat Handoff
+## Start here (2026-12-24) - `v2.6.0`: Post-Build Gap Analysis, Live Error Sweep, Opt-In App Preview & CI/Dependabot Closure
+
+Use this section as the clean entry point on **`v2.6.0`**.
+
+- **Phases 1–3 of [`docs/POST_BUILD_PREVIEW_PLAN.md`](POST_BUILD_PREVIEW_PLAN.md) shipped:**
+  - Universal truncation guard (`file_tree.py`: truncation markers across all file types, HTML/CSS completeness, `scan_bundle_truncation`) and `cross_file_check.py` `truncated_file` / `missing_stylesheet_href` checks.
+  - Full-workspace `rqca_repair.merge_repaired_files()` hardening (`original_files`, `fallback_target_path`, headerless refusal, truncated-replacement rejection) wired across all 3 call sites in `phases_runtime.py`.
+  - Cross-Slice Gap Analysis (`gap_analysis.py`), multi-control Chromium live error & debugging sweep (`deploy/sandbox-images/browser/visual-qc`, `visual_qc.py`), sandboxed non-UI entrypoint sweep (`entrypoint_sweep.py`), and 1 bounded automatic gap/sweep repair pass with functional-QC rollback.
+  - Mission Control **Gap & Live Error Sweep** scorecard (`RequirementReceiptsPane.tsx`) and opt-in token-gated **Live App Preview** (`LivePreviewPane.tsx`, `/api/local/preview`, sandboxed iframe without `allow-same-origin`, live runtime console drawer, **Open Folder** action).
+- **Previously committed in `a7c9a197`:** NSIS uninstall `SetShellVarContext all` fix, raw-slice recovery + loose JSON unescaping, explicit Gemini context caching backoff, automatic partial-workspace resume on `?continueMissionId=<id>`, and `safe_pg_json_dumps()` NUL stripping across all 10 PG `jsonb` sites.
+- **CI & Dependabot fixes:** `ci.yml` SBOM `upload-release-assets: false`, `restore-full-readme.yml` manual `workflow_dispatch` only, `package.json` `repository` field for Electron release builds, `apps/mission-control/.dockerignore` excluding `dist`, and Dependabot upgrades `electron@^45.8.2` (#819) & `typescript@7.1.2` (#821).
+- **Version bumped to `2.6.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `README.md`, `CHANGELOG.md`, and `AGENTS.md`.
+- **Remaining follow-up:** Remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml` once `pillow>=13.1.0` releases on PyPI (currently `13.0.0` is latest).
+
+## Earlier (2026-12-23) - `v2.5.0` Stabilization, Live Bug Closure, Knowledge Lake Verification & New-Chat Handoff
 
 Use this section as the clean entry point when starting a new chat on **`v2.5.0`** (`HEAD` synced with `origin/main` at `dbf115c5` plus the accompanying handoff/CI-fix commit).
 

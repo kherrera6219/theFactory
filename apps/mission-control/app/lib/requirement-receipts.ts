@@ -225,3 +225,88 @@ export function buildRequirementReceipts(
     blockReason: blockInfo ? `${blockInfo.gate}: ${blockInfo.reason}` : null,
   };
 }
+
+export type GapAndSweepSummary = {
+  gapVerdict: string | null;
+  filesScanned: number;
+  blockingCount: number;
+  warningCount: number;
+  truncationCount: number;
+  crossSliceCount: number;
+  gapSummary: string | null;
+  sweepMode: "web" | "non_ui" | null;
+  sweepVerdict: string | null;
+  pageErrorCount: number;
+  consoleErrorCount: number;
+  deadClickCount: number;
+  controlsSwept: number;
+  entrypoint: string | null;
+  entrypointExitCode: number | null;
+  findings: string[];
+};
+
+export function extractGapAndSweepSummary(
+  mission: MissionRecord | null,
+): GapAndSweepSummary | null {
+  const meta = asRecord(mission?.metadata);
+  if (!meta) return null;
+  const gap = asRecord(meta.gap_analysis_report);
+  const sweep = asRecord(meta.error_sweep_report);
+  const entry = asRecord(meta.entrypoint_sweep_report);
+  if (!gap && !sweep && !entry) return null;
+
+  const counts = asRecord(gap?.counts);
+  const blockingGaps = Array.isArray(gap?.blocking_gaps) ? gap.blocking_gaps : [];
+  const findings: string[] = [];
+  for (const raw of blockingGaps) {
+    const rec = asRecord(raw);
+    const msg = typeof rec?.message === "string" ? rec.message.trim() : "";
+    if (msg && findings.length < 4) findings.push(msg);
+  }
+  const pageErrors = asStringArray(sweep?.pageErrors);
+  const consoleErrors = asStringArray(sweep?.consoleErrors);
+  const deadClicks = asStringArray(sweep?.deadClicks);
+  const interactionSweep = Array.isArray(sweep?.interactionSweep) ? sweep.interactionSweep : [];
+  if (findings.length === 0) {
+    for (const err of pageErrors) {
+      if (findings.length < 4) findings.push(err);
+    }
+    for (const tb of asStringArray(entry?.tracebacks)) {
+      if (findings.length < 4) findings.push(tb);
+    }
+  }
+
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : 0;
+  const numOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+
+  let sweepMode: "web" | "non_ui" | null = null;
+  let sweepVerdict: string | null = null;
+  if (sweep) {
+    sweepMode = "web";
+    sweepVerdict = typeof sweep.verdict === "string" ? sweep.verdict.toUpperCase() : null;
+  } else if (entry) {
+    sweepMode = "non_ui";
+    sweepVerdict = typeof entry.verdict === "string" ? entry.verdict.toUpperCase() : null;
+  }
+
+  return {
+    gapVerdict: typeof gap?.verdict === "string" ? gap.verdict.toUpperCase() : null,
+    filesScanned: num(counts?.files_scanned),
+    blockingCount: num(counts?.blocking),
+    warningCount: num(counts?.warnings),
+    truncationCount: num(counts?.truncation),
+    crossSliceCount: num(counts?.cross_slice_wiring),
+    gapSummary: typeof gap?.summary === "string" ? gap.summary : null,
+    sweepMode,
+    sweepVerdict,
+    pageErrorCount: pageErrors.length,
+    consoleErrorCount: consoleErrors.length,
+    deadClickCount: deadClicks.length,
+    controlsSwept: interactionSweep.length,
+    entrypoint: typeof entry?.entrypoint === "string" ? entry.entrypoint : null,
+    entrypointExitCode: numOrNull(entry?.exit_code),
+    findings,
+  };
+}

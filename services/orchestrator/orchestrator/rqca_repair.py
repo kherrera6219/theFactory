@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 from typing import Any
 
 from .cross_file_check import build_bundle_symbol_index
-from .file_tree import parse_file_tree, sanitize_rel_path, serialize_file_tree
+from .file_tree import (
+    detect_truncated_source,
+    parse_file_tree,
+    sanitize_rel_path,
+    serialize_file_tree,
+)
+
+LOGGER = logging.getLogger(__name__)
 
 _HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _TEMP_PATH_RE = re.compile(r"/(?:tmp|var/folders)/[A-Za-z0-9_./-]+")
@@ -373,12 +381,80 @@ def _is_test_file_path(rel_path: str) -> bool:
     )
 
 
-def merge_repaired_files(original_code: str, repaired_code: str) -> str:
-    """Merge a partial or full multi-file repair bundle back into the original file tree."""
-    orig_files = parse_file_tree(original_code)
+def _normalize_original_files(
+    original_code: str,
+    original_files: list[dict[str, str]] | None,
+) -> list[dict[str, str]]:
+    parsed = parse_file_tree(original_code)
+    if parsed:
+        return parsed
+    if not original_files:
+        return []
+    rebuilt: list[dict[str, str]] = []
+    for item in original_files:
+        if not isinstance(item, dict):
+            continue
+        raw_path = str(item.get("path") or "").strip()
+        if not raw_path:
+            continue
+        rebuilt.append(
+            {
+                "path": sanitize_rel_path(raw_path),
+                "content": str(item.get("content") or ""),
+            }
+        )
+    return rebuilt
+
+
+def _has_truncation_marker(path: str, content: str) -> bool:
+    return "contains_truncation_marker" in detect_truncated_source(path, content)
+
+
+def merge_repaired_files(
+    original_code: str,
+    repaired_code: str,
+    *,
+    original_files: list[dict[str, str]] | None = None,
+    fallback_target_path: str | None = None,
+) -> str:
+    """Merge a partial or full multi-file repair bundle back into the original file tree.
+
+    Refuses to clobber a multi-file baseline when a repair reply omits ``## FILE``
+    headers or emits truncated replacement content containing truncation markers.
+    """
+    orig_files = _normalize_original_files(original_code, original_files)
     rep_files = parse_file_tree(repaired_code)
-    if not orig_files or not rep_files:
+    if not orig_files:
         return repaired_code
+
+    if not rep_files:
+        if len(orig_files) == 1:
+            only_path = sanitize_rel_path(orig_files[0]["path"])
+            if repaired_code.strip() and not _has_truncation_marker(only_path, repaired_code):
+                return serialize_file_tree([{"path": only_path, "content": repaired_code}])
+            LOGGER.warning(
+                "merge_repaired_files: refusing empty/truncated replacement for %s",
+                only_path,
+            )
+            return serialize_file_tree(orig_files)
+
+        target_norm = sanitize_rel_path(fallback_target_path) if fallback_target_path else ""
+        orig_paths = {sanitize_rel_path(item["path"]) for item in orig_files}
+        if (
+            target_norm
+            and target_norm in orig_paths
+            and not _is_test_file_path(target_norm)
+            and repaired_code.strip()
+            and not _has_truncation_marker(target_norm, repaired_code)
+        ):
+            rep_files = [{"path": target_norm, "content": repaired_code}]
+        else:
+            LOGGER.warning(
+                "merge_repaired_files: refusing headerless repair reply against %d-file baseline (target=%r)",
+                len(orig_files),
+                fallback_target_path,
+            )
+            return serialize_file_tree(orig_files)
 
     rep_by_path = {sanitize_rel_path(item["path"]): item["content"] for item in rep_files}
     merged: list[dict[str, str]] = []
@@ -388,7 +464,15 @@ def merge_repaired_files(original_code: str, repaired_code: str) -> str:
         norm_path = sanitize_rel_path(item["path"])
         seen.add(norm_path)
         if norm_path in rep_by_path and not _is_test_file_path(norm_path):
-            merged.append({"path": norm_path, "content": rep_by_path[norm_path]})
+            rep_content = rep_by_path[norm_path]
+            if _has_truncation_marker(norm_path, rep_content):
+                LOGGER.warning(
+                    "merge_repaired_files: keeping original %s because repair contains truncation marker",
+                    norm_path,
+                )
+                merged.append({"path": norm_path, "content": item["content"]})
+            else:
+                merged.append({"path": norm_path, "content": rep_content})
         else:
             merged.append({"path": norm_path, "content": item["content"]})
 
@@ -396,6 +480,13 @@ def merge_repaired_files(original_code: str, repaired_code: str) -> str:
         norm_path = sanitize_rel_path(item["path"])
         if norm_path not in seen:
             seen.add(norm_path)
-            merged.append({"path": norm_path, "content": item["content"]})
+            rep_content = item["content"]
+            if _has_truncation_marker(norm_path, rep_content):
+                LOGGER.warning(
+                    "merge_repaired_files: skipping new repaired file %s containing truncation marker",
+                    norm_path,
+                )
+                continue
+            merged.append({"path": norm_path, "content": rep_content})
 
     return serialize_file_tree(merged)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildRequirementReceipts } from "./requirement-receipts";
+import { buildRequirementReceipts, extractGapAndSweepSummary } from "./requirement-receipts";
 import type { MissionChainTrace, MissionRecord } from "./types";
 
 function makeMission(overrides: Partial<MissionRecord> = {}): MissionRecord {
@@ -82,6 +82,50 @@ describe("buildRequirementReceipts", () => {
     expect(summary.gates.behavioural.tone).toBe("healthy");
     expect(summary.items).toHaveLength(2);
     expect(summary.items.every((item) => item.status === "verified")).toBe(true);
+  });
+
+  it("extracts gap analysis, web error sweep, and non-UI entrypoint sweep summaries", () => {
+    const webMission = makeMission({
+      metadata: {
+        gap_analysis_report: {
+          verdict: "FAIL",
+          counts: { files_scanned: 66, blocking: 3, warnings: 2, truncation: 1, cross_slice_wiring: 1 },
+          blocking_gaps: [{ message: "index.html is truncated" }],
+          summary: "Gap analysis FAIL",
+        },
+        error_sweep_report: {
+          verdict: "FAIL",
+          pageErrors: ["TypeError: boom"],
+          consoleErrors: ["404"],
+          deadClicks: ["Start"],
+          interactionSweep: [{ label: "Start" }],
+        },
+      },
+    });
+    const webSummary = extractGapAndSweepSummary(webMission);
+    expect(webSummary).not.toBeNull();
+    expect(webSummary?.gapVerdict).toBe("FAIL");
+    expect(webSummary?.truncationCount).toBe(1);
+    expect(webSummary?.sweepMode).toBe("web");
+    expect(webSummary?.pageErrorCount).toBe(1);
+    expect(webSummary?.deadClickCount).toBe(1);
+    expect(webSummary?.findings[0]).toBe("index.html is truncated");
+
+    const cliMission = makeMission({
+      metadata: {
+        entrypoint_sweep_report: {
+          verdict: "FAIL",
+          entrypoint: "main.py",
+          exit_code: 1,
+          tracebacks: ["SyntaxError: invalid syntax"],
+        },
+      },
+    });
+    const cliSummary = extractGapAndSweepSummary(cliMission);
+    expect(cliSummary?.sweepMode).toBe("non_ui");
+    expect(cliSummary?.entrypoint).toBe("main.py");
+    expect(cliSummary?.entrypointExitCode).toBe(1);
+    expect(cliSummary?.findings[0]).toBe("SyntaxError: invalid syntax");
   });
 
   it("marks requirements blocked when completion gate parked mission", () => {

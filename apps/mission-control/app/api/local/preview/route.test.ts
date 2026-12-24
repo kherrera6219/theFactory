@@ -1,0 +1,146 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { evaluateRequest } from "../../../lib/server/request-origin-guard";
+import { clearAllPreviewSessionsForTest } from "../_lib/preview-sessions";
+import { DELETE, GET as GET_SESSION, POST } from "./route";
+import { GET as GET_ASSET } from "./[token]/[missionId]/[[...asset]]/route";
+
+describe("local preview session API & asset serving", () => {
+  const prevOutputRoot = process.env.MISSION_OUTPUT_ROOT;
+  const prevBypass = process.env.OPERATOR_SESSION_BYPASS;
+  let tempRoot = "";
+  const missionId = "mission-preview-test-1";
+
+  beforeEach(() => {
+    clearAllPreviewSessionsForTest();
+    tempRoot = mkdtempSync(path.join(os.tmpdir(), "tf-preview-"));
+    const distDir = path.join(tempRoot, missionId, "dist");
+    mkdirSync(path.join(distDir, "assets"), { recursive: true });
+    writeFileSync(
+      path.join(distDir, "index.html"),
+      '<!DOCTYPE html><html><head><script type="module" src="/assets/app.js"></script></head><body><div id="ok">Hi</div></body></html>',
+      "utf8",
+    );
+    writeFileSync(path.join(distDir, "assets", "app.js"), "console.log('boot');", "utf8");
+    writeFileSync(path.join(tempRoot, missionId, ".env"), "SECRET=nope", "utf8");
+    process.env.MISSION_OUTPUT_ROOT = tempRoot;
+    process.env.OPERATOR_SESSION_BYPASS = "true";
+  });
+
+  afterEach(() => {
+    clearAllPreviewSessionsForTest();
+    if (prevOutputRoot === undefined) delete process.env.MISSION_OUTPUT_ROOT;
+    else process.env.MISSION_OUTPUT_ROOT = prevOutputRoot;
+    if (prevBypass === undefined) delete process.env.OPERATOR_SESSION_BYPASS;
+    else process.env.OPERATOR_SESSION_BYPASS = prevBypass;
+    if (tempRoot) rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it("starts, serves rewritten HTML/assets, blocks dotfiles/traversal, and revokes sessions", async () => {
+    const startReq = new NextRequest("http://127.0.0.1:3100/api/local/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ missionId }),
+    });
+    const startRes = await POST(startReq);
+    expect(startRes.status).toBe(200);
+    const session = (await startRes.json()) as {
+      sessionId: string;
+      mode: string;
+      hasDistBuild: boolean;
+      entryUrl: string;
+    };
+    expect(session.mode).toBe("web");
+    expect(session.hasDistBuild).toBe(true);
+    const match = session.entryUrl.match(/^\/api\/local\/preview\/([a-f0-9]{64})\/([^/]+)\/(.+)$/);
+    expect(match).not.toBeNull();
+    const token = match![1];
+
+    // GET session status reports active session
+    const statusRes = await GET_SESSION(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview?missionId=${missionId}`),
+    );
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as { active: { sessionId: string } | null };
+    expect(statusBody.active?.sessionId).toBe(session.sessionId);
+
+    // Asset route serves rewritten index.html with console bridge and CSP
+    const htmlRes = await GET_ASSET(new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`), {
+      params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
+    });
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("content-type")).toContain("text/html");
+    expect(htmlRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    const htmlText = await htmlRes.text();
+    expect(htmlText).toContain(`/api/local/preview/${token}/${missionId}/assets/app.js`);
+    expect(htmlText).toContain("thefactory-preview");
+
+    // Serves bundled JS asset
+    const jsRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/assets/app.js`),
+      { params: Promise.resolve({ token, missionId, asset: ["assets", "app.js"] }) },
+    );
+    expect(jsRes.status).toBe(200);
+    expect(await jsRes.text()).toBe("console.log('boot');");
+
+    // Blocks traversal and dotfiles
+    const travRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/../.env`),
+      { params: Promise.resolve({ token, missionId, asset: ["..", ".env"] }) },
+    );
+    expect(travRes.status).toBe(403);
+
+    const dotRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/.env`),
+      { params: Promise.resolve({ token, missionId, asset: [".env"] }) },
+    );
+    expect(dotRes.status).toBe(403);
+
+    // Stops session -> subsequent read returns 404
+    const delRes = await DELETE(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview?missionId=${missionId}`, {
+        method: "DELETE",
+      }),
+    );
+    expect(delRes.status).toBe(200);
+    const revokedRes = await GET_ASSET(new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`), {
+      params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
+    });
+    expect(revokedRes.status).toBe(404);
+  });
+
+  it("origin guard allows GET only for valid 64-hex preview token paths from opaque iframe", () => {
+    const token = "a".repeat(64);
+    const env = { bypassActive: true, allowedHosts: new Set<string>() };
+    const headers = new Headers({ host: "127.0.0.1:3100", "sec-fetch-site": "cross-site" });
+
+    expect(
+      evaluateRequest(
+        { method: "GET", pathname: `/api/local/preview/${token}/mission-123/index.html`, headers },
+        env,
+      ).ok,
+    ).toBe(true);
+
+    // Non-GET or missing token stays refused
+    expect(
+      evaluateRequest(
+        { method: "POST", pathname: `/api/local/preview/${token}/mission-123/index.html`, headers },
+        env,
+      ).ok,
+    ).toBe(false);
+    expect(
+      evaluateRequest({ method: "POST", pathname: "/api/local/preview", headers }, env).ok,
+    ).toBe(false);
+    expect(
+      evaluateRequest({ method: "GET", pathname: "/api/local/preview/not-a-token/mission-123", headers }, env).ok,
+    ).toBe(false);
+    expect(
+      evaluateRequest({ method: "GET", pathname: "/api/vault", headers }, env).ok,
+    ).toBe(false);
+  });
+});

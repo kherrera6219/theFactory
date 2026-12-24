@@ -36,10 +36,79 @@ def _apply_content_ceiling(path: str, content: str) -> str:
 
 
 _BRACE_LANG_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php")
+_TRUNCATION_MARKER_RE = re.compile(
+    r"(?:\.\.\.\s*\[truncated\]|\[truncated\s+at\s+\d+)",
+    re.IGNORECASE,
+)
+_HTML_OPEN_STYLE_RE = re.compile(r"<style\b[^>]*>", re.IGNORECASE)
+_HTML_CLOSE_STYLE_RE = re.compile(r"</style\s*>", re.IGNORECASE)
+_HTML_OPEN_SCRIPT_RE = re.compile(r"<script\b[^>]*>", re.IGNORECASE)
+_HTML_CLOSE_SCRIPT_RE = re.compile(r"</script\s*>", re.IGNORECASE)
 _TRAILING_INCOMPLETE_RE = re.compile(
     r"(?:\b(?:const|let|var|return|import|export|if|else|for|while|new|typeof|await|yield)\s*|"
     r"[,(+\-*/&|=?:]|=>|\.\s*)$"
 )
+
+
+def _check_html_completeness(stripped: str) -> list[str]:
+    issues: list[str] = []
+    lower = stripped.lower()
+    open_styles = len(_HTML_OPEN_STYLE_RE.findall(stripped))
+    close_styles = len(_HTML_CLOSE_STYLE_RE.findall(stripped))
+    if open_styles > close_styles:
+        issues.append(f"unclosed_style_tag:{open_styles - close_styles}")
+    open_scripts = len(_HTML_OPEN_SCRIPT_RE.findall(stripped))
+    close_scripts = len(_HTML_CLOSE_SCRIPT_RE.findall(stripped))
+    if open_scripts > close_scripts:
+        issues.append(f"unclosed_script_tag:{open_scripts - close_scripts}")
+    if ("<!doctype" in lower or "<html" in lower) and "</html>" not in lower and "</body>" not in lower:
+        issues.append("missing_closing_html_tag")
+    return issues
+
+
+def _check_css_completeness(stripped: str) -> list[str]:
+    issues: list[str] = []
+    brace = 0
+    in_str: str | None = None
+    in_block_comment = False
+    escaped = False
+    i = 0
+    n = len(stripped)
+    while i < n:
+        ch = stripped[i]
+        nxt = stripped[i + 1] if i + 1 < n else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace -= 1
+        i += 1
+    if in_block_comment:
+        issues.append("unclosed_block_comment")
+    if brace != 0:
+        issues.append(f"unbalanced_css_braces:{brace}")
+    return issues
 
 
 def detect_truncated_source(path: str, content: str) -> list[str]:
@@ -51,7 +120,15 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
         return ["empty_file"]
     if _REDACTED_PLACEHOLDER_MARKER in text:
         issues.append("contains_redacted_placeholder")
+    if _TRUNCATION_MARKER_RE.search(text):
+        issues.append("contains_truncation_marker")
     lower_path = str(path or "").lower()
+    if lower_path.endswith((".html", ".htm")):
+        issues.extend(_check_html_completeness(stripped))
+        return issues
+    if lower_path.endswith(".css"):
+        issues.extend(_check_css_completeness(stripped))
+        return issues
     if not lower_path.endswith(_BRACE_LANG_EXTS):
         if lower_path.endswith(".json"):
             import json as _json
@@ -135,6 +212,25 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
     if last_line and not last_line.startswith(("//", "/*", "*")) and _TRAILING_INCOMPLETE_RE.search(last_line):
         issues.append(f"abrupt_eof:{last_line[-40:]}")
     return issues
+
+
+def scan_bundle_truncation(source: str | list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Run ``detect_truncated_source`` across every file in a bundle string or file list."""
+    if isinstance(source, list):
+        entries = [
+            {"path": str(item.get("path") or ""), "content": str(item.get("content") or "")}
+            for item in source
+            if isinstance(item, dict) and str(item.get("path") or "").strip()
+        ]
+    else:
+        entries = parse_file_tree(str(source or ""))
+    findings: list[dict[str, Any]] = []
+    for entry in entries:
+        file_path = entry["path"]
+        issues = detect_truncated_source(file_path, entry["content"])
+        if issues:
+            findings.append({"file": file_path, "issues": issues})
+    return findings
 
 
 def sanitize_rel_path(path: Any) -> str:

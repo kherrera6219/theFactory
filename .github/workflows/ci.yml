@@ -407,6 +407,7 @@ jobs:
           path: .
           output-file: sbom.spdx.json
           format: spdx-json
+          upload-release-assets: false
 
       # 2026 best practice: generate both SPDX and CycloneDX formats (SLSA compliance)
       - name: Generate SBOM (CycloneDX JSON)
@@ -415,6 +416,7 @@ jobs:
           path: .
           output-file: sbom.cdx.json
           format: cyclonedx-json
+          upload-release-assets: false
 
       - name: Upload SBOM
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

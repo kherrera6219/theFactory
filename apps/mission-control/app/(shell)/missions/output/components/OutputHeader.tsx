@@ -22,11 +22,17 @@ interface OutputHeaderProps {
   accepted: boolean;
   accepting: boolean;
   onAccept: () => void;
+  canPreview?: boolean;
+  previewActive?: boolean;
+  previewLoading?: boolean;
+  onTogglePreview?: () => void;
+  canOpenFolder?: boolean;
+  onOpenFolder?: () => void;
 }
 
 /**
  * Top bar for the Output page.
- * Shows: Back link | Mission name + state badge | Download Raw & Download ZIP anchors | Copy button.
+ * Shows: Back link | Mission name + state badge | Preview / Open Folder / Downloads / Copy button.
  */
 export function OutputHeader({
   missionId,
@@ -38,6 +44,12 @@ export function OutputHeader({
   accepted,
   accepting,
   onAccept,
+  canPreview = false,
+  previewActive = false,
+  previewLoading = false,
+  onTogglePreview,
+  canOpenFolder = false,
+  onOpenFolder,
 }: OutputHeaderProps) {
   const displayName = mission ? missionTitle(mission) : 'Mission Output';
 
@@ -155,6 +167,29 @@ export function OutputHeader({
             }}
           >
             {accepting ? 'Accepting...' : 'Accept Code'}
+          </button>
+        )}
+        {canPreview && onTogglePreview && (
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
+            onClick={onTogglePreview}
+            disabled={previewLoading}
+            aria-label={previewActive ? 'Stop live app preview' : 'Preview generated app'}
+          >
+            {previewLoading ? 'Starting...' : previewActive ? 'Stop Preview' : 'Preview App'}
+          </button>
+        )}
+        {canOpenFolder && onOpenFolder && (
+          <button
+            type="button"
+            className="secondary-button"
+            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
+            onClick={onOpenFolder}
+            aria-label="Open output folder in Explorer"
+          >
+            Open Folder
           </button>
         )}
         {generatedCodeArtifact && (

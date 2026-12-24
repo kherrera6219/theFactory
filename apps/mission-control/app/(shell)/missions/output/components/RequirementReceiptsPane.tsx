@@ -5,6 +5,7 @@ import Link from 'next/link';
 
 import {
   buildRequirementReceipts,
+  extractGapAndSweepSummary,
   type GateTone,
   type ReceiptStatus,
 } from '../../../../lib/requirement-receipts';
@@ -157,6 +158,7 @@ export function RequirementReceiptsPane({
   const receipts = buildRequirementReceipts(mission, chainTrace);
   const experience = extractVisualAudioSummary(mission);
   const governance = extractGovernanceSummary(mission);
+  const gapSweep = extractGapAndSweepSummary(mission);
 
   if (loading && !mission && !chainTrace) {
     return (
@@ -631,6 +633,80 @@ export function RequirementReceiptsPane({
             </div>
           );
         })()}
+
+        {gapSweep && (
+          <div
+            data-testid="gap-and-error-sweep-card"
+            style={{
+              border: '1px solid var(--color-border)',
+              borderRadius: '6px',
+              padding: '0.55rem 0.65rem',
+              background: 'rgba(148, 163, 184, 0.04)',
+              display: 'grid',
+              gap: '0.35rem',
+              fontSize: '0.72rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '0.76rem' }}>Gap &amp; Live Error Sweep</strong>
+              <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                {gapSweep.gapVerdict && (
+                  <span
+                    style={{
+                      border: '1px solid var(--color-border)',
+                      borderRadius: '999px',
+                      padding: '0.08rem 0.45rem',
+                      fontWeight: 600,
+                      color: verdictColor(gapSweep.gapVerdict),
+                    }}
+                  >
+                    Gap: {gapSweep.gapVerdict}
+                  </span>
+                )}
+                {gapSweep.sweepVerdict && (
+                  <span
+                    style={{
+                      border: '1px solid var(--color-border)',
+                      borderRadius: '999px',
+                      padding: '0.08rem 0.45rem',
+                      fontWeight: 600,
+                      color: verdictColor(gapSweep.sweepVerdict),
+                    }}
+                  >
+                    {gapSweep.sweepMode === 'non_ui' ? 'Entrypoint' : 'Error Sweep'}: {gapSweep.sweepVerdict}
+                  </span>
+                )}
+              </div>
+            </div>
+            {gapSweep.gapVerdict && (
+              <div style={{ color: 'var(--color-text-muted)' }}>
+                {gapSweep.filesScanned} file(s) · {gapSweep.blockingCount} blocking · {gapSweep.warningCount} warning(s)
+                {gapSweep.truncationCount > 0 ? ` · ${gapSweep.truncationCount} truncated` : ''}
+                {gapSweep.crossSliceCount > 0 ? ` · ${gapSweep.crossSliceCount} seam gap(s)` : ''}
+              </div>
+            )}
+            {gapSweep.sweepMode === 'web' && (
+              <div style={{ color: 'var(--color-text-muted)' }}>
+                {gapSweep.controlsSwept} control(s) swept · {gapSweep.pageErrorCount} page error(s) · {gapSweep.consoleErrorCount} console error(s) · {gapSweep.deadClickCount} dead click(s)
+              </div>
+            )}
+            {gapSweep.sweepMode === 'non_ui' && gapSweep.entrypoint && (
+              <div style={{ color: 'var(--color-text-muted)' }}>
+                Entrypoint <code>{gapSweep.entrypoint}</code>
+                {gapSweep.entrypointExitCode !== null ? ` · exit ${gapSweep.entrypointExitCode}` : ''}
+              </div>
+            )}
+            {gapSweep.findings.length > 0 && (
+              <ul style={{ margin: '0.15rem 0 0', paddingLeft: '1rem', color: '#f87171', display: 'grid', gap: '0.15rem' }}>
+                {gapSweep.findings.map((msg, idx) => (
+                  <li key={`gap-finding-${idx}`} style={{ wordBreak: 'break-word' }}>
+                    {msg}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', paddingTop: '0.2rem' }}>
           {receipts.blocked ? (

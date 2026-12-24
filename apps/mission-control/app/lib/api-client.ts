@@ -1118,3 +1118,34 @@ export async function uploadKnowledgePack(body: {
     body: JSON.stringify(body),
   });
 }
+
+export type MissionPreviewSession = {
+  sessionId: string;
+  missionId: string;
+  mode: "web" | "non_ui";
+  entryUrl: string | null;
+  entryFile: string | null;
+  hasDistBuild: boolean;
+  needsBuildHint: boolean;
+  expiresAt: number;
+};
+
+export async function startMissionPreview(missionId: string): Promise<MissionPreviewSession> {
+  const response = await fetch("/api/local/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ missionId }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as MissionPreviewSession & {
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error ?? "Unable to start live app preview.");
+  }
+  return payload;
+}
+
+export async function stopMissionPreview(missionId: string): Promise<void> {
+  const query = new URLSearchParams({ missionId });
+  await fetch(`/api/local/preview?${query.toString()}`, { method: "DELETE" });
+}

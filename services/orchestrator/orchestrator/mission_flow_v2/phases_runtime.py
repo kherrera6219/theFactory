@@ -1286,9 +1286,21 @@ async def _prepare_runtime_qc(
                 break
 
             repair_attempts_run = attempt
+            _failing_files = repair_context.get("failing_files") or []
+            _fallback_target = (
+                str(_failing_files[0]).strip()
+                if len(_failing_files) == 1
+                else (str(repaired_output.get("filename") or "").strip() or None)
+            )
             merged_code = merge_repaired_files(
                 current_code,
                 str(repaired_output.get("generated_code") or ""),
+                original_files=(
+                    original_generated_output.get("files")
+                    if isinstance(original_generated_output.get("files"), list)
+                    else None
+                ),
+                fallback_target_path=_fallback_target,
             )
             parsed_tree = parse_file_tree(merged_code)
             preserved_filename = str(
@@ -1793,6 +1805,217 @@ async def _prepare_runtime_qc(
         if isinstance(metadata.get("generated_output"), dict):
             generated_output = metadata["generated_output"]
 
+    _vis_qc_report = metadata.get("visual_qc_report") if isinstance(metadata.get("visual_qc_report"), dict) else None
+    if isinstance(_vis_qc_report, dict) and _vis_qc_report.get("capture_mode") == "chromium_live":
+        _vis_metrics = _vis_qc_report.get("metrics") if isinstance(_vis_qc_report.get("metrics"), dict) else {}
+        metadata["error_sweep_report"] = {
+            "schema_version": "error_sweep_report.v1",
+            "agent_id": "AGENT-41-RQCA",
+            "verdict": str(_vis_metrics.get("errorSweepVerdict") or "PASS").upper(),
+            "pageErrors": list(_vis_metrics.get("pageErrors") or [])[:10],
+            "consoleErrors": list(_vis_metrics.get("consoleErrors") or [])[:10],
+            "deadClicks": list(_vis_metrics.get("deadClicks") or [])[:6],
+            "failedRequests": list(_vis_metrics.get("failedRequests") or [])[:10],
+            "interactionSweep": list(_vis_metrics.get("interactionSweep") or [])[:6],
+            "journeyChanged": bool(_vis_metrics.get("journeyChanged")),
+        }
+
+    try:
+        from ..entrypoint_sweep import run_non_ui_entrypoint_sweep
+        from ..visual_qc import _find_browser_page_in_output
+
+        if (
+            execution.get("verdict") == "PASS"
+            and isinstance(generated_output, dict)
+            and _find_browser_page_in_output(generated_output) is None
+            and _setting_bool(settings, "entrypoint_sweep_enabled", True)
+        ):
+            _entry_sweep = await run_non_ui_entrypoint_sweep(
+                mission_id=mission.mission_id,
+                generated_output=generated_output,
+                language=target_language,
+                settings=settings,
+            )
+            if isinstance(_entry_sweep, dict) and str(_entry_sweep.get("verdict") or "").upper() != "SKIPPED":
+                metadata["entrypoint_sweep_report"] = _entry_sweep
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("non-UI entrypoint sweep failed for %s: %s", mission.mission_id, exc)
+
+    try:
+        from ..file_tree import parse_file_tree
+        from ..gap_analysis import run_post_build_gap_analysis
+        from ..llm_delegation.config import current_phase_category
+        from ..rqca_repair import merge_repaired_files
+
+        _gap_report = run_post_build_gap_analysis(
+            mission_id=mission.mission_id,
+            generated_output=generated_output if isinstance(generated_output, dict) else None,
+            feature_contract=(
+                metadata.get("feature_contract")
+                if isinstance(metadata.get("feature_contract"), dict)
+                else None
+            ),
+            mission_contract=(
+                metadata.get("mission_contract")
+                if isinstance(metadata.get("mission_contract"), dict)
+                else None
+            ),
+            runtime_qc_report=execution if isinstance(execution, dict) else None,
+            visual_qc_report=_vis_qc_report,
+            error_sweep_report=(
+                metadata.get("error_sweep_report")
+                if isinstance(metadata.get("error_sweep_report"), dict)
+                else None
+            ),
+            entrypoint_sweep_report=(
+                metadata.get("entrypoint_sweep_report")
+                if isinstance(metadata.get("entrypoint_sweep_report"), dict)
+                else None
+            ),
+        )
+        metadata["gap_analysis_report"] = _gap_report
+
+        if (
+            not _gap_report.get("passed")
+            and not metadata.get("gap_sweep_repair_attempted")
+            and isinstance(generated_output, dict)
+            and str(generated_output.get("generated_code") or "").strip()
+            and execution.get("verdict") == "PASS"
+        ):
+            metadata["gap_sweep_repair_attempted"] = True
+            _gap_orig_output = copy.deepcopy(generated_output)
+            _gap_current_code = str(generated_output.get("generated_code") or "")
+            _gap_specialist = _validate_agent_id(
+                metadata.get("assigned_specialist_agent_id"),
+                fallback=resolve_specialist_agent_id(target_language),
+            )
+            _gap_targets = list(_gap_report.get("repair_target_files") or [])
+            _gap_fallback = _gap_targets[0] if len(_gap_targets) == 1 else None
+            _gap_tok = current_phase_category.set("gap_sweep_repair")
+            try:
+                _gap_repaired = await _pkg().generate_code_from_contract(
+                    mission_context={
+                        **_mission_context(mission, metadata),
+                        "feature_contract": metadata.get("feature_contract"),
+                        "specialist_plan": metadata.get("specialist_plan"),
+                        "gap_sweep_repair_context": {
+                            "blocking_gaps": list(_gap_report.get("blocking_gaps") or [])[:12],
+                            "repair_target_files": _gap_targets[:12],
+                            "error_sweep_report": metadata.get("error_sweep_report"),
+                            "entrypoint_sweep_report": metadata.get("entrypoint_sweep_report"),
+                        },
+                    },
+                    specialist_agent_id=_gap_specialist,
+                    mission_contract=(
+                        metadata.get("mission_contract")
+                        if isinstance(metadata.get("mission_contract"), dict)
+                        else {}
+                    ),
+                    logicnodes=[],
+                    target_language=target_language,
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("gap/sweep repair failed for %s: %s", mission.mission_id, exc)
+                _gap_repaired = None
+            finally:
+                current_phase_category.reset(_gap_tok)
+
+            if isinstance(_gap_repaired, dict) and str(_gap_repaired.get("generated_code") or "").strip():
+                _gap_merged = merge_repaired_files(
+                    _gap_current_code,
+                    str(_gap_repaired.get("generated_code") or ""),
+                    original_files=(
+                        _gap_orig_output.get("files")
+                        if isinstance(_gap_orig_output.get("files"), list)
+                        else None
+                    ),
+                    fallback_target_path=_gap_fallback,
+                )
+                _gap_candidate = dict(_gap_orig_output)
+                _gap_candidate["generated_code"] = _gap_merged
+                _gap_candidate["code"] = _gap_merged
+                _gap_candidate["code_length_chars"] = len(_gap_merged)
+                _gap_tree = parse_file_tree(_gap_merged)
+                if _gap_tree:
+                    _gap_candidate["files"] = [
+                        {"path": item["path"], "content": item["content"]}
+                        for item in _gap_tree
+                    ]
+                    _gap_candidate["file_count"] = len(_gap_tree)
+                _gap_recheck = await run_runtime_qc(
+                    mission_id=mission.mission_id,
+                    generated_output=_gap_candidate,
+                    testdata_manifest=manifest,
+                    integration_tests=(
+                        metadata.get("integration_tests")
+                        if isinstance(metadata.get("integration_tests"), dict)
+                        else None
+                    ),
+                    language=target_language,
+                    settings=settings,
+                )
+                if _gap_recheck.get("verdict") == "FAIL":
+                    generated_output = _gap_orig_output
+                    metadata["generated_output"] = _gap_orig_output
+                    metadata["gap_sweep_repair_rolled_back"] = True
+                else:
+                    generated_output = _gap_candidate
+                    metadata["generated_output"] = _gap_candidate
+                    metadata["gap_sweep_repair_rolled_back"] = False
+                    execution = _gap_recheck
+                    _gap_report = run_post_build_gap_analysis(
+                        mission_id=mission.mission_id,
+                        generated_output=_gap_candidate,
+                        feature_contract=(
+                            metadata.get("feature_contract")
+                            if isinstance(metadata.get("feature_contract"), dict)
+                            else None
+                        ),
+                        mission_contract=(
+                            metadata.get("mission_contract")
+                            if isinstance(metadata.get("mission_contract"), dict)
+                            else None
+                        ),
+                        runtime_qc_report=execution if isinstance(execution, dict) else None,
+                        visual_qc_report=_vis_qc_report,
+                        error_sweep_report=(
+                            metadata.get("error_sweep_report")
+                            if isinstance(metadata.get("error_sweep_report"), dict)
+                            else None
+                        ),
+                        entrypoint_sweep_report=(
+                            metadata.get("entrypoint_sweep_report")
+                            if isinstance(metadata.get("entrypoint_sweep_report"), dict)
+                            else None
+                        ),
+                    )
+                    metadata["gap_analysis_report"] = _gap_report
+                    append_chain_event(
+                        metadata,
+                        event_type="MISSION_GAP_SWEEP_REPAIRED",
+                        agent_id="AGENT-41-RQCA",
+                        details={
+                            "verdict_after": _gap_report.get("verdict"),
+                            "blocking_after": (_gap_report.get("counts") or {}).get("blocking", 0),
+                            "rolled_back": False,
+                        },
+                    )
+
+        append_chain_event(
+            metadata,
+            event_type="MISSION_GAP_ANALYSIS_COMPLETED",
+            agent_id="AGENT-59-INTEGRATION",
+            details={
+                "verdict": _gap_report.get("verdict"),
+                "blocking_count": (_gap_report.get("counts") or {}).get("blocking", 0),
+                "warning_count": (_gap_report.get("counts") or {}).get("warnings", 0),
+                "truncation_count": (_gap_report.get("counts") or {}).get("truncation", 0),
+                "cross_slice_count": (_gap_report.get("counts") or {}).get("cross_slice_wiring", 0),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("post-build gap analysis failed for %s: %s", mission.mission_id, exc)
+
     validation_blocked = False
     _expanded_plan = metadata.get("expanded_role_plan")
     if isinstance(_expanded_plan, dict) and _expanded_plan.get("selected_roles"):
@@ -2058,7 +2281,15 @@ async def _maybe_run_security_qc_and_repair(
             current_phase_category.reset(sec_repair_tok)
 
         if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
-            merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))
+            merged_code = merge_repaired_files(
+                current_code,
+                str(repaired.get("generated_code") or ""),
+                original_files=(
+                    original_output.get("files")
+                    if isinstance(original_output.get("files"), list)
+                    else None
+                ),
+            )
             candidate = dict(original_output)
             candidate["generated_code"] = merged_code
             candidate["code"] = merged_code
@@ -2359,7 +2590,15 @@ async def _maybe_run_visual_audio_qc_and_polish(
             current_phase_category.reset(vis_repair_tok)
 
         if isinstance(repaired, dict) and str(repaired.get("generated_code") or "").strip():
-            merged_code = merge_repaired_files(current_code, str(repaired.get("generated_code") or ""))
+            merged_code = merge_repaired_files(
+                current_code,
+                str(repaired.get("generated_code") or ""),
+                original_files=(
+                    original_output.get("files")
+                    if isinstance(original_output.get("files"), list)
+                    else None
+                ),
+            )
             candidate = dict(original_output)
             candidate["generated_code"] = merged_code
             candidate["code"] = merged_code
