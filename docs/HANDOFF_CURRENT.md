@@ -40,7 +40,7 @@ Use this section as the clean entry point when starting a new chat on **`v2.5.0`
 ### 3. Live Stack & Desktop App State
 
 - **Docker stack (`thefactory-app`):** All 7 `:v2.5.0` images rebuilt at `eb2ad66e` (`orchestrator` rebuilt again at `dbf115c5`); `21/21` containers up, `readyz=200` on `8100` & `8101`.
-- **Windows installer rebuilt & signed:** `apps/mission-control/dist/installers/theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes, built at `eb2ad66e`; no UI/Electron/`deploy/` files changed since).
+- **Windows installer packaged & published:** `apps/mission-control/dist/installers/theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes, built at `eb2ad66e`; `NotSigned`, SHA-256 verified; no UI/Electron/`deploy/` files changed since) published on GitHub Releases (`v2.5.0`) with a top-of-`README.md` download link and uninstall instructions.
 - **Pending manual user step (Windows UAC):** Unattended silent uninstall/install into `C:\Program Files\theFactory Mission Control` is blocked by UAC (install exited `1223`), so `C:\Program Files\theFactory Mission Control\theFactory Mission Control.exe` is still the `12/21/2026 2:06 AM` build. Run `Uninstall theFactory Mission Control.exe` and `theFactory-MissionControl-Setup-2.5.0.exe` interactively and click **Yes** on UAC. `%APPDATA%\theFactory Mission Control\vault\vault.json` (`46,918` bytes) is untouched and preserved across reinstall.
 - **Untouched working-tree files (NEVER stage/commit):** `apps/mission-control/next-env.d.ts`, `docs/EMBEDDED_ENGINE_PLAN.md`.
 
@@ -49,7 +49,7 @@ Use this section as the clean entry point when starting a new chat on **`v2.5.0`
 1. Confirm manual UAC desktop uninstall + reinstall of `theFactory-MissionControl-Setup-2.5.0.exe` and verify clean launch (including `%APPDATA%` TLS cert storage).
 2. Run a fresh `v2.5.0` flagship *Sovereigns of the Arcane* benchmark ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) to measure end-to-end build quality, 70-role routing, Knowledge Lake context, and Gemini 4 prompt caching savings.
 3. Once `pillow>=13.1.0` publishes on PyPI, upgrade `pillow` and remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`.
-4. Confirm DISA release versions for `P24-10`/`P24-11`, optionally run a matched V2 vs V3 mission comparison, and prepare the first public `v2.5.0` tag / GHCR release when ready.
+4. Confirm DISA release versions for `P24-10`/`P24-11`, optionally run a matched V2 vs V3 mission comparison, and verify the `Build & Release` workflow publishes `:v2.5.0` GHCR images (and public package visibility if distributing externally). The `v2.5.0` GitHub Release is published.
 
 ## Earlier (2026-12-20) - `v2.4.0` Release: 43 → 70 Agent Expansion (Phases 0–6) & `CostPanel` Dark Contrast Fix
 

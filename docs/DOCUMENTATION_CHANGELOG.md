@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2026.12.23.1
+Document version: 2026.12.23.2
 Last updated: 2026-12-23
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.23.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.23.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.23.2 · Application 2.5.0
+
+Add GitHub Releases download link and uninstall guidance to README and publish v2.5.0 release
+
+- TF-01-005 · 1.1.1 · theFactory
+- TF-25-002 · 1.1.2 · Current Handoff
+- TF-26-001 · 1.1.2 · Current TODO
 
 ## 2026.12.23.1 · Application 2.5.0
 

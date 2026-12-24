@@ -17,7 +17,7 @@ Start with a request or import an existing repository. Agree on the scope, choos
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-**[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
+**[Download Windows Installer (v2.5.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
 
 **[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70 roles](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
 
@@ -57,9 +57,10 @@ Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`
 
 ### Option A — Windows Desktop App (Recommended)
 
-1. Start Docker Desktop with Linux containers. Use a trusted installer for the intended release or follow the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
-2. For v2.5.0, run `theFactory-MissionControl-Setup-2.5.0.exe`. Complete first-run setup with an approved provider key.
+1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.5.0.exe` (and `SHA256SUMS.txt` to verify integrity) from [GitHub Releases (v2.5.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
+2. Run `theFactory-MissionControl-Setup-2.5.0.exe` and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
 3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
+4. **Uninstalling:** NSIS generates `Uninstall theFactory Mission Control.exe` in the install folder and registers **theFactory Mission Control** under Windows **Settings → Apps → Installed apps**, with an option to keep or remove your local app data and vault.
 
 > [!TIP]
 > See [`docs/ELECTRON_INSTALLER.md`](docs/ELECTRON_INSTALLER.md) for installer options, certificate preservation, and upgrade behavior.

@@ -12,7 +12,7 @@ as current work.
 ## Licensing transition (2026-12-21)
 
 - [x] Update the public source license and related contributor, package, and documentation terms to PolyForm Noncommercial 1.0.0; preserve earlier MIT grants and third-party notices. See [LICENSE_STRATEGY.md](LICENSE_STRATEGY.md).
-- [ ] Sync the desktop checkout and rebuild the installer with the updated license — `theFactory-MissionControl-Setup-2.5.0.exe` (`186.9 MB`) is rebuilt and signed with PolyForm Noncommercial 1.0.0 terms; complete manual interactive UAC uninstall/reinstall and confirm legal review before executing separate commercial agreements.
+- [ ] Sync the desktop checkout and rebuild the installer with the updated license — `theFactory-MissionControl-Setup-2.5.0.exe` (`186.9 MB`, `NotSigned`, SHA-256 verified) is rebuilt with PolyForm Noncommercial 1.0.0 terms and published on GitHub Releases (`v2.5.0`); complete manual interactive UAC uninstall/reinstall and confirm legal review before executing separate commercial agreements.
 
 ## Knowledge Lake ownership (2026-12-21)
 
@@ -34,11 +34,11 @@ as current work.
 - [x] **Security, spend-cap & atlas hardening (`5bec038a`, `2372cf77`, `29fe738b`)** — Surfaced `spend_cap_exceeded` details in `_fail_mission_without_code()`, bumped `pypdf==7.2.0` (`CVE-2026-150312` / Dependabot `#285`), switched `scripts/architecture_atlas.py` to `defusedxml` (Bandit B314), and narrowly ignored unfixed `pillow 13.0.0` `CVE-2026-137940` until `13.1.0` releases (`0` open Dependabot alerts, `Security Checks` & `CodeQL` green).
 - [x] **Fail-closed post-repair gates, per-agent Bus HMAC & CI test fix (`dbf115c5` + follow-up)** — Enforced refreshed post-repair equivalence and security-compliance gates (`_record_verified_gate_block`, `force_refresh=True`), signed `protocol_bus_producer.py` messages with `X-Agent-Signature` when `AGENT_HMAC_SECRET_<NORM>` is set, and fixed fresh-worker `redis_ready=True` isolation in `test_protocol_bus_producer_signs_with_per_agent_hmac_and_verifies`.
 - [x] **Live Knowledge Lake acceptance (`$0.00`)** — `33/33` active packs (`500` playbooks), `12/12` `knowledge/ingestion-acceptance.json` queries (`10` rank #1, `2` rank #2), `KL-01`, `KL-02`, `KL-11` (`294` rows), and `KL-12` passed.
-- [x] **Docker `:v2.5.0` stack rebuild & installer build** — All 7 `:v2.5.0` images rebuilt (`orchestrator` rebuilt again at `dbf115c5`, `21/21` containers up, `readyz=200`), and `theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes) rebuilt and signed.
+- [x] **Docker `:v2.5.0` stack rebuild & installer build** — All 7 `:v2.5.0` images rebuilt (`orchestrator` rebuilt again at `dbf115c5`, `21/21` containers up, `readyz=200`), and `theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes, `NotSigned`, SHA-256 verified) rebuilt and published to GitHub Releases.
 - [ ] **Manual UAC desktop uninstall & reinstall** — Run `Uninstall theFactory Mission Control.exe` and `theFactory-MissionControl-Setup-2.5.0.exe` interactively (unattended silent install exited `1223` due to UAC), then verify launch and `%APPDATA%` TLS cert storage.
 - [ ] **Flagship `v2.5.0` repeat benchmark** — Run fresh *Sovereigns of the Arcane* mission ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) measuring build quality, 70-role routing, Knowledge Lake context, and Gemini 4 prompt caching savings.
 - [ ] **Remove temporary `pillow` CVE ignore** — Upgrade to `pillow>=13.1.0` once published and drop `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`.
-- [ ] **Public `v2.5.0` release** — Tag `v2.5.0` and publish GHCR packages when ready.
+- [x] **Public `v2.5.0` GitHub Release & README download link** — Attached `theFactory-MissionControl-Setup-2.5.0.exe`, `.blockmap`, and `SHA256SUMS.txt` to `v2.5.0` and added the top-of-`README.md` download link and uninstall guidance; verify GHCR `:v2.5.0` package visibility when `Build & Release` completes.
 
 ## `v2.4.0` Release (2026-12-20)
 

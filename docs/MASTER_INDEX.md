@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.23.1
+Document version: 2026.12.23.2
 Last updated: 2026-12-23
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.23.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.5.0** · Documentation **2026.12.23.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -89,7 +89,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.1.0 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.1.1 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -468,7 +468,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.1 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.2 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
@@ -478,7 +478,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.1 | Draft | Product |
+| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.2 | Draft | Product |
 | TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.1 | Draft | Product |
 | TF-26-003 | [The 10/10 Enterprise Upgrade Plan: theFactory (HGR)](TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md) | 1.0.0 | Draft | Product |
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |

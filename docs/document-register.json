@@ -513,6 +513,16 @@
         "TF-26-001": "1.1.1",
         "TF-26-002": "1.0.1"
       }
+    },
+    {
+      "release": "2026.12.23.2",
+      "application": "2.5.0",
+      "summary": "Add GitHub Releases download link and uninstall guidance to README and publish v2.5.0 release",
+      "changes": {
+        "TF-01-005": "1.1.1",
+        "TF-25-002": "1.1.2",
+        "TF-26-001": "1.1.2"
+      }
     }
   ],
   "documents": {
@@ -613,13 +623,13 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "264fe0ae1669db4d0f1060189f0ee041638657dda97b7b7fbe554c60992319e7",
-      "modified": "2026-12-21"
+      "sha256": "4a00858914fd2e868f0af7c3ce57aa22be5bbcf6be97a8d4b510f8e050da24db",
+      "modified": "2026-12-23"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
@@ -2283,12 +2293,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "519c1f766fb403ac0a39405f8043c4448d559823cf278bfee4b51766850436bc",
+      "sha256": "c28f94a8230dd9768f49ab6585ae01a378a945c1a968cf6cc428bd7aac2796a4",
       "modified": "2026-12-23"
     },
     "TF-25-003": {
@@ -2305,12 +2315,12 @@
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "4a8485f73e497a739f8c9269fea9f762b5d27a9a1b199b8f32257650e4a95ebf",
+      "sha256": "6fe82bdd789c377c81c84d38dd97c5c21e525090fc12468c990075ae53202f0f",
       "modified": "2026-12-23"
     },
     "TF-26-002": {
