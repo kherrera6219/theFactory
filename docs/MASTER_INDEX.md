@@ -1,17 +1,17 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.23.3
-Last updated: 2026-12-23
+Document version: 2026.12.24.1
+Last updated: 2026-12-24
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.23.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.6.0** · Documentation **2026.12.24.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**433 registered documents**. Archived (195) / Draft (86) / In Review (152)
+**434 registered documents**. Archived (195) / Draft (87) / In Review (152)
 
 ## Sections
 
@@ -29,7 +29,7 @@ Start with the handbook for a task. Search this page by title or permanent ID. A
 | 09 | [Database and storage architecture](#section-09) | 5 |
 | 10 | [AI providers, models and token economics](#section-10) | 8 |
 | 11 | [Software engineering and development standards](#section-11) | 12 |
-| 12 | [Quality assurance and automated testing](#section-12) | 6 |
+| 12 | [Quality assurance and automated testing](#section-12) | 7 |
 | 13 | [Security architecture and cryptography](#section-13) | 13 |
 | 14 | [Data privacy and information governance](#section-14) | 8 |
 | 15 | [API and integration reference](#section-15) | 3 |
@@ -89,7 +89,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.1.2 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.1.3 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -242,7 +242,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-003 | [Production Standards References](PRODUCTION_STANDARDS_REFERENCES.md) | 1.0.0 | In Review | Engineering |
 | TF-11-004 | [Diagram Standards](DIAGRAM_STANDARDS.md) | 1.0.0 | In Review | Engineering |
 | TF-11-005 | [Developer onboarding and request trace](engineering-drafts/DEVELOP.md) | 1.0.0 | Draft | Engineering |
-| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.1 | In Review | Engineering |
+| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.2 | In Review | Engineering |
 | TF-11-007 | [Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0.0 | In Review | Engineering |
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.1.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |
@@ -262,6 +262,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-12-004 | [First-install and release acceptance worksheet](engineering-drafts/QUALIFICATION.md) | 1.0.0 | Draft | QA |
 | TF-12-005 | [Qualification Matrix Runbook](runbooks/qualification_matrix_runbook.md) | 1.0.0 | In Review | QA |
 | TF-12-006 | [TF-D24 · QC and repair](atlas/D24.md) | 1.0.0 | Draft | Engineering |
+| TF-12-007 | [Post-Build Gap Analysis, Live Error Sweep & Opt-In Preview Plan](POST_BUILD_PREVIEW_PLAN.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 13
 
@@ -445,7 +446,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-23-001 | [Settings Reference](SETTINGS_REFERENCE.md) | 1.0.0 | In Review | Engineering |
 | TF-23-002 | [Configuration guide for operators](engineering-drafts/CONFIGURATION.md) | 1.0.0 | Draft | Engineering |
-| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.0.0 | Draft | Engineering |
+| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.0.1 | Draft | Engineering |
 
 ## Section 24
 
@@ -468,8 +469,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.2 | In Review | Release |
-| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.1 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.3 | In Review | Release |
+| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.2 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 26

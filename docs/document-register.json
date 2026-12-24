@@ -531,6 +531,19 @@
       "changes": {
         "TF-01-005": "1.1.2"
       }
+    },
+    {
+      "release": "2026.12.24.1",
+      "application": "2.6.0",
+      "summary": "Release v2.6.0: post-build gap analysis, live error sweep, opt-in app preview, CI and Dependabot fixes",
+      "changes": {
+        "TF-01-005": "1.1.3",
+        "TF-11-006": "1.0.2",
+        "TF-23-003": "1.0.1",
+        "TF-25-002": "1.1.3",
+        "TF-25-003": "1.1.2",
+        "TF-12-007": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -631,13 +644,13 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "1ffabf6ac432d873186b28cde2eb2376301ed8c31b646694c169d440bd6fdcfb",
-      "modified": "2026-12-23"
+      "sha256": "07a9936345ca8facbaa533ca314a4db098de7bc44d56eb56b19a848ac12cee55",
+      "modified": "2026-12-24"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
@@ -1252,13 +1265,13 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "22cc3946e48bcb672b17c5f508152c0ece40552b53e04fffcefbfc100d8dac99",
-      "modified": "2026-12-23"
+      "sha256": "f2c3659188404d2ffa1f58de62ee2dbbca7713e4d27a40758d9cb436c04f3382",
+      "modified": "2026-12-24"
     },
     "TF-11-007": {
       "path": "CODE_OF_CONDUCT.md",
@@ -2211,12 +2224,13 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "69350e38e05df1177fc027c7a977a99a675abd106cc33822538169a8db29fdfc"
+      "sha256": "3f56faf2eb7502d10ff204deb59ab0950a63990ba0567d523ba2a71c288ffb11",
+      "modified": "2026-12-24"
     },
     "TF-24-001": {
       "path": "docs/DESIGN_TRACEABILITY.md",
@@ -2301,24 +2315,24 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
+      "version": "1.1.3",
+      "status": "In Review",
+      "owner": "Release",
+      "review": "Each application release",
+      "classification": "Repository",
+      "sha256": "6ca26949d040717de3f0a0ed2cff23b02e606eb956b835e4a17f878c57a065ac",
+      "modified": "2026-12-24"
+    },
+    "TF-25-003": {
+      "path": "CHANGELOG.md",
+      "title": "Changelog",
       "version": "1.1.2",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "c28f94a8230dd9768f49ab6585ae01a378a945c1a968cf6cc428bd7aac2796a4",
-      "modified": "2026-12-23"
-    },
-    "TF-25-003": {
-      "path": "CHANGELOG.md",
-      "title": "Changelog",
-      "version": "1.1.1",
-      "status": "In Review",
-      "owner": "Release",
-      "review": "Each application release",
-      "classification": "Repository",
-      "sha256": "583c56d64f09754b303edf5cbb8c6c205b407a6ecfb7c8c1e8c7460f2907e558",
-      "modified": "2026-12-23"
+      "sha256": "34c5d005c69b8668f33fb12fbe8e38ad7341e2be136c66d45d85051947b370d8",
+      "modified": "2026-12-24"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
@@ -4942,6 +4956,17 @@
       "title": "TF-M06 · Enterprise architecture",
       "sha256": "1ba5efd41ccec2dc427a67f22fcd237a53b875eb2fff193b87a4b9723334d097",
       "modified": "2026-12-21"
+    },
+    "TF-12-007": {
+      "path": "docs/POST_BUILD_PREVIEW_PLAN.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Post-Build Gap Analysis, Live Error Sweep & Opt-In Preview Plan",
+      "sha256": "384bd625ea7bea87a0260ca27e6b41cbbd9a1a269f226c4d9b53d370ab006f72",
+      "modified": "2026-12-24"
     }
   }
 }

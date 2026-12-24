@@ -1,13 +1,24 @@
 # Documentation revision history
 
-Document version: 2026.12.23.3
-Last updated: 2026-12-23
+Document version: 2026.12.24.1
+Last updated: 2026-12-24
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.5.0** · Documentation **2026.12.23.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.6.0** · Documentation **2026.12.24.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.24.1 · Application 2.6.0
+
+Release v2.6.0: post-build gap analysis, live error sweep, opt-in app preview, CI and Dependabot fixes
+
+- TF-01-005 · 1.1.3 · theFactory
+- TF-11-006 · 1.0.2 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-12-007 · 1.0.0 · Post-Build Gap Analysis, Live Error Sweep & Opt-In Preview Plan
+- TF-23-003 · 1.0.1 · Environment variable index
+- TF-25-002 · 1.1.3 · Current Handoff
+- TF-25-003 · 1.1.2 · Changelog
 
 ## 2026.12.23.3 · Application 2.5.0
 

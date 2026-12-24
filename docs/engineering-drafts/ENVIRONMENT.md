@@ -25,7 +25,7 @@ This inventory lists 378 distinct names. It compares 351 active assignments in t
 Sample values come exclusively from the checked-in example. A dash means absent there. Blank means assigned an empty value. Withheld covers credentials and endpoint-like fields. See source denotes a value outside the short list of simple literals shown here. Never use this reference as an environment file.
 
 - [Operator access and identity](#operator-access-and-identity) (46)
-- [Model providers and research](#model-providers-and-research) (45)
+- [Model providers and research](#model-providers-and-research) (46)
 - [Data, caches and recovery](#data-caches-and-recovery) (79)
 - [Testing, isolation and delivery](#testing-isolation-and-delivery) (36)
 - [Agent routing and capacity](#agent-routing-and-capacity) (71)
@@ -104,6 +104,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `CIRCUIT_RECOVERY_SECONDS` | E | `60` |
 | `GEMINI_API_KEY` | E C P | Withheld |
 | `GEMINI_BASE_URL` | E C P V | Withheld |
+| `GEMINI_EXPLICIT_CACHE_ENABLED` | C P | `true` |
 | `GEMINI_GROUNDING_ENABLED` | E C P | `true` |
 | `GEMINI_MODEL` | E C | `gemini-4-tiered` |
 | `GEMINI_THINKING_BUDGET` | E C | Blank |
