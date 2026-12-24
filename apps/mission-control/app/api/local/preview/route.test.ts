@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -76,9 +77,30 @@ describe("local preview session API & asset serving", () => {
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get("content-type")).toContain("text/html");
     expect(htmlRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    expect(htmlRes.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(htmlRes.headers.get("access-control-allow-origin")).toBe("*");
     const htmlText = await htmlRes.text();
     expect(htmlText).toContain(`/api/local/preview/${token}/${missionId}/assets/app.js`);
     expect(htmlText).toContain("thefactory-preview");
+
+    // Transpiles & bundles TypeScript modules on the fly via esbuild
+    const tsSrcDir = path.join(tempRoot, missionId, "dist", "src");
+    mkdirSync(tsSrcDir, { recursive: true });
+    writeFileSync(path.join(tsSrcDir, "helper.ts"), "export const answer: number = 42;\n", "utf8");
+    writeFileSync(
+      path.join(tsSrcDir, "main.ts"),
+      "import { answer } from './helper';\nconsole.log('ans', answer);\n",
+      "utf8",
+    );
+    const tsRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100/api/local/preview/${token}/${missionId}/src/main.ts`),
+      { params: Promise.resolve({ token, missionId, asset: ["src", "main.ts"] }) },
+    );
+    expect(tsRes.status).toBe(200);
+    expect(tsRes.headers.get("content-type")).toContain("application/javascript");
+    const tsBody = await tsRes.text();
+    expect(tsBody).toContain("42");
+    expect(tsBody).not.toContain(": number");
 
     // Serves bundled JS asset
     const jsRes = await GET_ASSET(

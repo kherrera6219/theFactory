@@ -30,6 +30,7 @@ LOGGER = logging.getLogger(__name__)
 
 VISUAL_QC_SCHEMA_VERSION = "visual_qc_report.v1"
 VISUAL_QC_RESULT_PREFIX = "VISUAL_QC_RESULT "
+VISUAL_QC_SCREENSHOT_PREFIX = "VISUAL_QC_SCREENSHOT "
 _MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024
 _HTML_EXTS = (".html", ".htm")
 _WEB_LANGS = frozenset({"javascript", "typescript"})
@@ -156,12 +157,31 @@ def static_visual_audio_audit(
 
 
 def parse_visual_qc_result(stdout: str) -> dict[str, Any]:
-    for line in reversed(str(stdout or "").splitlines()):
+    lines = str(stdout or "").splitlines()
+    parsed: dict[str, Any] = {}
+    for line in reversed(lines):
         if line.startswith(VISUAL_QC_RESULT_PREFIX):
             with suppress(ValueError):
-                parsed = json.loads(line[len(VISUAL_QC_RESULT_PREFIX) :])
-                return parsed if isinstance(parsed, dict) else {}
-    return {}
+                candidate = json.loads(line[len(VISUAL_QC_RESULT_PREFIX) :])
+                if isinstance(candidate, dict):
+                    parsed = candidate
+                    break
+    if not parsed:
+        return {}
+    extra_shots: list[dict[str, str]] = []
+    for line in lines:
+        if not line.startswith(VISUAL_QC_SCREENSHOT_PREFIX):
+            continue
+        parts = line[len(VISUAL_QC_SCREENSHOT_PREFIX) :].split(" ", 2)
+        if len(parts) == 3:
+            label, mime_type, b64_data = parts[0].strip(), parts[1].strip(), parts[2].strip()
+            if label and mime_type and b64_data and len(b64_data) % 4 == 0:
+                extra_shots.append(
+                    {"label": label, "mime_type": mime_type, "base64": b64_data}
+                )
+    if extra_shots and not parsed.get("screenshots"):
+        parsed["screenshots"] = extra_shots
+    return parsed
 
 
 def _stage_bundle_to_dir(target_dir: Path, files: dict[str, str]) -> None:

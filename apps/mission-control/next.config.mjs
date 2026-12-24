@@ -20,6 +20,7 @@ const packageVersion = JSON.parse(
 
 const nextConfig = {
   reactStrictMode: true,
+  serverExternalPackages: ["esbuild"],
   env: {
     NEXT_PUBLIC_APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION || packageVersion,
   },
@@ -30,7 +31,7 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: "/(.*)",
+        source: "/((?!api/local/preview/).*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },

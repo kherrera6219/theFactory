@@ -314,7 +314,7 @@ async function main() {
     await page.goto(`http://127.0.0.1:${port}/${servePage}`, { waitUntil: 'load', timeout: 15000 });
     await page.waitForTimeout(700);
 
-    const initialBuf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false });
+    const initialBuf = await page.screenshot({ type: 'jpeg', quality: 35, fullPage: false });
     const initialMetrics = await page.evaluate(() => {
       const text = (document.body?.innerText || '').trim().slice(0, 600);
       const htmlLen = document.body?.innerHTML?.length || 0;
@@ -404,7 +404,7 @@ async function main() {
     }
     await page.waitForTimeout(500);
 
-    const activeBuf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: false });
+    const activeBuf = await page.screenshot({ type: 'jpeg', quality: 35, fullPage: false });
     const postMetrics = await page.evaluate(() => {
       const docEl = document.documentElement;
       const body = document.body;
@@ -525,7 +525,9 @@ async function main() {
       muteControlDetected: Boolean(initialMetrics.muteControlDetected || postMetrics.muteControlDetected),
     };
 
-    finish((pageErrors.length > 0 || allClickedErrored || newSweepErrors > 0) ? 1 : 0, {
+    // Emit compact metadata line FIRST so the 64 KiB stdout cap never truncates
+    // real Chromium verdicts, pageErrors, deadClicks, or interactionSweep telemetry.
+    const metaPayload = {
       verdict: pageErrors.length > 0 ? 'FAIL' : 'PASS',
       errorSweepVerdict,
       page: pageRel,
@@ -544,11 +546,18 @@ async function main() {
       pageErrors: pageErrors.slice(0, 10),
       failedRequests: failedRequests.slice(0, 10),
       audio,
-      screenshots: [
-        { label: 'initial', mime_type: 'image/jpeg', base64: initialBuf.toString('base64') },
-        { label: 'active', mime_type: 'image/jpeg', base64: activeBuf.toString('base64') },
-      ],
-    });
+      screenshots: [],
+    };
+    process.stdout.write(`VISUAL_QC_RESULT ${JSON.stringify(metaPayload)}\n`);
+    const initB64 = initialBuf.toString('base64');
+    const activeB64 = activeBuf.toString('base64');
+    if (initB64.length < 28000) {
+      process.stdout.write(`VISUAL_QC_SCREENSHOT initial image/jpeg ${initB64}\n`);
+    }
+    if (activeB64.length < 28000) {
+      process.stdout.write(`VISUAL_QC_SCREENSHOT active image/jpeg ${activeB64}\n`);
+    }
+    process.exit((pageErrors.length > 0 || allClickedErrored || newSweepErrors > 0) ? 1 : 0);
   } catch (err) {
     finish(1, { verdict: 'FAIL', errors: [String(err && err.stack || err).slice(0, 600)] });
   } finally {

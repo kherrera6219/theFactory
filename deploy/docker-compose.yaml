@@ -907,10 +907,12 @@ services:
       VAULT_ADMIN_KEY: ${VAULT_ADMIN_KEY:-}
       OPERATOR_SESSION_BYPASS: ${OPERATOR_SESSION_BYPASS:-true}
       MISSION_CONTROL_ALLOWED_HOSTS: ${MISSION_CONTROL_ALLOWED_HOSTS:-}
+      MISSION_OUTPUT_ROOT: /app/output
     ports:
       - "${MISSION_CONTROL_HOST_BIND:-127.0.0.1}:${MISSION_CONTROL_HOST_PORT:-3100}:3000"
     volumes:
       - mission-control-vault:/home/node/.thefactory
+      - ${MISSION_OUTPUT_HOST_ROOT:-../output}:/app/output:ro
     depends_on:
       api-gateway:
         condition: service_healthy

@@ -288,6 +288,9 @@ const MIME_MAP: Record<string, string> = {
   ".htm": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".mjs": "application/javascript; charset=utf-8",
+  ".ts": "application/javascript; charset=utf-8",
+  ".tsx": "application/javascript; charset=utf-8",
+  ".jsx": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
@@ -310,7 +313,7 @@ export function mimeTypeForPreviewAsset(filePath: string): string {
   return MIME_MAP[ext] ?? "application/octet-stream";
 }
 
-const PREVIEW_CONSOLE_BRIDGE = `<script>(function(){try{function send(level,msg){try{window.parent.postMessage({source:'thefactory-preview',level:level,message:String(msg||'').slice(0,400),timestamp:Date.now()},'*');}catch(_){}}window.addEventListener('error',function(e){send('error',e&&e.message?e.message:'Runtime error');});window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;send('error','Unhandled rejection: '+(r&&r.message?r.message:String(r)));});var origErr=console.error;console.error=function(){send('error',Array.prototype.slice.call(arguments).join(' '));if(origErr)origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){send('warn',Array.prototype.slice.call(arguments).join(' '));if(origWarn)origWarn.apply(console,arguments);};}catch(_){}})();</script>`;
+const PREVIEW_CONSOLE_BRIDGE = `<script>(function(){try{function send(level,msg){try{window.parent.postMessage({source:'thefactory-preview',level:level,message:String(msg||'').slice(0,400),timestamp:Date.now()},'*');}catch(_){}}window.addEventListener('error',function(e){var t=e&&e.target;if(t&&t.tagName&&(t.src||t.href)){send('error','Failed to load <'+t.tagName.toLowerCase()+'>: '+(t.src||t.href));return;}send('error',e&&e.message?e.message:'Runtime error');},true);window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;send('error','Unhandled rejection: '+(r&&r.message?r.message:String(r)));});var origErr=console.error;console.error=function(){send('error',Array.prototype.slice.call(arguments).join(' '));if(origErr)origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){send('warn',Array.prototype.slice.call(arguments).join(' '));if(origWarn)origWarn.apply(console,arguments);};}catch(_){}})();</script>`;
 
 export function rewritePreviewHtml(html: string, basePrefix: string): string {
   const normalizedBase = basePrefix.replace(/\/+$/, "");
