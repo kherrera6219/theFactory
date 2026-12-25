@@ -461,4 +461,238 @@ describe("vault backend", () => {
       vault.VaultUnavailableError,
     );
   });
+
+  it("checks HashiCorp Vault config permutations via hasHashicorpVaultConfig", async () => {
+    const loadHc = async () => {
+      vi.resetModules();
+      return import("./vault-hashicorp");
+    };
+
+    expect((await loadHc()).hasHashicorpVaultConfig()).toBe(false);
+
+    process.env.VAULT_ADDR = "http://vault:8200";
+    expect((await loadHc()).hasHashicorpVaultConfig()).toBe(false);
+
+    process.env.VAULT_ROLE_ID = "role-1";
+    expect((await loadHc()).hasHashicorpVaultConfig()).toBe(false);
+
+    process.env.VAULT_SECRET_ID = "secret-1";
+    expect((await loadHc()).hasHashicorpVaultConfig()).toBe(true);
+
+    delete process.env.VAULT_ROLE_ID;
+    delete process.env.VAULT_SECRET_ID;
+    process.env.VAULT_TOKEN = "tok-1";
+    expect((await loadHc()).hasHashicorpVaultConfig()).toBe(true);
+  });
+
+  it("authenticates via AppRole, sends namespace + custom mount/prefix, caches token, and refreshes before expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-25T00:00:00.000Z"));
+
+    process.env.VAULT_ADDR = "http://vault:8200/";
+    process.env.VAULT_ROLE_ID = "role-abc";
+    process.env.VAULT_SECRET_ID = "secret-xyz";
+    process.env.VAULT_NAMESPACE = "ns-prod";
+    process.env.VAULT_KV_MOUNT = "kv2";
+    process.env.VAULT_KV_PREFIX = "/custom/prefix/";
+
+    let loginCount = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+
+      if (url === "http://vault:8200/v1/auth/approle/login") {
+        loginCount += 1;
+        expect(headers["X-Vault-Namespace"]).toBe("ns-prod");
+        expect(JSON.parse(String(init?.body))).toEqual({
+          role_id: "role-abc",
+          secret_id: "secret-xyz",
+        });
+        return new Response(
+          JSON.stringify({ auth: { client_token: `tok-${loginCount}`, lease_duration: 120 } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      expect(headers["X-Vault-Namespace"]).toBe("ns-prod");
+      expect(url).toContain("/v1/kv2/");
+      expect(url).toContain("/custom/prefix");
+
+      if (init?.method === "POST") {
+        expect(headers["Content-Type"]).toBe("application/json");
+        return new Response(JSON.stringify({ data: { version: 1 } }), { status: 200 });
+      }
+      if (init?.method === "GET") {
+        return new Response(
+          JSON.stringify({
+            data: {
+              data: {
+                provider: "openai",
+                model: "gpt-6.3-astra",
+                secret: "sk-live-secret-9999",
+                created_at: "2026-12-20T00:00:00.000Z",
+                updated_at: "2026-12-20T00:00:00.000Z",
+                expires_at: "2027-03-20T00:00:00.000Z",
+                ttl_seconds: 7_776_000,
+              },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const vault = await importVaultModule();
+    await vault.upsertVaultSlot("OPENAI-API-KEY", "openai", "sk-live-secret-9999", "gpt-6.3-astra");
+    expect(loginCount).toBe(1);
+
+    // Cached token reused while >60s left on lease.
+    expect(await vault.getVaultSecret("OPENAI-API-KEY")).toBe("sk-live-secret-9999");
+    expect(loginCount).toBe(1);
+
+    // Inside 60s renewal window -> re-login triggered.
+    vi.setSystemTime(new Date("2026-12-25T00:01:05.000Z"));
+    expect(await vault.getVaultSecret("OPENAI-API-KEY")).toBe("sk-live-secret-9999");
+    expect(loginCount).toBe(2);
+  });
+
+  it("handles AppRole login failures and missing credentials", async () => {
+    vi.resetModules();
+    const unconfigured = await import("./vault-hashicorp");
+    await expect(unconfigured.vaultListVaultSlots()).rejects.toThrow(
+      /AppRole credentials are not configured/i,
+    );
+
+    process.env.VAULT_ADDR = "http://vault:8200";
+    process.env.VAULT_ROLE_ID = "role-1";
+    process.env.VAULT_SECRET_ID = "secret-1";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValueOnce(
+        new Response(JSON.stringify({ auth: {} }), { status: 200 }),
+      ),
+    );
+    const vault = await importVaultModule();
+    await expect(vault.getVaultSecret("OPENAI-API-KEY")).rejects.toThrow(
+      /did not return a client token/i,
+    );
+  });
+
+  it("handles HashiCorp KV v2 edge cases: metadata update, missing/expired entries, trailing slash list keys, 4xx/5xx/non-JSON", async () => {
+    process.env.VAULT_ADDR = "http://vault:8200";
+    process.env.VAULT_TOKEN = "root-token";
+
+    const store = new Map<string, Record<string, unknown>>();
+    store.set("KEEP-SLOT", {
+      provider: "gemini",
+      model: "gemini-4-hydrogen",
+      secret: "AIza-keep-1234",
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-02T00:00:00.000Z",
+      expires_at: "2027-06-01T00:00:00.000Z",
+      ttl_seconds: 86400,
+    });
+    store.set("EXPIRED-SLOT", {
+      provider: "openai",
+      secret: "sk-expired-1234",
+      created_at: "2020-01-01T00:00:00.000Z",
+      updated_at: "2020-01-01T00:00:00.000Z",
+      expires_at: "2020-02-01T00:00:00.000Z",
+    });
+    store.set("EMPTY-SECRET-SLOT", { provider: "operator" });
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const key = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+
+      if (method === "LIST") {
+        return new Response(
+          JSON.stringify({
+            data: { keys: ["KEEP-SLOT/", "EMPTY-SECRET-SLOT", "EXPIRED-SLOT"] },
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "GET" && url.pathname.includes("/data/")) {
+        const entry = store.get(key);
+        if (!entry) return new Response("{}", { status: 404 });
+        return new Response(JSON.stringify({ data: { data: entry } }), { status: 200 });
+      }
+      if (method === "POST" && url.pathname.includes("/data/")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { data: Record<string, unknown> };
+        store.set(key, body.data);
+        return new Response(JSON.stringify({ data: { version: 2 } }), { status: 200 });
+      }
+      if (method === "DELETE") {
+        return new Response(null, { status: 404 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const vault = await importVaultModule();
+
+    // Upsert rejects empty secret.
+    await expect(vault.upsertVaultSlot("OPENAI-API-KEY", "openai", "   ")).rejects.toThrow(
+      /slot_id and secret are required/i,
+    );
+
+    // List strips trailing slashes, omits entries without secret, and sorts.
+    const listed = await vault.listVaultSlots();
+    expect(listed.map((s) => s.slot_id)).toEqual(["EXPIRED-SLOT", "KEEP-SLOT"]);
+
+    // Expired/empty entries return null from getVaultSecret.
+    expect(await vault.getVaultSecret("EXPIRED-SLOT")).toBeNull();
+    expect(await vault.getVaultSecret("EMPTY-SECRET-SLOT")).toBeNull();
+
+    // Metadata update preserves secret and created_at.
+    const updated = await vault.updateVaultSlotMetadata("KEEP-SLOT", "gemini", "gemini-4-carbon");
+    expect(updated.model).toBe("gemini-4-carbon");
+    expect(await vault.getVaultSecret("KEEP-SLOT")).toBe("AIza-keep-1234");
+    expect(store.get("KEEP-SLOT")?.created_at).toBe("2026-01-01T00:00:00.000Z");
+
+    // Metadata update rejects expired or missing slot.
+    await expect(
+      vault.updateVaultSlotMetadata("EXPIRED-SLOT", "openai", "gpt-6.3-astra"),
+    ).rejects.toThrow(/does not exist/i);
+    await expect(
+      vault.updateVaultSlotMetadata("MISSING-SLOT", "openai", "gpt-6.3-astra"),
+    ).rejects.toThrow(/does not exist/i);
+
+    // Delete returns false on 404.
+    expect(await vault.deleteVaultSlot("MISSING-SLOT")).toBe(false);
+
+    // LIST returning 404 or non-array keys yields empty list.
+    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404 }));
+    expect(await vault.listVaultSlots()).toEqual([]);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ data: {} }), { status: 200 }));
+    expect(await vault.listVaultSlots()).toEqual([]);
+
+    // Non-JSON 200 response surfaces SyntaxError.
+    fetchMock.mockResolvedValueOnce(new Response("not-json", { status: 200 }));
+    await expect(vault.listVaultSlots()).rejects.toBeInstanceOf(SyntaxError);
+
+    // 4xx errors on read and delete surface detail text or fallback status message.
+    fetchMock.mockResolvedValueOnce(new Response("permission denied", { status: 403 }));
+    await expect(vault.listVaultSlots()).rejects.toThrow("permission denied");
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 400 }));
+    await expect(vault.listVaultSlots()).rejects.toThrow("Vault request failed with status 400.");
+
+    fetchMock.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    await expect(vault.deleteVaultSlot("KEEP-SLOT")).rejects.toBeInstanceOf(vault.VaultTimeoutError);
+    fetchMock.mockRejectedValueOnce(new Error("socket hang up"));
+    await expect(vault.deleteVaultSlot("KEEP-SLOT")).rejects.toBeInstanceOf(
+      vault.VaultUnavailableError,
+    );
+    fetchMock.mockResolvedValueOnce(new Response("forbidden", { status: 403 }));
+    await expect(vault.deleteVaultSlot("KEEP-SLOT")).rejects.toThrow("forbidden");
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 400 }));
+    await expect(vault.deleteVaultSlot("KEEP-SLOT")).rejects.toThrow(
+      "Vault delete failed with status 400.",
+    );
+  });
 });

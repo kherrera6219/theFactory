@@ -10,6 +10,8 @@ const getOperationsAgentsMock = vi.fn();
 const listMissionAuditReportsMock = vi.fn();
 const getMissionTokenUsageMock = vi.fn();
 
+const parseLiveStateStreamMessageMock = vi.fn();
+
 vi.mock("../../../../lib/api-client", () => ({
   getMission: (...args: unknown[]) => getMissionMock(...args),
   getMissionEvents: (...args: unknown[]) => getMissionEventsMock(...args),
@@ -19,7 +21,7 @@ vi.mock("../../../../lib/api-client", () => ({
   listMissionAuditReports: (...args: unknown[]) => listMissionAuditReportsMock(...args),
   getMissionTokenUsage: (...args: unknown[]) => getMissionTokenUsageMock(...args),
   missionStateStreamUrl: ({ missionId }: { missionId: string }) => `/stream/${missionId}`,
-  parseLiveStateStreamMessage: () => null,
+  parseLiveStateStreamMessage: (...args: unknown[]) => parseLiveStateStreamMessageMock(...args),
 }));
 
 import { useMissionDetailStream } from "./useMissionDetailStream";
@@ -30,11 +32,20 @@ class FakeEventSource {
   static instances: FakeEventSource[] = [];
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
+  listeners: Record<string, Array<(ev: MessageEvent<string>) => void>> = {};
   closed = false;
   constructor(public url: string) {
     FakeEventSource.instances.push(this);
   }
-  addEventListener() {}
+  addEventListener(type: string, cb: (ev: MessageEvent<string>) => void) {
+    this.listeners[type] = this.listeners[type] ?? [];
+    this.listeners[type].push(cb);
+  }
+  emit(type: string, data: string) {
+    for (const cb of this.listeners[type] ?? []) {
+      cb({ data } as MessageEvent<string>);
+    }
+  }
   close() {
     this.closed = true;
   }
@@ -209,5 +220,178 @@ describe("useMissionDetailStream", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("handles empty missionId without calling APIs or opening EventSource", async () => {
+    let latest!: ReturnType<typeof useMissionDetailStream>;
+    function Harness() {
+      latest = useMissionDetailStream("");
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+
+    expect(getMissionMock).not.toHaveBeenCalled();
+    expect(FakeEventSource.instances).toHaveLength(0);
+    expect(latest.avgConfidence).toBe("N/A");
+  });
+
+  it("streams state_event messages, debounces rapid refreshes, stops polling on open, and supports pauseMonitor", async () => {
+    vi.useFakeTimers();
+    try {
+      let latest!: ReturnType<typeof useMissionDetailStream>;
+      function Harness() {
+        latest = useMissionDetailStream("mission-1");
+        return null;
+      }
+
+      await act(async () => {
+        root.render(createElement(Harness));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const es = FakeEventSource.instances[0];
+      await act(async () => {
+        es.onopen?.();
+        await Promise.resolve();
+      });
+      expect(latest.transportMode).toBe("stream");
+
+      // Invalid and wrong-mission events are ignored
+      parseLiveStateStreamMessageMock.mockReturnValueOnce(null);
+      await act(async () => {
+        es.emit("state_event", "bad");
+      });
+      parseLiveStateStreamMessageMock.mockReturnValueOnce({ mission_id: "other" });
+      await act(async () => {
+        es.emit("state_event", "{}");
+      });
+      expect(latest.streamEventsSeen).toBe(0);
+
+      // Valid event increments count and refreshes; immediate second event is debounced
+      const callsBefore = getMissionMock.mock.calls.length;
+      parseLiveStateStreamMessageMock.mockReturnValue({ mission_id: "mission-1" });
+      await act(async () => {
+        es.emit("state_event", "{}");
+        es.emit("state_event", "{}");
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(latest.streamEventsSeen).toBe(2);
+      expect(getMissionMock.mock.calls.length).toBe(callsBefore + 1);
+
+      // Heartbeat & focus/visibilitychange trigger refresh when visible
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(getMissionMock.mock.calls.length).toBeGreaterThan(callsBefore + 1);
+
+      const beforeFocus = getMissionMock.mock.calls.length;
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+      });
+      expect(getMissionMock.mock.calls.length).toBe(beforeFocus + 1);
+
+      // pauseMonitor switches to paused and closes stream
+      await act(async () => {
+        latest.pauseMonitor();
+        await Promise.resolve();
+      });
+      expect(latest.pausedMonitor).toBe(true);
+      expect(latest.transportMode).toBe("paused");
+      expect(es.closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back immediately to polling when EventSource is unavailable", async () => {
+    vi.useFakeTimers();
+    (globalThis as { EventSource?: unknown }).EventSource = undefined;
+    try {
+      let latest!: ReturnType<typeof useMissionDetailStream>;
+      function Harness() {
+        latest = useMissionDetailStream("mission-1");
+        return null;
+      }
+
+      await act(async () => {
+        root.render(createElement(Harness));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(latest.transportMode).toBe("poll");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2500);
+      });
+      expect(latest.pollFallbackTicks).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("computes derived metrics, handles optional sub-call failures, manual refresh, and load errors", async () => {
+    getMissionMock.mockResolvedValueOnce({
+      mission_id: "mission-1",
+      state: "COMPLETE",
+      prompt: "Done",
+      lifecycle_engine: "mission_flow_v2",
+      created_at: "2026-12-25T00:00:00.000Z",
+    });
+    listOperationsLogicNodesMock.mockResolvedValueOnce([
+      { node: { status: "VERIFIED", confidence: 0.9 } },
+      { node: { status: "DRAFT", confidence: 0.7 } },
+    ]);
+    getOperationsAgentsMock.mockResolvedValueOnce({
+      agents: [
+        { state: "WORKING", active_mission_ids: ["mission-1"] },
+        { state: "IDLE", active_mission_ids: ["mission-1"] },
+      ],
+    });
+    listMissionAuditReportsMock.mockRejectedValueOnce(new Error("audit down"));
+    getMissionTokenUsageMock.mockRejectedValueOnce(new Error("usage down"));
+
+    let latest!: ReturnType<typeof useMissionDetailStream>;
+    function Harness() {
+      latest = useMissionDetailStream("mission-1");
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latest.isTerminal).toBe(true);
+    expect(latest.transportMode).toBe("paused");
+    expect(latest.verifiedCount).toBe(1);
+    expect(latest.activeAgents).toHaveLength(1);
+    expect(latest.auditReports).toEqual([]);
+    expect(latest.tokenUsage).toBeNull();
+    expect(latest.lifecycleEngine).toBe("MissionFlow V2");
+    expect(latest.avgConfidence).toBe("80%");
+    expect(latest.activePhaseElapsedLabel).toBeNull();
+
+    // Manual refresh error paths
+    getMissionMock.mockRejectedValueOnce(new Error("operator session expired"));
+    await act(async () => {
+      await latest.loadDetails({ manual: true });
+    });
+    expect(latest.error).toContain("Mission Control is unlocked for local operation");
+    expect(latest.refreshing).toBe(false);
+
+    getMissionMock.mockRejectedValueOnce("raw");
+    await act(async () => {
+      await latest.loadDetails({ manual: true });
+    });
+    expect(latest.error).toBe("Unable to load mission details.");
   });
 });

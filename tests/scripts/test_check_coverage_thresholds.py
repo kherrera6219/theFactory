@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -172,11 +173,18 @@ def test_invalid_module_threshold_raises() -> None:
 def test_makefile_and_ci_keep_line_threshold_80() -> None:
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    for text in (makefile, ci):
-        assert "--line-threshold 80" in text
-        assert "--branch-threshold 70" in text
-        assert "--global-threshold 80" in text
-        assert "--cov-fail-under=80" in text
+    for label, text, min_line, min_branch, min_global in (
+        ("Makefile", makefile, 80, 70, 80),
+        ("CI", ci, 85, 80, 85),
+    ):
+        line_m = re.search(r"--line-threshold\s+(\d+)", text)
+        branch_m = re.search(r"--branch-threshold\s+(\d+)", text)
+        global_m = re.search(r"--global-threshold\s+(\d+)", text)
+        cov_m = re.search(r"--cov-fail-under=(\d+)", text)
+        assert line_m and int(line_m.group(1)) >= min_line, f"{label} line threshold below {min_line}"
+        assert branch_m and int(branch_m.group(1)) >= min_branch, f"{label} branch threshold below {min_branch}"
+        assert global_m and int(global_m.group(1)) >= min_global, f"{label} global threshold below {min_global}"
+        assert cov_m and int(cov_m.group(1)) >= min_global, f"{label} cov-fail-under below {min_global}"
         assert "port_coordinator.py=80" in text
         assert "sandbox_exec.py=90" in text
         assert "sandbox_runner.py=90" in text
@@ -185,6 +193,8 @@ def test_makefile_and_ci_keep_line_threshold_80() -> None:
         assert "file_tree.py=80" in text
         assert "rqca_agent.py=80" in text
         assert "rqca_agent.py=70" not in text
+    assert ci.count("--package-threshold ") >= 8
+    assert ci.count("--module-threshold ") >= 72
 
 
 def test_branch_floor_fails_when_mixed_still_passes(tmp_path: Path, monkeypatch, capsys) -> None:

@@ -156,23 +156,61 @@ jobs:
       - name: Test with Coverage
         run: |
           mkdir -p reports
-          pytest -n auto --cov=services --cov=shared_runtime --cov-report=term-missing --cov-report=xml --cov-fail-under=80 --junitxml=reports/junit.xml
+          pytest -n auto --cov=services --cov=shared_runtime --cov-report=term-missing --cov-report=xml --cov-fail-under=85 --junitxml=reports/junit.xml
           python scripts/check_coverage_thresholds.py \
             --coverage-file coverage.xml \
-            --global-threshold 80 \
-            --line-threshold 80 \
-            --branch-threshold 70 \
+            --global-threshold 85 \
+            --line-threshold 85 \
+            --branch-threshold 80 \
+            --package-threshold services/orchestrator=80 \
+            --package-threshold services/api-gateway=80 \
+            --package-threshold services/pod-worker=80 \
+            --package-threshold services/audit-worker=80 \
+            --package-threshold services/agent-runtime=80 \
+            --package-threshold services/protocol-bus-mcp=80 \
+            --package-threshold services/dashboard=80 \
+            --package-threshold shared_runtime=80 \
             --module-threshold services/pod-worker/pod_worker/main.py=80 \
             --module-threshold services/pod-worker/pod_worker/toolchains.py=80 \
+            --module-threshold services/pod-worker/pod_worker/concept_catalog_data.py=100 \
+            --module-threshold services/pod-worker/pod_worker/concept_catalog_data_extra.py=100 \
+            --module-threshold services/pod-worker/pod_worker/language_extractor_helpers.py=80 \
+            --module-threshold services/pod-worker/pod_worker/language_extractor_rules.py=80 \
             --module-threshold services/audit-worker/audit_worker/main.py=90 \
             --module-threshold services/protocol-bus-mcp/protocol_bus/mcp_server.py=100 \
             --module-threshold services/orchestrator/orchestrator/protocol.py=100 \
             --module-threshold services/orchestrator/orchestrator/runtime.py=80 \
+            --module-threshold services/orchestrator/orchestrator/agent_base_helpers.py=80 \
             --module-threshold services/orchestrator/orchestrator/agent_personas.py=100 \
+            --module-threshold services/orchestrator/orchestrator/agent_personas_exec.py=100 \
+            --module-threshold services/orchestrator/orchestrator/agent_personas_pods.py=100 \
+            --module-threshold services/orchestrator/orchestrator/agent_personas_support.py=100 \
             --module-threshold services/orchestrator/orchestrator/agent_integrations.py=100 \
             --module-threshold services/orchestrator/orchestrator/agent_registry.py=100 \
+            --module-threshold services/orchestrator/orchestrator/agent_registry_helpers.py=100 \
+            --module-threshold services/orchestrator/orchestrator/app_lifecycle.py=80 \
+            --module-threshold services/orchestrator/orchestrator/dependency_absorption_helpers.py=80 \
+            --module-threshold services/orchestrator/orchestrator/dependency_provisioner_api.py=80 \
+            --module-threshold services/orchestrator/orchestrator/dependency_provisioner_manifests.py=80 \
+            --module-threshold services/orchestrator/orchestrator/dependency_provisioner_unpack.py=80 \
+            --module-threshold services/orchestrator/orchestrator/equivalence_contract_runner.py=80 \
+            --module-threshold services/orchestrator/orchestrator/equivalence_drivers.py=80 \
+            --module-threshold services/orchestrator/orchestrator/equivalence_verifier_helpers.py=80 \
+            --module-threshold services/orchestrator/orchestrator/expanded_roles_contracts.py=80 \
+            --module-threshold services/orchestrator/orchestrator/expanded_roles_execution.py=80 \
+            --module-threshold services/orchestrator/orchestrator/llm_delegation/prompts_codegen.py=80 \
+            --module-threshold services/orchestrator/orchestrator/llm_delegation/prompts_review.py=80 \
+            --module-threshold services/orchestrator/orchestrator/llm_delegation/text_parsers.py=80 \
+            --module-threshold services/orchestrator/orchestrator/mission_flow_v2/intake_helpers.py=80 \
+            --module-threshold services/orchestrator/orchestrator/routes/missions_actions.py=80 \
+            --module-threshold services/orchestrator/orchestrator/routes/missions_crud.py=80 \
+            --module-threshold services/orchestrator/orchestrator/routes/operations_agents.py=80 \
+            --module-threshold services/orchestrator/orchestrator/routes/operations_projects.py=80 \
+            --module-threshold services/orchestrator/orchestrator/sandbox_compose.py=80 \
             --module-threshold services/orchestrator/orchestrator/sandbox_exec.py=90 \
             --module-threshold services/orchestrator/orchestrator/sandbox_runner.py=90 \
+            --module-threshold services/orchestrator/orchestrator/sandbox_validators.py=80 \
+            --module-threshold services/orchestrator/orchestrator/sliced_execution_waves.py=80 \
             --module-threshold services/orchestrator/orchestrator/sow_store.py=90 \
             --module-threshold services/orchestrator/orchestrator/sow_estimator.py=80 \
             --module-threshold services/orchestrator/orchestrator/file_tree.py=80 \

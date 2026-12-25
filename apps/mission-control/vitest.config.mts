@@ -17,10 +17,11 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: [
+        "app/global-error.tsx",
         "app/lib/**/*.{ts,tsx}",
         "app/api/**/*.{ts,tsx}",
         "app/**/hooks/**/*.{ts,tsx}",
-        "electron/{security,env-generator,factory-stack,tls-certs,tray,updater}.ts",
+        "electron/{security,env-generator,factory-stack,tls-certs,tray,updater,preview-auth,window-lifecycle,ipc-handlers,backend-health}.ts",
       ],
       exclude: [
         "**/*.test.{ts,tsx}",
@@ -30,10 +31,10 @@ export default defineConfig({
         "app/lib/test/**",
       ],
       thresholds: {
-        lines: 60,
-        statements: 60,
-        functions: 50,
-        branches: 45,
+        lines: 80,
+        statements: 80,
+        functions: 80,
+        branches: 80,
       },
       reporter: ["text", "json-summary"],
     },

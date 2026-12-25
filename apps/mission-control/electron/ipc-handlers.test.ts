@@ -1,0 +1,267 @@
+// @vitest-environment node
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const hoisted = vi.hoisted(() => ({
+  userDataDir: "",
+  downloadsDir: "",
+  documentsDir: "",
+  appPath: "",
+  onHandlers: new Map<string, (...args: unknown[]) => unknown>(),
+  handleHandlers: new Map<string, (...args: unknown[]) => unknown>(),
+  showOpenDialogMock: vi.fn(),
+  showSaveDialogMock: vi.fn(),
+  openPathMock: vi.fn(() => Promise.resolve("")),
+  generateDiagnosticsMock: vi.fn(() => ({ ok: true, bundle: "diag.json" })),
+}));
+
+vi.mock("electron", () => ({
+  app: {
+    getPath: (name: string) => {
+      if (name === "userData") return hoisted.userDataDir;
+      if (name === "downloads") return hoisted.downloadsDir;
+      if (name === "documents") return hoisted.documentsDir;
+      return hoisted.userDataDir;
+    },
+    getAppPath: () => hoisted.appPath,
+  },
+  dialog: {
+    showOpenDialog: (...args: unknown[]) => hoisted.showOpenDialogMock(...args),
+    showSaveDialog: (...args: unknown[]) => hoisted.showSaveDialogMock(...args),
+  },
+  ipcMain: {
+    on: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      hoisted.onHandlers.set(channel, handler);
+    },
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      hoisted.handleHandlers.set(channel, handler);
+    },
+  },
+  shell: {
+    openPath: (...args: unknown[]) => hoisted.openPathMock(...args),
+  },
+}));
+
+vi.mock("./diagnostics", () => ({
+  generateDiagnostics: () => hoisted.generateDiagnosticsMock(),
+}));
+
+import { IPC_CHANNELS } from "../app/lib/electron-bridge";
+import { registerIpcHandlers } from "./ipc-handlers";
+import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
+
+let tempDirs: string[] = [];
+
+beforeEach(() => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tf-ipc-handlers-"));
+  tempDirs.push(root);
+  hoisted.userDataDir = path.join(root, "userData");
+  hoisted.downloadsDir = path.join(root, "downloads");
+  hoisted.documentsDir = path.join(root, "documents");
+  hoisted.appPath = path.join(root, "app");
+  fs.mkdirSync(path.join(hoisted.userDataDir, "output"), { recursive: true });
+  fs.mkdirSync(hoisted.downloadsDir, { recursive: true });
+  fs.mkdirSync(hoisted.documentsDir, { recursive: true });
+  fs.mkdirSync(hoisted.appPath, { recursive: true });
+  hoisted.onHandlers.clear();
+  hoisted.handleHandlers.clear();
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+  for (const dir of tempDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  tempDirs = [];
+});
+
+function setup(options: { maximized?: boolean; hasMain?: boolean; hasStatus?: boolean } = {}) {
+  const mainWindow =
+    options.hasMain === false
+      ? null
+      : {
+          minimize: vi.fn(),
+          maximize: vi.fn(),
+          unmaximize: vi.fn(),
+          close: vi.fn(),
+          isMaximized: vi.fn(() => options.maximized ?? false),
+        };
+  const statusWindow = options.hasStatus === false ? null : { hide: vi.fn() };
+  const openLogs = vi.fn();
+
+  registerIpcHandlers({
+    getMainWindow: () => mainWindow as never,
+    getStatusWindow: () => statusWindow as never,
+    openLogs,
+  });
+
+  return { mainWindow, statusWindow, openLogs };
+}
+
+describe("registerIpcHandlers — window & status actions", () => {
+  it("routes starting-window and window control events", async () => {
+    const { mainWindow, statusWindow, openLogs } = setup({ maximized: false });
+
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.();
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.();
+    expect(openLogs).toHaveBeenCalledTimes(1);
+    expect(statusWindow?.hide).toHaveBeenCalledTimes(1);
+
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.();
+    expect(mainWindow?.minimize).toHaveBeenCalledTimes(1);
+    expect(mainWindow?.maximize).toHaveBeenCalledTimes(1);
+    expect(mainWindow?.unmaximize).not.toHaveBeenCalled();
+    expect(mainWindow?.close).toHaveBeenCalledTimes(1);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(false);
+  });
+
+  it("unmaximizes when already maximized and tolerates null windows", async () => {
+    const max = setup({ maximized: true });
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
+    expect(max.mainWindow?.unmaximize).toHaveBeenCalledTimes(1);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(true);
+
+    setup({ hasMain: false, hasStatus: false });
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.();
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(false);
+  });
+});
+
+describe("registerIpcHandlers — FS dialogs", () => {
+  it("sanitizes FS_SHOW_OPEN options, handles cancel, and returns null without a window", async () => {
+    setup({ hasMain: false });
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {})).toBeNull();
+
+    const { mainWindow } = setup();
+    hoisted.showOpenDialogMock.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ["C:\\repo"],
+    });
+
+    const result = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {
+      title: `  ${"x".repeat(140)}\0  `,
+      properties: ["openFile", "showHiddenFiles", 123, "multiSelections"],
+      filters: [
+        null,
+        { name: "", extensions: ["ts"] },
+        { name: "Bad\0Exts", extensions: ["../exe", "ts-x", ""] },
+        { name: "Code\0Files", extensions: ["ts", "json", "bad.ext"] },
+      ],
+    });
+
+    expect(result).toEqual(["C:\\repo"]);
+    expect(hoisted.showOpenDialogMock).toHaveBeenCalledWith(mainWindow, {
+      title: "x".repeat(120),
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "CodeFiles", extensions: ["ts", "json"] }],
+    });
+
+    hoisted.showOpenDialogMock.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    const canceled = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {
+      title: "   \0  ",
+      properties: "invalid",
+      filters: "invalid",
+    });
+    expect(canceled).toBeNull();
+    expect(hoisted.showOpenDialogMock).toHaveBeenLastCalledWith(mainWindow, {
+      title: "Select repository root",
+      properties: ["openDirectory"],
+      filters: undefined,
+    });
+  });
+
+  it("sanitizes FS_SHOW_SAVE options and rejects unsafe defaultPath values", async () => {
+    setup({ hasMain: false });
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {})).toBeNull();
+
+    const { mainWindow } = setup();
+    hoisted.showSaveDialogMock.mockResolvedValueOnce({ canceled: false, filePath: "C:\\out.zip" });
+    expect(
+      await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {
+        title: "Save\0 Archive",
+        defaultPath: "  archive.zip  ",
+        filters: [{ name: "Zip", extensions: ["zip"] }],
+      }),
+    ).toBe("C:\\out.zip");
+    expect(hoisted.showSaveDialogMock).toHaveBeenCalledWith(mainWindow, {
+      title: "Save Archive",
+      defaultPath: "archive.zip",
+      filters: [{ name: "Zip", extensions: ["zip"] }],
+    });
+
+    for (const unsafePath of [
+      "\\\\server\\share\\file.zip",
+      "//server/share/file.zip",
+      "bad\0name.zip",
+      "a".repeat(261),
+      "   ",
+      42,
+    ]) {
+      hoisted.showSaveDialogMock.mockResolvedValueOnce({ canceled: true, filePath: undefined });
+      expect(
+        await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {
+          title: 123,
+          defaultPath: unsafePath,
+        }),
+      ).toBeNull();
+      expect(hoisted.showSaveDialogMock).toHaveBeenLastCalledWith(mainWindow, {
+        title: undefined,
+        defaultPath: undefined,
+        filters: undefined,
+      });
+    }
+  });
+});
+
+describe("registerIpcHandlers — artifact dir containment, platform, and diagnostics", () => {
+  it("opens legitimate dirs/files inside userData/output and refuses traversal, UNC, and outside paths", async () => {
+    setup();
+    const outputRoot = path.join(hoisted.userDataDir, "output");
+    const validSubdir = path.join(outputRoot, "mission-123");
+    const validFile = path.join(validSubdir, "README.md");
+    const outsideDir = path.join(path.dirname(hoisted.userDataDir), "outside");
+    fs.mkdirSync(validSubdir, { recursive: true });
+    fs.writeFileSync(validFile, "hello");
+    fs.mkdirSync(outsideDir, { recursive: true });
+
+    const openArtifact = hoisted.handleHandlers.get(IPC_CHANNELS.SHELL_OPEN_ARTIFACT_DIR);
+
+    const rejected = [
+      "",
+      path.join(outputRoot, "..", "outside"),
+      "\\\\evil-server\\share\\folder",
+      "//evil-server/share/folder",
+      outsideDir,
+      "relative/path",
+      `${validSubdir}\0`,
+      path.join(outputRoot, "does-not-exist"),
+    ];
+    for (const candidate of rejected) {
+      await openArtifact?.({}, candidate);
+    }
+    expect(hoisted.openPathMock).not.toHaveBeenCalled();
+
+    await openArtifact?.({}, validSubdir);
+    expect(hoisted.openPathMock).toHaveBeenCalledWith(fs.realpathSync(validSubdir));
+
+    await openArtifact?.({}, validFile);
+    expect(hoisted.openPathMock).toHaveBeenLastCalledWith(fs.realpathSync(validSubdir));
+  });
+
+  it("exposes APP_PLATFORM and DIAGNOSTICS_GENERATE", async () => {
+    setup();
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.()).toBe(process.platform);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.DIAGNOSTICS_GENERATE)?.()).toEqual({
+      ok: true,
+      bundle: "diag.json",
+    });
+    expect(hoisted.generateDiagnosticsMock).toHaveBeenCalledTimes(1);
+  });
+});

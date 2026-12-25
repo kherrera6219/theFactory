@@ -1,13 +1,22 @@
 # Documentation revision history
 
-Document version: 2026.12.25.5
+Document version: 2026.12.25.6
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.6 · Application 2.8.0
+
+Enterprise testing system and >=80% coverage across Python, Mission Control, and Electron (85/80/85 CI, 8 packages, 72 module floors, 80/80/80/80 Vitest, structural guards)
+
+- TF-01-005 · 1.1.8 · theFactory
+- TF-11-006 · 1.0.6 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-25-002 · 1.1.7 · Current Handoff
+- TF-25-003 · 1.1.6 · Changelog
 
 ## 2026.12.25.5 · Application 2.8.0
 

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
@@ -7,12 +10,15 @@ import {
   indexZipArchive,
   normalizeArchivePath,
   readZipTextFile,
+  readZipTextFiles,
   safeRepoPath,
 } from "./archive";
 
 type ZipFixtureEntry = {
   name: string;
   content?: string | Buffer;
+  externalFileAttributes?: number;
+  generalPurposeBitFlag?: number;
 };
 
 describe("repo ZIP archive helpers", () => {
@@ -183,6 +189,131 @@ describe("repo ZIP archive helpers", () => {
     const result = await indexZipArchive({ kind: "buffer", buffer: zipBuffer });
     expect(result.files.map((f) => f.path)).toEqual(["app.py"]);
   });
+
+  it("skips Unix S_IFLNK symlink entries during indexing and increments skipped_unsafe_entries", async () => {
+    const symlinkAttrs = (0o120777 << 16) >>> 0;
+    const regularAttrs = (0o100644 << 16) >>> 0;
+    const zipBuffer = createStoredZip([
+      {
+        name: "sample-main/src/index.ts",
+        content: "export const safe = true;\n",
+        externalFileAttributes: regularAttrs,
+      },
+      {
+        name: "sample-main/src/escape-link.ts",
+        content: "../../../etc/passwd",
+        externalFileAttributes: symlinkAttrs,
+      },
+      {
+        name: "sample-main/src/dir-link",
+        content: "../outside",
+        externalFileAttributes: symlinkAttrs,
+      },
+    ]);
+
+    const result = await indexZipArchive({ kind: "buffer", buffer: zipBuffer });
+
+    expect(result.stats.skipped_unsafe_entries).toBe(2);
+    expect(result.files.map((f) => f.path)).toEqual(["src/index.ts"]);
+  });
+
+  it("refuses to read Unix S_IFLNK symlink entries in readZipTextFiles and never returns target content", async () => {
+    const symlinkAttrs = (0o120777 << 16) >>> 0;
+    const regularAttrs = (0o100644 << 16) >>> 0;
+    const zipBuffer = createStoredZip([
+      {
+        name: "sample-main/src/real.txt",
+        content: "SAFE_CONTENT\n",
+        externalFileAttributes: regularAttrs,
+      },
+      {
+        name: "sample-main/src/secret.txt",
+        content: "DO_NOT_LEAK_TARGET_SECRET\n",
+        externalFileAttributes: regularAttrs,
+      },
+      {
+        name: "sample-main/src/link-to-secret.txt",
+        content: "src/secret.txt",
+        externalFileAttributes: symlinkAttrs,
+      },
+    ]);
+
+    const results = await readZipTextFiles(
+      { kind: "buffer", buffer: zipBuffer },
+      ["src/real.txt", "src/link-to-secret.txt"],
+      { rootPrefix: "sample-main/" },
+    );
+
+    const realEntry = results.get("src/real.txt");
+    expect(realEntry && !("error" in realEntry)).toBe(true);
+    if (realEntry && !("error" in realEntry)) {
+      expect(realEntry.text).toBe("SAFE_CONTENT\n");
+    }
+
+    const linkEntry = results.get("src/link-to-secret.txt");
+    expect(linkEntry && "error" in linkEntry).toBe(true);
+    if (linkEntry && "error" in linkEntry) {
+      expect(linkEntry.error.message).toBe(
+        "ZIP symlink entry is not allowed: src/link-to-secret.txt",
+      );
+      expect(linkEntry.error.message).not.toContain("DO_NOT_LEAK_TARGET_SECRET");
+      expect(linkEntry.error.message).not.toContain("src/secret.txt");
+    }
+
+    await expect(
+      readZipTextFile(
+        { kind: "buffer", buffer: zipBuffer },
+        "src/link-to-secret.txt",
+        { rootPrefix: "sample-main/" },
+      ),
+    ).rejects.toThrow("ZIP symlink entry is not allowed: src/link-to-secret.txt");
+  });
+
+  it("handles file-based ZIP sources, encrypted entries, unsafe requests, missing entries, and size limits", async () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), "tf-archive-test-"));
+    try {
+      const zipPath = path.join(tempDir, "repo.zip");
+      const zipBuffer = createStoredZip([
+        { name: "app/ok.ts", content: "export const ok = 1;\n" },
+        { name: "app/big.ts", content: "x".repeat(200) },
+        {
+          name: "app/encrypted.ts",
+          content: "secret",
+          generalPurposeBitFlag: 0x0001,
+        },
+      ]);
+      writeFileSync(zipPath, zipBuffer);
+
+      const indexed = await indexZipArchive({ kind: "file", path: zipPath });
+      expect(indexed.stats.archive_sha256).toBe(
+        createHash("sha256").update(zipBuffer).digest("hex"),
+      );
+      expect(indexed.stats.skipped_unreadable_entries).toBe(1);
+      expect(indexed.files.map((f) => f.path)).toEqual(["big.ts", "ok.ts"]);
+
+      const readResults = await readZipTextFiles(
+        { kind: "file", path: zipPath },
+        ["ok.ts", "big.ts", "encrypted.ts", "missing.ts", "../escape.ts"],
+        { rootPrefix: "app/", maxBytes: 50 },
+      );
+
+      expect(readResults.get("ok.ts")).toMatchObject({ text: "export const ok = 1;\n" });
+      expect((readResults.get("big.ts") as { error: Error }).error.message).toContain(
+        "exceeds text read limit",
+      );
+      expect((readResults.get("encrypted.ts") as { error: Error }).error.message).toContain(
+        "cannot be decoded",
+      );
+      expect((readResults.get("missing.ts") as { error: Error }).error.message).toContain(
+        "ZIP entry not found",
+      );
+      expect((readResults.get("../escape.ts") as { error: Error }).error.message).toContain(
+        "Requested ZIP path is unsafe",
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
 
 function createStoredZip(entries: ZipFixtureEntry[]): Buffer {
@@ -192,20 +323,22 @@ function createStoredZip(entries: ZipFixtureEntry[]): Buffer {
 
   for (const entry of entries) {
     const fileName = Buffer.from(entry.name, "utf-8");
-    const data = Buffer.isBuffer(entry.content)
+    const bitFlag = entry.generalPurposeBitFlag ?? 0;
+    const rawData = Buffer.isBuffer(entry.content)
       ? entry.content
       : Buffer.from(entry.content ?? "", "utf-8");
-    const crc = crc32(data);
+    const data = bitFlag & 0x0001 ? Buffer.concat([Buffer.alloc(12), rawData]) : rawData;
+    const crc = crc32(rawData);
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
-    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(bitFlag, 6);
     localHeader.writeUInt16LE(0, 8);
     localHeader.writeUInt16LE(0, 10);
     localHeader.writeUInt16LE(0, 12);
     localHeader.writeUInt32LE(crc, 14);
     localHeader.writeUInt32LE(data.length, 18);
-    localHeader.writeUInt32LE(data.length, 22);
+    localHeader.writeUInt32LE(rawData.length, 22);
     localHeader.writeUInt16LE(fileName.length, 26);
     localHeader.writeUInt16LE(0, 28);
     localParts.push(localHeader, fileName, data);
@@ -214,19 +347,21 @@ function createStoredZip(entries: ZipFixtureEntry[]): Buffer {
     centralHeader.writeUInt32LE(0x02014b50, 0);
     centralHeader.writeUInt16LE(20, 4);
     centralHeader.writeUInt16LE(20, 6);
-    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(bitFlag, 8);
     centralHeader.writeUInt16LE(0, 10);
     centralHeader.writeUInt16LE(0, 12);
     centralHeader.writeUInt16LE(0, 14);
     centralHeader.writeUInt32LE(crc, 16);
     centralHeader.writeUInt32LE(data.length, 20);
-    centralHeader.writeUInt32LE(data.length, 24);
+    centralHeader.writeUInt32LE(rawData.length, 24);
     centralHeader.writeUInt16LE(fileName.length, 28);
     centralHeader.writeUInt16LE(0, 30);
     centralHeader.writeUInt16LE(0, 32);
     centralHeader.writeUInt16LE(0, 34);
     centralHeader.writeUInt16LE(0, 36);
-    centralHeader.writeUInt32LE(entry.name.endsWith("/") ? 0x10 : 0, 38);
+    const externalAttrs =
+      entry.externalFileAttributes ?? (entry.name.endsWith("/") ? 0x10 : 0);
+    centralHeader.writeUInt32LE(externalAttrs >>> 0, 38);
     centralHeader.writeUInt32LE(offset, 42);
     centralParts.push(centralHeader, fileName);
 
