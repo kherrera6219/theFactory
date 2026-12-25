@@ -156,7 +156,7 @@ def build_generated_output_artifact(
 ) -> dict[str, Any]:
     generated_output = metadata.get("generated_output")
     if not isinstance(generated_output, dict):
-        raise ValueError("generated_output is required to build a generated code artifact")
+        raise TypeError("generated_output is required to build a generated code artifact")
     raw_generated_code = str(generated_output.get("generated_code") or "").strip()
     generated_code, encoding_guard = _apply_encoding_guard(raw_generated_code)
     if len(generated_code) < 10:

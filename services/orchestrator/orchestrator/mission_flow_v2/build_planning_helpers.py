@@ -220,8 +220,12 @@ async def _prepare_pod_assignment(
                 "total_waves": len(waves),
                 "max_wave_width": max((len(w) for w in waves), default=0),
             }
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "failed to summarize slice wave plan for mission %s: %s",
+                mission_id,
+                exc,
+            )
 
     metadata["pod_manager_delegation"] = normalized
     metadata["assigned_pod_manager_agent_id"] = pod_manager_agent_id

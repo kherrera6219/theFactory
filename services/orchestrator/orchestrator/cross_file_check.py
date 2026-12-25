@@ -291,7 +291,7 @@ def build_bundle_symbol_index(bundle: str) -> dict[str, dict[str, Any]]:
     changed = True
     while changed:
         changed = False
-        for _path, info in index.items():
+        for info in index.values():
             merged = set(info["exports"])
             for target in info["reexport_stars"]:
                 if target in index:

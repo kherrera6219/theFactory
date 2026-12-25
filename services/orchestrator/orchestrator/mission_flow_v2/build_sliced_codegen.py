@@ -445,8 +445,13 @@ async def _execute_sliced_specialist_codegen(
                     "file_promotion_summary": metadata.get("file_promotion_summary"),
                 },
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "failed to record slice quality gate action for mission %s slice %s: %s",
+                mission_id,
+                gate.get("slice_id"),
+                exc,
+            )
         return {"files": parsed, "output": last_slice_output}
 
     async def _wave_ts_gate(

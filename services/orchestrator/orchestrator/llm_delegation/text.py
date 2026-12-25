@@ -113,9 +113,20 @@ def extract_recovered_file_content(raw_text: str, target_path: str = "") -> str 
     fences = [m.group(1) for m in _FENCED_BLOCK_RE.finditer(text) if len(m.group(1).strip()) >= 100]
     if fences:
         return max(fences, key=len)
-    # 3. For raw non-JSON source replies (not starting with '{' or '['), return as-is if it looks like code
+    # 3. For raw non-JSON source replies (not starting with '{' or '['),
+    # return as-is if it looks like code.
     if not text.lstrip().startswith(("{", "[")):
-        code_markers = ("import ", "export ", "function ", "class ", "const ", "def ", "package ", "<!doctype", "<html")
+        code_markers = (
+            "import ",
+            "export ",
+            "function ",
+            "class ",
+            "const ",
+            "def ",
+            "package ",
+            "<!doctype",
+            "<html",
+        )
         lowered = text.lower()
         if any(marker in lowered for marker in code_markers):
             return text
@@ -445,7 +456,11 @@ def _format_upstream_style(metadata: dict[str, Any]) -> str:
     directives = metadata.get("global_style_directives") or []
     if not directives:
         return ""
-    return "\nGlobal Team Style Directives (MANDATORY):\n" + "\n".join(f"  - {d}" for d in directives) + "\n"
+    return (
+        "\nGlobal Team Style Directives (MANDATORY):\n"
+        + "\n".join(f"  - {d}" for d in directives)
+        + "\n"
+    )
 
 
 def _pm_ambiguity_score(contract: dict[str, Any], prompt: str) -> float:
@@ -528,10 +543,16 @@ def _pm_product_clarifying_questions(
         ]
     ).lower()
     target_language = str(requested_target_language or "").strip().lower()
-    target_languages = " ".join(str(item).lower() for item in contract.get("target_languages") or [])
+    target_languages = " ".join(
+        str(item).lower() for item in contract.get("target_languages") or []
+    )
     language_text = f"{target_language} {target_languages}"
+
     def has_token(*tokens: str) -> bool:
-        return any(re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", text) for token in tokens)
+        return any(
+            re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", text)
+            for token in tokens
+        )
 
     # Strip file paths/extensions so filenames like `app.py` do not misclassify headless
     # backend services as interactive GUI apps.
@@ -644,7 +665,10 @@ def _pm_product_clarifying_questions(
         "pixel",
     )
     if not specified_terminal and not specified_stdlib and not has_token(*style_tokens):
-        add("What visual direction should the UI use? Recommended default: polished dark arcade style with clear contrast and responsive layout.")
+        add(
+            "What visual direction should the UI use? Recommended default: "
+            "polished dark arcade style with clear contrast and responsive layout."
+        )
 
     if is_game and not specified_controls and not specified_loop:
         gameplay_tokens = (
@@ -660,7 +684,11 @@ def _pm_product_clarifying_questions(
             "keyboard",
         )
         if not has_token(*gameplay_tokens):
-            add("What gameplay scope should be included beyond the core loop? Recommended default: keyboard controls, score, pause/resume, restart, and increasing speed.")
+            add(
+                "What gameplay scope should be included beyond the core loop? "
+                "Recommended default: keyboard controls, score, pause/resume, "
+                "restart, and increasing speed."
+            )
 
     packaging_tokens = (
         "start.bat",
@@ -676,14 +704,21 @@ def _pm_product_clarifying_questions(
         framework_default = _pm_framework_default(
             " ".join([text, *existing_questions]), language_text
         )
-        add(f"How should the project be packaged for handoff? Recommended default: complete {framework_default} project with install/start script and run instructions.")
+        add(
+            f"How should the project be packaged for handoff? Recommended default: "
+            f"complete {framework_default} project with install/start script "
+            "and run instructions."
+        )
 
     # "build" deliberately excluded: it appears in almost every prompt on this
     # code-generation platform ("build a game/app") and is not itself a signal
     # that the user specified acceptance criteria.
     acceptance_tokens = ("test", "acceptance", "done", "verify", "lint", "playtest")
     if not specified_loop and not has_token(*acceptance_tokens):
-        add("What should count as done for acceptance? Recommended default: app builds, starts locally, and the main user flow can be manually verified.")
+        add(
+            "What should count as done for acceptance? Recommended default: "
+            "app builds, starts locally, and the main user flow can be manually verified."
+        )
 
     return questions[:3]
 
@@ -846,7 +881,8 @@ def _apply_pm_product_clarification_policy(
         if str(item).strip()
     ]
     assumptions.append(
-        "If the operator says to proceed with assumptions, use the recommended defaults from the clarifying questions."
+        "If the operator says to proceed with assumptions, use the recommended defaults "
+        "from the clarifying questions."
     )
     contract["assumptions"] = assumptions[:10]
     contract["ambiguity_score"] = _pm_ambiguity_score(contract, prompt)

@@ -101,12 +101,19 @@ def _build_prompt(
         risk_score = 0.0
     risk_note = ""
     if risk_score > 0.6:
-        risk_note = f"\nATTENTION: High risk mission (score {risk_score}). Prioritize pods with strong security/audit specialists and plan for rigorous verification cycles."
+        risk_note = (
+            f"\nATTENTION: High risk mission (score {risk_score}). "
+            "Prioritize pods with strong security/audit specialists and plan for "
+            "rigorous verification cycles."
+        )
 
     style_directives = mission_context.get("global_style_directives") or []
     style_note = ""
     if style_directives:
-        style_note = f"\nTEAM STYLE DIRECTIVES: {'; '.join(style_directives)}. Ensure these are propagated to all assigned pod managers and specialists."
+        style_note = (
+            f"\nTEAM STYLE DIRECTIVES: {'; '.join(style_directives)}. "
+            "Ensure these are propagated to all assigned pod managers and specialists."
+        )
 
     pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
     knowledge_note = f"\n{pack_block}\n" if pack_block else ""
@@ -434,18 +441,28 @@ def _build_pm_feature_contract_prompt(
     if language_maturity_summary:
         maturity_context = f"\n{language_maturity_summary.strip()}\n\n"
 
-    pack_context = f"\n{knowledge_pack_block.strip()}\n\n" if str(knowledge_pack_block or "").strip() else ""
+    pack_context = (
+        f"\n{knowledge_pack_block.strip()}\n\n"
+        if str(knowledge_pack_block or "").strip()
+        else ""
+    )
 
     conversation_context_text = ""
     if isinstance(conversation_context, dict) and conversation_context:
+        cleaned_conv = _clean_text(
+            json.dumps(conversation_context, sort_keys=True),
+            max_length=16000,
+            preserve_newlines=True,
+        )
         conversation_context_text = (
             "\nConversation context JSON (authoritative for this chat session):\n"
-            f"{_clean_text(json.dumps(conversation_context, sort_keys=True), max_length=16000, preserve_newlines=True)}\n\n"
+            f"{cleaned_conv}\n\n"
         )
 
     return (
-        "You are AGENT-01-PM. Convert the operator request and attached context into a product-level "
-        "Feature Contract for a software factory mission. Act as a proactive product partner.\n"
+        "You are AGENT-01-PM. Convert the operator request and attached context into a "
+        "product-level Feature Contract for a software factory mission. "
+        "Act as a proactive product partner.\n"
         f"Recommended model route: {recommended_provider}/{recommended_model}\n"
         "Return only JSON. No markdown, prose, or code fences.\n\n"
         "Identifying named products:\n"
@@ -475,7 +492,9 @@ def _build_pm_feature_contract_prompt(
         "{\n"
         '  "title": "short title",\n'
         '  "summary": "one paragraph",\n'
-        '  "conversational_reply": "warm, direct 2-4 sentence reply to the operator explaining how you updated the SOW, trade-offs considered, or why you are asking any questions",\n'
+        '  "conversational_reply": "warm, direct 2-4 sentence reply to the operator '
+        'explaining how you updated the SOW, trade-offs considered, or why you are '
+        'asking any questions",\n'
         '  "intake_status": "needs_clarification | ready",\n'
         '  "functional_requirements": ["specific requirements"],\n'
         '  "non_functional_requirements": ["constraints"],\n'
@@ -486,16 +505,24 @@ def _build_pm_feature_contract_prompt(
         '  "human_approval_required": true,\n'
         '  "out_of_scope": ["explicitly not in this run"],\n'
         '  "deliverables": [{"name": "artifact name", "artifact_hint": "snake.py"}],\n'
-        '  "engagement_type": "BUILD_NEW | PORT | IMPORT_MODERNIZE | DEBUG_REPAIR | ANALYZE_ONLY",\n'
+        '  "engagement_type": "BUILD_NEW | PORT | IMPORT_MODERNIZE | DEBUG_REPAIR | '
+        'ANALYZE_ONLY",\n'
         '  "build_tier": "prototype_mvp | full_v1 | enterprise_grade",\n'
         '  "baseline_policy": "preserve_existing_behaviour | update_behaviour | greenfield",\n'
         '  "target_versions": {"runtime": "e.g. python 3.12"},\n'
-        '  "slices": [{"id": "slice-1", "title": "short slice title", "description": "what changes", "files": ["path/to/file.py"], "acceptance_criteria": ["slice check"], "depends_on": []}],\n'
-        '  "recommended_target_language": {"language": "go", "rationale": "maturity rationale", "maturity_tier": "Tier 1"},\n'
+        '  "slices": [{"id": "slice-1", "title": "short slice title", '
+        '"description": "what changes", "files": ["path/to/file.py"], '
+        '"acceptance_criteria": ["slice check"], "depends_on": []}],\n'
+        '  "recommended_target_language": {"language": "go", "rationale": "maturity rationale", '
+        '"maturity_tier": "Tier 1"},\n'
         '  "risk_notes": ["material risks or constraints"],\n'
-        '  "clarifying_questions": ["specific, answerable questions about missing execution detail (include Recommended default: ...)"],\n'
+        '  "clarifying_questions": ["specific, answerable questions about missing execution '
+        'detail (include Recommended default: ...)"],\n'
         '  "clarifying_questions_structured": [\n'
-        '    {"id": "q1", "question": "decision question", "recommended_default": "default choice", "options": ["default choice (Recommended)", "alternative B", "alternative C"], "impact": "why this matters"}\n'
+        '    {"id": "q1", "question": "decision question", '
+        '"recommended_default": "default choice", '
+        '"options": ["default choice (Recommended)", "alternative B", "alternative C"], '
+        '"impact": "why this matters"}\n'
         "  ]\n"
         "}\n\n"
         "Intake discipline (this is the core of your job — do not skip it):\n"
@@ -508,11 +535,13 @@ def _build_pm_feature_contract_prompt(
         "- If the user_intent is finalize_plan, produce the best complete contract using explicit "
         "assumptions and recommended defaults. Only set needs_clarification for a hard blocker "
         "that makes execution impossible.\n"
-        "- Build maturity tier: if the user has not stated whether they want a Working Prototype / MVP "
-        "(prototype_mvp), Full Working v1 (full_v1), or Enterprise-Grade application (enterprise_grade) "
-        "and user_intent is not finalize_plan, include a structured choice question with id=\"build_tier\" "
-        "offering those 3 options (recommending Full Working v1) so AGENT-06-IS standards research, "
-        "AGENT-05-SECURITY crypto/security engineering, and bundled documentation match their target.\n"
+        "- Build maturity tier: if the user has not stated whether they want a Working "
+        "Prototype / MVP (prototype_mvp), Full Working v1 (full_v1), or Enterprise-Grade "
+        "application (enterprise_grade) and user_intent is not finalize_plan, include a "
+        'structured choice question with id="build_tier" offering those 3 options '
+        "(recommending Full Working v1) so AGENT-06-IS standards research, "
+        "AGENT-05-SECURITY crypto/security engineering, and bundled documentation match "
+        "their target.\n"
         "- For interactive applications, frontend experiences, games, dashboards, or tools, ask "
         "clarifying questions for high-impact product choices even when execution is technically "
         "possible. Important choices include visual direction, interaction model, game/app scope, "
@@ -532,18 +561,24 @@ def _build_pm_feature_contract_prompt(
         "named — should the desktop window use pygame or tkinter?\"), never generic (\"What "
         "features would you like?\").\n"
         "- Slice planning, branching DAG & modularity rules (CRITICAL for speed and quality):\n"
-        "  * Plan slices as a BRANCHING dependency DAG so parallel workers run concurrently, NOT a linear chain.\n"
-        "    Wave 0: shared contracts, types, constants, and build configs (<= 4 files, depends_on: []).\n"
-        "    Wave 1+: 2-3 INDEPENDENT subsystem slices that each depend ONLY on Wave 0 (e.g., core simulation, "
-        "audio engine, procedural graphics/renderer, content/data, UI/HUD) with strictly disjoint file lists.\n"
-        "    Final Wave: app integration, entry point wiring, automated tests, and packaging.\n"
-        "  * Keep EVERY slice small: 2-4 files per slice max (never 6+ files in one slice) so replies fit comfortably "
-        "within provider output caps without JSON truncation.\n"
-        "  * Enforce modular source files: target < 450 lines per code file (never > 1,200 lines). Split large "
-        "subsystems into cohesive modules instead of one monolith.\n"
-        "  * Packaging completeness: for browser/Vite/TypeScript/web apps ALWAYS explicitly include index.html, "
-        "src/main.ts (or equivalent entry point), package.json, and tsconfig.json in the slice plan (plus Electron "
-        "main/preload/scripts if desktop output is requested).\n"
+        "  * Plan slices as a BRANCHING dependency DAG so parallel workers run concurrently, "
+        "NOT a linear chain.\n"
+        "    Wave 0: shared contracts, types, constants, and build configs "
+        "(<= 4 files, depends_on: []).\n"
+        "    Wave 1+: 2-3 INDEPENDENT subsystem slices that each depend ONLY on Wave 0 "
+        "(e.g., core simulation, audio engine, procedural graphics/renderer, content/data, "
+        "UI/HUD) with strictly disjoint file lists.\n"
+        "    Final Wave: app integration, entry point wiring, automated tests, "
+        "and packaging.\n"
+        "  * Keep EVERY slice small: 2-4 files per slice max (never 6+ files in one slice) "
+        "so replies fit comfortably within provider output caps without JSON truncation.\n"
+        "  * Enforce modular source files: target < 450 lines per code file "
+        "(never > 1,200 lines). Split large subsystems into cohesive modules instead of "
+        "one monolith.\n"
+        "  * Packaging completeness: for browser/Vite/TypeScript/web apps ALWAYS explicitly "
+        "include index.html, src/main.ts (or equivalent entry point), package.json, and "
+        "tsconfig.json in the slice plan (plus Electron main/preload/scripts if desktop "
+        "output is requested).\n"
     )
 
 
@@ -648,7 +683,8 @@ def _build_codegen_prompt_parts(
     if non_func_req_lines:
         sow_context_block += f"Non-functional requirements (SOW):\n{non_func_req_lines}\n\n"
     if deliverable_lines_list:
-        sow_context_block += f"Required deliverables (SOW):\n{chr(10).join(deliverable_lines_list)}\n\n"
+        joined_deliverables = chr(10).join(deliverable_lines_list)
+        sow_context_block += f"Required deliverables (SOW):\n{joined_deliverables}\n\n"
     if out_of_scope_lines:
         sow_context_block += f"Out of scope (do not build):\n{out_of_scope_lines}\n\n"
     if specialist_plan:
@@ -744,13 +780,25 @@ def _build_codegen_prompt_parts(
         operator_decisions = repair_ctx.get("operator_decisions")
         extra_meta = ""
         if failing_files:
-            extra_meta += f"- Failing files identified in traceback/findings: {', '.join(str(f) for f in failing_files)}\n"
+            extra_meta += (
+                "- Failing files identified in traceback/findings: "
+                f"{', '.join(str(f) for f in failing_files)}\n"
+            )
         if related_files:
-            extra_meta += f"- Related importing/imported files: {', '.join(str(f) for f in related_files)}\n"
+            extra_meta += (
+                "- Related importing/imported files: "
+                f"{', '.join(str(f) for f in related_files)}\n"
+            )
         if tree_manifest:
-            extra_meta += f"- Project file tree manifest: {', '.join(str(f) for f in tree_manifest)}\n"
+            extra_meta += (
+                "- Project file tree manifest: "
+                f"{', '.join(str(f) for f in tree_manifest)}\n"
+            )
         if prev_errors:
-            extra_meta += f"- Prior attempt error summary: {'; '.join(str(e)[:240] for e in prev_errors)}\n"
+            extra_meta += (
+                "- Prior attempt error summary: "
+                f"{'; '.join(str(e)[:240] for e in prev_errors)}\n"
+            )
         if isinstance(research_diag, dict) and research_diag:
             diag_summary = str(research_diag.get("diagnosis_summary") or "")
             roots = research_diag.get("root_causes") or []
@@ -768,17 +816,22 @@ def _build_codegen_prompt_parts(
                     if isinstance(step, dict)
                 )
         if operator_decisions:
-            extra_meta += (
-                "- Approved Operator Decisions (MUST honor): "
-                f"{_clean_text(json.dumps(operator_decisions, ensure_ascii=True, default=str), max_length=2000)}\n"
+            cleaned_decisions = _clean_text(
+                json.dumps(operator_decisions, ensure_ascii=True, default=str),
+                max_length=2000,
             )
+            extra_meta += f"- Approved Operator Decisions (MUST honor): {cleaned_decisions}\n"
         if symbol_summary:
-            extra_meta += f"- Cross-File Symbol Index (ensure exact matching exports & method names across slices):\n{symbol_summary}\n"
+            extra_meta += (
+                "- Cross-File Symbol Index (ensure exact matching exports & method names "
+                f"across slices):\n{symbol_summary}\n"
+            )
         repair_block = (
-            f"\nRuntime QC Self-Repair Context (Attempt {repair_attempt}/{repair_max} — your previous "
-            "generated code failed verification; fix every compiler, missing-export/method, test, and "
-            "runtime failure across ALL affected files while preserving working functionality and untouched files. "
-            "Every file you output must be complete from line 1 to end with zero placeholders or ellipses):\n"
+            f"\nRuntime QC Self-Repair Context (Attempt {repair_attempt}/{repair_max} — your "
+            "previous generated code failed verification; fix every compiler, "
+            "missing-export/method, test, and runtime failure across ALL affected files while "
+            "preserving working functionality and untouched files. Every file you output must "
+            "be complete from line 1 to end with zero placeholders or ellipses):\n"
             f"- Command: {repair_cmd}\n"
             f"- Exit code: {repair_exit}\n"
             f"{extra_meta}"
@@ -795,12 +848,16 @@ def _build_codegen_prompt_parts(
 
         aim_excerpt = context_pack.get("aim_excerpt")
         if isinstance(aim_excerpt, dict) and aim_excerpt:
-            stable_repo_block += "\n" + render_context_pack_for_prompt({"aim_excerpt": aim_excerpt}) + "\n"
+            aim_rendered = render_context_pack_for_prompt({"aim_excerpt": aim_excerpt})
+            stable_repo_block += f"\n{aim_rendered}\n"
             dynamic_pack = {k: v for k, v in context_pack.items() if k != "aim_excerpt"}
+            has_dynamic = (
+                dynamic_pack.get("target_files")
+                or dynamic_pack.get("slice")
+                or dynamic_pack.get("neighbor_signatures")
+            )
             imported_excerpt = (
-                "\n" + render_context_pack_for_prompt(dynamic_pack)
-                if dynamic_pack.get("target_files") or dynamic_pack.get("slice") or dynamic_pack.get("neighbor_signatures")
-                else ""
+                "\n" + render_context_pack_for_prompt(dynamic_pack) if has_dynamic else ""
             )
         else:
             imported_excerpt = "\n" + render_context_pack_for_prompt(context_pack)
@@ -867,9 +924,13 @@ def _build_codegen_prompt_parts(
                     )
                     + "\n\n"
                 )
+            slice_label = _clean_text(
+                str(active_slice.get("title") or active_slice.get("id") or ""),
+                max_length=200,
+            )
             slice_block = (
                 "THIS REPLY COVERS ONE SLICE OF A LARGER BUILD.\n"
-                f"Slice: {_clean_text(str(active_slice.get('title') or active_slice.get('id') or ''), max_length=200)}\n"
+                f"Slice: {slice_label}\n"
                 f"Write ONLY these files: {', '.join(slice_files)}.\n"
                 "Other SOW deliverables are written in other replies; do not output them, "
                 "but you may reference their names and interfaces.\n"
@@ -896,10 +957,11 @@ def _build_codegen_prompt_parts(
         lang_runtime_rule = (
             "For TypeScript, write standard ES modules using default imports (import process from "
             "'node:process', import fs from 'node:fs') — NEVER use CommonJS require() or "
-            "require.main === module (which throws ReferenceError in ESM/Deno runtimes), and NEVER "
-            "assign process.exitCode on an `import * as process` namespace (which throws TypeError: "
-            "Cannot assign to property 'exitCode' of [object Module]); call process.exit(0) / "
-            "process.exit(1) instead. Make any CLI entrypoint accept an optional input string or "
+            "require.main === module (which throws ReferenceError in ESM/Deno runtimes), and "
+            "NEVER assign process.exitCode on an `import * as process` namespace (which throws "
+            "TypeError: Cannot assign to property 'exitCode' of [object Module]); call "
+            "process.exit(0) / process.exit(1) instead. Make any CLI entrypoint accept an "
+            "optional input string or "
             "reader callback so tests never block on fs.readFileSync(0), guard CLI execution with "
             "ESM (e.g., comparing process.argv[1] against import.meta.url via fileURLToPath), and "
             'set "type": "module" if emitting package.json.\n'
@@ -924,7 +986,8 @@ def _build_codegen_prompt_parts(
             "self-contained `.wls` script (or load sibling `.wl` packages from "
             '`DirectoryName[$InputFileName]` with fallback `"/workspace"`) and stick to core '
             "Wolfram functions (`StringSplit`, `StringTrim`, `StringMatchQ`, `ToExpression`, "
-            "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or `TestReport`.\n"
+            "`Total`) rather than Wolfram-only `Failure[...]`, `VerificationTest`, or "
+            "`TestReport`.\n"
         )
     from ..expanded_roles import format_expanded_briefs_for_prompt
     from ..experience_design import format_experience_briefs_for_prompt
@@ -955,19 +1018,31 @@ def _build_codegen_prompt_parts(
     if isinstance(sqf, dict) and sqf:
         sf_lines = [
             "\nSecurity & Cryptography Bug Repair Pass (AGENT-05-SECURITY — SURGICAL DIFF ONLY):",
-            "Fix every HIGH/CRITICAL security or cryptography defect below WITHOUT breaking existing functionality, exports, function signatures, DOM ids, or passing tests.",
-            "Return ONLY the specific files you modify (each complete from line 1 to end) in the files array; do NOT rewrite untouched files.",
-            f"- Security Verdict: {sqf.get('verdict')} ({sqf.get('high_critical_count', 0)} HIGH/CRITICAL)",
+            (
+                "Fix every HIGH/CRITICAL security or cryptography defect below WITHOUT breaking "
+                "existing functionality, exports, function signatures, DOM ids, or passing tests."
+            ),
+            (
+                "Return ONLY the specific files you modify (each complete from line 1 to end) "
+                "in the files array; do NOT rewrite untouched files."
+            ),
+            (
+                f"- Security Verdict: {sqf.get('verdict')} "
+                f"({sqf.get('high_critical_count', 0)} HIGH/CRITICAL)"
+            ),
         ]
         target_sec_files = sqf.get("target_files") or []
         if target_sec_files:
-            sf_lines.append(f"- Target files to patch: {', '.join(str(f) for f in target_sec_files[:10])}")
+            sec_targets = ", ".join(str(f) for f in target_sec_files[:10])
+            sf_lines.append(f"- Target files to patch: {sec_targets}")
         for finding in (sqf.get("findings") or [])[:8]:
             if isinstance(finding, dict):
                 loc = f" in {finding.get('file')}" if finding.get("file") else ""
+                msg = str(finding.get("message") or "")[:200]
+                rem = str(finding.get("remediation") or "")[:200]
                 sf_lines.append(
-                    f"- [{finding.get('severity', 'HIGH')}] {finding.get('rule', '')}{loc}: "
-                    f"{str(finding.get('message') or '')[:200]} -> FIX: {str(finding.get('remediation') or '')[:200]}"
+                    f"- [{finding.get('severity', 'HIGH')}] "
+                    f"{finding.get('rule', '')}{loc}: {msg} -> FIX: {rem}"
                 )
         if sqf.get("previous_code"):
             sf_lines.append(f"- Current code:\n{str(sqf['previous_code'])[:80000]}")
@@ -976,13 +1051,24 @@ def _build_codegen_prompt_parts(
     vqf = mission_context.get("visual_qc_feedback")
     if isinstance(vqf, dict) and vqf:
         vf_lines = [
-            "\nVisual, UX Journey & Audio Polish Pass (AGENT-42-DESIGNER / AGENT-43-AUDIO — SURGICAL DIFF ONLY):",
-            "Your code ALREADY passed functional tests. Upgrade ONLY visual polish, contrast, layout, user-journey UX, and audio/SFX/music WITHOUT altering core logic, exports, function signatures, DOM ids, or tests.",
-            "Return ONLY the specific UI/CSS/audio files you modify (each complete from line 1 to end) in the files array; do NOT rewrite untouched core files.",
+            (
+                "\nVisual, UX Journey & Audio Polish Pass "
+                "(AGENT-42-DESIGNER / AGENT-43-AUDIO — SURGICAL DIFF ONLY):"
+            ),
+            (
+                "Your code ALREADY passed functional tests. Upgrade ONLY visual polish, "
+                "contrast, layout, user-journey UX, and audio/SFX/music WITHOUT altering core "
+                "logic, exports, function signatures, DOM ids, or tests."
+            ),
+            (
+                "Return ONLY the specific UI/CSS/audio files you modify (each complete from "
+                "line 1 to end) in the files array; do NOT rewrite untouched core files."
+            ),
         ]
         target_vis_files = vqf.get("target_files") or []
         if target_vis_files:
-            vf_lines.append(f"- Target files to patch: {', '.join(str(f) for f in target_vis_files[:10])}")
+            vis_targets = ", ".join(str(f) for f in target_vis_files[:10])
+            vf_lines.append(f"- Target files to patch: {vis_targets}")
         if vqf.get("visual_score") is not None:
             vf_lines.append(
                 f"- Current scores: visual={vqf.get('visual_score')}/100, "

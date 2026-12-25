@@ -61,7 +61,14 @@ _BASELINE_POLICIES = frozenset(
     {"preserve_existing_behaviour", "update_behaviour", "greenfield"}
 )
 _BROWNFIELD_MISSION_TYPES = frozenset(
-    {"IMPORT_MODERNIZE", "PORT", "DEBUG_REPAIR", "SECURITY_HARDEN", "REDUCE_DEPENDENCIES", "ANALYZE_ONLY"}
+    {
+        "IMPORT_MODERNIZE",
+        "PORT",
+        "DEBUG_REPAIR",
+        "SECURITY_HARDEN",
+        "REDUCE_DEPENDENCIES",
+        "ANALYZE_ONLY",
+    }
 )
 
 

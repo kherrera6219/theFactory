@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import ValidationError
 
+from shared_runtime.structured_logging import mission_log_context
+
 from . import build_artifacts as build_artifact_support
 from . import storage
 from .lifecycle_interface import get_lifecycle_engine
@@ -740,65 +742,67 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
     from .llm_delegation.config import current_vault_secrets
 
     settings: Settings = app.state.settings
-    token_mid = current_mission_id.set(mission_id)
-    token_set = current_settings.set(settings)
+    with mission_log_context(mission_id):
+        token_mid = current_mission_id.set(mission_id)
+        token_set = current_settings.set(settings)
 
-    vault_secrets = {}
-    try:
-        vault_secrets = await load_vault(getattr(app.state, "redis", None), mission_id)
-        if not vault_secrets:
-            # Rows written before the vault store existed; migrated at startup.
-            mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-            if mission and mission.metadata and isinstance(mission.metadata.get("vault"), dict):
-                vault_secrets = mission.metadata["vault"]
-    except Exception as exc:
-        LOGGER.warning("Failed to fetch mission vault secrets for %s: %s", mission_id, exc)
-
-    token_vault = current_vault_secrets.set(vault_secrets)
-    try:
-        engine = get_lifecycle_engine(settings)
-        await engine.advance(app, mission_id)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:
-        LOGGER.error(
-            "Unhandled lifecycle failure for mission %s: %s",
-            mission_id,
-            exc,
-            exc_info=exc,
-        )
+        vault_secrets = {}
         try:
-            current = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-            if current is not None and current.state not in {
-                MissionState.complete,
-                MissionState.failed,
-            }:
-                fail_meta = dict(current.metadata) if isinstance(current.metadata, dict) else {}
-                fail_meta["failure_reason"] = f"Lifecycle crashed: {type(exc).__name__}: {exc}"
-                await asyncio.to_thread(
-                    storage.update_mission_metadata,
-                    settings,
-                    mission_id,
-                    fail_meta,
-                )
-                await asyncio.to_thread(
-                    storage.transition_mission_state,
-                    settings,
-                    mission_id,
-                    current.state,
-                    MissionState.failed,
-                    "MISSION_FAILED",
-                )
-        except Exception as persist_exc:  # noqa: BLE001
-            LOGGER.warning(
-                "Could not transition crashed mission %s to FAILED: %s",
+            vault_secrets = await load_vault(getattr(app.state, "redis", None), mission_id)
+            if not vault_secrets:
+                # Rows written before the vault store existed; migrated at startup.
+                mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+                if mission and mission.metadata and isinstance(mission.metadata.get("vault"), dict):
+                    vault_secrets = mission.metadata["vault"]
+        except Exception as exc:
+            LOGGER.warning("Failed to fetch mission vault secrets for %s: %s", mission_id, exc)
+
+        token_vault = current_vault_secrets.set(vault_secrets)
+        try:
+            engine = get_lifecycle_engine(settings)
+            await engine.advance(app, mission_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.exception(
+                "Unhandled lifecycle failure for mission %s: %s",
                 mission_id,
-                persist_exc,
+                exc,
             )
-    finally:
-        current_mission_id.reset(token_mid)
-        current_settings.reset(token_set)
-        current_vault_secrets.reset(token_vault)
+            try:
+                current = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+                if current is not None and current.state not in {
+                    MissionState.complete,
+                    MissionState.failed,
+                }:
+                    fail_meta = (
+                        dict(current.metadata) if isinstance(current.metadata, dict) else {}
+                    )
+                    fail_meta["failure_reason"] = f"Lifecycle crashed: {type(exc).__name__}: {exc}"
+                    await asyncio.to_thread(
+                        storage.update_mission_metadata,
+                        settings,
+                        mission_id,
+                        fail_meta,
+                    )
+                    await asyncio.to_thread(
+                        storage.transition_mission_state,
+                        settings,
+                        mission_id,
+                        current.state,
+                        MissionState.failed,
+                        "MISSION_FAILED",
+                    )
+            except Exception as persist_exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "Could not transition crashed mission %s to FAILED: %s",
+                    mission_id,
+                    persist_exc,
+                )
+        finally:
+            current_mission_id.reset(token_mid)
+            current_settings.reset(token_set)
+            current_vault_secrets.reset(token_vault)
 
 
 async def migrate_legacy_vaults(settings: Settings, redis_client: Any) -> int:

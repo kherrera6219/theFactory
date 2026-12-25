@@ -131,12 +131,19 @@ def select_adaptive_thinking_level(
     kind = str(task_kind or "codegen").strip().lower()
     if kind in {"architecture", "planning", "security", "repair", "qc_research", "audit"}:
         return "high"
-    files = [str(f or "").strip().lower().replace("\\", "/") for f in (target_files or []) if str(f or "").strip()]
+    files = [
+        str(f or "").strip().lower().replace("\\", "/")
+        for f in (target_files or [])
+        if str(f or "").strip()
+    ]
     if not files:
         return LLM_CODEGEN_THINKING_LEVEL
     if any(any(tok in f for tok in _HIGH_THINKING_FILE_TOKENS) for f in files):
         return "high"
-    if all(any(f.endswith(name) or f"/{name}" in f for name in _MINIMAL_THINKING_FILES) for f in files):
+    if all(
+        any(f.endswith(name) or f"/{name}" in f for name in _MINIMAL_THINKING_FILES)
+        for f in files
+    ):
         return "minimal"
     if all(f.endswith(_LOW_THINKING_EXTS) for f in files):
         return "low"

@@ -18,13 +18,20 @@ Module map
 - ``health``     : provider health-sample ring buffer and the
                    ``get_provider_health_summary`` telemetry view.
 - ``agents``     : agent persona resolution and per-agent LLM recommendations.
-- ``providers``  : HTTP transport with retry/backoff and the per-provider
-                   (OpenAI / Anthropic / Gemini) call + fallback chain.
+- ``providers``  : HTTP transport with retry/backoff (``providers_http``),
+                   Gemini client & explicit caching (``providers_gemini``),
+                   OpenAI/Anthropic/Ollama clients (``providers_clients``),
+                   and routing/circuit-breaker orchestration.
+- ``adapters``   : provider-native multi-turn adapters (``adapters_base``,
+                   ``adapters_gemini``, ``adapters_anthropic_openai``,
+                   ``adapters_ollama``).
 - ``prompts``    : prompt-construction helpers (``_build_*`` functions).
 - ``normalizers``: response-normalisation helpers (``_normalize_*``).
 - ``fallbacks``  : deterministic offline fallbacks (``_fallback_*``).
-- ``generators`` : high-level ``generate_*`` entry points plus
-                   ``build_deploy_readiness_assessment``.
+- ``generators`` : high-level ``generate_*`` entry points.
+- ``generators_artifacts``: façade over ``generators_delivery``,
+                   ``generators_audit``, ``generators_testing``, and
+                   ``generators_qc``.
 """
 from __future__ import annotations
 

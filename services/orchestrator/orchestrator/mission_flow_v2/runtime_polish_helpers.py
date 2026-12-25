@@ -73,7 +73,11 @@ async def _maybe_run_security_qc_and_repair(
             settings, "security_qc_enforcement_enabled", False
         )
         if enforced:
-            LOGGER.error("security/crypto QC failed closed for %s: %s", mission.mission_id, exc)
+            LOGGER.exception(
+                "security/crypto QC failed closed for %s: %s",
+                mission.mission_id,
+                exc,
+            )
             metadata["security_qc_blocked"] = True
             return mission, True
         LOGGER.warning("security/crypto QC skipped for %s: %s", mission.mission_id, exc)

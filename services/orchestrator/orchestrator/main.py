@@ -17,6 +17,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from shared_runtime.errors import FactoryError
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.structured_logging import configure_structured_logging
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
 from .agent_registry import (  # noqa: F401  (used by callers via _main)
@@ -69,6 +70,8 @@ from .settings import load_settings
 from .tracing import configure_tracing, current_trace_id
 
 configure_logging("orchestrator")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("orchestrator")
 LOGGER = logging.getLogger(__name__)
 
 SETTINGS = load_settings()
@@ -147,7 +150,7 @@ def _initialize_app_state(app: FastAPI) -> None:
             # self-heal loop retry so the orchestrator can still serve /health.
             app.state.protocol_ready = False
             app.state.protocol_error = f"{type(exc).__name__}: {exc}"
-            LOGGER.error("failed to load envelope validator at startup: %s", exc)
+            LOGGER.exception("failed to load envelope validator at startup: %s", exc)
 
     # Warm the LogicNode schema validator once so the /internal/logicnodes
     # write boundary validates many nodes without re-reading the schema file.
@@ -159,7 +162,7 @@ def _initialize_app_state(app: FastAPI) -> None:
             app.state.logicnode_schema_ready = True
         except Exception as exc:  # pragma: no cover - deployment misconfiguration
             app.state.logicnode_schema_ready = False
-            LOGGER.error("failed to load logicnode schema at startup: %s", exc)
+            LOGGER.exception("failed to load logicnode schema at startup: %s", exc)
 
 
 async def _ensure_db_ready(app: FastAPI) -> tuple[bool, bool]:

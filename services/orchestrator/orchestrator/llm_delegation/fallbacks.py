@@ -108,11 +108,10 @@ def _plan_from_contract(mission_context: dict[str, Any]) -> dict[str, Any]:
     summary = str(
         feature.get("summary") or contract.get("contract_summary") or ""
     ).strip()
-    criteria = [
-        str(item).strip()
-        for item in (feature.get("acceptance_criteria") or contract.get("acceptance_criteria") or [])
-        if str(item).strip()
-    ][:6]
+    raw_criteria = (
+        feature.get("acceptance_criteria") or contract.get("acceptance_criteria") or []
+    )
+    criteria = [str(item).strip() for item in raw_criteria if str(item).strip()][:6]
     risks = [
         str(item).strip()
         for item in (feature.get("risk_notes") or contract.get("risk_notes") or [])
@@ -176,7 +175,9 @@ def _fallback_pm_feature_contract(
         "schema_version": "feature_contract.v1",
         "title": _clean_text(prompt, max_length=120) or "Mission",
         "summary": _clean_text(prompt, max_length=4000, preserve_newlines=True),
-        "functional_requirements": [_clean_text(prompt, max_length=1000, preserve_newlines=True) or "Complete mission"],
+        "functional_requirements": [
+            _clean_text(prompt, max_length=1000, preserve_newlines=True) or "Complete mission"
+        ],
         "non_functional_requirements": [],
         "acceptance_criteria": acceptance_criteria,
         "target_languages": [language] if language else [],

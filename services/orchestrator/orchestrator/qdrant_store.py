@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -10,6 +12,7 @@ from .knowledge_embeddings import _fit_dimensions, payload_embedding_metadata, v
 from .settings import Settings
 from .storage_core import factory_json_dumps
 
+LOGGER = logging.getLogger(__name__)
 _COLLECTION_CACHE: set[str] = set()
 
 
@@ -122,6 +125,15 @@ def ensure_collection(settings: Settings) -> None:
     _COLLECTION_CACHE.add(cache_key)
 
 
+def _is_qdrant_already_exists_error(exc: Exception) -> bool:
+    if isinstance(exc, HTTPError) and exc.code == 409:
+        return True
+    if getattr(exc, "code", None) == 409 or getattr(exc, "status", None) == 409:
+        return True
+    detail = str(exc).lower()
+    return "already exists" in detail or "409" in detail
+
+
 def _ensure_payload_index(settings: Settings, field_name: str) -> None:
     """Create a keyword payload index on ``field_name`` (idempotent).
 
@@ -137,10 +149,21 @@ def _ensure_payload_index(settings: Settings, field_name: str) -> None:
             f"/collections/{settings.qdrant_collection}/index?wait=true",
             payload={"field_name": field_name, "field_schema": "keyword"},
         )
-    except Exception:
-        # Index already exists (or the server rejected a duplicate); the field
-        # is indexed either way, so keep initialization idempotent.
-        pass
+    except Exception as exc:
+        if _is_qdrant_already_exists_error(exc):
+            LOGGER.debug(
+                "Qdrant payload index '%s' on collection '%s' already exists: %s",
+                field_name,
+                settings.qdrant_collection,
+                exc,
+            )
+            return
+        LOGGER.warning(
+            "failed to ensure Qdrant payload index '%s' on collection '%s': %s",
+            field_name,
+            settings.qdrant_collection,
+            exc,
+        )
 
 
 def qdrant_ready(settings: Settings) -> bool:

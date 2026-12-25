@@ -49,7 +49,7 @@ async def upsert_logicnode(
             payload.node, schema_path=app.state.settings.logicnode_schema_path
         )
     except Exception as exc:  # pragma: no cover - schema file misconfiguration
-        LOGGER.error("logicnode schema unavailable; skipping validation: %s", exc)
+        LOGGER.exception("logicnode schema unavailable; skipping validation: %s", exc)
     if validation_errors:
         LOGGER.warning(
             "logicnode %s for mission %s failed schema validation: %s",

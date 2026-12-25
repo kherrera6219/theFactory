@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import weakref
 from datetime import UTC, datetime
 from typing import Any
 
 from .storage_core import db_connect
+
+LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Pricing table — USD per 1 000 tokens (input, output)
@@ -324,8 +327,15 @@ async def record_llm_usage(
                 call_succeeded, routing_source,
                 datetime.now(UTC),
             )
-    except Exception:  # noqa: BLE001
-        pass  # Cost tracking failure must never break mission flow
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "failed to record LLM usage event (mission=%s agent=%s provider=%s model=%s): %s",
+            mission_id,
+            agent_id,
+            provider,
+            model,
+            exc,
+        )
 
 
 def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:

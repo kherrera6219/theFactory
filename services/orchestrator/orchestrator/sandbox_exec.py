@@ -693,18 +693,30 @@ async def run_in_sandbox_local(
         # Reap the killed process so it does not linger as a zombie.
         try:
             await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        except Exception:  # noqa: BLE001 - best effort cleanup only
-            pass
+        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+            LOGGER.debug(
+                "sandbox process reap failed after timeout (container=%s): %s",
+                container_name,
+                exc,
+            )
         # Killing the local docker CLI client leaves the detached sibling container
         # running in Docker Desktop / daemon until killed explicitly by name.
         try:
             await _docker_quiet(docker_bin, "kill", container_name, timeout=5.0)
-        except Exception:  # noqa: BLE001 - container may already have exited
-            pass
+        except Exception as exc:  # noqa: BLE001 - container may already have exited
+            LOGGER.debug(
+                "sandbox container kill cleanup failed (container=%s): %s",
+                container_name,
+                exc,
+            )
         try:
             await _docker_quiet(docker_bin, "rm", "-f", container_name, timeout=5.0)
-        except Exception:  # noqa: BLE001 - best effort cleanup only
-            pass
+        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+            LOGGER.debug(
+                "sandbox container rm cleanup failed (container=%s): %s",
+                container_name,
+                exc,
+            )
         LOGGER.warning("sandbox execution timed out after %ss (container=%s)", timeout, container_name)
         return SandboxResult(
             exit_code=-1,
@@ -841,8 +853,12 @@ async def run_compose_in_sandbox(
             proc.kill()
             try:
                 await asyncio.wait_for(proc.communicate(), timeout=5.0)
-            except Exception:  # noqa: BLE001 - best effort cleanup only
-                pass
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug(
+                    "sandbox compose process reap failed after timeout (%s): %s",
+                    compose_path,
+                    exc,
+                )
             return SandboxResult(
                 exit_code=-1,
                 stdout="",
@@ -865,8 +881,12 @@ async def run_compose_in_sandbox(
         )
         try:
             await asyncio.wait_for(teardown.wait(), timeout=30.0)
-        except Exception:  # noqa: BLE001 - best effort cleanup only
-            pass
+        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+            LOGGER.debug(
+                "sandbox compose teardown wait failed (%s): %s",
+                compose_path,
+                exc,
+            )
     dt_ms = round((asyncio.get_event_loop().time() - t0) * 1000, 2)
     return SandboxResult(
         exit_code=int(proc.returncode or 0),

@@ -190,8 +190,14 @@ async def _produce_pod_group_standard(
             )
             static_audit_summary["cross_file_issue_count"] = len(cf_issues or [])
             static_audit_summary["cross_file_issues"] = list(cf_issues or [])[:5]
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "cross-file static audit failed for mission %s (%s): %s",
+                mission.mission_id,
+                pod_name,
+                exc,
+            )
+            static_audit_summary["cross_file_audit_error"] = f"{type(exc).__name__}: {exc}"
         try:
             from ..security_engineering import static_security_crypto_audit
 
@@ -205,8 +211,14 @@ async def _produce_pod_group_standard(
             static_audit_summary["security_finding_count"] = len(
                 sec_static.get("findings") or []
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "static security/crypto audit failed for mission %s (%s): %s",
+                mission.mission_id,
+                pod_name,
+                exc,
+            )
+            static_audit_summary["security_audit_error"] = f"{type(exc).__name__}: {exc}"
     pod_audit_ctx = _mission_context(mission, metadata)
     if static_audit_summary:
         pod_audit_ctx["static_audit_summary"] = static_audit_summary

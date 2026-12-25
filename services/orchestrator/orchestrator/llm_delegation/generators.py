@@ -452,17 +452,19 @@ async def generate_logic_clusters(
     if not cluster_ctx.get("knowledge_pack_block"):
         from ..knowledge_pack_planning import assemble_planning_knowledge_context
 
+        fc_contract = cluster_ctx.get("feature_contract")
         fc_snap = (
-            ((cluster_ctx.get("feature_contract") or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
-            if isinstance(cluster_ctx.get("feature_contract"), dict)
+            ((fc_contract or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
+            if isinstance(fc_contract, dict)
             else None
         )
+        contract_summary = (
+            mission_contract.get("contract_summary")
+            if isinstance(mission_contract, dict)
+            else ""
+        )
         k_ctx = assemble_planning_knowledge_context(
-            query=str(
-                (mission_contract.get("contract_summary") if isinstance(mission_contract, dict) else "")
-                or cluster_ctx.get("prompt")
-                or ""
-            ),
+            query=str(contract_summary or cluster_ctx.get("prompt") or ""),
             provider=provider,
             model=model,
             tier="planning",
@@ -574,9 +576,10 @@ async def generate_ceo_delegation(
     if not deleg_ctx.get("knowledge_pack_block"):
         from ..knowledge_pack_planning import assemble_planning_knowledge_context
 
+        deleg_fc = deleg_ctx.get("feature_contract")
         fc_snap = (
-            ((deleg_ctx.get("feature_contract") or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
-            if isinstance(deleg_ctx.get("feature_contract"), dict)
+            ((deleg_fc or {}).get("knowledge_snapshot") or {}).get("snapshot_id")
+            if isinstance(deleg_fc, dict)
             else None
         )
         k_ctx = assemble_planning_knowledge_context(

@@ -376,7 +376,7 @@ def put_audit_report(
                 # A legal hold must never silently degrade to an unprotected
                 # write. Make the failure loud and refuse the write.
                 OBJECT_STORAGE_LEGAL_HOLD_FALLBACK_TOTAL.inc()
-                LOGGER.error(
+                LOGGER.exception(
                     "Object Lock not supported on bucket %s; refusing to write "
                     "legal-hold audit report %s for mission %s without a lock.",
                     settings.object_storage_bucket,

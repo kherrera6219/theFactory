@@ -806,8 +806,13 @@ async def execute_mission_slices(
                             "error_count_after": wave_gate_record.get("error_count_after"),
                         },
                     )
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "failed to record wave gate action for mission %s wave %s: %s",
+                        mission_id,
+                        wave_idx,
+                        exc,
+                    )
             await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
 
         if is_parallel_wave:

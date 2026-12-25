@@ -154,7 +154,13 @@ def _export_workspace_snapshot(
                         dest = target_dir / rel
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_bytes(bytes(raw_proc.stdout))
-                except Exception:
+                except Exception as exc:
+                    LOGGER.debug(
+                        "skipping workspace snapshot file %s at revision %s: %s",
+                        rel,
+                        revision,
+                        exc,
+                    )
                     continue
             return
 

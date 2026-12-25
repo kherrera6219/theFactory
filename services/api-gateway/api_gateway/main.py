@@ -46,6 +46,7 @@ from api_gateway.routers.system import build_system_router
 from shared_runtime.http_errors import install_standard_error_handlers, redact_error_value
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
+from shared_runtime.structured_logging import configure_structured_logging
 
 from .auth_helpers import (  # noqa: F401
     claim_includes_required_role as _claim_includes_required_role,
@@ -384,6 +385,8 @@ ALLOWED_LLM_MODELS: dict[str, str] = {
 }
 
 configure_logging("api-gateway")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("api-gateway")
 LOGGER = logging.getLogger(__name__)
 VALID_AUTH_MODES = {"api_key", "hybrid", "oidc"}
 if AUTH_MODE not in VALID_AUTH_MODES:

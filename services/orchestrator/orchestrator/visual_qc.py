@@ -337,7 +337,13 @@ def _save_screenshots(
             continue
         try:
             raw_bytes = base64.b64decode(b64, validate=False)
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning(
+                "skipping corrupt base64 visual QC screenshot %s for mission %s: %s",
+                label,
+                mission_id,
+                exc,
+            )
             continue
         if not raw_bytes or len(raw_bytes) > _MAX_SCREENSHOT_BYTES:
             continue
