@@ -18,18 +18,18 @@ interface RequirementReceiptsPaneProps {
   loading?: boolean;
 }
 
-const TONE_COLOR: Record<GateTone, string> = {
-  healthy: '#22c55e',
-  warning: '#eab308',
-  critical: '#ef4444',
-  neutral: 'var(--ink-muted)',
+const TONE_CLASS: Record<GateTone, string> = {
+  healthy: 'tone-text--healthy',
+  warning: 'tone-text--warning',
+  critical: 'tone-text--critical',
+  neutral: 'tone-text--neutral',
 };
 
-const STATUS_BADGE: Record<ReceiptStatus, { label: string; color: string }> = {
-  verified: { label: 'Verified', color: '#22c55e' },
-  failed: { label: 'Failed', color: '#ef4444' },
-  blocked: { label: 'Blocked', color: '#eab308' },
-  unverified: { label: 'Unverified', color: 'var(--ink-muted)' },
+const STATUS_BADGE: Record<ReceiptStatus, { label: string; toneClass: string }> = {
+  verified: { label: 'Verified', toneClass: 'tone-text--healthy' },
+  failed: { label: 'Failed', toneClass: 'tone-text--critical' },
+  blocked: { label: 'Blocked', toneClass: 'tone-text--warning' },
+  unverified: { label: 'Unverified', toneClass: 'tone-text--neutral' },
 };
 
 interface VisualAudioSummary {
@@ -93,18 +93,18 @@ function extractVisualAudioSummary(mission: MissionRecord | null): VisualAudioSu
   };
 }
 
-function verdictColor(verdict: string | null): string {
+function verdictToneClass(verdict: string | null): string {
   switch ((verdict || '').toUpperCase()) {
     case 'PASS':
-      return '#22c55e';
+      return 'tone-text--healthy';
     case 'WARN':
     case 'PLANNED':
-      return '#eab308';
+      return 'tone-text--warning';
     case 'FAIL':
     case 'MISSING':
-      return '#ef4444';
+      return 'tone-text--critical';
     default:
-      return 'var(--ink-muted)';
+      return 'tone-text--neutral';
   }
 }
 
@@ -162,143 +162,42 @@ export function RequirementReceiptsPane({
 
   if (loading && !mission && !chainTrace) {
     return (
-      <section
-        aria-label="Requirement receipts"
-        data-testid="requirement-receipts-pane"
-        style={{
-          background: 'var(--bg-surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-md)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderBottom: '1px solid var(--border)',
-            background: 'var(--bg-elevated)',
-            fontSize: 'var(--text-xs)',
-            fontWeight: 600,
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-            color: 'var(--ink-muted)',
-          }}
-        >
-          Requirement Receipts
-        </div>
-        <p style={{ padding: '0.75rem', margin: 0, fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
-          Loading requirement receipts...
-        </p>
+      <section aria-label="Requirement receipts" data-testid="requirement-receipts-pane" className="receipts-pane">
+        <div className="receipts-pane-header">Requirement Receipts</div>
+        <p className="receipts-empty--padded">Loading requirement receipts...</p>
       </section>
     );
   }
 
   return (
-    <section
-      aria-label="Requirement receipts"
-      data-testid="requirement-receipts-pane"
-      style={{
-        background: 'var(--bg-surface)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-md)',
-        overflow: 'hidden',
-      }}
-    >
-      <div
-        style={{
-          padding: '0.5rem 0.75rem',
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--bg-elevated)',
-          fontSize: 'var(--text-xs)',
-          fontWeight: 600,
-          textTransform: 'uppercase',
-          letterSpacing: '0.05em',
-          color: 'var(--ink-muted)',
-        }}
-      >
-        Requirement Receipts
-      </div>
-      <div style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.75rem' }}>
-          <span
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: '999px',
-              padding: '0.15rem 0.5rem',
-              color: TONE_COLOR[receipts.gates.runtimeQc.tone],
-            }}
-          >
+    <section aria-label="Requirement receipts" data-testid="requirement-receipts-pane" className="receipts-pane">
+      <div className="receipts-pane-header">Requirement Receipts</div>
+      <div className="receipts-pane-body">
+        <div className="receipts-chip-row">
+          <span className={`receipts-chip ${TONE_CLASS[receipts.gates.runtimeQc.tone]}`}>
             QC: {receipts.gates.runtimeQc.label}
           </span>
-          <span
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: '999px',
-              padding: '0.15rem 0.5rem',
-              color: TONE_COLOR[receipts.gates.preservation.tone],
-            }}
-          >
+          <span className={`receipts-chip ${TONE_CLASS[receipts.gates.preservation.tone]}`}>
             Baseline: {receipts.gates.preservation.label}
           </span>
-          <span
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: '999px',
-              padding: '0.15rem 0.5rem',
-              color: TONE_COLOR[receipts.gates.behavioural.tone],
-            }}
-          >
+          <span className={`receipts-chip ${TONE_CLASS[receipts.gates.behavioural.tone]}`}>
             Behaviour: {receipts.gates.behavioural.label}
           </span>
         </div>
 
         {receipts.items.length === 0 ? (
-          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
-            No formal SOW requirements attached to this mission.
-          </p>
+          <p className="receipts-empty">No formal SOW requirements attached to this mission.</p>
         ) : (
-          <ul
-            style={{
-              listStyle: 'none',
-              margin: 0,
-              padding: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.45rem',
-            }}
-          >
+          <ul className="receipts-list">
             {receipts.items.map((item) => {
               const badge = STATUS_BADGE[item.status];
               return (
-                <li
-                  key={item.id}
-                  style={{
-                    border: '1px solid var(--border)',
-                    borderRadius: 'var(--radius-sm)',
-                    padding: '0.45rem 0.55rem',
-                    fontSize: '0.78rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.2rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.4rem', minWidth: 0 }}>
-                    <span style={{ fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere' }}>{item.text}</span>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        color: badge.color,
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {badge.label}
-                    </span>
+                <li key={item.id} className="receipts-item">
+                  <div className="receipts-item-head">
+                    <span className="receipts-item-text">{item.text}</span>
+                    <span className={`receipts-item-status ${badge.toneClass}`}>{badge.label}</span>
                   </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--ink-muted)', overflowWrap: 'anywhere' }}>
-                    {item.evidence}
-                  </span>
+                  <span className="receipts-item-evidence">{item.evidence}</span>
                 </li>
               );
             })}
@@ -306,140 +205,90 @@ export function RequirementReceiptsPane({
         )}
 
         {experience && (
-          <div
-            data-testid="visual-audio-qc-card"
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-              padding: '0.55rem 0.65rem',
-              background: 'var(--bg-elevated)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.4rem',
-              fontSize: '0.76rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Visual, UX Journey &amp; Audio QC
-              </span>
-              <span style={{ fontWeight: 600, fontSize: '0.72rem', color: verdictColor(experience.verdict) }}>
+          <div data-testid="visual-audio-qc-card" className="receipts-card">
+            <div className="receipts-card-head">
+              <span className="receipts-card-title">Visual, UX Journey &amp; Audio QC</span>
+              <span className={`receipts-card-verdict ${verdictToneClass(experience.verdict)}`}>
                 {experience.verdict}
               </span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
+            <div className="receipts-chip-row--sm">
               {experience.visualScore !== null && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
-                  Visual: {experience.visualScore}/100
-                </span>
+                <span className="receipts-chip--sm">Visual: {experience.visualScore}/100</span>
               )}
               {experience.uxJourneyScore !== null && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
-                  UX Journey: {experience.uxJourneyScore}/100
-                </span>
+                <span className="receipts-chip--sm">UX Journey: {experience.uxJourneyScore}/100</span>
               )}
               {experience.modernityGrade && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span className="receipts-chip--sm">
                   Grade: {experience.modernityGrade.replace(/_/g, ' ')}
                 </span>
               )}
               {experience.captureMode && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
+                <span className="receipts-chip--sm tone-text--neutral">
                   Capture: {experience.captureMode.replace(/_/g, ' ')}
                 </span>
               )}
               {experience.audioVerdict && experience.audioVerdict !== 'NOT_APPLICABLE' && (
-                <span
-                  style={{
-                    border: '1px solid var(--border)',
-                    borderRadius: '999px',
-                    padding: '0.1rem 0.45rem',
-                    color: verdictColor(experience.audioVerdict),
-                  }}
-                >
+                <span className={`receipts-chip--sm ${verdictToneClass(experience.audioVerdict)}`}>
                   Audio: {experience.audioVerdict}
                 </span>
               )}
               {experience.hasAudioAgent && experience.muteControlDetected !== null && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span className="receipts-chip--sm">
                   Mute Control: {experience.muteControlDetected ? 'Yes' : 'Missing'}
                 </span>
               )}
               {(experience.userStoryCount > 0 || experience.userJourneyCount > 0) && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
+                <span className="receipts-chip--sm tone-text--neutral">
                   {experience.userStoryCount} stories · {experience.userJourneyCount} journeys
                 </span>
               )}
             </div>
             {experience.findings.length > 0 && (
-              <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', color: 'var(--ink-muted)', fontSize: '0.72rem' }}>
+              <ul className="receipts-findings">
                 {experience.findings.map((finding, idx) => (
                   <li key={`${idx}-${finding.slice(0, 24)}`}>{finding}</li>
                 ))}
               </ul>
             )}
-            <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+            <div className="receipts-footnote">
               Reviewed by AGENT-42-DESIGNER{experience.hasAudioAgent ? ' · Audio by AGENT-43-AUDIO' : ''}
             </div>
           </div>
         )}
 
         {governance && (
-          <div
-            data-testid="standards-security-docs-card"
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-              padding: '0.55rem 0.65rem',
-              background: 'var(--bg-elevated)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.4rem',
-              fontSize: '0.76rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Standards, Security &amp; Documentation
-              </span>
+          <div data-testid="standards-security-docs-card" className="receipts-card">
+            <div className="receipts-card-head">
+              <span className="receipts-card-title">Standards, Security &amp; Documentation</span>
               {governance.buildTierLabel && (
-                <span style={{ fontWeight: 600, fontSize: '0.72rem', color: 'var(--info)' }}>
-                  {governance.buildTierLabel}
-                </span>
+                <span className="receipts-card-verdict tone-text--info">{governance.buildTierLabel}</span>
               )}
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
+            <div className="receipts-chip-row--sm">
               {governance.hasStandards && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
-                  Standards: {governance.standardsCount}
-                </span>
+                <span className="receipts-chip--sm">Standards: {governance.standardsCount}</span>
               )}
               {governance.securityVerdict && (
-                <span
-                  style={{
-                    border: '1px solid var(--border)',
-                    borderRadius: '999px',
-                    padding: '0.1rem 0.45rem',
-                    color: verdictColor(governance.securityVerdict),
-                  }}
-                >
+                <span className={`receipts-chip--sm ${verdictToneClass(governance.securityVerdict)}`}>
                   Security QC: {governance.securityVerdict}
                   {governance.highCriticalCount > 0 ? ` (${governance.highCriticalCount} high/crit)` : ''}
                 </span>
               )}
               {governance.hasDocs && (
-                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
+                <span className="receipts-chip--sm tone-text--neutral">
                   Docs: {governance.docsPaths.length}
                 </span>
               )}
             </div>
             {governance.docsPaths.length > 0 && (
-              <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
+              <div className="receipts-meta">
                 Bundled: {governance.docsPaths.slice(0, 6).join(', ')}
                 {governance.docsPaths.length > 6 ? ` (+${governance.docsPaths.length - 6} more)` : ''}
               </div>
             )}
-            <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+            <div className="receipts-footnote">
               {[
                 governance.hasStandards ? 'Standards by AGENT-06-IS' : null,
                 governance.hasSecurity ? 'Security by AGENT-05-SECURITY' : null,
@@ -474,21 +323,11 @@ export function RequirementReceiptsPane({
           const postEntries = postReports ? Object.entries(postReports) : [];
           const deltaEntries = deltaVerdicts ? Object.entries(deltaVerdicts) : [];
           return (
-            <div
-              data-testid="expanded-roster-validation-card"
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: '6px',
-                padding: '0.55rem 0.65rem',
-                background: 'rgba(148, 163, 184, 0.04)',
-                display: 'grid',
-                gap: '0.35rem',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: '0.78rem' }}>Expanded Roster &amp; Requirement Validation</strong>
+            <div data-testid="expanded-roster-validation-card" className="receipts-card--subtle">
+              <div className="receipts-card-head">
+                <strong className="receipts-card-title--normal">Expanded Roster &amp; Requirement Validation</strong>
                 {valVerdict && (
-                  <span style={{ fontSize: '0.72rem', fontWeight: 600, color: verdictColor(valVerdict) }}>
+                  <span className={`receipts-card-verdict ${verdictToneClass(valVerdict)}`}>
                     {valVerdict}
                     {valVerified !== null && valTotal !== null ? ` · ${valVerified}/${valTotal} verified` : ''}
                     {valDigest ? ` · ${valDigest}` : ''}
@@ -496,30 +335,30 @@ export function RequirementReceiptsPane({
                 )}
               </div>
               {rolePlan && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
+                <div className="receipts-meta">
                   Activated: {selectedRoles.length > 0 ? selectedRoles.join(', ') : 'None (zero idle spend)'}
                   {skippedCount > 0 ? ` · ${skippedCount} idle (0 tokens)` : ''}
                 </div>
               )}
               {podE && podEDialects.length > 0 && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
+                <div className="receipts-meta">
                   Pod E Legacy ({podEDialects.join(', ')}; read-only, original_executed=false)
                   {podEUnsup.length > 0 ? ` · ${podEUnsup.length} flagged construct(s)` : ''}
                 </div>
               )}
               {valStale && (
-                <div style={{ fontSize: '0.71rem', color: '#eab308' }}>
+                <div className="receipts-meta tone-text--warning">
                   Previous validation evidence invalidated after artifact change.
                 </div>
               )}
               {valUnverified.length > 0 && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
+                <div className="receipts-meta">
                   Unverified mandatory: {valUnverified.slice(0, 3).join('; ')}
                   {valUnverified.length > 3 ? ` (+${valUnverified.length - 3} more)` : ''}
                 </div>
               )}
               {postEntries.length > 0 && (
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', fontSize: '0.71rem' }}>
+                <div className="receipts-chip-row--xs">
                   {postEntries.map(([aid, doc]) => {
                     const rec = asRecord(doc);
                     const st = typeof rec?.verdict === 'string'
@@ -528,15 +367,7 @@ export function RequirementReceiptsPane({
                         ? rec.status.toUpperCase()
                         : 'ADVISORY';
                     return (
-                      <span
-                        key={aid}
-                        style={{
-                          border: '1px solid var(--border)',
-                          borderRadius: '999px',
-                          padding: '0.1rem 0.45rem',
-                          color: verdictColor(st),
-                        }}
-                      >
+                      <span key={aid} className={`receipts-chip--sm ${verdictToneClass(st)}`}>
                         {aid.replace(/^AGENT-\d+-/, '')}: {st}
                       </span>
                     );
@@ -544,7 +375,7 @@ export function RequirementReceiptsPane({
                 </div>
               )}
               {deltaEntries.length > 0 && (
-                <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
+                <div className="receipts-footnote">
                   Isolated Delta verdicts:{' '}
                   {deltaEntries
                     .map(([k, v]) => {
@@ -575,38 +406,27 @@ export function RequirementReceiptsPane({
             return null;
           }
           return (
-            <div
-              data-testid="wave-gates-and-evidence-card"
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '0.55rem 0.65rem',
-                background: 'rgba(148, 163, 184, 0.04)',
-                display: 'grid',
-                gap: '0.35rem',
-                fontSize: '0.72rem',
-              }}
-            >
-              <strong style={{ fontSize: '0.76rem' }}>Wave Gates &amp; Evidence Honesty</strong>
+            <div data-testid="wave-gates-and-evidence-card" className="receipts-card--subtle">
+              <strong className="receipts-card-title--normal">Wave Gates &amp; Evidence Honesty</strong>
               {(behavFailed || rqcDryRun) && (
-                <div style={{ color: '#ef4444', fontWeight: 600 }}>
+                <div className="tone-text--critical cost-cell-strong">
                   {behavFailed ? 'Behavioral equivalence FAILED' : ''}
                   {behavFailed && rqcDryRun ? ' · ' : ''}
                   {rqcDryRun ? 'Runtime QC was DRY_RUN (not executed live)' : ''}
                 </div>
               )}
               {isStubbedScope && (
-                <div style={{ color: '#eab308' }}>
+                <div className="tone-text--warning">
                   Offline typecheck stubbed external package(s): {stubbedDeps.length > 0 ? stubbedDeps.join(', ') : 'external deps'} (runtime compatibility not proven by stub).
                 </div>
               )}
               {partialRetained && errBefore !== null && errAfter !== null && (
-                <div style={{ color: '#38bdf8' }}>
+                <div className="tone-text--info">
                   Partial repair progress retained: {errBefore} → {errAfter} errors
                 </div>
               )}
               {waveGates.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                <div className="receipts-chip-row--xs">
                   {waveGates.map((raw: unknown, idx: number) => {
                     const g = asRecord(raw);
                     const status = String(g?.status ?? 'NOT_EXECUTED').toUpperCase();
@@ -616,12 +436,7 @@ export function RequirementReceiptsPane({
                     return (
                       <span
                         key={`wave-${wIdx}-${idx}`}
-                        style={{
-                          border: '1px solid var(--border)',
-                          borderRadius: '999px',
-                          padding: '0.1rem 0.45rem',
-                          color: verdictColor(status),
-                        }}
+                        className={`receipts-chip--sm ${verdictToneClass(status)}`}
                       >
                         Wave {wIdx}: {status}
                         {before !== null && after !== null ? ` (${before}→${after})` : ''}
@@ -635,93 +450,62 @@ export function RequirementReceiptsPane({
         })()}
 
         {gapSweep && (
-          <div
-            data-testid="gap-and-error-sweep-card"
-            style={{
-              border: '1px solid var(--border)',
-              borderRadius: '6px',
-              padding: '0.55rem 0.65rem',
-              background: 'rgba(148, 163, 184, 0.04)',
-              display: 'grid',
-              gap: '0.35rem',
-              fontSize: '0.72rem',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: '0.76rem' }}>Gap &amp; Live Error Sweep</strong>
-              <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+          <div data-testid="gap-and-error-sweep-card" className="receipts-card--subtle">
+            <div className="receipts-card-head">
+              <strong className="receipts-card-title--normal">Gap &amp; Live Error Sweep</strong>
+              <div className="receipts-chip-row--xs">
                 {gapSweep.gapVerdict && (
-                  <span
-                    style={{
-                      border: '1px solid var(--border)',
-                      borderRadius: '999px',
-                      padding: '0.08rem 0.45rem',
-                      fontWeight: 600,
-                      color: verdictColor(gapSweep.gapVerdict),
-                    }}
-                  >
+                  <span className={`receipts-chip--bold ${verdictToneClass(gapSweep.gapVerdict)}`}>
                     Gap: {gapSweep.gapVerdict}
                   </span>
                 )}
                 {gapSweep.sweepVerdict && (
-                  <span
-                    style={{
-                      border: '1px solid var(--border)',
-                      borderRadius: '999px',
-                      padding: '0.08rem 0.45rem',
-                      fontWeight: 600,
-                      color: verdictColor(gapSweep.sweepVerdict),
-                    }}
-                  >
+                  <span className={`receipts-chip--bold ${verdictToneClass(gapSweep.sweepVerdict)}`}>
                     {gapSweep.sweepMode === 'non_ui' ? 'Entrypoint' : 'Error Sweep'}: {gapSweep.sweepVerdict}
                   </span>
                 )}
               </div>
             </div>
             {gapSweep.gapVerdict && (
-              <div style={{ color: 'var(--ink-muted)' }}>
+              <div className="tone-text--neutral">
                 {gapSweep.filesScanned} file(s) · {gapSweep.blockingCount} blocking · {gapSweep.warningCount} warning(s)
                 {gapSweep.truncationCount > 0 ? ` · ${gapSweep.truncationCount} truncated` : ''}
                 {gapSweep.crossSliceCount > 0 ? ` · ${gapSweep.crossSliceCount} seam gap(s)` : ''}
               </div>
             )}
             {gapSweep.sweepMode === 'web' && (
-              <div style={{ color: 'var(--ink-muted)' }}>
+              <div className="tone-text--neutral">
                 {gapSweep.controlsSwept} control(s) swept · {gapSweep.pageErrorCount} page error(s) · {gapSweep.consoleErrorCount} console error(s) · {gapSweep.deadClickCount} dead click(s)
               </div>
             )}
             {gapSweep.sweepMode === 'non_ui' && gapSweep.entrypoint && (
-              <div style={{ color: 'var(--ink-muted)' }}>
+              <div className="tone-text--neutral">
                 Entrypoint <code>{gapSweep.entrypoint}</code>
                 {gapSweep.entrypointExitCode !== null ? ` · exit ${gapSweep.entrypointExitCode}` : ''}
               </div>
             )}
             {gapSweep.findings.length > 0 && (
-              <ul style={{ margin: '0.15rem 0 0', paddingLeft: '1rem', color: '#f87171', display: 'grid', gap: '0.15rem' }}>
+              <ul className="receipts-findings--danger">
                 {gapSweep.findings.map((msg, idx) => (
-                  <li key={`gap-finding-${idx}`} style={{ wordBreak: 'break-word' }}>
-                    {msg}
-                  </li>
+                  <li key={`gap-finding-${idx}`}>{msg}</li>
                 ))}
               </ul>
             )}
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', paddingTop: '0.2rem' }}>
+        <div className="receipts-actions">
           {receipts.blocked ? (
             <Link
               href={`/chat?resolveBlockedMissionId=${encodeURIComponent(missionId)}`}
-              className="secondary-button shell-link-button"
-              style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem' }}
+              className="secondary-button shell-link-button compact-btn--link"
             >
               Resolve Blocker in PM Chat
             </Link>
           ) : (
             <Link
               href="/chat"
-              className="secondary-button shell-link-button"
-              style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem' }}
+              className="secondary-button shell-link-button compact-btn--link"
             >
               Request Follow-Up Change
             </Link>

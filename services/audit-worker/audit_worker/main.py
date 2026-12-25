@@ -246,8 +246,14 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
                         status="success" if response.status_code < 400 else "error",
                     ).observe(time.perf_counter() - started)
                     return response.status_code < 400
-            except httpx.HTTPError:
-                pass
+            except httpx.HTTPError as exc:
+                LOGGER.warning(
+                    "audit-worker failed posting audit report for mission=%s attempt=%d/%d: %s",
+                    mission_id,
+                    attempt,
+                    REQUEST_MAX_RETRIES,
+                    exc,
+                )
             if attempt < REQUEST_MAX_RETRIES:
                 await asyncio.sleep(min(2 ** attempt * 0.5, 30.0))
 
@@ -590,7 +596,8 @@ async def health() -> dict[str, Any]:
     if redis_client is not None:
         try:
             ready = bool(await redis_client.ping())
-        except Exception:
+        except Exception as exc:
+            LOGGER.debug("audit-worker health redis ping failed: %s", exc, exc_info=True)
             ready = False
     consumer_task = getattr(app.state, "consumer_task", None)
     consumer_started = bool(getattr(app.state, "consumer_started", False))

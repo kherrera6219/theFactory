@@ -601,40 +601,75 @@ async def protocol_bus_consumer_loop(
             await asyncio.sleep(2.0)
 
 
-async def shutdown_app_tasks(app: FastAPI) -> None:
-    """Cancel background lifespan tasks and close Redis/Postgres pools cleanly."""
-    for task_attr in (
-        "lifecycle_recovery_task",
-        "agent_heartbeat_task",
-        "knowledge_refresh_task",
-        "knowledge_pack_worker_task",
-        "stale_consumer_reap_task",
-        "protocol_bus_consumer_task",
-        "self_heal_task",
-        "consumer_task",
-    ):
-        task = getattr(app.state, task_attr, None)
-        if task is not None:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-
-    lifecycle_tasks = getattr(app.state, "lifecycle_tasks", {})
-    for task in list(lifecycle_tasks.values()):
-        cancel = getattr(task, "cancel", None)
-        if callable(cancel):
+async def _cancel_and_await_task(task: Any, label: str) -> None:
+    cancel = getattr(task, "cancel", None)
+    if callable(cancel):
+        try:
             cancel()
-    for task in list(lifecycle_tasks.values()):
-        if not hasattr(task, "__await__"):
-            continue
+        except Exception:
+            LOGGER.warning("failed to cancel shutdown task %s", label, exc_info=True)
+    if not hasattr(task, "__await__"):
+        return
+    try:
         with suppress(asyncio.CancelledError):
             await task
+    except Exception:
+        LOGGER.warning("error awaiting cancelled task %s", label, exc_info=True)
 
-    if app.state.redis is not None:
-        aclose = getattr(app.state.redis, "aclose", None)
-        if callable(aclose):
-            await aclose()
-        else:
-            await app.state.redis.close()
 
-    storage.close_connection_pool()
+async def _close_app_resources(app: FastAPI) -> None:
+    try:
+        if app.state.redis is not None:
+            aclose = getattr(app.state.redis, "aclose", None)
+            if callable(aclose):
+                await aclose()
+            else:
+                await app.state.redis.close()
+    except Exception:
+        LOGGER.warning("failed to close Redis client during shutdown", exc_info=True)
+    finally:
+        try:
+            storage.close_connection_pool()
+        except Exception:
+            LOGGER.warning("failed to close Postgres pool during shutdown", exc_info=True)
+
+
+async def shutdown_app_tasks(app: FastAPI) -> None:
+    """Cancel background lifespan tasks and close Redis/Postgres pools cleanly."""
+    try:
+        for task_attr in (
+            "lifecycle_recovery_task",
+            "agent_heartbeat_task",
+            "knowledge_refresh_task",
+            "knowledge_pack_worker_task",
+            "stale_consumer_reap_task",
+            "protocol_bus_consumer_task",
+            "self_heal_task",
+            "consumer_task",
+        ):
+            task = getattr(app.state, task_attr, None)
+            if task is not None:
+                await _cancel_and_await_task(task, task_attr)
+
+        lifecycle_tasks = getattr(app.state, "lifecycle_tasks", {})
+        for task_id, task in list(lifecycle_tasks.items()):
+            cancel = getattr(task, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:
+                    LOGGER.warning(
+                        "failed to cancel lifecycle task %s", task_id, exc_info=True
+                    )
+        for task_id, task in list(lifecycle_tasks.items()):
+            if not hasattr(task, "__await__"):
+                continue
+            try:
+                with suppress(asyncio.CancelledError):
+                    await task
+            except Exception:
+                LOGGER.warning(
+                    "error awaiting cancelled lifecycle task %s", task_id, exc_info=True
+                )
+    finally:
+        await _close_app_resources(app)

@@ -69,7 +69,10 @@ def is_stocked(
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake.is_stocked error for mission=%s language=%s: %s",
-            mission_id, language, exc,
+            mission_id,
+            language,
+            exc,
+            exc_info=True,
         )
         return False
 
@@ -260,7 +263,10 @@ def index_documentation(
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake.index_documentation failed for %s/%s: %s",
-            language, library, exc,
+            language,
+            library,
+            exc,
+            exc_info=True,
         )
         return False
 
@@ -325,7 +331,12 @@ def index_mission_lesson(
             created_at,
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("knowledge_lake.index_mission_lesson failed for %s: %s", knowledge_id, exc)
+        LOGGER.warning(
+            "knowledge_lake.index_mission_lesson failed for %s: %s",
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
         return False
 
     _mirror_to_qdrant(
@@ -450,7 +461,7 @@ def get_language_context(
     try:
         records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=100)
     except Exception as exc:
-        LOGGER.warning("knowledge_lake.get_language_context list error: %s", exc)
+        LOGGER.warning("knowledge_lake.get_language_context list error: %s", exc, exc_info=True)
         return None
 
     parts = _collect_bootstrap_parts(records, knowledge_id)
@@ -567,7 +578,9 @@ def broadcast_knowledge_ready(
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake: Sigma publish failed for mission %s: %s",
-            mission_id, exc,
+            mission_id,
+            exc,
+            exc_info=True,
         )
         return False
 
@@ -651,7 +664,7 @@ async def embed_text(text: str, settings: Any) -> list[float] | None:
         )
         return vector or None
     except Exception as exc:
-        LOGGER.warning("knowledge_lake.embed_text (%s) failed: %s", provider, exc)
+        LOGGER.warning("knowledge_lake.embed_text (%s) failed: %s", provider, exc, exc_info=True)
         return None
 
 
@@ -676,7 +689,12 @@ def _mirror_to_qdrant(
         qdrant_upsert(settings, _KNOWLEDGE_LAKE_ID, knowledge_id, payload, created_at)
         LOGGER.debug("knowledge_lake: mirrored %s to Qdrant", knowledge_id)
     except Exception as exc:
-        LOGGER.warning("knowledge_lake: Qdrant mirror failed for %s: %s", knowledge_id, exc)
+        LOGGER.warning(
+            "knowledge_lake: Qdrant mirror failed for %s: %s",
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
 
 
 def _mirror_to_milvus(
@@ -695,7 +713,12 @@ def _mirror_to_milvus(
         milvus_upsert(settings, _KNOWLEDGE_LAKE_ID, knowledge_id, payload, created_at)
         LOGGER.debug("knowledge_lake: mirrored %s to Milvus", knowledge_id)
     except Exception as exc:
-        LOGGER.warning("knowledge_lake: Milvus mirror failed for %s: %s", knowledge_id, exc)
+        LOGGER.warning(
+            "knowledge_lake: Milvus mirror failed for %s: %s",
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
 
 
 def _protocol_bus_url(settings: Any) -> str | None:

@@ -67,6 +67,7 @@ _FORBIDDEN_HOST_MOUNT_PREFIXES: tuple[str, ...] = (
     "/sys",
     "/dev",
     "/var/run",
+    "/var/lib/docker",
     "/run",
     "/root",
     "/boot",
@@ -75,26 +76,47 @@ _FORBIDDEN_HOST_MOUNT_PREFIXES: tuple[str, ...] = (
     "/bin",
     "/sbin",
 )
+_WINDOWS_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:[/\\]?")
+_FORBIDDEN_COMPOSE_SERVICE_KEYS: tuple[str, ...] = (
+    "build",
+    "extends",
+    "volumes_from",
+    "extra_hosts",
+    "ports",
+    "cgroup_parent",
+    "cap_add",
+    "devices",
+)
+_ZERO_SWAP_VALUES: frozenset[str] = frozenset({"0", "0b", "0k", "0m", "0g"})
+
+
+def _is_within_real_root(real_candidate: str, real_root: str) -> bool:
+    cand_norm = os.path.normcase(real_candidate)
+    root_norm = os.path.normcase(real_root)
+    return cand_norm == root_norm or cand_norm.startswith(root_norm + os.sep)
 
 
 def _verify_symlink_containment(raw: str, root_raw: str, *, label: str) -> None:
-    if not os.path.exists(root_raw):
-        return
-    real_root = os.path.realpath(root_raw)
-    if os.path.lexists(raw):
-        real_path = os.path.realpath(raw)
-        if real_path != real_root and not real_path.startswith(real_root + os.sep):
+    stripped = raw.strip()
+    root_stripped = root_raw.strip()
+    real_root = os.path.realpath(root_stripped)
+    if os.path.lexists(stripped):
+        real_path = os.path.realpath(stripped)
+        if not _is_within_real_root(real_path, real_root):
             raise ValueError(
                 f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
             )
         return
-    # Walk up to the nearest existing ancestor to catch non-existent
-    # children beneath a symlinked parent directory.
-    ancestor = Path(raw)
+    # Walk up to the nearest existing ancestor inside root_stripped to catch
+    # non-existent children beneath a symlinked parent directory.
+    norm_root = os.path.normcase(os.path.abspath(root_stripped))
+    ancestor = Path(stripped)
     while True:
+        if os.path.normcase(os.path.abspath(str(ancestor))) == norm_root:
+            return
         if os.path.lexists(ancestor):
             real_ancestor = os.path.realpath(str(ancestor))
-            if real_ancestor != real_root and not real_ancestor.startswith(real_root + os.sep):
+            if not _is_within_real_root(real_ancestor, real_root):
                 raise ValueError(
                     f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
                 )
@@ -243,13 +265,15 @@ def validate_seccomp_profile(profile_path: str | Path) -> str:
 
 
 def configured_seccomp_profile() -> str | None:
-    """Return the validated seccomp profile path when opted in via env vars.
+    """Return the validated seccomp profile path unless explicitly opted out.
 
     Honors ``SANDBOX_SECCOMP_ENABLED`` and ``SANDBOX_SECCOMP_PROFILE``:
     - Explicit falsy ``SANDBOX_SECCOMP_ENABLED`` disables custom seccomp.
     - Non-empty ``SANDBOX_SECCOMP_PROFILE`` validates and enables that file.
-    - Truthy ``SANDBOX_SECCOMP_ENABLED`` without a custom path defaults to
-      ``deploy/sandbox-seccomp.json``.
+    - Truthy ``SANDBOX_SECCOMP_ENABLED`` without a custom path requires and
+      validates ``deploy/sandbox-seccomp.json`` (fail-closed if missing).
+    - Unset ``SANDBOX_SECCOMP_ENABLED`` defaults to ``deploy/sandbox-seccomp.json``
+      when the bundled profile exists.
     """
     enabled_raw = os.getenv("SANDBOX_SECCOMP_ENABLED", "").strip().lower()
     if enabled_raw in _FALSY_ENV_VALUES:
@@ -257,8 +281,11 @@ def configured_seccomp_profile() -> str | None:
     profile_raw = os.getenv("SANDBOX_SECCOMP_PROFILE", "").strip()
     if profile_raw:
         return validate_seccomp_profile(profile_raw)
+    default_profile = default_seccomp_profile_path()
     if enabled_raw in _TRUTHY_ENV_VALUES:
-        return validate_seccomp_profile(default_seccomp_profile_path())
+        return validate_seccomp_profile(default_profile)
+    if default_profile.is_file():
+        return validate_seccomp_profile(default_profile)
     return None
 
 
@@ -277,16 +304,27 @@ def _parse_mem_limit_mb(value: Any) -> float | None:
     return amount / (1024.0 * 1024.0)
 
 
+def _validate_compose_forbidden_keys(svc_name: str, svc: dict[str, Any]) -> None:
+    for key in _FORBIDDEN_COMPOSE_SERVICE_KEYS:
+        if svc.get(key):
+            raise ValueError(f"compose service {svc_name!r} forbids {key}")
+    for swap_key in ("mem_swap_limit", "memswap_limit"):
+        swap_val = svc.get(swap_key)
+        if swap_val is None:
+            continue
+        if str(swap_val).strip().lower() not in _ZERO_SWAP_VALUES:
+            raise ValueError(
+                f"compose service {svc_name!r} forbids non-zero {swap_key}: {swap_val!r}"
+            )
+
+
 def _validate_compose_isolation(svc_name: str, svc: dict[str, Any]) -> None:
     if svc.get("privileged") is True:
         raise ValueError(f"compose service {svc_name!r} forbids privileged: true")
     for ns_key in ("pid", "ipc", "uts", "userns_mode"):
         if str(svc.get(ns_key) or "").strip().lower() == "host":
             raise ValueError(f"compose service {svc_name!r} forbids {ns_key}: host")
-    if svc.get("cap_add"):
-        raise ValueError(f"compose service {svc_name!r} forbids cap_add")
-    if svc.get("devices"):
-        raise ValueError(f"compose service {svc_name!r} forbids devices")
+    _validate_compose_forbidden_keys(svc_name, svc)
     net_mode = str(svc.get("network_mode") or "").strip().lower()
     if net_mode == "host":
         raise ValueError(f"compose service {svc_name!r} forbids network_mode: host")
@@ -352,6 +390,11 @@ def _validate_compose_tmpfs(svc_name: str, svc: dict[str, Any]) -> None:
 
 def _extract_workspace_ro_source(svc_name: str, vol: Any) -> str:
     if isinstance(vol, dict):
+        vol_type = str(vol.get("type") or "").strip().lower()
+        if vol_type and vol_type != "bind":
+            raise ValueError(
+                f"compose service {svc_name!r} forbids non-bind volume type {vol_type!r}"
+            )
         source = str(vol.get("source") or "").strip()
         target = str(vol.get("target") or "").strip()
         if target != "/workspace" or not bool(vol.get("read_only")):
@@ -367,24 +410,55 @@ def _extract_workspace_ro_source(svc_name: str, vol: Any) -> str:
     )
 
 
+def _validate_volume_source(svc_name: str, source: str) -> None:
+    if not source:
+        raise ValueError(f"compose service {svc_name!r} volume source must not be empty")
+    if _WINDOWS_DRIVE_PREFIX_RE.match(source):
+        raise ValueError(
+            f"compose service {svc_name!r} forbids Windows drive path mount: {source!r}"
+        )
+    src_posix = source.replace("\\", "/")
+    if ".." in src_posix.split("/"):
+        raise ValueError(
+            f"compose service {svc_name!r} volume source contains invalid traversal: {source!r}"
+        )
+    if not src_posix.startswith("/"):
+        raise ValueError(
+            f"compose service {svc_name!r} forbids named or relative volume source: {source!r}"
+        )
+    norm_src = posixpath.normpath(src_posix)
+    if norm_src == "/" or any(
+        norm_src == prefix or norm_src.startswith(prefix + "/")
+        for prefix in _FORBIDDEN_HOST_MOUNT_PREFIXES
+    ):
+        raise ValueError(
+            f"compose service {svc_name!r} forbids host bind mount from {source!r}"
+        )
+
+
 def _validate_compose_volumes(svc_name: str, svc: dict[str, Any]) -> None:
     volumes = svc.get("volumes") or []
     if not isinstance(volumes, list):
         raise ValueError(f"compose service {svc_name!r} volumes must be a list")
     for vol in volumes:
-        source = _extract_workspace_ro_source(svc_name, vol)
-        norm_src = posixpath.normpath(source.replace("\\", "/"))
-        if not source or ".." in source.replace("\\", "/").split("/"):
+        _validate_volume_source(svc_name, _extract_workspace_ro_source(svc_name, vol))
+
+
+def _validate_compose_networks(parsed: dict[str, Any]) -> None:
+    top_networks = parsed.get("networks")
+    if top_networks is None:
+        return
+    if not isinstance(top_networks, dict):
+        raise ValueError("compose networks must be a YAML mapping")
+    for net_name, net_cfg in top_networks.items():
+        if not isinstance(net_cfg, dict):
             raise ValueError(
-                f"compose service {svc_name!r} volume source contains invalid traversal: {source!r}"
+                f"compose network {net_name!r} must be a mapping with internal: true"
             )
-        if norm_src == "/" or any(
-            norm_src == prefix or norm_src.startswith(prefix + "/")
-            for prefix in _FORBIDDEN_HOST_MOUNT_PREFIXES
-        ):
-            raise ValueError(
-                f"compose service {svc_name!r} forbids host bind mount from {source!r}"
-            )
+        if net_cfg.get("external"):
+            raise ValueError(f"compose network {net_name!r} forbids external networks")
+        if net_cfg.get("internal") is not True:
+            raise ValueError(f"compose network {net_name!r} must set internal: true")
 
 
 def _validate_rqca_compose_service(svc_name: str, svc: Any) -> None:
@@ -407,15 +481,7 @@ def _validate_rqca_compose_file(compose_path: str | Path) -> None:
     parsed = yaml.safe_load(raw_text)
     if not isinstance(parsed, dict):
         raise ValueError("compose manifest must be a YAML mapping")
-    top_networks = parsed.get("networks")
-    if top_networks is not None:
-        if not isinstance(top_networks, dict):
-            raise ValueError("compose networks must be a YAML mapping")
-        for net_name, net_cfg in top_networks.items():
-            if isinstance(net_cfg, dict) and net_cfg.get("external"):
-                raise ValueError(
-                    f"compose network {net_name!r} forbids external networks"
-                )
+    _validate_compose_networks(parsed)
     services = parsed.get("services")
     if not isinstance(services, dict) or not services:
         raise ValueError("compose manifest must define at least one service")

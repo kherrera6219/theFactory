@@ -36,49 +36,20 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
   const lineCount = artifact?.artifact_text ? countLines(artifact.artifact_text) : null;
 
   return (
-    <aside
-      aria-label="Artifact metadata"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '1rem',
-      }}
-    >
+    <aside aria-label="Artifact metadata" className="artifact-meta-aside">
       {/* Artifact identity */}
-      <section
-        style={{
-          background: 'var(--bg-surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-md)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            padding: '0.5rem 0.75rem',
-            borderBottom: '1px solid var(--border)',
-            background: 'var(--bg-elevated)',
-            fontSize: 'var(--text-xs)',
-            fontWeight: 600,
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-            color: 'var(--ink-muted)',
-          }}
-        >
-          Artifact
-        </div>
+      <section className="receipts-pane">
+        <div className="receipts-pane-header">Artifact</div>
         {artifact ? (
-          <dl style={{ margin: 0, padding: '0.75rem' }}>
+          <dl className="artifact-meta-dl">
             <MetaRow label="File">
-              <span className="mono-id" style={{ fontSize: '0.82em', wordBreak: 'break-all' }}>
-                {filename}
-              </span>
+              <span className="mono-id code-pane-filename">{filename}</span>
             </MetaRow>
             <MetaRow label="Size">
               {formatBytes(artifact.size_bytes)}
               {lineCount !== null && (
-                <span style={{ marginLeft: '0.4rem', color: 'var(--ink-muted)' }}>
-                  &mdash; {lineCount.toLocaleString()} lines
+                <span className="tone-text--neutral">
+                  {' '}&mdash; {lineCount.toLocaleString()} lines
                 </span>
               )}
             </MetaRow>
@@ -86,28 +57,19 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
             <MetaRow label="Storage">{artifact.storage_backend}</MetaRow>
             {artifact.digest_sha256 && (
               <MetaRow label="SHA-256">
-                <span
-                  className="mono-id"
-                  style={{
-                    fontSize: '0.72em',
-                    wordBreak: 'break-all',
-                    color: 'var(--ink-muted)',
-                  }}
-                >
-                  {artifact.digest_sha256}
-                </span>
+                <span className="mono-id receipts-item-evidence">{artifact.digest_sha256}</span>
               </MetaRow>
             )}
             {artifact.created_at && (
               <MetaRow label="Created">
-                <time dateTime={artifact.created_at} style={{ fontSize: '0.85em' }}>
+                <time dateTime={artifact.created_at}>
                   {new Date(artifact.created_at).toLocaleString()}
                 </time>
               </MetaRow>
             )}
           </dl>
         ) : (
-          <p style={{ padding: '0.75rem', color: 'var(--ink-muted)', fontSize: '0.85em' }}>
+          <p className="artifact-meta-empty">
             {loading ? 'Loading artifact metadata...' : 'No artifact data.'}
           </p>
         )}
@@ -115,57 +77,17 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
 
       {/* Delivery summary */}
       {deliverySummary && (
-        <section
-          style={{
-            background: 'var(--bg-surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-md)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              padding: '0.5rem 0.75rem',
-              borderBottom: '1px solid var(--border)',
-              background: 'var(--bg-elevated)',
-              fontSize: 'var(--text-xs)',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              color: 'var(--ink-muted)',
-            }}
-          >
-            Delivery
-          </div>
-          <div style={{ padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <section className="receipts-pane">
+          <div className="receipts-pane-header">Delivery</div>
+          <div className="artifact-meta-delivery">
             {deliverySummary.delivery_title && (
-              <p
-                style={{
-                  fontWeight: 600,
-                  fontSize: '0.9em',
-                  margin: 0,
-                  color: 'var(--ink)',
-                }}
-              >
-                {deliverySummary.delivery_title}
-              </p>
+              <p className="artifact-meta-delivery-title">{deliverySummary.delivery_title}</p>
             )}
             {deliverySummary.delivery_summary && (
-              <p style={{ fontSize: '0.85em', margin: 0, color: 'var(--ink-muted)' }}>
-                {deliverySummary.delivery_summary}
-              </p>
+              <p className="artifact-meta-delivery-summary">{deliverySummary.delivery_summary}</p>
             )}
             {deliverySummary.usage_notes && (
-              <p
-                style={{
-                  fontSize: '0.8em',
-                  margin: 0,
-                  color: 'var(--ink-dim)',
-                  fontStyle: 'italic',
-                }}
-              >
-                {deliverySummary.usage_notes}
-              </p>
+              <p className="artifact-meta-delivery-notes">{deliverySummary.usage_notes}</p>
             )}
           </div>
         </section>
@@ -184,27 +106,9 @@ function MetaRow({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '5rem 1fr',
-        gap: '0.25rem',
-        padding: '0.3rem 0',
-        borderBottom: '1px solid var(--border)',
-        alignItems: 'start',
-      }}
-    >
-      <dt
-        style={{
-          fontSize: '0.78em',
-          color: 'var(--ink-muted)',
-          fontWeight: 500,
-          paddingTop: '0.1rem',
-        }}
-      >
-        {label}
-      </dt>
-      <dd style={{ margin: 0, fontSize: '0.85em' }}>{children}</dd>
+    <div className="artifact-meta-row">
+      <dt className="artifact-meta-dt">{label}</dt>
+      <dd className="artifact-meta-dd">{children}</dd>
     </div>
   );
 }

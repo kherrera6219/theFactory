@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+
+LOGGER = logging.getLogger(__name__)
 
 DEPENDENCY_SURVIVAL_SCHEMA_VERSION = "dependency_survival_justification.v1"
 
@@ -169,8 +172,18 @@ def validate_js_syntax(code: str) -> bool:
             return result.returncode == 0
         finally:
             Path(tmp_path).unlink(missing_ok=True)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+    except FileNotFoundError:
         return True  # node not available — skip validation rather than block
+    except subprocess.TimeoutExpired as exc:
+        LOGGER.warning(
+            "validate_js_syntax timed out after %ss: %s",
+            exc.timeout,
+            exc,
+        )
+        return False
+    except OSError as exc:
+        LOGGER.warning("validate_js_syntax OS error; skipping validation: %s", exc)
+        return True
 
 
 def _js_import_present(source: str, library: str) -> bool:

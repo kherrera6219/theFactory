@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import uuid
@@ -16,6 +17,8 @@ from .workspace_git import (
     _has_configured_workspace_root,
     validate_workspace_rel_path,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 _SYNTHETIC_GENERATED_RE = re.compile(
     r"^generated\.(?:typescript|javascript|python|csharp|haskell|ocaml|kotlin|scala|"
@@ -243,9 +246,16 @@ def _try_open_or_recover_workspace(
         if parsed:
             files_map: dict[str, str | bytes] = {}
             for entry in parsed:
+                raw_path = entry.get("path", "")
                 try:
-                    clean = validate_workspace_rel_path(entry.get("path", ""))
-                except WorkspaceSecurityError:
+                    clean = validate_workspace_rel_path(raw_path)
+                except WorkspaceSecurityError as exc:
+                    LOGGER.warning(
+                        "skipping unsafe source_code path %r for mission %s: %s",
+                        raw_path,
+                        mission_id,
+                        exc,
+                    )
                     continue
                 files_map[clean] = entry.get("content", "")
             if files_map:
@@ -417,7 +427,8 @@ def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
             continue
         try:
             clean = validate_workspace_rel_path(raw_path)
-        except WorkspaceSecurityError:
+        except WorkspaceSecurityError as exc:
+            LOGGER.warning("skipping unsafe structured output path %r: %s", raw_path, exc)
             continue
         files_to_write[clean] = str(raw_content)
     return files_to_write
@@ -435,9 +446,11 @@ def _extract_bundle_code_files(
     parsed = parse_file_tree(raw_code, max_files=MAX_WORKSPACE_ENTRIES)
     if parsed:
         for item in parsed:
+            raw_path = item.get("path", "")
             try:
-                clean = validate_workspace_rel_path(item.get("path", ""))
-            except WorkspaceSecurityError:
+                clean = validate_workspace_rel_path(raw_path)
+            except WorkspaceSecurityError as exc:
+                LOGGER.warning("skipping unsafe bundle path %r: %s", raw_path, exc)
                 continue
             files_to_write[clean] = str(item.get("content") or "")
         return files_to_write
@@ -448,8 +461,8 @@ def _extract_bundle_code_files(
             files_to_write[clean] = raw_code
             if _is_synthetic_generated_placeholder(clean) and clean not in baseline_files:
                 tracked_placeholders.add(clean)
-        except WorkspaceSecurityError:
-            pass
+        except WorkspaceSecurityError as exc:
+            LOGGER.warning("skipping unsafe fallback output filename %r: %s", fallback_name, exc)
     return files_to_write
 
 

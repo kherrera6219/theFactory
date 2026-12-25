@@ -283,14 +283,16 @@ async def health() -> dict[str, Any]:
     if db_ready:
         try:
             mission_count = await asyncio.to_thread(storage.count_missions, app.state.settings)
-        except Exception:
+        except Exception as exc:
+            LOGGER.debug("health check: mission count query failed: %s", exc, exc_info=True)
             db_ready = False
 
     redis_healthy = False
     if redis_ready and redis_client is not None:
         try:
             redis_healthy = bool(await redis_client.ping())
-        except Exception:
+        except Exception as exc:
+            LOGGER.debug("health check: redis ping failed: %s", exc, exc_info=True)
             redis_ready = False
             redis_healthy = False
 

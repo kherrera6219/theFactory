@@ -28,6 +28,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import time
 from typing import Any, Awaitable, Callable
 
 LOGGER = logging.getLogger(__name__)
@@ -151,7 +153,10 @@ class ProtocolBusConsumer:
                 continue
             except Exception as exc:
                 LOGGER.warning(
-                    "ProtocolBusConsumer xread failed on lane %s: %s", protocol, exc
+                    "ProtocolBusConsumer xread failed on lane %s: %s",
+                    protocol,
+                    exc,
+                    exc_info=True,
                 )
                 # Back off briefly so a persistent Redis error does not hot-loop.
                 await asyncio.sleep(1.0)
@@ -169,14 +174,24 @@ class ProtocolBusConsumer:
         self,
         pending_streams: dict[str, str],
         new_streams: dict[str, str],
-    ) -> Any:
-        records = await self.redis.xreadgroup(
-            groupname=self.consumer_group,
-            consumername=self.consumer_name,
-            streams=pending_streams,
-            count=self.count,
-        )
-        if not any(entries for _, entries in (records or [])):
+        *,
+        pending_drained: bool,
+    ) -> tuple[Any, bool, bool]:
+        drained_pass = False
+        records = None
+        if not pending_drained:
+            records = await self.redis.xreadgroup(
+                groupname=self.consumer_group,
+                consumername=self.consumer_name,
+                streams=pending_streams,
+                count=self.count,
+            )
+            pending_drained = True
+            if any(entries for _, entries in (records or [])):
+                drained_pass = True
+            else:
+                records = None
+        if records is None:
             records = await self.redis.xreadgroup(
                 groupname=self.consumer_group,
                 consumername=self.consumer_name,
@@ -184,7 +199,55 @@ class ProtocolBusConsumer:
                 count=self.count,
                 block=self.block_ms,
             )
-        return records
+        return records, pending_drained, drained_pass
+
+    async def _reclaim_grouped_entries(
+        self,
+        protocol: str,
+        channels: list[str],
+    ) -> bool:
+        if not callable(getattr(self.redis, "xautoclaim", None)):
+            return False
+        handler = self.handlers[protocol]
+        min_idle_ms = max(1000, int(os.getenv("PROTOCOL_BUS_PEL_IDLE_MS", "300000")))
+        had_failure = False
+        for channel in channels:
+            try:
+                reclaimed = await self.redis.xautoclaim(
+                    name=channel,
+                    groupname=self.consumer_group,
+                    consumername=self.consumer_name,
+                    min_idle_time=min_idle_ms,
+                    start_id="0-0",
+                    count=self.count,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.debug(
+                    "ProtocolBusConsumer xautoclaim skipped on lane %s channel=%s: %s",
+                    protocol,
+                    channel,
+                    exc,
+                )
+                continue
+            entries = (
+                reclaimed[1]
+                if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2
+                else []
+            )
+            for entry in entries or []:
+                if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                    continue
+                entry_id, fields = entry
+                if not isinstance(fields, dict):
+                    continue
+                handled = await self._dispatch(protocol, handler, channel, str(entry_id), fields)
+                if handled:
+                    await self._ack_entry(protocol, channel, str(entry_id))
+                else:
+                    had_failure = True
+        return had_failure
 
     async def _handle_grouped_response_error(
         self,
@@ -214,17 +277,45 @@ class ProtocolBusConsumer:
                 "ProtocolBusConsumer failed to recreate group on lane %s: %s",
                 protocol,
                 ensure_exc,
+                exc_info=True,
             )
             await asyncio.sleep(1.0)
+
+    async def _dispatch_grouped_records(
+        self,
+        protocol: str,
+        handler: Handler,
+        records: Any,
+    ) -> bool:
+        had_failure = False
+        for channel, entries in records:
+            for entry_id, fields in entries:
+                handled = await self._dispatch(protocol, handler, channel, entry_id, fields)
+                if handled:
+                    await self._ack_entry(protocol, channel, entry_id)
+                else:
+                    had_failure = True
+        return had_failure
 
     async def _consume_lane_grouped(self, protocol: str, channels: list[str]) -> None:
         handler = self.handlers[protocol]
         await self._ensure_consumer_groups(channels)
         pending_streams = {channel: "0" for channel in channels}
         new_streams = {channel: ">" for channel in channels}
+        pending_drained = False
+        last_reclaim_at = time.monotonic()
         while self._running:
+            now = time.monotonic()
+            if (now - last_reclaim_at) >= 30.0:
+                last_reclaim_at = now
+                if await self._reclaim_grouped_entries(protocol, channels):
+                    await asyncio.sleep(1.0)
             try:
-                records = await self._read_grouped_records(pending_streams, new_streams)
+                records, pending_drained, drained_pass = await self._read_grouped_records(
+                    pending_streams,
+                    new_streams,
+                    pending_drained=pending_drained,
+                )
             except asyncio.CancelledError:
                 raise
             except RedisTimeoutError as exc:
@@ -236,22 +327,25 @@ class ProtocolBusConsumer:
                 continue
             except RedisResponseError as exc:
                 await self._handle_grouped_response_error(protocol, channels, exc)
+                pending_drained = False
                 continue
             except Exception as exc:
                 LOGGER.warning(
-                    "ProtocolBusConsumer xreadgroup failed on lane %s: %s", protocol, exc
+                    "ProtocolBusConsumer xreadgroup failed on lane %s: %s",
+                    protocol,
+                    exc,
+                    exc_info=True,
                 )
+                pending_drained = False
                 await asyncio.sleep(1.0)
                 continue
 
             if not records:
                 continue
 
-            for channel, entries in records:
-                for entry_id, fields in entries:
-                    handled = await self._dispatch(protocol, handler, channel, entry_id, fields)
-                    if handled:
-                        await self._ack_entry(protocol, channel, entry_id)
+            had_failure = await self._dispatch_grouped_records(protocol, handler, records)
+            if drained_pass and had_failure:
+                await asyncio.sleep(1.0)
 
     async def _ensure_consumer_groups(self, channels: list[str]) -> None:
         for channel in channels:
@@ -279,6 +373,7 @@ class ProtocolBusConsumer:
                 channel,
                 entry_id,
                 exc,
+                exc_info=True,
             )
 
     async def _dispatch(

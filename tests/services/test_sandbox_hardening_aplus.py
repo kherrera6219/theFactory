@@ -167,8 +167,8 @@ def test_ensure_sandbox_image_respects_allow_image_pull_false(
         calls.append(args)
         return (1, "not found")
 
-    monkeypatch.setenv("SANDBOX_ALLOW_IMAGE_PULL", "false")
     monkeypatch.setattr(sandbox_exec, "_docker_quiet", _quiet)
+    monkeypatch.delenv("SANDBOX_ALLOW_IMAGE_PULL", raising=False)
     sandbox_exec._PRESENT_IMAGES.discard("python:3.99-missing")
     err = asyncio.run(sandbox_exec.ensure_sandbox_image("docker", "python:3.99-missing"))
     assert err is not None
@@ -881,7 +881,9 @@ def test_sandbox_exec_runtime_and_seccomp_validation_branches(
     assert sandbox_exec.configured_seccomp_profile() is not None
 
     monkeypatch.delenv("SANDBOX_SECCOMP_ENABLED", raising=False)
-    assert sandbox_exec.configured_seccomp_profile() is None
+    assert sandbox_exec.configured_seccomp_profile() == str(
+        sandbox_exec.default_seccomp_profile_path().resolve()
+    )
 
     args = sandbox_exec.build_sandbox_args(
         docker_bin="docker",

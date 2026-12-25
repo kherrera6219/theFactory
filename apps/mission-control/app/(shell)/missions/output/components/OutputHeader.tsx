@@ -71,38 +71,17 @@ export function OutputHeader({
         : '';
 
   return (
-    <header
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: '1rem',
-        flexWrap: 'wrap',
-        marginBottom: '1.25rem',
-      }}
-    >
+    <header className="output-header">
       {/* Left: back + title */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', minWidth: 0 }}>
+      <div className="output-header-left">
         <Link
           href={`/missions/detail?id=${encodeURIComponent(missionId)}`}
-          className="secondary-button shell-link-button"
+          className="secondary-button shell-link-button nowrap"
           aria-label="Back to mission detail"
-          style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
         >
           ← Back
         </Link>
-        <h1
-          style={{
-            fontSize: 'var(--text-xl, 1.5rem)',
-            fontWeight: 600,
-            margin: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {displayName}
-        </h1>
+        <h1 className="output-header-title">{displayName}</h1>
         {stateLabel && (
           <span
             className={`status-badge ${badgeClass}`.trim()}
@@ -117,26 +96,11 @@ export function OutputHeader({
       {/* Right: actions */}
       <div className="inline-actions">
         {accepted ? (
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '6px 12px',
-              borderRadius: 'var(--radius-control)',
-              background: 'var(--success-bg, rgba(16, 185, 129, 0.15))',
-              color: 'var(--success, #10b981)',
-              fontWeight: 600,
-              fontSize: '0.9em',
-              border: '1px solid var(--success, #10b981)',
-            }}
-          >
-            ✓ Accepted
-          </span>
+          <span className="output-accepted-badge">✓ Accepted</span>
         ) : (
           <button
             type="button"
-            className="primary-button"
+            className="primary-button output-accept-btn"
             onClick={onAccept}
             disabled={acceptDisabled}
             title={
@@ -146,25 +110,6 @@ export function OutputHeader({
                   ? 'Waiting for verified artifact bytes'
                   : undefined
             }
-            style={{
-              marginTop: 0,
-              minHeight: '38px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              padding: '8px 12px',
-              fontSize: '0.9rem',
-              fontWeight: 650,
-              lineHeight: 1,
-              whiteSpace: 'nowrap',
-              cursor: acceptDisabled ? 'not-allowed' : 'pointer',
-              opacity: acceptDisabled ? 0.55 : 1,
-              border: '1px solid transparent',
-              borderRadius: 'var(--radius-control)',
-              background: 'linear-gradient(120deg, var(--accent), var(--accent-dim))',
-              color: '#fff',
-            }}
           >
             {accepting ? 'Accepting...' : 'Accept Code'}
           </button>
@@ -172,8 +117,7 @@ export function OutputHeader({
         {canPreview && onTogglePreview && (
           <button
             type="button"
-            className="secondary-button"
-            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
+            className="secondary-button output-accept-btn"
             onClick={onTogglePreview}
             disabled={previewLoading}
             aria-label={previewActive ? 'Stop live app preview' : 'Preview generated app'}
@@ -184,8 +128,7 @@ export function OutputHeader({
         {canOpenFolder && onOpenFolder && (
           <button
             type="button"
-            className="secondary-button"
-            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
+            className="secondary-button output-accept-btn"
             onClick={onOpenFolder}
             aria-label="Open output folder in Explorer"
           >
@@ -235,8 +178,7 @@ export function OutputHeader({
         {generatedCodeArtifact?.artifact_text && (
           <button
             type="button"
-            className="secondary-button"
-            style={{ marginTop: 0, whiteSpace: 'nowrap' }}
+            className="secondary-button output-accept-btn"
             onClick={onCopy}
             aria-label="Copy code to clipboard"
           >

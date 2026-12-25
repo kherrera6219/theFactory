@@ -171,7 +171,13 @@ def qdrant_ready(settings: Settings) -> bool:
         return False
     try:
         ensure_collection(settings)
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning(
+            "qdrant_ready probe failed for collection %s: %s",
+            settings.qdrant_collection,
+            exc,
+            exc_info=True,
+        )
         return False
     return True
 
@@ -233,7 +239,25 @@ def point_exists(settings: Settings, mission_id: str, knowledge_id: str) -> bool
             "GET",
             f"/collections/{settings.qdrant_collection}/points/{point_id}",
         )
-    except Exception:
+    except HTTPError as exc:
+        if exc.code == 404:
+            return False
+        LOGGER.warning(
+            "qdrant point_exists HTTP error for %s/%s: %s",
+            mission_id,
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
+        return False
+    except Exception as exc:
+        LOGGER.warning(
+            "qdrant point_exists failed for %s/%s: %s",
+            mission_id,
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
         return False
     result = resp.get("result")
     return isinstance(result, dict) and bool(result.get("id"))

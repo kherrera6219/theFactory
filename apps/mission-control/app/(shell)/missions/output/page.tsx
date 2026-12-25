@@ -308,37 +308,13 @@ function OutputPageContent() {
       <button
         type="button"
         onClick={() => void handleCopyPath()}
-        style={{
-          width: '100%',
-          padding: '0.5rem 1rem',
-          background: 'var(--bg-elevated)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-sm)',
-          fontSize: 'var(--text-sm, 0.875rem)',
-          color: 'var(--ink-muted)',
-          marginBottom: 'var(--space-4)',
-          cursor: 'pointer',
-          transition: 'background 120ms, border-color 120ms',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          textAlign: 'left',
-          fontFamily: 'inherit',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = 'var(--bg-elevated)';
-          e.currentTarget.style.borderColor = '#4a5568';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'var(--bg-elevated)';
-          e.currentTarget.style.borderColor = 'var(--border)';
-        }}
+        className="output-path-card"
       >
         <span>
-          📁 Delivered to: <code className="mono-id" style={{ color: 'var(--info)' }}>{folderStatus.path}</code>
+          📁 Delivered to: <code className="mono-id tone-text--info">{folderStatus.path}</code>
           {' '}({folderStatus.fileCount} file{folderStatus.fileCount === 1 ? '' : 's'})
         </span>
-        <span style={{ fontSize: '0.85em', color: 'var(--info)' }}>
+        <span className="output-path-hint">
           {copiedPath ? '✓ Copied path' : 'Copy local path'}
         </span>
       </button>

@@ -98,7 +98,7 @@ def test_sandbox_security_flags_remain_unmodified_and_complete() -> None:
     for flag in expected:
         assert flag in args
     assert not any(arg.startswith("--runtime=") for arg in args)
-    assert not any(arg.startswith("--security-opt=seccomp=") for arg in args)
+    assert f"--security-opt=seccomp={SECCOMP_PROFILE_PATH.resolve()}" in args
 
 
 @pytest.mark.parametrize("runtime", ["", "runc", "runsc", "kata-runtime", "kata"])
@@ -389,15 +389,21 @@ def test_sandbox_runner_health_and_execute_hardening(monkeypatch: pytest.MonkeyP
     headers = {"Authorization": "Bearer runner-secret-key"}
     client = TestClient(sandbox_runner.app)
 
-    # 1. Default health posture
+    # 1. Default health posture (fail-closed seccomp enabled when bundled profile exists)
     resp = client.get("/internal/sandbox/health", headers=headers)
     assert resp.status_code == 200
     assert resp.json() == {
         "ok": True,
         "runner": "sandbox-runner",
         "runtime": "default",
-        "seccomp_enabled": False,
+        "seccomp_enabled": True,
     }
+
+    # Explicit opt-out disables seccomp reporting
+    monkeypatch.setenv("SANDBOX_SECCOMP_ENABLED", "false")
+    resp_off = client.get("/internal/sandbox/health", headers=headers)
+    assert resp_off.status_code == 200
+    assert resp_off.json()["seccomp_enabled"] is False
 
     # 2. Hardened health posture
     monkeypatch.setenv("SANDBOX_RUNTIME", "runsc")

@@ -18,6 +18,7 @@ from .workspace import (
     MissionWorkspace,
     WorkspaceError,
     WorkspaceSecurityError,
+    _ensure_contained_path,
     validate_workspace_rel_path,
     workspace_from_mission_metadata,
 )
@@ -338,7 +339,14 @@ def _bundle_selected_review_files(
 
     for rel_path, overlay_action in selected_specs:
         meta = ws_files_by_path[rel_path]
-        raw_bytes = (ws.workspace_dir / rel_path).read_bytes()
+        try:
+            clean_rel = validate_workspace_rel_path(rel_path)
+            target = _ensure_contained_path(ws.workspace_dir, clean_rel)
+        except WorkspaceSecurityError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {clean_rel}")
+        raw_bytes = target.read_bytes()
         raw_text = raw_bytes.decode("utf-8", errors="replace")
         text_available = not _is_likely_binary_text(raw_text)
         req_lang = _requested_language_from_path(rel_path)

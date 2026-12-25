@@ -209,7 +209,12 @@ async def _ensure_testdata_manifest(
             _pkg().storage.insert_testdata_manifest, settings, mission.mission_id, manifest
         )
     except Exception as exc:
-        LOGGER.warning("failed to persist testdata manifest for %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "failed to persist testdata manifest for %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
     return dict(manifest) if isinstance(manifest, dict) else {}
 
 
@@ -276,7 +281,12 @@ async def _persist_runtime_qc_report_and_audit(
             qc_assessment,
         )
     except Exception as exc:
-        LOGGER.warning("failed to persist runtime QC report for %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "failed to persist runtime QC report for %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
     await _pkg().record_audit_event(
         app,
         mission_id=mission.mission_id,
@@ -679,7 +689,8 @@ def _verify_rir_module_signatures(mission_id: str) -> None:
         LOGGER.warning(
             "RIR module signature verification skipped for %s: %s",
             mission_id,
-            type(exc).__name__,
+            exc,
+            exc_info=True,
         )
 
 
@@ -712,10 +723,12 @@ async def _send_beta_production_result(
             },
             correlation_id=f"beta-{mission_id}-{logicnode_id}",
         )
-    except Exception:
+    except Exception as exc:
         LOGGER.warning(
-            "Beta result dispatch failed for mission %s (non-blocking)",
+            "Beta result dispatch failed for mission %s (non-blocking): %s",
             mission_id,
+            exc,
+            exc_info=True,
         )
 
 
@@ -741,7 +754,12 @@ async def _sort_pod_standards_by_neo4j(
             ordered.setdefault(nid, val)
         return ordered
     except Exception as neo_exc:
-        LOGGER.warning("v2: neo4j depth sort skipped for %s: %s", mission_id, neo_exc)
+        LOGGER.warning(
+            "v2: neo4j depth sort skipped for %s: %s",
+            mission_id,
+            neo_exc,
+            exc_info=True,
+        )
         return pod_group_standards
 
 
@@ -803,7 +821,12 @@ async def _maybe_run_fusion_codegen(
             payload={"unified_node_count": master_stream.get("total_unified_nodes")},
         )
     except Exception as exc:
-        LOGGER.warning("v2: fusion codegen failed for mission %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "v2: fusion codegen failed for mission %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
 
 
 async def _prepare_fusion(
@@ -830,7 +853,12 @@ async def _prepare_fusion(
             mission_context=_mission_context(mission, metadata),
         )
     except Exception as exc:
-        LOGGER.warning("v2: fusion failed for mission %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "v2: fusion failed for mission %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
         master_stream = {
             "master_logic_stream": [],
             "total_unified_nodes": 0,

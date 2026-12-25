@@ -1,0 +1,425 @@
+/* ------------------------------------------------------------------ */
+/* 2026-11-23 UI review fixes                                          */
+/* ------------------------------------------------------------------ */
+
+.panel-description {
+  margin: -6px 0 14px;
+  font-size: 0.86rem;
+}
+
+/* Mission state pill: Blocked is amber, not a green "Verified". */
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--ink);
+}
+
+.state-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.state-pill.healthy { color: var(--success); }
+.state-pill.warning { color: var(--warning); }
+.state-pill.critical { color: var(--danger); }
+.state-pill.info { color: var(--accent); }
+
+.mission-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mission-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mission-item-action {
+  min-width: 0;
+}
+
+.mission-list-footer {
+  margin: 12px 0 0;
+  font-size: 0.84rem;
+}
+
+.mission-title-cell a {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.mission-title-cell {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Home: missions that need an operator. */
+.attention-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.attention-list li {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.attention-list-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.attention-list-main a {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-list-reason {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+/* Page headers wrap instead of crushing the title: actions used to refuse to
+   shrink, so at the 1024px window minimum the mission title wrapped one word
+   per line and "Cancel Mission" was pushed off-screen. */
+.page-hero,
+.page-header-compact {
+  flex-wrap: wrap;
+}
+
+.page-hero-main,
+.page-header-compact-main {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.page-hero-actions {
+  flex-shrink: 1;
+}
+
+.mission-heading-id {
+  font-size: 0.55em;
+  opacity: 0.6;
+  font-weight: 500;
+}
+
+/* Disabled controls must look disabled (a disabled "Cancel Mission" stayed
+   solid red). */
+button:disabled,
+.secondary-button:disabled,
+.danger-button:disabled,
+.primary-button:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.7);
+  box-shadow: none;
+}
+
+/* Mission Signals: a grid of facts instead of nine full-width rows. */
+dl.signal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+/* Chat composer: attach controls on one wrapping row, label on its own line. */
+.attach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.attach-actions > * {
+  margin: 0;
+}
+
+.chat-input-label {
+  display: block;
+  margin-top: 14px;
+}
+
+/* Inline field validation. */
+input.input-invalid,
+textarea.input-invalid,
+select.input-invalid,
+.input-invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--danger-bg);
+}
+
+.field-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+/* Alerts: links to the affected missions. */
+.alert-mission-links {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alert-mission-links a {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 0.78rem;
+}
+
+.inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+/* Short mission ids stay on one line in tables and lists. */
+.copy-id-wrap,
+.copy-id-text {
+  white-space: nowrap;
+}
+
+/* PM Agent "still working" indicator (Chat). */
+.pm-thinking {
+  border-color: var(--accent);
+}
+
+.pm-thinking-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-thinking-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pm-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pm-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.pm-thinking-stage {
+  margin: 6px 0 8px;
+}
+
+.pm-thinking-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.pm-thinking-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-dim));
+  transition: width 500ms linear;
+}
+
+.pm-thinking-meter.slow > span {
+  background: var(--warning);
+}
+
+.pm-thinking-note {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+}
+/* Live "still working" indicator for running missions (Missions & Detail). */
+.mission-live-pulse {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+  animation: pm-pulse 1.2s ease-in-out infinite;
+}
+
+.connection-chip .mission-live-pulse {
+  margin-right: 6px;
+}
+
+.mission-live-meta-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mission-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hgr-accent-badge-text);
+  border: 1px solid var(--hgr-accent-badge-border);
+  background: var(--hgr-accent-badge-bg);
+  white-space: nowrap;
+}
+
+.mission-progress-meter.slow > span,
+.progress-track.slow .progress-fill {
+  background: var(--warning);
+}
+
+/* App-wide shell footer pinned to bottom of viewport on short pages. */
+.shell-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
+.shell-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shell-footer-dot {
+  opacity: 0.5;
+}
+
+.shell-footer-status.online {
+  color: var(--success);
+}
+
+.shell-footer-status.offline {
+  color: var(--ink-muted);
+}
+
+.shell-footer-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.shell-footer-links a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.shell-footer-links a:hover,
+.shell-footer-links a:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* 4D: Reduced motion — covers all keyframe animations, transitions, scroll-behavior,
+   and transform-based hover effects across Mission Control without !important. */
+@media (prefers-reduced-motion: reduce) {
+  html,
+  body {
+    scroll-behavior: auto;
+  }
+
+  .skeleton-line,
+  .reconnect-banner,
+  .reconnect-banner-spinner,
+  .contract-edit-backdrop,
+  .contract-edit-modal,
+  .pm-thinking-pulse,
+  .mission-live-pulse {
+    animation: none;
+  }
+
+  button,
+  .progress-fill,
+  .shortcut-card,
+  .copy-id-btn,
+  .chat-history-item,
+  .mission-tab,
+  .info-card,
+  .drop-zone,
+  .file-input-label,
+  .mission-progress-meter > span,
+  .clarification-option-pill,
+  .notif-bell-btn,
+  .tour-card-dot,
+  .cmd-palette-trigger,
+  .mission-name-edit-btn,
+  .titlebar-btn,
+  .contract-edit-close-btn,
+  .contract-edit-input,
+  .contract-edit-textarea,
+  .pm-thinking-meter > span {
+    transition: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+
+  html body button:hover,
+  html body .shortcut-card:hover,
+  html body .info-card:hover {
+    transform: none;
+  }
+}

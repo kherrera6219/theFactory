@@ -69,6 +69,7 @@ async def upsert_knowledge(
                 payload.mission_id,
                 payload.knowledge_id,
                 exc,
+                exc_info=True,
             )
     if app.state.settings.milvus_enabled:
         try:
@@ -90,6 +91,7 @@ async def upsert_knowledge(
                 payload.mission_id,
                 payload.knowledge_id,
                 exc,
+                exc_info=True,
             )
     if app.state.settings.neo4j_enabled:
         try:
@@ -111,6 +113,7 @@ async def upsert_knowledge(
                 payload.mission_id,
                 payload.knowledge_id,
                 exc,
+                exc_info=True,
             )
     await internal.record_audit_event(
         app,
@@ -162,7 +165,10 @@ async def get_knowledge(
                 return [dict(r) for r in records]
         except Exception as exc:
             LOGGER.warning(
-                "failed to query qdrant knowledge for mission %s: %s", mission_id, exc
+                "failed to query qdrant knowledge for mission %s: %s",
+                mission_id,
+                exc,
+                exc_info=True,
             )
     if app.state.settings.milvus_enabled:
         try:
@@ -176,7 +182,10 @@ async def get_knowledge(
                 return [dict(r) for r in records]
         except Exception as exc:
             LOGGER.warning(
-                "failed to query milvus knowledge for mission %s: %s", mission_id, exc
+                "failed to query milvus knowledge for mission %s: %s",
+                mission_id,
+                exc,
+                exc_info=True,
             )
     fallback_records = await asyncio.to_thread(
         internal.storage.list_knowledge, app.state.settings, mission_id, limit
@@ -269,6 +278,7 @@ async def upsert_repo_import_index(
                     "failed to mirror repo-import knowledge %s to qdrant: %s",
                     knowledge_id,
                     exc,
+                    exc_info=True,
                 )
 
     chunk_items = _repo_chunk_batch_items(payload.chunk_records, created_at)
@@ -342,5 +352,10 @@ async def get_knowledge_graph(
             limit,
         )
     except Exception as exc:
-        LOGGER.warning("failed to query neo4j graph for mission %s: %s", mission_id, exc)
+        LOGGER.warning(
+            "failed to query neo4j graph for mission %s: %s",
+            mission_id,
+            exc,
+            exc_info=True,
+        )
         return []

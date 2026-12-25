@@ -117,8 +117,7 @@ export function ChatSowSection({
                     const maturity = languageMaturityTier(inferred);
                     return maturity ? (
                       <span
-                        className="badge"
-                        style={{ marginLeft: "0.5rem", fontSize: "0.75rem", opacity: 0.85 }}
+                        className="badge sow-maturity-badge"
                         title={`${maturity.tier} — ${maturity.label}`}
                       >
                         {maturity.tier}
@@ -129,19 +128,19 @@ export function ChatSowSection({
               </div>
               <div>
                 <dt>In scope</dt>
-                <dd style={{ whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{contract.scope}</dd>
+                <dd className="sow-dd-pre">{contract.scope}</dd>
               </div>
               <div>
                 <dt>Out of scope</dt>
-                <dd style={{ fontFamily: "inherit" }}>
+                <dd className="sow-dd-body">
                   {contract.outOfScope.length ? contract.outOfScope.join("; ") : "PM must name at least one exclusion"}
                 </dd>
               </div>
               <div>
                 <dt>Deliverables</dt>
-                <dd style={{ fontFamily: "inherit" }}>
+                <dd className="sow-dd-body">
                   {contract.deliverables.length > 1 ? (
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                    <ul className="sow-dd-list">
                       {contract.deliverables.map((item, i) => (
                         <li key={i}>{item}</li>
                       ))}
@@ -154,8 +153,8 @@ export function ChatSowSection({
               {contract.functionalRequirements && contract.functionalRequirements.length > 0 && (
                 <div>
                   <dt>Functional Requirements</dt>
-                  <dd style={{ fontFamily: "inherit" }}>
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                  <dd className="sow-dd-body">
+                    <ul className="sow-dd-list">
                       {contract.functionalRequirements.map((req, i) => (
                         <li key={i}>{req}</li>
                       ))}
@@ -165,9 +164,9 @@ export function ChatSowSection({
               )}
               <div>
                 <dt>Acceptance Criteria</dt>
-                <dd style={{ fontFamily: "inherit" }}>
+                <dd className="sow-dd-body">
                   {contract.acceptance.length > 1 ? (
-                    <ol style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                    <ol className="sow-dd-list">
                       {contract.acceptance.map((item, i) => (
                         <li key={i}>{item}</li>
                       ))}
@@ -180,8 +179,8 @@ export function ChatSowSection({
               {contract.assumptions && contract.assumptions.length > 0 && (
                 <div>
                   <dt>Assumptions</dt>
-                  <dd style={{ fontFamily: "inherit" }}>
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                  <dd className="sow-dd-body">
+                    <ul className="sow-dd-list">
                       {contract.assumptions.map((item, i) => (
                         <li key={i}>{item}</li>
                       ))}
@@ -192,8 +191,8 @@ export function ChatSowSection({
               {contract.risks && contract.risks.length > 0 && (
                 <div>
                   <dt>Risks & Constraints</dt>
-                  <dd style={{ fontFamily: "inherit" }}>
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                  <dd className="sow-dd-body">
+                    <ul className="sow-dd-list">
                       {contract.risks.map((item, i) => (
                         <li key={i}>{item}</li>
                       ))}
@@ -234,8 +233,8 @@ export function ChatSowSection({
               {contract.slices && contract.slices.length > 0 && (
                 <div>
                   <dt>Execution Slices ({contract.slices.length})</dt>
-                  <dd style={{ fontFamily: "inherit" }}>
-                    <ul style={{ margin: "4px 0 0", paddingLeft: "1.2rem" }}>
+                  <dd className="sow-dd-body">
+                    <ul className="sow-dd-list">
                       {contract.slices.map((slice) => (
                         <li key={slice.id}>
                           <strong>{slice.id}</strong>: {slice.title}
@@ -299,7 +298,7 @@ export function ChatSowSection({
               const diff = contract.changeOrderDiff;
               const diffSummary = summarizeChangeOrderDiff(diff);
               return (
-                <div className="info-card" style={{ marginBottom: "1rem" }} aria-label="Change order impact diff">
+                <div className="info-card mb-4" aria-label="Change order impact diff">
                   <h3>Change Order Diff &amp; Impact</h3>
                   {diffSummary.staleBase && (
                     <SystemMessage tone="critical" title="Stale SOW base">
@@ -318,7 +317,7 @@ export function ChatSowSection({
                       ))}
                     </SystemMessage>
                   )}
-                  <p className="muted" style={{ margin: "0.25rem 0 0.5rem" }}>
+                  <p className="muted sow-diff-summary">
                     {diffSummary.criteriaSummary} · {diffSummary.impactSummary}
                   </p>
                   <dl>
@@ -367,9 +366,9 @@ export function ChatSowSection({
               );
             })()}
             {contract.prototypeOption && (
-              <div className="info-card" style={{ marginBottom: "1rem" }} aria-label="Prototype approval option">
+              <div className="info-card mb-4" aria-label="Prototype approval option">
                 <h3>Prototype Design Option (Separately Priced)</h3>
-                <p className="muted" style={{ margin: "0.25rem 0 0.5rem" }}>
+                <p className="muted sow-diff-summary">
                   Prototype estimate: ${contract.prototypeOption.likelyUsd.toFixed(2)} · Viewports:{" "}
                   {contract.prototypeOption.viewports.join(", ")} · States:{" "}
                   {contract.prototypeOption.states.join(", ")}
@@ -378,7 +377,7 @@ export function ChatSowSection({
                   {contract.prototypeOption.views.map((view) => (
                     <li key={view.id} className="info-card">
                       <strong>{view.title}</strong> ({view.status})
-                      <div className="inline-actions" style={{ marginTop: "0.4rem" }}>
+                      <div className="inline-actions mt-2">
                         {(["approved", "rejected"] as const).map((decision) => (
                           <button
                             key={decision}
@@ -410,7 +409,7 @@ export function ChatSowSection({
             )}
             <div className="sow-sticky-actions">
               {launchBlockedReason && (
-                <div className="muted" role="status" style={{ fontSize: "0.82rem" }}>
+                <div className="muted sow-launch-blocked" role="status">
                   {launchBlockedReason}
                 </div>
               )}
@@ -466,7 +465,7 @@ export function ChatSowSection({
             aria-labelledby="contract-edit-title"
           >
             <div className="contract-edit-modal-header">
-              <h2 id="contract-edit-title" style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
+              <h2 id="contract-edit-title" className="sow-modal-title">
                 ✏️ Edit Feature Contract
               </h2>
               <button

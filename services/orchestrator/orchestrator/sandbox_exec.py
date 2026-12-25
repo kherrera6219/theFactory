@@ -256,6 +256,11 @@ def _sandbox_auth_header() -> str:
     return f"Bearer {key}" if key else ""
 
 
+def _sandbox_auth_headers() -> dict[str, str]:
+    header = _sandbox_auth_header()
+    return {"Authorization": header} if header else {}
+
+
 def _payload_int(value: object, default: int) -> int:
     if isinstance(value, bool):
         return int(value)
@@ -340,7 +345,7 @@ async def run_in_sandbox_remote(
         method="POST",
         headers={
             "Content-Type": "application/json",
-            "Authorization": _sandbox_auth_header(),
+            **_sandbox_auth_headers(),
         },
     )
     http_timeout = float(timeout) + _PROCESS_GRACE_SECONDS + 5.0
@@ -443,8 +448,8 @@ async def ensure_sandbox_image(docker_bin: str, image: str) -> str | None:
         if code == 0:
             _PRESENT_IMAGES.add(safe_image)
             return None
-        allow_pull_raw = os.getenv("SANDBOX_ALLOW_IMAGE_PULL", "true").strip().lower()
-        if allow_pull_raw in _FALSY_ENV_VALUES:
+        allow_pull_raw = os.getenv("SANDBOX_ALLOW_IMAGE_PULL", "false").strip().lower()
+        if allow_pull_raw not in _TRUTHY_ENV_VALUES:
             return (
                 f"sandbox image {safe_image} is not preloaded locally and "
                 "SANDBOX_ALLOW_IMAGE_PULL is disabled"
@@ -683,7 +688,7 @@ async def check_docker_available(docker_bin: str = "docker") -> bool:
         request = urllib.request.Request(
             f"{remote}/internal/sandbox/health",
             method="GET",
-            headers={"Authorization": _sandbox_auth_header()},
+            headers=_sandbox_auth_headers(),
         )
 
         def _probe() -> bool:

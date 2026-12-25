@@ -324,7 +324,7 @@ export function MissionProgressPanel({
               <p className="muted">{effectiveActivity.detail}</p>
               <p
                 data-testid="workforce-mode-badge"
-                style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: effectiveWorkers > 1 ? "var(--success, #34d399)" : "var(--ink-muted)" }}
+                className={effectiveWorkers > 1 ? "progress-pill progress-pill--team" : "progress-pill"}
               >
                 {workforceBadge}
                 {!settled && engagedAgents > 0 ? ` · ${engagedAgents} engaged` : ""}
@@ -332,7 +332,7 @@ export function MissionProgressPanel({
               {waveActiveLabel && (
                 <p
                   data-testid="slice-wave-progress-pill"
-                  style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: "var(--info)" }}
+                  className="progress-pill progress-pill--wave"
                 >
                   {waveActiveLabel}
                 </p>
@@ -353,7 +353,7 @@ export function MissionProgressPanel({
                 return (
                   <p
                     data-testid="expanded-role-active-pill"
-                    style={{ margin: "0.25rem 0 0", fontSize: "0.75rem", color: "var(--ink-muted)" }}
+                    className="progress-pill--roles"
                   >
                     {selected.length > 0
                       ? `Expanded roles (${selected.length}): ${selected.slice(0, 5).map((id) => id.replace(/^AGENT-\d+-/, "")).join(", ")}${selected.length > 5 ? ` +${selected.length - 5}` : ""}`
@@ -385,7 +385,7 @@ export function MissionProgressPanel({
             <span style={{ width: `${progress}%` }} />
           </div>
           {isEstimated && (
-            <p className="help-text" style={{ marginTop: "6px" }}>
+            <p className="help-text mt-2">
               ~{progress}% (estimated from {formatCompactElapsed(liveSecondsInPhase)} in {phaseName})
             </p>
           )}
@@ -425,7 +425,7 @@ export function MissionProgressPanel({
             {tokenUsage && (totalTokensLive > 0 || tokenUsage.call_count > 0) && (
               <div>
                 <dt>Live token ticker</dt>
-                <dd data-testid="live-token-ticker" style={{ fontVariantNumeric: "tabular-nums" }}>
+                <dd data-testid="live-token-ticker" className="tabular-nums">
                   {totalTokensLive.toLocaleString()} tokens
                   {thinkingTokensLive > 0 ? ` (${thinkingTokensLive.toLocaleString()} thinking)` : ''}
                   {` · ${tokenUsage.call_count} call${tokenUsage.call_count === 1 ? '' : 's'}`}

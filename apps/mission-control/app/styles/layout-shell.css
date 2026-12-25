@@ -1,0 +1,389 @@
+html:has(.shell),
+body:has(.shell) {
+  height: 100%;
+  overflow: hidden;
+}
+
+.shell {
+  position: relative;
+  height: 100vh;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+
+.shell-sidebar {
+  border-right: 1px solid var(--border);
+  background: var(--bg-surface);
+  padding: 20px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: auto;
+}
+
+.shell-brand h2 {
+  margin: 8px 0 6px;
+}
+
+.shell-nav-group {
+  margin-top: 4px;
+}
+
+.shell-nav-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 14px 0 0;
+}
+
+.shell-nav-group-label {
+  display: block;
+  margin: 12px 0 4px 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  /* SLATE-400 (--ink-muted) reaches ~5.6:1 on the slate-800 sidebar;
+     SLATE-500 (--ink-dim) was only 3.07:1, failing WCAG AA color-contrast. */
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.shell-nav-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.shell-nav-item {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  text-decoration: none;
+  border: 1px solid transparent;
+}
+
+.shell-nav-item:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.shell-nav-item.active {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+}
+
+.shell-nav-label {
+  font-weight: 700;
+}
+
+.shell-nav-description {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.shell-main-column {
+  position: relative;
+  min-width: 0;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--hgr-surface-glass);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.shell-header-meta {
+  display: grid;
+  gap: 2px;
+}
+
+.shell-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* .shell-runtime-summary removed — badge now sits inline in shell-header-actions */
+/* StatusBadge in the header gets a right separator to visually group it from buttons */
+.shell-header-actions > .status-badge {
+  padding-right: 12px;
+  margin-right: 4px;
+  border-right: 1px solid var(--border);
+  cursor: help;
+}
+
+.shell-main {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: clip;
+  padding-bottom: 24px;
+}
+
+.shell-page {
+  grid-template-columns: 1fr;
+}
+
+/* Missions: two plain columns that scroll with the page. The old layout gave
+   every grid cell a fixed height and its own scrollbar, which squeezed the
+   launch form into a short scroll box, and its pinned grid-column rules
+   created a phantom column at <=1024px that crushed the header to a sliver. */
+.mission-console {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+.mission-console > .page-header,
+.mission-console > header {
+  grid-column: 1 / -1;
+}
+
+.mission-console-main,
+.mission-console-side {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  align-content: start;
+}
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 12px 24px var(--hgr-shadow-color-sm);
+  padding: 20px;
+  min-width: 0;
+}
+
+.hero {
+  grid-column: 1 / -1;
+}
+
+.form-panel {
+  grid-column: 1 / 2;
+}
+
+.status-panel {
+  grid-column: 2 / 3;
+}
+
+.eyebrow {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+}
+
+/* Phase 3B — 5-level type hierarchy
+   Display (h1)     1.875rem/30px — page titles, 1.5× jump over h2
+   Heading (h2)     1.25rem/20px  — section titles
+   Sub-heading (h3) 1.0625rem/17px— card/panel titles (set in components)
+   Body             0.9375rem/15px— labels, field text
+   Caption/Micro    0.8125rem/13px— muted hints, timestamps              */
+h1 {
+  margin: 4px 0 8px;
+  font-size: var(--text-3xl, 1.875rem);
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+h2 {
+  margin-top: 0;
+  margin-bottom: 14px;
+  font-size: var(--text-xl, 1.25rem);
+  font-weight: 650;
+}
+
+.page-hero {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-header-compact {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 4px 0 14px;
+  margin-bottom: 4px;
+  min-width: 0;
+}
+
+.page-header-compact-main {
+  display: grid;
+  gap: 2px;
+}
+
+.page-header-compact h1 {
+  font-size: 1.3rem;
+  margin: 2px 0 0;
+}
+
+.page-hero-main {
+  max-width: 720px;
+}
+
+.page-hero-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.panel-title-row {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+}
+
+form {
+  display: grid;
+  gap: 12px;
+}
+
+label {
+  font-size: 0.9rem;
+  color: var(--ink-muted);
+}
+
+textarea,
+select,
+input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.98rem;
+  font-family: var(--font-display), system-ui, sans-serif;
+  background: var(--bg-elevated);
+  color: var(--ink);
+}
+
+/* 4B: accent border always shows on focus (visible caret position feedback) */
+textarea:focus,
+select:focus,
+input:focus {
+  border-color: var(--accent);
+}
+
+/* 4C: focus ring scoped to keyboard-only (:focus-visible) — not on mouse click */
+textarea:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Suppress outline when focused by pointer (mouse/touch) */
+textarea:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button {
+  margin-top: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 10px 14px;
+  color: var(--hgr-on-accent);
+  background: linear-gradient(120deg, var(--accent), var(--accent-dim));
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.secondary-button,
+.primary-button {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.primary-button {
+  margin-top: 0;
+  color: var(--hgr-on-accent);
+  border: 1px solid transparent;
+  background: linear-gradient(120deg, var(--accent), var(--accent-dim));
+}
+
+button:hover:not(:disabled) {
+  box-shadow: 0 0 16px var(--accent-glow);
+}
+
+button:hover {
+  transform: translateY(-1px);
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  transform: none;
+}
+
+.secondary-button {
+  margin-top: 0;
+  color: var(--accent-contrast);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: var(--accent-glow);
+  border-color: var(--accent);
+}
+
+.danger-button {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1;
+  text-decoration: none;
+  color: var(--hgr-on-danger);
+  border: 1px solid transparent;
+  /* RED-600 (#dc2626) gives white text ~4.85:1; RED-500 (--danger #ef4444)
+     was only 3.76:1, failing WCAG AA. --danger stays for text/borders elsewhere. */
+  background: var(--hgr-danger-solid);
+}
+
+.danger-button:hover:not(:disabled) {
+  filter: brightness(1.1);
+  box-shadow: 0 0 16px var(--danger-bg);
+}

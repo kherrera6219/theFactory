@@ -17,6 +17,7 @@ from pathlib import Path
 from .dependency_provisioner_manifests import (
     _VENDORED_TEST_PACKAGES,
     _validate_package_json_deps,
+    _validate_package_lock_deps,
     normalize_package_name,
 )
 
@@ -290,6 +291,22 @@ def _unpack_python_wheels_impl(
     return extracted
 
 
+def _stage_npm_manifest_files(ws: Path, stage_dir: Path) -> None:
+    """Safely copy ``package.json`` / ``package-lock.json`` into *stage_dir*."""
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    ws_real = os.path.realpath(str(ws))
+    for fname in ("package.json", "package-lock.json"):
+        src = ws / fname
+        if src.is_symlink():
+            raise ValueError(f"rejected symlinked npm manifest: {fname}")
+        if not src.is_file():
+            continue
+        src_real = os.path.realpath(str(src))
+        if not src_real.startswith(ws_real + os.sep):
+            raise ValueError(f"rejected npm manifest escaping workspace: {fname}")
+        (stage_dir / fname).write_bytes(src.read_bytes())
+
+
 def _unpack_npm_packages_impl(
     mission_cache_dir: Path,
     ws: Path,
@@ -305,11 +322,11 @@ def _unpack_npm_packages_impl(
     # Copy only package.json / lockfile into a staging subdir inside cache so the
     # source workspace is never mutated.
     stage_dir = mission_cache_dir / "_npm_stage"
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    for fname in ("package.json", "package-lock.json"):
-        src = ws / fname
-        if src.is_file():
-            (stage_dir / fname).write_bytes(src.read_bytes())
+    try:
+        _stage_npm_manifest_files(ws, stage_dir)
+    except ValueError as exc:
+        warnings.append(str(exc))
+        return 0
     staged_pkg = stage_dir / "package.json"
     if not staged_pkg.is_file():
         return 0
@@ -318,6 +335,15 @@ def _unpack_npm_packages_impl(
         internal_mirror_url=internal_mirror_url,
         regulated=regulated,
     )
+    staged_lock = stage_dir / "package-lock.json"
+    if staged_lock.is_file():
+        dep_errors.extend(
+            _validate_package_lock_deps(
+                staged_lock,
+                internal_mirror_url=internal_mirror_url,
+                regulated=regulated,
+            )
+        )
     if dep_errors:
         warnings.extend(dep_errors)
         return 0

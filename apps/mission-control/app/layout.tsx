@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import "./styles/panel-components.css";
 
 import { DialogProvider } from "./components/dialog-provider";
 
@@ -19,6 +20,8 @@ const monoFont = JetBrains_Mono({
   preload: false,
   display: "optional",
 });
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Holy Grail Refinery — Mission Control",

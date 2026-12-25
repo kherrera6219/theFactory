@@ -172,21 +172,21 @@ export function DeliveryPanel({
         </dl>
       </div>
       {openFolderStatus && (
-        <p className="muted mono-id" style={{ marginTop: 0 }}>
+        <p className="muted mono-id m-0">
           {openFolderStatus}
         </p>
       )}
       {sliceTimeline.length > 0 && (
-        <div className="info-card" style={{ marginBottom: '0.75rem' }}>
+        <div className="info-card mb-3">
           <h3>Slice Execution Timeline ({sliceTimeline.length})</h3>
           <ul className="card-list">
             {sliceTimeline.map((slice) => (
               <li key={slice.id} className="info-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                <div className="slice-row-head">
                   <span>
                     <strong className="mono-id">{slice.id}</strong> — {slice.title}
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <div className="slice-row-actions">
                     <span className="status-badge">
                       {slice.verdict ?? slice.status.toUpperCase()}
                     </span>
@@ -202,16 +202,16 @@ export function DeliveryPanel({
                   </div>
                 </div>
                 {slice.commitSha && (
-                  <p className="muted mono-id" style={{ marginTop: '0.25rem', marginBottom: 0 }}>
+                  <p className="muted mono-id progress-pill">
                     Commit: {slice.commitSha.slice(0, 12)}
                   </p>
                 )}
                 {expandedSliceId === slice.id && (
-                  <div style={{ marginTop: '0.5rem' }}>
-                    <p className="muted" style={{ marginBottom: '0.25rem' }}>
+                  <div className="mt-2">
+                    <p className="muted mb-3">
                       Files ({slice.files.length}):
                     </p>
-                    <p className="mono-id" style={{ margin: 0 }}>
+                    <p className="mono-id m-0">
                       {slice.files.join(', ') || 'None recorded'}
                     </p>
                   </div>
@@ -222,10 +222,10 @@ export function DeliveryPanel({
         </div>
       )}
       {githubPr && (githubPr.pr_url || githubPr.reason) && (
-        <div className="info-card" style={{ marginBottom: '0.75rem' }}>
+        <div className="info-card mb-3">
           <h3>GitHub Pull Request Delivery</h3>
           {githubPr.pr_url ? (
-            <p style={{ margin: 0 }}>
+            <p className="m-0">
               PR #{githubPr.pr_number ?? 'created'} on{' '}
               <span className="mono-id">{githubPr.repo}</span>:{' '}
               <a href={githubPr.pr_url} target="_blank" rel="noreferrer">
@@ -233,15 +233,15 @@ export function DeliveryPanel({
               </a>
             </p>
           ) : (
-            <p className="muted" style={{ margin: 0 }}>
+            <p className="muted m-0">
               Status: {githubPr.status ?? 'skipped'} ({githubPr.reason})
             </p>
           )}
         </div>
       )}
       {migrationNotes && (
-        <div className="info-card" style={{ marginBottom: '0.75rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="info-card mb-3">
+          <div className="slice-row-head">
             <h3>Migration Notes (MIGRATION_NOTES.md)</h3>
             <button
               type="button"
@@ -251,15 +251,7 @@ export function DeliveryPanel({
               Download MIGRATION_NOTES.md
             </button>
           </div>
-          <pre
-            className="mono-id"
-            style={{
-              maxHeight: '14rem',
-              overflow: 'auto',
-              whiteSpace: 'pre-wrap',
-              marginTop: '0.5rem',
-            }}
-          >
+          <pre className="mono-id migration-notes-pre">
             {migrationNotes}
           </pre>
         </div>

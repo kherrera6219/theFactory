@@ -209,6 +209,7 @@ async def _prepare_mission_chain_for_running(
                 event_type,
                 mission_id,
                 exc,
+                exc_info=True,
             )
     return True
 
@@ -393,6 +394,7 @@ async def _emit_running_phase_checkpoints(
                 event_type,
                 mission.mission_id,
                 exc,
+                exc_info=True,
             )
             continue
 
@@ -415,6 +417,7 @@ async def _emit_running_phase_checkpoints(
                 event_type,
                 mission.mission_id,
                 exc,
+                exc_info=True,
             )
 
 
@@ -534,7 +537,11 @@ async def reap_stale_consumers(settings: Settings, redis_client: Any) -> None:
             raise
         except Exception as exc:
             LOGGER.warning(
-                "stale-consumer reap failed for %s/%s: %s", stream, group, exc
+                "stale-consumer reap failed for %s/%s: %s",
+                stream,
+                group,
+                exc,
+                exc_info=True,
             )
 
 
@@ -612,7 +619,12 @@ async def _handle_intake_entry(
                 try:
                     await emit_state_event(settings=settings, validator=validator, redis_client=redis_client, mission=mission, event_type="MISSION_QUEUED")
                 except Exception as exc:
-                    LOGGER.warning("failed to emit queued event for mission %s: %s", mission.mission_id, exc)
+                    LOGGER.warning(
+                        "failed to emit queued event for mission %s: %s",
+                        mission.mission_id,
+                        exc,
+                        exc_info=True,
+                    )
             start_lifecycle_task(app, mission.mission_id)
             acknowledge = True
     except (json.JSONDecodeError, ValidationError, ProtocolValidationError, KeyError, ValueError) as exc:
@@ -716,7 +728,12 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
                 if mission and mission.metadata and isinstance(mission.metadata.get("vault"), dict):
                     vault_secrets = mission.metadata["vault"]
         except Exception as exc:
-            LOGGER.warning("Failed to fetch mission vault secrets for %s: %s", mission_id, exc)
+            LOGGER.warning(
+                "Failed to fetch mission vault secrets for %s: %s",
+                mission_id,
+                exc,
+                exc_info=True,
+            )
 
         token_vault = current_vault_secrets.set(vault_secrets)
         try:
@@ -759,6 +776,7 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
                     "Could not transition crashed mission %s to FAILED: %s",
                     mission_id,
                     persist_exc,
+                    exc_info=True,
                 )
         finally:
             current_mission_id.reset(token_mid)
@@ -821,7 +839,9 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
             try:
                 redis_ready = bool(await redis_client.ping())
             except Exception as exc:
-                LOGGER.warning("ensure_runtime_ready redis ping failed: %s", exc)
+                LOGGER.warning(
+                    "ensure_runtime_ready redis ping failed: %s", exc, exc_info=True
+                )
                 redis_ready = False
             app.state.redis_ready = redis_ready
         if not db_ready:
@@ -829,7 +849,11 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
                 await asyncio.to_thread(storage.ensure_db_schema, settings)
                 db_ready = True
             except Exception as exc:
-                LOGGER.warning("ensure_runtime_ready db schema check failed: %s", exc)
+                LOGGER.warning(
+                    "ensure_runtime_ready db schema check failed: %s",
+                    exc,
+                    exc_info=True,
+                )
                 db_ready = False
             app.state.db_ready = db_ready
         consumer_task = getattr(app.state, "consumer_task", None)

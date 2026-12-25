@@ -250,17 +250,17 @@ export function KnowledgePacksPanel() {
       description="Preview, stage, review, approve, publish, roll back, and mirror curated playbook packs."
     >
       {errorMessage && (
-        <div role="alert" style={{ color: "var(--danger)", marginBottom: "0.75rem" }}>
+        <div role="alert" className="kl-alert-error">
           {errorMessage}
         </div>
       )}
       {statusMessage && (
-        <div role="status" style={{ color: "var(--ink)", marginBottom: "0.75rem" }}>
+        <div role="status" className="kl-alert-status">
           {statusMessage}
         </div>
       )}
 
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+      <div className="kl-controls-row">
         <label htmlFor="kl-scope-select" className="muted">
           Scope:
         </label>
@@ -278,10 +278,10 @@ export function KnowledgePacksPanel() {
         <input
           id="kl-owner-input"
           type="text"
+          className="kl-owner-input"
           value={owner}
           onChange={(e) => setOwner(e.target.value)}
           placeholder="default"
-          style={{ width: "160px" }}
         />
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void loadPacks()}>
           Refresh Packs
@@ -289,13 +289,13 @@ export function KnowledgePacksPanel() {
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void handleProcessJobs()}>
           Process Mirror Jobs
         </button>
-        <label className="secondary-button" style={{ cursor: busy ? "not-allowed" : "pointer" }}>
+        <label className={busy ? "secondary-button kl-upload-label--disabled" : "secondary-button kl-upload-label"}>
           Upload Pack (.zip)
           <input
             type="file"
             accept=".zip,application/zip"
             disabled={busy}
-            style={{ display: "none" }}
+            className="kl-upload-input"
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
@@ -304,7 +304,7 @@ export function KnowledgePacksPanel() {
           />
         </label>
       </div>
-      <div className="muted" style={{ fontSize: "0.8rem", marginBottom: "0.75rem" }}>
+      <div className="muted kl-policy-note">
         Local-first policy: preview and staging write zero external data ($0.00). External embedding APIs are
         only called during mirror processing when a cloud embedding provider is explicitly configured.
       </div>
@@ -327,8 +327,7 @@ export function KnowledgePacksPanel() {
                 <td>
                   <button
                     type="button"
-                    className="secondary-button"
-                    style={{ padding: "0.2rem 0.5rem" }}
+                    className="secondary-button compact-btn--row"
                     onClick={() => setSelectedPack(pack.pack_id)}
                   >
                     <code>{pack.pack_id}</code>
@@ -343,7 +342,7 @@ export function KnowledgePacksPanel() {
                     label={pack.valid ? pack.release_status : "invalid"}
                   />
                 </td>
-                <td style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                <td className="kl-actions-cell">
                   <button
                     type="button"
                     className="secondary-button"
@@ -368,10 +367,10 @@ export function KnowledgePacksPanel() {
       )}
 
       {stagedInfo && (
-        <div style={{ marginTop: "1rem", padding: "0.75rem", border: "1px solid var(--border)", borderRadius: "6px" }}>
+        <div className="kl-staged-card">
           <strong>Staged import:</strong> <code>{stagedInfo.importId}</code> · digest{" "}
           <code>{stagedInfo.digest.slice(0, 12)}…</code>
-          <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+          <div className="kl-staged-actions">
             <button
               type="button"
               className="secondary-button"
@@ -399,7 +398,7 @@ export function KnowledgePacksPanel() {
         const unchanged = Array.isArray(diff.unchanged) ? diff.unchanged.length : 0;
         const removed = Array.isArray(diff.removed) ? diff.removed.length : 0;
         return (
-          <div style={{ marginTop: "0.75rem", fontSize: "0.875rem" }} className="muted">
+          <div className="muted kl-preview-meta">
             Last preview: <code>{String(previewResult.pack_id ?? selectedPack)}</code> · digest{" "}
             <code>{String(previewResult.candidate_digest ?? "").slice(0, 16)}…</code> · diff +{added} / ~{changed} / ={unchanged} / -{removed} · excluded{" "}
             {Array.isArray(previewResult.excluded_unlisted_files)
@@ -410,17 +409,17 @@ export function KnowledgePacksPanel() {
         );
       })()}
 
-      <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", alignItems: "center" }}>
+      <div className="kl-query-row">
         <label htmlFor="kl-preview-query" className="muted">
           Test retrieval:
         </label>
         <input
           id="kl-preview-query"
           type="text"
+          className="kl-query-input"
           value={queryText}
           onChange={(e) => setQueryText(e.target.value)}
           placeholder="e.g. Write a user story with observable acceptance criteria"
-          style={{ flex: 1, minWidth: "220px" }}
         />
         <button type="button" className="secondary-button" disabled={busy} onClick={() => void handleQuery()}>
           Search
@@ -428,9 +427,9 @@ export function KnowledgePacksPanel() {
       </div>
 
       {queryHits.length > 0 && (
-        <ul style={{ marginTop: "0.75rem" }}>
+        <ul className="kl-query-hits">
           {queryHits.map((hit) => (
-            <li key={hit.id} style={{ marginBottom: "0.4rem" }}>
+            <li key={hit.id} className="kl-query-hit">
               <code>{hit.id}</code> — <strong>{hit.title}</strong> (score {hit.score})
             </li>
           ))}
@@ -438,8 +437,8 @@ export function KnowledgePacksPanel() {
       )}
 
       {revisionsData && (
-        <div style={{ marginTop: "1rem" }}>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+        <div className="mt-4">
+          <div className="kl-revisions-head">
             <span className="muted">
               Selected: <code>{revisionsData.pack_key}</code> (gen{" "}
               {revisionsData.pack?.generation ?? 0})
@@ -466,7 +465,7 @@ export function KnowledgePacksPanel() {
                     <td>{rev.release_label}</td>
                     <td><StatusBadge tone={packTone(rev.state)} label={rev.state} /></td>
                     <td>{rev.approval_actor ?? "—"}</td>
-                    <td style={{ display: "flex", gap: "0.4rem" }}>
+                    <td className="kl-actions-cell">
                       {rev.state === "superseded" && (
                         <button
                           type="button"

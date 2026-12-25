@@ -56,6 +56,7 @@ from .dependency_provisioner_manifests import (
     _sanitize_requirements_file,
     _validate_npm_spec_value,
     _validate_package_json_deps,
+    _validate_package_lock_deps,
     _validate_requirement_line,
     build_provision_command,
     check_provisioning_policy,
@@ -82,6 +83,7 @@ from .dependency_provisioner_unpack import (
     _sanitize_provision_command,
     _sanitized_pm_env,
     _sha256_file,
+    _stage_npm_manifest_files,
     _unpack_npm_packages_impl,
     _unpack_python_wheels_impl,
 )
@@ -299,14 +301,31 @@ def _prepare_sanitized_fetch(
             warnings=warnings,
         )
         return skip_fetch, manifest_arg, fetch_packages
-    if inferred_lang in {"javascript", "typescript"} and (ws / "package.json").is_file():
-        pkg_errors = _validate_package_json_deps(
-            ws / "package.json",
-            internal_mirror_url=mirror,
-            regulated=regulated,
-        )
-        if pkg_errors:
-            warnings.extend(pkg_errors)
+    if inferred_lang in {"javascript", "typescript"}:
+        npm_errors: list[str] = []
+        pkg_path = ws / "package.json"
+        lock_path = ws / "package-lock.json"
+        if pkg_path.is_symlink() or lock_path.is_symlink():
+            warnings.append("rejected symlinked npm manifest in workspace")
+            return True, manifest_arg, fetch_packages
+        if pkg_path.is_file():
+            npm_errors.extend(
+                _validate_package_json_deps(
+                    pkg_path,
+                    internal_mirror_url=mirror,
+                    regulated=regulated,
+                )
+            )
+        if lock_path.is_file():
+            npm_errors.extend(
+                _validate_package_lock_deps(
+                    lock_path,
+                    internal_mirror_url=mirror,
+                    regulated=regulated,
+                )
+            )
+        if npm_errors:
+            warnings.extend(npm_errors)
             return True, manifest_arg, fetch_packages
     return False, manifest_arg, fetch_packages
 
@@ -329,11 +348,7 @@ def _build_fetch_cwd_and_env(
     }
     if inferred_lang in {"javascript", "typescript"}:
         stage_dir = mission_cache_dir / "_npm_stage"
-        stage_dir.mkdir(parents=True, exist_ok=True)
-        for fname in ("package.json", "package-lock.json"):
-            src = ws / fname
-            if src.is_file():
-                (stage_dir / fname).write_bytes(src.read_bytes())
+        _stage_npm_manifest_files(ws, stage_dir)
         fetch_cwd = stage_dir
         extra_env["NPM_CONFIG_USERCONFIG"] = os.devnull
         extra_env["NPM_CONFIG_GLOBALCONFIG"] = os.devnull
@@ -378,12 +393,16 @@ def _execute_provision_fetch(
     )
     if not fetch_cmd:
         return
-    fetch_cwd, clean_env = _build_fetch_cwd_and_env(
-        ws=ws,
-        inferred_lang=inferred_lang,
-        mission_cache_dir=mission_cache_dir,
-        mirror=mirror,
-    )
+    try:
+        fetch_cwd, clean_env = _build_fetch_cwd_and_env(
+            ws=ws,
+            inferred_lang=inferred_lang,
+            mission_cache_dir=mission_cache_dir,
+            mirror=mirror,
+        )
+    except ValueError as exc:
+        warnings.append(str(exc))
+        return
     run_fetch = fetcher or (lambda cmd, cwd, env: _run_no_exec_command(cmd, cwd=cwd, env=env))
     rc, _stdout, stderr = run_fetch(fetch_cmd, fetch_cwd, clean_env)
     if rc == 0:
@@ -748,10 +767,12 @@ __all__ = [
     "_sanitize_requirements_file",
     "_sanitized_pm_env",
     "_sha256_file",
+    "_stage_npm_manifest_files",
     "_unpack_npm_packages",
     "_unpack_python_wheels",
     "_validate_npm_spec_value",
     "_validate_package_json_deps",
+    "_validate_package_lock_deps",
     "_validate_requirement_line",
     "app",
     "build_provision_command",

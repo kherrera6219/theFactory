@@ -59,6 +59,12 @@ type SafeEntry = {
 const DEFAULT_MAX_ENTRIES = 10_000;
 const DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES = 250_000_000;
 const TEXT_DECODE_BYTE_LIMIT = LARGE_FILE_BYTES;
+const ZIP_UNIX_FILE_TYPE_MASK = 0o170000;
+const ZIP_UNIX_SYMLINK_TYPE = 0o120000;
+
+function isZipSymlinkEntry(entry: Entry): boolean {
+  return ((entry.externalFileAttributes >>> 16) & ZIP_UNIX_FILE_TYPE_MASK) === ZIP_UNIX_SYMLINK_TYPE;
+}
 
 export function safeRepoPath(entryName: string): string | null {
   if (!entryName || entryName.includes("\0")) {
@@ -161,6 +167,11 @@ export async function indexZipArchive(
       const rawName = entry.fileName;
       if (rawName.endsWith("/")) {
         skippedDirectoryEntries += 1;
+        continue;
+      }
+
+      if (isZipSymlinkEntry(entry)) {
+        skippedUnsafeEntries += 1;
         continue;
       }
 
@@ -312,6 +323,10 @@ export async function readZipTextFiles(
       }
       const entryPath = normalizeArchivePath(entry.fileName, options.rootPrefix ?? "");
       if (!entryPath || !targetPaths.has(entryPath) || results.has(entryPath)) {
+        continue;
+      }
+      if (isZipSymlinkEntry(entry)) {
+        results.set(entryPath, { error: new Error(`ZIP symlink entry is not allowed: ${entryPath}`) });
         continue;
       }
       if (!entry.canDecodeFileData() || entry.isEncrypted()) {

@@ -857,3 +857,65 @@ def _validate_package_json_deps(
             )
     errors.extend(_validate_bundle_dependencies(data))
     return errors
+
+
+def _validate_npm_lock_resolved_url(
+    entry_name: str, resolved: Any, *, internal_mirror_url: str = "", regulated: bool = False
+) -> list[str]:
+    if resolved is None:
+        return []
+    if not isinstance(resolved, str):
+        return [f"rejected package-lock entry {entry_name!r} with non-string resolved value"]
+    cleaned = resolved.strip()
+    if not cleaned:
+        return []
+    if any(cleaned.lower().startswith(p) for p in _FORBIDDEN_NPM_SPEC_PREFIXES):
+        return [f"rejected package-lock entry {entry_name!r} disallowed URL: {cleaned[:80]!r}"]
+    allowed_hosts: tuple[str, ...] = () if regulated else ("registry.npmjs.org",)
+    ok, reason = validate_registry_url(
+        cleaned, allowed_hosts=allowed_hosts, internal_mirror_url=internal_mirror_url
+    )
+    if not ok:
+        return [f"rejected package-lock entry {entry_name!r} ({reason}): {cleaned[:80]!r}"]
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme == "http":
+        mirror = urllib.parse.urlparse(internal_mirror_url.strip())
+        if not (mirror.scheme == "http" and (parsed.hostname or "").lower() == (mirror.hostname or "").lower()):
+            return [f"rejected package-lock entry {entry_name!r}: non-HTTPS URL: {cleaned[:80]!r}"]
+    return []
+
+
+def _validate_lock_dependencies_map(
+    deps: Any, *, internal_mirror_url: str = "", regulated: bool = False, depth: int = 0
+) -> list[str]:
+    if not isinstance(deps, dict) or depth > 12:
+        return []
+    errors: list[str] = []
+    for name, entry in deps.items():
+        if not isinstance(entry, dict):
+            continue
+        errors.extend(_validate_npm_lock_resolved_url(str(name), entry.get("resolved"), internal_mirror_url=internal_mirror_url, regulated=regulated))
+        nested = entry.get("dependencies")
+        if isinstance(nested, dict):
+            errors.extend(_validate_lock_dependencies_map(nested, internal_mirror_url=internal_mirror_url, regulated=regulated, depth=depth + 1))
+    return errors
+
+
+def _validate_package_lock_deps(
+    lock_json_path: Path, *, internal_mirror_url: str = "", regulated: bool = False
+) -> list[str]:
+    """Validate package-lock.json ``resolved`` URLs before ``npm ci`` runs."""
+    try:
+        data = json.loads(lock_json_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"invalid package-lock.json: {exc}"]
+    if not isinstance(data, dict):
+        return ["invalid package-lock.json: root must be an object"]
+    errors: list[str] = []
+    packages = data.get("packages")
+    if isinstance(packages, dict):
+        for pkg_key, entry in packages.items():
+            if isinstance(entry, dict):
+                errors.extend(_validate_npm_lock_resolved_url(str(pkg_key), entry.get("resolved"), internal_mirror_url=internal_mirror_url, regulated=regulated))
+    errors.extend(_validate_lock_dependencies_map(data.get("dependencies"), internal_mirror_url=internal_mirror_url, regulated=regulated))
+    return errors

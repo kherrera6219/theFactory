@@ -233,27 +233,27 @@ export default function MissionHistoryPage() {
                 : `${STATE_GROUPS.find((g) => g.value === stateGroup)?.label.toLowerCase()} `}
               mission{filtered.length !== 1 ? "s" : ""}
             </p>
-            <div className="table-wrap" style={{ overflowX: "auto" }}>
-              <table className="data-table" style={{ fontSize: "0.8rem", tableLayout: "fixed", width: "100%" }}>
+            <div className="table-wrap table-scroll-x">
+              <table className="data-table history-table">
                 <caption className="sr-only">Mission archive with state, type, depth, and creation date</caption>
                 <colgroup>
                   <col />
-                  <col style={{ width: "148px" }} />
-                  <col style={{ width: "112px" }} />
-                  <col style={{ width: "112px" }} />
-                  <col style={{ width: "88px" }} />
-                  <col style={{ width: "112px" }} />
-                  <col style={{ width: "76px" }} />
+                  <col className="history-col-id" />
+                  <col className="history-col-state" />
+                  <col className="history-col-type" />
+                  <col className="history-col-depth" />
+                  <col className="history-col-created" />
+                  <col className="history-col-actions" />
                 </colgroup>
                 <thead>
                   <tr>
-                    <th scope="col" style={{ padding: "0.45rem 0.45rem" }}>Mission</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>ID</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>State</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Type</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Depth</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem" }}>Created</th>
-                    <th scope="col" style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>Actions</th>
+                    <th scope="col" className="history-cell--title">Mission</th>
+                    <th scope="col" className="history-cell">ID</th>
+                    <th scope="col" className="history-cell">State</th>
+                    <th scope="col" className="history-cell">Type</th>
+                    <th scope="col" className="history-cell">Depth</th>
+                    <th scope="col" className="history-cell">Created</th>
+                    <th scope="col" className="history-cell nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -263,9 +263,8 @@ export default function MissionHistoryPage() {
                     return (
                       <tr key={m.mission_id}>
                         <td
-                          className="mission-title-cell"
+                          className="mission-title-cell history-cell--title"
                           title={titleText}
-                          style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0.45rem 0.45rem" }}
                         >
                           <Link href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}>
                             {titleText}
@@ -273,16 +272,16 @@ export default function MissionHistoryPage() {
                         </td>
                         <td
                           title={m.mission_id}
-                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", whiteSpace: "nowrap" }}
+                          className="history-cell--nowrap"
                         >
                           <CopyId id={m.mission_id} display={shortMissionId(m.mission_id)} />
                         </td>
-                        <td style={{ padding: "0.45rem 0.35rem" }}>
+                        <td className="history-cell">
                           <span className={`state-pill ${missionStateTone(m)}`}>
                             {missionDisplayState(m)}
                           </span>
                           {isMissionInProgress(m) && (
-                            <span className="mission-live-badge" style={{ marginLeft: "6px" }}>
+                            <span className="mission-live-badge history-live-badge">
                               <span className="mission-live-pulse" aria-hidden="true" />
                               {formatCompactElapsed(
                                 Math.max(
@@ -294,25 +293,22 @@ export default function MissionHistoryPage() {
                           )}
                         </td>
                         <td
-                          className="muted"
+                          className="muted history-cell--ellipsis"
                           title={typeText}
-                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                         >
                           {typeText}
                         </td>
                         <td
-                          className="muted"
+                          className="muted history-cell--ellipsis"
                           title={m.depth_mode ?? "—"}
-                          style={{ padding: "0.45rem 0.35rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                         >
                           {m.depth_mode ?? "—"}
                         </td>
-                        <td className="muted" style={{ padding: "0.45rem 0.35rem", whiteSpace: "normal" }}>{formatDateTime(m.created_at)}</td>
-                        <td style={{ padding: "0.45rem 0.35rem", whiteSpace: "nowrap" }}>
+                        <td className="muted history-cell--wrap">{formatDateTime(m.created_at)}</td>
+                        <td className="history-cell nowrap">
                           <Link
                             href={`/missions/detail?id=${encodeURIComponent(m.mission_id)}`}
-                            className="secondary-button shell-link-button"
-                            style={{ padding: "0.26rem 0.5rem", whiteSpace: "nowrap" }}
+                            className="secondary-button shell-link-button compact-btn--table-link"
                           >
                             Open
                           </Link>

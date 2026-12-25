@@ -263,6 +263,7 @@ class TestInfrastructureErrors:
             raise AssertionError("docker run must not start without the image")
 
         sandbox_exec._PRESENT_IMAGES.discard("thefactory/absent:1")
+        monkeypatch.setenv("SANDBOX_ALLOW_IMAGE_PULL", "true")
         monkeypatch.setattr(sandbox_exec, "_docker_quiet", _quiet)
         monkeypatch.setattr(sandbox_exec.asyncio, "create_subprocess_exec", _must_not_run)
         result = asyncio.run(

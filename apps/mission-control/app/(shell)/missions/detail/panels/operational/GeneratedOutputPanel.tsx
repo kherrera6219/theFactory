@@ -238,7 +238,7 @@ export function GeneratedOutputPanel({
 
   return (
     <Panel title="Generated Output" actions={headerActions}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <div className="stack-col-sm">
         <div className="info-card output-folder-card">
           <h3>Mission output folder</h3>
           <dl>
@@ -267,13 +267,13 @@ export function GeneratedOutputPanel({
             )}
           </dl>
           {openFolderStatus && (
-            <p className="muted mono-id" style={{ margin: '0 0 0.5rem' }}>
+            <p className="muted mono-id m-0">
               {openFolderStatus}
             </p>
           )}
         </div>
         {!generatedCodeArtifact ? (
-          <p className="muted" style={{ margin: '0.5rem 0 0' }}>
+          <p className="muted mt-2">
             No generated-code artifact recorded yet for this mission. The folder path above is where packaged output will appear when delivery succeeds.
           </p>
         ) : (
@@ -302,7 +302,7 @@ export function GeneratedOutputPanel({
                   <dd>{displaySizeBytes === null ? 'n/a' : displaySizeBytes.toLocaleString() + ' bytes'}</dd>
                 </div>
               </dl>
-              <p className="muted" style={{ margin: 0 }}>
+              <p className="muted m-0">
                 This artifact is persisted in the mission database and mirrored to the mission output folder when packaging succeeds.
               </p>
             </div>
@@ -311,12 +311,7 @@ export function GeneratedOutputPanel({
               <div
                 role="tablist"
                 aria-label="Generated files"
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '0.35rem',
-                  marginTop: '0.25rem',
-                }}
+                className="file-tabs-row"
               >
                 {virtualFiles.map((file) => {
                   const isActive = file.path === activeVirtualFile?.path;
@@ -326,8 +321,7 @@ export function GeneratedOutputPanel({
                       type="button"
                       role="tab"
                       aria-selected={isActive}
-                      className={isActive ? 'primary-button' : 'secondary-button'}
-                      style={{ padding: '4px 10px', fontSize: '0.76rem', minHeight: '28px' }}
+                      className={`${isActive ? 'primary-button' : 'secondary-button'} compact-btn--sm`}
                       onClick={() => setSelectedFilePath(file.path)}
                     >
                       {file.path}
@@ -337,47 +331,14 @@ export function GeneratedOutputPanel({
               </div>
             )}
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '0.3rem 0.6rem',
-                background: 'var(--bg-elevated)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
-                marginTop: '0.2rem',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <span className="mono-id" style={{ fontSize: '0.8em', color: 'var(--ink-muted)' }}>
-                  {filename}
-                </span>
+            <div className="code-pane-toolbar--embedded">
+              <div className="code-pane-toolbar-group--sm">
+                <span className="mono-id code-pane-filename">{filename}</span>
                 {lineCount !== null && (
-                  <span
-                    style={{
-                      fontSize: '0.7em',
-                      color: 'var(--ink-dim)',
-                      background: 'var(--bg-elevated)',
-                      border: '1px solid var(--border)',
-                      borderRadius: 'var(--radius-full)',
-                      padding: '0.1rem 0.45rem',
-                    }}
-                  >
-                    {lineCount.toLocaleString()} lines
-                  </span>
+                  <span className="code-pane-lines">{lineCount.toLocaleString()} lines</span>
                 )}
               </div>
-              <span
-                style={{
-                  fontSize: '0.7em',
-                  color: 'var(--ink-dim)',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                }}
-              >
-                {language}
-              </span>
+              <span className="code-pane-lang">{language}</span>
             </div>
 
             {activeCodeText ? (
@@ -392,28 +353,19 @@ export function GeneratedOutputPanel({
                   fontSize: '0.78em',
                   maxHeight: '420px',
                   overflowY: 'auto',
-                  background: '#1e1e1e',
+                  background: 'var(--bg)',
                 }}
                 lineNumberStyle={{
                   minWidth: '2.8em',
                   paddingRight: '0.8em',
-                  color: '#555',
+                  color: 'var(--ink-muted)',
                   userSelect: 'none',
                 }}
               >
                 {activeCodeText}
               </SyntaxHighlighter>
             ) : (
-              <p
-                style={{
-                  padding: '1rem',
-                  color: 'var(--ink-muted)',
-                  fontStyle: 'italic',
-                  background: '#1e1e1e',
-                  margin: 0,
-                  borderRadius: '0 0 var(--radius-sm) var(--radius-sm)',
-                }}
-              >
+              <p className="code-pane-fallback--embedded">
                 {artifactDetailError ?? 'Artifact recorded. Loading stored text content from the artifact detail endpoint.'}
               </p>
             )}

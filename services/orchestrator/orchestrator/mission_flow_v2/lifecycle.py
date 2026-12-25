@@ -220,7 +220,8 @@ async def _record_verified_gate_block(
                 "v2: failed to emit %s block event for mission %s: %s",
                 gate_name,
                 mission_id,
-                type(exc).__name__,
+                exc,
+                exc_info=True,
             )
     LOGGER.info(
         "v2: mission %s blocked by %s report %s",
@@ -385,7 +386,8 @@ async def _record_completion_check_block(
             LOGGER.warning(
                 "v2: failed to emit completion block event for mission %s: %s",
                 mission_id,
-                type(exc).__name__,
+                exc,
+                exc_info=True,
             )
     return False
 
@@ -641,7 +643,8 @@ async def _advance_runtime_phases(
             LOGGER.warning(
                 "v2: failed to package verified build artifact for mission %s: %s",
                 mission_id,
-                type(exc).__name__,
+                exc,
+                exc_info=True,
             )
     if new_state == MissionState.running:
         record = await _emit_partition_work_items(
@@ -767,7 +770,11 @@ async def _emit_v2_state_event(
         )
     except Exception as exc:
         LOGGER.warning(
-            "v2: failed to emit %s for mission %s: %s", event_type, mission_id, type(exc).__name__
+            "v2: failed to emit %s for mission %s: %s",
+            event_type,
+            mission_id,
+            exc,
+            exc_info=True,
         )
 
 

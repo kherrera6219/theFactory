@@ -15,6 +15,22 @@ interface CodeViewerPaneProps {
   workspaceDiffText?: string | null;
 }
 
+const CODE_VIEWER_CUSTOM_STYLE: React.CSSProperties = {
+  margin: 0,
+  borderRadius: 0,
+  fontSize: '0.82em',
+  maxHeight: 'calc(100vh - 14rem)',
+  overflowY: 'auto',
+  background: 'var(--bg)',
+};
+
+const CODE_VIEWER_LINE_NUMBER_STYLE: React.CSSProperties = {
+  minWidth: '3em',
+  paddingRight: '1em',
+  color: 'var(--ink-muted)',
+  userSelect: 'none',
+};
+
 function countLines(text: string): number {
   if (!text) return 0;
   return text.split('\n').length;
@@ -66,22 +82,9 @@ export function CodeViewerPane({
 
   if (loading) {
     return (
-      <div
-        style={{
-          background: 'var(--bg-surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-md)',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            height: '2.25rem',
-            background: 'var(--bg-elevated)',
-            borderBottom: '1px solid var(--border)',
-          }}
-        />
-        <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <div className="code-pane">
+        <div className="code-pane-skeleton-bar" />
+        <div className="code-pane-skeleton-body">
           {Array.from({ length: 18 }).map((_, i) => (
             <div
               key={i}
@@ -96,21 +99,9 @@ export function CodeViewerPane({
 
   if (!artifact && !activeFile) {
     return (
-      <div
-        style={{
-          background: 'var(--bg-surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-md)',
-          padding: '3rem',
-          textAlign: 'center',
-          color: 'var(--ink-muted)',
-          minWidth: 0,
-        }}
-      >
-        <p style={{ margin: '0 0 0.4rem', fontWeight: 600, color: 'var(--ink)' }}>
-          No generated-code artifact recorded
-        </p>
-        <p style={{ margin: 0, fontSize: '0.85em' }}>
+      <div className="code-pane-empty">
+        <p className="code-pane-empty-title">No generated-code artifact recorded</p>
+        <p className="code-pane-empty-sub">
           This mission does not yet have a stored code artifact or workspace bundle to display.
         </p>
       </div>
@@ -118,57 +109,21 @@ export function CodeViewerPane({
   }
 
   return (
-    <div
-      style={{
-        background: 'var(--bg-surface)',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-md)',
-        overflow: 'hidden',
-        minWidth: 0,
-      }}
-    >
+    <div className="code-pane">
       {/* Toolbar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0.35rem 0.75rem',
-          borderBottom: '1px solid var(--border)',
-          background: 'var(--bg-elevated)',
-          gap: '0.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <span
-            className="mono-id"
-            style={{ fontSize: '0.82em', color: 'var(--ink-muted)' }}
-          >
-            {filename}
-          </span>
+      <div className="code-pane-toolbar">
+        <div className="code-pane-toolbar-group">
+          <span className="mono-id code-pane-filename">{filename}</span>
           {lineCount !== null && (
-            <span
-              style={{
-                fontSize: '0.72em',
-                color: 'var(--ink-dim)',
-                background: 'var(--bg-elevated)',
-                border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-full)',
-                padding: '0.1rem 0.5rem',
-              }}
-            >
-              {lineCount.toLocaleString()} lines
-            </span>
+            <span className="code-pane-lines">{lineCount.toLocaleString()} lines</span>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+        <div className="code-pane-toolbar-group--sm">
           {(hasDiff || hasWorkspaceDiff) && (
             <div className="inline-actions" role="group" aria-label="View mode toggle">
               <button
                 type="button"
-                className={viewMode === 'code' ? 'primary-button' : 'secondary-button'}
-                style={{ padding: '2px 8px', fontSize: '0.72rem', minHeight: '24px' }}
+                className={`${viewMode === 'code' ? 'primary-button' : 'secondary-button'} compact-btn--xs`}
                 onClick={() => setViewMode('code')}
               >
                 Code
@@ -176,8 +131,7 @@ export function CodeViewerPane({
               {hasDiff && (
                 <button
                   type="button"
-                  className={viewMode === 'diff' ? 'primary-button' : 'secondary-button'}
-                  style={{ padding: '2px 8px', fontSize: '0.72rem', minHeight: '24px' }}
+                  className={`${viewMode === 'diff' ? 'primary-button' : 'secondary-button'} compact-btn--xs`}
                   onClick={() => setViewMode('diff')}
                 >
                   Diff vs Source
@@ -186,8 +140,7 @@ export function CodeViewerPane({
               {hasWorkspaceDiff && (
                 <button
                   type="button"
-                  className={viewMode === 'patch' ? 'primary-button' : 'secondary-button'}
-                  style={{ padding: '2px 8px', fontSize: '0.72rem', minHeight: '24px' }}
+                  className={`${viewMode === 'patch' ? 'primary-button' : 'secondary-button'} compact-btn--xs`}
                   onClick={() => setViewMode('patch')}
                 >
                   Git Patch
@@ -195,16 +148,7 @@ export function CodeViewerPane({
               )}
             </div>
           )}
-          <span
-            style={{
-              fontSize: '0.72em',
-              color: 'var(--ink-dim)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em',
-            }}
-          >
-            {language}
-          </span>
+          <span className="code-pane-lang">{language}</span>
         </div>
       </div>
 
@@ -215,48 +159,24 @@ export function CodeViewerPane({
           style={vscDarkPlus}
           showLineNumbers
           wrapLongLines={false}
-          customStyle={{
-            margin: 0,
-            borderRadius: 0,
-            fontSize: '0.82em',
-            maxHeight: 'calc(100vh - 14rem)',
-            overflowY: 'auto',
-            background: '#1e1e1e',
-          }}
+          customStyle={CODE_VIEWER_CUSTOM_STYLE}
         >
           {workspaceDiffText ?? ''}
         </SyntaxHighlighter>
       ) : codeText ? (
         viewMode === 'diff' && hasDiff ? (
-          <pre
-            style={{
-              margin: 0,
-              padding: '0.75rem',
-              fontSize: '0.8em',
-              maxHeight: 'calc(100vh - 14rem)',
-              overflowY: 'auto',
-              background: '#1e1e1e',
-              fontFamily: 'var(--font-mono, monospace)',
-            }}
-          >
+          <pre className="code-pane-diff">
             {diffLines.map((entry, idx) => {
-              const bg =
+              const lineClass =
                 entry.type === 'add'
-                  ? 'rgba(16, 185, 129, 0.16)'
+                  ? 'code-diff-line code-diff-line--add'
                   : entry.type === 'del'
-                  ? 'rgba(239, 68, 68, 0.16)'
-                  : 'transparent';
+                    ? 'code-diff-line code-diff-line--del'
+                    : 'code-diff-line';
               const prefix = entry.type === 'add' ? '+' : entry.type === 'del' ? '-' : ' ';
               return (
-                <div
-                  key={idx}
-                  style={{
-                    background: bg,
-                    padding: '1px 6px',
-                    whiteSpace: 'pre',
-                  }}
-                >
-                  <span style={{ color: '#6b7280', display: 'inline-block', width: '2.5em', userSelect: 'none' }}>
+                <div key={idx} className={lineClass}>
+                  <span className="code-diff-gutter">
                     {entry.newLine ?? entry.oldLine ?? ''}
                   </span>
                   <span>{prefix} {entry.line}</span>
@@ -270,33 +190,14 @@ export function CodeViewerPane({
             style={vscDarkPlus}
             showLineNumbers
             wrapLongLines={false}
-            customStyle={{
-              margin: 0,
-              borderRadius: 0,
-              fontSize: '0.82em',
-              maxHeight: 'calc(100vh - 14rem)',
-              overflowY: 'auto',
-              background: '#1e1e1e',
-            }}
-            lineNumberStyle={{
-              minWidth: '3em',
-              paddingRight: '1em',
-              color: '#555',
-              userSelect: 'none',
-            }}
+            customStyle={CODE_VIEWER_CUSTOM_STYLE}
+            lineNumberStyle={CODE_VIEWER_LINE_NUMBER_STYLE}
           >
             {codeText}
           </SyntaxHighlighter>
         )
       ) : (
-        <div
-          style={{
-            padding: '2rem',
-            color: 'var(--ink-muted)',
-            fontStyle: 'italic',
-            textAlign: 'center',
-          }}
-        >
+        <div className="code-pane-fallback">
           Artifact recorded but text content is not available (stored externally).
         </div>
       )}

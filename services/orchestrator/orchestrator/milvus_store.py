@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from typing import Any
 
 from .knowledge_embeddings import _fit_dimensions, payload_embedding_metadata, vector_for_content
 from .settings import Settings
+
+LOGGER = logging.getLogger(__name__)
 
 try:
     from pymilvus import MilvusClient
@@ -149,7 +152,13 @@ def milvus_ready(settings: Settings) -> bool:
                 if state_str in {"notload", "notexist", "unloaded"}:
                     _COLLECTION_CACHE.discard(cache_key)
                     return False
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning(
+            "milvus_ready probe failed for collection %s: %s",
+            settings.milvus_collection,
+            exc,
+            exc_info=True,
+        )
         _COLLECTION_CACHE.discard(cache_key)
         _CLIENT_CACHE.pop(cache_key, None)
         return False
@@ -238,7 +247,14 @@ def point_exists(settings: Settings, mission_id: str, knowledge_id: str) -> bool
         query_kwargs["timeout"] = timeout
     try:
         rows = client.query(**query_kwargs)
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning(
+            "milvus point_exists query failed for %s/%s: %s",
+            mission_id,
+            knowledge_id,
+            exc,
+            exc_info=True,
+        )
         return False
     return bool(rows)
 
