@@ -18,9 +18,27 @@ COPY schemas /app/schemas
 COPY protocol /app/protocol
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends ca-certificates liblzma5 \
-    && /usr/local/bin/python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
-    && python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
-    && rm -rf /usr/local/lib/python3.11/ensurepip /var/lib/apt/lists/* \
+    && (python -m pip uninstall -y pip setuptools wheel || true) \
+    && (/usr/local/bin/python -m pip uninstall -y pip setuptools wheel || true) \
+    && rm -rf \
+        /usr/local/lib/python3.11/ensurepip \
+        /usr/local/lib/python3.11/site-packages/pip* \
+        /usr/local/lib/python3.11/site-packages/setuptools* \
+        /usr/local/lib/python3.11/site-packages/wheel* \
+        /usr/local/lib/python3.11/site-packages/pkg_resources* \
+        /usr/local/lib/python3.11/site-packages/_distutils_hack* \
+        /usr/local/lib/python3.11/site-packages/distutils-precedence.pth \
+        /usr/local/bin/pip* \
+        /usr/local/bin/wheel* \
+        /opt/venv/lib/python3.11/site-packages/pip* \
+        /opt/venv/lib/python3.11/site-packages/setuptools* \
+        /opt/venv/lib/python3.11/site-packages/wheel* \
+        /opt/venv/lib/python3.11/site-packages/pkg_resources* \
+        /opt/venv/lib/python3.11/site-packages/_distutils_hack* \
+        /opt/venv/lib/python3.11/site-packages/distutils-precedence.pth \
+        /opt/venv/bin/pip* \
+        /opt/venv/bin/wheel* \
+        /var/lib/apt/lists/* \
     && useradd --system --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
 USER appuser

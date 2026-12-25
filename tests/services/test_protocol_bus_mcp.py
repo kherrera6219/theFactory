@@ -1071,3 +1071,322 @@ def test_send_uses_redis_pipeline_for_multi_recipient() -> None:
 def test_require_mcp_api_key_allows_when_unset(monkeypatch) -> None:
     monkeypatch.setattr(mcp_main, "MCP_API_KEY", "")
     mcp_main._require_mcp_api_key(None)
+
+
+def _make_direct_request(raw_bytes: bytes, headers: dict[str, str] | None = None) -> Any:
+    class _DirectRequest:
+        def __init__(self) -> None:
+            self.headers = headers or {}
+
+        async def body(self) -> bytes:
+            return raw_bytes
+
+    return _DirectRequest()
+
+
+def test_configure_service_logging_enables_structured_json(monkeypatch) -> None:
+    called: list[str] = []
+    monkeypatch.setenv("STRUCTURED_JSON_LOGS", "true")
+    monkeypatch.setattr(mcp_main, "configure_logging", lambda _name: None)
+    monkeypatch.setattr(mcp_main, "configure_structured_logging", lambda name: called.append(name))
+    mcp_main._configure_service_logging()
+    assert called == ["protocol-bus-mcp"]
+
+
+def test_get_or_reconnect_redis_all_branches_and_readyz_none(monkeypatch) -> None:
+    # Missing redis module returns None
+    app_ns = SimpleNamespace(state=SimpleNamespace(redis=None, redis_ready=False))
+    monkeypatch.setattr(mcp_main, "redis", None)
+    assert asyncio.run(mcp_main._get_or_reconnect_redis(app_ns)) is None  # type: ignore[arg-type]
+
+    # Successful reconnect sets state and returns client
+    class _OkClient:
+        async def ping(self) -> bool:
+            return True
+
+    ok_client = _OkClient()
+
+    class _OkMod:
+        @staticmethod
+        def from_url(_url: str, **_kwargs: Any):
+            return ok_client
+
+    monkeypatch.setattr(mcp_main, "redis", _OkMod)
+    assert asyncio.run(mcp_main._get_or_reconnect_redis(app_ns)) is ok_client  # type: ignore[arg-type]
+    assert app_ns.state.redis_ready is True
+
+    # Ping returns False -> calls aclose() and resets state
+    class _FalseClient:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def ping(self) -> bool:
+            return False
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    false_client = _FalseClient()
+
+    class _FalseMod:
+        @staticmethod
+        def from_url(_url: str, **_kwargs: Any):
+            return false_client
+
+    app_ns = SimpleNamespace(state=SimpleNamespace(redis=None, redis_ready=False))
+    monkeypatch.setattr(mcp_main, "redis", _FalseMod)
+    assert asyncio.run(mcp_main._get_or_reconnect_redis(app_ns)) is None  # type: ignore[arg-type]
+    assert false_client.closed is True
+    assert app_ns.state.redis_ready is False
+
+    # Ping returns False with no aclose -> resets state cleanly
+    class _FalseNoCloseClient:
+        async def ping(self) -> bool:
+            return False
+
+    class _FalseNoCloseMod:
+        @staticmethod
+        def from_url(_url: str, **_kwargs: Any):
+            return _FalseNoCloseClient()
+
+    monkeypatch.setattr(mcp_main, "redis", _FalseNoCloseMod)
+    assert asyncio.run(mcp_main._get_or_reconnect_redis(app_ns)) is None  # type: ignore[arg-type]
+
+    # readyz() when _get_or_reconnect_redis returns None raises 503
+    async def _return_none(_app: Any) -> None:
+        return None
+
+    monkeypatch.setattr(mcp_main, "_get_or_reconnect_redis", _return_none)
+    with pytest.raises(mcp_main.HTTPException) as exc_info:
+        asyncio.run(mcp_main.readyz())
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.detail == "redis unavailable"
+
+
+def test_extract_mission_id_for_log_top_level() -> None:
+    assert (
+        mcp_main._extract_mission_id_for_log({"mission_id": "  mission-top-1  "}, "corr-1")
+        == "mission-top-1"
+    )
+
+
+def test_send_message_direct_covers_all_paths(monkeypatch) -> None:
+    """Invoke send_message directly via asyncio.run so coverage traces every branch
+    (Python 3.11 + coverage.py drops f_trace inside Starlette TestClient after await request.body())."""
+    import json
+
+    from shared_runtime.agent_auth import sign_agent_message
+
+    def _call(
+        body_bytes: bytes,
+        *,
+        agent_id: str | None = "AGENT-02-CEO",
+        api_key: str | None = None,
+        signature: str | None = None,
+        headers: dict[str, str] | None = None,
+    ):
+        return asyncio.run(
+            mcp_main.send_message(
+                _make_direct_request(body_bytes, headers=headers),
+                x_agent_id=agent_id,
+                x_api_key=mcp_main.MCP_API_KEY if api_key is None else api_key,
+                x_agent_signature=signature,
+            )
+        )
+
+    valid_json = json.dumps(_alpha_payload()).encode("utf-8")
+
+    # 1. Oversized payload -> 413
+    monkeypatch.setattr(mcp_main, "MAX_MESSAGE_BYTES", 10)
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json)
+    assert exc.value.status_code == 413
+    monkeypatch.setattr(mcp_main, "MAX_MESSAGE_BYTES", 1048576)
+
+    # 2. Invalid JSON -> 400
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(b"{bad")
+    assert exc.value.status_code == 400
+
+    # 3. Request schema ValidationError -> 422
+    bad_schema = _alpha_payload()
+    del bad_schema["sender"]
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(json.dumps(bad_schema).encode("utf-8"))
+    assert exc.value.status_code == 422
+
+    # 4. Invalid sender id -> 422
+    bad_sender = _alpha_payload()
+    bad_sender["sender"] = "not-valid"
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(json.dumps(bad_sender).encode("utf-8"), agent_id="not-valid")
+    assert exc.value.status_code == 422
+
+    # 5. Sender mismatch -> 403
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json, agent_id="AGENT-99-FAKE")
+    assert exc.value.status_code == 403
+
+    # 6. HMAC signing enabled: missing sig, missing secret, invalid sig, valid sig
+    monkeypatch.setattr(mcp_main, "AGENT_HMAC_SIGNING_ENABLED", True)
+    monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO", "secret-with-good-entropy-1234")
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json, signature=None)
+    assert exc.value.status_code == 401
+
+    monkeypatch.delenv("AGENT_HMAC_SECRET_02_CEO", raising=False)
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json, signature="9999999999:deadbeef")
+    assert exc.value.status_code == 401
+
+    secret = "secret-with-good-entropy-1234"
+    monkeypatch.setenv("AGENT_HMAC_SECRET_02_CEO", secret)
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json, signature="9999999999:deadbeef")
+    assert exc.value.status_code == 401
+
+    valid_sig = sign_agent_message("AGENT-02-CEO", secret, _alpha_payload()["payload"])
+    app.state.redis = FakeRedis()
+    app.state.redis_ready = True
+    resp = _call(valid_json, signature=valid_sig)
+    assert resp.status_code == 200
+    monkeypatch.setattr(mcp_main, "AGENT_HMAC_SIGNING_ENABLED", False)
+
+    # 7. Protocol payload ValidationError -> 422
+    bad_beta = {
+        "schema_version": "v1",
+        "protocol": "beta",
+        "sender": "AGENT-14-PYTHON",
+        "recipient": "AGENT-12-PODA-MGR",
+        "payload": {
+            "schema_version": "v1",
+            "logicnode_id": "n1",
+            "confidence_score": 2.0,
+            "source_language": "python",
+        },
+    }
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(json.dumps(bad_beta).encode("utf-8"), agent_id="AGENT-14-PYTHON")
+    assert exc.value.status_code == 422
+
+    # 8. Protocol payload ValueError -> 422
+    def _val_err(_p: str, _d: dict[str, Any]) -> dict[str, Any]:
+        raise ValueError("bad protocol")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_main, "_validate_protocol_payload", _val_err)
+        with pytest.raises(mcp_main.HTTPException) as exc:
+            _call(valid_json)
+        assert exc.value.status_code == 422
+
+    # 9. Redis unavailable -> 503
+    app.state.redis = None
+    app.state.redis_ready = False
+    async def _no_redis(_app: Any) -> None:
+        return None
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_main, "_get_or_reconnect_redis", _no_redis)
+        with pytest.raises(mcp_main.HTTPException) as exc:
+            _call(valid_json)
+        assert exc.value.status_code == 503
+
+    # 10. Replay detection: ReplayDetectedError -> 409; generic Exception -> 503
+    app.state.redis = FakeRedis()
+    app.state.redis_ready = True
+    async def _replay_detected(*_a: Any, **_k: Any) -> None:
+        raise mcp_main.protocol_guard.ReplayDetectedError("replayed")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_main.protocol_guard, "check_replay", _replay_detected)
+        with pytest.raises(mcp_main.HTTPException) as exc:
+            _call(valid_json)
+        assert exc.value.status_code == 409
+
+    async def _replay_boom(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("redis replay down")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_main.protocol_guard, "check_replay", _replay_boom)
+        with pytest.raises(mcp_main.HTTPException) as exc:
+            _call(valid_json)
+        assert exc.value.status_code == 503
+
+    # 11. Dedup check: Redis error -> 503; duplicate -> 200 deduplicated=True
+    err_redis = FakeRedis()
+    err_redis.raise_on_set = RuntimeError("dedup down")
+    app.state.redis = err_redis
+    app.state.redis_ready = True
+    async def _allow_replay(*_a: Any, **_k: Any) -> None:
+        return None
+    monkeypatch.setattr(mcp_main.protocol_guard, "check_replay", _allow_replay)
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json)
+    assert exc.value.status_code == 503
+
+    dup_redis = FakeRedis()
+    app.state.redis = dup_redis
+    app.state.redis_ready = True
+    dup_body = _alpha_payload()
+    dup_body["correlation_id"] = "corr-dup-1"
+    dup_bytes = json.dumps(dup_body).encode("utf-8")
+    assert _call(dup_bytes).status_code == 200
+    dup_resp = _call(dup_bytes)
+    assert dup_resp.status_code == 200
+    assert json.loads(dup_resp.body.decode("utf-8"))["deduplicated"] is True
+
+    # 12. Backpressure: pipeline path, xlen error -> 503, over limit -> 503
+    class _Pipe:
+        def __init__(self, r) -> None:
+            self._r = r
+            self._ops: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        def xlen(self, stream: str) -> None:
+            self._ops.append(("xlen", (stream,), {}))
+
+        def xadd(self, stream: str, fields: dict[str, str], **kwargs: Any) -> None:
+            self._ops.append(("xadd", (stream, fields), kwargs))
+
+        async def execute(self) -> list[Any]:
+            return [await getattr(self._r, name)(*args, **kw) for name, args, kw in self._ops]
+
+    class _PipeRedis(FakeRedis):
+        def pipeline(self, transaction: bool = False):
+            _ = transaction
+            return _Pipe(self)
+
+    multi = _alpha_payload()
+    multi["recipient"] = ["AGENT-12-PODA-MGR", "broadcast"]
+    multi_bytes = json.dumps(multi).encode("utf-8")
+    app.state.redis = _PipeRedis()
+    app.state.redis_ready = True
+    assert _call(multi_bytes).status_code == 200
+
+    class _XlenFailRedis(FakeRedis):
+        async def xlen(self, stream: str) -> int:
+            raise RuntimeError("xlen boom")
+
+    app.state.redis = _XlenFailRedis()
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json)
+    assert exc.value.status_code == 503
+
+    app.state.redis = FakeRedis()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_main, "BACKPRESSURE_QUEUE_LIMIT", -1)
+        with pytest.raises(mcp_main.HTTPException) as exc:
+            _call(valid_json)
+        assert exc.value.status_code == 503
+
+    # 13. Publish failure writes DLQ and raises 503
+    pub_fail = FakeRedis()
+    pub_fail.raise_on_stream = "protocol:alpha"
+    app.state.redis = pub_fail
+    with pytest.raises(mcp_main.HTTPException) as exc:
+        _call(valid_json)
+    assert exc.value.status_code == 503
+    assert "dlq:alpha" in pub_fail.streams
+

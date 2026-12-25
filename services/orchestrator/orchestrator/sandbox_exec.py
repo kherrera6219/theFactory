@@ -65,8 +65,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
-
 from .sandbox_paths import make_workspace_readable
 
 LOGGER = logging.getLogger(__name__)
@@ -992,6 +990,8 @@ def _parse_mem_limit_mb(value: Any) -> float | None:
 
 def _validate_rqca_compose_file(compose_path: str | Path) -> None:
     """Enforce single-container hardening parity on RQCA compose manifests."""
+    import yaml
+
     raw_text = Path(compose_path).read_text(encoding="utf-8")
     parsed = yaml.safe_load(raw_text)
     if not isinstance(parsed, dict):

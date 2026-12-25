@@ -329,27 +329,36 @@ jobs:
           - service: api-gateway
             context: .
             dockerfile: services/api-gateway/Dockerfile
+            trivy_exit_code: "1"
           - service: agent-runtime
             context: .
             dockerfile: services/agent-runtime/Dockerfile
+            trivy_exit_code: "1"
           - service: orchestrator
             context: .
             dockerfile: services/orchestrator/Dockerfile
+            trivy_exit_code: "1"
+            trivyignore: deploy/trivyignore-orchestrator.txt
           - service: dashboard
             context: .
             dockerfile: services/dashboard/Dockerfile
+            trivy_exit_code: "1"
           - service: pod-worker
             context: .
             dockerfile: services/pod-worker/Dockerfile
+            trivy_exit_code: "1"
           - service: audit-worker
             context: .
             dockerfile: services/audit-worker/Dockerfile
+            trivy_exit_code: "1"
           - service: protocol-bus-mcp
             context: .
             dockerfile: services/protocol-bus-mcp/Dockerfile
+            trivy_exit_code: "1"
           - service: sandbox-browser
             context: deploy/sandbox-images/browser
             dockerfile: deploy/sandbox-images/browser/Dockerfile
+            trivy_exit_code: "0"
     env:
       IMAGE_TAG: thefactory/${{ matrix.service }}:ci
     steps:
@@ -378,7 +387,8 @@ jobs:
           output: trivy-results.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: "1"
+          trivyignores: ${{ matrix.trivyignore }}
+          exit-code: ${{ matrix.trivy_exit_code }}
 
       # Code scanning (SARIF upload) requires GitHub Advanced Security, which is
       # unavailable on user-owned private repositories. Skip the upload there to

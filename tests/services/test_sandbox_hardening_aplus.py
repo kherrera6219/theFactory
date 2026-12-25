@@ -779,3 +779,467 @@ def test_register_mcp_tools_rejects_traversal_and_streams_capped_trust_env_false
     assert seen_trust_env == [False]
     assert chunks_yielded == 4  # 4 * 20_000 >= 64_000 cap, stopped immediately
     assert 'kind="mcp_tool_output"' in res.output_text
+
+
+# ---------------------------------------------------------------------------
+# Additional sandbox_exec branch coverage (paths, validation, cleanup, compose)
+# ---------------------------------------------------------------------------
+
+
+def test_sandbox_exec_path_containment_and_clamp_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    outside = tmp_path / "outside"
+    ws.mkdir()
+    outside.mkdir()
+
+    # Control char in root_raw
+    with pytest.raises(ValueError, match="control character"):
+        sandbox_exec._normalize_and_contain(ws / "job", f"{ws}\n", label="ws")
+
+    # Existing symlink path resolving outside root
+    import os
+
+    sym_entry = ws / "escape_link"
+    orig_lexists = os.path.lexists
+    orig_realpath = os.path.realpath
+
+    monkeypatch.setattr(
+        os.path,
+        "lexists",
+        lambda p: True if os.path.normcase(str(p)) == os.path.normcase(str(sym_entry)) else orig_lexists(p),
+    )
+    monkeypatch.setattr(
+        os.path,
+        "realpath",
+        lambda p: orig_realpath(str(outside))
+        if os.path.normcase(str(p)) == os.path.normcase(str(sym_entry))
+        else orig_realpath(str(p)),
+    )
+    with pytest.raises(ValueError, match="resolves outside allowed root"):
+        sandbox_exec._normalize_and_contain(sym_entry, ws, label="ws")
+    monkeypatch.undo()
+
+    # daemon_*_path without host root returns raw path after containment validation
+    monkeypatch.setattr(sandbox_exec, "_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setattr(sandbox_exec, "_WORKSPACE_HOST_ROOT", "")
+    monkeypatch.delenv("SANDBOX_WORKSPACE_HOST_ROOT", raising=False)
+    assert sandbox_exec.daemon_workspace_path(ws / "sub") == str(ws / "sub")
+
+    monkeypatch.setenv("SANDBOX_DEPS_ROOT", str(ws))
+    monkeypatch.setenv("SANDBOX_DEPS_HOST_ROOT", "")
+    monkeypatch.delenv("SANDBOX_DEPS_HOST_ROOT", raising=False)
+    assert sandbox_exec.daemon_deps_path(ws / "deps") == str(ws / "deps")
+
+    # Invalid clamp inputs fall back to defaults
+    assert sandbox_exec.clamp_timeout("not-a-number", default=12) == 12  # type: ignore[arg-type]
+    assert sandbox_exec.clamp_memory_mb("not-a-number", default=128) == 128  # type: ignore[arg-type]
+
+    # workspace_root reflects _WORKSPACE_ROOT
+    assert sandbox_exec.workspace_root() == str(ws)
+    monkeypatch.setattr(sandbox_exec, "_WORKSPACE_ROOT", "")
+    assert sandbox_exec.workspace_root() is None
+
+
+def test_sandbox_exec_runtime_and_seccomp_validation_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert sandbox_exec.validate_sandbox_runtime(None) == ""
+    assert sandbox_exec.validate_sandbox_runtime("runc") == "runc"
+    with pytest.raises(ValueError, match="control character"):
+        sandbox_exec.validate_sandbox_runtime("runc\n")
+    with pytest.raises(ValueError, match="Disallowed sandbox runtime"):
+        sandbox_exec.validate_sandbox_runtime("evil-runtime")
+
+    profile_json = tmp_path / "seccomp.json"
+    profile_json.write_text('{"defaultAction": "SCMP_ACT_ERRNO"}', encoding="utf-8")
+    profile_txt = tmp_path / "seccomp.txt"
+    profile_txt.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="control character"):
+        sandbox_exec.validate_seccomp_profile(f"{profile_json}\x00")
+    with pytest.raises(ValueError, match="must not be empty"):
+        sandbox_exec.validate_seccomp_profile("   ")
+    with pytest.raises(ValueError, match="unconfined"):
+        sandbox_exec.validate_seccomp_profile("unconfined")
+    with pytest.raises(ValueError, match=".json"):
+        sandbox_exec.validate_seccomp_profile(profile_txt)
+    with pytest.raises(ValueError, match="does not exist"):
+        sandbox_exec.validate_seccomp_profile(tmp_path / "missing.json")
+    assert sandbox_exec.validate_seccomp_profile(profile_json) == str(profile_json.resolve())
+
+    monkeypatch.setenv("SANDBOX_SECCOMP_ENABLED", "false")
+    assert sandbox_exec.configured_seccomp_profile() is None
+
+    monkeypatch.delenv("SANDBOX_SECCOMP_ENABLED", raising=False)
+    monkeypatch.setenv("SANDBOX_SECCOMP_PROFILE", str(profile_json))
+    assert sandbox_exec.configured_seccomp_profile() == str(profile_json.resolve())
+
+    monkeypatch.delenv("SANDBOX_SECCOMP_PROFILE", raising=False)
+    monkeypatch.setenv("SANDBOX_SECCOMP_ENABLED", "true")
+    assert sandbox_exec.configured_seccomp_profile() is not None
+
+    monkeypatch.delenv("SANDBOX_SECCOMP_ENABLED", raising=False)
+    assert sandbox_exec.configured_seccomp_profile() is None
+
+    args = sandbox_exec.build_sandbox_args(
+        docker_bin="docker",
+        workspace_dir=tmp_path,
+        base_image="python:3.12-slim",
+        command="echo hi",
+        timeout_seconds=10,
+        memory_mb=128,
+        runtime="runc",
+        seccomp_profile=profile_json,
+        env_vars={"VALID_KEY": "1", "bad-key!": "nope"},
+    )
+    assert "--runtime=runc" in args
+    assert any(a.startswith("--security-opt=seccomp=") for a in args)
+    assert "--env=VALID_KEY=1" in args
+    assert not any("bad-key" in a for a in args)
+
+    args_no_seccomp = sandbox_exec.build_sandbox_args(
+        docker_bin="docker",
+        workspace_dir=tmp_path,
+        base_image="python:3.12-slim",
+        command="echo hi",
+        timeout_seconds=10,
+        memory_mb=128,
+        seccomp_profile="",
+    )
+    assert not any(a.startswith("--security-opt=seccomp=") for a in args_no_seccomp)
+
+
+def test_sandbox_exec_remote_error_and_payload_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+    import urllib.error
+
+    captured_payloads: list[dict] = []
+
+    class _Resp:
+        def __init__(self, raw: bytes) -> None:
+            self._raw = raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self) -> bytes:
+            return self._raw
+
+    def _capture_non_dict(req, timeout=None):
+        _ = timeout
+        captured_payloads.append(json.loads(req.data.decode("utf-8")))
+        return _Resp(b'["not", "a", "dict"]')
+
+    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _capture_non_dict)
+    res_non_dict = asyncio.run(
+        sandbox_exec.run_in_sandbox_remote(
+            executor_url="http://runner:8099",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+            deps_dir=tmp_path / "deps",
+            env_vars={"FOO": "bar"},
+            runtime="runc",
+        )
+    )
+    assert res_non_dict.infrastructure_error == "sandbox executor returned a non-object payload"
+    assert captured_payloads[0]["deps_dir"] == str(tmp_path / "deps")
+    assert captured_payloads[0]["env_vars"] == {"FOO": "bar"}
+    assert captured_payloads[0]["runtime"] == "runc"
+
+    def _http_err(_req, timeout=None):
+        _ = timeout
+        raise urllib.error.HTTPError(
+            "http://runner:8099/internal/sandbox/execute",
+            502,
+            "Bad Gateway",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b"upstream failure"),
+        )
+
+    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _http_err)
+    res_http = asyncio.run(
+        sandbox_exec.run_in_sandbox_remote(
+            executor_url="http://runner:8099",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+        )
+    )
+    assert res_http.infrastructure_error == "sandbox executor HTTP 502"
+
+    def _url_err(_req, timeout=None):
+        _ = timeout
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _url_err)
+    res_url = asyncio.run(
+        sandbox_exec.run_in_sandbox_remote(
+            executor_url="http://runner:8099",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+        )
+    )
+    assert res_url.infrastructure_error is not None
+    assert "URLError" in res_url.infrastructure_error
+
+
+def test_sandbox_exec_image_and_cleanup_error_branches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # _docker_quiet rejects control characters
+    with pytest.raises(ValueError, match="control character"):
+        asyncio.run(sandbox_exec._docker_quiet("docker", "inspect\n", timeout=1.0))
+
+    # ensure_sandbox_image rejects invalid image
+    bad_img = asyncio.run(sandbox_exec.ensure_sandbox_image("docker", "evil/image:1"))
+    assert bad_img is not None and "rejected" in bad_img
+
+    # ensure_sandbox_image handles OSError and pull failure
+    async def _raise_os(*_a, **_k):
+        raise OSError("docker missing")
+
+    sandbox_exec._PRESENT_IMAGES.discard("python:3.98-oserr")
+    monkeypatch.setattr(sandbox_exec, "_docker_quiet", _raise_os)
+    err_os = asyncio.run(sandbox_exec.ensure_sandbox_image("docker", "python:3.98-oserr"))
+    assert err_os == "sandbox image check failed: OSError"
+
+    pull_calls: list[tuple[str, ...]] = []
+
+    async def _fail_pull(_bin: str, *args: str, timeout: float):
+        _ = timeout
+        pull_calls.append(args)
+        if args[0] == "image":
+            return 1, ""
+        return 1, "rate limit exceeded"
+
+    sandbox_exec._PRESENT_IMAGES.discard("python:3.98-pullfail")
+    monkeypatch.setenv("SANDBOX_ALLOW_IMAGE_PULL", "true")
+    monkeypatch.setattr(sandbox_exec, "_docker_quiet", _fail_pull)
+    err_pull = asyncio.run(sandbox_exec.ensure_sandbox_image("docker", "python:3.98-pullfail"))
+    assert err_pull is not None and "rate limit exceeded" in err_pull
+
+    # _cleanup_sandbox_process_and_container absorbs all four cleanup exceptions
+    class _BrokenProc:
+        def kill(self) -> None:
+            raise RuntimeError("already dead")
+
+        async def communicate(self):
+            raise RuntimeError("pipe broken")
+
+    async def _broken_quiet(*_a, **_k):
+        raise RuntimeError("daemon unreachable")
+
+    monkeypatch.setattr(sandbox_exec, "_docker_quiet", _broken_quiet)
+    asyncio.run(
+        sandbox_exec._cleanup_sandbox_process_and_container(
+            "docker",
+            _BrokenProc(),  # type: ignore[arg-type]
+            "sbx-broken",
+            reason="timeout",
+        )
+    )
+
+    # run_in_sandbox_local handles explicit seccomp profile and image error
+    profile_json = tmp_path / "p.json"
+    profile_json.write_text("{}", encoding="utf-8")
+
+    async def _img_err(_b: str, _i: str) -> str:
+        return "image unavailable"
+
+    monkeypatch.setattr(sandbox_exec, "ensure_sandbox_image", _img_err)
+    res_local = asyncio.run(
+        sandbox_exec.run_in_sandbox_local(
+            docker_bin="docker",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+            seccomp_profile=profile_json,
+        )
+    )
+    assert res_local.infrastructure_error == "image unavailable"
+
+    # run_in_sandbox routes to remote when SANDBOX_EXECUTOR_URL is set
+    mock_remote = AsyncMock(
+        return_value=sandbox_exec.SandboxResult(
+            exit_code=0,
+            stdout="remote-ok",
+            stderr="",
+            timed_out=False,
+            timeout_seconds=10,
+            memory_limit_mb=128,
+            base_image="python:3.12-slim",
+        )
+    )
+    monkeypatch.delenv("SANDBOX_RUNNER_MODE", raising=False)
+    monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://runner:8099")
+    monkeypatch.setattr(sandbox_exec, "run_in_sandbox_remote", mock_remote)
+    routed = asyncio.run(
+        sandbox_exec.run_in_sandbox(
+            docker_bin="docker",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+        )
+    )
+    assert routed.stdout == "remote-ok"
+    assert mock_remote.await_count == 1
+
+
+def test_sandbox_exec_compose_validation_and_timeout_cleanup_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # _parse_mem_limit_mb unit branches
+    assert sandbox_exec._parse_mem_limit_mb("invalid") is None
+    assert sandbox_exec._parse_mem_limit_mb("1g") == 1024.0
+    assert sandbox_exec._parse_mem_limit_mb("512k") == 0.5
+    assert sandbox_exec._parse_mem_limit_mb(str(1024 * 1024)) == 1.0
+
+    bad_manifests = [
+        "- not-a-dict\n",
+        "networks: []\nservices: {}\n",
+        "services: {}\n",
+        "services:\n  s0: bad\n",
+        _VALID_COMPOSE + "    network_mode: bridge\n",
+        _VALID_COMPOSE.replace("no-new-privileges:true", "seccomp:unconfined"),
+        _VALID_COMPOSE.replace("cpus: 1.0", "cpus: invalid"),
+        _VALID_COMPOSE.replace("cpus: 1.0", "cpus: 4.0"),
+        _VALID_COMPOSE.replace("tmpfs:\n      - /tmp:size=64m,mode=1777", "tmpfs: /tmp:size=64m"),
+        _VALID_COMPOSE.replace("/tmp:size=64m,mode=1777", "/var/tmp:size=64m,mode=1777"),
+        _VALID_COMPOSE.replace("/tmp:size=64m,mode=1777", "/tmp:size=128m,mode=1777"),
+        _VALID_COMPOSE.replace("volumes:\n      - /tmp/rqca-ws:/workspace:ro", "volumes: bad"),
+        _VALID_COMPOSE.replace(
+            "/tmp/rqca-ws:/workspace:ro", "/tmp/rqca-ws/../etc:/workspace:ro"
+        ),
+        _VALID_COMPOSE.replace(
+            "- /tmp/rqca-ws:/workspace:ro",
+            "- {type: bind, source: /tmp/rqca-ws, target: /app, read_only: true}",
+        ),
+    ]
+    for idx, manifest in enumerate(bad_manifests):
+        f = tmp_path / f"bad-{idx}.yml"
+        f.write_text(manifest, encoding="utf-8")
+        with pytest.raises(ValueError):
+            sandbox_exec._validate_rqca_compose_file(f)
+
+    # Dict-form valid read-only /workspace mount passes
+    good_dict = tmp_path / "good-dict.yml"
+    good_dict.write_text(
+        _VALID_COMPOSE.replace(
+            "- /tmp/rqca-ws:/workspace:ro",
+            "- {type: bind, source: /tmp/rqca-ws, target: /workspace, read_only: true}",
+        ),
+        encoding="utf-8",
+    )
+    sandbox_exec._validate_rqca_compose_file(good_dict)
+
+    # run_compose_in_sandbox refuses when SANDBOX_EXECUTOR_URL is set
+    monkeypatch.delenv("SANDBOX_RUNNER_MODE", raising=False)
+    monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://runner:8099")
+    blocked = asyncio.run(
+        sandbox_exec.run_compose_in_sandbox(
+            docker_bin="docker",
+            compose_file=good_dict,
+            runner_service="svc0",
+        )
+    )
+    assert blocked.infrastructure_error is not None
+
+    # run_compose_in_sandbox timeout + kill/reap/teardown exception branches
+    monkeypatch.delenv("SANDBOX_EXECUTOR_URL", raising=False)
+
+    class _CancelBrokenProc:
+        returncode = None
+
+        async def communicate(self):
+            raise asyncio.CancelledError()
+
+        def kill(self) -> None:
+            raise RuntimeError("kill failed")
+
+        async def wait(self) -> int:
+            raise RuntimeError("wait failed")
+
+    class _TeardownBrokenProc:
+        async def wait(self) -> int:
+            raise RuntimeError("teardown failed")
+
+    async def _exec_cancel(*args, **_kwargs):
+        return _CancelBrokenProc() if "up" in args else _TeardownBrokenProc()
+
+    monkeypatch.setattr(sandbox_exec.asyncio, "create_subprocess_exec", _exec_cancel)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            sandbox_exec.run_compose_in_sandbox(
+                docker_bin="docker",
+                compose_file=good_dict,
+                runner_service="svc0",
+            )
+        )
+
+    class _TimeoutBrokenProc:
+        returncode = None
+
+        async def communicate(self):
+            raise TimeoutError()
+
+        def kill(self) -> None:
+            return None
+
+    async def _exec_timeout(*args, **_kwargs):
+        return _TimeoutBrokenProc() if "up" in args else _TeardownBrokenProc()
+
+    monkeypatch.setattr(sandbox_exec.asyncio, "create_subprocess_exec", _exec_timeout)
+    timed = asyncio.run(
+        sandbox_exec.run_compose_in_sandbox(
+            docker_bin="docker",
+            compose_file=good_dict,
+            runner_service="svc0",
+        )
+    )
+    assert timed.timed_out is True
+
+    # check_docker_available remote failure + local timeout cleanup failures + generic exception
+    monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://runner:8099")
+
+    def _remote_down(_req, timeout=None):
+        _ = timeout
+        raise OSError("down")
+
+    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _remote_down)
+    assert asyncio.run(sandbox_exec.check_docker_available()) is False
+
+    monkeypatch.delenv("SANDBOX_EXECUTOR_URL", raising=False)
+
+    class _TimeoutVersionProc:
+        returncode = None
+
+        async def communicate(self):
+            raise TimeoutError()
+
+        def kill(self) -> None:
+            raise RuntimeError("kill failed")
+
+        async def wait(self) -> int:
+            raise RuntimeError("wait failed")
+
+    async def _exec_version_timeout(*_args, **_kwargs):
+        return _TimeoutVersionProc()
+
+    monkeypatch.setattr(sandbox_exec.asyncio, "create_subprocess_exec", _exec_version_timeout)
+    assert asyncio.run(sandbox_exec.check_docker_available()) is False
+
+    async def _exec_version_err(*_args, **_kwargs):
+        raise OSError("no docker")
+
+    monkeypatch.setattr(sandbox_exec.asyncio, "create_subprocess_exec", _exec_version_err)
+    assert asyncio.run(sandbox_exec.check_docker_available()) is False
+

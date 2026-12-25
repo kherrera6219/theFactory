@@ -47,9 +47,19 @@ COPY --from=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates liblzma5 nodejs npm \
     && apt-get upgrade -y --no-install-recommends ca-certificates liblzma5 \
-    && /usr/local/bin/python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
-    && python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
-    && rm -rf /usr/local/lib/python3.11/ensurepip /var/lib/apt/lists/* \
+    && python -m pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" "wheel>=0.46.2" \
+    && (/usr/local/bin/python -m pip uninstall -y pip setuptools wheel || true) \
+    && rm -rf \
+        /usr/local/lib/python3.11/ensurepip \
+        /usr/local/lib/python3.11/site-packages/pip* \
+        /usr/local/lib/python3.11/site-packages/setuptools* \
+        /usr/local/lib/python3.11/site-packages/wheel* \
+        /usr/local/lib/python3.11/site-packages/pkg_resources* \
+        /usr/local/lib/python3.11/site-packages/_distutils_hack* \
+        /usr/local/lib/python3.11/site-packages/distutils-precedence.pth \
+        /usr/local/bin/pip* \
+        /usr/local/bin/wheel* \
+        /var/lib/apt/lists/* \
     && useradd --system --create-home --uid 10001 appuser \
     && mkdir -p /data/knowledge-packs \
     && chown -R appuser:appuser /app /data/knowledge-packs

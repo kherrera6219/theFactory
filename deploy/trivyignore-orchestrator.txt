@@ -1,0 +1,19 @@
+# Narrow Trivy ignore list for services/orchestrator ONLY.
+#
+# Rationale:
+# The orchestrator retains /opt/venv/bin/pip because dependency_provisioner.py
+# runs `pip download` for workspace dependency provisioning. System
+# /usr/local/bin/python pip/setuptools/wheel are removed and /opt/venv wheel is
+# upgraded to >=0.46.2 (fixing CVE-2026-24049). The remaining 3 advisories below
+# come strictly from setuptools==70.3.0 vendored inside upstream pip 26.3.1
+# (pip/_vendor/setuptools) and cannot be independently upgraded without
+# patching pip itself.
+#
+# Review / Expiry:
+# Remove this ignore file (and its ci.yml matrix entry) as soon as upstream pip
+# releases a version whose vendored setuptools is >=78.1.1 (or no longer flags
+# these advisories). Re-review on or before 2027-03-31.
+
+CVE-2025-47273
+CVE-2026-59890
+GHSA-xmj3-9gf7-h52w

@@ -122,6 +122,7 @@ services:
         chown redis:redis /run/redis-runtime "$$cfg"
         chmod 700 /run/redis-runtime
         chmod 600 "$$cfg"
+        umask 022
         exec /bin/sh /usr/local/bin/docker-entrypoint-init-tls.sh redis-server "$$cfg"
     tmpfs:
       - /run/redis-runtime:mode=0700
