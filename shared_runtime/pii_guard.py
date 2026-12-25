@@ -37,6 +37,10 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("PHONE_US", re.compile(r"\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED-PHONE]"),  # noqa: E501
     ("PHONE_INTL", re.compile(r"\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{4,10}\b"), "[REDACTED-PHONE]"),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"), "[REDACTED-JWT]"),  # noqa: E501
+    ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED-KEY]"),
+    ("GITHUB_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), "[REDACTED-KEY]"),  # noqa: E501
+    ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED-KEY]"),
+    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "[REDACTED-KEY]"),  # noqa: E501
     ("PROVIDER_API_KEY", re.compile(r"\b(?:sk-(?:ant|proj|live|test)-[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\-]{20,})\b"), "[REDACTED-KEY]"),  # noqa: E501
     ("API_KEY_HEX", re.compile(r"\b[a-f0-9]{32,64}\b"), "[REDACTED-KEY]"),
     ("API_KEY_B64", re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"), "[REDACTED-KEY]"),

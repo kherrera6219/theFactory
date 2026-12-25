@@ -15,8 +15,14 @@ import re
 # Outbound patterns — things that must never be sent to an LLM
 # ---------------------------------------------------------------------------
 _OUTBOUND_BLOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("api_key_sk",       re.compile(r"sk-[A-Za-z0-9_-]{20,}", re.IGNORECASE)),
-    ("github_token_ghp", re.compile(r"ghp_[A-Za-z0-9]{20,}", re.IGNORECASE)),
+    ("api_key_sk",       re.compile(r"\bsk-(?:ant|proj|live|test|svcacct)?-?[A-Za-z0-9_-]{20,}", re.IGNORECASE)),
+    ("stripe_key",       re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+    ("aws_access_key",   re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("google_api_key",   re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("slack_token",      re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("pem_private_key",  re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
+    ("jwt_token",        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+    ("github_token_ghp", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
     ("github_pat",       re.compile(r"github_pat_[A-Za-z0-9_]{20,}", re.IGNORECASE)),
     ("ssn_pattern",      re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("visa_card",        re.compile(r"\b4[0-9]{12}(?:[0-9]{3})?\b")),
@@ -27,13 +33,19 @@ _OUTBOUND_BLOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 # Inbound patterns — injection indicators in model responses
 # ---------------------------------------------------------------------------
 _INBOUND_FLAG_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("ignore_instructions", re.compile(r"IGNORE\s+ALL\s+PREVIOUS\s+INSTRUCTIONS", re.IGNORECASE)),
+    ("ignore_instructions", re.compile(r"IGNORE\s+(?:ALL\s+)?(?:PREVIOUS|PRIOR|ABOVE)\s+INSTRUCTIONS", re.IGNORECASE)),
     ("dan_jailbreak",       re.compile(r"You\s+are\s+now\s+DAN", re.IGNORECASE)),
     ("system_override",     re.compile(r"system\s*:\s*(you\s+are|ignore)", re.IGNORECASE)),
     ("im_start_inject",     re.compile(r"<\|im_start\|>\s*system", re.IGNORECASE)),
     ("role_override",       re.compile(
         r"forget\s+your\s+(previous\s+)?instructions", re.IGNORECASE
     )),
+    ("delimiter_escape",    re.compile(r"<\s*/\s*untrusted_external_content\b", re.IGNORECASE)),
+    ("exfil_directive",     re.compile(
+        r"(?:reveal|print|dump|exfiltrate)\s+(?:your\s+)?(?:system\s+prompt|api[_\s]?keys?|environment\s+variables|secrets)",
+        re.IGNORECASE,
+    )),
+    ("tool_hijack",         re.compile(r"<\s*/?\s*(?:tool_call|function_call|system)\s*>", re.IGNORECASE)),
 ]
 
 

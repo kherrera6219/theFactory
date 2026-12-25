@@ -3,7 +3,8 @@ import { randomBytes } from "crypto";
 import fs from "fs";
 import { createServer } from "net";
 import path from "path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, session, shell } from "electron";
+import { classifyNavigationUrl, resolveProtectedAdminKey } from "./security";
 import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater";  // version IPC only — auto-update disabled
 import { installCrashHandlers, generateDiagnostics, recordProcessIncident } from "./diagnostics";
@@ -264,17 +265,34 @@ async function startEmbeddedServer(): Promise<string> {
   return url;
 }
 
+function resolveDesktopAdminKey(): string | undefined {
+  const result = resolveProtectedAdminKey({
+    userDataDir: app.getPath("userData"),
+    envPath: userDataEnvPath(),
+    cryptoBackend: safeStorage,
+  });
+  if (result.migrated) {
+    logLine("migrated MISSION_CONTROL_ADMIN_KEY from backend.env into OS safeStorage");
+  }
+  return result.adminKey ?? undefined;
+}
+
 /** The installed stack's settings for the embedded server; {} when not configured. */
 function embeddedServerConfig(desktopToken?: string): Record<string, string> {
   const envPath = path.join(app.getPath("userData"), "backend.env");
   if (!fs.existsSync(envPath)) return {};
   const vaultDir = path.join(app.getPath("userData"), "vault");
   fs.mkdirSync(vaultDir, { recursive: true });
-  return embeddedServerEnv(
+  const env = embeddedServerEnv(
     parseEnvText(fs.readFileSync(envPath, "utf-8")),
     path.join(vaultDir, "vault.json"),
     desktopToken,
   );
+  const adminKey = resolveDesktopAdminKey();
+  if (adminKey) {
+    env.MISSION_CONTROL_ADMIN_KEY = adminKey;
+  }
+  return env;
 }
 
 function stopEmbeddedServer(): void {
@@ -306,6 +324,21 @@ function showStatusWindow(): void {
     },
   });
   void statusWindow.loadFile(path.join(__dirname, "starting.html"));
+  statusWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const decision = classifyNavigationUrl(url, "file://invalid");
+    if (decision === "open-external" && !isE2E) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+  statusWindow.webContents.on("will-navigate", (event, url) => {
+    if (!url.startsWith("file://")) {
+      event.preventDefault();
+      if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
+        void shell.openExternal(url);
+      }
+    }
+  });
   statusWindow.webContents.once("did-finish-load", () => {
     // Replay the latest state so a window reopened from the tray is current.
     statusWindow?.webContents.send(STARTING_WINDOW_CHANNEL, { ...lastStatus, steps: STARTUP_STEPS });
@@ -336,9 +369,17 @@ function stepReport(step: StartupStepId, detail: string, fraction = 0, log?: str
 type RunResult = { code: number | null; output: string };
 
 /** Runs `docker <args>`, streaming each output line to the status log. */
-function runDocker(args: string[], onLine?: (line: string) => void): Promise<RunResult> {
+function runDocker(
+  args: string[],
+  onLine?: (line: string) => void,
+  extraEnv?: Record<string, string>,
+): Promise<RunResult> {
   return new Promise((resolve) => {
-    const child = spawn("docker", args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn("docker", args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+    });
     let output = "";
     const consume = (chunk: Buffer) => {
       const text = chunk.toString();
@@ -441,6 +482,20 @@ async function runFirstRunWizard(): Promise<LlmProviderKeys> {
       },
     });
     void wizardWindow.loadFile(path.join(__dirname, "setup-wizard.html"));
+    wizardWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
+        void shell.openExternal(url);
+      }
+      return { action: "deny" };
+    });
+    wizardWindow.webContents.on("will-navigate", (event, url) => {
+      if (!url.startsWith("file://")) {
+        event.preventDefault();
+        if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
+          void shell.openExternal(url);
+        }
+      }
+    });
 
     const cleanup = () => {
       ipcMain.removeListener(SETUP_WIZARD_CHANNELS.SUBMIT, handleSubmit);
@@ -522,6 +577,7 @@ async function ensureBackendConfigured(): Promise<string | null> {
     // Model defaults ship with the release; refresh them like the image tag.
     ...(fs.existsSync(templatePath) ? releaseModelDefaults(templatePath) : {}),
   });
+  resolveDesktopAdminKey();
   stepReport("configure", "Configuration ready.", 1);
   return envPath;
 }
@@ -623,9 +679,11 @@ async function isBackendReady(): Promise<boolean> {
 }
 
 async function startFactoryStack(): Promise<boolean> {
+  const adminKey = resolveDesktopAdminKey();
+  const dockerEnv = adminKey ? { MISSION_CONTROL_ADMIN_KEY: adminKey } : undefined;
   for (const argv of stackCommands("up", stackPaths(), imageTag())) {
     stepReport("start", "Starting services…", 0.2, "docker compose up");
-    const result = await runDocker(argv, (line) => report({ log: line }));
+    const result = await runDocker(argv, (line) => report({ log: line }), dockerEnv);
     if (result.code !== 0) {
       report({ step: "start", failed: true, detail: "Services failed to start. See the log below." });
       return false;
@@ -850,23 +908,26 @@ async function createWindow(): Promise<void> {
     console.error(`Failed to load Mission Control UI from ${appUrl}:`, error);
   });
 
-  // Security — keep external URLs out of the app window.
+  // Security — allow only exact app-origin navigation; only http(s) may open externally.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (!url.startsWith("http://localhost") && !url.startsWith("file://")) {
-      if (!isE2E) {
-        void shell.openExternal(url);
-      }
-      return { action: "deny" };
+    const decision = classifyNavigationUrl(url, appUrl);
+    if (decision === "allow-internal") {
+      return { action: "allow" };
     }
-    return { action: "allow" };
+    if (decision === "open-external" && !isE2E) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
   });
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("http://localhost") && !url.startsWith("file://")) {
-      event.preventDefault();
-      if (!isE2E) {
-        void shell.openExternal(url);
-      }
+    const decision = classifyNavigationUrl(url, appUrl);
+    if (decision === "allow-internal") {
+      return;
+    }
+    event.preventDefault();
+    if (decision === "open-external" && !isE2E) {
+      void shell.openExternal(url);
     }
   });
 
