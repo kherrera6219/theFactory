@@ -30,8 +30,9 @@ export const IPC_CHANNELS = {
   FS_SHOW_OPEN: "fs:show-open-dialog",
   FS_SHOW_SAVE: "fs:show-save-dialog",
 
-  // 7D — App version (auto-update disabled)
+  // 7D — App version & opt-in read-only release check (auto-download disabled)
   UPDATER_GET_VERSION: "updater:get-version",
+  UPDATER_CHECK_RELEASE: "updater:check-release",
 
   // 7F — Shell: open artifact output directory in system file manager
   SHELL_OPEN_ARTIFACT_DIR: "shell:openArtifactDir",
@@ -42,6 +43,15 @@ export const IPC_CHANNELS = {
   // A9 — Offline diagnostics bundle (Local-First Error Handling Standard §18)
   DIAGNOSTICS_GENERATE: "diagnostics:generate",
 } as const;
+
+export interface ReleaseCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  checkedAt: string;
+  error?: string;
+}
 
 // ── Type declaration for contextBridge API ──────────────────────────────────
 // `electron/preload.ts` exposes exactly this shape via contextBridge.
@@ -71,8 +81,9 @@ declare global {
         filters?: Array<{ name: string; extensions: string[] }>;
       }): Promise<string | null>;
 
-      // 7D — App version (auto-update disabled)
+      // 7D — App version & opt-in read-only release check (auto-download disabled)
       getAppVersion(): Promise<string>;
+      checkLatestRelease(): Promise<ReleaseCheckResult>;
 
       // 7F — Shell: open artifact directory in system file manager
       openArtifactDir(dirPath: string): Promise<void>;
@@ -174,6 +185,16 @@ export async function electronShowSaveDialog(options: {
 export async function electronGetAppVersion(): Promise<string | null> {
   if (!isElectron() || !window.electronAPI) return null;
   return window.electronAPI.getAppVersion();
+}
+
+/**
+ * Opt-in, read-only check against GitHub Releases for a newer version.
+ * Never downloads or installs updates automatically.
+ * Returns null when running outside the Electron desktop shell.
+ */
+export async function electronCheckLatestRelease(): Promise<ReleaseCheckResult | null> {
+  if (!isElectron() || !window.electronAPI?.checkLatestRelease) return null;
+  return window.electronAPI.checkLatestRelease();
 }
 
 // ── 7F: Shell — open artifact directory ─────────────────────────────────────

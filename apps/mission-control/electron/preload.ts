@@ -14,7 +14,7 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC_CHANNELS } from "../app/lib/electron-bridge";
+import { IPC_CHANNELS, type ReleaseCheckResult } from "../app/lib/electron-bridge";
 
 contextBridge.exposeInMainWorld("electronAPI", {
 
@@ -48,9 +48,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   showSaveDialog: (options: object): Promise<string | null> =>
     ipcRenderer.invoke(IPC_CHANNELS.FS_SHOW_SAVE, options),
 
-  // ── 7D: App version (auto-update disabled; manual installer updates only) ─
+  // ── 7D: App version & opt-in read-only release check ────────────────────
+  // Auto-download and auto-install are disabled; updates are manual via NSIS.
   getAppVersion: (): Promise<string> =>
     ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_VERSION),
+
+  checkLatestRelease: (): Promise<ReleaseCheckResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK_RELEASE),
 
   // ── 7F: Shell — open artifact directory ─────────────────────────────────
   openArtifactDir: (dirPath: string): Promise<void> =>

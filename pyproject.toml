@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "services/orchestrator/tests"]
+testpaths = ["tests", "services/orchestrator/tests", "services/api-gateway/tests"]
 norecursedirs = [".*", "build", "dist", "CVS", "_darcs", "{arch}", "*.egg", "brownfield"]
 # --import-mode=importlib: the default "prepend" mode puts each test file's
 # directory on sys.path, which makes a test subdirectory named after a real
@@ -53,6 +53,6 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = [
-    "thefactory_common.*",
+    "shared_runtime.thefactory_common.*",
 ]
 disallow_untyped_defs = true

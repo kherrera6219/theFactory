@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { isElectron } from "./electron-bridge";
+import {
+  IPC_CHANNELS,
+  electronCheckLatestRelease,
+  isElectron,
+  type ReleaseCheckResult,
+} from "./electron-bridge";
 
 /**
  * `isElectron()` used to sniff the user agent for "electron". That was wrong in
@@ -67,5 +72,31 @@ describe("isElectron", () => {
   it("is false during server-side rendering", () => {
     withWindow(undefined);
     expect(isElectron()).toBe(false);
+  });
+});
+
+describe("electronCheckLatestRelease", () => {
+  it("exposes the opt-in release check IPC channel constant", () => {
+    expect(IPC_CHANNELS.UPDATER_CHECK_RELEASE).toBe("updater:check-release");
+  });
+
+  it("returns null outside Electron", async () => {
+    withWindow({});
+    await expect(electronCheckLatestRelease()).resolves.toBeNull();
+  });
+
+  it("delegates to window.electronAPI.checkLatestRelease inside Electron", async () => {
+    const expected: ReleaseCheckResult = {
+      currentVersion: "2.6.0",
+      latestVersion: "2.7.0",
+      updateAvailable: true,
+      releaseUrl: "https://github.com/kherrera6219/theFactory/releases/tag/v2.7.0",
+      checkedAt: "2026-12-25T00:00:00.000Z",
+    };
+    const checkLatestRelease = vi.fn().mockResolvedValue(expected);
+    withWindow({ electronAPI: { checkLatestRelease } });
+
+    await expect(electronCheckLatestRelease()).resolves.toEqual(expected);
+    expect(checkLatestRelease).toHaveBeenCalledTimes(1);
   });
 });
