@@ -571,6 +571,17 @@
       "changes": {
         "TF-23-003": "1.0.2"
       }
+    },
+    {
+      "release": "2026.12.25.4",
+      "application": "2.8.0",
+      "summary": "Release v2.8.0: security, error-handling, and code-standards hardening",
+      "changes": {
+        "TF-01-005": "1.1.6",
+        "TF-11-006": "1.0.4",
+        "TF-25-002": "1.1.5",
+        "TF-25-003": "1.1.4"
+      }
     }
   ],
   "documents": {
@@ -671,12 +682,12 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "b1ab9134cbc63598b665f1a1d78e3359a34405422e8c9b9f95ed96c91c4b00fe",
+      "sha256": "2b1716c418631e15684bd32801688c3ae219378729a8b4e1f194aa51e332f71d",
       "modified": "2026-12-25"
     },
     "TF-02-001": {
@@ -1292,12 +1303,12 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "37fcf7e1f0060e249b9977bf6649fc98bfa5615483973cf0a53cd654375ccc9f",
+      "sha256": "ebe47272141854f7b0a5cf5f9ce408d2bb7f0700cffc0066a77e519c22edf3a3",
       "modified": "2026-12-25"
     },
     "TF-11-007": {
@@ -2342,23 +2353,23 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "3d91de5b952796ef9dd1e9e9b20a5165148b353a6c84fb735c950a124f5be6b6",
+      "sha256": "14092af7e2831e928b7801416b925f46c7fef6c516aa86300e2c1cb218f0bafd",
       "modified": "2026-12-25"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "173cf8816e6bb80f72c02bd62f21e0806a3254e25106ebe8c35d8ecb44bc9541",
+      "sha256": "5cbf1e7da90896f79e37df9fc2d0bad3a7c40f968c8ad8e680fb4bc3308056c5",
       "modified": "2026-12-25"
     },
     "TF-26-001": {

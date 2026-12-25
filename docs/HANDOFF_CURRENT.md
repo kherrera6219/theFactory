@@ -19,7 +19,18 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-25) - `v2.7.0`: A+ Industry Standards Hardening, Full QC Closure & Modularization
+## Start here (2026-12-25) - `v2.8.0`: Security, Error-Handling & Code-Standards Hardening Release
+
+Use this section as the clean entry point on **`v2.8.0`**.
+
+- **Security & Supply Chain (`46403383`):** Default-deny Moby-derived `deploy/sandbox-seccomp.json` allowlist (enabled by default on `sandbox-runner`, `clone3` `ENOSYS` glibc fallback), fail-closed sandbox mount containment + `validate_sandbox_base_image` + `SANDBOX_ALLOW_IMAGE_PULL=false`, `base_image` removed from LLM tool schemas, `provisioner-net` isolation + sanitized env (no `INTERNAL_SERVICE_API_KEY`) + manifest/`.npmrc` hardening + wheel zip-bomb cap, `workspace_git.py` root allowlist/SSRF/`http.followRedirects=false` + `allow_file_uri=False`, per-request nonce CSP (`proxy.ts` + dynamic `app/layout.tsx`, zero `'unsafe-inline'`/`'unsafe-eval'` in prod `script-src`), Live Preview `CSP: sandbox` + `Sec-Fetch-Dest: iframe` + Electron exclusion, `vault.ts` anti-wipe guard + `slot_id` regex + HashiCorp timeouts, `api-gateway` `pack_name` validation & rate-limit fix, `TIER_3_REGULATED`, `check_inbound_response()` wiring, Redis `0600` tmpfs config + `RS256` OIDC + `read_only` hardening, `docker:29-cli@sha256:` pin, `sandbox-browser` lockfile, blocking Trivy, and SHA-pinned `restore-full-readme.yml`.
+- **Error Handling & Reliability (`46403383`):** Resilient worker Redis consumer loops (`pod-worker`, `agent-runtime`, `audit-worker`) with `/health`/`/readyz` `consumer_running` checks, single-pass `"0"` PEL drain + backoff, and 30s `xautoclaim`; unified PII-redacted JSON logging + `mission_log_context` across all services; global 500 `exc_info=exc`; `ProtocolBusConsumer` pending truthiness fix; Redis & Postgres timeouts; `sandbox_exec.py` reaping/`CancelledError` cleanup; `slice_quality_gate.py`/`security_engineering.py`/gap-analysis honest error markers; `AbortSignal` forwarding & bounded SSE retry in Mission Control hooks.
+- **Code Standards & Gates (`46403383`):** Eliminated the 12-module `orchestrator/routes/*` circular import; added ESLint (`react-hooks`, `jsx-a11y`, `typescript-eslint`, `0` errors/warnings); fixed all 166 undefined CSS tokens + `design-tokens.test.ts`; consolidated `shared_runtime/{tracing,agent_auth,project_identity}.py`; expanded CI `mypy` to **78 source files** (incl. `dashboard` & `api-gateway`); Vitest `.tsx` + 8/8 hook coverage (**383** tests); **16/16** WCAG 2.1 AA Playwright E2E routes blocking `moderate`, `serious`, and `critical` (`0` violations).
+- **Independent Wave-3 Re-Audit (pre-final-polish):** Error Handling `A (93/100)` (up from `B / 83`), Security `A-` (up from `B-`), Code Standards `A- (92/100)` (up from `B+ / 86`) — all 3 residual Medium & quick Low gaps closed immediately afterward in `46403383`.
+- **Version bumped to `2.8.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `README.md`, `CHANGELOG.md`, and `AGENTS.md`.
+- **Remaining backlog:** Remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml` once `pillow>=13.1.0` releases on PyPI; long-term structural debt (`326` remaining `orchestrator` mypy errors, `196` `C901>10` functions, monolith files, CSS inline-style sprawl).
+
+## Earlier (2026-12-25) - `v2.7.0`: A+ Industry Standards Hardening, Full QC Closure & Modularization
 
 Use this section as the clean entry point on **`v2.7.0`**.
 

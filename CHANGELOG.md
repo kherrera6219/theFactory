@@ -6,6 +6,33 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-25
+
+### Added
+- **Default-Deny Sandbox Seccomp & Container Hardening (`46403383`):**
+  - Replaced `deploy/sandbox-seccomp.json` with a default-deny (`SCMP_ACT_ERRNO`) Moby-derived allowlist blocking `io_uring_*`, `userfaultfd`, `ptrace`, `bpf`, `mount`/`fsopen`/`move_mount`, `open_by_handle_at`, `unshare`/`setns`, `kcmp`, `pidfd_getfd`, and kernel-module syscalls, with namespace-masked `clone` and `clone3` `ENOSYS` glibc fallback; live-verified across Python, Node, and Go, and enabled by default on `sandbox-runner`.
+  - Added dedicated `provisioner-net` isolating `dependency-provisioner` from internal databases and `docker-proxy`, Redis `0600` tmpfs config + `REDISCLI_AUTH` healthcheck hygiene, prod `QDRANT_API_KEY`/`MILVUS_TOKEN` auth requirements, `RS256`-only base `OIDC_ALLOWED_ALGORITHMS`, `LLM_SAFETY_BLOCK_ENABLED=true` default in `docker-compose.prod.yaml`, and `read_only` hardening on `docker-proxy` and `mission-control`.
+  - Added `deploy/sandbox-images/browser/package.json` + `package-lock.json` (`npm ci`), digest-pinned `docker:29-cli@sha256:...` in `services/orchestrator/Dockerfile`, SHA-pinned `restore-full-readme.yml`, `FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"` across all 6 workflows, blocking Trivy image scans including `sandbox-browser`, pinned CI security tools, and `env:`-safe `github.ref` script handling.
+- **Mission Control ESLint, Per-Request Nonce CSP & Expanded Test Gates (`46403383`):**
+  - Added `apps/mission-control/eslint.config.mjs` (`@eslint/js`, `typescript-eslint`, `react-hooks`, `jsx-a11y`) wired into `npm run lint` alongside `tsc --noEmit` and `tsc -p electron/tsconfig.json --noEmit` (**0 errors, 0 warnings**).
+  - Implemented per-request cryptographic nonce CSP (`proxy.ts` + dynamic `app/layout.tsx`, removing `'unsafe-inline'`/`'unsafe-eval'` from production `script-src` and static CSP from `next.config.mjs`) with `proxy-csp.test.ts`.
+  - Expanded Vitest to `*.test.{ts,tsx}` and measured **8/8** hook files (`68` files / `383` tests), expanded `@axe-core/playwright` WCAG 2.1 AA E2E coverage to **16/16** routes blocking `moderate`, `serious`, and `critical` violations (`0` violations), and expanded CI `mypy` to **78 source files** (including `dashboard` and `api-gateway`) plus **42** per-module coverage floors.
+  - Added `shared_runtime/{tracing,agent_auth,project_identity}.py` consolidating duplicated tracing (`OTEL_SAMPLING_RATIO` sampling parity across all 7 services), HMAC secret lookup, and project ID normalization.
+
+### Fixed
+- **Critical & High Security Closures (`46403383`):**
+  - Enforced fail-closed `_normalize_and_contain` mount containment (including non-existent children of symlink parents), `validate_sandbox_base_image` allowlist, `SANDBOX_ALLOW_IMAGE_PULL=false` default on `sandbox-runner`, removed `base_image` from LLM tool schemas, and added `_validate_rqca_compose_file` parity (image, host-namespace, `cap_add`, `devices`, external-network checks).
+  - Sandboxed Live Preview HTTP responses (`CSP: sandbox`, `Sec-Fetch-Dest: iframe` gate on HTML, Electron navigation & `X-Desktop-Auth` exclusion with duplicate-slash normalization, and `LivePreviewPane` `event.source` verification).
+  - Hardened `dependency-provisioner` with `_sanitized_pm_env` (stripping `INTERNAL_SERVICE_API_KEY`), `requirements.txt` staging validation, `package.json` `ssh://`/shorthand rejection, `.npmrc`-free staging + `NPM_CONFIG_USERCONFIG=devnull`, streaming wheel zip-bomb caps (`64 MiB`/`256 MiB`), and `realpath` containment.
+  - Hardened `workspace_git.py`/`workspace.py`/`workspace_api.py`/`workspace_archive.py` with `WORKSPACE_LOCAL_IMPORT_ALLOWED_ROOTS` (default-deny in container/prod), `-c core.fsmonitor=false -c protocol.ext.allow=never -c http.followRedirects=false`, SSRF global-IP checks, `allow_file_uri=False` in `create_from_git`, and symlink/pre-read size checks.
+  - Fixed `api-gateway` `pack_name` path traversal, unauthenticated `X-API-Key` rate-limit bypass, `TIER_3_REGULATED` web-search enum mismatch, `PROMPT_GUARD_MODE=block` on PM/Builder routes, `check_inbound_response()` wiring, untrusted tool output wrapping, and streaming byte caps on `research.fetch`/MCP.
+  - Hardened Electron `statusWindow`/`wizardWindow` pinned navigation, global `web-contents-created` guard, `resolveAllowedArtifactDir` (UNC/ordering/`realpath`/`userData/output`), `FS_SHOW_OPEN`/`FS_SHOW_SAVE` sanitization, `generateEnvFile` CR/LF/NUL rejection, `open-vscode` `cmd.exe` removal, `gateway` `cookie`/`x-desktop-auth` stripping, and `node22` build target.
+- **Error Handling, Reliability & Frontend Quality (`46403383`):**
+  - Hardened Redis consumer loops in `pod-worker`, `agent-runtime`, and `audit-worker` with exception backoff, crash-logging `done_callback`, `/health`/`/readyz` `consumer_running` checks, single-pass `"0"` PEL drain (with `1.0s` failure backoff), and 30s `xautoclaim`.
+  - Unified PII-redacted JSON logging (`STRUCTURED_JSON_LOGS` + `LOG_FORMAT=json`), wired `mission_log_context` middleware/bindings across all services, added `exc_info=exc` to global FastAPI 500 handler, fixed `ProtocolBusConsumer._consume_lane_grouped` empty-pending truthiness bug, and added explicit Redis/Postgres timeouts.
+  - Added `vault.ts` anti-wipe `VaultCorruptError` + undecryptable entry preservation, strict `slot_id` regex, HashiCorp Vault timeouts, and typed `/api/vault` status codes; migrated `pm/feature-contract` to `upstream-fetch.ts`; fixed `slice_quality_gate.py`, `create_task` tracking (`RUF006`), `runtime_polish_helpers.py` precedence (`RUF021`), `security_engineering.py` `llm_review_error`, gap-analysis error report, and `sandbox_exec.py` reaping/`CancelledError` cleanup.
+  - Eliminated the 12-module `orchestrator/routes/*` circular import (all `internal_*` modules cold-import cleanly); fixed `DialogProvider` ref/memoization/focus-trap, `chat/page.tsx` `useLayoutEffect`, `ErrorBoundary` sanitization, `useChatWorkflow`/`useMissionDetailStream` `AbortSignal` forwarding & bounded SSE retry, and all 166 undefined CSS custom properties (`design-tokens.test.ts`).
+
 ## [2.7.0] - 2026-12-25
 
 ### Added

@@ -1,13 +1,22 @@
 # Documentation revision history
 
-Document version: 2026.12.25.3
+Document version: 2026.12.25.4
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.7.0** · Documentation **2026.12.25.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.4 · Application 2.8.0
+
+Release v2.8.0: security, error-handling, and code-standards hardening
+
+- TF-01-005 · 1.1.6 · theFactory
+- TF-11-006 · 1.0.4 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-25-002 · 1.1.5 · Current Handoff
+- TF-25-003 · 1.1.4 · Changelog
 
 ## 2026.12.25.3 · Application 2.7.0
 

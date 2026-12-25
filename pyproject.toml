@@ -1,6 +1,6 @@
 [project]
 name = "thefactory"
-version = "2.7.0"
+version = "2.8.0"
 description = "Holy Grail application monorepo"
 requires-python = ">=3.11"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
