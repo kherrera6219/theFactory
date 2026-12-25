@@ -137,6 +137,25 @@ _STATIC_RULES: tuple[tuple[str, str, re.Pattern[str], str, str, bool], ...] = (
 )
 
 
+def _extract_files_from_bundle_text(generated_output: dict[str, Any]) -> dict[str, str]:
+    files_map: dict[str, str] = {}
+    bundle = str(generated_output.get("generated_code") or generated_output.get("code") or "")
+    if not bundle:
+        return files_map
+    parts = list(re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle))
+    if not parts:
+        fn = str(generated_output.get("filename") or "main").strip().replace("\\", "/").lstrip("/")
+        files_map[fn] = bundle
+        return files_map
+    for idx, m in enumerate(parts):
+        path = str(m.group(1)).strip().replace("\\", "/").lstrip("/")
+        start = m.end()
+        end = parts[idx + 1].start() if idx + 1 < len(parts) else len(bundle)
+        if path and ".." not in Path(path).parts:
+            files_map[path] = bundle[start:end].lstrip("\r\n")
+    return files_map
+
+
 def _extract_bundle_files(generated_output: dict[str, Any] | None) -> dict[str, str]:
     files_map: dict[str, str] = {}
     if not isinstance(generated_output, dict):
@@ -150,20 +169,7 @@ def _extract_bundle_files(generated_output: dict[str, Any] | None) -> dict[str, 
                     files_map[path] = str(item.get("content") or "")
     if files_map:
         return files_map
-    bundle = str(generated_output.get("generated_code") or generated_output.get("code") or "")
-    if bundle:
-        parts = list(re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle))
-        if parts:
-            for idx, m in enumerate(parts):
-                path = str(m.group(1)).strip().replace("\\", "/").lstrip("/")
-                start = m.end()
-                end = parts[idx + 1].start() if idx + 1 < len(parts) else len(bundle)
-                if path and ".." not in Path(path).parts:
-                    files_map[path] = bundle[start:end].lstrip("\r\n")
-        else:
-            fn = str(generated_output.get("filename") or "main").strip().replace("\\", "/").lstrip("/")
-            files_map[fn] = bundle
-    return files_map
+    return _extract_files_from_bundle_text(generated_output)
 
 
 def detect_security_scope(
@@ -430,6 +436,96 @@ def static_security_crypto_audit(
     }
 
 
+def _merge_llm_security_findings(
+    llm_analysis: dict[str, Any] | None,
+    findings: list[dict[str, str]],
+    remediation_actions: list[str],
+) -> bool:
+    if not isinstance(llm_analysis, dict):
+        return False
+    llm_risk = str(llm_analysis.get("risk_level") or "UNKNOWN").upper()
+    llm_unsafe = (
+        llm_analysis.get("deployment_safe") is False
+        and llm_risk in {"HIGH", "CRITICAL"}
+    )
+    for threat in (llm_analysis.get("threats") or [])[:6]:
+        if not isinstance(threat, dict):
+            continue
+        sev = str(threat.get("severity") or "MEDIUM").upper()
+        desc = str(threat.get("description") or threat.get("title") or "").strip()
+        mit = str(threat.get("mitigation") or "").strip()
+        if desc:
+            findings.append(
+                {
+                    "id": f"LLM-THREAT:{len(findings) + 1}",
+                    "rule": "AGENT-05-REVIEW",
+                    "severity": sev,
+                    "file": "",
+                    "message": desc[:260],
+                    "remediation": mit[:260],
+                }
+            )
+        if mit and sev in {"HIGH", "CRITICAL"}:
+            remediation_actions.append(mit[:260])
+    return llm_unsafe
+
+
+def _resolve_security_verdict(
+    findings: list[dict[str, str]],
+    llm_unsafe: bool,
+    llm_review_status: str,
+) -> tuple[str, int]:
+    high_critical = sum(
+        1 for f in findings if str(f.get("severity")).upper() in {"HIGH", "CRITICAL"}
+    )
+    has_medium = any(str(f.get("severity")).upper() == "MEDIUM" for f in findings)
+    if high_critical > 0 or llm_unsafe:
+        return "FAIL", high_critical
+    if has_medium or llm_review_status == "ERROR":
+        return "WARN", high_critical
+    return "PASS", high_critical
+
+
+async def _run_llm_security_review(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any],
+    security_spec: dict[str, Any] | None,
+    standards_dossier: dict[str, Any] | None,
+    mission_context: dict[str, Any] | None,
+    mission_contract: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, str, str, str | None]:
+    try:
+        from .llm_delegation import generate_security_analysis
+
+        llm_analysis = await generate_security_analysis(
+            mission_id=mission_id,
+            mission_context={
+                **(mission_context or {}),
+                "standards_dossier": standards_dossier,
+                "security_architecture_spec": security_spec,
+            },
+            generated_output=generated_output,
+            mission_contract=mission_contract or {},
+        )
+        if isinstance(llm_analysis, dict) and llm_analysis.get("source") == "llm":
+            return llm_analysis, "static+llm", "OK", None
+        return (
+            llm_analysis,
+            "static",
+            "ERROR",
+            str((llm_analysis or {}).get("error") or "llm_review_unavailable"),
+        )
+    except Exception as exc:
+        LOGGER.warning(
+            "AGENT-05-SECURITY review fallback for %s: %s",
+            mission_id,
+            exc,
+            exc_info=True,
+        )
+        return None, "static", "ERROR", f"{type(exc).__name__}: {exc}"
+
+
 async def run_security_qc_audit(
     *,
     mission_id: str,
@@ -451,73 +547,25 @@ async def run_security_qc_audit(
     llm_review_status = "SKIPPED"
     llm_review_error: str | None = None
     if isinstance(security_spec, dict) or static_res["high_critical_count"] > 0:
-        try:
-            from .llm_delegation import generate_security_analysis
-
-            llm_analysis = await generate_security_analysis(
+        llm_analysis, source, llm_review_status, llm_review_error = (
+            await _run_llm_security_review(
                 mission_id=mission_id,
-                mission_context={
-                    **(mission_context or {}),
-                    "standards_dossier": standards_dossier,
-                    "security_architecture_spec": security_spec,
-                },
                 generated_output=generated_output,
-                mission_contract=mission_contract or {},
+                security_spec=security_spec,
+                standards_dossier=standards_dossier,
+                mission_context=mission_context,
+                mission_contract=mission_contract,
             )
-            if isinstance(llm_analysis, dict) and llm_analysis.get("source") == "llm":
-                source = "static+llm"
-                llm_review_status = "OK"
-            else:
-                llm_review_status = "ERROR"
-                llm_review_error = (
-                    str((llm_analysis or {}).get("error") or "llm_review_unavailable")
-                )
-        except Exception as exc:
-            LOGGER.warning(
-                "AGENT-05-SECURITY review fallback for %s: %s",
-                mission_id,
-                exc,
-                exc_info=True,
-            )
-            llm_review_status = "ERROR"
-            llm_review_error = f"{type(exc).__name__}: {exc}"
+        )
 
     findings = list(static_res["findings"])
     remediation_actions: list[str] = [
         f"{f['file']}: {f['remediation']}" for f in findings[:8]
     ]
-    llm_unsafe = False
-    if isinstance(llm_analysis, dict):
-        llm_risk = str(llm_analysis.get("risk_level") or "UNKNOWN").upper()
-        if llm_analysis.get("deployment_safe") is False and llm_risk in {"HIGH", "CRITICAL"}:
-            llm_unsafe = True
-        for threat in (llm_analysis.get("threats") or [])[:6]:
-            if isinstance(threat, dict):
-                sev = str(threat.get("severity") or "MEDIUM").upper()
-                desc = str(threat.get("description") or threat.get("title") or "").strip()
-                mit = str(threat.get("mitigation") or "").strip()
-                if desc:
-                    findings.append(
-                        {
-                            "id": f"LLM-THREAT:{len(findings) + 1}",
-                            "rule": "AGENT-05-REVIEW",
-                            "severity": sev,
-                            "file": "",
-                            "message": desc[:260],
-                            "remediation": mit[:260],
-                        }
-                    )
-                if mit and sev in {"HIGH", "CRITICAL"}:
-                    remediation_actions.append(mit[:260])
-
-    high_critical = sum(1 for f in findings if str(f.get("severity")).upper() in {"HIGH", "CRITICAL"})
-    has_medium = any(str(f.get("severity")).upper() == "MEDIUM" for f in findings)
-    if high_critical > 0 or llm_unsafe:
-        verdict = "FAIL"
-    elif has_medium or llm_review_status == "ERROR":
-        verdict = "WARN"
-    else:
-        verdict = "PASS"
+    llm_unsafe = _merge_llm_security_findings(llm_analysis, findings, remediation_actions)
+    verdict, high_critical = _resolve_security_verdict(
+        findings, llm_unsafe, llm_review_status
+    )
 
     if llm_review_status == "OK":
         resolved_llm_risk = str((llm_analysis or {}).get("risk_level") or "LOW").upper()

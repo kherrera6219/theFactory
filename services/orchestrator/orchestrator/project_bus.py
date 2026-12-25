@@ -35,7 +35,8 @@ def load_project_graph_summary(
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                labels = row.get("target_labels") if isinstance(row.get("target_labels"), list) else []
+                raw_labels = row.get("target_labels")
+                labels: list[Any] = raw_labels if isinstance(raw_labels, list) else []
                 for lbl in labels:
                     label_counts[str(lbl)] = label_counts.get(str(lbl), 0) + 1
                 edges.append(
@@ -235,7 +236,8 @@ def finalize_project_bus_for_mission(
     meta = dict(metadata or {})
     project_id = resolve_project_id(meta, mission_id=mission_id)
     outcome_norm = str(outcome or "complete").strip().lower()
-    delivery = meta.get("delivery_summary") if isinstance(meta.get("delivery_summary"), dict) else {}
+    raw_delivery = meta.get("delivery_summary")
+    delivery: dict[str, Any] = raw_delivery if isinstance(raw_delivery, dict) else {}
     evidence = evidence_ref or (
         f"mission:{mission_id}:delivery" if delivery else f"mission:{mission_id}:{outcome_norm}"
     )
@@ -248,6 +250,8 @@ def finalize_project_bus_for_mission(
                 mission_id=mission_id,
                 evidence_ref=evidence,
             )
+            raw_fc = meta.get("feature_contract")
+            fc_dict: dict[str, Any] = raw_fc if isinstance(raw_fc, dict) else {}
             sp.upsert_project_handoff(
                 settings,
                 project_id=project_id,
@@ -256,7 +260,7 @@ def finalize_project_bus_for_mission(
                 last_mission_id=mission_id,
                 plan_summary=str(
                     delivery.get("delivery_title")
-                    or (meta.get("feature_contract") or {}).get("title")
+                    or fc_dict.get("title")
                     or ""
                 )
                 or None,
@@ -405,6 +409,76 @@ def build_project_decisions_context(settings: Settings, project_id: str) -> dict
     }
 
 
+def _build_contract_haystack(proposed_contract_or_text: dict[str, Any] | str) -> str:
+    if not isinstance(proposed_contract_or_text, dict):
+        return str(proposed_contract_or_text or "").lower()
+    pieces: list[str] = [
+        str(proposed_contract_or_text.get("title") or ""),
+        str(proposed_contract_or_text.get("scope") or ""),
+    ]
+    for key in ("deliverables", "acceptance_criteria", "functional_requirements", "target_languages"):
+        val = proposed_contract_or_text.get(key)
+        if isinstance(val, list):
+            pieces.extend(str(item) for item in val)
+    tv = proposed_contract_or_text.get("target_versions")
+    if isinstance(tv, dict):
+        pieces.extend(f"{k} {v}" for k, v in tv.items())
+    return " ".join(pieces).lower()
+
+
+def _detect_single_decision_conflict(
+    decision: dict[str, Any],
+    proposed_contract_or_text: dict[str, Any] | str,
+    haystack: str,
+) -> list[dict[str, Any]]:
+    status = str(decision.get("status") or "").lower()
+    if status not in {"pinned", "approved"}:
+        return []
+    key = str(decision.get("decision_key") or "").strip().lower()
+    expected = str(decision.get("value") or "").strip().lower()
+    if not key or not expected:
+        return []
+
+    found: list[dict[str, Any]] = []
+    if isinstance(proposed_contract_or_text, dict):
+        tv = proposed_contract_or_text.get("target_versions")
+        if isinstance(tv, dict):
+            for tv_key, tv_val in tv.items():
+                if str(tv_key).strip().lower() == key and str(tv_val).strip().lower() != expected:
+                    found.append(
+                        {
+                            "decision_id": decision.get("decision_id"),
+                            "decision_key": key,
+                            "pinned_value": decision.get("value"),
+                            "proposed_value": str(tv_val),
+                            "status": status,
+                            "reason": f"Proposed {tv_key}={tv_val} conflicts with {status} decision {key}={decision.get('value')}.",
+                        }
+                    )
+    if found:
+        return found
+
+    key_tokens = [tok for tok in re.split(r"[_\-\s]+", key) if len(tok) >= 2]
+    if key_tokens and any(tok in haystack for tok in key_tokens):
+        version_match = re.search(
+            rf"(?:{'|'.join(re.escape(t) for t in key_tokens)})\s*(?:=|:|v|version)?\s*(\d+(?:\.\d+)?)",
+            haystack,
+        )
+        if version_match and version_match.group(1).lower() != expected.lstrip("v"):
+            found_ver = version_match.group(1)
+            found.append(
+                {
+                    "decision_id": decision.get("decision_id"),
+                    "decision_key": key,
+                    "pinned_value": decision.get("value"),
+                    "proposed_value": found_ver,
+                    "status": status,
+                    "reason": f"Proposed {key} {found_ver} conflicts with {status} decision {key}={decision.get('value')}.",
+                }
+            )
+    return found
+
+
 def check_decision_conflicts(
     proposed_contract_or_text: dict[str, Any] | str,
     active_decisions: list[dict[str, Any]],
@@ -412,70 +486,10 @@ def check_decision_conflicts(
     """Detect conflicts between a proposed contract/upgrade and pinned/approved decisions."""
     if not active_decisions:
         return []
-    if isinstance(proposed_contract_or_text, dict):
-        pieces: list[str] = [
-            str(proposed_contract_or_text.get("title") or ""),
-            str(proposed_contract_or_text.get("scope") or ""),
-        ]
-        for key in ("deliverables", "acceptance_criteria", "functional_requirements", "target_languages"):
-            val = proposed_contract_or_text.get(key)
-            if isinstance(val, list):
-                pieces.extend(str(item) for item in val)
-        tv = proposed_contract_or_text.get("target_versions")
-        if isinstance(tv, dict):
-            pieces.extend(f"{k} {v}" for k, v in tv.items())
-        haystack = " ".join(pieces).lower()
-    else:
-        haystack = str(proposed_contract_or_text or "").lower()
-
+    haystack = _build_contract_haystack(proposed_contract_or_text)
     conflicts: list[dict[str, Any]] = []
     for decision in active_decisions:
-        status = str(decision.get("status") or "").lower()
-        if status not in {"pinned", "approved"}:
-            continue
-        key = str(decision.get("decision_key") or "").strip().lower()
-        expected = str(decision.get("value") or "").strip().lower()
-        if not key or not expected:
-            continue
-
-        # Explicit target_versions mismatch
-        if isinstance(proposed_contract_or_text, dict):
-            tv = proposed_contract_or_text.get("target_versions")
-            if isinstance(tv, dict):
-                for tv_key, tv_val in tv.items():
-                    if str(tv_key).strip().lower() == key and str(tv_val).strip().lower() != expected:
-                        conflicts.append(
-                            {
-                                "decision_id": decision.get("decision_id"),
-                                "decision_key": key,
-                                "pinned_value": decision.get("value"),
-                                "proposed_value": str(tv_val),
-                                "status": status,
-                                "reason": f"Proposed {tv_key}={tv_val} conflicts with {status} decision {key}={decision.get('value')}.",
-                            }
-                        )
-                        continue
-
-        # Textual runtime/version mismatch (e.g., pinned java=8 vs "upgrade to Java 17" / "Java 21")
-        key_tokens = [tok for tok in re.split(r"[_\-\s]+", key) if len(tok) >= 2]
-        if key_tokens and any(tok in haystack for tok in key_tokens):
-            version_match = re.search(
-                rf"(?:{'|'.join(re.escape(t) for t in key_tokens)})\s*(?:=|:|v|version)?\s*(\d+(?:\.\d+)?)",
-                haystack,
-            )
-            if version_match and version_match.group(1).lower() != expected.lstrip("v"):
-                found_ver = version_match.group(1)
-                if not any(c.get("decision_id") == decision.get("decision_id") for c in conflicts):
-                    conflicts.append(
-                        {
-                            "decision_id": decision.get("decision_id"),
-                            "decision_key": key,
-                            "pinned_value": decision.get("value"),
-                            "proposed_value": found_ver,
-                            "status": status,
-                            "reason": f"Proposed {key} {found_ver} conflicts with {status} decision {key}={decision.get('value')}.",
-                        }
-                    )
+        conflicts.extend(_detect_single_decision_conflict(decision, proposed_contract_or_text, haystack))
     return conflicts
 
 
@@ -487,32 +501,24 @@ class UnresolvedContractChangeError(ValueError):
     """Raised when a dependent component expects an outdated or missing upstream contract revision."""
 
 
-def validate_component_dag(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Topologically order project components while rejecting cycles and contract drift (Phase 6 · F15)."""
-    by_id: dict[str, dict[str, Any]] = {}
-    order_index: dict[str, int] = {}
-    for idx, comp in enumerate(components):
-        cid = str(comp.get("component_id") or "").strip()
-        if not cid:
-            raise ValueError("Every component must define a non-empty component_id")
-        if cid in by_id:
-            raise ValueError(f"Duplicate component_id: {cid!r}")
-        by_id[cid] = dict(comp)
-        order_index[cid] = idx
+def _parse_component_dep(dep: Any) -> tuple[str, str]:
+    if isinstance(dep, dict):
+        return (
+            str(dep.get("component_id") or "").strip(),
+            str(dep.get("expected_output_revision") or "").strip(),
+        )
+    return str(dep or "").strip(), ""
 
+
+def _build_component_graph(
+    by_id: dict[str, dict[str, Any]],
+) -> tuple[dict[str, int], dict[str, list[str]]]:
     in_degree: dict[str, int] = {cid: 0 for cid in by_id}
     dependents: dict[str, list[str]] = {cid: [] for cid in by_id}
-
     for cid, comp in by_id.items():
-        raw_deps = comp.get("depends_on") or []
         seen: set[str] = set()
-        for dep in raw_deps:
-            if isinstance(dep, dict):
-                dep_id = str(dep.get("component_id") or "").strip()
-                expected_rev = str(dep.get("expected_output_revision") or "").strip()
-            else:
-                dep_id = str(dep or "").strip()
-                expected_rev = ""
+        for dep in comp.get("depends_on") or []:
+            dep_id, expected_rev = _parse_component_dep(dep)
             if not dep_id or dep_id not in by_id:
                 raise UnresolvedContractChangeError(
                     f"Component {cid!r} depends on missing upstream component {dep_id!r}."
@@ -529,7 +535,23 @@ def validate_component_dag(components: list[dict[str, Any]]) -> list[dict[str, A
                 seen.add(dep_id)
                 dependents[dep_id].append(cid)
                 in_degree[cid] += 1
+    return in_degree, dependents
 
+
+def validate_component_dag(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Topologically order project components while rejecting cycles and contract drift (Phase 6 · F15)."""
+    by_id: dict[str, dict[str, Any]] = {}
+    order_index: dict[str, int] = {}
+    for idx, comp in enumerate(components):
+        cid = str(comp.get("component_id") or "").strip()
+        if not cid:
+            raise ValueError("Every component must define a non-empty component_id")
+        if cid in by_id:
+            raise ValueError(f"Duplicate component_id: {cid!r}")
+        by_id[cid] = dict(comp)
+        order_index[cid] = idx
+
+    in_degree, dependents = _build_component_graph(by_id)
     ready: list[tuple[int, str]] = [
         (order_index[cid], cid) for cid, deg in in_degree.items() if deg == 0
     ]

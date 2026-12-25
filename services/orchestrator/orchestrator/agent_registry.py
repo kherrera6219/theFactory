@@ -3,23 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-
-@dataclass(frozen=True, slots=True)
-class RoleContract:
-    """Machine-readable activation & governance contract for expanded roles."""
-
-    triggers: tuple[str, ...]
-    exclusions: tuple[str, ...]
-    required_inputs: tuple[str, ...]
-    allowed_tools: tuple[str, ...]
-    output_schema: str
-    decision_authority: str
-    evidence_requirement: str
-    budget_usd: float = 0.25
-    timeout_seconds: int = 90
-    fallback_behavior: str = "deterministic_structured_brief"
-    activation_phase: int = 1
-    reversible_flag: str = "EXPANDED_ROSTER_ENABLED"
+from .agent_registry_helpers import (
+    LANGUAGE_ALIASES,
+    ROLE_CONTRACTS_BY_AGENT_ID,
+    RoleContract,
+    normalize_language,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,18 +519,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Architecture decision records, component maps, shared schemas, dependency order, and slice file ownership before expensive builds",
         category="support",
-        role_contract=RoleContract(
-            triggers=("multi_component", "port", "import_modernize", "multi_os", "architecture_change"),
-            exclusions=("single_file_calculator", "analyze_only"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="architecture_blueprint.v1",
-            decision_authority="interface_contracts_and_file_ownership",
-            evidence_requirement="component_map_and_dependency_dag",
-            budget_usd=0.35,
-            timeout_seconds=120,
-            activation_phase=1,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-44-ARCHITECT"],
     ),
     # Expanded Roster — Phase 2 (Application Modernization & Portability)
     AgentDefinition(
@@ -553,16 +531,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Relational/document schema design, keys, constraints, transaction boundaries, and index rationale",
         category="support",
-        role_contract=RoleContract(
-            triggers=("sql", "sqlite", "postgres", "mysql", "mongodb", "schema", "database", "acid", "persistence"),
-            exclusions=("stateless_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="schema_constraints_and_indexes",
-            evidence_requirement="integrity_check_specifications",
-            activation_phase=2,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-45-DATABASE"],
     ),
     AgentDefinition(
         index=46,
@@ -573,17 +542,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Read-only source inventory, business-rule extraction, dependency replacements, preservation cases, and rollback checkpoints",
         category="support",
-        role_contract=RoleContract(
-            triggers=("port", "import_modernize", "legacy_rewrite"),
-            exclusions=("greenfield_simple", "single_file_calculator"),
-            required_inputs=("source_code", "feature_contract"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="preservation_mapping_and_rollback_checkpoints",
-            evidence_requirement="source_rule_inventory",
-            budget_usd=0.35,
-            activation_phase=2,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-46-MIGRATION"],
     ),
     # Expanded Roster — Phase 3 (Data Migration, Reliability & Maintainability)
     AgentDefinition(
@@ -595,16 +554,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Historical data field mapping, restartable ETL import, reconciliation, rejected-record logging, and rollback rehearsal",
         category="support",
-        role_contract=RoleContract(
-            triggers=("etl", "data_migration", "backup_restore", "database_copy", "import_reconcile"),
-            exclusions=("greenfield_stateless", "single_file_calculator"),
-            required_inputs=("generated_output", "feature_contract"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_report.v1",
-            decision_authority="reconciliation_and_rollback_readiness",
-            evidence_requirement="reconciliation_counts_and_reject_log",
-            activation_phase=3,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-47-DATA-MIGRATION"],
     ),
     # Expanded Roster — Phase 2 (Portability)
     AgentDefinition(
@@ -616,16 +566,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Windows/macOS/Linux target matrix covering paths, permissions, line endings, native libraries, and packaging",
         category="support",
-        role_contract=RoleContract(
-            triggers=("cross_platform", "multi_os", "windows_macos_linux", "electron", "native_lib"),
-            exclusions=("single_os_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="os_portability_matrix",
-            evidence_requirement="per_os_verification_status",
-            activation_phase=2,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-48-PLATFORM"],
     ),
     # Expanded Roster — Phase 3 (Reliability & Maintainability)
     AgentDefinition(
@@ -637,16 +578,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Reproducible workload benchmarks, latency/throughput/memory/frame budget verification, and baseline comparisons",
         category="support",
-        role_contract=RoleContract(
-            triggers=("latency_budget", "throughput", "fps_budget", "memory_budget", "benchmark"),
-            exclusions=("single_file_calculator", "no_perf_sla"),
-            required_inputs=("generated_output", "feature_contract"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_report.v1",
-            decision_authority="performance_budget_advisory",
-            evidence_requirement="measured_baseline_vs_candidate",
-            activation_phase=3,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-49-PERFORMANCE"],
     ),
     AgentDefinition(
         index=50,
@@ -657,17 +589,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Independent high-risk/cross-component diff review with file-level severity findings deduplicated against pod audits",
         category="support",
-        role_contract=RoleContract(
-            triggers=("high_complexity", "enterprise_grade", "cross_component_diff"),
-            exclusions=("single_file_calculator", "prototype_small"),
-            required_inputs=("generated_output", "pod_audit_verdicts"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_report.v1",
-            decision_authority="independent_diff_review_gate",
-            evidence_requirement="deduplicated_findings_with_file_refs",
-            budget_usd=0.30,
-            activation_phase=3,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-50-REVIEWER"],
     ),
     AgentDefinition(
         index=51,
@@ -678,17 +600,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Verified operator runbooks, API references, workflow guides, and enterprise handoff documentation extensions",
         category="support",
-        role_contract=RoleContract(
-            triggers=("enterprise_grade", "operator_handoff", "complex_api", "runbook_requested"),
-            exclusions=("prototype_mvp", "single_file_calculator"),
-            required_inputs=("generated_output", "documentation_pack"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_report.v1",
-            decision_authority="documentation_completeness_review",
-            evidence_requirement="verified_workflow_and_runbook_refs",
-            budget_usd=0.15,
-            activation_phase=3,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-51-DOCUMENTATION"],
     ),
     # Expanded Roster — Phase 5 (Product & Industry Specialties)
     AgentDefinition(
@@ -700,16 +612,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="WCAG keyboard navigation, focus traps, ARIA semantics, screen-reader support, and contrast verification",
         category="support",
-        role_contract=RoleContract(
-            triggers=("accessibility", "wcag", "aria", "screen_reader", "keyboard_nav"),
-            exclusions=("cli_only", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="accessibility_compliance_advisory",
-            evidence_requirement="keyboard_and_contrast_checks",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-52-ACCESSIBILITY"],
     ),
     AgentDefinition(
         index=53,
@@ -720,16 +623,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Multi-locale formatting, currency/date/pluralization rules, translation bundles, and right-to-left (RTL) layout checks",
         category="support",
-        role_contract=RoleContract(
-            triggers=("i18n", "l10n", "localization", "multi_locale", "rtl", "translation"),
-            exclusions=("single_locale_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="locale_and_rtl_advisory",
-            evidence_requirement="locale_fixture_coverage",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-53-LOCALIZATION"],
     ),
     AgentDefinition(
         index=54,
@@ -740,16 +634,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Distributed service topology, egress allowlists, private-network boundaries, and air-gapped/offline verification",
         category="support",
-        role_contract=RoleContract(
-            triggers=("distributed", "air_gapped", "offline_first", "private_network", "microservices"),
-            exclusions=("local_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="network_boundary_specification",
-            evidence_requirement="allowed_paths_and_egress_policy",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-54-NETWORK"],
     ),
     # Expanded Roster — Phase 3 (Reliability)
     AgentDefinition(
@@ -761,16 +646,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Health probes, failure scenarios, SLO/RTO/RPO objectives, observability, alerting, and rollback evidence",
         category="support",
-        role_contract=RoleContract(
-            triggers=("long_running_service", "slo", "sla", "high_availability", "monitoring", "alerting"),
-            exclusions=("one_shot_cli", "single_file_calculator"),
-            required_inputs=("generated_output", "feature_contract"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_report.v1",
-            decision_authority="operational_readiness_advisory",
-            evidence_requirement="probes_and_rollback_evidence",
-            activation_phase=3,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-55-SRE"],
     ),
     # Expanded Roster — Phase 5 (Product & Industry Specialties)
     AgentDefinition(
@@ -782,16 +658,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="PII/PHI data-flow mapping, retention schedules, redaction verification, and GDPR/HIPAA/CCPA privacy controls",
         category="support",
-        role_contract=RoleContract(
-            triggers=("pii", "phi", "gdpr", "hipaa", "ccpa", "personal_data", "data_retention"),
-            exclusions=("no_personal_data", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="privacy_redaction_gate",
-            evidence_requirement="data_flow_and_redaction_verification",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-56-PRIVACY"],
     ),
     AgentDefinition(
         index=57,
@@ -802,16 +669,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Deterministic simulation state transitions, replay fixtures, combat/economy math, and tick/frame budgets",
         category="support",
-        role_contract=RoleContract(
-            triggers=("game", "simulation", "tactical", "strategy_game", "arcade", "physics_loop"),
-            exclusions=("business_crud", "cli_only", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="simulation_rules_and_replay_invariants",
-            evidence_requirement="deterministic_replay_cases",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-57-GAME"],
     ),
     AgentDefinition(
         index=58,
@@ -822,16 +680,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Mobile touch targets, app lifecycle/backgrounding, permissions, offline sync, and interrupted-session handling",
         category="support",
-        role_contract=RoleContract(
-            triggers=("mobile", "ios", "android", "react_native", "flutter", "touch_ui"),
-            exclusions=("desktop_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="mobile_lifecycle_advisory",
-            evidence_requirement="touch_and_lifecycle_checklist",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-58-MOBILE"],
     ),
     AgentDefinition(
         index=59,
@@ -842,16 +691,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Third-party API/webhook/queue interface contracts, idempotency, retry/backoff policies, and mock outage testing",
         category="support",
-        role_contract=RoleContract(
-            triggers=("webhook", "third_party_api", "message_queue", "kafka", "sqs", "stripe", "external_system"),
-            exclusions=("standalone_cli", "single_file_calculator"),
-            required_inputs=("feature_contract", "prompt"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="specialty_brief.v1",
-            decision_authority="integration_contract_and_idempotency",
-            evidence_requirement="mock_outage_and_retry_checks",
-            activation_phase=5,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-59-INTEGRATION"],
     ),
     # Expanded Roster — Phase 1 (Independent Acceptance Validator)
     AgentDefinition(
@@ -863,18 +703,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Support Ring",
         role="Requirement-to-evidence matrix bound to the current artifact digest; blocks unsupported mandatory claims without silent passes",
         category="support",
-        role_contract=RoleContract(
-            triggers=("multi_component", "full_v1", "enterprise_grade", "port", "import_modernize"),
-            exclusions=("single_file_prototype", "analyze_only"),
-            required_inputs=("feature_contract", "generated_output", "runtime_qc_report"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="requirement_validation_report.v1",
-            decision_authority="independent_requirement_acceptance_gate",
-            evidence_requirement="digest_bound_requirement_matrix",
-            budget_usd=0.25,
-            timeout_seconds=90,
-            activation_phase=1,
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-60-VALIDATOR"],
     ),
     # Expanded Roster — Phase 4 (Pod E: Legacy Source Analysis — Read-Only Discovery)
     AgentDefinition(
@@ -886,17 +715,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Pod E",
         role="Inventory legacy dialects and dependencies, select Pod E analysts, and resolve mixed-source boundaries (read-only discovery)",
         category="legacy_analyst",
-        role_contract=RoleContract(
-            triggers=("legacy_source_detected",),
-            exclusions=("modern_only_source", "c_to_rust_control"),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="pod_e_legacy_analysis.v1",
-            decision_authority="legacy_dialect_routing_only",
-            evidence_requirement="dialect_inventory_and_boundaries",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-61-PODE-MGR"],
     ),
     AgentDefinition(
         index=62,
@@ -907,17 +726,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         pod="Pod E",
         role="Trace extracted legacy rules to target verification tests and flag unsupported constructs or unexecuted originals",
         category="legacy_analyst",
-        role_contract=RoleContract(
-            triggers=("legacy_source_detected",),
-            exclusions=("modern_only_source", "c_to_rust_control"),
-            required_inputs=("source_code", "pod_e_findings"),
-            allowed_tools=("read_workspace", "knowledge_lake"),
-            output_schema="pod_e_audit.v1",
-            decision_authority="legacy_traceability_review",
-            evidence_requirement="rule_to_test_traceability_matrix",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-62-PODE-AUDIT"],
     ),
     AgentDefinition(
         index=63,
@@ -929,17 +738,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of COBOL/copybook decimal formats (COMP-3), record layouts, control flow, and known-answer cases",
         category="legacy_analyst",
         specialties=("cobol",),
-        role_contract=RoleContract(
-            triggers=("cobol",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="unsupported_construct_and_fixture_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-63-COBOL"],
     ),
     AgentDefinition(
         index=64,
@@ -951,17 +750,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of fixed/free-form Fortran numeric precision, array bounds, COMMON/EQUIVALENCE blocks, and implicit types",
         category="legacy_analyst",
         specialties=("fortran",),
-        role_contract=RoleContract(
-            triggers=("fortran",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="numeric_precision_and_fixture_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-64-FORTRAN"],
     ),
     AgentDefinition(
         index=65,
@@ -973,17 +762,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of VB6/VBA forms, event handlers, type conversions, and COM/ActiveX dependencies",
         category="legacy_analyst",
         specialties=("vb6", "vba"),
-        role_contract=RoleContract(
-            triggers=("vb",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="event_and_com_dependency_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-65-VB"],
     ),
     AgentDefinition(
         index=66,
@@ -995,17 +774,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of Pascal/Delphi unit maps, component events, VCL bindings, and numeric behavior",
         category="legacy_analyst",
         specialties=("pascal", "delphi"),
-        role_contract=RoleContract(
-            triggers=("pascal",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="unit_map_and_behavior_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-66-PASCAL"],
     ),
     AgentDefinition(
         index=67,
@@ -1017,17 +786,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of RPG/RPGLE record layouts, indicators, date rules, and IBM i database operations",
         category="legacy_analyst",
         specialties=("rpg", "rpgle"),
-        role_contract=RoleContract(
-            triggers=("rpg",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="record_layout_and_indicator_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-67-RPG"],
     ),
     AgentDefinition(
         index=68,
@@ -1039,17 +798,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of processor register widths, status flags, overflow semantics, and memory-mapped assumptions",
         category="legacy_analyst",
         specialties=("assembly",),
-        role_contract=RoleContract(
-            triggers=("assembly",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="register_flag_and_memory_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-68-ASSEMBLY"],
     ),
     AgentDefinition(
         index=69,
@@ -1061,17 +810,7 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of Ada range constraints, fixed-point types, exceptions, generics, and tasking semantics",
         category="legacy_analyst",
         specialties=("ada",),
-        role_contract=RoleContract(
-            triggers=("ada",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="range_and_tasking_semantics_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-69-ADA"],
     ),
     AgentDefinition(
         index=70,
@@ -1083,58 +822,15 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
         role="Read-only discovery of JCL batch sequences, datasets, CICS transaction boundaries, and external mainframe dependencies",
         category="legacy_analyst",
         specialties=("jcl", "cics"),
-        role_contract=RoleContract(
-            triggers=("mainframe",),
-            exclusions=("modern_only_source",),
-            required_inputs=("source_code",),
-            allowed_tools=("read_workspace",),
-            output_schema="legacy_dialect_analysis.v1",
-            decision_authority="read_only_discovery",
-            evidence_requirement="job_sequence_and_dataset_report",
-            activation_phase=4,
-            reversible_flag="POD_E_LEGACY_ANALYSIS_ENABLED",
-        ),
+        role_contract=ROLE_CONTRACTS_BY_AGENT_ID["AGENT-70-MAINFRAME"],
     ),
 )
 
-
-LANGUAGE_ALIASES: Final[dict[str, str]] = {
-    "js": "javascript",
-    "javascript": "javascript",
-    "typescript": "javascript",
-    "ts": "javascript",
-    "py": "python",
-    "python": "python",
-    "rb": "ruby",
-    "ruby": "ruby",
-    "php": "php",
-    "go": "go",
-    "golang": "go",
-    "c": "c",
-    "c++": "cpp",
-    "cpp": "cpp",
-    "cc": "cpp",
-    "rust": "rust",
-    "zig": "zig",
-    "java": "java",
-    "c#": "csharp",
-    "csharp": "csharp",
-    "scala": "scala",
-    "kotlin": "kotlin",
-    "matlab": "matlab",
-    "r": "r",
-    "julia": "julia",
-    "mathematica": "mathematica",
-    "haskell": "haskell",
-    "hs": "haskell",
-    "ocaml": "ocaml",
-    "ml": "ocaml",
-}
-
-
-def normalize_language(value: str | None) -> str:
-    if not value:
-        return ""
-    normalized = value.strip().lower()
-    normalized = normalized.replace(" ", "")
-    return LANGUAGE_ALIASES.get(normalized, normalized)
+__all__ = [
+    "AGENT_REGISTRY",
+    "LANGUAGE_ALIASES",
+    "ROLE_CONTRACTS_BY_AGENT_ID",
+    "AgentDefinition",
+    "RoleContract",
+    "normalize_language",
+]

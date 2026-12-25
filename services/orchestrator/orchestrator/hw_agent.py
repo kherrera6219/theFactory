@@ -130,7 +130,8 @@ def resolve_hw_target_profile(
     if lang in _WEB_LANGUAGES and any(kw in text for kw in _BROWSER_KEYWORDS):
         return dict(_TARGET_PROFILES["browser_60fps"])
 
-    clusters = (logic_clusters or {}).get("clusters") if isinstance(logic_clusters, dict) else []
+    raw_clusters = logic_clusters.get("clusters") if isinstance(logic_clusters, dict) else None
+    clusters: list[Any] = raw_clusters if isinstance(raw_clusters, list) else []
     cluster_domains = {
         str(cluster.get("domain") or "").strip().lower()
         for cluster in clusters
@@ -156,7 +157,8 @@ def build_hw_context_block(
         return ""
 
     explicit = str(target_profile or os.getenv("HW_TARGET_PROFILE", "") or "").strip().lower()
-    clusters = (logic_clusters or {}).get("clusters") if isinstance(logic_clusters, dict) else []
+    raw_clusters = logic_clusters.get("clusters") if isinstance(logic_clusters, dict) else None
+    clusters: list[Any] = raw_clusters if isinstance(raw_clusters, list) else []
     cluster_domains = {
         str(cluster.get("domain") or "").strip().lower()
         for cluster in clusters

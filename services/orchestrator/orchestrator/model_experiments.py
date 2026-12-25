@@ -13,37 +13,24 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def evaluate_holdout_experiments(
+def _filter_comparable_observations(
     observations: list[dict[str, Any]],
-    *,
-    quality_floor: float = 0.8,
-    objective: str = "cost_per_verified",
-    allowed_providers: set[str] | list[str] | None = None,
-    min_samples: int = 3,
-    default_model: str | None = None,
-) -> dict[str, Any]:
-    """Evaluate paired holdout runs; filter disallowed providers, suppress ties/thin samples, keep manual control (F19)."""
+    allowed_providers: set[str] | list[str] | None,
+) -> tuple[list[dict[str, Any]], int, int]:
     allowed_set = (
         {str(p).strip().lower() for p in allowed_providers if str(p or "").strip()}
         if allowed_providers is not None
         else None
     )
-
-    policy_filtered: list[dict[str, Any]] = []
     excluded_by_policy_count = 0
+    buckets: dict[tuple[str, str, float], dict[str, dict[str, Any]]] = {}
+    non_comparable_count = 0
+
     for obs in observations:
         prov = str(obs.get("provider") or "").strip().lower()
         if allowed_set is not None and prov not in allowed_set:
             excluded_by_policy_count += 1
             continue
-        policy_filtered.append(obs)
-
-    # Group by comparable tuple (task_id, project_snapshot, budget_cap_usd)
-    buckets: dict[tuple[str, str, float], dict[str, dict[str, Any]]] = {}
-    non_comparable_count = 0
-    comparable_obs: list[dict[str, Any]] = []
-
-    for obs in policy_filtered:
         task_id = str(obs.get("task_id") or "").strip()
         snap = str(obs.get("project_snapshot") or "").strip()
         budget = obs.get("budget_cap_usd")
@@ -54,83 +41,115 @@ def evaluate_holdout_experiments(
         key = (task_id, snap, round(float(budget), 4))
         buckets.setdefault(key, {})[model] = obs
 
+    comparable_obs: list[dict[str, Any]] = []
     for bucket_models in buckets.values():
         if len(bucket_models) < 2:
             non_comparable_count += len(bucket_models)
             continue
         comparable_obs.extend(bucket_models.values())
+    return comparable_obs, excluded_by_policy_count, non_comparable_count
 
+
+def _summarize_model_runs(
+    model: str,
+    runs: list[dict[str, Any]],
+    *,
+    quality_floor: float,
+    min_samples: int,
+) -> dict[str, Any]:
+    n = len(runs)
+    verified_count = sum(1 for r in runs if bool(r.get("verified_passed")))
+    success_rate = round(verified_count / n, 4) if n else 0.0
+    total_cost = round(sum(float(r.get("cost_usd") or 0.0) for r in runs), 6)
+    cost_per_verified = round(total_cost / verified_count, 6) if verified_count else None
+    latencies = [float(r.get("duration_ms") or 0.0) for r in runs]
+    median_latency = round(statistics.median(latencies), 2) if latencies else 0.0
+    uncertainty = round(1.96 * ((success_rate * (1.0 - success_rate) / max(n, 1)) ** 0.5), 4)
+
+    suppressed_reason = ""
+    if n < min_samples:
+        suppressed_reason = "thin_sample_suppressed"
+    elif success_rate < quality_floor:
+        suppressed_reason = "below_quality_floor"
+
+    return {
+        "model": model,
+        "provider": str(runs[0].get("provider") or ""),
+        "sample_size": n,
+        "verified_success_rate": success_rate,
+        "cost_per_verified_outcome": cost_per_verified,
+        "median_latency_ms": median_latency,
+        "uncertainty_margin": uncertainty,
+        "suppressed": bool(suppressed_reason),
+        "suppressed_reason": suppressed_reason,
+    }
+
+
+def _objective_score(item: dict[str, Any], objective: str) -> float:
+    if objective == "latency":
+        return float(item.get("median_latency_ms") or 1e9)
+    cpv = item.get("cost_per_verified_outcome")
+    return float(cpv) if cpv is not None else 1e9
+
+
+def _select_recommended_model(
+    eligible: list[dict[str, Any]],
+    model_summaries: list[dict[str, Any]],
+    *,
+    objective: str,
+    default_model: str | None,
+) -> tuple[str | None, str]:
+    if not eligible:
+        return None, "insufficient_evidence"
+    eligible.sort(key=lambda item: _objective_score(item, objective))
+    best = eligible[0]
+    best_score = _objective_score(best, objective)
+    if len(eligible) >= 2:
+        second_score = _objective_score(eligible[1], objective)
+        if abs(second_score - best_score) / max(abs(best_score), 1e-6) <= 0.02:
+            best["suppressed_reason"] = "tie_within_margin"
+            return None, "tie"
+    if default_model:
+        default_entry = next((m for m in model_summaries if m["model"] == default_model), None)
+        if default_entry and not default_entry["suppressed"]:
+            if best_score >= _objective_score(default_entry, objective):
+                return None, "keep_default"
+    return str(best["model"]), "adopted"
+
+
+def evaluate_holdout_experiments(
+    observations: list[dict[str, Any]],
+    *,
+    quality_floor: float = 0.8,
+    objective: str = "cost_per_verified",
+    allowed_providers: set[str] | list[str] | None = None,
+    min_samples: int = 3,
+    default_model: str | None = None,
+) -> dict[str, Any]:
+    """Evaluate paired holdout runs; filter disallowed providers, suppress ties/thin samples, keep manual control (F19)."""
+    comparable_obs, excluded_by_policy_count, non_comparable_count = (
+        _filter_comparable_observations(observations, allowed_providers)
+    )
     by_model: dict[str, list[dict[str, Any]]] = {}
     for obs in comparable_obs:
         by_model.setdefault(str(obs["model"]), []).append(obs)
 
-    model_summaries: list[dict[str, Any]] = []
-    eligible: list[dict[str, Any]] = []
-
-    for model, runs in sorted(by_model.items()):
-        n = len(runs)
-        verified_count = sum(1 for r in runs if bool(r.get("verified_passed")))
-        success_rate = round(verified_count / n, 4) if n else 0.0
-        total_cost = round(sum(float(r.get("cost_usd") or 0.0) for r in runs), 6)
-        cost_per_verified = round(total_cost / verified_count, 6) if verified_count else None
-        latencies = [float(r.get("duration_ms") or 0.0) for r in runs]
-        median_latency = round(statistics.median(latencies), 2) if latencies else 0.0
-        uncertainty = round(1.96 * ((success_rate * (1.0 - success_rate) / max(n, 1)) ** 0.5), 4)
-
-        suppressed_reason = ""
-        if n < min_samples:
-            suppressed_reason = "thin_sample_suppressed"
-        elif success_rate < quality_floor:
-            suppressed_reason = "below_quality_floor"
-
-        entry = {
-            "model": model,
-            "provider": str(runs[0].get("provider") or ""),
-            "sample_size": n,
-            "verified_success_rate": success_rate,
-            "cost_per_verified_outcome": cost_per_verified,
-            "median_latency_ms": median_latency,
-            "uncertainty_margin": uncertainty,
-            "suppressed": bool(suppressed_reason),
-            "suppressed_reason": suppressed_reason,
-        }
-        model_summaries.append(entry)
-        if not suppressed_reason:
-            eligible.append(entry)
-
-    def _score_key(item: dict[str, Any]) -> float:
-        if objective == "latency":
-            return float(item.get("median_latency_ms") or 1e9)
-        cpv = item.get("cost_per_verified_outcome")
-        return float(cpv) if cpv is not None else 1e9
-
-    eligible.sort(key=_score_key)
-    recommended_model: str | None = None
-    recommendation_status = "insufficient_evidence"
-
-    if eligible:
-        best = eligible[0]
-        if len(eligible) >= 2:
-            second = eligible[1]
-            best_score = _score_key(best)
-            second_score = _score_key(second)
-            denom = max(abs(best_score), 1e-6)
-            if abs(second_score - best_score) / denom <= 0.02:
-                recommendation_status = "tie"
-                eligible[0]["suppressed_reason"] = "tie_within_margin"
-            else:
-                recommendation_status = "adopted"
-                recommended_model = str(best["model"])
-        else:
-            recommendation_status = "adopted"
-            recommended_model = str(best["model"])
-
-        if recommendation_status == "adopted" and default_model:
-            default_entry = next((m for m in model_summaries if m["model"] == default_model), None)
-            if default_entry and not default_entry["suppressed"]:
-                if _score_key(best) >= _score_key(default_entry):
-                    recommendation_status = "keep_default"
-                    recommended_model = None
+    model_summaries = [
+        _summarize_model_runs(
+            model,
+            runs,
+            quality_floor=quality_floor,
+            min_samples=min_samples,
+        )
+        for model, runs in sorted(by_model.items())
+    ]
+    eligible = [entry for entry in model_summaries if not entry["suppressed"]]
+    recommended_model, recommendation_status = _select_recommended_model(
+        eligible,
+        model_summaries,
+        objective=objective,
+        default_model=default_model,
+    )
 
     return {
         "schema_version": "holdout_evaluation.v1",

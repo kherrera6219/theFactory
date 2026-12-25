@@ -136,7 +136,7 @@ def _detect_source_language_from_bundle(
 
     # Unify with Pod E legacy dialect detection before modern prompt heuristics.
     legacy_dialects = detect_legacy_source_dialects(
-        source_code=source_code if isinstance(source_code, str) else None,
+        source_code=source_code if isinstance(source_code, str) else "",
         prompt=prompt,
     )
     if legacy_dialects:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import importlib
 import json
 import logging
 import time
@@ -29,11 +28,15 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _adapters_mod() -> Any:
-    return importlib.import_module(f"{__package__}.adapters")
+    from . import adapters as mod
+
+    return mod
 
 
 def _pkg() -> Any:
-    return importlib.import_module(__package__)
+    from .. import llm_delegation as pkg
+
+    return pkg
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +169,25 @@ def _scrub_outbound_text(text: str, call_context: str) -> tuple[str, bool]:
     return cleaned, True
 
 
+def _sanitize_content_blocks(
+    content: list[Any], call_context: str
+) -> tuple[list[Any], bool]:
+    new_blocks: list[Any] = []
+    for block in content:
+        if not isinstance(block, dict):
+            new_blocks.append(block)
+            continue
+        b_copy = copy.deepcopy(block)
+        key = "text" if b_copy.get("type") == "text" else ("content" if b_copy.get("type") == "tool_result" else "")
+        if key and isinstance(b_copy.get(key), str):
+            clean_val, allowed = _scrub_outbound_text(b_copy[key], call_context)
+            if not allowed:
+                return [], False
+            b_copy[key] = clean_val
+        new_blocks.append(b_copy)
+    return new_blocks, True
+
+
 def _sanitize_messages_for_outbound(
     messages: list[dict[str, Any]],
     call_context: str,
@@ -178,38 +200,37 @@ def _sanitize_messages_for_outbound(
         content = cloned.get("content")
         if isinstance(content, str):
             clean_text, allowed = _scrub_outbound_text(content, call_context)
+        elif isinstance(content, list):
+            clean_blocks, allowed = _sanitize_content_blocks(content, call_context)
             if not allowed:
                 return [], False
-            cloned["content"] = clean_text
-        elif isinstance(content, list):
-            new_blocks: list[Any] = []
-            for block in content:
-                if isinstance(block, dict):
-                    b_copy = copy.deepcopy(block)
-                    if b_copy.get("type") == "text" and isinstance(
-                        b_copy.get("text"), str
-                    ):
-                        clean_b, allowed = _scrub_outbound_text(
-                            b_copy["text"], call_context
-                        )
-                        if not allowed:
-                            return [], False
-                        b_copy["text"] = clean_b
-                    elif b_copy.get("type") == "tool_result" and isinstance(
-                        b_copy.get("content"), str
-                    ):
-                        clean_r, allowed = _scrub_outbound_text(
-                            b_copy["content"], call_context
-                        )
-                        if not allowed:
-                            return [], False
-                        b_copy["content"] = clean_r
-                    new_blocks.append(b_copy)
-                else:
-                    new_blocks.append(block)
-            cloned["content"] = new_blocks
+            cloned["content"] = clean_blocks
+            sanitized.append(cloned)
+            continue
+        else:
+            sanitized.append(cloned)
+            continue
+        if not allowed:
+            return [], False
+        cloned["content"] = clean_text
         sanitized.append(cloned)
     return sanitized, True
+
+
+def _flag_inbound_turn_safety(turn: AssistantTurn, call_context: str) -> None:
+    from ..llm_safety import check_inbound_response  # noqa: PLC0415
+
+    scan_parts = [turn.text] if turn.text else []
+    for tc in turn.tool_calls:
+        if tc.raw_arguments:
+            scan_parts.append(tc.raw_arguments)
+        elif tc.arguments:
+            scan_parts.append(json.dumps(tc.arguments, ensure_ascii=False))
+    if not scan_parts:
+        return
+    if inbound_flags := check_inbound_response("\n".join(scan_parts), call_context):
+        LOGGER.warning("LLM safety inbound flags [%s]: %s", call_context, inbound_flags)
+        turn.safety_flags = inbound_flags
 
 
 def _record_turn_telemetry(
@@ -354,26 +375,9 @@ class ProviderAdapter:
             turn = None
 
         elapsed = max(0.0, time.monotonic() - t0)
+        elapsed = max(0.0, time.monotonic() - t0)
         if turn is not None:
-            from ..llm_safety import check_inbound_response  # noqa: PLC0415
-
-            scan_parts = [turn.text] if turn.text else []
-            for tc in turn.tool_calls:
-                if tc.raw_arguments:
-                    scan_parts.append(tc.raw_arguments)
-                elif tc.arguments:
-                    scan_parts.append(json.dumps(tc.arguments, ensure_ascii=False))
-            if scan_parts:
-                inbound_flags = check_inbound_response(
-                    "\n".join(scan_parts), call_context
-                )
-                if inbound_flags:
-                    LOGGER.warning(
-                        "LLM safety inbound flags [%s]: %s",
-                        call_context,
-                        inbound_flags,
-                    )
-                    turn.safety_flags = inbound_flags
+            _flag_inbound_turn_safety(turn, call_context)
             rec_success(self.provider)
         else:
             rec_failure(self.provider)

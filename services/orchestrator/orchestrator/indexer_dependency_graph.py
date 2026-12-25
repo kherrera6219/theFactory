@@ -18,30 +18,29 @@ from .indexer_ast_extractors import (
 from .workspace import MissionWorkspace
 
 
-def _resolve_relative_import(
-    source_path: str, imp: str, all_paths: set[str]
+def _normalize_posix_rel_path(cand: str) -> str:
+    norm_parts: list[str] = []
+    for part in cand.split("/"):
+        if part in {"", "."}:
+            continue
+        if part == ".." and norm_parts:
+            norm_parts.pop()
+        elif part != "..":
+            norm_parts.append(part)
+    return "/".join(norm_parts)
+
+
+def _resolve_dot_relative(
+    src_dir: Path, clean: str, all_paths: set[str]
 ) -> str | None:
-    clean = str(imp or "").strip().strip("'\"")
-    if not clean:
-        return None
-    if clean in all_paths:
-        return clean
-    src_dir = Path(source_path).parent
-    if clean.startswith("."):
-        for ext in ("", ".js", ".cjs", ".mjs", ".ts", ".py", ".h", ".c"):
-            cand = (src_dir / f"{clean}{ext}").as_posix()
-            # normalize ../ segments
-            norm_parts: list[str] = []
-            for part in cand.split("/"):
-                if part in {"", "."}:
-                    continue
-                if part == ".." and norm_parts:
-                    norm_parts.pop()
-                elif part != "..":
-                    norm_parts.append(part)
-            resolved = "/".join(norm_parts)
-            if resolved in all_paths:
-                return resolved
+    for ext in ("", ".js", ".cjs", ".mjs", ".ts", ".py", ".h", ".c"):
+        resolved = _normalize_posix_rel_path((src_dir / f"{clean}{ext}").as_posix())
+        if resolved in all_paths:
+            return resolved
+    return None
+
+
+def _resolve_dotted_module(clean: str, all_paths: set[str]) -> str | None:
     dotted = clean.replace(".", "/")
     for ext in (".py", ".java", ".cs", ".php", ".h"):
         candidate = f"{dotted}{ext}"
@@ -51,10 +50,26 @@ def _resolve_relative_import(
         matches = [p for p in all_paths if p == candidate or p.endswith(f"/{tail}")]
         if len(matches) == 1:
             return matches[0]
-    header_matches = [p for p in all_paths if p == clean or p.endswith(f"/{clean}")]
-    if header_matches:
-        return sorted(header_matches)[0]
     return None
+
+
+def _resolve_relative_import(
+    source_path: str, imp: str, all_paths: set[str]
+) -> str | None:
+    clean = str(imp or "").strip().strip("'\"")
+    if not clean:
+        return None
+    if clean in all_paths:
+        return clean
+    if clean.startswith("."):
+        dot_match = _resolve_dot_relative(Path(source_path).parent, clean, all_paths)
+        if dot_match is not None:
+            return dot_match
+    dotted_match = _resolve_dotted_module(clean, all_paths)
+    if dotted_match is not None:
+        return dotted_match
+    header_matches = [p for p in all_paths if p == clean or p.endswith(f"/{clean}")]
+    return sorted(header_matches)[0] if header_matches else None
 
 
 def build_symbol_graph(file_records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -62,7 +77,7 @@ def build_symbol_graph(file_records: list[dict[str, Any]]) -> dict[str, Any]:
     all_paths = {str(item["path"]) for item in file_records}
     symbol_index: dict[str, list[dict[str, Any]]] = {}
     symbols: list[dict[str, Any]] = []
-    import_edges: list[dict[str, str]] = []
+    import_edges: list[dict[str, Any]] = []
     call_edges: list[dict[str, Any]] = []
     importers_by_path: dict[str, set[str]] = {p: set() for p in all_paths}
     imports_by_path: dict[str, list[str]] = {}
@@ -187,86 +202,105 @@ def _parse_csproj_metadata(rel_path: str, text: str) -> dict[str, Any]:
     }
 
 
-def discover_workspace_tests(
-    ws: MissionWorkspace,
-    files_by_path: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Detect frameworks, entrypoints, test files, and test commands from repo contents."""
-    text_map = files_by_path if files_by_path is not None else _read_text_map(ws)
-    all_paths = sorted(text_map)
-    non_meta_paths = [
-        p
-        for p in all_paths
-        if Path(p).name.lower() not in {"benchmark.yaml", "license", "license.txt"}
-    ]
+def _load_json_dict(text: str) -> dict[str, Any]:
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    return obj if isinstance(obj, dict) else {}
 
-    language_counts: dict[str, int] = {}
-    for rel in non_meta_paths:
-        lang = _infer_file_language(rel)
-        if lang in _SOURCE_CODE_LANGUAGES and Path(rel).suffix:
-            language_counts[lang] = language_counts.get(lang, 0) + 1
-    detected_languages = sorted(language_counts)
 
-    frameworks: list[str] = []
-    language_versions: dict[str, str] = {}
-    entrypoints: list[str] = []
-    test_files: list[str] = []
-    test_frameworks: list[str] = []
-    suites: list[dict[str, str]] = []
-
-    # 1. C# / .NET
+def _detect_dotnet_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    language_versions: dict[str, str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     csproj_paths = [p for p in non_meta_paths if p.lower().endswith(".csproj")]
+    if not csproj_paths:
+        return
     cs_tests = [
         p
         for p in non_meta_paths
         if p.lower().endswith(".cs")
         and ("test" in p.lower() or "[fact]" in text_map[p].lower())
     ]
-    if csproj_paths:
-        frameworks.append("dotnet-console")
-        for cp in csproj_paths:
-            info = _parse_csproj_metadata(cp, text_map[cp])
-            if info["target_framework"]:
-                language_versions["csharp"] = info["target_framework"]
-            if info["is_test"] or cs_tests:
-                tfw = "xunit" if "xunit" in text_map[cp].lower() else "dotnet-test"
-                test_frameworks.append(tfw)
-                cmd = f"dotnet test {cp} --nologo"
-                suites.append({"language": "csharp", "framework": tfw, "command": cmd})
-        test_files.extend(cs_tests)
-        entrypoints.extend(
-            p for p in non_meta_paths if p.lower().endswith(".cs") and p not in cs_tests
-        )
+    frameworks.append("dotnet-console")
+    for cp in csproj_paths:
+        info = _parse_csproj_metadata(cp, text_map[cp])
+        if info["target_framework"]:
+            language_versions["csharp"] = info["target_framework"]
+        if info["is_test"] or cs_tests:
+            tfw = "xunit" if "xunit" in text_map[cp].lower() else "dotnet-test"
+            test_frameworks.append(tfw)
+            suites.append(
+                {"language": "csharp", "framework": tfw, "command": f"dotnet test {cp} --nologo"}
+            )
+    test_files.extend(cs_tests)
+    entrypoints.extend(
+        p for p in non_meta_paths if p.lower().endswith(".cs") and p not in cs_tests
+    )
 
-    # 2. C / Makefile / CMake
+
+def _detect_c_make_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    language_versions: dict[str, str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     makefiles = [
         p for p in non_meta_paths if Path(p).name.lower() in {"makefile", "gnumakefile"}
     ]
+    if not makefiles or not any(Path(p).suffix in {".c", ".h", ".cpp"} for p in non_meta_paths):
+        return
     c_tests = [
         p
         for p in non_meta_paths
         if Path(p).suffix in {".c", ".cpp", ".cc"}
         and (Path(p).name.startswith("test_") or "/tests/" in f"/{p.lower()}")
     ]
-    if makefiles and any(Path(p).suffix in {".c", ".h", ".cpp"} for p in non_meta_paths):
-        mk_text = text_map[makefiles[0]]
-        if re.search(r"-std=(c99|gnu99)", mk_text):
-            frameworks.append("c99-make")
-            language_versions["c"] = "c99"
-        else:
-            frameworks.append("make-c")
-        if re.search(r"^test\s*:", mk_text, re.MULTILINE):
-            test_frameworks.append("makefile-test")
-            suites.append(
-                {"language": "c", "framework": "make-test", "command": "make test"}
-            )
-        test_files.extend(c_tests)
-        entrypoints.extend(
-            p for p in non_meta_paths if p.endswith(".c") and p not in c_tests
-        )
+    mk_text = text_map[makefiles[0]]
+    if re.search(r"-std=(c99|gnu99)", mk_text):
+        frameworks.append("c99-make")
+        language_versions["c"] = "c99"
+    else:
+        frameworks.append("make-c")
+    if re.search(r"^test\s*:", mk_text, re.MULTILINE):
+        test_frameworks.append("makefile-test")
+        suites.append({"language": "c", "framework": "make-test", "command": "make test"})
+    test_files.extend(c_tests)
+    entrypoints.extend(p for p in non_meta_paths if p.endswith(".c") and p not in c_tests)
 
-    # 3. Node / JavaScript / TypeScript
+
+def _node_test_framework(test_script: str) -> str:
+    if "vitest" in test_script:
+        return "vitest"
+    if "jest" in test_script:
+        return "jest"
+    return "node-test"
+
+
+def _detect_node_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    language_versions: dict[str, str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     pkg_paths = [p for p in non_meta_paths if Path(p).name == "package.json"]
+    if not pkg_paths:
+        return
     js_tests = [
         p
         for p in non_meta_paths
@@ -274,16 +308,12 @@ def discover_workspace_tests(
         and (
             ".test." in p.lower()
             or ".spec." in p.lower()
-            or p.lower().startswith("test/")
-            or p.lower().startswith("tests/")
+            or p.lower().startswith(("test/", "tests/"))
         )
     ]
     for pkg_p in pkg_paths:
-        try:
-            pkg_obj = json.loads(text_map[pkg_p])
-        except json.JSONDecodeError:
-            pkg_obj = {}
-        if not isinstance(pkg_obj, dict):
+        pkg_obj = _load_json_dict(text_map[pkg_p])
+        if not pkg_obj:
             continue
         raw_deps = pkg_obj.get("dependencies")
         raw_dev_deps = pkg_obj.get("devDependencies")
@@ -291,7 +321,8 @@ def discover_workspace_tests(
             **(raw_deps if isinstance(raw_deps, dict) else {}),
             **(raw_dev_deps if isinstance(raw_dev_deps, dict) else {}),
         }
-        scripts = pkg_obj.get("scripts") if isinstance(pkg_obj.get("scripts"), dict) else {}
+        raw_scripts = pkg_obj.get("scripts")
+        scripts: dict[str, Any] = raw_scripts if isinstance(raw_scripts, dict) else {}
         main_entry = str(pkg_obj.get("main") or "").strip()
         if main_entry and main_entry in non_meta_paths:
             entrypoints.append(main_entry)
@@ -305,32 +336,35 @@ def discover_workspace_tests(
         if test_script and "no test specified" not in test_script.lower():
             pkg_dir = Path(pkg_p).parent.as_posix()
             cmd = test_script if pkg_dir in {"", "."} else f"cd {pkg_dir} && {test_script}"
-            if "vitest" in test_script:
-                tfw = "vitest"
-            elif "jest" in test_script:
-                tfw = "jest"
-            else:
-                tfw = "node-test"
+            tfw = _node_test_framework(test_script)
             test_frameworks.append(tfw)
             suites.append({"language": "javascript", "framework": tfw, "command": cmd})
         elif js_tests:
             test_frameworks.append("node-test")
             suites.append(
-                {
-                    "language": "javascript",
-                    "framework": "node-test",
-                    "command": f"node {js_tests[0]}",
-                }
+                {"language": "javascript", "framework": "node-test", "command": f"node {js_tests[0]}"}
             )
         test_files.extend(js_tests)
 
-    # 4. Java / Maven / Gradle
+
+def _detect_java_maven_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    language_versions: dict[str, str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     pom_paths = [p for p in non_meta_paths if Path(p).name == "pom.xml"]
+    if not pom_paths:
+        return
     java_tests = [
         p
         for p in non_meta_paths
         if p.endswith(".java")
-        and ("src/test/" in p or p.endswith("Test.java") or p.endswith("Tests.java"))
+        and ("src/test/" in p or p.endswith(("Test.java", "Tests.java")))
     ]
     for pom_p in pom_paths:
         pom_text = text_map[pom_p]
@@ -348,8 +382,20 @@ def discover_workspace_tests(
             p for p in non_meta_paths if p.endswith(".java") and "src/main/" in p
         )
 
-    # 5. PHP / Composer
+
+def _detect_php_composer_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    language_versions: dict[str, str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     composer_paths = [p for p in non_meta_paths if Path(p).name == "composer.json"]
+    if not composer_paths:
+        return
     php_tests = [
         p
         for p in non_meta_paths
@@ -357,35 +403,44 @@ def discover_workspace_tests(
         and (p.lower().startswith("tests/") or p.endswith("Test.php"))
     ]
     for comp_p in composer_paths:
-        try:
-            comp_obj = json.loads(text_map[comp_p])
-        except json.JSONDecodeError:
-            comp_obj = {}
-        req = comp_obj.get("require") if isinstance(comp_obj.get("require"), dict) else {}
+        comp_obj = _load_json_dict(text_map[comp_p])
+        raw_req = comp_obj.get("require")
+        req: dict[str, Any] = raw_req if isinstance(raw_req, dict) else {}
         raw_req_dev = comp_obj.get("require-dev")
-        req_dev = raw_req_dev if isinstance(raw_req_dev, dict) else {}
+        req_dev: dict[str, Any] = raw_req_dev if isinstance(raw_req_dev, dict) else {}
         php_ver = str(req.get("php") or "")
-        if "7" in php_ver:
-            frameworks.append("composer-php7")
+        frameworks.append("composer-php7" if "7" in php_ver else "composer")
+        if php_ver:
             language_versions["php"] = php_ver
-        else:
-            frameworks.append("composer")
-            if php_ver:
-                language_versions["php"] = php_ver
         all_req_keys = {str(k).lower() for k in {**req, **req_dev}}
-        has_phpunit = "phpunit/phpunit" in all_req_keys or bool(php_tests)
-        if has_phpunit:
+        if "phpunit/phpunit" in all_req_keys or php_tests:
             test_frameworks.append("phpunit")
             test_dir = "tests" if any(p.startswith("tests/") for p in php_tests) else ""
-            cmd = f"vendor/bin/phpunit {test_dir}".strip()
-            suites.append({"language": "php", "framework": "phpunit", "command": cmd})
+            suites.append(
+                {
+                    "language": "php",
+                    "framework": "phpunit",
+                    "command": f"vendor/bin/phpunit {test_dir}".strip(),
+                }
+            )
         test_files.extend(php_tests)
         entrypoints.extend(
             p for p in non_meta_paths if p.endswith(".php") and p not in php_tests
         )
 
-    # 6. Python
+
+def _detect_python_tests(
+    non_meta_paths: list[str],
+    text_map: dict[str, str],
+    frameworks: list[str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     py_files = [p for p in non_meta_paths if Path(p).suffix == ".py"]
+    if not py_files:
+        return
     py_tests = [
         p
         for p in py_files
@@ -394,76 +449,114 @@ def discover_workspace_tests(
         or p.startswith("tests/")
     ]
     py_src = [p for p in py_files if p not in py_tests]
-    if py_files:
-        combined_py = "\n".join(text_map[p] for p in py_files)
-        if re.search(r"(?:from\s+flask\s+import|import\s+flask\b)", combined_py):
-            frameworks.append("flask")
-        elif re.search(r"(?:from\s+fastapi\s+import|import\s+fastapi\b)", combined_py):
-            frameworks.append("fastapi")
-        elif re.search(r"(?:from\s+django|import\s+django\b)", combined_py):
-            frameworks.append("django")
-        elif re.search(r"\bargparse\b", combined_py):
-            frameworks.append("python-argparse")
-        for cand in ("app.py", "main.py", "cli.py", "server.py"):
-            if cand in py_src:
-                entrypoints.append(cand)
-        if not entrypoints and py_src:
-            entrypoints.append(py_src[0])
-        if py_tests:
-            test_frameworks.append("pytest")
-            if len(py_tests) == 1 and "/" not in py_tests[0]:
-                cmd = f"python -m pytest -q {py_tests[0]}"
-            else:
-                cmd = "python -m pytest -q"
-            suites.append({"language": "python", "framework": "pytest", "command": cmd})
-            test_files.extend(py_tests)
+    combined_py = "\n".join(text_map[p] for p in py_files)
+    for pattern, fw in (
+        (r"(?:from\s+flask\s+import|import\s+flask\b)", "flask"),
+        (r"(?:from\s+fastapi\s+import|import\s+fastapi\b)", "fastapi"),
+        (r"(?:from\s+django|import\s+django\b)", "django"),
+        (r"\bargparse\b", "python-argparse"),
+    ):
+        if re.search(pattern, combined_py):
+            frameworks.append(fw)
+            break
+    entrypoints.extend(cand for cand in ("app.py", "main.py", "cli.py", "server.py") if cand in py_src)
+    if not entrypoints and py_src:
+        entrypoints.append(py_src[0])
+    if py_tests:
+        test_frameworks.append("pytest")
+        cmd = (
+            f"python -m pytest -q {py_tests[0]}"
+            if len(py_tests) == 1 and "/" not in py_tests[0]
+            else "python -m pytest -q"
+        )
+        suites.append({"language": "python", "framework": "pytest", "command": cmd})
+        test_files.extend(py_tests)
 
-    # 7. Go modules (including nested reference_go/ in PORT benchmarks)
+
+def _detect_go_tests(
+    non_meta_paths: list[str],
+    frameworks: list[str],
+    entrypoints: list[str],
+    test_files: list[str],
+    test_frameworks: list[str],
+    suites: list[dict[str, str]],
+) -> None:
     go_mods = [p for p in non_meta_paths if Path(p).name == "go.mod"]
     go_tests = [p for p in non_meta_paths if p.endswith("_test.go")]
-    if go_mods or go_tests:
-        if not go_mods:
-            frameworks.append("go-stdlib")
-        mod_dirs = sorted({Path(gm).parent.as_posix() for gm in go_mods}) or ["."]
-        for gdir in mod_dirs:
-            dir_has_tests = any(
-                (t.startswith(f"{gdir}/") if gdir != "." else "/" not in t)
-                for t in go_tests
-            )
-            if dir_has_tests or go_mods:
-                test_frameworks.append("go-test")
-                cmd = "go test ./..." if gdir in {"", "."} else f"cd {gdir} && go test ./..."
-                suites.append({"language": "go", "framework": "go-test", "command": cmd})
-        test_files.extend(go_tests)
-        for p in non_meta_paths:
-            if p.endswith(".go") and not p.endswith("_test.go") and p not in entrypoints:
-                entrypoints.append(p)
+    if not go_mods and not go_tests:
+        return
+    if not go_mods:
+        frameworks.append("go-stdlib")
+    mod_dirs = sorted({Path(gm).parent.as_posix() for gm in go_mods}) or ["."]
+    for gdir in mod_dirs:
+        dir_has_tests = any(
+            (t.startswith(f"{gdir}/") if gdir != "." else "/" not in t) for t in go_tests
+        )
+        if dir_has_tests or go_mods:
+            test_frameworks.append("go-test")
+            cmd = "go test ./..." if gdir in {"", "."} else f"cd {gdir} && go test ./..."
+            suites.append({"language": "go", "framework": "go-test", "command": cmd})
+    test_files.extend(go_tests)
+    entrypoints.extend(
+        p
+        for p in non_meta_paths
+        if p.endswith(".go") and not p.endswith("_test.go") and p not in entrypoints
+    )
 
-    # Choose primary language: prefer root/majority source language (Python > reference_go/).
-    primary_language = "unknown"
-    if language_counts:
-        root_lang_counts: dict[str, int] = {}
-        for rel in non_meta_paths:
-            lang = _infer_file_language(rel)
-            if lang in _SOURCE_CODE_LANGUAGES and Path(rel).suffix:
-                weight = 3 if "/" not in rel else (1 if rel.startswith("reference_") else 2)
-                root_lang_counts[lang] = root_lang_counts.get(lang, 0) + weight
-        primary_language = sorted(
-            root_lang_counts.items(),
-            key=lambda kv: (-kv[1], kv[0]),
-        )[0][0]
 
-    ordered_commands: list[str] = []
-    for suite in suites:
-        cmd = suite["command"].strip()
-        if cmd and cmd not in ordered_commands:
-            ordered_commands.append(cmd)
-    test_command = " && ".join(ordered_commands) if ordered_commands else None
+def _choose_primary_language(
+    non_meta_paths: list[str], language_counts: dict[str, int]
+) -> str:
+    if not language_counts:
+        return "unknown"
+    root_lang_counts: dict[str, int] = {}
+    for rel in non_meta_paths:
+        lang = _infer_file_language(rel)
+        if lang in _SOURCE_CODE_LANGUAGES and Path(rel).suffix:
+            weight = 3 if "/" not in rel else (1 if rel.startswith("reference_") else 2)
+            root_lang_counts[lang] = root_lang_counts.get(lang, 0) + weight
+    return sorted(root_lang_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
 
+
+def discover_workspace_tests(
+    ws: MissionWorkspace,
+    files_by_path: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Detect frameworks, entrypoints, test files, and test commands from repo contents."""
+    text_map = files_by_path if files_by_path is not None else _read_text_map(ws)
+    non_meta_paths = [
+        p
+        for p in sorted(text_map)
+        if Path(p).name.lower() not in {"benchmark.yaml", "license", "license.txt"}
+    ]
+    language_counts: dict[str, int] = {}
+    for rel in non_meta_paths:
+        lang = _infer_file_language(rel)
+        if lang in _SOURCE_CODE_LANGUAGES and Path(rel).suffix:
+            language_counts[lang] = language_counts.get(lang, 0) + 1
+
+    frameworks: list[str] = []
+    language_versions: dict[str, str] = {}
+    entrypoints: list[str] = []
+    test_files: list[str] = []
+    test_frameworks: list[str] = []
+    suites: list[dict[str, str]] = []
+
+    _detect_dotnet_tests(non_meta_paths, text_map, frameworks, language_versions, entrypoints, test_files, test_frameworks, suites)
+    _detect_c_make_tests(non_meta_paths, text_map, frameworks, language_versions, entrypoints, test_files, test_frameworks, suites)
+    _detect_node_tests(non_meta_paths, text_map, frameworks, language_versions, entrypoints, test_files, test_frameworks, suites)
+    _detect_java_maven_tests(non_meta_paths, text_map, frameworks, language_versions, entrypoints, test_files, test_frameworks, suites)
+    _detect_php_composer_tests(non_meta_paths, text_map, frameworks, language_versions, entrypoints, test_files, test_frameworks, suites)
+    _detect_python_tests(non_meta_paths, text_map, frameworks, entrypoints, test_files, test_frameworks, suites)
+    _detect_go_tests(non_meta_paths, frameworks, entrypoints, test_files, test_frameworks, suites)
+
+    ordered_commands = list(
+        dict.fromkeys(suite["command"].strip() for suite in suites if suite["command"].strip())
+    )
     unique_frameworks = list(dict.fromkeys(frameworks))
     return {
-        "primary_language": primary_language,
-        "detected_languages": detected_languages,
+        "primary_language": _choose_primary_language(non_meta_paths, language_counts),
+        "detected_languages": sorted(language_counts),
         "language_versions": language_versions,
         "frameworks": unique_frameworks,
         "source_framework": unique_frameworks[0] if unique_frameworks else None,
@@ -472,7 +565,7 @@ def discover_workspace_tests(
         "test_files": sorted(set(test_files)),
         "test_frameworks": list(dict.fromkeys(test_frameworks)),
         "test_framework": test_frameworks[0] if test_frameworks else None,
-        "test_command": test_command,
+        "test_command": " && ".join(ordered_commands) if ordered_commands else None,
         "suites": suites,
     }
 

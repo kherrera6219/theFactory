@@ -35,7 +35,6 @@ from .llm_cost_ledger import _estimate_cost
 from .llm_delegation.adapters import (
     AssistantTurn,
     ProviderAdapter,
-    ToolDefinition,
     get_provider_adapter,
 )
 from .llm_delegation.agents import _agent_recommendation, _system_prompt_for_agent
@@ -306,6 +305,234 @@ def _persist_into_metadata(metadata: dict[str, Any] | None, result: ActivationRe
                 break
 
 
+def _find_prior_activation(
+    mission_metadata: dict[str, Any] | None, agent_id: str, stage: str
+) -> dict[str, Any] | None:
+    if not isinstance(mission_metadata, dict):
+        return None
+    for existing in mission_metadata.get("agent_activations") or []:
+        if (
+            isinstance(existing, dict)
+            and existing.get("agent_id") == agent_id
+            and existing.get("stage") == stage
+            and existing.get("status") in {"running", "in_progress"}
+        ):
+            return existing
+    return None
+
+
+def _restore_activation_state(
+    prior_entry: dict[str, Any] | None,
+    initial_user_msg: dict[str, Any],
+    result: ActivationResult,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], set[str], set[str]]:
+    if not (prior_entry and isinstance(prior_entry.get("resume_state"), dict)):
+        return [initial_user_msg], [], [], set(), set()
+    saved_state = prior_entry["resume_state"]
+    saved_msgs = saved_state.get("messages")
+    messages = copy.deepcopy(saved_msgs) if isinstance(saved_msgs, list) and saved_msgs else [initial_user_msg]
+    turns = copy.deepcopy(prior_entry.get("turns") or [])
+    result.resumed_from_turn = len(turns)
+    result.tool_calls_count = int(prior_entry.get("tool_calls_count") or 0)
+    result.sandbox_runs_count = int(prior_entry.get("sandbox_runs_count") or 0)
+    result.total_input_tokens = int(prior_entry.get("total_input_tokens") or 0)
+    result.total_output_tokens = int(prior_entry.get("total_output_tokens") or 0)
+    result.estimated_cost_usd = float(prior_entry.get("estimated_cost_usd") or 0.0)
+    executed_ids = {str(tid) for tid in saved_state.get("executed_tool_ids") or [] if tid}
+    citations: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for c in prior_entry.get("citations") or []:
+        if isinstance(c, dict) and c.get("url"):
+            seen_urls.add(str(c["url"]))
+            citations.append(copy.deepcopy(c))
+    return messages, turns, citations, seen_urls, executed_ids
+
+
+def _record_turn_citations(
+    turn: AssistantTurn, seen_urls: set[str], citations_accum: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    new_citations: list[dict[str, Any]] = []
+    for cite in turn.citations:
+        if cite.url and cite.url not in seen_urls:
+            seen_urls.add(cite.url)
+            cd = cite.to_dict()
+            citations_accum.append(cd)
+            new_citations.append(cd)
+    return new_citations
+
+
+async def _execute_turn_tool_calls(
+    *,
+    tool_calls: list[Any],
+    executed_tool_ids: set[str],
+    limits: ActivationBudget,
+    result: ActivationResult,
+    active_registry: ToolRegistry,
+    tool_ctx: ToolExecutionContext,
+    turn_record: dict[str, Any],
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    payloads: list[dict[str, Any]] = []
+    awaiting_user = False
+    for tc in tool_calls:
+        if tc.id in executed_tool_ids:
+            payloads.append({
+                "tool_call_id": tc.id, "name": tc.name,
+                "output_text": json.dumps({"replayed": True, "skipped_duplicate": True}),
+                "output_data": {"replayed": True}, "is_error": False,
+            })
+            continue
+        if result.tool_calls_count >= limits.max_tool_calls:
+            return payloads, awaiting_user, f"max_tool_calls exceeded ({result.tool_calls_count} >= {limits.max_tool_calls})"
+        if tc.name in {"sandbox.run", "sandbox.run_tests"} and result.sandbox_runs_count >= limits.max_sandbox_runs:
+            return payloads, awaiting_user, f"max_sandbox_runs exceeded ({result.sandbox_runs_count} >= {limits.max_sandbox_runs})"
+        res = await active_registry.execute(tool_call_id=tc.id, name=tc.name, arguments=tc.arguments, ctx=tool_ctx)
+        executed_tool_ids.add(tc.id)
+        result.tool_calls_count += 1
+        if res.is_sandbox:
+            result.sandbox_runs_count += 1
+        payloads.append({
+            "tool_call_id": res.tool_call_id, "name": res.name,
+            "output_text": res.output_text, "output_data": res.output_data, "is_error": res.is_error,
+        })
+        turn_record["tool_results"].append(res.to_record())
+        awaiting_user = awaiting_user or res.needs_user_input
+    return payloads, awaiting_user, None
+
+
+async def _evaluate_completion_check(
+    completion_check: Callable[[ActivationResult], Any] | None,
+    result: ActivationResult,
+    turns: list[dict[str, Any]],
+) -> tuple[bool, str]:
+    if completion_check is None:
+        return True, ""
+    result.turns = turns
+    verdict = completion_check(result)
+    if inspect.isawaitable(verdict):
+        verdict = await verdict
+    return (bool(verdict[0]), str(verdict[1] or "")) if isinstance(verdict, tuple) else (bool(verdict), "")
+
+
+async def _run_activation_turn(
+    *,
+    turn_idx: int,
+    t0: float,
+    limits: ActivationBudget,
+    result: ActivationResult,
+    messages: list[dict[str, Any]],
+    turns: list[dict[str, Any]],
+    active_adapter: ProviderAdapter,
+    active_registry: ToolRegistry,
+    tool_ctx: ToolExecutionContext,
+    allowed_tools: list[Any],
+    allowed_native: list[str],
+    thinking: dict[str, Any] | bool | None,
+    response_schema: dict[str, Any] | None,
+    system_prompt: str,
+    canon_role: str,
+    stage: str,
+    settings: Any,
+    target_language: str,
+    mission_id: str,
+    seen_citation_urls: set[str],
+    citations_accum: list[dict[str, Any]],
+    executed_tool_ids: set[str],
+    completion_check: Callable[[ActivationResult], Any] | None,
+    flush_state: Callable[[], Any],
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """Run one harness turn; return ``(messages, turn_idx, should_stop)``."""
+    reason = _budget_exceeded_reason(
+        budget=limits, elapsed_seconds=time.monotonic() - t0, turn_idx=turn_idx,
+        total_tokens=result.total_tokens, estimated_cost=result.estimated_cost_usd,
+        tool_calls_count=result.tool_calls_count, sandbox_runs_count=result.sandbox_runs_count,
+    )
+    if reason is not None:
+        result.status, result.budget_reason = "budget_exhausted", reason
+        return messages, turn_idx, True
+    messages = _compact_messages_if_needed(messages, context_window=active_adapter.capabilities.context_window)
+    turn: AssistantTurn | None = await active_adapter.send(
+        messages, tools=allowed_tools, native_tools=allowed_native, thinking=thinking,
+        response_schema=response_schema, system_prompt=system_prompt,
+        call_context=f"harness:{canon_role}:{stage}",
+    )
+    if turn is None:
+        result.status, result.budget_reason = "failed", "provider_unavailable"
+        return messages, turn_idx, True
+    turn_idx += 1
+    in_tok, out_tok = int(turn.usage.input_tokens or 0), int(turn.usage.output_tokens or 0)
+    result.total_input_tokens += in_tok
+    result.total_output_tokens += out_tok
+    turn_cost, pricing_known = _estimate_cost(turn.provider, turn.model, in_tok, out_tok)
+    if pricing_known and turn_cost is not None:
+        result.estimated_cost_usd += float(turn_cost)
+    if turn.text:
+        result.final_text = turn.text
+    if new_cites := _record_turn_citations(turn, seen_citation_urls, citations_accum):
+        await _stock_citations_to_knowledge(new_cites, settings=settings, language=target_language, mission_id=mission_id)
+    turn_record: dict[str, Any] = {
+        "turn_index": turn_idx, "stop_reason": turn.stop_reason, "text": turn.text,
+        "usage": turn.usage.to_dict(), "tool_calls": [tc.to_dict() for tc in turn.tool_calls],
+        "server_tool_uses": [stu.to_dict() for stu in turn.server_tool_uses],
+        "citations": [c.to_dict() for c in turn.citations], "tool_results": [],
+    }
+    if not turn.tool_calls:
+        stop = await _handle_terminal_turn(
+            turn=turn, turn_record=turn_record, turns=turns, messages=messages,
+            active_adapter=active_adapter, limits=limits, t0=t0, turn_idx=turn_idx,
+            result=result, completion_check=completion_check, flush_state=flush_state,
+        )
+        return messages, turn_idx, stop
+    executed_payloads, awaiting_user, budget_hit = await _execute_turn_tool_calls(
+        tool_calls=turn.tool_calls, executed_tool_ids=executed_tool_ids, limits=limits,
+        result=result, active_registry=active_registry, tool_ctx=tool_ctx, turn_record=turn_record,
+    )
+    turns.append(turn_record)
+    messages.append(active_adapter.build_assistant_message(turn))
+    if executed_payloads:
+        messages.extend(active_adapter.build_tool_results_messages(turn, executed_payloads))
+    if budget_hit is not None:
+        result.status, result.budget_reason = "budget_exhausted", budget_hit
+        return messages, turn_idx, True
+    if awaiting_user:
+        result.status = "awaiting_user"
+        return messages, turn_idx, True
+    await flush_state()
+    return messages, turn_idx, False
+
+
+async def _handle_terminal_turn(
+    *,
+    turn: AssistantTurn,
+    turn_record: dict[str, Any],
+    turns: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    active_adapter: ProviderAdapter,
+    limits: ActivationBudget,
+    t0: float,
+    turn_idx: int,
+    result: ActivationResult,
+    completion_check: Callable[[ActivationResult], Any] | None,
+    flush_state: Callable[[], Any],
+) -> bool:
+    turns.append(turn_record)
+    messages.append(active_adapter.build_assistant_message(turn))
+    post_reason = _budget_exceeded_reason(
+        budget=limits, elapsed_seconds=time.monotonic() - t0, turn_idx=turn_idx,
+        total_tokens=result.total_tokens, estimated_cost=result.estimated_cost_usd,
+        tool_calls_count=result.tool_calls_count, sandbox_runs_count=result.sandbox_runs_count,
+    )
+    if post_reason is not None:
+        result.status, result.budget_reason = "budget_exhausted", post_reason
+        return True
+    passed, feedback = await _evaluate_completion_check(completion_check, result, turns)
+    if passed:
+        result.status = "completed"
+        return True
+    messages.append({"role": "user", "content": "Completion check failed. Please address and retry:\n" + (feedback or "Required verification checks did not pass.")})
+    await flush_state()
+    return False
+
+
 async def run_activation(
     *,
     role: str,
@@ -337,124 +564,43 @@ async def run_activation(
     t0 = time.monotonic()
     canon_role = normalize_agent_role(role)
     limits = budget or ActivationBudget()
-
     rec = _agent_recommendation(agent_id)
-    chosen_provider = str(rec.get("provider") or "gemini").strip().lower()
-    chosen_model = str(rec.get("model") or "gemini-4-neon").strip()
-    active_adapter = adapter or get_provider_adapter(chosen_provider, chosen_model)
-
+    active_adapter = adapter or get_provider_adapter(
+        str(rec.get("provider") or "gemini").strip().lower(),
+        str(rec.get("model") or "gemini-4-neon").strip(),
+    )
     active_registry = registry or ToolRegistry()
-    if allowed_mcp_servers:
-        mcp_servers = load_mcp_server_configs(settings)
-        if mcp_servers:
-            register_mcp_tools(
-                active_registry,
-                servers=mcp_servers,
-                sow_allowed_servers=allowed_mcp_servers,
-                vault_secrets=vault_secrets,
-            )
-
+    if allowed_mcp_servers and (mcp_servers := load_mcp_server_configs(settings)):
+        register_mcp_tools(
+            active_registry, servers=mcp_servers,
+            sow_allowed_servers=allowed_mcp_servers, vault_secrets=vault_secrets,
+        )
     tool_ctx = ToolExecutionContext(
-        role=canon_role,
-        agent_id=agent_id,
-        mission_id=mission_id,
-        settings=settings,
-        workspace=workspace,
-        data_classification=data_classification,
-        target_language=target_language,
-        slice_files=slice_files,
-        delegate_handler=delegate_handler,
-        fetch_handler=fetch_handler,
+        role=canon_role, agent_id=agent_id, mission_id=mission_id, settings=settings,
+        workspace=workspace, data_classification=data_classification, target_language=target_language,
+        slice_files=slice_files, delegate_handler=delegate_handler, fetch_handler=fetch_handler,
     )
-
-    # Restore previous incomplete activation if resuming after an orchestrator restart.
-    prior_entry: dict[str, Any] | None = None
-    if isinstance(mission_metadata, dict):
-        for existing in mission_metadata.get("agent_activations") or []:
-            if (
-                isinstance(existing, dict)
-                and existing.get("agent_id") == agent_id
-                and existing.get("stage") == stage
-                and existing.get("status") in {"running", "in_progress"}
-            ):
-                prior_entry = existing
-                break
-
-    activation_id = (
-        str(prior_entry.get("activation_id"))
-        if prior_entry and prior_entry.get("activation_id")
-        else f"act-{uuid.uuid4().hex[:12]}"
-    )
-
+    prior_entry = _find_prior_activation(mission_metadata, agent_id, stage)
+    activation_id = str(prior_entry["activation_id"]) if prior_entry and prior_entry.get("activation_id") else f"act-{uuid.uuid4().hex[:12]}"
     system_prompt = _build_system_prompt(canon_role, agent_id)
-    user_payload = {
-        "mission_id": mission_id,
-        "goal": goal,
-        "context": copy.deepcopy(context_pack or {}),
-        "target_language": target_language,
-    }
     initial_user_msg = {
         "role": "user",
-        "content": json.dumps(user_payload, indent=2, default=str),
+        "content": json.dumps({"mission_id": mission_id, "goal": goal, "context": copy.deepcopy(context_pack or {}), "target_language": target_language}, indent=2, default=str),
     }
-
-    messages: list[dict[str, Any]]
-    turns: list[dict[str, Any]] = []
-    citations_accum: list[dict[str, Any]] = []
-    seen_citation_urls: set[str] = set()
-    executed_tool_ids: set[str] = set()
-    resumed_from = 0
-
     result = ActivationResult(
-        activation_id=activation_id,
-        role=canon_role,
-        agent_id=agent_id,
-        stage=stage,
-        provider=active_adapter.provider,
-        model=active_adapter.model,
-        status="running",
+        activation_id=activation_id, role=canon_role, agent_id=agent_id, stage=stage,
+        provider=active_adapter.provider, model=active_adapter.model, status="running",
     )
-
-    if prior_entry and isinstance(prior_entry.get("resume_state"), dict):
-        saved_state = prior_entry["resume_state"]
-        saved_msgs = saved_state.get("messages")
-        if isinstance(saved_msgs, list) and saved_msgs:
-            messages = copy.deepcopy(saved_msgs)
-        else:
-            messages = [initial_user_msg]
-        turns = copy.deepcopy(prior_entry.get("turns") or [])
-        resumed_from = len(turns)
-        result.resumed_from_turn = resumed_from
-        result.tool_calls_count = int(prior_entry.get("tool_calls_count") or 0)
-        result.sandbox_runs_count = int(prior_entry.get("sandbox_runs_count") or 0)
-        result.total_input_tokens = int(prior_entry.get("total_input_tokens") or 0)
-        result.total_output_tokens = int(prior_entry.get("total_output_tokens") or 0)
-        result.estimated_cost_usd = float(prior_entry.get("estimated_cost_usd") or 0.0)
-        for tid in saved_state.get("executed_tool_ids") or []:
-            if tid:
-                executed_tool_ids.add(str(tid))
-        for c in prior_entry.get("citations") or []:
-            if isinstance(c, dict) and c.get("url"):
-                seen_citation_urls.add(str(c["url"]))
-                citations_accum.append(copy.deepcopy(c))
-    else:
-        messages = [initial_user_msg]
-
-    allowed_tools: list[ToolDefinition] = (
-        active_registry.definitions_for_role(canon_role)
-        if active_adapter.capabilities.supports_tools
-        else []
+    messages, turns, citations_accum, seen_citation_urls, executed_tool_ids = _restore_activation_state(
+        prior_entry, initial_user_msg, result
     )
+    allowed_tools = active_registry.definitions_for_role(canon_role) if active_adapter.capabilities.supports_tools else []
     allowed_native = resolve_allowed_native_tools(
-        active_adapter.capabilities,
-        data_classification,
-        requested_native_tools=requested_native_tools,
+        active_adapter.capabilities, data_classification, requested_native_tools=requested_native_tools
     )
 
     async def _flush_state() -> None:
-        result.turns = turns
-        result.citations = citations_accum
-        result.messages = messages
+        result.turns, result.citations, result.messages = turns, citations_accum, messages
         result.escalations = list(tool_ctx.escalations)
         result.user_questions = list(tool_ctx.user_questions)
         result.audit_events = list(tool_ctx.audit_events)
@@ -471,198 +617,19 @@ async def run_activation(
             if inspect.isawaitable(maybe_coro):
                 await maybe_coro
 
-    turn_idx = resumed_from
-    while True:
-        reason = _budget_exceeded_reason(
-            budget=limits,
-            elapsed_seconds=time.monotonic() - t0,
-            turn_idx=turn_idx,
-            total_tokens=result.total_tokens,
-            estimated_cost=result.estimated_cost_usd,
-            tool_calls_count=result.tool_calls_count,
-            sandbox_runs_count=result.sandbox_runs_count,
+    turn_idx = result.resumed_from_turn
+    should_stop = False
+    while not should_stop:
+        messages, turn_idx, should_stop = await _run_activation_turn(
+            turn_idx=turn_idx, t0=t0, limits=limits, result=result, messages=messages, turns=turns,
+            active_adapter=active_adapter, active_registry=active_registry, tool_ctx=tool_ctx,
+            allowed_tools=allowed_tools, allowed_native=allowed_native, thinking=thinking,
+            response_schema=response_schema, system_prompt=system_prompt, canon_role=canon_role,
+            stage=stage, settings=settings, target_language=target_language, mission_id=mission_id,
+            seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
+            executed_tool_ids=executed_tool_ids, completion_check=completion_check,
+            flush_state=_flush_state,
         )
-        if reason is not None:
-            result.status = "budget_exhausted"
-            result.budget_reason = reason
-            break
-
-        compacted = _compact_messages_if_needed(
-            messages,
-            context_window=active_adapter.capabilities.context_window,
-        )
-        messages = compacted
-
-        turn: AssistantTurn | None = await active_adapter.send(
-            messages,
-            tools=allowed_tools,
-            native_tools=allowed_native,
-            thinking=thinking,
-            response_schema=response_schema,
-            system_prompt=system_prompt,
-            call_context=f"harness:{canon_role}:{stage}",
-        )
-        if turn is None:
-            result.status = "failed"
-            result.budget_reason = "provider_unavailable"
-            break
-
-        turn_idx += 1
-        result.total_input_tokens += int(turn.usage.input_tokens or 0)
-        result.total_output_tokens += int(turn.usage.output_tokens or 0)
-        turn_cost, pricing_known = _estimate_cost(
-            turn.provider,
-            turn.model,
-            int(turn.usage.input_tokens or 0),
-            int(turn.usage.output_tokens or 0),
-        )
-        if pricing_known and turn_cost is not None:
-            result.estimated_cost_usd += float(turn_cost)
-        if turn.text:
-            result.final_text = turn.text
-
-        new_citations: list[dict[str, Any]] = []
-        for cite in turn.citations:
-            if cite.url and cite.url not in seen_citation_urls:
-                seen_citation_urls.add(cite.url)
-                cd = cite.to_dict()
-                citations_accum.append(cd)
-                new_citations.append(cd)
-        if new_citations:
-            await _stock_citations_to_knowledge(
-                new_citations,
-                settings=settings,
-                language=target_language,
-                mission_id=mission_id,
-            )
-
-        turn_record: dict[str, Any] = {
-            "turn_index": turn_idx,
-            "stop_reason": turn.stop_reason,
-            "text": turn.text,
-            "usage": turn.usage.to_dict(),
-            "tool_calls": [tc.to_dict() for tc in turn.tool_calls],
-            "server_tool_uses": [stu.to_dict() for stu in turn.server_tool_uses],
-            "citations": [c.to_dict() for c in turn.citations],
-            "tool_results": [],
-        }
-
-        if not turn.tool_calls:
-            turns.append(turn_record)
-            messages.append(active_adapter.build_assistant_message(turn))
-
-            # Check budget immediately after turn before optional completion check.
-            post_reason = _budget_exceeded_reason(
-                budget=limits,
-                elapsed_seconds=time.monotonic() - t0,
-                turn_idx=turn_idx,
-                total_tokens=result.total_tokens,
-                estimated_cost=result.estimated_cost_usd,
-                tool_calls_count=result.tool_calls_count,
-                sandbox_runs_count=result.sandbox_runs_count,
-            )
-            if post_reason is not None:
-                result.status = "budget_exhausted"
-                result.budget_reason = post_reason
-                break
-
-            if completion_check is not None:
-                result.turns = turns
-                verdict = completion_check(result)
-                if inspect.isawaitable(verdict):
-                    verdict = await verdict
-                passed, feedback = (
-                    (bool(verdict[0]), str(verdict[1] or ""))
-                    if isinstance(verdict, tuple)
-                    else (bool(verdict), "")
-                )
-                if not passed:
-                    messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "Completion check failed. Please address and retry:\n"
-                                + (feedback or "Required verification checks did not pass.")
-                            ),
-                        }
-                    )
-                    await _flush_state()
-                    continue
-
-            result.status = "completed"
-            break
-
-        # Execute tool calls requested on this turn.
-        executed_payloads: list[dict[str, Any]] = []
-        awaiting_user = False
-        budget_hit_mid_turn: str | None = None
-
-        for tc in turn.tool_calls:
-            if tc.id in executed_tool_ids:
-                executed_payloads.append(
-                    {
-                        "tool_call_id": tc.id,
-                        "name": tc.name,
-                        "output_text": json.dumps({"replayed": True, "skipped_duplicate": True}),
-                        "output_data": {"replayed": True},
-                        "is_error": False,
-                    }
-                )
-                continue
-
-            if result.tool_calls_count >= limits.max_tool_calls:
-                budget_hit_mid_turn = (
-                    f"max_tool_calls exceeded ({result.tool_calls_count} >= {limits.max_tool_calls})"
-                )
-                break
-
-            is_sandbox_call = tc.name in {"sandbox.run", "sandbox.run_tests"}
-            if is_sandbox_call and result.sandbox_runs_count >= limits.max_sandbox_runs:
-                budget_hit_mid_turn = (
-                    f"max_sandbox_runs exceeded "
-                    f"({result.sandbox_runs_count} >= {limits.max_sandbox_runs})"
-                )
-                break
-
-            res = await active_registry.execute(
-                tool_call_id=tc.id,
-                name=tc.name,
-                arguments=tc.arguments,
-                ctx=tool_ctx,
-            )
-            executed_tool_ids.add(tc.id)
-            result.tool_calls_count += 1
-            if res.is_sandbox:
-                result.sandbox_runs_count += 1
-
-            payload_item = {
-                "tool_call_id": res.tool_call_id,
-                "name": res.name,
-                "output_text": res.output_text,
-                "output_data": res.output_data,
-                "is_error": res.is_error,
-            }
-            executed_payloads.append(payload_item)
-            turn_record["tool_results"].append(res.to_record())
-
-            if res.needs_user_input:
-                awaiting_user = True
-
-        turns.append(turn_record)
-        messages.append(active_adapter.build_assistant_message(turn))
-        if executed_payloads:
-            messages.extend(active_adapter.build_tool_results_messages(turn, executed_payloads))
-
-        if budget_hit_mid_turn is not None:
-            result.status = "budget_exhausted"
-            result.budget_reason = budget_hit_mid_turn
-            break
-
-        if awaiting_user:
-            result.status = "awaiting_user"
-            break
-
-        await _flush_state()
 
     await _flush_state()
     return result

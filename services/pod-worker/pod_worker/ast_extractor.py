@@ -309,90 +309,86 @@ def _root_name(node: ast.AST) -> str | None:
 _MAX_OPS = 64
 
 
+def _emit_op(ops: list[tuple[str, str]], opcode: str, detail: str = "") -> bool:
+    if len(ops) >= _MAX_OPS:
+        return False
+    ops.append((opcode, detail))
+    return True
+
+
+def _walk_if_stmt(ops: list[tuple[str, str]], statement: ast.If) -> bool:
+    if not _emit_op(ops, "BRANCH", _short_expr(statement.test)):
+        return False
+    if not _walk_op_stmts(ops, statement.body):
+        return False
+    return not statement.orelse or _walk_op_stmts(ops, statement.orelse)
+
+
+def _walk_try_stmt(ops: list[tuple[str, str]], statement: ast.Try) -> bool:
+    if not _emit_op(ops, "TRY", "") or not _walk_op_stmts(ops, statement.body):
+        return False
+    return all(_emit_op(ops, "HANDLE", _short_expr(handler.type)) for handler in statement.handlers)
+
+
+def _walk_expr_stmt(ops: list[tuple[str, str]], value: ast.expr) -> bool:
+    if isinstance(value, ast.Call):
+        return _emit_op(ops, "CALL", _node_name(value.func) or "")
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return True  # docstring / bare string, not an operation
+    return _emit_op(ops, "EVAL", _short_expr(value))
+
+
+def _walk_simple_stmt(ops: list[tuple[str, str]], statement: ast.stmt) -> bool | None:
+    """Handle leaf statements; return ``None`` if *statement* needs compound handling."""
+    if isinstance(statement, ast.Return):
+        return _emit_op(ops, "RETURN", _short_expr(statement.value))
+    if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign):
+        targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+        names = ",".join(filter(None, (_node_name(t) for t in targets)))
+        return _emit_op(ops, "ASSIGN", names)
+    if isinstance(statement, ast.Raise):
+        return _emit_op(ops, "RAISE", _short_expr(statement.exc))
+    if isinstance(statement, ast.Expr):
+        return _walk_expr_stmt(ops, statement.value)
+    if isinstance(statement, ast.Pass):
+        return True
+    if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return _emit_op(ops, "DEFINE", statement.name)
+    return None
+
+
+def _walk_single_stmt(ops: list[tuple[str, str]], statement: ast.stmt) -> bool:
+    simple = _walk_simple_stmt(ops, statement)
+    if simple is not None:
+        return simple
+    if isinstance(statement, ast.If):
+        return _walk_if_stmt(ops, statement)
+    if isinstance(statement, ast.For | ast.AsyncFor | ast.While):
+        return _emit_op(ops, "LOOP", type(statement).__name__.upper()) and _walk_op_stmts(
+            ops, statement.body
+        )
+    if isinstance(statement, ast.With | ast.AsyncWith):
+        return _emit_op(ops, "CONTEXT", "") and _walk_op_stmts(ops, statement.body)
+    if isinstance(statement, ast.Try):
+        return _walk_try_stmt(ops, statement)
+    return _emit_op(ops, type(statement).__name__.upper(), "")
+
+
+def _walk_op_stmts(ops: list[tuple[str, str]], statements: list[ast.stmt]) -> bool:
+    return all(_walk_single_stmt(ops, statement) for statement in statements)
+
+
 def _body_op_stream(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[tuple[str, str], ...]:
     """Return an ordered opcode stream over the function body.
 
-    The RIR previously emitted exactly one synthetic ``EXTRACT_CONCEPT`` op per
-    function regardless of what the function did. This walks the real statement
-    sequence instead, one op per statement, descending into control-flow bodies
-    so a branch's contents are represented rather than collapsed.
-
-    Capped at ``_MAX_OPS`` so a pathological function cannot inflate the RIR
-    artifact without bound; truncation is recorded as a final ``TRUNCATED`` op
-    so a consumer can see the stream is partial rather than complete.
+    Walks the real statement sequence, one op per statement, descending into
+    control-flow bodies. Capped at ``_MAX_OPS`` with a final ``TRUNCATED`` op
+    when truncated.
     """
     ops: list[tuple[str, str]] = []
-
-    def emit(opcode: str, detail: str = "") -> bool:
-        if len(ops) >= _MAX_OPS:
-            return False
-        ops.append((opcode, detail))
-        return True
-
-    def walk(statements: list[ast.stmt], depth: int) -> bool:
-        for statement in statements:
-            if isinstance(statement, ast.Return):
-                if not emit("RETURN", _short_expr(statement.value)):
-                    return False
-            elif isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign):
-                targets = (
-                    statement.targets
-                    if isinstance(statement, ast.Assign)
-                    else [statement.target]
-                )
-                names = ",".join(filter(None, (_node_name(t) for t in targets)))
-                if not emit("ASSIGN", names):
-                    return False
-            elif isinstance(statement, ast.If):
-                if not emit("BRANCH", _short_expr(statement.test)):
-                    return False
-                if not walk(statement.body, depth + 1):
-                    return False
-                if statement.orelse and not walk(statement.orelse, depth + 1):
-                    return False
-            elif isinstance(statement, ast.For | ast.AsyncFor | ast.While):
-                if not emit("LOOP", type(statement).__name__.upper()):
-                    return False
-                if not walk(statement.body, depth + 1):
-                    return False
-            elif isinstance(statement, ast.With | ast.AsyncWith):
-                if not emit("CONTEXT", ""):
-                    return False
-                if not walk(statement.body, depth + 1):
-                    return False
-            elif isinstance(statement, ast.Try):
-                if not emit("TRY", ""):
-                    return False
-                if not walk(statement.body, depth + 1):
-                    return False
-                for handler in statement.handlers:
-                    if not emit("HANDLE", _short_expr(handler.type)):
-                        return False
-            elif isinstance(statement, ast.Raise):
-                if not emit("RAISE", _short_expr(statement.exc)):
-                    return False
-            elif isinstance(statement, ast.Expr):
-                value = statement.value
-                if isinstance(value, ast.Call):
-                    if not emit("CALL", _node_name(value.func) or ""):
-                        return False
-                elif isinstance(value, ast.Constant) and isinstance(value.value, str):
-                    continue  # docstring / bare string, not an operation
-                elif not emit("EVAL", _short_expr(value)):
-                    return False
-            elif isinstance(statement, ast.Pass):
-                continue
-            elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                if not emit("DEFINE", statement.name):
-                    return False
-            elif not emit(type(statement).__name__.upper(), ""):
-                return False
-        return True
-
-    completed = walk(node.body, 0)
-    if not completed:
+    if not _walk_op_stmts(ops, node.body):
         ops.append(("TRUNCATED", str(_MAX_OPS)))
     return tuple(ops)
 
@@ -409,53 +405,66 @@ def _short_expr(node: ast.AST | None, limit: int = 48) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    args = node.args
+    names = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+    if args.vararg:
+        names.add(args.vararg.arg)
+    if args.kwarg:
+        names.add(args.kwarg.arg)
+    return names
+
+
+def _record_assign_effects(
+    child: ast.Assign | ast.AugAssign | ast.AnnAssign,
+    param_names: set[str],
+    declared_global: set[str],
+    effects: set[str],
+) -> None:
+    targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+    for target in targets:
+        if not isinstance(target, ast.Attribute | ast.Subscript):
+            continue
+        root = _root_name(target)
+        if not root:
+            continue
+        if root in param_names:
+            effects.add("argument_mutation")
+        elif root in declared_global:
+            effects.add("global_state")
+
+
+def _record_call_effect(func: ast.expr, effects: set[str]) -> bool:
+    """Record effect for *func* and return True if the call is unresolved."""
+    if isinstance(func, ast.Name):
+        if func.id in _EFFECTFUL_CALLS:
+            effects.add(_EFFECTFUL_CALLS[func.id])
+            return False
+        return func.id not in _PURE_BUILTINS
+    if isinstance(func, ast.Attribute):
+        root = _root_name(func)
+        if root and root in _EFFECTFUL_MODULES:
+            effects.add(_EFFECTFUL_MODULES[root])
+            return False
+        return True
+    return True
+
+
 def _analyse_side_effects(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[tuple[str, ...], str]:
     """Return ``(side_effects, purity)`` for one function definition.
 
-    Detected effects:
-
-    * ``global_state`` / ``nonlocal_state`` -- ``global``/``nonlocal`` statements
-      and assignments to names declared in them
-    * ``argument_mutation`` -- assignment to an attribute or subscript of a
-      parameter, which mutates the caller's object
-    * ``io.*`` / ``process_control`` / ``concurrency`` / ``nondeterminism`` --
-      resolved via ``_EFFECTFUL_CALLS`` and ``_EFFECTFUL_MODULES``
-    * ``async_suspension`` -- ``await``, which yields control to a scheduler
-
-    Purity verdict:
-
-    * ``IMPURE`` -- at least one effect was positively identified
-    * ``PURE``   -- no effects, and every call resolved to a known-pure builtin
-    * ``UNKNOWN`` -- no effects found, but the body calls something this
-      analysis cannot resolve, so purity cannot be asserted either way
-
-    That third state is the point of the exercise: the previous implementation
-    had no way to say "not determined" and so asserted a purity value for every
-    function regardless of whether anything had been examined.
+    Purity verdict is three-valued: ``IMPURE``, ``PURE``, or ``UNKNOWN``.
     """
     effects: set[str] = set()
     unresolved_call = False
-
-    # Parameter names -- assignment into one of these mutates the caller's data.
-    args = node.args
-    param_names = {
-        a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)
-    }
-    if args.vararg:
-        param_names.add(args.vararg.arg)
-    if args.kwarg:
-        param_names.add(args.kwarg.arg)
-
+    param_names = _param_names(node)
     declared_global: set[str] = set()
 
     for child in ast.walk(node):
-        # Do not descend into nested function definitions: their effects belong
-        # to them, not to this function, unless this function calls them.
         if child is not node and isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-
         if isinstance(child, ast.Global):
             effects.add("global_state")
             declared_global.update(child.names)
@@ -465,40 +474,13 @@ def _analyse_side_effects(
         elif isinstance(child, ast.Await):
             effects.add("async_suspension")
         elif isinstance(child, ast.Assign | ast.AugAssign | ast.AnnAssign):
-            targets = child.targets if isinstance(child, ast.Assign) else [child.target]
-            for target in targets:
-                if isinstance(target, ast.Attribute | ast.Subscript):
-                    root = _root_name(target)
-                    if root and root in param_names:
-                        effects.add("argument_mutation")
-                    elif root and root not in param_names:
-                        # Mutating something that is neither a parameter nor a
-                        # local binding reaches outside this function.
-                        if root in declared_global:
-                            effects.add("global_state")
+            _record_assign_effects(child, param_names, declared_global, effects)
         elif isinstance(child, ast.Call):
-            func = child.func
-            if isinstance(func, ast.Name):
-                name = func.id
-                if name in _EFFECTFUL_CALLS:
-                    effects.add(_EFFECTFUL_CALLS[name])
-                elif name not in _PURE_BUILTINS:
-                    unresolved_call = True
-            elif isinstance(func, ast.Attribute):
-                root = _root_name(func)
-                if root and root in _EFFECTFUL_MODULES:
-                    effects.add(_EFFECTFUL_MODULES[root])
-                else:
-                    # A method call on an object of unknown provenance.
-                    unresolved_call = True
-            else:
-                unresolved_call = True
+            unresolved_call = _record_call_effect(child.func, effects) or unresolved_call
 
     if effects:
         return tuple(sorted(effects)), "IMPURE"
-    if unresolved_call:
-        return (), "UNKNOWN"
-    return (), "PURE"
+    return ((), "UNKNOWN") if unresolved_call else ((), "PURE")
 
 
 # ---------------------------------------------------------------------------

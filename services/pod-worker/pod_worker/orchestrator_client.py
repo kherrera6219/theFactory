@@ -167,29 +167,17 @@ async def emit_audit_event(
         )
 
 
-async def request(
+async def _send_with_retries(
+    wm: Any,
     method: str,
     path: str,
     *,
-    json_body: dict[str, Any] | None = None,
-    params: dict[str, Any] | None = None,
-    agent_id: str | None = None,
-    emit_audit: bool = True,
-) -> httpx.Response:
-    """Execute a retried HTTP request to the orchestrator with per-agent auth headers."""
-    if not path.startswith("/"):
-        raise ValueError("request path must start with '/'")
-    wm = _worker_main()
-    started_at = datetime.now(UTC).isoformat()
-    request_id = f"pod-{wm.POD_NAME}-{uuid.uuid4()}"
+    json_body: dict[str, Any] | None,
+    params: dict[str, Any] | None,
+    headers: dict[str, str],
+) -> tuple[httpx.Response | None, Exception | None]:
     last_response: httpx.Response | None = None
     last_error: Exception | None = None
-    api_key = wm._service_api_key_for_agent(agent_id)
-    headers = {"x-api-key": api_key, "x-request-id": request_id}
-    normalized_agent_id = wm._normalize_agent_id(agent_id)
-    if normalized_agent_id:
-        headers["x-agent-id"] = normalized_agent_id
-
     async with wm.httpx.AsyncClient(timeout=wm.REQUEST_TIMEOUT_SECONDS) as client:
         for attempt in range(1, wm.REQUEST_MAX_RETRIES + 1):
             try:
@@ -211,7 +199,32 @@ async def request(
                 last_error = exc
             if attempt < wm.REQUEST_MAX_RETRIES:
                 await asyncio.sleep(min(2**attempt * 0.5, 30.0))
+    return last_response, last_error
 
+
+async def request(
+    method: str,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    agent_id: str | None = None,
+    emit_audit: bool = True,
+) -> httpx.Response:
+    """Execute a retried HTTP request to the orchestrator with per-agent auth headers."""
+    if not path.startswith("/"):
+        raise ValueError("request path must start with '/'")
+    wm = _worker_main()
+    started_at = datetime.now(UTC).isoformat()
+    request_id = f"pod-{wm.POD_NAME}-{uuid.uuid4()}"
+    headers = {"x-api-key": wm._service_api_key_for_agent(agent_id), "x-request-id": request_id}
+    normalized_agent_id = wm._normalize_agent_id(agent_id)
+    if normalized_agent_id:
+        headers["x-agent-id"] = normalized_agent_id
+
+    last_response, last_error = await _send_with_retries(
+        wm, method, path, json_body=json_body, params=params, headers=headers
+    )
     if last_response is not None:
         if (
             emit_audit
@@ -339,6 +352,34 @@ async def mission_matches_agent_binding(mission_id: str, payload: dict[str, Any]
     return True
 
 
+def _collect_doc_context_parts(
+    records: list[Any],
+    language_key: str,
+    max_chunks: int,
+) -> list[str]:
+    context_parts: list[str] = []
+    repo_chunk_count = 0
+    for record in records:
+        content = record.get("content") if isinstance(record, dict) else None
+        if not isinstance(content, dict):
+            continue
+        combined_text = str(content.get("combined_text") or "").strip()
+        if not combined_text:
+            continue
+        kind = content.get("kind")
+        if kind == "bootstrap_documentation":
+            record_language = str(content.get("language") or "").strip().lower()
+            if not (language_key and record_language and record_language != language_key):
+                context_parts.append(combined_text)
+        elif kind == "repo_summary":
+            # Not language-filtered: describes the whole imported repo.
+            context_parts.append(combined_text)
+        elif kind == "repo_source_chunk" and repo_chunk_count < max_chunks:
+            context_parts.append(combined_text)
+            repo_chunk_count += 1
+    return context_parts
+
+
 async def fetch_doc_context(mission_id: str, language: str) -> str | None:
     """Retrieve bounded documentation and repository context for a specialist mission."""
     wm = _worker_main()
@@ -370,34 +411,12 @@ async def fetch_doc_context(mission_id: str, language: str) -> str | None:
     if not isinstance(records, list):
         return None
 
-    language_key = str(language or "").strip().lower()
-    context_parts: list[str] = []
-    repo_chunk_count = 0
-    max_chunks = int(wm._MAX_REPO_CHUNK_CONTEXT_RECORDS)
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        content = record.get("content")
-        if not isinstance(content, dict):
-            continue
-        kind = content.get("kind")
-        combined_text = str(content.get("combined_text") or "").strip()
-        if not combined_text:
-            continue
-        if kind == "bootstrap_documentation":
-            record_language = str(content.get("language") or "").strip().lower()
-            if language_key and record_language and record_language != language_key:
-                continue
-            context_parts.append(combined_text)
-        elif kind == "repo_summary":
-            # Not language-filtered: this describes the whole imported repo,
-            # not one language-specific doc, so every specialist working the
-            # mission should see it regardless of its own target language.
-            context_parts.append(combined_text)
-        elif kind == "repo_source_chunk" and repo_chunk_count < max_chunks:
-            context_parts.append(combined_text)
-            repo_chunk_count += 1
-    return "\n\n".join(context_parts) or None
+    parts = _collect_doc_context_parts(
+        records,
+        str(language or "").strip().lower(),
+        int(wm._MAX_REPO_CHUNK_CONTEXT_RECORDS),
+    )
+    return "\n\n".join(parts) or None
 
 
 async def handoff_refined_ir(mission_id: str, module: Any) -> None:

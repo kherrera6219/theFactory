@@ -41,59 +41,72 @@ _EXTERNAL_AUDIO_RE = re.compile(
 )
 
 
-def _find_browser_page_in_output(generated_output: dict[str, Any] | None) -> str | None:
-    if not isinstance(generated_output, dict):
-        return None
-    bundle = str(generated_output.get("generated_code") or generated_output.get("code") or "")
-    files = generated_output.get("files")
+def _collect_html_pages(generated_output: dict[str, Any]) -> list[str]:
     pages: list[str] = []
+    files = generated_output.get("files")
     if isinstance(files, list):
         for item in files:
             if isinstance(item, dict):
                 p = str(item.get("path") or "").strip().replace("\\", "/")
                 if p.lower().endswith(_HTML_EXTS):
                     pages.append(p)
+    bundle = str(generated_output.get("generated_code") or generated_output.get("code") or "")
     if not pages and bundle:
-        for match in re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle):
-            p = str(match.group(1)).strip().replace("\\", "/")
-            if p.lower().endswith(_HTML_EXTS):
-                pages.append(p)
+        pages = [
+            str(m.group(1)).strip().replace("\\", "/")
+            for m in re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle)
+            if str(m.group(1)).strip().lower().endswith(_HTML_EXTS)
+        ]
     if not pages:
         fn = str(generated_output.get("filename") or "").strip().replace("\\", "/")
         if fn.lower().endswith(_HTML_EXTS):
             pages.append(fn)
+    return pages
+
+
+def _find_browser_page_in_output(generated_output: dict[str, Any] | None) -> str | None:
+    if not isinstance(generated_output, dict):
+        return None
+    pages = _collect_html_pages(generated_output)
     if not pages:
         return None
     pages.sort(key=lambda p: (Path(p).name.lower() != "index.html", p.count("/"), p))
     return pages[0]
 
 
-def _extract_bundle_files(generated_output: dict[str, Any] | None) -> dict[str, str]:
+def _extract_files_list(raw_files: list[Any]) -> dict[str, str]:
     files_map: dict[str, str] = {}
+    for item in raw_files:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("path") or "").strip().replace("\\", "/").lstrip("/")
+        if path and ".." not in Path(path).parts:
+            files_map[path] = str(item.get("content") or "")
+    return files_map
+
+
+def _extract_bundle_files(generated_output: dict[str, Any] | None) -> dict[str, str]:
     if not isinstance(generated_output, dict):
-        return files_map
+        return {}
     raw_files = generated_output.get("files")
     if isinstance(raw_files, list):
-        for item in raw_files:
-            if isinstance(item, dict):
-                path = str(item.get("path") or "").strip().replace("\\", "/").lstrip("/")
-                if path and ".." not in Path(path).parts:
-                    files_map[path] = str(item.get("content") or "")
-    if files_map:
-        return files_map
+        files_map = _extract_files_list(raw_files)
+        if files_map:
+            return files_map
     bundle = str(generated_output.get("generated_code") or generated_output.get("code") or "")
-    if bundle:
-        parts = list(re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle))
-        if parts:
-            for idx, m in enumerate(parts):
-                path = str(m.group(1)).strip().replace("\\", "/").lstrip("/")
-                start = m.end()
-                end = parts[idx + 1].start() if idx + 1 < len(parts) else len(bundle)
-                if path and ".." not in Path(path).parts:
-                    files_map[path] = bundle[start:end].lstrip("\r\n")
-        else:
-            fn = str(generated_output.get("filename") or "index.html").strip().replace("\\", "/").lstrip("/")
-            files_map[fn] = bundle
+    if not bundle:
+        return {}
+    parts = list(re.finditer(r"(?m)^##\s*FILE\s+([^\r\n]+)$", bundle))
+    if not parts:
+        fn = str(generated_output.get("filename") or "index.html").strip().replace("\\", "/").lstrip("/")
+        return {fn: bundle}
+    files_map = {}
+    for idx, m in enumerate(parts):
+        path = str(m.group(1)).strip().replace("\\", "/").lstrip("/")
+        start = m.end()
+        end = parts[idx + 1].start() if idx + 1 < len(parts) else len(bundle)
+        if path and ".." not in Path(path).parts:
+            files_map[path] = bundle[start:end].lstrip("\r\n")
     return files_map
 
 
@@ -376,16 +389,152 @@ def _save_screenshots(
     return saved_paths, inline_items, object_refs
 
 
+def _eval_live_visual_metrics(
+    metrics: dict[str, Any],
+    static_audit: dict[str, Any],
+    modern: bool,
+    layout_defects: list[str],
+    journey_findings: list[str],
+    visual_upgrade_actions: list[str],
+) -> tuple[int, int]:
+    visual_delta = 0
+    journey_delta = 0
+    overflow = int(metrics.get("overflowPx") or 0)
+    if overflow > 32:
+        layout_defects.append(f"Horizontal overflow of {overflow}px at 1280x800 viewport.")
+        visual_delta -= 20
+        visual_upgrade_actions.append("Constrain layout width to 100% / max-width: 100vw and fix overflowing containers.")
+    elif overflow > 4:
+        layout_defects.append(f"Minor horizontal overflow of {overflow}px at 1280x800.")
+        visual_delta -= 6
+    if clipped := metrics.get("clippedButtons") or []:
+        layout_defects.append(f"Clipped buttons outside viewport: {', '.join(str(c) for c in clipped[:4])}.")
+        visual_delta -= 15
+        visual_upgrade_actions.append("Reposition or wrap HUD/header buttons so all controls fit cleanly inside 1280x800.")
+    if low_contrast := metrics.get("lowContrastControls") or []:
+        layout_defects.append(f"Low-contrast form/button controls (<3:1): {', '.join(str(c) for c in low_contrast[:5])}.")
+        visual_delta -= min(25, 6 * len(low_contrast))
+        visual_upgrade_actions.append(
+            "Ensure inputs, textareas, selects, radio cards, and buttons explicitly set matching dark/light background and foreground colors with WCAG contrast >= 4.5:1."
+        )
+    visual_delta += _eval_live_canvas_and_errors(metrics, modern, layout_defects, visual_upgrade_actions)
+    journey_delta += _eval_live_journey_metrics(metrics, static_audit, journey_findings)
+    return visual_delta, journey_delta
+
+
+def _eval_live_canvas_and_errors(
+    metrics: dict[str, Any],
+    modern: bool,
+    layout_defects: list[str],
+    visual_upgrade_actions: list[str],
+) -> int:
+    delta = 0
+    canvas_count = int(metrics.get("canvasCount") or 0)
+    if canvas_count > 0 and not metrics.get("canvasNonBlank"):
+        layout_defects.append("Canvas element rendered blank (<=2 distinct colors sampled).")
+        delta -= 35
+        visual_upgrade_actions.append("Ensure canvas initializes immediately and renders visible layered scene/sprites.")
+    elif canvas_count > 0 and int(metrics.get("distinctColors") or 0) < 8 and modern:
+        delta -= 16
+        visual_upgrade_actions.append("Upgrade flat low-color canvas graphics with multi-stop gradients, shaded tiles/sprites, lighting, and particles.")
+    if page_errors := metrics.get("pageErrors"):
+        layout_defects.append(f"Uncaught page errors during render: {page_errors[0]}")
+        delta -= 25
+    return delta
+
+
+def _eval_live_journey_metrics(
+    metrics: dict[str, Any],
+    static_audit: dict[str, Any],
+    journey_findings: list[str],
+) -> int:
+    delta = 0
+    if console_errs := metrics.get("consoleErrors") or []:
+        journey_findings.append(f"Console error(s) during live sweep: {str(console_errs[0])[:160]}")
+        delta -= min(20, 8 * len(console_errs))
+    if dead_clicks := metrics.get("deadClicks") or []:
+        journey_findings.append(f"Dead/errored UI control(s) during live sweep: {', '.join(str(d) for d in dead_clicks[:4])}.")
+        delta -= 25
+    elif metrics.get("clickedLabels") and not metrics.get("journeyChanged"):
+        journey_findings.append("Clicking primary CTA did not visibly update DOM/canvas state.")
+        delta -= 25
+    elif not metrics.get("clickedLabels") and static_audit.get("has_canvas"):
+        journey_findings.append("No visible Start/Play CTA detected for initial user journey entry.")
+        delta -= 12
+    return delta
+
+
+def _eval_static_visual_metrics(
+    static_audit: dict[str, Any],
+    layout_defects: list[str],
+    journey_findings: list[str],
+    visual_upgrade_actions: list[str],
+) -> tuple[int, int]:
+    visual_delta = 0
+    journey_delta = 0
+    if not static_audit.get("has_gradients"):
+        visual_delta -= 10
+        visual_upgrade_actions.append("Add layered gradients and depth/surface contrast tokens instead of flat fills.")
+    if not static_audit.get("has_shadows_or_glow"):
+        visual_delta -= 6
+        visual_upgrade_actions.append("Add subtle elevation shadows/glows and rim lighting for modern visual polish.")
+    if not static_audit.get("has_responsive_meta"):
+        layout_defects.append("Missing responsive viewport meta tag.")
+        visual_delta -= 8
+    if static_audit.get("has_canvas") and not static_audit.get("has_cta"):
+        journey_findings.append("Game/canvas app lacks an explicit Start/Play onboarding button.")
+        journey_delta -= 10
+    return visual_delta, journey_delta
+
+
+def _eval_audio_verdict(
+    needs_audio: bool,
+    audio: dict[str, Any],
+    static_audio: dict[str, Any],
+    audio_findings: list[str],
+    visual_upgrade_actions: list[str],
+) -> str:
+    if not needs_audio:
+        return "NOT_APPLICABLE"
+    audio_verdict = "NOT_APPLICABLE"
+    has_engine = int(audio.get("contexts") or 0) > 0 or int(static_audio.get("contexts") or 0) > 0
+    has_mute = bool(audio.get("muteControlDetected") or static_audio.get("muteControlDetected"))
+    if ext_urls := static_audio.get("externalAudioUrls") or []:
+        audio_findings.append(f"External audio URLs fail offline: {', '.join(ext_urls[:2])}.")
+        audio_verdict = "WARN"
+    if not has_engine:
+        audio_findings.append("Missing procedural Web Audio API engine (no AudioContext / SFX synthesis detected).")
+        visual_upgrade_actions.append("Add a dedicated zero-dependency Web Audio module synthesizing SFX and looping music offline.")
+        return "MISSING"
+    if not has_mute:
+        audio_findings.append("Missing visible audio Mute/Volume control in HUD.")
+        visual_upgrade_actions.append("Add accessible HUD Mute / Volume controls persisted in localStorage.")
+        return "WARN"
+    return "PASS" if audio_verdict == "NOT_APPLICABLE" else audio_verdict
+
+
+def _grade_visual_score(visual_score: int) -> str:
+    if visual_score >= 85:
+        return "modern_studio"
+    if visual_score >= 70:
+        return "polished"
+    return "basic" if visual_score >= 50 else "poor"
+
+
 def _deterministic_evaluation(
     *,
     telemetry: dict[str, Any],
     visual_brief: dict[str, Any] | None,
     audio_brief: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    metrics = telemetry.get("metrics") if isinstance(telemetry.get("metrics"), dict) else {}
-    static_audit = telemetry.get("static_audit") if isinstance(telemetry.get("static_audit"), dict) else {}
-    audio = telemetry.get("audio") if isinstance(telemetry.get("audio"), dict) else {}
-    static_audio = static_audit.get("audio") if isinstance(static_audit.get("audio"), dict) else {}
+    raw_metrics = telemetry.get("metrics")
+    metrics: dict[str, Any] = raw_metrics if isinstance(raw_metrics, dict) else {}
+    raw_static_audit = telemetry.get("static_audit")
+    static_audit: dict[str, Any] = raw_static_audit if isinstance(raw_static_audit, dict) else {}
+    raw_audio = telemetry.get("audio")
+    audio: dict[str, Any] = raw_audio if isinstance(raw_audio, dict) else {}
+    raw_static_audio = static_audit.get("audio")
+    static_audio: dict[str, Any] = raw_static_audio if isinstance(raw_static_audio, dict) else {}
     modern = bool((visual_brief or {}).get("modern_redesign_requested"))
     needs_audio = isinstance(audio_brief, dict) and bool(audio_brief)
 
@@ -393,106 +542,17 @@ def _deterministic_evaluation(
     journey_findings: list[str] = []
     visual_upgrade_actions: list[str] = []
     audio_findings: list[str] = []
-
-    visual_score = 72
-    ux_journey_score = 74
-
-    if telemetry.get("capture_mode") == "chromium_live":
-        overflow = int(metrics.get("overflowPx") or 0)
-        if overflow > 32:
-            layout_defects.append(f"Horizontal overflow of {overflow}px at 1280x800 viewport.")
-            visual_score -= 20
-            visual_upgrade_actions.append("Constrain layout width to 100% / max-width: 100vw and fix overflowing containers.")
-        elif overflow > 4:
-            layout_defects.append(f"Minor horizontal overflow of {overflow}px at 1280x800.")
-            visual_score -= 6
-        clipped = metrics.get("clippedButtons") or []
-        if clipped:
-            layout_defects.append(f"Clipped buttons outside viewport: {', '.join(str(c) for c in clipped[:4])}.")
-            visual_score -= 15
-            visual_upgrade_actions.append("Reposition or wrap HUD/header buttons so all controls fit cleanly inside 1280x800.")
-        low_contrast = metrics.get("lowContrastControls") or []
-        if low_contrast:
-            layout_defects.append(
-                f"Low-contrast form/button controls (<3:1): {', '.join(str(c) for c in low_contrast[:5])}."
-            )
-            visual_score -= min(25, 6 * len(low_contrast))
-            visual_upgrade_actions.append(
-                "Ensure inputs, textareas, selects, radio cards, and buttons explicitly set matching dark/light background and foreground colors with WCAG contrast >= 4.5:1."
-            )
-        canvas_count = int(metrics.get("canvasCount") or 0)
-        if canvas_count > 0 and not metrics.get("canvasNonBlank"):
-            layout_defects.append("Canvas element rendered blank (<=2 distinct colors sampled).")
-            visual_score -= 35
-            visual_upgrade_actions.append("Ensure canvas initializes immediately and renders visible layered scene/sprites.")
-        elif canvas_count > 0 and int(metrics.get("distinctColors") or 0) < 8 and modern:
-            visual_score -= 16
-            visual_upgrade_actions.append("Upgrade flat low-color canvas graphics with multi-stop gradients, shaded tiles/sprites, lighting, and particles.")
-        if metrics.get("pageErrors"):
-            layout_defects.append(f"Uncaught page errors during render: {metrics['pageErrors'][0]}")
-            visual_score -= 25
-        console_errs = metrics.get("consoleErrors") or []
-        if console_errs:
-            journey_findings.append(f"Console error(s) during live sweep: {str(console_errs[0])[:160]}")
-            ux_journey_score -= min(20, 8 * len(console_errs))
-        dead_clicks = metrics.get("deadClicks") or []
-        if dead_clicks:
-            journey_findings.append(
-                f"Dead/errored UI control(s) during live sweep: {', '.join(str(d) for d in dead_clicks[:4])}."
-            )
-            ux_journey_score -= 25
-        elif metrics.get("clickedLabels") and not metrics.get("journeyChanged"):
-            journey_findings.append("Clicking primary CTA did not visibly update DOM/canvas state.")
-            ux_journey_score -= 25
-        elif not metrics.get("clickedLabels") and static_audit.get("has_canvas"):
-            journey_findings.append("No visible Start/Play CTA detected for initial user journey entry.")
-            ux_journey_score -= 12
-    else:
-        if not static_audit.get("has_gradients"):
-            visual_score -= 10
-            visual_upgrade_actions.append("Add layered gradients and depth/surface contrast tokens instead of flat fills.")
-        if not static_audit.get("has_shadows_or_glow"):
-            visual_score -= 6
-            visual_upgrade_actions.append("Add subtle elevation shadows/glows and rim lighting for modern visual polish.")
-        if not static_audit.get("has_responsive_meta"):
-            layout_defects.append("Missing responsive viewport meta tag.")
-            visual_score -= 8
-        if static_audit.get("has_canvas") and not static_audit.get("has_cta"):
-            journey_findings.append("Game/canvas app lacks an explicit Start/Play onboarding button.")
-            ux_journey_score -= 10
-
-    audio_verdict = "NOT_APPLICABLE"
-    if needs_audio:
-        has_engine = int(audio.get("contexts") or 0) > 0 or int(static_audio.get("contexts") or 0) > 0
-        has_mute = bool(audio.get("muteControlDetected") or static_audio.get("muteControlDetected"))
-        ext_urls = static_audio.get("externalAudioUrls") or []
-        if ext_urls:
-            audio_findings.append(f"External audio URLs fail offline: {', '.join(ext_urls[:2])}.")
-            audio_verdict = "WARN"
-        if not has_engine:
-            audio_findings.append("Missing procedural Web Audio API engine (no AudioContext / SFX synthesis detected).")
-            audio_verdict = "MISSING"
-            visual_upgrade_actions.append("Add a dedicated zero-dependency Web Audio module synthesizing SFX and looping music offline.")
-        elif not has_mute:
-            audio_findings.append("Missing visible audio Mute/Volume control in HUD.")
-            audio_verdict = "WARN"
-            visual_upgrade_actions.append("Add accessible HUD Mute / Volume controls persisted in localStorage.")
-        elif audio_verdict == "NOT_APPLICABLE":
-            audio_verdict = "PASS"
-
-    visual_score = max(0, min(100, visual_score))
-    ux_journey_score = max(0, min(100, ux_journey_score))
-    if visual_score >= 85:
-        grade = "modern_studio"
-    elif visual_score >= 70:
-        grade = "polished"
-    elif visual_score >= 50:
-        grade = "basic"
-    else:
-        grade = "poor"
-
+    is_live = telemetry.get("capture_mode") == "chromium_live"
+    v_delta, j_delta = (
+        _eval_live_visual_metrics(metrics, static_audit, modern, layout_defects, journey_findings, visual_upgrade_actions)
+        if is_live
+        else _eval_static_visual_metrics(static_audit, layout_defects, journey_findings, visual_upgrade_actions)
+    )
+    audio_verdict = _eval_audio_verdict(needs_audio, audio, static_audio, audio_findings, visual_upgrade_actions)
+    visual_score = max(0, min(100, 72 + v_delta))
+    ux_journey_score = max(0, min(100, 74 + j_delta))
     needs_repair = bool(
-        (telemetry.get("capture_mode") == "chromium_live" and int(metrics.get("canvasCount") or 0) > 0 and not metrics.get("canvasNonBlank"))
+        (is_live and int(metrics.get("canvasCount") or 0) > 0 and not metrics.get("canvasNonBlank"))
         or (int(metrics.get("overflowPx") or 0) > 32)
         or bool(metrics.get("pageErrors"))
         or bool(metrics.get("consoleErrors"))
@@ -502,12 +562,11 @@ def _deterministic_evaluation(
         or (ux_journey_score < 70)
     )
     verdict = "FAIL" if needs_repair and visual_score < 50 else ("WARN" if (needs_repair or layout_defects or audio_findings) else "PASS")
-
     return {
         "verdict": verdict,
         "visual_score": visual_score,
         "ux_journey_score": ux_journey_score,
-        "modernity_grade": grade,
+        "modernity_grade": _grade_visual_score(visual_score),
         "layout_defects": layout_defects,
         "journey_findings": journey_findings,
         "visual_upgrade_actions": visual_upgrade_actions,
@@ -528,9 +587,11 @@ async def review_visual_and_audio_quality(
     settings: Any = None,
 ) -> dict[str, Any]:
     """Grade screenshots, UX journeys, and audio telemetry via AGENT-42-DESIGNER."""
+    raw_screenshots = telemetry.get("screenshots")
+    screenshots: list[Any] = raw_screenshots if isinstance(raw_screenshots, list) else []
     saved_paths, inline_images, object_refs = await asyncio.to_thread(
         _save_screenshots,
-        telemetry.get("screenshots") if isinstance(telemetry.get("screenshots"), list) else [],
+        screenshots,
         output_dir=output_dir,
         mission_id=mission_id,
         settings=settings,
@@ -620,7 +681,8 @@ async def review_visual_and_audio_quality(
         except Exception as exc:
             LOGGER.warning("AGENT-42-DESIGNER vision critique fallback for %s: %s", mission_id, exc)
 
-    audio = telemetry.get("audio") if isinstance(telemetry.get("audio"), dict) else {}
+    raw_audio_out = telemetry.get("audio")
+    audio: dict[str, Any] = raw_audio_out if isinstance(raw_audio_out, dict) else {}
     return {
         "schema_version": VISUAL_QC_SCHEMA_VERSION,
         "mission_id": mission_id,

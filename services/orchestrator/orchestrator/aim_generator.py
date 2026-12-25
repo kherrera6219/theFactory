@@ -605,10 +605,10 @@ def generate_workspace_aim(
         else (load_workspace_index(ws) or index_workspace(ws, settings=settings))
     )
     files = list(idx.get("files") or [])
-    symbol_graph = idx.get("symbol_graph") if isinstance(idx.get("symbol_graph"), dict) else {}
-    test_discovery = (
-        idx.get("test_discovery") if isinstance(idx.get("test_discovery"), dict) else {}
-    )
+    raw_symbol_graph = idx.get("symbol_graph")
+    symbol_graph: dict[str, Any] = raw_symbol_graph if isinstance(raw_symbol_graph, dict) else {}
+    raw_test_discovery = idx.get("test_discovery")
+    test_discovery: dict[str, Any] = raw_test_discovery if isinstance(raw_test_discovery, dict) else {}
     deps_inventory = list(idx.get("dependency_inventory") or [])
     detected_languages = list(test_discovery.get("detected_languages") or [])
     if not detected_languages:

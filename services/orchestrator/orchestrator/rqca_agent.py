@@ -91,6 +91,7 @@ from .rqca_sandbox_commands import (  # noqa: F401
     _browser_page_in_bundle,
     _build_rqca_compose_yml,
     _bundle_tree_files,
+    _clamp_sandbox_limits,
     _default_run_command,
     _extract_stubbed_deps_from_stderr,
     _fixture_content,
@@ -400,6 +401,163 @@ async def run_runtime_qc(
     return report
 
 
+def _extract_provisioning_manifest(
+    generated_output: dict[str, Any], testdata_manifest: dict[str, Any]
+) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
+    prov_manifest: Mapping[str, Any] | None = None
+    if isinstance(generated_output.get("provisioning_manifest"), Mapping):
+        prov_manifest = generated_output["provisioning_manifest"]
+    elif isinstance(testdata_manifest.get("provisioning_manifest"), Mapping):
+        prov_manifest = testdata_manifest["provisioning_manifest"]
+    if prov_manifest is not None and "provisioning_manifest" not in testdata_manifest:
+        testdata_manifest = {**testdata_manifest, "provisioning_manifest": dict(prov_manifest)}
+    return prov_manifest, testdata_manifest
+
+
+def _prepare_runtime_manifest(
+    *,
+    mission_id: str,
+    filename: str,
+    normalized_language: str,
+    generated_output: dict[str, Any],
+    code: str,
+    bundle_siblings: dict[str, str],
+    bundle_tree: dict[str, str],
+    testdata_manifest: dict[str, Any],
+    integration_tests: dict[str, Any] | None,
+    prov_manifest: Mapping[str, Any] | None,
+    settings: Any,
+    artifact_smoke: dict[str, Any],
+) -> tuple[dict[str, Any], str] | dict[str, Any]:
+    bundle_raw = str(generated_output.get("generated_code") or "")
+    filtered_deps = strip_local_bundle_dependencies(generated_output.get("dependencies"), bundle_raw)
+    declared_deps, test_only_deps = _split_test_dependencies(normalized_language, filtered_deps, code)
+    artifact_class = _classify_artifact(
+        dependencies=declared_deps,
+        generated_code=code,
+        generated_output=generated_output if isinstance(generated_output, dict) else None,
+    )
+    test_code = str((integration_tests or {}).get("test_code") or "")
+    unavailable_test_deps = [
+        dep for dep in _unmet_dependencies(normalized_language, test_only_deps, provisioning_manifest=prov_manifest)
+        if not _vendored_framework_satisfies(normalized_language, dep, settings)
+    ]
+    if unavailable_test_deps and test_code.strip():
+        testdata_manifest = {
+            **testdata_manifest,
+            "tests_not_run_reason": (
+                "generated tests need test frameworks the offline sandbox image does "
+                f"not provide: {', '.join(sorted(unavailable_test_deps))}"
+            ),
+        }
+        test_code = ""
+    test_filename = _test_filename_for_language(filename, normalized_language) if test_code.strip() else ""
+    if normalized_language in {"c", "cpp", "c++"} and _has_makefile_test_target(bundle_tree, bundle_siblings):
+        testdata_manifest = {
+            **testdata_manifest,
+            "base_image": testdata_manifest.get("base_image")
+            or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image"),
+            "run_command": "mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && cd /tmp/work && make test",
+            "verified_scope": f"{normalized_language}-tests",
+            "makefile_test": True,
+        }
+    test_command = (
+        str(testdata_manifest["run_command"])
+        if testdata_manifest.get("makefile_test")
+        else _resolve_test_command(
+            filename=filename, test_filename=test_filename, language=normalized_language, settings=settings
+        )
+    )
+    resolved = _apply_artifact_class_or_deps(
+        mission_id=mission_id,
+        filename=filename,
+        normalized_language=normalized_language,
+        artifact_class=artifact_class,
+        declared_dependencies=declared_deps,
+        test_command=test_command,
+        prov_manifest=prov_manifest,
+        testdata_manifest=testdata_manifest,
+        artifact_smoke=artifact_smoke,
+    )
+    if "verdict" in resolved:
+        return resolved
+    return resolved, test_code
+
+
+def _apply_artifact_class_or_deps(
+    *,
+    mission_id: str,
+    filename: str,
+    normalized_language: str,
+    artifact_class: str,
+    declared_dependencies: list[str],
+    test_command: str | None,
+    prov_manifest: Mapping[str, Any] | None,
+    testdata_manifest: dict[str, Any],
+    artifact_smoke: dict[str, Any],
+) -> dict[str, Any]:
+    syntax_command = _SYNTAX_ONLY_COMMANDS.get(normalized_language)
+    base_image = testdata_manifest.get("base_image") or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image")
+    if artifact_class in {"gui", "library", "server", "interactive"}:
+        if test_command:
+            return {
+                **testdata_manifest,
+                "base_image": base_image,
+                "run_command": test_command,
+                "verified_scope": f"{normalized_language}-tests",
+                "artifact_class": artifact_class,
+            }
+        if syntax_command:
+            return {
+                **testdata_manifest,
+                "base_image": base_image,
+                "run_command": syntax_command.format(filename=filename),
+                "install_commands": [],
+                "verified_scope": f"{normalized_language}-syntax-only",
+                "artifact_class": artifact_class,
+            }
+        return _dry_run_report(
+            mission_id=mission_id,
+            language=normalized_language,
+            filename=filename,
+            testdata_manifest=testdata_manifest,
+            reason=f"{artifact_class} artifact cannot be executed to completion in this sandbox",
+            artifact_smoke=artifact_smoke,
+        )
+    unmet = _unmet_dependencies(normalized_language, declared_dependencies, provisioning_manifest=prov_manifest)
+    if not unmet:
+        return testdata_manifest
+    unmet_reasons = classify_unmet_dependencies(normalized_language, unmet, provisioning_manifest=prov_manifest)
+    formatted = ", ".join(f"{n} ({unmet_reasons.get(n, 'not_in_registry')})" for n in sorted(unmet))
+    return _dry_run_report(
+        mission_id=mission_id,
+        language=normalized_language,
+        filename=filename,
+        testdata_manifest=testdata_manifest,
+        reason=f"artifact requires dependencies that cannot be installed in an offline sandbox: {formatted}",
+        artifact_smoke=artifact_smoke,
+        unmet_dependency_reasons=unmet_reasons,
+    )
+
+
+def _apply_runtime_defaults(
+    manifest: dict[str, Any], generated_output: dict[str, Any], filename: str, language: str
+) -> dict[str, Any]:
+    derived_args = _invocation_from_usage_example(generated_output.get("usage_example"), filename)
+    if derived_args and not manifest.get("invocation_args"):
+        manifest = {**manifest, "invocation_args": derived_args}
+    runtime = _LANGUAGE_RUNTIMES.get(language)
+    if runtime is None:
+        return manifest
+    out = {**manifest}
+    out.setdefault("base_image", runtime["base_image"])
+    out.setdefault("run_command", runtime["run_command"].format(filename=filename, stem=Path(filename).stem))
+    for carried in ("failure_patterns", "runtime_substitute", "verified_scope"):
+        if runtime.get(carried) is not None:
+            out.setdefault(carried, runtime[carried])
+    return out
+
+
 async def _run_runtime_qc_core(
     *,
     mission_id: str,
@@ -411,218 +569,184 @@ async def _run_runtime_qc_core(
 ) -> dict[str, Any]:
     normalized_language = str(language or generated_output.get("language") or "python").lower()
     filename = str(generated_output.get("filename") or f"output.{normalized_language}")
-    code, bundle_siblings = _unbundle_source(
-        str(generated_output.get("generated_code") or ""), filename
-    )
-    bundle_tree = _bundle_tree_files(str(generated_output.get("generated_code") or ""))
+    raw_bundle = str(generated_output.get("generated_code") or "")
+    code, bundle_siblings = _unbundle_source(raw_bundle, filename)
+    bundle_tree = _bundle_tree_files(raw_bundle)
     if not code.strip():
         return _skipped_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
+            mission_id=mission_id, language=normalized_language, filename=filename,
             reason="No generated code artifact to execute.",
         )
     artifact_smoke = await _build_artifact_smoke_report(
-        code=code,
-        filename=filename,
-        language=normalized_language,
-        settings=settings,
+        code=code, filename=filename, language=normalized_language, settings=settings
     )
     if artifact_smoke.get("verdict") in {"FAIL", "TIMEOUT"}:
         return _artifact_smoke_failure_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
-            artifact_smoke=artifact_smoke,
-        )
-    if _artifact_kind(filename, normalized_language) == "html":
-        return _dry_run_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
-            testdata_manifest=testdata_manifest,
-            reason="HTML browser smoke unavailable in orchestrator runtime.",
-            artifact_smoke=artifact_smoke,
-        )
-    if normalized_language not in _ALL_LIVE_LANGUAGES:
-        return _dry_run_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
-            testdata_manifest=testdata_manifest,
-            reason=f"Live execution not supported for {normalized_language}.",
-            artifact_smoke=artifact_smoke,
+            mission_id=mission_id, language=normalized_language, filename=filename, artifact_smoke=artifact_smoke
         )
     docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
-    if not await _check_docker_available(docker_bin):
-        return _dry_run_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
-            testdata_manifest=testdata_manifest,
-            reason="Docker not available.",
-            artifact_smoke=artifact_smoke,
-        )
-    prov_manifest: Mapping[str, Any] | None = None
-    if isinstance(generated_output.get("provisioning_manifest"), Mapping):
-        prov_manifest = generated_output["provisioning_manifest"]
-    elif isinstance(testdata_manifest.get("provisioning_manifest"), Mapping):
-        prov_manifest = testdata_manifest["provisioning_manifest"]
-    if prov_manifest is not None and "provisioning_manifest" not in testdata_manifest:
-        testdata_manifest = {**testdata_manifest, "provisioning_manifest": dict(prov_manifest)}
-
-    bundle_raw = str(generated_output.get("generated_code") or "")
-    filtered_deps = strip_local_bundle_dependencies(
-        generated_output.get("dependencies"), bundle_raw
-    )
-    declared_dependencies, test_only_dependencies = _split_test_dependencies(
-        normalized_language, filtered_deps, code
-    )
-    artifact_class = _classify_artifact(
-        dependencies=declared_dependencies,
-        generated_code=code,
-        generated_output=generated_output if isinstance(generated_output, dict) else None,
-    )
-    test_code = str((integration_tests or {}).get("test_code") or "")
-    unavailable_test_dependencies = [
-        dependency
-        for dependency in _unmet_dependencies(
-            normalized_language,
-            test_only_dependencies,
-            provisioning_manifest=prov_manifest,
-        )
-        if not _vendored_framework_satisfies(normalized_language, dependency, settings)
-    ]
-    if unavailable_test_dependencies and test_code.strip():
-        testdata_manifest = {
-            **testdata_manifest,
-            "tests_not_run_reason": (
-                "generated tests need test frameworks the offline sandbox image does "
-                f"not provide: {', '.join(sorted(unavailable_test_dependencies))}"
-            ),
-        }
-        test_code = ""
-    test_filename = (
-        _test_filename_for_language(filename, normalized_language)
-        if test_code.strip()
+    dry_reason = (
+        "HTML browser smoke unavailable in orchestrator runtime."
+        if _artifact_kind(filename, normalized_language) == "html"
+        else f"Live execution not supported for {normalized_language}."
+        if normalized_language not in _ALL_LIVE_LANGUAGES
+        else "Docker not available."
+        if not await _check_docker_available(docker_bin)
         else ""
     )
-    if normalized_language in {"c", "cpp", "c++"} and _has_makefile_test_target(
-        bundle_tree, bundle_siblings
-    ):
-        testdata_manifest = {
-            **testdata_manifest,
-            "base_image": testdata_manifest.get("base_image")
-            or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image"),
-            "run_command": (
-                "mkdir -p /tmp/work && cp -R /workspace/. /tmp/work/ && cd /tmp/work && make test"
-            ),
-            "verified_scope": f"{normalized_language}-tests",
-            "makefile_test": True,
-        }
-    test_command = (
-        str(testdata_manifest["run_command"])
-        if testdata_manifest.get("makefile_test")
-        else _resolve_test_command(
-            filename=filename,
-            test_filename=test_filename,
-            language=normalized_language,
-            settings=settings,
-        )
-    )
-    syntax_command = _SYNTAX_ONLY_COMMANDS.get(normalized_language)
-    if artifact_class in {"gui", "library", "server", "interactive"}:
-        if test_command:
-            testdata_manifest = {
-                **testdata_manifest,
-                "base_image": testdata_manifest.get("base_image")
-                or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image"),
-                "run_command": test_command,
-                "verified_scope": f"{normalized_language}-tests",
-                "artifact_class": artifact_class,
-            }
-        elif syntax_command:
-            testdata_manifest = {
-                **testdata_manifest,
-                "base_image": testdata_manifest.get("base_image")
-                or (_LANGUAGE_RUNTIMES.get(normalized_language) or {}).get("base_image"),
-                "run_command": syntax_command.format(filename=filename),
-                "install_commands": [],
-                "verified_scope": f"{normalized_language}-syntax-only",
-                "artifact_class": artifact_class,
-            }
-        else:
-            return _dry_run_report(
-                mission_id=mission_id,
-                language=normalized_language,
-                filename=filename,
-                testdata_manifest=testdata_manifest,
-                reason=(
-                    f"{artifact_class} artifact cannot be executed to completion "
-                    "in this sandbox"
-                ),
-                artifact_smoke=artifact_smoke,
-            )
-
-    elif unmet := _unmet_dependencies(
-        normalized_language,
-        declared_dependencies,
-        provisioning_manifest=prov_manifest,
-    ):
-        unmet_reasons = classify_unmet_dependencies(
-            normalized_language,
-            unmet,
-            provisioning_manifest=prov_manifest,
-        )
-        formatted = ", ".join(
-            f"{name} ({unmet_reasons.get(name, 'not_in_registry')})"
-            for name in sorted(unmet)
-        )
+    if dry_reason:
         return _dry_run_report(
-            mission_id=mission_id,
-            language=normalized_language,
-            filename=filename,
-            testdata_manifest=testdata_manifest,
-            reason=(
-                "artifact requires dependencies that cannot be installed in an "
-                f"offline sandbox: {formatted}"
-            ),
-            artifact_smoke=artifact_smoke,
-            unmet_dependency_reasons=unmet_reasons,
+            mission_id=mission_id, language=normalized_language, filename=filename,
+            testdata_manifest=testdata_manifest, reason=dry_reason, artifact_smoke=artifact_smoke,
         )
-
-    derived_args = _invocation_from_usage_example(
-        generated_output.get("usage_example"), filename
+    prov_manifest, testdata_manifest = _extract_provisioning_manifest(generated_output, testdata_manifest)
+    prepared = _prepare_runtime_manifest(
+        mission_id=mission_id, filename=filename, normalized_language=normalized_language,
+        generated_output=generated_output, code=code, bundle_siblings=bundle_siblings,
+        bundle_tree=bundle_tree, testdata_manifest=testdata_manifest,
+        integration_tests=integration_tests, prov_manifest=prov_manifest,
+        settings=settings, artifact_smoke=artifact_smoke,
     )
-    if derived_args and not testdata_manifest.get("invocation_args"):
-        testdata_manifest = {**testdata_manifest, "invocation_args": derived_args}
-
-    runtime = _LANGUAGE_RUNTIMES.get(normalized_language)
-    if runtime is not None:
-        stem = Path(filename).stem
-        testdata_manifest = {**testdata_manifest}
-        testdata_manifest.setdefault("base_image", runtime["base_image"])
-        testdata_manifest.setdefault(
-            "run_command", runtime["run_command"].format(filename=filename, stem=stem)
-        )
-        for carried in ("failure_patterns", "runtime_substitute", "verified_scope"):
-            if runtime.get(carried) is not None:
-                testdata_manifest.setdefault(carried, runtime[carried])
-
+    if isinstance(prepared, dict):
+        return prepared
+    testdata_manifest, test_code = prepared
+    testdata_manifest = _apply_runtime_defaults(testdata_manifest, generated_output, filename, normalized_language)
     result = await _execute_in_sandbox(
-        docker_bin=docker_bin,
-        mission_id=mission_id,
-        filename=filename,
-        code=code,
-        test_code=test_code,
-        testdata_manifest=testdata_manifest,
-        language=normalized_language,
-        settings=settings,
-        bundle_siblings=bundle_siblings,
-        bundle_tree=bundle_tree,
+        docker_bin=docker_bin, mission_id=mission_id, filename=filename, code=code,
+        test_code=test_code, testdata_manifest=testdata_manifest, language=normalized_language,
+        settings=settings, bundle_siblings=bundle_siblings, bundle_tree=bundle_tree,
     )
     result["artifact_smoke"] = artifact_smoke
     return result
+
+
+async def _run_compose_execution(
+    *,
+    docker_bin: str,
+    mission_id: str,
+    filename: str,
+    tmpdir: str,
+    workspace: Path,
+    language: str,
+    testdata_manifest: dict[str, Any],
+    run_command: str,
+    timeout: int,
+    memory_mb: int,
+) -> Any:
+    raw_services = testdata_manifest.get("services") or []
+    services_with_command = [
+        {**svc, "command": run_command} if idx == 0 and isinstance(svc, dict) and not svc.get("command") else svc
+        for idx, svc in enumerate(raw_services)
+    ]
+    compose_yml = _build_rqca_compose_yml(
+        mission_id=mission_id, filename=filename, code_tmpdir=tmpdir,
+        testdata_manifest={**testdata_manifest, "services": services_with_command},
+    )
+    compose_file = workspace / "docker-compose.rqca.yml"
+    compose_file.write_text(compose_yml, encoding="utf-8")
+    runner_name = (
+        _safe_service_name(services_with_command[0].get("name") if isinstance(services_with_command[0], dict) else None, "svc0")
+        if services_with_command else "svc0"
+    )
+    return await run_compose_in_sandbox(
+        docker_bin=docker_bin, compose_file=compose_file, runner_service=runner_name,
+        timeout_seconds=timeout, memory_mb=memory_mb,
+    )
+
+
+async def _run_single_container_execution(
+    *,
+    docker_bin: str,
+    workspace: Path,
+    tmpdir: str,
+    base_image: str,
+    run_command: str,
+    install_commands: list[str],
+    invocation_args: list[str],
+    tests_selected: bool,
+    timeout: int,
+    memory_mb: int,
+    testdata_manifest: dict[str, Any],
+) -> Any:
+    (workspace / "install.sh").write_text("#!/bin/sh\nset -e\n" + "\n".join(install_commands), encoding="utf-8")
+    invoked = (
+        run_command + " " + " ".join(shlex.quote(arg) for arg in invocation_args)
+        if invocation_args and not tests_selected else run_command
+    )
+    full_command = f"sh /workspace/install.sh && {invoked}" if install_commands else invoked
+    sandbox_kwargs: dict[str, Any] = {
+        "docker_bin": docker_bin, "workspace_dir": tmpdir, "base_image": base_image,
+        "command": full_command, "timeout_seconds": timeout, "memory_mb": memory_mb,
+    }
+    prov_manifest = testdata_manifest.get("provisioning_manifest")
+    if isinstance(prov_manifest, Mapping):
+        cache_dir = str(prov_manifest.get("dep_cache_dir") or "").strip()
+        if cache_dir:
+            sandbox_kwargs["deps_dir"] = cache_dir
+        offline_env = prov_manifest.get("offline_env")
+        if isinstance(offline_env, Mapping) and offline_env:
+            sandbox_kwargs["env_vars"] = {str(k): str(v) for k, v in offline_env.items()}
+    return await run_in_sandbox(**sandbox_kwargs)
+
+
+def _finalize_sandbox_report(
+    *,
+    mission_id: str,
+    language: str,
+    filename: str,
+    base_image: str,
+    testdata_manifest: dict[str, Any],
+    exit_code: int,
+    full_stdout: str,
+    full_stderr_raw: str,
+    tests_selected: bool,
+    timeout: int,
+    memory_mb: int,
+    started_at: str,
+) -> dict[str, Any]:
+    expected_exit_code = int(testdata_manifest.get("expected_exit_code") or 0)
+    exercised = bool(testdata_manifest.get("invocation_args")) or tests_selected
+    syntax_only = str(testdata_manifest.get("verified_scope") or "").endswith("syntax-only") and not tests_selected
+    full_stderr, external_deps_stubbed = _extract_stubbed_deps_from_stderr(full_stderr_raw)
+    raw_patterns = testdata_manifest.get("failure_patterns") or []
+    combined_output = full_stdout + full_stderr
+    matched_failure_pattern = (
+        next((str(p) for p in raw_patterns if str(p) and str(p) in combined_output), None)
+        if isinstance(raw_patterns, (list, tuple)) else None
+    )
+    from .rqca_repair import summarize_diagnostics
+
+    diag = summarize_diagnostics(full_stderr, full_stdout, exit_code=exit_code)
+    verdict, passed, not_exercised_note = _sandbox_verdict(
+        exit_matched=exit_code == expected_exit_code, exercised=exercised,
+        syntax_only=syntax_only, matched_failure_pattern=matched_failure_pattern,
+    )
+    report: dict[str, Any] = {
+        "schema_version": RQCA_SCHEMA_VERSION, "mission_id": mission_id,
+        "verdict": verdict, "passed": passed, "execution_type": "docker_live",
+        "exit_code": exit_code, "expected_exit_code": expected_exit_code,
+        "stdout_preview": full_stdout[:6000], "stderr_preview": full_stderr[:4000],
+        "stdout_total_chars": len(full_stdout), "stderr_total_chars": len(full_stderr),
+        "diagnostic_error_count": diag["error_count"], "diagnostic_errors_by_file": diag["errors_by_file"],
+        "base_image": base_image,
+        "base_image_official": language.strip().lower() not in _UNOFFICIAL_IMAGE_LANGUAGES,
+        "verified_scope_detail": (
+            "tests" if tests_selected else ("syntax_only" if syntax_only else ("executed" if exercised else "started_only"))
+        ),
+        "artifact_class": testdata_manifest.get("artifact_class"),
+        "invocation_args": testdata_manifest.get("invocation_args") or [],
+        "not_exercised_note": not_exercised_note,
+        "tests_not_run_reason": testdata_manifest.get("tests_not_run_reason"),
+        "runtime_substitute": testdata_manifest.get("runtime_substitute"),
+        "verified_scope": testdata_manifest.get("verified_scope") or language.strip().lower(),
+        "failed_on_pattern": matched_failure_pattern, "language": language, "filename": filename,
+        "timeout_seconds": timeout, "memory_limit_mb": memory_mb,
+        "started_at": started_at, "completed_at": datetime.now(UTC).isoformat(),
+        "source": "live_execution",
+    }
+    if external_deps_stubbed:
+        report["external_deps_stubbed"] = external_deps_stubbed
+    return report
 
 
 async def _execute_in_sandbox(
@@ -639,235 +763,62 @@ async def _execute_in_sandbox(
     bundle_tree: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     base_image = str(testdata_manifest.get("base_image") or "python:3.11-slim")
-    test_filename = (
-        _test_filename_for_language(filename, language) if test_code.strip() else ""
-    )
+    test_filename = _test_filename_for_language(filename, language) if test_code.strip() else ""
     run_command, tests_selected = _select_sandbox_command(
-        filename=filename,
-        test_filename=test_filename,
-        language=language,
-        settings=settings,
-        testdata_manifest=testdata_manifest,
+        filename=filename, test_filename=test_filename, language=language,
+        settings=settings, testdata_manifest=testdata_manifest,
     )
     vendored = _vendored_test_runtime(language, settings) if tests_selected else None
     if vendored is not None and run_command.startswith("/opt/factory/run-tests"):
         base_image = str(vendored["image"])
-    install_commands = [
-        str(command) for command in (testdata_manifest.get("install_commands") or [])[:10]
-    ]
-    try:
-        timeout = int(testdata_manifest.get("timeout_seconds") or 30)
-    except (TypeError, ValueError):
-        timeout = 30
-    try:
-        memory_mb = int(testdata_manifest.get("memory_limit_mb") or 256)
-    except (TypeError, ValueError):
-        memory_mb = 256
-    timeout = max(1, min(timeout, _MAX_TIMEOUT_SECONDS))
-    memory_mb = max(64, min(memory_mb, _MAX_MEMORY_MB))
+    install_commands = [str(c) for c in (testdata_manifest.get("install_commands") or [])[:10]]
+    timeout, memory_mb, _cpus = _clamp_sandbox_limits(testdata_manifest)
     started_at = datetime.now(UTC).isoformat()
-    multi_container = bool(testdata_manifest.get("multi_container"))
-    single_container_exit_code: int | None = None
-    with tempfile.TemporaryDirectory(
-        prefix=f"hgr-rqca-{mission_id[:8]}-", dir=workspace_root()
-    ) as tmpdir:
+    use_compose = bool(testdata_manifest.get("multi_container") and testdata_manifest.get("services"))
+    with tempfile.TemporaryDirectory(prefix=f"hgr-rqca-{mission_id[:8]}-", dir=workspace_root()) as tmpdir:
         workspace = Path(tmpdir)
         raw_args = testdata_manifest.get("invocation_args")
         invocation_args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
         await asyncio.to_thread(
-            _stage_rqca_workspace,
-            tmpdir=tmpdir,
-            filename=filename,
-            code=code,
-            test_code=test_code,
-            testdata_manifest=testdata_manifest,
-            bundle_siblings=bundle_siblings,
-            bundle_tree=bundle_tree,
-            language=language,
+            _stage_rqca_workspace, tmpdir=tmpdir, filename=filename, code=code, test_code=test_code,
+            testdata_manifest=testdata_manifest, bundle_siblings=bundle_siblings,
+            bundle_tree=bundle_tree, language=language,
         )
-
-        if multi_container and testdata_manifest.get("services") and (
-            sandbox_executor_url() or not _compose_available()
-        ):
+        if use_compose and (sandbox_executor_url() or not _compose_available()):
             return _dry_run_report(
-                mission_id=mission_id,
-                language=language,
-                filename=filename,
+                mission_id=mission_id, language=language, filename=filename,
                 testdata_manifest=testdata_manifest,
-                reason=(
-                    "Multi-container runtime QC needs the docker compose plugin "
-                    "and cannot run when SANDBOX_EXECUTOR_URL isolates docker.sock."
-                ),
+                reason="Multi-container runtime QC needs the docker compose plugin and cannot run when SANDBOX_EXECUTOR_URL isolates docker.sock.",
             )
-
-        if multi_container and testdata_manifest.get("services"):
-            raw_services = testdata_manifest.get("services") or []
-            services_with_command: list[Any] = []
-            for idx, svc in enumerate(raw_services):
-                if idx == 0 and isinstance(svc, dict) and not svc.get("command"):
-                    svc = {**svc, "command": run_command}
-                services_with_command.append(svc)
-            compose_manifest = {**testdata_manifest, "services": services_with_command}
-            compose_yml = _build_rqca_compose_yml(
-                mission_id=mission_id,
-                filename=filename,
-                code_tmpdir=tmpdir,
-                testdata_manifest=compose_manifest,
+        sandbox_result = (
+            await _run_compose_execution(
+                docker_bin=docker_bin, mission_id=mission_id, filename=filename, tmpdir=tmpdir,
+                workspace=workspace, language=language, testdata_manifest=testdata_manifest,
+                run_command=run_command, timeout=timeout, memory_mb=memory_mb,
             )
-            compose_file = workspace / "docker-compose.rqca.yml"
-            compose_file.write_text(compose_yml, encoding="utf-8")
-            services = services_with_command
-            runner_name = (
-                _safe_service_name(
-                    services[0].get("name") if isinstance(services[0], dict) else None,
-                    "svc0",
-                )
-                if services else "svc0"
+            if use_compose
+            else await _run_single_container_execution(
+                docker_bin=docker_bin, workspace=workspace, tmpdir=tmpdir, base_image=base_image,
+                run_command=run_command, install_commands=install_commands,
+                invocation_args=invocation_args, tests_selected=tests_selected,
+                timeout=timeout, memory_mb=memory_mb, testdata_manifest=testdata_manifest,
             )
-            sandbox_result = await run_compose_in_sandbox(
-                docker_bin=docker_bin,
-                compose_file=compose_file,
-                runner_service=runner_name,
-                timeout_seconds=timeout,
-                memory_mb=memory_mb,
+        )
+        if sandbox_result.infrastructure_error:
+            return _dry_run_report(
+                mission_id=mission_id, language=language, filename=filename,
+                testdata_manifest=testdata_manifest,
+                reason=f"sandbox infrastructure error: {sandbox_result.infrastructure_error}",
             )
-            if sandbox_result.infrastructure_error:
-                return _dry_run_report(
-                    mission_id=mission_id,
-                    language=language,
-                    filename=filename,
-                    testdata_manifest=testdata_manifest,
-                    reason=f"sandbox infrastructure error: {sandbox_result.infrastructure_error}",
-                )
-            if sandbox_result.timed_out:
-                return _timeout_report(
-                    mission_id=mission_id,
-                    language=language,
-                    filename=filename,
-                    timeout_seconds=timeout,
-                    started_at=started_at,
-                )
-            stdout_bytes = sandbox_result.stdout.encode("utf-8", errors="replace")
-            stderr_bytes = sandbox_result.stderr.encode("utf-8", errors="replace")
-            single_container_exit_code = sandbox_result.exit_code
-        else:
-            install_script = "#!/bin/sh\nset -e\n" + "\n".join(install_commands)
-            (workspace / "install.sh").write_text(install_script, encoding="utf-8")
-            invoked_command = run_command
-            if invocation_args and not tests_selected:
-                invoked_command = run_command + " " + " ".join(
-                    shlex.quote(argument) for argument in invocation_args
-                )
-            full_command = (
-                f"sh /workspace/install.sh && {invoked_command}"
-                if install_commands
-                else invoked_command
+        if sandbox_result.timed_out:
+            return _timeout_report(
+                mission_id=mission_id, language=language, filename=filename,
+                timeout_seconds=timeout, started_at=started_at,
             )
-            prov_manifest = testdata_manifest.get("provisioning_manifest")
-            sandbox_kwargs: dict[str, Any] = {
-                "docker_bin": docker_bin,
-                "workspace_dir": tmpdir,
-                "base_image": base_image,
-                "command": full_command,
-                "timeout_seconds": timeout,
-                "memory_mb": memory_mb,
-            }
-            if isinstance(prov_manifest, Mapping):
-                cache_dir = str(prov_manifest.get("dep_cache_dir") or "").strip()
-                if cache_dir:
-                    sandbox_kwargs["deps_dir"] = cache_dir
-                offline_env = prov_manifest.get("offline_env")
-                if isinstance(offline_env, Mapping) and offline_env:
-                    sandbox_kwargs["env_vars"] = {
-                        str(k): str(v) for k, v in offline_env.items()
-                    }
-            sandbox_result = await run_in_sandbox(**sandbox_kwargs)
-            if sandbox_result.infrastructure_error:
-                return _dry_run_report(
-                    mission_id=mission_id,
-                    language=language,
-                    filename=filename,
-                    testdata_manifest=testdata_manifest,
-                    reason=f"sandbox infrastructure error: {sandbox_result.infrastructure_error}",
-                )
-            if sandbox_result.timed_out:
-                return _timeout_report(
-                    mission_id=mission_id,
-                    language=language,
-                    filename=filename,
-                    timeout_seconds=timeout,
-                    started_at=started_at,
-                )
-            stdout_bytes = sandbox_result.stdout.encode("utf-8", errors="replace")
-            stderr_bytes = sandbox_result.stderr.encode("utf-8", errors="replace")
-            single_container_exit_code = sandbox_result.exit_code
-    exit_code = int(single_container_exit_code or 0)
-    expected_exit_code = int(testdata_manifest.get("expected_exit_code") or 0)
-    exit_matched = exit_code == expected_exit_code
-    exercised = bool(testdata_manifest.get("invocation_args")) or tests_selected
-    syntax_only = (
-        str(testdata_manifest.get("verified_scope") or "").endswith("syntax-only")
-        and not tests_selected
+    return _finalize_sandbox_report(
+        mission_id=mission_id, language=language, filename=filename, base_image=base_image,
+        testdata_manifest=testdata_manifest, exit_code=int(sandbox_result.exit_code or 0),
+        full_stdout=sandbox_result.stdout.encode("utf-8", errors="replace").decode("utf-8", errors="replace"),
+        full_stderr_raw=sandbox_result.stderr.encode("utf-8", errors="replace").decode("utf-8", errors="replace"),
+        tests_selected=tests_selected, timeout=timeout, memory_mb=memory_mb, started_at=started_at,
     )
-
-    full_stdout = stdout_bytes.decode("utf-8", errors="replace")
-    full_stderr_raw = stderr_bytes.decode("utf-8", errors="replace")
-    full_stderr, external_deps_stubbed = _extract_stubbed_deps_from_stderr(full_stderr_raw)
-
-    matched_failure_pattern: str | None = None
-    raw_patterns = testdata_manifest.get("failure_patterns") or []
-    if isinstance(raw_patterns, (list, tuple)):
-        combined_output = full_stdout + full_stderr
-        for pattern in raw_patterns:
-            if str(pattern) and str(pattern) in combined_output:
-                matched_failure_pattern = str(pattern)
-                break
-
-    from .rqca_repair import summarize_diagnostics
-
-    diag = summarize_diagnostics(full_stderr, full_stdout, exit_code=exit_code)
-    verdict, passed, not_exercised_note = _sandbox_verdict(
-        exit_matched=exit_matched,
-        exercised=exercised,
-        syntax_only=syntax_only,
-        matched_failure_pattern=matched_failure_pattern,
-    )
-    report: dict[str, Any] = {
-        "schema_version": RQCA_SCHEMA_VERSION,
-        "mission_id": mission_id,
-        "verdict": verdict,
-        "passed": passed,
-        "execution_type": "docker_live",
-        "exit_code": exit_code,
-        "expected_exit_code": expected_exit_code,
-        "stdout_preview": full_stdout[:6000],
-        "stderr_preview": full_stderr[:4000],
-        "stdout_total_chars": len(full_stdout),
-        "stderr_total_chars": len(full_stderr),
-        "diagnostic_error_count": diag["error_count"],
-        "diagnostic_errors_by_file": diag["errors_by_file"],
-        "base_image": base_image,
-        "base_image_official": language.strip().lower() not in _UNOFFICIAL_IMAGE_LANGUAGES,
-        "verified_scope_detail": (
-            "tests"
-            if tests_selected
-            else ("syntax_only" if syntax_only else ("executed" if exercised else "started_only"))
-        ),
-        "artifact_class": testdata_manifest.get("artifact_class"),
-        "invocation_args": testdata_manifest.get("invocation_args") or [],
-        "not_exercised_note": not_exercised_note,
-        "tests_not_run_reason": testdata_manifest.get("tests_not_run_reason"),
-        "runtime_substitute": testdata_manifest.get("runtime_substitute"),
-        "verified_scope": testdata_manifest.get("verified_scope") or language.strip().lower(),
-        "failed_on_pattern": matched_failure_pattern,
-        "language": language,
-        "filename": filename,
-        "timeout_seconds": timeout,
-        "memory_limit_mb": memory_mb,
-        "started_at": started_at,
-        "completed_at": datetime.now(UTC).isoformat(),
-        "source": "live_execution",
-    }
-    if external_deps_stubbed:
-        report["external_deps_stubbed"] = external_deps_stubbed
-    return report

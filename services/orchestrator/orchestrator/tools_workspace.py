@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import fnmatch
-import importlib
 import json
 import logging
 import re
@@ -37,7 +36,9 @@ _SYMBOL_RE = re.compile(
 
 
 def _agent_tools() -> Any:
-    return importlib.import_module(f"{__package__}.agent_tools")
+    from . import agent_tools as _mod
+
+    return _mod
 
 
 def _resolve_sandbox_runtime(
@@ -138,6 +139,29 @@ async def _tool_workspace_read(
     )
 
 
+def _search_file_lines(
+    rel_path: str,
+    text: str,
+    *,
+    query_lower: str,
+    compiled: re.Pattern[str] | None,
+    remaining: int,
+) -> list[dict[str, Any]]:
+    hits: list[dict[str, Any]] = []
+    is_doc = _is_untrusted_doc_path(rel_path)
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        hit = bool(compiled.search(line)) if compiled else (query_lower in line.lower())
+        if not hit:
+            continue
+        snippet = line[:240]
+        if is_doc:
+            snippet = wrap_untrusted_content(snippet, source=rel_path, kind="workspace_doc")
+        hits.append({"path": rel_path, "line": lineno, "text": snippet})
+        if len(hits) >= remaining:
+            break
+    return hits
+
+
 async def _tool_workspace_search(
     args: dict[str, Any],
     ctx: ToolExecutionContext,
@@ -162,6 +186,7 @@ async def _tool_workspace_search(
 
     entries = await asyncio.to_thread(ctx.workspace.list_files)
     matches: list[dict[str, Any]] = []
+    query_lower = query.lower()
     for entry in entries:
         rel_path = str(entry.get("path") or "")
         if glob_pattern and not fnmatch.fnmatch(rel_path, glob_pattern):
@@ -175,17 +200,15 @@ async def _tool_workspace_search(
                 exc,
             )
             continue
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            hit = bool(compiled.search(line)) if compiled else (query.lower() in line.lower())
-            if hit:
-                snippet = line[:240]
-                if _is_untrusted_doc_path(rel_path):
-                    snippet = wrap_untrusted_content(
-                        snippet, source=rel_path, kind="workspace_doc"
-                    )
-                matches.append({"path": rel_path, "line": lineno, "text": snippet})
-                if len(matches) >= max_matches:
-                    break
+        matches.extend(
+            _search_file_lines(
+                rel_path,
+                text,
+                query_lower=query_lower,
+                compiled=compiled,
+                remaining=max_matches - len(matches),
+            )
+        )
         if len(matches) >= max_matches:
             break
 
@@ -275,6 +298,27 @@ async def _tool_workspace_symbols(
     )
 
 
+def _collect_proposed_changes(args: dict[str, Any]) -> dict[str, str | bytes]:
+    raw_changes = args.get("changes")
+    raw_files = args.get("files")
+    file_map: dict[str, str | bytes] = {}
+    if isinstance(raw_changes, list):
+        for item in raw_changes:
+            if isinstance(item, dict) and item.get("path") is not None:
+                clean = validate_workspace_rel_path(str(item["path"]))
+                file_map[clean] = str(item.get("content") or "")
+        return file_map
+    if isinstance(raw_files, dict):
+        for path_key, content in raw_files.items():
+            clean = validate_workspace_rel_path(str(path_key))
+            file_map[clean] = str(content or "")
+        return file_map
+    if isinstance(args.get("path"), str):
+        clean = validate_workspace_rel_path(str(args["path"]))
+        file_map[clean] = str(args.get("content") or "")
+    return file_map
+
+
 async def _tool_workspace_propose_change(
     args: dict[str, Any],
     ctx: ToolExecutionContext,
@@ -284,22 +328,7 @@ async def _tool_workspace_propose_change(
         return ToolResult(
             call_id, "workspace.propose_change", "No workspace bound.", is_error=True
         )
-    raw_changes = args.get("changes")
-    raw_files = args.get("files")
-    file_map: dict[str, str] = {}
-    if isinstance(raw_changes, list):
-        for item in raw_changes:
-            if isinstance(item, dict) and item.get("path") is not None:
-                clean = validate_workspace_rel_path(str(item["path"]))
-                file_map[clean] = str(item.get("content") or "")
-    elif isinstance(raw_files, dict):
-        for path_key, content in raw_files.items():
-            clean = validate_workspace_rel_path(str(path_key))
-            file_map[clean] = str(content or "")
-    elif isinstance(args.get("path"), str):
-        clean = validate_workspace_rel_path(str(args["path"]))
-        file_map[clean] = str(args.get("content") or "")
-
+    file_map = _collect_proposed_changes(args)
     if not file_map:
         return ToolResult(
             call_id,

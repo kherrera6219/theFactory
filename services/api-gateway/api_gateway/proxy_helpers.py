@@ -187,23 +187,7 @@ def _safe_response_json(response: Any, *, path: str) -> Any:
         raise HTTPException(status_code=502, detail="orchestrator returned invalid JSON") from exc
 
 
-async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
-    gw = _gw()
-    internal_key = gw._require_internal_service_api_key()
-    proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
-    try:
-        async with gw._create_internal_client(timeout=proxy_timeout) as client:
-            response = await client.get(
-                f"{gw.ORCHESTRATOR_URL}{path}",
-                params=params,
-                headers={"x-api-key": internal_key},
-            )
-    except gw.httpx.TimeoutException as exc:
-        gw.LOGGER.warning("orchestrator internal query timed out for %s: %s", path, exc)
-        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
-    except gw.httpx.RequestError as exc:
-        gw.LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
+def _raise_for_upstream_get_status(gw: Any, response: Any) -> None:
     if response.status_code == 404:
         raise HTTPException(
             status_code=404,
@@ -225,41 +209,71 @@ async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None)
                 structured_only=True,
             ),
         )
+
+
+def _content_disposition_headers(headers: Any) -> dict[str, str]:
+    if "content-disposition" in headers:
+        return {"Content-Disposition": str(headers["content-disposition"])}
+    return {}
+
+
+async def _handle_upstream_redirect(
+    gw: Any,
+    path: str,
+    response: Any,
+    resp_headers: Any,
+    proxy_timeout: float,
+) -> Response:
+    location = str(resp_headers.get("location") or "").strip()
+    if location and gw._is_internal_object_store_url(location):
+        try:
+            async with gw._create_internal_client(timeout=proxy_timeout) as client:
+                obj_resp = await client.get(location, follow_redirects=False)
+        except gw.httpx.TimeoutException as exc:
+            gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
+            raise HTTPException(status_code=504, detail="object store timed out") from exc
+        except gw.httpx.RequestError as exc:
+            gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
+            raise HTTPException(status_code=502, detail="object store unavailable") from exc
+        obj_headers = getattr(obj_resp, "headers", None) or {}
+        return Response(
+            content=getattr(obj_resp, "content", b""),
+            status_code=obj_resp.status_code,
+            media_type=obj_headers.get("content-type") or "application/octet-stream",
+            headers=_content_disposition_headers(obj_headers),
+        )
+    redirect_headers = {"Location": location} if location else {}
+    return Response(status_code=response.status_code, headers=redirect_headers)
+
+
+async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
+    gw = _gw()
+    internal_key = gw._require_internal_service_api_key()
+    proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
+    try:
+        async with gw._create_internal_client(timeout=proxy_timeout) as client:
+            response = await client.get(
+                f"{gw.ORCHESTRATOR_URL}{path}",
+                params=params,
+                headers={"x-api-key": internal_key},
+            )
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("orchestrator internal query timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
+    except gw.httpx.RequestError as exc:
+        gw.LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
+        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
+    _raise_for_upstream_get_status(gw, response)
     resp_headers = getattr(response, "headers", None) or {}
     if 300 <= response.status_code < 400:
-        location = str(resp_headers.get("location") or "").strip()
-        if location and gw._is_internal_object_store_url(location):
-            try:
-                async with gw._create_internal_client(timeout=proxy_timeout) as client:
-                    obj_resp = await client.get(location, follow_redirects=False)
-            except gw.httpx.TimeoutException as exc:
-                gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
-                raise HTTPException(status_code=504, detail="object store timed out") from exc
-            except gw.httpx.RequestError as exc:
-                gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
-                raise HTTPException(status_code=502, detail="object store unavailable") from exc
-            obj_headers = getattr(obj_resp, "headers", None) or {}
-            forward_headers: dict[str, str] = {}
-            if "content-disposition" in obj_headers:
-                forward_headers["Content-Disposition"] = str(obj_headers["content-disposition"])
-            return Response(
-                content=getattr(obj_resp, "content", b""),
-                status_code=obj_resp.status_code,
-                media_type=obj_headers.get("content-type") or "application/octet-stream",
-                headers=forward_headers,
-            )
-        redirect_headers = {"Location": location} if location else {}
-        return Response(status_code=response.status_code, headers=redirect_headers)
+        return await _handle_upstream_redirect(gw, path, response, resp_headers, proxy_timeout)
     content_type = str(resp_headers.get("content-type") or "").lower()
     if content_type and "application/json" not in content_type and hasattr(response, "content"):
-        forward_headers = {}
-        if "content-disposition" in resp_headers:
-            forward_headers["Content-Disposition"] = str(resp_headers["content-disposition"])
         return Response(
             content=response.content,
             status_code=response.status_code,
             media_type=resp_headers.get("content-type"),
-            headers=forward_headers,
+            headers=_content_disposition_headers(resp_headers),
         )
     if hasattr(response, "content") and not response.content:
         return Response(status_code=response.status_code)

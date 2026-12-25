@@ -28,8 +28,8 @@ def verify_ui_api_schema_compatibility(
         cname = str(consumer.get("component_id") or "ui")
         method = str(consumer.get("method") or "GET").strip().upper()
         path = str(consumer.get("path") or "").strip()
-        ep = endpoint_map.get((method, path))
-        if ep is None:
+        matched_ep = endpoint_map.get((method, path))
+        if matched_ep is None:
             mismatches.append(
                 {
                     "consumer": cname,
@@ -40,7 +40,7 @@ def verify_ui_api_schema_compatibility(
             continue
 
         expected_fields = dict(consumer.get("expected_response_fields") or {})
-        actual_fields = dict(ep.get("response_fields") or {})
+        actual_fields = dict(matched_ep.get("response_fields") or {})
         for field_name, expected_type in expected_fields.items():
             if field_name not in actual_fields:
                 mismatches.append(
@@ -132,7 +132,8 @@ def run_project_integration(
     assembled_files: list[str] = []
     try:
         for comp in ordered:
-            files = comp.get("files") if isinstance(comp.get("files"), dict) else {}
+            raw_files = comp.get("files")
+            files: dict[str, Any] = raw_files if isinstance(raw_files, dict) else {}
             for rel_path, content in files.items():
                 rel = str(rel_path).replace("\\", "/").lstrip("/")
                 if ".." in Path(rel).parts:

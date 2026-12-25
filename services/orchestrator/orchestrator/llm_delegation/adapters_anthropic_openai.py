@@ -32,7 +32,7 @@ class AnthropicAdapter(ProviderAdapter):
     def _resolve_api_key(self) -> str:
         vault = current_vault_secrets.get() or {}
         pkg = _adapters_mod()._pkg()
-        return vault.get("anthropic_api_key") or getattr(pkg, "ANTHROPIC_API_KEY", "")
+        return str(vault.get("anthropic_api_key") or getattr(pkg, "ANTHROPIC_API_KEY", "") or "")
 
     @staticmethod
     def _to_anthropic_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -98,6 +98,101 @@ class AnthropicAdapter(ProviderAdapter):
             }
         ]
 
+    def _build_anthropic_tools(
+        self, tools: list[ToolDefinition], native_tools: list[str]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        tool_entries: list[dict[str, Any]] = []
+        if tools and self.capabilities.supports_tools:
+            for idx, t in enumerate(tools):
+                entry: dict[str, Any] = {
+                    "name": t.name, "description": t.description, "input_schema": copy.deepcopy(t.parameters),
+                }
+                if self.capabilities.supports_caching and idx == len(tools) - 1:
+                    entry["cache_control"] = {"type": "ephemeral"}
+                tool_entries.append(entry)
+        beta_flags = ["prompt-caching-2024-07-31"]
+        for native_name in native_tools:
+            norm = native_name.strip().lower()
+            if norm in {"web_search", "google_search"} and self.capabilities.supports_native_web_search:
+                tool_entries.append({"type": "web_search_20250305", "name": "web_search"})
+            elif norm == "code_execution" and self.capabilities.supports_native_code_execution:
+                tool_entries.append({"type": "code_execution_20250825", "name": "code_execution"})
+                beta_flags.append("code-execution-2025-08-25")
+        return tool_entries, beta_flags
+
+    def _build_anthropic_payload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[ToolDefinition],
+        native_tools: list[str],
+        tool_choice: str | dict[str, Any] | None,
+        max_output_tokens: int | None,
+        thinking: dict[str, Any] | bool | None,
+        system_prompt: str | None,
+    ) -> tuple[dict[str, Any], list[str]]:
+        max_tokens = int(max_output_tokens or 8192)
+        payload: dict[str, Any] = {
+            "model": self.model, "max_tokens": max_tokens, "messages": self._to_anthropic_messages(messages),
+        }
+        if system_prompt:
+            payload["system"] = (
+                [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
+                if self.capabilities.supports_caching else system_prompt
+            )
+        tool_entries, beta_flags = self._build_anthropic_tools(tools, native_tools)
+        if tool_entries:
+            payload["tools"] = tool_entries
+        if isinstance(tool_choice, str):
+            payload["tool_choice"] = {"type": tool_choice.lower()}
+        elif isinstance(tool_choice, dict):
+            payload["tool_choice"] = copy.deepcopy(tool_choice)
+        if self.capabilities.supports_thinking and thinking:
+            budget_tokens = (
+                max(1024, int(thinking["budget_tokens"]))
+                if isinstance(thinking, dict) and isinstance(thinking.get("budget_tokens"), int) else 2048
+            )
+            payload["thinking"] = {"type": "enabled", "budget_tokens": budget_tokens}
+            payload["max_tokens"] = max(max_tokens, budget_tokens + 2048)
+        return payload, beta_flags
+
+    @staticmethod
+    def _parse_anthropic_content(
+        content: Any,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[ToolCall], list[ServerToolUse], list[Citation]]:
+        raw_blocks: list[dict[str, Any]] = []
+        thinking_blocks: list[dict[str, Any]] = []
+        text_chunks: list[str] = []
+        tool_calls: list[ToolCall] = []
+        server_uses: list[ServerToolUse] = []
+        citations: list[Citation] = []
+        if not isinstance(content, list):
+            return raw_blocks, thinking_blocks, text_chunks, tool_calls, server_uses, citations
+        for idx, block in enumerate(content):
+            if not isinstance(block, dict):
+                continue
+            raw_blocks.append(copy.deepcopy(block))
+            btype = str(block.get("type") or "")
+            if btype in {"thinking", "redacted_thinking"}:
+                thinking_blocks.append(copy.deepcopy(block))
+            elif btype == "text":
+                if isinstance(block.get("text"), str):
+                    text_chunks.append(block["text"])
+                citations.extend(
+                    Citation(url=str(c["url"]), title=str(c.get("title") or ""), snippet=str(c.get("cited_text") or ""))
+                    for c in block.get("citations") or [] if isinstance(c, dict) and c.get("url")
+                )
+            elif btype == "tool_use":
+                tool_calls.append(ToolCall(id=str(block.get("id") or f"toolu_{idx}"), name=str(block.get("name") or ""), arguments=_safe_json_dict(block.get("input"))))
+            elif btype == "server_tool_use":
+                server_uses.append(ServerToolUse(id=str(block.get("id") or f"srvtoolu_{idx}"), name=str(block.get("name") or ""), tool_type="server_tool_use", input=_safe_json_dict(block.get("input"))))
+            elif btype == "web_search_tool_result":
+                citations.extend(
+                    Citation(url=str(it["url"]), title=str(it.get("title") or ""))
+                    for it in block.get("content") or [] if isinstance(it, dict) and it.get("url")
+                )
+        return raw_blocks, thinking_blocks, text_chunks, tool_calls, server_uses, citations
+
     async def _invoke(
         self,
         messages: list[dict[str, Any]],
@@ -117,70 +212,10 @@ class AnthropicAdapter(ProviderAdapter):
         if not api_key:
             return None
         pkg = _adapters_mod()._pkg()
-        max_tokens = int(max_output_tokens or 8192)
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": max_tokens,
-            "messages": self._to_anthropic_messages(messages),
-        }
-        if system_prompt:
-            if self.capabilities.supports_caching:
-                payload["system"] = [
-                    {
-                        "type": "text",
-                        "text": system_prompt,
-                        "cache_control": {"type": "ephemeral"},
-                    }
-                ]
-            else:
-                payload["system"] = system_prompt
-
-        tool_entries: list[dict[str, Any]] = []
-        if tools and self.capabilities.supports_tools:
-            for idx, t in enumerate(tools):
-                entry: dict[str, Any] = {
-                    "name": t.name,
-                    "description": t.description,
-                    "input_schema": copy.deepcopy(t.parameters),
-                }
-                if self.capabilities.supports_caching and idx == len(tools) - 1:
-                    entry["cache_control"] = {"type": "ephemeral"}
-                tool_entries.append(entry)
-
-        beta_flags: list[str] = ["prompt-caching-2024-07-31"]
-        for native_name in native_tools:
-            norm = native_name.strip().lower()
-            if norm in {"web_search", "google_search"} and (
-                self.capabilities.supports_native_web_search
-            ):
-                tool_entries.append({"type": "web_search_20250305", "name": "web_search"})
-            elif (
-                norm == "code_execution"
-                and self.capabilities.supports_native_code_execution
-            ):
-                tool_entries.append(
-                    {"type": "code_execution_20250825", "name": "code_execution"}
-                )
-                beta_flags.append("code-execution-2025-08-25")
-
-        if tool_entries:
-            payload["tools"] = tool_entries
-        if tool_choice:
-            if isinstance(tool_choice, str):
-                payload["tool_choice"] = {"type": tool_choice.lower()}
-            elif isinstance(tool_choice, dict):
-                payload["tool_choice"] = copy.deepcopy(tool_choice)
-
-        if self.capabilities.supports_thinking and thinking:
-            budget_tokens = 2048
-            if isinstance(thinking, dict) and isinstance(
-                thinking.get("budget_tokens"), int
-            ):
-                budget_tokens = max(1024, int(thinking["budget_tokens"]))
-            payload["thinking"] = {"type": "enabled", "budget_tokens": budget_tokens}
-            if max_tokens <= budget_tokens:
-                payload["max_tokens"] = budget_tokens + 2048
-
+        payload, beta_flags = self._build_anthropic_payload(
+            messages, tools=tools, native_tools=native_tools, tool_choice=tool_choice,
+            max_output_tokens=max_output_tokens, thinking=thinking, system_prompt=system_prompt,
+        )
         base_url = getattr(pkg, "ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
         version = getattr(pkg, "ANTHROPIC_VERSION", "2023-06-01")
         timeout = float(getattr(pkg, "ANTHROPIC_TIMEOUT_SECONDS", 180.0))
@@ -188,123 +223,36 @@ class AnthropicAdapter(ProviderAdapter):
             f"{base_url.rstrip('/')}/messages",
             json_payload=payload,
             headers={
-                "x-api-key": api_key,
-                "anthropic-version": version,
-                "anthropic-beta": ",".join(dict.fromkeys(beta_flags)),
-                "content-type": "application/json",
+                "x-api-key": api_key, "anthropic-version": version,
+                "anthropic-beta": ",".join(dict.fromkeys(beta_flags)), "content-type": "application/json",
             },
-            timeout=timeout,
-            call_context=call_context,
+            timeout=timeout, call_context=call_context,
         )
         if response is None or response.status_code >= 400:
             if response is not None:
-                LOGGER.warning(
-                    "%s anthropic returned status %s", call_context, response.status_code
-                )
+                LOGGER.warning("%s anthropic returned status %s", call_context, response.status_code)
             return None
-
         raw_data = response.json()
         if not isinstance(raw_data, dict):
             return None
-
-        content = raw_data.get("content")
-        raw_blocks: list[dict[str, Any]] = []
-        thinking_blocks: list[dict[str, Any]] = []
-        text_chunks: list[str] = []
-        tool_calls: list[ToolCall] = []
-        server_uses: list[ServerToolUse] = []
-        citations: list[Citation] = []
-
-        if isinstance(content, list):
-            for idx, block in enumerate(content):
-                if not isinstance(block, dict):
-                    continue
-                raw_blocks.append(copy.deepcopy(block))
-                btype = str(block.get("type") or "")
-                if btype in {"thinking", "redacted_thinking"}:
-                    thinking_blocks.append(copy.deepcopy(block))
-                elif btype == "text":
-                    if isinstance(block.get("text"), str):
-                        text_chunks.append(block["text"])
-                    for cite in block.get("citations") or []:
-                        if isinstance(cite, dict) and cite.get("url"):
-                            citations.append(
-                                Citation(
-                                    url=str(cite["url"]),
-                                    title=str(cite.get("title") or ""),
-                                    snippet=str(cite.get("cited_text") or ""),
-                                )
-                            )
-                elif btype == "tool_use":
-                    tool_calls.append(
-                        ToolCall(
-                            id=str(block.get("id") or f"toolu_{idx}"),
-                            name=str(block.get("name") or ""),
-                            arguments=_safe_json_dict(block.get("input")),
-                        )
-                    )
-                elif btype == "server_tool_use":
-                    server_uses.append(
-                        ServerToolUse(
-                            id=str(block.get("id") or f"srvtoolu_{idx}"),
-                            name=str(block.get("name") or ""),
-                            tool_type="server_tool_use",
-                            input=_safe_json_dict(block.get("input")),
-                        )
-                    )
-                elif btype == "web_search_tool_result":
-                    for item in block.get("content") or []:
-                        if isinstance(item, dict) and item.get("url"):
-                            citations.append(
-                                Citation(
-                                    url=str(item["url"]),
-                                    title=str(item.get("title") or ""),
-                                )
-                            )
-
-        usage_raw = raw_data.get("usage")
-        inp = (
-            int(usage_raw.get("input_tokens") or 0) if isinstance(usage_raw, dict) else 0
+        raw_blocks, thinking_blocks, text_chunks, tool_calls, server_uses, citations = (
+            self._parse_anthropic_content(raw_data.get("content"))
         )
-        out = (
-            int(usage_raw.get("output_tokens") or 0) if isinstance(usage_raw, dict) else 0
-        )
-        cached = (
-            int(usage_raw.get("cache_read_input_tokens") or 0)
-            if isinstance(usage_raw, dict)
-            else 0
-        )
-        cache_write = (
-            int(usage_raw.get("cache_creation_input_tokens") or 0)
-            if isinstance(usage_raw, dict)
-            else 0
-        )
+        raw_u = raw_data.get("usage")
+        usage_raw: dict[str, Any] = raw_u if isinstance(raw_u, dict) else {}
+        inp, out = int(usage_raw.get("input_tokens") or 0), int(usage_raw.get("output_tokens") or 0)
         usage = TokenUsage(
-            input_tokens=inp,
-            output_tokens=out,
-            cached_input_tokens=cached,
-            cache_write_tokens=cache_write,
+            input_tokens=inp, output_tokens=out,
+            cached_input_tokens=int(usage_raw.get("cache_read_input_tokens") or 0),
+            cache_write_tokens=int(usage_raw.get("cache_creation_input_tokens") or 0),
             total_tokens=inp + out,
         )
-        text = "\n".join(c for c in text_chunks if c).strip() or _extract_anthropic_text(
-            raw_data
-        )
-        stop_reason = str(
-            raw_data.get("stop_reason") or ("tool_use" if tool_calls else "end_turn")
-        )
-
+        text = "\n".join(c for c in text_chunks if c).strip() or _extract_anthropic_text(raw_data) or ""
+        stop_reason = str(raw_data.get("stop_reason") or ("tool_use" if tool_calls else "end_turn"))
         return AssistantTurn(
-            provider=self.provider,
-            model=self.model,
-            text=text,
-            tool_calls=tool_calls,
-            server_tool_uses=server_uses,
-            citations=citations,
-            stop_reason=stop_reason,
-            usage=usage,
-            raw_blocks=raw_blocks,
-            thinking_blocks=thinking_blocks,
-            raw_response=raw_data,
+            provider=self.provider, model=self.model, text=text, tool_calls=tool_calls,
+            server_tool_uses=server_uses, citations=citations, stop_reason=stop_reason,
+            usage=usage, raw_blocks=raw_blocks, thinking_blocks=thinking_blocks, raw_response=raw_data,
         )
 
 
@@ -316,7 +264,7 @@ class OpenAIAdapter(ProviderAdapter):
     def _resolve_api_key(self) -> str:
         vault = current_vault_secrets.get() or {}
         pkg = _adapters_mod()._pkg()
-        return vault.get("openai_api_key") or getattr(pkg, "OPENAI_API_KEY", "")
+        return str(vault.get("openai_api_key") or getattr(pkg, "OPENAI_API_KEY", "") or "")
 
     @staticmethod
     def _to_responses_input(
@@ -390,6 +338,121 @@ class OpenAIAdapter(ProviderAdapter):
             for item in tool_results
         ]
 
+    def _build_openai_payload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[ToolDefinition],
+        native_tools: list[str],
+        tool_choice: str | dict[str, Any] | None,
+        max_output_tokens: int | None,
+        thinking: dict[str, Any] | bool | None,
+        response_schema: dict[str, Any] | None,
+        system_prompt: str | None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "input": self._to_responses_input(messages, system_prompt=system_prompt),
+        }
+        if max_output_tokens is not None:
+            payload["max_output_tokens"] = int(max_output_tokens)
+        if self.capabilities.supports_thinking and thinking is not False:
+            effort = (
+                str(thinking["effort"]).strip().lower()
+                if isinstance(thinking, dict) and thinking.get("effort")
+                else "medium"
+            )
+            payload["reasoning"] = {"effort": effort}
+        tool_entries: list[dict[str, Any]] = [
+            {"type": "function", "name": t.name, "description": t.description, "parameters": copy.deepcopy(t.parameters)}
+            for t in (tools if tools and self.capabilities.supports_tools else [])
+        ]
+        for native_name in native_tools:
+            norm = native_name.strip().lower()
+            if norm in {"web_search", "google_search"} and self.capabilities.supports_native_web_search:
+                tool_entries.append({"type": "web_search"})
+            elif norm in {"code_execution", "code_interpreter"} and self.capabilities.supports_native_code_execution:
+                tool_entries.append({"type": "code_interpreter", "container": {"type": "auto"}})
+        if tool_entries:
+            payload["tools"] = tool_entries
+            if tool_choice is not None:
+                payload["tool_choice"] = copy.deepcopy(tool_choice)
+        if response_schema and self.capabilities.supports_structured_output:
+            payload["text"] = {
+                "format": {
+                    "type": "json_schema", "name": "agent_response",
+                    "schema": copy.deepcopy(response_schema), "strict": True,
+                }
+            }
+        return payload
+
+    @staticmethod
+    def _parse_openai_message_item(
+        item: dict[str, Any], text_chunks: list[str], citations: list[Citation]
+    ) -> None:
+        for part in item.get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            if isinstance(part.get("text"), str):
+                text_chunks.append(part["text"])
+            citations.extend(
+                Citation(url=str(a["url"]), title=str(a.get("title") or ""))
+                for a in part.get("annotations") or [] if isinstance(a, dict) and a.get("url")
+            )
+
+    @staticmethod
+    def _parse_openai_output(
+        raw_data: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[ToolCall], list[ServerToolUse], list[Citation]]:
+        raw_blocks: list[dict[str, Any]] = []
+        thinking_blocks: list[dict[str, Any]] = []
+        text_chunks: list[str] = []
+        tool_calls: list[ToolCall] = []
+        server_uses: list[ServerToolUse] = []
+        citations: list[Citation] = []
+        output = raw_data.get("output")
+        for idx, item in enumerate(output if isinstance(output, list) else []):
+            if not isinstance(item, dict):
+                continue
+            raw_blocks.append(copy.deepcopy(item))
+            itype = str(item.get("type") or "")
+            if itype == "reasoning":
+                thinking_blocks.append(copy.deepcopy(item))
+            elif itype == "function_call":
+                raw_args = item.get("arguments")
+                tool_calls.append(ToolCall(id=str(item.get("call_id") or item.get("id") or f"call_{idx}"), name=str(item.get("name") or ""), arguments=_safe_json_dict(raw_args), raw_arguments=raw_args if isinstance(raw_args, str) else None))
+            elif itype in {"web_search_call", "code_interpreter_call"}:
+                server_uses.append(ServerToolUse(id=str(item.get("id") or f"srv_{idx}"), name=itype, tool_type=itype, input=_safe_json_dict(item.get("action") or item.get("code")), output=item.get("outputs") or item.get("results")))
+            elif itype == "message":
+                OpenAIAdapter._parse_openai_message_item(item, text_chunks, citations)
+        if not output:
+            OpenAIAdapter._parse_chat_completions_fallback(raw_data.get("choices"), text_chunks, tool_calls)
+        return raw_blocks, thinking_blocks, text_chunks, tool_calls, server_uses, citations
+
+    @staticmethod
+    def _parse_chat_completions_fallback(
+        choices: Any, text_chunks: list[str], tool_calls: list[ToolCall]
+    ) -> None:
+        if not (isinstance(choices, list) and choices and isinstance(choices[0], dict)):
+            return
+        msg = choices[0].get("message")
+        if not isinstance(msg, dict):
+            return
+        if isinstance(msg.get("content"), str):
+            text_chunks.append(msg["content"])
+        for idx, tc in enumerate(msg.get("tool_calls") or []):
+            if not isinstance(tc, dict):
+                continue
+            fn_raw = tc.get("function")
+            fn: dict[str, Any] = fn_raw if isinstance(fn_raw, dict) else {}
+            raw_args = fn.get("arguments")
+            tool_calls.append(ToolCall(
+                id=str(tc.get("id") or f"call_{idx}"),
+                name=str(fn.get("name") or tc.get("name") or ""),
+                arguments=_safe_json_dict(raw_args),
+                raw_arguments=raw_args if isinstance(raw_args, str) else None,
+            ))
+
     async def _invoke(
         self,
         messages: list[dict[str, Any]],
@@ -409,200 +472,44 @@ class OpenAIAdapter(ProviderAdapter):
         if not api_key:
             return None
         pkg = _adapters_mod()._pkg()
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "input": self._to_responses_input(messages, system_prompt=system_prompt),
-        }
-        if max_output_tokens is not None:
-            payload["max_output_tokens"] = int(max_output_tokens)
-        if self.capabilities.supports_thinking and thinking is not False:
-            effort = "medium"
-            if isinstance(thinking, dict) and thinking.get("effort"):
-                effort = str(thinking["effort"]).strip().lower()
-            payload["reasoning"] = {"effort": effort}
-
-        tool_entries: list[dict[str, Any]] = []
-        if tools and self.capabilities.supports_tools:
-            for t in tools:
-                tool_entries.append(
-                    {
-                        "type": "function",
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": copy.deepcopy(t.parameters),
-                    }
-                )
-        for native_name in native_tools:
-            norm = native_name.strip().lower()
-            if norm in {"web_search", "google_search"} and (
-                self.capabilities.supports_native_web_search
-            ):
-                tool_entries.append({"type": "web_search"})
-            elif norm in {"code_execution", "code_interpreter"} and (
-                self.capabilities.supports_native_code_execution
-            ):
-                tool_entries.append(
-                    {"type": "code_interpreter", "container": {"type": "auto"}}
-                )
-        if tool_entries:
-            payload["tools"] = tool_entries
-            if tool_choice is not None:
-                payload["tool_choice"] = copy.deepcopy(tool_choice)
-        if response_schema and self.capabilities.supports_structured_output:
-            payload["text"] = {
-                "format": {
-                    "type": "json_schema",
-                    "name": "agent_response",
-                    "schema": copy.deepcopy(response_schema),
-                    "strict": True,
-                }
-            }
-
+        payload = self._build_openai_payload(
+            messages, tools=tools, native_tools=native_tools, tool_choice=tool_choice,
+            max_output_tokens=max_output_tokens, thinking=thinking,
+            response_schema=response_schema, system_prompt=system_prompt,
+        )
         base_url = getattr(pkg, "OPENAI_BASE_URL", "https://api.openai.com/v1")
         timeout = float(getattr(pkg, "OPENAI_TIMEOUT_SECONDS", 180.0))
         response = await pkg._post_with_retry(
             f"{base_url.rstrip('/')}/responses",
             json_payload=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "content-type": "application/json",
-            },
-            timeout=timeout,
-            call_context=call_context,
+            headers={"Authorization": f"Bearer {api_key}", "content-type": "application/json"},
+            timeout=timeout, call_context=call_context,
         )
         if response is None or response.status_code >= 400:
             if response is not None:
-                LOGGER.warning(
-                    "%s openai returned status %s", call_context, response.status_code
-                )
+                LOGGER.warning("%s openai returned status %s", call_context, response.status_code)
             return None
-
         raw_data = response.json()
         if not isinstance(raw_data, dict):
             return None
-
-        raw_blocks: list[dict[str, Any]] = []
-        thinking_blocks: list[dict[str, Any]] = []
-        text_chunks: list[str] = []
-        tool_calls: list[ToolCall] = []
-        server_uses: list[ServerToolUse] = []
-        citations: list[Citation] = []
-
-        output = raw_data.get("output")
-        if isinstance(output, list):
-            for idx, item in enumerate(output):
-                if not isinstance(item, dict):
-                    continue
-                raw_blocks.append(copy.deepcopy(item))
-                itype = str(item.get("type") or "")
-                if itype == "reasoning":
-                    thinking_blocks.append(copy.deepcopy(item))
-                elif itype == "function_call":
-                    raw_args = item.get("arguments")
-                    tool_calls.append(
-                        ToolCall(
-                            id=str(
-                                item.get("call_id") or item.get("id") or f"call_{idx}"
-                            ),
-                            name=str(item.get("name") or ""),
-                            arguments=_safe_json_dict(raw_args),
-                            raw_arguments=raw_args if isinstance(raw_args, str) else None,
-                        )
-                    )
-                elif itype in {"web_search_call", "code_interpreter_call"}:
-                    server_uses.append(
-                        ServerToolUse(
-                            id=str(item.get("id") or f"srv_{idx}"),
-                            name=itype,
-                            tool_type=itype,
-                            input=_safe_json_dict(item.get("action") or item.get("code")),
-                            output=item.get("outputs") or item.get("results"),
-                        )
-                    )
-                elif itype == "message":
-                    for part in item.get("content") or []:
-                        if not isinstance(part, dict):
-                            continue
-                        if isinstance(part.get("text"), str):
-                            text_chunks.append(part["text"])
-                        for ann in part.get("annotations") or []:
-                            if isinstance(ann, dict) and ann.get("url"):
-                                citations.append(
-                                    Citation(
-                                        url=str(ann["url"]),
-                                        title=str(ann.get("title") or ""),
-                                    )
-                                )
-
-        # Chat Completions compatibility fallback
-        choices = raw_data.get("choices")
-        if not output and isinstance(choices, list) and choices:
-            msg = choices[0].get("message") if isinstance(choices[0], dict) else {}
-            if isinstance(msg, dict):
-                if isinstance(msg.get("content"), str):
-                    text_chunks.append(msg["content"])
-                for idx, tc in enumerate(msg.get("tool_calls") or []):
-                    if not isinstance(tc, dict):
-                        continue
-                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-                    raw_args = fn.get("arguments")
-                    tool_calls.append(
-                        ToolCall(
-                            id=str(tc.get("id") or f"call_{idx}"),
-                            name=str(fn.get("name") or tc.get("name") or ""),
-                            arguments=_safe_json_dict(raw_args),
-                            raw_arguments=raw_args if isinstance(raw_args, str) else None,
-                        )
-                    )
-
-        usage_raw = raw_data.get("usage")
-        inp = (
-            int(usage_raw.get("input_tokens") or usage_raw.get("prompt_tokens") or 0)
-            if isinstance(usage_raw, dict)
-            else 0
+        raw_blocks, thinking_blocks, text_chunks, tool_calls, server_uses, citations = (
+            self._parse_openai_output(raw_data)
         )
-        out = (
-            int(usage_raw.get("output_tokens") or usage_raw.get("completion_tokens") or 0)
-            if isinstance(usage_raw, dict)
-            else 0
-        )
-        input_details = (
-            (
-                usage_raw.get("input_tokens_details")
-                or usage_raw.get("prompt_tokens_details")
-                or {}
-            )
-            if isinstance(usage_raw, dict)
-            else {}
-        )
-        cached_openai = (
-            int(input_details.get("cached_tokens") or 0)
-            if isinstance(input_details, dict)
-            else 0
-        )
+        raw_u = raw_data.get("usage")
+        usage_raw: dict[str, Any] = raw_u if isinstance(raw_u, dict) else {}
+        inp = int(usage_raw.get("input_tokens") or usage_raw.get("prompt_tokens") or 0)
+        out = int(usage_raw.get("output_tokens") or usage_raw.get("completion_tokens") or 0)
+        raw_details = usage_raw.get("input_tokens_details") or usage_raw.get("prompt_tokens_details")
+        details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
         usage = TokenUsage(
-            input_tokens=inp,
-            output_tokens=out,
-            cached_input_tokens=cached_openai,
-            total_tokens=int(usage_raw.get("total_tokens") or (inp + out))
-            if isinstance(usage_raw, dict)
-            else (inp + out),
+            input_tokens=inp, output_tokens=out,
+            cached_input_tokens=int(details.get("cached_tokens") or 0),
+            total_tokens=int(usage_raw.get("total_tokens") or (inp + out)),
         )
-        text = "\n".join(c for c in text_chunks if c).strip() or _extract_openai_text(
-            raw_data
-        )
+        text = "\n".join(c for c in text_chunks if c).strip() or _extract_openai_text(raw_data) or ""
         stop_reason = "tool_use" if tool_calls else str(raw_data.get("status") or "stop")
-
         return AssistantTurn(
-            provider=self.provider,
-            model=self.model,
-            text=text,
-            tool_calls=tool_calls,
-            server_tool_uses=server_uses,
-            citations=citations,
-            stop_reason=stop_reason,
-            usage=usage,
-            raw_blocks=raw_blocks,
-            thinking_blocks=thinking_blocks,
-            raw_response=raw_data,
+            provider=self.provider, model=self.model, text=text, tool_calls=tool_calls,
+            server_tool_uses=server_uses, citations=citations, stop_reason=stop_reason,
+            usage=usage, raw_blocks=raw_blocks, thinking_blocks=thinking_blocks, raw_response=raw_data,
         )

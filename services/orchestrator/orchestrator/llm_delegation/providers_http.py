@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import importlib
 import inspect
 import logging
 from typing import Any
@@ -63,7 +62,9 @@ _CODEGEN_MAX_CONTINUATIONS = 2
 
 
 def _providers_mod() -> Any:
-    return importlib.import_module(f"{__package__}.providers")
+    from . import providers as mod
+
+    return mod
 
 
 def _safe_provider_log_name(provider: str) -> str:
@@ -225,7 +226,7 @@ async def _post_with_retry(
     for attempt in range(1, max_retries + 1):
         try:
             async with pkg.httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
+                response: httpx.Response = await client.post(
                     url, json=json_payload, headers=headers, params=params
                 )
             if response.status_code == 429 and (

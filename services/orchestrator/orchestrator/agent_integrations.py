@@ -422,118 +422,96 @@ _EXPANDED_TOPICS_BY_SHORT_CODE: Final[dict[str, tuple[set[str], set[str]]]] = {
 }
 
 
+_CATEGORY_PROTOCOLS: dict[str, list[str]] = {
+    "interface": ["alpha", "omega", "rho"],
+    "executive": ["alpha", "beta", "delta", "omega", "rho", "sigma"],
+    "pod_manager": ["alpha", "beta", "delta", "rho"],
+    "pod_audit": ["delta", "sigma", "rho"],
+    "legacy_analyst": ["beta", "delta", "sigma", "rho"],
+    "specialist": ["beta", "delta", "sigma", "rho"],
+}
+
+_SUPPORT_PROTOCOLS_BY_CODE: dict[str, list[str]] = {
+    "BROKER": ["omega", "rho"],
+    "SECURITY": ["delta", "omega", "rho", "sigma"],
+    "COMPLIANCE": ["delta", "omega", "rho", "sigma"],
+    "TESTER": ["delta", "omega", "rho", "sigma"],
+    "DEPABS": ["delta", "omega", "rho", "sigma"],
+    "RQCA": ["delta", "omega", "rho", "sigma"],
+    "AUDIO": ["beta", "omega", "rho", "sigma"],
+}
+
+
 def _protocols_for_agent(agent: AgentDefinition) -> list[str]:
     expanded = _EXPANDED_PROTOCOLS_BY_SHORT_CODE.get(agent.short_code)
     if expanded is not None:
         return list(expanded)
-    if agent.category == "interface":
-        return ["alpha", "omega", "rho"]
-    if agent.category == "executive":
-        return ["alpha", "beta", "delta", "omega", "rho", "sigma"]
     if agent.category == "support":
-        if agent.short_code == "BROKER":
-            return ["omega", "rho"]
-        if agent.short_code in {"SECURITY", "COMPLIANCE", "TESTER", "DEPABS", "RQCA"}:
-            return ["delta", "omega", "rho", "sigma"]
-        if agent.short_code == "AUDIO":
-            return ["beta", "omega", "rho", "sigma"]
-        if agent.short_code == "IS":
-            return ["omega", "rho", "sigma"]
-        return ["omega", "rho", "sigma"]
-    if agent.category == "pod_manager":
-        return ["alpha", "beta", "delta", "rho"]
-    if agent.category == "pod_audit":
-        return ["delta", "sigma", "rho"]
-    if agent.category == "legacy_analyst":
-        return ["beta", "delta", "sigma", "rho"]
-    if agent.category == "specialist":
-        return ["beta", "delta", "sigma", "rho"]
-    return ["rho"]
+        return list(_SUPPORT_PROTOCOLS_BY_CODE.get(agent.short_code, ["omega", "rho", "sigma"]))
+    return list(_CATEGORY_PROTOCOLS.get(agent.category, ["rho"]))
+
+
+_SUPPORT_TOPICS_BY_CODE: dict[str, tuple[set[str], set[str]]] = {
+    "BROKER": ({"incident.runtime.errorlog"}, set()),
+    "TESTER": ({"incident.runtime.errorlog"}, {"artifact.rir.verified", "artifact.rir.rejected", "mission.state.verified"}),
+    "DEPLOY": (set(), {"mission.state.complete", "pod.standard.ready"}),
+    "HW": (set(), {"cluster.assigned.podB"}),
+    "IS": (set(), {"artifact.rir.verified", "pod.standard.ready"}),
+    "DEPABS": ({"dependency.absorption.plan", "dependency.absorption.report", "dependency.sbom.delta"}, {"artifact.rir.submitted", "mission.state.running"}),
+    "TESTDATA": ({"test.environment.ready", "test.environment.torn_down"}, set(_MISSION_STATE_TOPICS)),
+    "RQCA": ({"runtime.qc.report", "runtime.qc.verdict"}, {"mission.state.verified", "mission.state.complete"}),
+}
+
+_EXEC_PUBLISH_TOPICS = {
+    "fusion.requested", "cluster.assigned.podA", "cluster.assigned.podB",
+    "cluster.assigned.podC", "cluster.assigned.podD",
+}
+
+
+def _support_topics(short_code: str) -> tuple[set[str], set[str]]:
+    consume: set[str] = set(_MISSION_STATE_TOPICS)
+    spec = _SUPPORT_TOPICS_BY_CODE.get(short_code) or _EXPANDED_TOPICS_BY_SHORT_CODE.get(short_code)
+    if spec is None:
+        return set(), consume
+    pub, con = spec
+    return set(pub), consume | set(con)
+
+
+def _legacy_topics(short_code: str) -> tuple[set[str], set[str]]:
+    if short_code == "PODE-MGR":
+        return {"cluster.assigned.podE", "legacy.discovery.ready"}, {"mission.state.running", "legacy.discovery.submitted"}
+    if short_code == "PODE-AUDIT":
+        return {"legacy.traceability.verified", "legacy.traceability.flagged"}, {"legacy.discovery.submitted"}
+    return {"legacy.discovery.submitted"}, {"cluster.assigned.podE", "mission.state.running"}
 
 
 def _topic_bindings_for_agent(agent: AgentDefinition) -> dict[str, list[str]]:
-    consume: set[str] = set()
     publish: set[str] = {"agent.heartbeat", "agent.state.changed"}
+    consume: set[str] = set()
     pod_topic = _pod_topic(agent)
-
     if agent.category == "interface":
         consume.update(_MISSION_STATE_TOPICS)
     elif agent.category == "executive":
-        consume.update(_MISSION_STATE_TOPICS)
-        consume.update({"artifact.rir.verified", "artifact.rir.rejected", "pod.standard.ready"})
-        publish.update(
-            {
-                "fusion.requested",
-                "cluster.assigned.podA",
-                "cluster.assigned.podB",
-                "cluster.assigned.podC",
-                "cluster.assigned.podD",
-            }
-        )
+        consume.update(set(_MISSION_STATE_TOPICS) | {"artifact.rir.verified", "artifact.rir.rejected", "pod.standard.ready"})
+        publish.update(_EXEC_PUBLISH_TOPICS)
     elif agent.category == "support":
-        consume.update(_MISSION_STATE_TOPICS)
-        if agent.short_code == "BROKER":
-            publish.add("incident.runtime.errorlog")
-        elif agent.short_code == "TESTER":
-            consume.update(
-                {"artifact.rir.verified", "artifact.rir.rejected", "mission.state.verified"}
-            )
-            publish.add("incident.runtime.errorlog")
-        elif agent.short_code == "DEPLOY":
-            consume.update({"mission.state.complete", "pod.standard.ready"})
-        elif agent.short_code == "HW":
-            consume.add("cluster.assigned.podB")
-        elif agent.short_code == "IS":
-            consume.update({"artifact.rir.verified", "pod.standard.ready"})
-        elif agent.short_code == "DEPABS":
-            consume.update({"artifact.rir.submitted", "mission.state.running"})
-            publish.update(
-                {
-                    "dependency.absorption.plan",
-                    "dependency.absorption.report",
-                    "dependency.sbom.delta",
-                }
-            )
-        elif agent.short_code == "TESTDATA":
-            consume.update(_MISSION_STATE_TOPICS)
-            publish.update({"test.environment.ready", "test.environment.torn_down"})
-        elif agent.short_code == "RQCA":
-            consume.update({"mission.state.verified", "mission.state.complete"})
-            publish.update({"runtime.qc.report", "runtime.qc.verdict"})
-        elif agent.short_code in _EXPANDED_TOPICS_BY_SHORT_CODE:
-            exp_pub, exp_con = _EXPANDED_TOPICS_BY_SHORT_CODE[agent.short_code]
-            publish.update(exp_pub)
-            consume.update(exp_con)
+        pub, con = _support_topics(agent.short_code)
+        publish.update(pub)
+        consume.update(con)
     elif agent.category == "pod_manager":
-        if pod_topic:
-            consume.add(pod_topic)
-        consume.update({"artifact.rir.verified", "artifact.rir.rejected"})
+        consume.update({"artifact.rir.verified", "artifact.rir.rejected"} | ({pod_topic} if pod_topic else set()))
         publish.update({"fusion.requested", "pod.standard.ready"})
     elif agent.category == "pod_audit":
-        if pod_topic:
-            consume.add(pod_topic)
-        consume.add("artifact.rir.submitted")
+        consume.update({"artifact.rir.submitted"} | ({pod_topic} if pod_topic else set()))
         publish.update({"artifact.rir.verified", "artifact.rir.rejected"})
     elif agent.category == "legacy_analyst":
-        if agent.short_code == "PODE-MGR":
-            consume.update({"mission.state.running", "legacy.discovery.submitted"})
-            publish.update({"cluster.assigned.podE", "legacy.discovery.ready"})
-        elif agent.short_code == "PODE-AUDIT":
-            consume.add("legacy.discovery.submitted")
-            publish.update({"legacy.traceability.verified", "legacy.traceability.flagged"})
-        else:
-            consume.update({"cluster.assigned.podE", "mission.state.running"})
-            publish.add("legacy.discovery.submitted")
+        pub, con = _legacy_topics(agent.short_code)
+        publish.update(pub)
+        consume.update(con)
     elif agent.category == "specialist":
-        if pod_topic:
-            consume.add(pod_topic)
-        consume.add("mission.state.running")
+        consume.update({"mission.state.running"} | ({pod_topic} if pod_topic else set()))
         publish.add("artifact.rir.submitted")
-
-    return {
-        "publish": sorted(publish),
-        "consume": sorted(consume),
-    }
+    return {"publish": sorted(publish), "consume": sorted(consume)}
 
 
 def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
@@ -615,187 +593,131 @@ def _store_bindings_for_agent(agent: AgentDefinition) -> list[dict[str, Any]]:
     return stores
 
 
-def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
+_GEMINI_TO_OPENAI_PROFILE_MAP: dict[str, str] = {
+    "gemini_carbon_deep": "openai_deep_audit",
+    "gemini_neon_build": "openai_codegen",
+    "gemini_helium_prod": "openai_audit",
+    "gemini_hydrogen_fast": "openai_instant_ops",
+    "gemini_ops_fast": "openai_instant_ops",
+    "gemini_ops_balanced": "openai_exec",
+    "gemini_stem": "openai_codegen",
+    "gemini_knowledge": "openai_deep_audit",
+    "gemini_flash_high": "openai_exec",
+}
+
+
+def _parse_vault_agent_routes(vault: dict[str, Any]) -> dict[str, Any]:
     import json
+
+    raw_routes = vault.get("agent_routes")
+    if isinstance(raw_routes, dict):
+        return raw_routes
+    raw_json = vault.get("agent_routes_json")
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            return {}
+    return {}
+
+
+def _resolve_agent_vault_override(agent_id: str, vault: dict[str, Any]) -> dict[str, Any] | None:
+    agent_routes = _parse_vault_agent_routes(vault)
+    if not agent_routes:
+        return None
+    route = agent_routes.get(agent_id)
+    if not isinstance(route, dict):
+        upper_id = agent_id.upper()
+        route = next((v for k, v in agent_routes.items() if str(k).upper() == upper_id and isinstance(v, dict)), None)
+    if not isinstance(route, dict):
+        return None
+    provider = str(route.get("provider") or "").strip().lower()
+    model = str(route.get("model") or "").strip()
+    if (
+        provider in {"openai", "anthropic", "gemini"}
+        and model
+        and model.lower() not in _ALL_TIERED_SENTINELS
+        and model.lower() not in _LEGACY_GEMINI_TIERED_ALIASES
+    ):
+        return {
+            "provider": provider, "model": model, "mode": "thinking", "thinking_level": "high",
+            "profile": "agent_vault_override", "rank": "primary",
+            "reason": "Operator-selected per-agent model override (Mission Control Settings).",
+        }
+    return None
+
+
+def _resolve_global_vault_override(agent_id: str, vault: dict[str, Any]) -> dict[str, Any] | None:
+    vp = str(vault.get("llm_provider") or "").strip().lower()
+    vm = str(vault.get("llm_model") or "").strip()
+    vml = vm.lower()
+    if vp == "gemini" and (vml in _GEMINI_TIERED_SENTINELS or vml in _LEGACY_GEMINI_TIERED_ALIASES):
+        pk = _GEMINI_AGENT_PROFILE_MAP.get(agent_id, "gemini_neon_build")
+        rec = dict(_LLM_PROFILES.get(pk, _LLM_PROFILES["gemini_neon_build"]))
+        rec["profile"], rec["rank"] = pk, "primary"
+        return rec
+    if vp == "openai" and vml in _OPENAI_TIERED_SENTINELS:
+        tier_key = _tier_key_for_agent(agent_id)
+        tm = openai_tiered_model_for_agent(agent_id)
+        effort = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
+        return {
+            "provider": "openai", "model": tm, "mode": "thinking", "reasoning_effort": effort,
+            "fallback_provider": "openai", "fallback_model": "gpt-6.2-sol" if tm != "gpt-6.2-sol" else "gpt-6-luna",
+            "profile": f"openai_tiered_{tier_key}", "rank": "primary",
+            "reason": f"OpenAI Tiered routing assigned {tm} for {agent_id}.",
+        }
+    if vp == "anthropic" and vml in _CLAUDE_TIERED_SENTINELS:
+        tier_key = _tier_key_for_agent(agent_id)
+        tm = claude_tiered_model_for_agent(agent_id)
+        level = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
+        return {
+            "provider": "anthropic", "model": tm, "mode": "thinking", "thinking_level": level,
+            "fallback_provider": "anthropic", "fallback_model": "claude-opus-5-5" if tm != "claude-opus-5-5" else "claude-haiku-5-5",
+            "profile": f"claude_tiered_{tier_key}", "rank": "primary",
+            "reason": f"Claude Tiered routing assigned {tm} for {agent_id}.",
+        }
+    if vp in {"openai", "anthropic", "gemini"} and vm:
+        return {
+            "provider": vp, "model": vm, "mode": "thinking", "thinking_level": "high",
+            "profile": "vault_override", "rank": "primary",
+            "reason": "Operator-selected primary provider/model (Mission Control Settings).",
+        }
+    return None
+
+
+def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     import os
+
     try:
         from .llm_delegation.config import current_vault_secrets
+
         vault = current_vault_secrets.get() or {}
     except Exception:
         vault = {}
-
-    # Per-agent vault override: explicit operator selection saved on an
-    # AGENT-*-API-KEY slot takes precedence over both global ACTIVE-LLM-ROUTE
-    # and .env defaults. Tiered sentinel values are ignored so the agent keeps
-    # following its role-tiered Gemini 4 default.
-    agent_routes: dict[str, Any] = {}
-    raw_agent_routes = vault.get("agent_routes")
-    if isinstance(raw_agent_routes, dict):
-        agent_routes = raw_agent_routes
-    else:
-        raw_agent_routes_json = vault.get("agent_routes_json")
-        if isinstance(raw_agent_routes_json, str) and raw_agent_routes_json.strip():
-            try:
-                parsed_routes = json.loads(raw_agent_routes_json)
-                if isinstance(parsed_routes, dict):
-                    agent_routes = parsed_routes
-            except ValueError:
-                agent_routes = {}
-
-    if agent_routes:
-        agent_route = agent_routes.get(agent.agent_id)
-        if not isinstance(agent_route, dict):
-            upper_id = agent.agent_id.upper()
-            for route_key, route_val in agent_routes.items():
-                if str(route_key).upper() == upper_id and isinstance(route_val, dict):
-                    agent_route = route_val
-                    break
-        if isinstance(agent_route, dict):
-            agent_provider = str(agent_route.get("provider") or "").strip().lower()
-            agent_model = str(agent_route.get("model") or "").strip()
-            if (
-                agent_provider in {"openai", "anthropic", "gemini"}
-                and agent_model
-                and agent_model.lower() not in _ALL_TIERED_SENTINELS
-                and agent_model.lower() not in _LEGACY_GEMINI_TIERED_ALIASES
-            ):
-                return {
-                    "provider": agent_provider,
-                    "model": agent_model,
-                    "mode": "thinking",
-                    "thinking_level": "high",
-                    "profile": "agent_vault_override",
-                    "rank": "primary",
-                    "reason": "Operator-selected per-agent model override (Mission Control Settings).",
-                }
-
-    # Vault-path override: the operator's Settings > "Primary LLM Provider"
-    # selection (persisted to the ACTIVE-LLM-ROUTE vault slot and forwarded
-    # per-mission via mission.metadata["vault"]) takes priority over the
-    # .env-only LLM_PROVIDER/OPENAI_MODEL/GEMINI_MODEL/ANTHROPIC_MODEL
-    # defaults below. No fallback_provider/fallback_model is set here,
-    # matching the existing explicit-LLM_PROVIDER-pin behavior in
-    # llm_delegation/providers.py — an operator who explicitly pinned a
-    # provider should not silently cascade to a different one on failure.
-    vault_provider = str(vault.get("llm_provider") or "").strip().lower()
-    vault_model = str(vault.get("llm_model") or "").strip()
-    if vault_provider == "gemini" and (
-        vault_model.lower() in _GEMINI_TIERED_SENTINELS
-        or vault_model.lower() in _LEGACY_GEMINI_TIERED_ALIASES
-    ):
-        profile_key = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id, "gemini_neon_build")
-        profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
-        recommendation = dict(profile)
-        recommendation["profile"] = profile_key
-        recommendation["rank"] = "primary"
-        return recommendation
-    if vault_provider == "openai" and vault_model.lower() in _OPENAI_TIERED_SENTINELS:
-        tier_key = _tier_key_for_agent(agent.agent_id)
-        tier_model = openai_tiered_model_for_agent(agent.agent_id)
-        effort = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
-        return {
-            "provider": "openai",
-            "model": tier_model,
-            "mode": "thinking",
-            "reasoning_effort": effort,
-            "fallback_provider": "openai",
-            "fallback_model": "gpt-6.2-sol" if tier_model != "gpt-6.2-sol" else "gpt-6-luna",
-            "profile": f"openai_tiered_{tier_key}",
-            "rank": "primary",
-            "reason": f"OpenAI Tiered routing assigned {tier_model} for {agent.agent_id}.",
-        }
-    if vault_provider == "anthropic" and vault_model.lower() in _CLAUDE_TIERED_SENTINELS:
-        tier_key = _tier_key_for_agent(agent.agent_id)
-        tier_model = claude_tiered_model_for_agent(agent.agent_id)
-        level = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
-        return {
-            "provider": "anthropic",
-            "model": tier_model,
-            "mode": "thinking",
-            "thinking_level": level,
-            "fallback_provider": "anthropic",
-            "fallback_model": "claude-opus-5-5" if tier_model != "claude-opus-5-5" else "claude-haiku-5-5",
-            "profile": f"claude_tiered_{tier_key}",
-            "rank": "primary",
-            "reason": f"Claude Tiered routing assigned {tier_model} for {agent.agent_id}.",
-        }
-    if vault_provider in {"openai", "anthropic", "gemini"} and vault_model:
-        return {
-            "provider": vault_provider,
-            "model": vault_model,
-            "mode": "thinking",
-            "thinking_level": "high",
-            "profile": "vault_override",
-            "rank": "primary",
-            "reason": "Operator-selected primary provider/model (Mission Control Settings).",
-        }
-
+    if override := (_resolve_agent_vault_override(agent.agent_id, vault) or _resolve_global_vault_override(agent.agent_id, vault)):
+        return override
     openai_key = vault.get("openai_api_key") or os.getenv("OPENAI_API_KEY", "").strip()
     gemini_key = vault.get("gemini_api_key") or os.getenv("GEMINI_API_KEY", "").strip()
-
     llm_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
-
-    if llm_provider == "openai":
-        use_openai = True
-    elif llm_provider == "gemini":
-        use_openai = False
-    else:
-        if openai_key and not gemini_key:
-            use_openai = True
-        else:
-            use_openai = False
-
+    use_openai = llm_provider == "openai" or (llm_provider != "gemini" and bool(openai_key) and not bool(gemini_key))
     if use_openai:
-        profile_key = _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "openai_exec")
-        if profile_key.startswith("gemini_"):
-            mapping = {
-                "gemini_carbon_deep": "openai_deep_audit",
-                "gemini_neon_build": "openai_codegen",
-                "gemini_helium_prod": "openai_audit",
-                "gemini_hydrogen_fast": "openai_instant_ops",
-                "gemini_ops_fast": "openai_instant_ops",
-                "gemini_ops_balanced": "openai_exec",
-                "gemini_stem": "openai_codegen",
-                "gemini_knowledge": "openai_deep_audit",
-                "gemini_flash_high": "openai_exec",
-            }
-            profile_key = mapping.get(profile_key, "openai_exec")
+        pk = _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "openai_exec")
+        profile_key = _GEMINI_TO_OPENAI_PROFILE_MAP.get(pk, "openai_exec") if pk.startswith("gemini_") else pk
     else:
-        # Not in OpenAI mode (explicit LLM_PROVIDER=gemini, or auto-detect without
-        # an OpenAI-only setup). Resolve each agent through the Gemini 4 tiered map
-        # (Carbon / Neon / Hydrogen by role); unknown synthetic test agents fall back
-        # via _AGENT_LLM_PROFILE_MAP -> gemini_neon_build.
-        profile_key = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id) or _AGENT_LLM_PROFILE_MAP.get(
-            agent.agent_id, "gemini_neon_build"
-        )
-        if profile_key.startswith("openai_"):
-            profile_key = "gemini_neon_build"
-
-    profile = _LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"])
-    recommendation = dict(profile)
-    recommendation["profile"] = profile_key
-    recommendation["rank"] = "primary"
-
-    # OPENAI_MODEL overrides the profile's OpenAI model when set. This block used
-    # to force gpt-4o whenever the resolved model was the profile default, so the
-    # OpenAI route silently ran a much older model than the one Settings offered
-    # and .env named — the same class of mismatch as the stale Gemini vault pin.
-    # The configured model is now honoured; only an unset/blank value falls back.
-    if recommendation.get("provider") == "openai":
-        openai_model = os.getenv("OPENAI_MODEL", "").strip()
-        if openai_model:
-            recommendation["model"] = openai_model
-
-    if recommendation.get("fallback_provider") == "openai":
-        openai_model = os.getenv("OPENAI_MODEL", "").strip()
-        if openai_model:
-            recommendation["fallback_model"] = openai_model
-
-    if recommendation.get("provider") == "gemini":
-        gemini_model = os.getenv("GEMINI_MODEL", "").strip()
-        if gemini_model and gemini_model.lower() not in _GEMINI_TIERED_SENTINELS:
-            recommendation["model"] = gemini_model
-
+        pk = _GEMINI_AGENT_PROFILE_MAP.get(agent.agent_id) or _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "gemini_neon_build")
+        profile_key = "gemini_neon_build" if pk.startswith("openai_") else pk
+    recommendation = dict(_LLM_PROFILES.get(profile_key, _LLM_PROFILES["gemini_neon_build"]))
+    recommendation["profile"], recommendation["rank"] = profile_key, "primary"
+    openai_model = os.getenv("OPENAI_MODEL", "").strip()
+    if openai_model and recommendation.get("provider") == "openai":
+        recommendation["model"] = openai_model
+    if openai_model and recommendation.get("fallback_provider") == "openai":
+        recommendation["fallback_model"] = openai_model
+    gemini_model = os.getenv("GEMINI_MODEL", "").strip()
+    if gemini_model and recommendation.get("provider") == "gemini" and gemini_model.lower() not in _GEMINI_TIERED_SENTINELS:
+        recommendation["model"] = gemini_model
     return recommendation
 
 

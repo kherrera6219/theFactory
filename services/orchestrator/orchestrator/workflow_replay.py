@@ -89,7 +89,8 @@ def assert_integration_honesty(
 def redact_workflow_step(step: dict[str, Any]) -> dict[str, Any]:
     """Omit sensitive values at capture time while keeping semantic structure intact."""
     cleaned = copy.deepcopy(step)
-    target = cleaned.get("target") if isinstance(cleaned.get("target"), dict) else {}
+    target_raw = cleaned.get("target")
+    target: dict[str, Any] = target_raw if isinstance(target_raw, dict) else {}
     field_hints = " ".join(
         str(x or "")
         for x in (
@@ -219,6 +220,45 @@ def check_selector_remapping(
     return {"requires_confirmation": len(issues) > 0, "issues": issues}
 
 
+def _check_replay_outcomes(
+    outcomes: dict[str, Any],
+    execution_result: dict[str, Any],
+) -> tuple[list[Any], list[str]]:
+    failures: list[str] = []
+    required_ui = str(outcomes.get("ui_text_contains") or "").strip()
+    ui_text = str(execution_result.get("ui_text") or "")
+    if required_ui and required_ui.lower() not in ui_text.lower():
+        failures.append(f"Expected UI text {required_ui!r} not observed.")
+
+    stored = list(execution_result.get("stored_records") or [])
+    expected_count = outcomes.get("expected_record_count")
+    if isinstance(expected_count, int) and len(stored) != expected_count:
+        failures.append(f"Stored record count {len(stored)} != expected {expected_count}.")
+
+    unique_fields = outcomes.get("unique_by")
+    if isinstance(unique_fields, list) and unique_fields:
+        seen: dict[tuple[Any, ...], int] = {}
+        for rec in stored:
+            if not isinstance(rec, dict):
+                continue
+            key = tuple(rec.get(str(f)) for f in unique_fields)
+            seen[key] = seen.get(key, 0) + 1
+        dups = {str(k): cnt for k, cnt in seen.items() if cnt > 1}
+        if dups:
+            failures.append(f"duplicate_record_detected on {unique_fields}: {dups}")
+
+    if outcomes.get("reject_duplicates_across_all_fields") and len(stored) > 1:
+        canonical_rows = [
+            tuple(sorted((str(k), repr(v)) for k, v in rec.items()))
+            for rec in stored
+            if isinstance(rec, dict)
+        ]
+        if len(set(canonical_rows)) < len(canonical_rows):
+            failures.append("duplicate_record_detected in stored fixture records.")
+
+    return stored, failures
+
+
 def replay_workflow(
     recording: dict[str, Any],
     *,
@@ -267,38 +307,7 @@ def replay_workflow(
         }
 
     outcomes = recording.get("expected_outcomes") or {}
-    failures: list[str] = []
-
-    required_ui = str(outcomes.get("ui_text_contains") or "").strip()
-    ui_text = str(execution_result.get("ui_text") or "")
-    if required_ui and required_ui.lower() not in ui_text.lower():
-        failures.append(f"Expected UI text {required_ui!r} not observed.")
-
-    stored = list(execution_result.get("stored_records") or [])
-    expected_count = outcomes.get("expected_record_count")
-    if isinstance(expected_count, int) and len(stored) != expected_count:
-        failures.append(f"Stored record count {len(stored)} != expected {expected_count}.")
-
-    unique_fields = outcomes.get("unique_by")
-    if isinstance(unique_fields, list) and unique_fields:
-        seen: dict[tuple[Any, ...], int] = {}
-        for rec in stored:
-            if not isinstance(rec, dict):
-                continue
-            key = tuple(rec.get(str(f)) for f in unique_fields)
-            seen[key] = seen.get(key, 0) + 1
-        dups = {str(k): cnt for k, cnt in seen.items() if cnt > 1}
-        if dups:
-            failures.append(f"duplicate_record_detected on {unique_fields}: {dups}")
-
-    if outcomes.get("reject_duplicates_across_all_fields") and len(stored) > 1:
-        canonical_rows = [
-            tuple(sorted((str(k), repr(v)) for k, v in rec.items()))
-            for rec in stored
-            if isinstance(rec, dict)
-        ]
-        if len(set(canonical_rows)) < len(canonical_rows):
-            failures.append("duplicate_record_detected in stored fixture records.")
+    stored, failures = _check_replay_outcomes(outcomes, execution_result)
 
     passed = len(failures) == 0
     return {

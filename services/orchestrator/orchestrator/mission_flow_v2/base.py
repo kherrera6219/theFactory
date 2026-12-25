@@ -356,12 +356,14 @@ def _validate_schema_type(value: Any, expected: Any) -> bool:
 def validate_mission_charter_schema(charter: dict[str, Any]) -> dict[str, Any]:
     """Validate generated mission charters against the checked-in schema subset."""
     schema = _mission_charter_schema()
-    required = schema.get("required") if isinstance(schema.get("required"), list) else []
+    raw_required = schema.get("required")
+    required: list[Any] = raw_required if isinstance(raw_required, list) else []
     missing = [key for key in required if key not in charter]
     if missing:
         raise ValueError(f"mission charter missing required fields: {', '.join(missing)}")
 
-    properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    raw_properties = schema.get("properties")
+    properties: dict[Any, Any] = raw_properties if isinstance(raw_properties, dict) else {}
     for key, rules in properties.items():
         if key not in charter or not isinstance(rules, dict):
             continue

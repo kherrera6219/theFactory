@@ -28,7 +28,7 @@ from .project_identity import resolve_project_id, with_project_identity
 from .settings import Settings
 from .storage_core import (
     _json_to_dict,
-    _to_iso,
+    _to_datetime,
     get_connection,
     psycopg,
     safe_pg_json_dumps,
@@ -233,7 +233,7 @@ def row_to_mission(row: Any) -> MissionRecord:
             else None
         ),
         state=MissionState(row[state_index]),
-        created_at=_to_iso(row[created_at_index]),
+        created_at=_to_datetime(row[created_at_index]),
     )
 
 
@@ -534,7 +534,7 @@ def list_mission_events(settings: Settings, mission_id: str, limit: int) -> list
                 previous_state=previous_state,
                 new_state=MissionState(row[2]),
                 event_type=row[3],
-                ts=_to_iso(row[4]),
+                ts=_to_datetime(row[4]),
             )
         )
     return events
@@ -564,7 +564,7 @@ def list_recent_mission_events(settings: Settings, limit: int) -> list[MissionEv
                 previous_state=previous_state,
                 new_state=MissionState(row[2]),
                 event_type=row[3],
-                ts=_to_iso(row[4]),
+                ts=_to_datetime(row[4]),
             )
         )
     return events
@@ -762,6 +762,7 @@ def record_partition_result(
     result: dict[str, Any],
 ) -> MissionRecord | None:
     """Record one scaling partition result and merge when all partitions complete."""
+    raw_report = result.get("report")
     partition_result = ScalingPartitionResult(
         partition_id=str(result.get("partition_id", "")),
         instance_index=int(result.get("instance_index", 0)),
@@ -770,7 +771,7 @@ def record_partition_result(
         artifacts=[
             artifact for artifact in result.get("artifacts", []) if isinstance(artifact, dict)
         ],
-        report=result.get("report") if isinstance(result.get("report"), dict) else {},
+        report=raw_report if isinstance(raw_report, dict) else {},
         completed_at=str(result.get("completed_at", "")),
     )
 
@@ -786,6 +787,7 @@ def record_partition_result(
             for raw in (metadata.get("partition_results") or {}).values():
                 if not isinstance(raw, dict):
                     continue
+                raw_sub_report = raw.get("report")
                 results.append(
                     ScalingPartitionResult(
                         partition_id=str(raw.get("partition_id", "")),
@@ -799,7 +801,7 @@ def record_partition_result(
                             for artifact in raw.get("artifacts", [])
                             if isinstance(artifact, dict)
                         ],
-                        report=raw.get("report") if isinstance(raw.get("report"), dict) else {},
+                        report=raw_sub_report if isinstance(raw_sub_report, dict) else {},
                         completed_at=str(raw.get("completed_at", "")),
                     )
                 )

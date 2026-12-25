@@ -61,11 +61,15 @@ if AGENT_HEARTBEAT_STALE_SECONDS < _MIN_SAFE_STALE_SECONDS:
 
 def get_process_rss_bytes() -> int:
     """Return process RSS (Resident Set Size) memory in bytes across Linux, macOS, and Windows."""
-    try:
-        import resource
-        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
-    except (ImportError, AttributeError):
-        pass
+    if sys.platform != "win32":
+        try:
+            import resource
+            getrusage = getattr(resource, "getrusage", None)
+            rusage_self = getattr(resource, "RUSAGE_SELF", None)
+            if getrusage is not None and rusage_self is not None:
+                return int(getrusage(rusage_self).ru_maxrss * 1024)
+        except (ImportError, AttributeError):
+            pass
 
     if sys.platform == "win32":
         try:
@@ -218,7 +222,12 @@ async def _upsert_agent_heartbeat(
     *,
     emit_stream_event: bool,
 ) -> dict[str, Any]:
-    last_heartbeat = payload.last_heartbeat or datetime.now(UTC).isoformat()
+    last_heartbeat_raw = payload.last_heartbeat
+    last_heartbeat = (
+        last_heartbeat_raw.isoformat()
+        if isinstance(last_heartbeat_raw, datetime)
+        else (last_heartbeat_raw or datetime.now(UTC).isoformat())
+    )
     record = await asyncio.to_thread(
         storage.upsert_agent_heartbeat,
         app.state.settings,

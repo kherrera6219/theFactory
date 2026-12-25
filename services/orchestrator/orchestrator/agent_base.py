@@ -8,29 +8,13 @@ lifecycle methods, and a set of typed subclasses for each agent category:
   ├── InterfaceAgent        (PM)
   ├── ExecutiveAgent        (CEO)
   ├── SupportAgent          (BROKER, ACCOUNTANT, SECURITY, IS, VC, COMPLIANCE,
-  │                          HW, TESTER, DEPLOY, DEPABS, TESTDATA, RQCA)
+  │                          HW, TESTER, DEPLOY, DEPABS, TESTDATA, RQCA, DESIGNER, AUDIO)
+  ├── LegacyAnalystAgent    (Pod E read-only legacy analysts)
   ├── PodManagerAgent       (PODA-MGR, PODB-MGR, PODC-MGR, PODD-MGR)
   ├── PodAuditAgent         (PODA-AUDIT, PODB-AUDIT, PODC-AUDIT, PODD-AUDIT)
-  └── SpecialistAgent
-      ├── PythonAgent
-      ├── JavaScriptAgent
-      ├── RubyAgent
-      ├── PhpAgent
-      ├── CAgent
-      ├── CppAgent
-      ├── RustAgent
-      ├── ZigAgent
-      ├── GoAgent
-      ├── JavaAgent
-      ├── CSharpAgent
-      ├── ScalaAgent
-      ├── KotlinAgent
-      ├── HaskellAgent
-      ├── OcamlAgent
-      ├── MatlabAgent
-      ├── RAgent
-      ├── JuliaAgent
-      └── MathematicaAgent
+  └── SpecialistAgent       (Python, JS/TS, Ruby, PHP, C, C++, Rust, Zig, Go,
+                             Java, C#, Scala, Kotlin, Haskell, OCaml, MATLAB,
+                             R, Julia, Mathematica)
 
 Each class uses its AgentDefinition as an immutable configuration record.
 The factory function `make_agent()` resolves the correct class given an agent_id.
@@ -39,111 +23,19 @@ from __future__ import annotations
 
 import abc
 import logging
-import re
 from typing import Any
 
+from .agent_base_helpers import (
+    _SUPPORT_ROLE_SPECS,
+    AgentReport,
+    AgentResult,
+    ValidationResult,
+    extract_logicnodes_from_source,
+)
 from .agent_personas import LANGUAGE_PERSONAS
 from .agent_registry import AGENT_REGISTRY, AgentDefinition, normalize_language
 
 LOGGER = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Result types
-# ---------------------------------------------------------------------------
-
-
-class AgentResult:
-    """Structured result returned by BaseAgent.execute()."""
-
-    __slots__ = ("agent_id", "mission_id", "status", "artifacts", "metadata", "errors")
-
-    def __init__(
-        self,
-        *,
-        agent_id: str,
-        mission_id: str,
-        status: str,
-        artifacts: list[dict[str, Any]] | None = None,
-        metadata: dict[str, Any] | None = None,
-        errors: list[str] | None = None,
-    ) -> None:
-        self.agent_id = agent_id
-        self.mission_id = mission_id
-        self.status = status  # "ok" | "partial" | "failed"
-        self.artifacts: list[dict[str, Any]] = artifacts or []
-        self.metadata: dict[str, Any] = metadata or {}
-        self.errors: list[str] = errors or []
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "agent_id": self.agent_id,
-            "mission_id": self.mission_id,
-            "status": self.status,
-            "artifacts": self.artifacts,
-            "metadata": self.metadata,
-            "errors": self.errors,
-        }
-
-
-class ValidationResult:
-    """Structured result returned by BaseAgent.validate()."""
-
-    __slots__ = ("agent_id", "mission_id", "passed", "findings", "blocking")
-
-    def __init__(
-        self,
-        *,
-        agent_id: str,
-        mission_id: str,
-        passed: bool,
-        findings: list[str] | None = None,
-        blocking: bool = False,
-    ) -> None:
-        self.agent_id = agent_id
-        self.mission_id = mission_id
-        self.passed = passed
-        self.findings: list[str] = findings or []
-        self.blocking = blocking
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "agent_id": self.agent_id,
-            "mission_id": self.mission_id,
-            "passed": self.passed,
-            "findings": self.findings,
-            "blocking": self.blocking,
-        }
-
-
-class AgentReport:
-    """Structured report returned by BaseAgent.report()."""
-
-    __slots__ = ("agent_id", "mission_id", "summary", "evidence", "verdict")
-
-    def __init__(
-        self,
-        *,
-        agent_id: str,
-        mission_id: str,
-        summary: str,
-        evidence: list[dict[str, Any]] | None = None,
-        verdict: str = "PASS",
-    ) -> None:
-        self.agent_id = agent_id
-        self.mission_id = mission_id
-        self.summary = summary
-        self.evidence: list[dict[str, Any]] = evidence or []
-        self.verdict = verdict  # "PASS" | "FAIL" | "PARTIAL"
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "agent_id": self.agent_id,
-            "mission_id": self.mission_id,
-            "summary": self.summary,
-            "evidence": self.evidence,
-            "verdict": self.verdict,
-        }
 
 
 # ---------------------------------------------------------------------------
@@ -152,20 +44,11 @@ class AgentReport:
 
 
 class BaseAgent(abc.ABC):
-    """
-    Abstract base class for all 70 theFactory agents.
-
-    Subclasses must implement execute(), validate(), and report(). The
-    definition property exposes the immutable AgentDefinition config record.
-    """
+    """Abstract base class for all 70 theFactory agents."""
 
     def __init__(self, definition: AgentDefinition) -> None:
         self._definition = definition
         self._logger = logging.getLogger(f"{__name__}.{definition.agent_id}")
-
-    # ------------------------------------------------------------------
-    # Identity
-    # ------------------------------------------------------------------
 
     @property
     def definition(self) -> AgentDefinition:
@@ -188,10 +71,6 @@ class BaseAgent(abc.ABC):
     def tier(self) -> str:
         return self._definition.tier
 
-    # ------------------------------------------------------------------
-    # Capability self-registration
-    # ------------------------------------------------------------------
-
     def capabilities(self) -> dict[str, Any]:
         """Return a dict describing this agent's capabilities for registry queries."""
         return {
@@ -203,66 +82,19 @@ class BaseAgent(abc.ABC):
             "role": self._definition.role,
         }
 
-    # ------------------------------------------------------------------
-    # Lifecycle methods (must override)
-    # ------------------------------------------------------------------
+    @abc.abstractmethod
+    def execute(self, mission_id: str, payload: dict[str, Any]) -> AgentResult:
+        """Execute the agent's primary mission task."""
 
     @abc.abstractmethod
-    def execute(
-        self,
-        mission_id: str,
-        payload: dict[str, Any],
-    ) -> AgentResult:
-        """
-        Execute the agent's primary mission task.
-
-        Args:
-            mission_id: Unique mission identifier.
-            payload: Mission-specific input payload.
-
-        Returns:
-            AgentResult with status, artifacts, and metadata.
-        """
-
-    @abc.abstractmethod
-    def validate(
-        self,
-        mission_id: str,
-        artifacts: list[dict[str, Any]],
-    ) -> ValidationResult:
-        """
-        Validate artifacts produced for this mission.
-
-        Args:
-            mission_id: Unique mission identifier.
-            artifacts: List of artifact dicts to validate.
-
-        Returns:
-            ValidationResult with pass/fail and findings.
-        """
+    def validate(self, mission_id: str, artifacts: list[dict[str, Any]]) -> ValidationResult:
+        """Validate artifacts produced for this mission."""
 
     @abc.abstractmethod
     def report(
-        self,
-        mission_id: str,
-        result: AgentResult,
-        validation: ValidationResult,
+        self, mission_id: str, result: AgentResult, validation: ValidationResult
     ) -> AgentReport:
-        """
-        Produce the final audit-ready report for this agent's contribution.
-
-        Args:
-            mission_id: Unique mission identifier.
-            result: The AgentResult from execute().
-            validation: The ValidationResult from validate().
-
-        Returns:
-            AgentReport with summary, evidence, and verdict.
-        """
-
-    # ------------------------------------------------------------------
-    # Shared helpers
-    # ------------------------------------------------------------------
+        """Produce the final audit-ready report for this agent's contribution."""
 
     def _make_result(
         self,
@@ -397,86 +229,8 @@ class ExecutiveAgent(BaseAgent):
         )
 
 
-_SUPPORT_ROLE_SPECS: dict[str, dict[str, str]] = {
-    "BROKER": {
-        "action_kind": "api_routing_budget",
-        "domain": "api_governance",
-        "protocol": "rho",
-    },
-    "ACCOUNTANT": {
-        "action_kind": "cost_ledger_audit",
-        "domain": "finops",
-        "protocol": "rho",
-    },
-    "SECURITY": {
-        "action_kind": "security_threat_scan",
-        "domain": "security",
-        "protocol": "delta",
-    },
-    "IS": {
-        "action_kind": "knowledge_lake_sync",
-        "domain": "knowledge",
-        "protocol": "sigma",
-    },
-    "VC": {
-        "action_kind": "provenance_commit_plan",
-        "domain": "version_control",
-        "protocol": "beta",
-    },
-    "COMPLIANCE": {
-        "action_kind": "license_spdx_audit",
-        "domain": "compliance",
-        "protocol": "delta",
-    },
-    "HW": {
-        "action_kind": "target_profile_hint",
-        "domain": "runtime_profile",
-        "protocol": "alpha",
-    },
-    "TESTER": {
-        "action_kind": "integration_test_suite",
-        "domain": "quality_assurance",
-        "protocol": "delta",
-    },
-    "DEPLOY": {
-        "action_kind": "source_bundle_packaging",
-        "domain": "delivery",
-        "protocol": "beta",
-    },
-    "DEPABS": {
-        "action_kind": "dependency_sbom_absorption",
-        "domain": "dependencies",
-        "protocol": "sigma",
-    },
-    "TESTDATA": {
-        "action_kind": "synthetic_fixture_seed",
-        "domain": "test_data",
-        "protocol": "beta",
-    },
-    "RQCA": {
-        "action_kind": "sandbox_runtime_qc",
-        "domain": "runtime_qc",
-        "protocol": "delta",
-    },
-    "DESIGNER": {
-        "action_kind": "ui_ux_visual_design_qc",
-        "domain": "experience_design",
-        "protocol": "omega",
-    },
-    "AUDIO": {
-        "action_kind": "audio_sfx_music_design",
-        "domain": "audio_design",
-        "protocol": "beta",
-    },
-}
-
-
 class SupportAgent(BaseAgent):
-    """Support ring agents.
-
-    Covers: BROKER, ACCOUNTANT, SECURITY, IS, VC, COMPLIANCE, HW, TESTER, DEPLOY,
-    DEPABS, TESTDATA, RQCA, DESIGNER, AUDIO.
-    """
+    """Support ring agents."""
 
     def capabilities(self) -> dict[str, Any]:
         caps = super().capabilities()
@@ -556,6 +310,10 @@ class SupportAgent(BaseAgent):
         )
 
 
+class LegacyAnalystAgent(SupportAgent):
+    """Read-only Pod E legacy source analyst (discovery & rule extraction only)."""
+
+
 class PodManagerAgent(BaseAgent):
     """Pod sub-manager agents — coordinate specialist extraction and pod output fusion."""
 
@@ -574,10 +332,9 @@ class PodManagerAgent(BaseAgent):
         findings = []
         passed = True
         for artifact in artifacts:
-            if artifact.get("type") == "pod_fusion_plan":
-                if not artifact.get("specialist_agent_id"):
-                    findings.append("pod_fusion_plan missing specialist_agent_id")
-                    passed = False
+            if artifact.get("type") == "pod_fusion_plan" and not artifact.get("specialist_agent_id"):
+                findings.append("pod_fusion_plan missing specialist_agent_id")
+                passed = False
         return self._make_validation(mission_id, passed=passed, findings=findings)
 
     def report(
@@ -617,10 +374,9 @@ class PodAuditAgent(BaseAgent):
         findings = []
         passed = True
         for artifact in artifacts:
-            if artifact.get("type") == "pod_audit_verdict":
-                if artifact.get("verdict") == "FAIL":
-                    findings.extend(artifact.get("findings", []))
-                    passed = False
+            if artifact.get("type") == "pod_audit_verdict" and artifact.get("verdict") == "FAIL":
+                findings.extend(artifact.get("findings", []))
+                passed = False
         return self._make_validation(
             mission_id, passed=passed, findings=findings, blocking=not passed
         )
@@ -629,10 +385,11 @@ class PodAuditAgent(BaseAgent):
         self, mission_id: str, result: AgentResult, validation: ValidationResult
     ) -> AgentReport:
         verdict = "PASS" if validation.passed else "FAIL"
-        logicnode_count = 0
-        for artifact in result.artifacts:
-            if artifact.get("type") == "pod_audit_verdict":
-                logicnode_count = artifact.get("logicnode_count", 0)
+        logicnode_count = sum(
+            a.get("logicnode_count", 0)
+            for a in result.artifacts
+            if a.get("type") == "pod_audit_verdict"
+        )
         return self._make_report(
             mission_id,
             summary=(
@@ -650,18 +407,9 @@ class PodAuditAgent(BaseAgent):
 
 
 class SpecialistAgent(BaseAgent):
-    """
-    Language-specialist agents — extract computational intent into Refined-IR structures.
+    """Language-specialist agents — extract computational intent into Refined-IR structures."""
 
-    Subclasses override language_key and extraction_guidance to provide
-    language-specific behaviour. The core execute/validate/report contract
-    is defined here and handles the LogicNode artifact lifecycle.
-    """
-
-    #: Override in subclasses to match the language key in agent_registry specialties.
     language_key: str = ""
-
-    #: Override to add language-specific extraction notes to reports.
     extraction_guidance: str = "Language-specific intent extraction."
 
     def capabilities(self) -> dict[str, Any]:
@@ -759,94 +507,22 @@ class SpecialistAgent(BaseAgent):
             verdict=verdict,
         )
 
-    # ------------------------------------------------------------------
-    # Internal extraction hook
-    # ------------------------------------------------------------------
-
     def _extract_logicnodes(
         self, mission_id: str, source_payload: Any, language: str
     ) -> list[dict[str, Any]]:
-        """
-        Produce source-reflective LogicNodes from payload across all 20 specialist languages.
-
-        Subclasses may override for language-specific extraction.
-        The pod-worker's language_extractor handles the full pipeline;
-        this method is the class-level integration point for direct invocation.
-        """
-        source = str(source_payload or "")
-        if not source.strip():
-            return []
-        patterns = (
-            (
-                "function",
-                re.compile(
-                    r"\b(?:def|function|fn|func|fun)\s+([A-Za-z_][\w']*)"
-                    r"|([A-Za-z_][\w.]*)\s*<-\s*function\b"
-                    r"|([A-Za-z_][\w]*)\s*\[[^\]]*\]\s*:="
-                    r"|\blet\s+(?:rec\s+)?([a-z_][\w']*)\s+[a-z_(]"
-                    r"|^([a-z_][\w']*)\s*::",
-                    re.MULTILINE,
-                ),
-            ),
-            (
-                "class",
-                re.compile(
-                    r"\b(?:class|struct|enum|interface|trait|classdef|module|data|newtype|type)\s+([A-Za-z_][\w']*)"
-                ),
-            ),
-            (
-                "module_dependency",
-                re.compile(
-                    r"\b(?:import|from|using|require|use|open|include|library)\s+([A-Za-z_][\w.:/]*)"
-                ),
-            ),
+        """Produce source-reflective LogicNodes from payload across all 20 languages."""
+        return extract_logicnodes_from_source(
+            agent_id=self.agent_id,
+            language_key=self.language_key,
+            mission_id=mission_id,
+            source_payload=source_payload,
+            language=language,
         )
-        logicnodes: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for domain, pattern in patterns:
-            for match in pattern.finditer(source):
-                concept = next((g for g in match.groups() if g), "").strip()
-                if concept in {"in", "and", "rec", "type"}:
-                    continue
-                key = (domain, concept.lower())
-                if not concept or key in seen:
-                    continue
-                seen.add(key)
-                node_id = f"{mission_id}:{self.language_key or language}:{len(logicnodes)}"
-                logicnodes.append(
-                    {
-                        "node_id": node_id,
-                        "domain": domain,
-                        "concept": concept,
-                        "intent": f"Preserve {domain} behavior for {concept}.",
-                        "language": language,
-                        "source": "specialist_agent",
-                        "agent_id": self.agent_id,
-                    }
-                )
-                if len(logicnodes) >= 20:
-                    return logicnodes
-        if logicnodes:
-            return logicnodes
-        return [
-            {
-                "node_id": f"{mission_id}:{self.language_key or language}:0",
-                "domain": "source_behavior",
-                "concept": "source_payload",
-                "intent": "Preserve behavior described by the provided source payload.",
-                "language": language,
-                "source": "specialist_agent",
-                "agent_id": self.agent_id,
-            }
-        ]
 
 
 # ---------------------------------------------------------------------------
 # Per-language specialist concrete classes (20 language keys across 4 pods)
 # ---------------------------------------------------------------------------
-
-# Pod A — Dynamic languages
-
 
 class PythonAgent(SpecialistAgent):
     language_key = "python"
@@ -866,9 +542,6 @@ class RubyAgent(SpecialistAgent):
 class PhpAgent(SpecialistAgent):
     language_key = "php"
     extraction_guidance = "Modern PHP standards and framework-safe backend conventions."
-
-
-# Pod B — Systems languages
 
 
 class CAgent(SpecialistAgent):
@@ -894,9 +567,6 @@ class ZigAgent(SpecialistAgent):
 class GoAgent(SpecialistAgent):
     language_key = "go"
     extraction_guidance = "Goroutine/channel concurrency safety and idiomatic Go simplicity."
-
-
-# Pod C — Enterprise languages
 
 
 class JavaAgent(SpecialistAgent):
@@ -927,9 +597,6 @@ class HaskellAgent(SpecialistAgent):
 class OcamlAgent(SpecialistAgent):
     language_key = "ocaml"
     extraction_guidance = "Strong static inference and module-system-driven reliability."
-
-
-# Pod D — Mathematical & Functional languages
 
 
 class MatlabAgent(SpecialistAgent):
@@ -979,10 +646,6 @@ _SPECIALIST_BY_LANGUAGE: dict[str, type[SpecialistAgent]] = {
     "mathematica": MathematicaAgent,
 }
 
-class LegacyAnalystAgent(SupportAgent):
-    """Read-only Pod E legacy source analyst (discovery & rule extraction only)."""
-
-
 _CATEGORY_CLASS: dict[str, type[BaseAgent]] = {
     "interface": InterfaceAgent,
     "executive": ExecutiveAgent,
@@ -999,36 +662,25 @@ _AGENT_ID_TO_DEFINITION: dict[str, AgentDefinition] = {
 
 
 def make_agent(agent_id: str) -> BaseAgent:
-    """
-    Factory: resolve and instantiate the correct BaseAgent subclass for a given agent_id.
-
-    For specialist agents, resolves the language-specific subclass.
-    For all other categories, resolves by category.
-
-    Raises:
-        ValueError: if agent_id is not found in the registry.
-    """
+    """Resolve and instantiate the correct BaseAgent subclass for a given agent_id."""
     definition = _AGENT_ID_TO_DEFINITION.get(agent_id.strip().upper())
     if definition is None:
         raise ValueError(f"Unknown agent_id: {agent_id!r}")
 
     if definition.category == "specialist" and definition.specialties:
         language = definition.specialties[0]
-        cls = _SPECIALIST_BY_LANGUAGE.get(language, SpecialistAgent)
+        cls: type[BaseAgent] = _SPECIALIST_BY_LANGUAGE.get(language, SpecialistAgent)
     else:
-        cls = _CATEGORY_CLASS.get(definition.category, BaseAgent)  # type: ignore[assignment]
+        resolved = _CATEGORY_CLASS.get(definition.category)
+        if resolved is None:
+            raise ValueError(f"Unsupported agent category: {definition.category!r}")
+        cls = resolved
 
     return cls(definition)
 
 
 def make_specialist_for_language(language: str) -> SpecialistAgent | None:
-    """
-    Factory: return the correct SpecialistAgent subclass for a language key.
-
-    Normalizes language aliases (e.g. ``typescript`` -> ``javascript``) so all
-    20 specialist language keys and common aliases resolve to a concrete agent.
-    Returns None if no specialist is registered for the given language.
-    """
+    """Return the correct SpecialistAgent subclass for a language key or alias."""
     normalized = normalize_language(language) or str(language or "").strip().lower()
     for definition in AGENT_REGISTRY:
         if definition.category == "specialist" and (

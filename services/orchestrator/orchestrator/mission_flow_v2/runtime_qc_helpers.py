@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import importlib
 import inspect
 import logging
 from typing import Any
@@ -18,7 +17,9 @@ LOGGER = logging.getLogger(__name__)
 
 def _rt() -> Any:
     """Resolve the live ``phases_runtime`` module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.phases_runtime")
+    from . import phases_runtime as mod
+
+    return mod
 
 
 def _report_harness_version(report: dict[str, Any]) -> int:
@@ -112,9 +113,13 @@ async def _persist_runtime_qc_skip(
     return updated or mission, ready, runtime_qc_report
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _requalify_runtime_qc(metadata: dict[str, Any], stale: dict[str, Any]) -> None:
     """Discard QC evidence produced by an older harness so it is rebuilt."""
-    assessment = stale.get("qc_assessment") if isinstance(stale.get("qc_assessment"), dict) else {}
+    assessment = _dict_or_empty(stale.get("qc_assessment"))
     flattened = _tests_were_flattened(metadata.get("integration_tests"))
     append_chain_event(
         metadata,
@@ -135,8 +140,8 @@ def _requalify_runtime_qc(metadata: dict[str, Any], stale: dict[str, Any]) -> No
 
 
 def _baseline_policy(metadata: dict[str, Any]) -> str:
-    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    charter = metadata.get("mission_charter") if isinstance(metadata.get("mission_charter"), dict) else {}
+    feature = _dict_or_empty(metadata.get("feature_contract"))
+    charter = _dict_or_empty(metadata.get("mission_charter"))
     return str(
         feature.get("baseline_policy")
         or charter.get("baseline_policy")
@@ -223,7 +228,7 @@ async def _evaluate_workspace_preservation(
         enforcement_enabled=enforcement_enabled,
     )
     metadata["preservation_report"] = report
-    return report
+    return report if isinstance(report, dict) else None
 
 
 def _has_unconsumed_operator_decision(metadata: dict[str, Any]) -> bool:
@@ -301,7 +306,7 @@ def _resolve_spend_policy(metadata: dict[str, Any], feature: dict[str, Any]) -> 
     raw = str(metadata.get("on_spend_cap") or "").strip().lower()
     if raw in SPEND_POLICIES:
         return raw
-    return spend_policy_from_contract(feature)
+    return str(spend_policy_from_contract(feature))
 
 
 async def _refresh_spend_cap_state(
@@ -314,8 +319,8 @@ async def _refresh_spend_cap_state(
     from ..llm_cost_ledger import get_mission_token_usage, register_mission_spend_policy
     from ..sow_store import check_mission_spend_cap
 
-    feature = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    estimate = feature.get("cost_estimate") if isinstance(feature.get("cost_estimate"), dict) else {}
+    feature = _dict_or_empty(metadata.get("feature_contract"))
+    estimate = _dict_or_empty(feature.get("cost_estimate"))
     saved_spend = metadata.get("spend_cap")
     cap_usd = _resolve_effective_spend_cap_usd(metadata, feature, estimate, saved_spend)
 
@@ -416,11 +421,8 @@ async def _ensure_workspace_dependencies_provisioned(
         ws = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
         if ws is None:
             return None
-        declared_deps = (
-            generated_output.get("dependencies")
-            if isinstance(generated_output, dict) and isinstance(generated_output.get("dependencies"), list)
-            else []
-        )
+        raw_deps = generated_output.get("dependencies") if isinstance(generated_output, dict) else None
+        declared_deps: list[Any] = raw_deps if isinstance(raw_deps, list) else []
         prov_manifest = await request_workspace_provisioning(
             ws.workspace_dir,
             mission_id=mission_id,
@@ -443,6 +445,159 @@ async def _ensure_workspace_dependencies_provisioned(
     return None
 
 
+def _record_chromium_error_sweep(metadata: dict[str, Any], vis_qc_report: dict[str, Any] | None) -> None:
+    if not (isinstance(vis_qc_report, dict) and vis_qc_report.get("capture_mode") == "chromium_live"):
+        return
+    vis_metrics = _dict_or_empty(vis_qc_report.get("metrics"))
+    metadata["error_sweep_report"] = {
+        "schema_version": "error_sweep_report.v1",
+        "agent_id": "AGENT-41-RQCA",
+        "verdict": str(vis_metrics.get("errorSweepVerdict") or "PASS").upper(),
+        "pageErrors": list(vis_metrics.get("pageErrors") or [])[:10],
+        "consoleErrors": list(vis_metrics.get("consoleErrors") or [])[:10],
+        "deadClicks": list(vis_metrics.get("deadClicks") or [])[:6],
+        "failedRequests": list(vis_metrics.get("failedRequests") or [])[:10],
+        "interactionSweep": list(vis_metrics.get("interactionSweep") or [])[:6],
+        "journeyChanged": bool(vis_metrics.get("journeyChanged")),
+    }
+
+
+def _run_gap_analysis_snapshot(
+    *,
+    mission_id: str,
+    generated_output: Any,
+    metadata: dict[str, Any],
+    execution: dict[str, Any],
+    vis_qc_report: dict[str, Any] | None,
+) -> dict[str, Any]:
+    from ..gap_analysis import run_post_build_gap_analysis
+
+    raw_fc = metadata.get("feature_contract")
+    raw_mc = metadata.get("mission_contract")
+    raw_err = metadata.get("error_sweep_report")
+    raw_ent = metadata.get("entrypoint_sweep_report")
+    return dict(
+        run_post_build_gap_analysis(
+            mission_id=mission_id,
+            generated_output=generated_output if isinstance(generated_output, dict) else None,
+            feature_contract=raw_fc if isinstance(raw_fc, dict) else None,
+            mission_contract=raw_mc if isinstance(raw_mc, dict) else None,
+            runtime_qc_report=execution if isinstance(execution, dict) else None,
+            visual_qc_report=vis_qc_report,
+            error_sweep_report=raw_err if isinstance(raw_err, dict) else None,
+            entrypoint_sweep_report=raw_ent if isinstance(raw_ent, dict) else None,
+        )
+    )
+
+
+async def _maybe_run_gap_sweep_repair(
+    *,
+    rt: Any,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    gap_report: dict[str, Any],
+    vis_qc_report: dict[str, Any] | None,
+    target_language: str,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    from ..file_tree import parse_file_tree
+    from ..llm_delegation.config import current_phase_category
+    from ..rqca_repair import merge_repaired_files
+
+    metadata["gap_sweep_repair_attempted"] = True
+    gap_orig_output = copy.deepcopy(generated_output)
+    gap_current_code = str(generated_output.get("generated_code") or "")
+    gap_specialist = _validate_agent_id(
+        metadata.get("assigned_specialist_agent_id"),
+        fallback=resolve_specialist_agent_id(target_language),
+    )
+    gap_targets = list(gap_report.get("repair_target_files") or [])
+    gap_fallback = gap_targets[0] if len(gap_targets) == 1 else None
+    gap_tok = current_phase_category.set("gap_sweep_repair")
+    try:
+        gap_repaired = await rt._pkg().generate_code_from_contract(
+            mission_context={
+                **rt._mission_context(mission, metadata),
+                "feature_contract": metadata.get("feature_contract"),
+                "specialist_plan": metadata.get("specialist_plan"),
+                "gap_sweep_repair_context": {
+                    "blocking_gaps": list(gap_report.get("blocking_gaps") or [])[:12],
+                    "repair_target_files": gap_targets[:12],
+                    "error_sweep_report": metadata.get("error_sweep_report"),
+                    "entrypoint_sweep_report": metadata.get("entrypoint_sweep_report"),
+                },
+            },
+            specialist_agent_id=gap_specialist,
+            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+            logicnodes=[],
+            target_language=target_language,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("gap/sweep repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
+        gap_repaired = None
+    finally:
+        current_phase_category.reset(gap_tok)
+
+    if not (isinstance(gap_repaired, dict) and str(gap_repaired.get("generated_code") or "").strip()):
+        return generated_output, execution, gap_report
+
+    orig_files = gap_orig_output.get("files")
+    gap_merged = merge_repaired_files(
+        gap_current_code,
+        str(gap_repaired.get("generated_code") or ""),
+        original_files=orig_files if isinstance(orig_files, list) else None,
+        fallback_target_path=gap_fallback,
+    )
+    gap_candidate = dict(gap_orig_output)
+    gap_candidate["generated_code"] = gap_merged
+    gap_candidate["code"] = gap_merged
+    gap_candidate["code_length_chars"] = len(gap_merged)
+    gap_tree = parse_file_tree(gap_merged)
+    if gap_tree:
+        gap_candidate["files"] = [
+            {"path": item["path"], "content": item["content"]} for item in gap_tree
+        ]
+        gap_candidate["file_count"] = len(gap_tree)
+    raw_tests = metadata.get("integration_tests")
+    gap_recheck = await rt.run_runtime_qc(
+        mission_id=mission.mission_id,
+        generated_output=gap_candidate,
+        testdata_manifest=manifest,
+        integration_tests=raw_tests if isinstance(raw_tests, dict) else None,
+        language=target_language,
+        settings=settings,
+    )
+    if gap_recheck.get("verdict") == "FAIL":
+        metadata["generated_output"] = gap_orig_output
+        metadata["gap_sweep_repair_rolled_back"] = True
+        return gap_orig_output, execution, gap_report
+
+    metadata["generated_output"] = gap_candidate
+    metadata["gap_sweep_repair_rolled_back"] = False
+    gap_report = _run_gap_analysis_snapshot(
+        mission_id=mission.mission_id,
+        generated_output=gap_candidate,
+        metadata=metadata,
+        execution=gap_recheck,
+        vis_qc_report=vis_qc_report,
+    )
+    metadata["gap_analysis_report"] = gap_report
+    append_chain_event(
+        metadata,
+        event_type="MISSION_GAP_SWEEP_REPAIRED",
+        agent_id="AGENT-41-RQCA",
+        details={
+            "verdict_after": gap_report.get("verdict"),
+            "blocking_after": (gap_report.get("counts") or {}).get("blocking", 0),
+            "rolled_back": False,
+        },
+    )
+    return gap_candidate, gap_recheck, gap_report
+
+
 async def _run_post_qc_sweeps_and_gap_analysis(
     *,
     settings: Any,
@@ -455,28 +610,9 @@ async def _run_post_qc_sweeps_and_gap_analysis(
 ) -> tuple[Any, dict[str, Any]]:
     """Run live error sweep aggregation, non-UI entrypoint sweep, and post-build gap analysis + repair."""
     rt = _rt()
-    vis_qc_report = (
-        metadata.get("visual_qc_report")
-        if isinstance(metadata.get("visual_qc_report"), dict)
-        else None
-    )
-    if isinstance(vis_qc_report, dict) and vis_qc_report.get("capture_mode") == "chromium_live":
-        vis_metrics = (
-            vis_qc_report.get("metrics")
-            if isinstance(vis_qc_report.get("metrics"), dict)
-            else {}
-        )
-        metadata["error_sweep_report"] = {
-            "schema_version": "error_sweep_report.v1",
-            "agent_id": "AGENT-41-RQCA",
-            "verdict": str(vis_metrics.get("errorSweepVerdict") or "PASS").upper(),
-            "pageErrors": list(vis_metrics.get("pageErrors") or [])[:10],
-            "consoleErrors": list(vis_metrics.get("consoleErrors") or [])[:10],
-            "deadClicks": list(vis_metrics.get("deadClicks") or [])[:6],
-            "failedRequests": list(vis_metrics.get("failedRequests") or [])[:10],
-            "interactionSweep": list(vis_metrics.get("interactionSweep") or [])[:6],
-            "journeyChanged": bool(vis_metrics.get("journeyChanged")),
-        }
+    raw_vis = metadata.get("visual_qc_report")
+    vis_qc_report = raw_vis if isinstance(raw_vis, dict) else None
+    _record_chromium_error_sweep(metadata, vis_qc_report)
 
     try:
         from ..entrypoint_sweep import run_non_ui_entrypoint_sweep
@@ -497,47 +633,17 @@ async def _run_post_qc_sweeps_and_gap_analysis(
             if isinstance(entry_sweep, dict) and str(entry_sweep.get("verdict") or "").upper() != "SKIPPED":
                 metadata["entrypoint_sweep_report"] = entry_sweep
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning(
-            "non-UI entrypoint sweep failed for %s: %s",
-            mission.mission_id,
-            exc,
-            exc_info=True,
-        )
+        LOGGER.warning("non-UI entrypoint sweep failed for %s: %s", mission.mission_id, exc, exc_info=True)
 
     try:
-        from ..file_tree import parse_file_tree
-        from ..gap_analysis import run_post_build_gap_analysis
-        from ..llm_delegation.config import current_phase_category
-        from ..rqca_repair import merge_repaired_files
-
-        gap_report = run_post_build_gap_analysis(
+        gap_report = _run_gap_analysis_snapshot(
             mission_id=mission.mission_id,
-            generated_output=generated_output if isinstance(generated_output, dict) else None,
-            feature_contract=(
-                metadata.get("feature_contract")
-                if isinstance(metadata.get("feature_contract"), dict)
-                else None
-            ),
-            mission_contract=(
-                metadata.get("mission_contract")
-                if isinstance(metadata.get("mission_contract"), dict)
-                else None
-            ),
-            runtime_qc_report=execution if isinstance(execution, dict) else None,
-            visual_qc_report=vis_qc_report,
-            error_sweep_report=(
-                metadata.get("error_sweep_report")
-                if isinstance(metadata.get("error_sweep_report"), dict)
-                else None
-            ),
-            entrypoint_sweep_report=(
-                metadata.get("entrypoint_sweep_report")
-                if isinstance(metadata.get("entrypoint_sweep_report"), dict)
-                else None
-            ),
+            generated_output=generated_output,
+            metadata=metadata,
+            execution=execution,
+            vis_qc_report=vis_qc_report,
         )
         metadata["gap_analysis_report"] = gap_report
-
         if (
             not gap_report.get("passed")
             and not metadata.get("gap_sweep_repair_attempted")
@@ -545,149 +651,33 @@ async def _run_post_qc_sweeps_and_gap_analysis(
             and str(generated_output.get("generated_code") or "").strip()
             and execution.get("verdict") == "PASS"
         ):
-            metadata["gap_sweep_repair_attempted"] = True
-            gap_orig_output = copy.deepcopy(generated_output)
-            gap_current_code = str(generated_output.get("generated_code") or "")
-            gap_specialist = _validate_agent_id(
-                metadata.get("assigned_specialist_agent_id"),
-                fallback=resolve_specialist_agent_id(target_language),
+            generated_output, execution, gap_report = await _maybe_run_gap_sweep_repair(
+                rt=rt,
+                settings=settings,
+                mission=mission,
+                metadata=metadata,
+                generated_output=generated_output,
+                manifest=manifest,
+                execution=execution,
+                gap_report=gap_report,
+                vis_qc_report=vis_qc_report,
+                target_language=target_language,
             )
-            gap_targets = list(gap_report.get("repair_target_files") or [])
-            gap_fallback = gap_targets[0] if len(gap_targets) == 1 else None
-            gap_tok = current_phase_category.set("gap_sweep_repair")
-            try:
-                gap_repaired = await rt._pkg().generate_code_from_contract(
-                    mission_context={
-                        **rt._mission_context(mission, metadata),
-                        "feature_contract": metadata.get("feature_contract"),
-                        "specialist_plan": metadata.get("specialist_plan"),
-                        "gap_sweep_repair_context": {
-                            "blocking_gaps": list(gap_report.get("blocking_gaps") or [])[:12],
-                            "repair_target_files": gap_targets[:12],
-                            "error_sweep_report": metadata.get("error_sweep_report"),
-                            "entrypoint_sweep_report": metadata.get("entrypoint_sweep_report"),
-                        },
-                    },
-                    specialist_agent_id=gap_specialist,
-                    mission_contract=(
-                        metadata.get("mission_contract")
-                        if isinstance(metadata.get("mission_contract"), dict)
-                        else {}
-                    ),
-                    logicnodes=[],
-                    target_language=target_language,
-                )
-            except Exception as exc:  # noqa: BLE001
-                LOGGER.warning(
-                    "gap/sweep repair failed for %s: %s",
-                    mission.mission_id,
-                    exc,
-                    exc_info=True,
-                )
-                gap_repaired = None
-            finally:
-                current_phase_category.reset(gap_tok)
-
-            if isinstance(gap_repaired, dict) and str(gap_repaired.get("generated_code") or "").strip():
-                gap_merged = merge_repaired_files(
-                    gap_current_code,
-                    str(gap_repaired.get("generated_code") or ""),
-                    original_files=(
-                        gap_orig_output.get("files")
-                        if isinstance(gap_orig_output.get("files"), list)
-                        else None
-                    ),
-                    fallback_target_path=gap_fallback,
-                )
-                gap_candidate = dict(gap_orig_output)
-                gap_candidate["generated_code"] = gap_merged
-                gap_candidate["code"] = gap_merged
-                gap_candidate["code_length_chars"] = len(gap_merged)
-                gap_tree = parse_file_tree(gap_merged)
-                if gap_tree:
-                    gap_candidate["files"] = [
-                        {"path": item["path"], "content": item["content"]}
-                        for item in gap_tree
-                    ]
-                    gap_candidate["file_count"] = len(gap_tree)
-                gap_recheck = await rt.run_runtime_qc(
-                    mission_id=mission.mission_id,
-                    generated_output=gap_candidate,
-                    testdata_manifest=manifest,
-                    integration_tests=(
-                        metadata.get("integration_tests")
-                        if isinstance(metadata.get("integration_tests"), dict)
-                        else None
-                    ),
-                    language=target_language,
-                    settings=settings,
-                )
-                if gap_recheck.get("verdict") == "FAIL":
-                    generated_output = gap_orig_output
-                    metadata["generated_output"] = gap_orig_output
-                    metadata["gap_sweep_repair_rolled_back"] = True
-                else:
-                    generated_output = gap_candidate
-                    metadata["generated_output"] = gap_candidate
-                    metadata["gap_sweep_repair_rolled_back"] = False
-                    execution = gap_recheck
-                    gap_report = run_post_build_gap_analysis(
-                        mission_id=mission.mission_id,
-                        generated_output=gap_candidate,
-                        feature_contract=(
-                            metadata.get("feature_contract")
-                            if isinstance(metadata.get("feature_contract"), dict)
-                            else None
-                        ),
-                        mission_contract=(
-                            metadata.get("mission_contract")
-                            if isinstance(metadata.get("mission_contract"), dict)
-                            else None
-                        ),
-                        runtime_qc_report=execution if isinstance(execution, dict) else None,
-                        visual_qc_report=vis_qc_report,
-                        error_sweep_report=(
-                            metadata.get("error_sweep_report")
-                            if isinstance(metadata.get("error_sweep_report"), dict)
-                            else None
-                        ),
-                        entrypoint_sweep_report=(
-                            metadata.get("entrypoint_sweep_report")
-                            if isinstance(metadata.get("entrypoint_sweep_report"), dict)
-                            else None
-                        ),
-                    )
-                    metadata["gap_analysis_report"] = gap_report
-                    append_chain_event(
-                        metadata,
-                        event_type="MISSION_GAP_SWEEP_REPAIRED",
-                        agent_id="AGENT-41-RQCA",
-                        details={
-                            "verdict_after": gap_report.get("verdict"),
-                            "blocking_after": (gap_report.get("counts") or {}).get("blocking", 0),
-                            "rolled_back": False,
-                        },
-                    )
-
+        counts = _dict_or_empty(gap_report.get("counts"))
         append_chain_event(
             metadata,
             event_type="MISSION_GAP_ANALYSIS_COMPLETED",
             agent_id="AGENT-59-INTEGRATION",
             details={
                 "verdict": gap_report.get("verdict"),
-                "blocking_count": (gap_report.get("counts") or {}).get("blocking", 0),
-                "warning_count": (gap_report.get("counts") or {}).get("warnings", 0),
-                "truncation_count": (gap_report.get("counts") or {}).get("truncation", 0),
-                "cross_slice_count": (gap_report.get("counts") or {}).get("cross_slice_wiring", 0),
+                "blocking_count": counts.get("blocking", 0),
+                "warning_count": counts.get("warnings", 0),
+                "truncation_count": counts.get("truncation", 0),
+                "cross_slice_count": counts.get("cross_slice_wiring", 0),
             },
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning(
-            "post-build gap analysis failed for %s: %s",
-            mission.mission_id,
-            exc,
-            exc_info=True,
-        )
+        LOGGER.warning("post-build gap analysis failed for %s: %s", mission.mission_id, exc, exc_info=True)
         metadata["gap_analysis_report"] = {
             "schema_version": "gap_analysis_report.v1",
             "mission_id": mission.mission_id,

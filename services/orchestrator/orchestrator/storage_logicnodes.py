@@ -93,7 +93,7 @@ def upsert_logicnodes_batch(
             """,
             params,
         )
-        return cur.rowcount
+        return int(cur.rowcount)
 
 
 def list_logicnodes(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:
@@ -217,7 +217,7 @@ def upsert_knowledge_batch(
             """,
             params,
         )
-        return cur.rowcount
+        return int(cur.rowcount)
 
 
 def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:

@@ -206,10 +206,9 @@ def attach_build_tier_to_feature_contract(
     mtype = str(mission_type or "BUILD_NEW").strip().upper()
     intent = str(user_intent or "draft").strip().lower()
     intake_status = str(contract.get("intake_status") or "").strip().lower()
-    existing_structured = (
-        contract.get("clarifying_questions_structured")
-        if isinstance(contract.get("clarifying_questions_structured"), list)
-        else []
+    raw_structured = contract.get("clarifying_questions_structured")
+    existing_structured: list[Any] = (
+        raw_structured if isinstance(raw_structured, list) else []
     )
     should_prepend = (
         mtype in _TIER_APPLICABLE_MISSION_TYPES
@@ -221,10 +220,9 @@ def attach_build_tier_to_feature_contract(
     if should_prepend:
         q = build_tier_clarifying_question()
         contract["clarifying_questions_structured"] = [q, *existing_structured]
-        raw_qs = (
-            list(contract.get("clarifying_questions"))
-            if isinstance(contract.get("clarifying_questions"), list)
-            else []
+        raw_existing_qs = contract.get("clarifying_questions")
+        raw_qs: list[Any] = (
+            list(raw_existing_qs) if isinstance(raw_existing_qs, list) else []
         )
         raw_qs.insert(
             0,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,7 +25,9 @@ _REFINED_IR_MAX_VECTORS_PER_FN = 3
 
 def _internal() -> Any:
     """Resolve the public ``routes.internal`` façade so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.internal")
+    from . import internal as mod
+
+    return mod
 
 
 @router.post("/internal/pod-assignment")
@@ -70,7 +71,7 @@ async def upsert_pod_assignment(
                 "metadata": summarize_mapping(payload.metadata),
             },
         )
-        return record
+        return dict(record)
     except internal.storage.PodAssignmentConflictError as exc:
         raise HTTPException(
             status_code=409,
@@ -235,7 +236,7 @@ async def get_approved_sow(
 
 @router.get("/internal/broker/provider-health")
 async def get_broker_provider_health(_: AuthContext = INTERNAL_AUTH_DEP) -> dict[str, Any]:
-    return _internal().get_provider_health_summary()
+    return dict(_internal().get_provider_health_summary())
 
 
 @router.get("/internal/missions/{mission_id}/pod-assignment")
@@ -255,7 +256,7 @@ async def get_pod_assignment(
     )
     if record is None:
         raise HTTPException(status_code=404, detail="pod assignment not found")
-    return record
+    return dict(record)
 
 
 @router.get("/internal/missions/{mission_id}/chain-trace")
@@ -294,12 +295,14 @@ async def get_chain_trace(
         mission_id,
         build_artifact_limit,
     )
-    return internal._build_mission_chain_trace(
-        mission=mission,
-        pod_assignment=assignment,
-        logicnodes=logicnodes,
-        events=events,
-        build_artifacts=build_artifacts,
+    return dict(
+        internal._build_mission_chain_trace(
+            mission=mission,
+            pod_assignment=assignment,
+            logicnodes=logicnodes,
+            events=events,
+            build_artifacts=build_artifacts,
+        )
     )
 
 
@@ -319,7 +322,7 @@ async def get_mission_testdata_manifest(
         internal.storage.get_testdata_manifest, app.state.settings, mission_id
     )
     if record is not None:
-        return record
+        return dict(record)
     metadata = mission.metadata if isinstance(mission.metadata, dict) else {}
     manifest = metadata.get("testdata_manifest")
     if isinstance(manifest, dict):
@@ -347,7 +350,7 @@ async def get_mission_runtime_qc(
         internal.storage.get_runtime_qc_report, app.state.settings, mission_id
     )
     if record is not None:
-        return record
+        return dict(record)
     metadata = mission.metadata if isinstance(mission.metadata, dict) else {}
     report = metadata.get("runtime_qc_report")
     if isinstance(report, dict):
@@ -470,7 +473,7 @@ async def upsert_partition_result(
             status_code=422, detail="partition_id and agent_id are required"
         )
 
-    result_payload = {
+    result_payload: dict[str, Any] = {
         "partition_id": partition_id,
         "instance_index": int(payload.get("instance_index", 0)),
         "agent_id": agent_id,

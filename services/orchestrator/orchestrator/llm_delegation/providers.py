@@ -11,7 +11,6 @@ module so test monkeypatches on ``llm_delegation.providers`` remain active.
 
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 import time
@@ -175,7 +174,88 @@ def _pkg() -> Any:
     package namespace continue to affect the live call sites after the
     monolith was split into this package (issue #186).
     """
-    return importlib.import_module(__package__)
+    from .. import llm_delegation as pkg
+
+    return pkg
+
+
+async def _reserve_mission_spend_if_needed(
+    normalized: str, model: str, prompt: str, max_tokens: int | None, call_context: str
+) -> tuple[bool, str, str]:
+    """Return ``(allowed, reservation_mission_id, reservation_id)``."""
+    if normalized in {"ollama", "vllm", "local"}:
+        return True, "", ""
+    active_mission_id = str(current_mission_id.get() or "").strip()
+    if not active_mission_id:
+        return True, "", ""
+    from .config import is_mission_terminal
+
+    if is_mission_terminal(active_mission_id):
+        LOGGER.warning(
+            "%s aborted %s/%s call because mission %s is terminal",
+            call_context, _safe_provider_log_name(normalized), model, active_mission_id,
+        )
+        return False, "", ""
+    from ..llm_cost_ledger import (
+        estimate_call_cost_usd,
+        has_mission_spend_policy,
+        try_reserve_mission_spend,
+    )
+
+    if not has_mission_spend_policy(active_mission_id):
+        return True, "", ""
+    est_usd = estimate_call_cost_usd(provider=normalized, model=model, prompt=prompt, max_tokens=max_tokens)
+    candidate_res_id = str(uuid.uuid4())
+    allowed, reason = await try_reserve_mission_spend(
+        settings=current_settings.get(), mission_id=active_mission_id,
+        estimated_usd=est_usd, reservation_id=candidate_res_id,
+    )
+    if not allowed:
+        LOGGER.warning(
+            "%s blocked %s/%s call for mission %s (%s)",
+            call_context, _safe_provider_log_name(normalized), model, active_mission_id, reason,
+        )
+        return False, "", ""
+    return (True, active_mission_id, candidate_res_id) if reason == "reserved" else (True, "", "")
+
+
+async def _finalize_provider_call(
+    *,
+    normalized: str,
+    model: str,
+    started: float,
+    result: dict[str, Any] | None,
+    reservation_mission_id: str,
+    reservation_id: str,
+) -> None:
+    if reservation_mission_id and reservation_id:
+        try:
+            from ..llm_cost_ledger import release_mission_spend_reservation
+
+            await release_mission_spend_reservation(reservation_mission_id, reservation_id)
+        except Exception:
+            LOGGER.warning("failed to release mission spend reservation", exc_info=True)
+    elapsed_seconds = time.perf_counter() - started
+    if isinstance(result, dict) and ("__input_tokens__" in result or "__output_tokens__" in result):
+        result["__duration_ms__"] = int(round(elapsed_seconds * 1000))
+    try:
+        _record_provider_health(
+            provider=normalized or "openai", model=model,
+            latency_ms=elapsed_seconds * 1000, success=isinstance(result, dict),
+        )
+    except Exception:
+        LOGGER.warning("failed to record provider health telemetry", exc_info=True)
+    try:
+        from .metrics import record_llm_request
+
+        record_llm_request(
+            provider=normalized or "openai", model=model,
+            agent_id=current_agent_id.get() or "unknown",
+            status="success" if isinstance(result, dict) else "error",
+            duration_seconds=elapsed_seconds,
+        )
+    except Exception:
+        LOGGER.warning("failed to record llm request metric", exc_info=True)
 
 
 async def _call_provider(
@@ -188,115 +268,40 @@ async def _call_provider(
     max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     normalized = provider.strip().lower()
-    reservation_mission_id = ""
-    reservation_id = ""
-    if normalized not in {"ollama", "vllm", "local"}:
-        active_mission_id = str(current_mission_id.get() or "").strip()
-        if active_mission_id:
-            from .config import is_mission_terminal
-
-            if is_mission_terminal(active_mission_id):
-                LOGGER.warning(
-                    "%s aborted %s/%s call because mission %s is terminal",
-                    call_context,
-                    _safe_provider_log_name(normalized),
-                    model,
-                    active_mission_id,
-                )
-                return None
-            from ..llm_cost_ledger import (
-                estimate_call_cost_usd,
-                has_mission_spend_policy,
-                try_reserve_mission_spend,
-            )
-
-            if has_mission_spend_policy(active_mission_id):
-                est_usd = estimate_call_cost_usd(
-                    provider=normalized,
-                    model=model,
-                    prompt=prompt,
-                    max_tokens=max_tokens,
-                )
-                candidate_res_id = str(uuid.uuid4())
-                allowed, reason = await try_reserve_mission_spend(
-                    settings=current_settings.get(),
-                    mission_id=active_mission_id,
-                    estimated_usd=est_usd,
-                    reservation_id=candidate_res_id,
-                )
-                if not allowed:
-                    LOGGER.warning(
-                        "%s blocked %s/%s call for mission %s (%s)",
-                        call_context,
-                        _safe_provider_log_name(normalized),
-                        model,
-                        active_mission_id,
-                        reason,
-                    )
-                    return None
-                if reason == "reserved":
-                    reservation_mission_id = active_mission_id
-                    reservation_id = candidate_res_id
-
-    async def _call_backend(func: Any) -> dict[str, Any] | None:
-        kwargs: dict[str, Any] = {"call_context": call_context}
-        if _accepts_kwarg(func, "system_prompt"):
-            kwargs["system_prompt"] = system_prompt
-        if max_tokens is not None and _accepts_kwarg(func, "max_tokens"):
-            kwargs["max_tokens"] = max_tokens
-        return await func(model, prompt, **kwargs)
-
+    allowed, reservation_mission_id, reservation_id = await _reserve_mission_spend_if_needed(
+        normalized, model, prompt, max_tokens, call_context
+    )
+    if not allowed:
+        return None
     pkg = _pkg()
+    backends: dict[str, Any] = {
+        "anthropic": pkg._call_anthropic,
+        "gemini": pkg._call_gemini,
+        "openai": pkg._call_openai,
+        "chatgpt": pkg._call_openai,
+        "ollama": pkg._call_ollama,
+        "vllm": pkg._call_ollama,
+        "local": pkg._call_ollama,
+    }
+    backend = backends.get(normalized)
+    if backend is None:
+        raise ValueError(f"Unsupported LLM provider: {provider}")
+    kwargs: dict[str, Any] = {"call_context": call_context}
+    if _accepts_kwarg(backend, "system_prompt"):
+        kwargs["system_prompt"] = system_prompt
+    if max_tokens is not None and _accepts_kwarg(backend, "max_tokens"):
+        kwargs["max_tokens"] = max_tokens
     started = time.perf_counter()
     result: dict[str, Any] | None = None
     try:
-        if normalized == "anthropic":
-            result = await _call_backend(pkg._call_anthropic)
-        elif normalized == "gemini":
-            result = await _call_backend(pkg._call_gemini)
-        elif normalized in {"openai", "chatgpt"}:
-            result = await _call_backend(pkg._call_openai)
-        elif normalized in {"ollama", "vllm", "local"}:
-            result = await _call_backend(pkg._call_ollama)
-        else:
-            raise ValueError(f"Unsupported LLM provider: {provider}")
+        res = await backend(model, prompt, **kwargs)
+        result = res if isinstance(res, dict) else None
         return result
     finally:
-        if reservation_mission_id and reservation_id:
-            try:
-                from ..llm_cost_ledger import release_mission_spend_reservation
-
-                await release_mission_spend_reservation(
-                    reservation_mission_id, reservation_id
-                )
-            except Exception:
-                LOGGER.warning("failed to release mission spend reservation", exc_info=True)
-        elapsed_seconds = time.perf_counter() - started
-        if isinstance(result, dict) and (
-            "__input_tokens__" in result or "__output_tokens__" in result
-        ):
-            result["__duration_ms__"] = int(round(elapsed_seconds * 1000))
-        try:
-            _record_provider_health(
-                provider=normalized or "openai",
-                model=model,
-                latency_ms=elapsed_seconds * 1000,
-                success=isinstance(result, dict),
-            )
-        except Exception:
-            LOGGER.warning("failed to record provider health telemetry", exc_info=True)
-        try:
-            from .metrics import record_llm_request
-
-            record_llm_request(
-                provider=normalized or "openai",
-                model=model,
-                agent_id=current_agent_id.get() or "unknown",
-                status="success" if isinstance(result, dict) else "error",
-                duration_seconds=elapsed_seconds,
-            )
-        except Exception:
-            LOGGER.warning("failed to record llm request metric", exc_info=True)
+        await _finalize_provider_call(
+            normalized=normalized, model=model, started=started, result=result,
+            reservation_mission_id=reservation_mission_id, reservation_id=reservation_id,
+        )
 
 
 def _extract_response_text(value: Any, *, max_chars: int = 200_000) -> str:
@@ -374,6 +379,60 @@ def _record_parsed_usage(
     )
 
 
+def _should_skip_fallback(
+    provider: str, model: str, fallback_provider: str, fallback_model: str, call_context: str
+) -> bool:
+    if not fallback_provider or not fallback_model:
+        return True
+    if fallback_provider == provider and fallback_model == model:
+        return True
+    explicit_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if explicit_provider in {"", "auto"}:
+        explicit_provider = ""
+    if explicit_provider and fallback_provider != explicit_provider:
+        return True
+    if is_circuit_open(fallback_provider):
+        LOGGER.warning(
+            "%s skipping fallback provider %s — circuit breaker open",
+            call_context, _safe_provider_log_name(fallback_provider),
+        )
+        return True
+    return False
+
+
+def _record_primary_failure(provider: str, call_context: str) -> None:
+    if _LAST_QUOTA_EXHAUSTED.get():
+        record_quota_exhausted(provider, _LAST_QUOTA_EXHAUSTED.get())
+    elif _LAST_REPLY_TRUNCATED.get():
+        LOGGER.warning(
+            "%s reply was truncated at the provider's output cap; not counted as a provider failure",
+            call_context,
+        )
+    else:
+        record_failure(provider)
+
+
+async def _invoke_provider_route(
+    *,
+    route_provider: str,
+    route_model: str,
+    prompt: str,
+    route_context: str,
+    system_prompt: str | None,
+    max_tokens: int | None,
+) -> dict[str, Any] | None:
+    call_provider = _pkg()._call_provider
+    kwargs: dict[str, Any] = {
+        "provider": route_provider, "model": route_model, "prompt": prompt, "call_context": route_context,
+    }
+    if _accepts_kwarg(call_provider, "system_prompt"):
+        kwargs["system_prompt"] = system_prompt
+    if max_tokens is not None and _accepts_kwarg(call_provider, "max_tokens"):
+        kwargs["max_tokens"] = max_tokens
+    res = await call_provider(**kwargs)
+    return res if isinstance(res, dict) else None
+
+
 async def _call_with_recommendation(
     *,
     recommendation: dict[str, Any],
@@ -384,135 +443,47 @@ async def _call_with_recommendation(
 ) -> tuple[dict[str, Any] | None, str, str, str]:
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
-
-    # Security Hardening: redact PII from the prompt before sending to any
-    # provider. Placed here (not in _call_with_agent_system) so that ALL callers
-    # benefit, including the direct _call_with_recommendation paths.
     redacted_prompt, pii_matches = redact_pii(prompt)
     if pii_matches:
-        LOGGER.info(
-            "PII redaction active for %s: %d matches scrubbed",
-            call_context,
-            len(pii_matches),
-        )
+        LOGGER.info("PII redaction active for %s: %d matches scrubbed", call_context, len(pii_matches))
         prompt = redacted_prompt
 
-    # Safety envelope — scan outbound prompt before any LLM call
-    from ..llm_safety import (  # noqa: PLC0415
-        check_outbound_prompt,
-        sanitize_outbound_prompt,
-    )
+    from ..llm_safety import check_outbound_prompt, sanitize_outbound_prompt  # noqa: PLC0415
 
-    _safety_violations = check_outbound_prompt(prompt, call_context)
-    if _safety_violations:
-        LOGGER.warning(
-            "LLM safety outbound violations [%s]: %s", call_context, _safety_violations
-        )
+    if _safety_violations := check_outbound_prompt(prompt, call_context):
+        LOGGER.warning("LLM safety outbound violations [%s]: %s", call_context, _safety_violations)
         if LLM_SAFETY_BLOCK_ENABLED:
             return None, provider, model, "blocked_safety"
         prompt = sanitize_outbound_prompt(prompt)  # noqa: PLW2901
 
-    async def _provider_call(
-        *,
-        route_provider: str,
-        route_model: str,
-        route_context: str,
-    ) -> dict[str, Any] | None:
-        call_provider = _pkg()._call_provider
-        kwargs: dict[str, Any] = {
-            "provider": route_provider,
-            "model": route_model,
-            "prompt": prompt,
-            "call_context": route_context,
-        }
-        if _accepts_kwarg(call_provider, "system_prompt"):
-            kwargs["system_prompt"] = system_prompt
-        if max_tokens is not None and _accepts_kwarg(call_provider, "max_tokens"):
-            kwargs["max_tokens"] = max_tokens
-        return await call_provider(**kwargs)
-
-    # Circuit breaker: skip the primary provider entirely while its circuit is
-    # open, routing straight to the fallback instead of issuing a doomed call.
-    primary_circuit_open = is_circuit_open(provider)
-    if primary_circuit_open:
-        LOGGER.warning(
-            "%s skipping provider %s — circuit breaker open",
-            call_context,
-            _safe_provider_log_name(provider),
-        )
-        parsed = None
+    if is_circuit_open(provider):
+        LOGGER.warning("%s skipping provider %s — circuit breaker open", call_context, _safe_provider_log_name(provider))
     else:
         _LAST_QUOTA_EXHAUSTED.set("")
-        parsed = await _provider_call(
-            route_provider=provider,
-            route_model=model,
-            route_context=call_context,
+        parsed = await _invoke_provider_route(
+            route_provider=provider, route_model=model, prompt=prompt,
+            route_context=call_context, system_prompt=system_prompt, max_tokens=max_tokens,
         )
         if isinstance(parsed, dict):
             record_success(provider)
-        elif _LAST_QUOTA_EXHAUSTED.get():
-            record_quota_exhausted(provider, _LAST_QUOTA_EXHAUSTED.get())
-        elif _LAST_REPLY_TRUNCATED.get():
-            # The provider answered; the reply was too long for one response.
-            LOGGER.warning(
-                "%s reply was truncated at the provider's output cap; not counted as a "
-                "provider failure",
-                call_context,
-            )
-        else:
-            record_failure(provider)
-
-    if isinstance(parsed, dict):
-        _scan_inbound_safety(parsed, call_context)
-        _record_parsed_usage(
-            recommendation, parsed, provider=provider, model=model, route="primary"
-        )
-        return parsed, provider, model, "primary"
+            _scan_inbound_safety(parsed, call_context)
+            _record_parsed_usage(recommendation, parsed, provider=provider, model=model, route="primary")
+            return parsed, provider, model, "primary"
+        _record_primary_failure(provider, call_context)
 
     fallback_provider = str(recommendation.get("fallback_provider", "")).strip().lower()
     fallback_model = str(recommendation.get("fallback_model", "")).strip()
-    if not fallback_provider or not fallback_model:
+    if _should_skip_fallback(provider, model, fallback_provider, fallback_model, call_context):
         return None, provider, model, "primary"
-
-    if fallback_provider == provider and fallback_model == model:
-        return None, provider, model, "primary"
-
-    # Do not cascade to a different provider than the one the operator explicitly
-    # pinned via LLM_PROVIDER. Otherwise a primary failure routes to a secondary
-    # provider that may be misconfigured (e.g. gemini-mode cascading to OpenAI
-    # gpt-5.5), producing doomed calls that trip the shared circuit breaker and
-    # silently degrade every agent. When a provider is pinned, fail straight to
-    # the deterministic fallback instead.
-    explicit_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
-    if explicit_provider in {"", "auto"}:
-        explicit_provider = ""
-    if explicit_provider and fallback_provider != explicit_provider:
-        return None, provider, model, "primary"
-
-    if is_circuit_open(fallback_provider):
-        LOGGER.warning(
-            "%s skipping fallback provider %s — circuit breaker open",
-            call_context,
-            _safe_provider_log_name(fallback_provider),
-        )
-        return None, provider, model, "primary"
-
     _LAST_QUOTA_EXHAUSTED.set("")
-    fallback = await _provider_call(
-        route_provider=fallback_provider,
-        route_model=fallback_model,
-        route_context=f"{call_context} (fallback)",
+    fallback = await _invoke_provider_route(
+        route_provider=fallback_provider, route_model=fallback_model, prompt=prompt,
+        route_context=f"{call_context} (fallback)", system_prompt=system_prompt, max_tokens=max_tokens,
     )
     if isinstance(fallback, dict):
         record_success(fallback_provider)
         _scan_inbound_safety(fallback, f"{call_context} (fallback)")
-        _record_parsed_usage(
-            recommendation,
-            fallback,
-            provider=fallback_provider,
-            model=fallback_model,
-            route="fallback",
-        )
+        _record_parsed_usage(recommendation, fallback, provider=fallback_provider, model=fallback_model, route="fallback")
         return fallback, fallback_provider, fallback_model, "fallback"
     if _LAST_QUOTA_EXHAUSTED.get():
         record_quota_exhausted(fallback_provider, _LAST_QUOTA_EXHAUSTED.get())
@@ -531,8 +502,6 @@ async def _call_with_agent_system(
     extra_system_prompt: str | None = None,
 ) -> tuple[dict[str, Any] | None, str, str, str]:
     """Call the recommendation helper with persona system prompt when supported."""
-    # PII redaction and OWASP LLM01 prompt-injection scanning happen at the
-    # _call_with_recommendation chokepoint below, so all callers are covered.
     call_with_recommendation = _pkg()._call_with_recommendation
     token = current_agent_id.set(agent_id)
     try:
@@ -546,11 +515,10 @@ async def _call_with_agent_system(
             extra_sys = str(extra_system_prompt or "").strip()
             combined_sys = f"{base_sys}\n\n{extra_sys}".strip() if extra_sys else base_sys
             kwargs["system_prompt"] = combined_sys or None
-        if max_tokens is not None and _accepts_kwarg(
-            call_with_recommendation, "max_tokens"
-        ):
+        if max_tokens is not None and _accepts_kwarg(call_with_recommendation, "max_tokens"):
             kwargs["max_tokens"] = max_tokens
-        return await call_with_recommendation(**kwargs)
+        res: tuple[dict[str, Any] | None, str, str, str] = await call_with_recommendation(**kwargs)
+        return res
     finally:
         current_agent_id.reset(token)
 

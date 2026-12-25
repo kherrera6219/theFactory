@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
@@ -26,7 +25,9 @@ LOGGER = logging.getLogger(__name__)
 
 def _rt() -> Any:
     """Resolve the live ``phases_runtime`` module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.phases_runtime")
+    from . import phases_runtime as mod
+
+    return mod
 
 
 async def _prepare_dependency_absorption_reports(
@@ -233,76 +234,59 @@ async def _prepare_depabs_execution(
     return updated or mission
 
 
-async def _run_postbuild_expanded_roles(
+def _apply_validator_postbuild_report(
     *,
-    app: Any,
     settings: Any,
-    mission: Any,
-    updated: Any,
     metadata: dict[str, Any],
-    generated_output: Any,
+    val_report: dict[str, Any],
     build_tier: str,
-    target_language: str,
-) -> tuple[Any, bool]:
-    """Run deterministic post-build verification roles (AGENT-60-VALIDATOR, AGENT-50-REVIEWER)."""
-    rt = _rt()
-    validation_blocked = False
-    expanded_plan = metadata.get("expanded_role_plan")
-    if not (isinstance(expanded_plan, dict) and expanded_plan.get("selected_roles")):
-        return updated, validation_blocked
-
-    from ..expanded_roles import run_postbuild_verification_roles
-
-    post_reports = run_postbuild_verification_roles(
-        mission_id=mission.mission_id,
-        role_plan=expanded_plan,
-        generated_output=generated_output if isinstance(generated_output, dict) else None,
-        metadata=metadata,
+) -> bool:
+    metadata["requirement_validation_report"] = val_report
+    val_verdict = str(val_report.get("verdict") or "WARN").upper()
+    validation_blocked = bool(
+        (val_report.get("blocking") is True or val_verdict == "FAIL")
+        and (
+            build_tier == "enterprise_grade"
+            or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
+        )
     )
-    if not post_reports:
-        return updated, validation_blocked
+    val_report["blocking"] = validation_blocked
+    metadata["requirement_validation_blocked"] = validation_blocked
+    val_event = (
+        "MISSION_REQUIREMENT_VALIDATION_PASSED"
+        if val_verdict == "PASS"
+        else (
+            "MISSION_REQUIREMENT_VALIDATION_BLOCKED"
+            if val_verdict == "FAIL"
+            else "MISSION_REQUIREMENT_VALIDATION_WARNED"
+        )
+    )
+    append_chain_event(
+        metadata,
+        event_type=val_event,
+        agent_id="AGENT-60-VALIDATOR",
+        details={
+            "verdict": val_verdict,
+            "verified_count": val_report.get("verified_count"),
+            "total_requirements": val_report.get("total_requirements"),
+            "stale_evidence_invalidated": bool(val_report.get("stale_evidence_invalidated")),
+        },
+    )
+    return validation_blocked
 
-    metadata["postbuild_specialty_reports"] = post_reports
-    val_report = post_reports.get("AGENT-60-VALIDATOR")
-    if isinstance(val_report, dict):
-        metadata["requirement_validation_report"] = val_report
-        val_verdict = str(val_report.get("verdict") or "WARN").upper()
-        validation_blocked = bool(
-            (val_report.get("blocking") is True or val_verdict == "FAIL")
-            and (
-                build_tier == "enterprise_grade"
-                or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
-            )
-        )
-        val_report["blocking"] = validation_blocked
-        metadata["requirement_validation_blocked"] = validation_blocked
-        val_event = (
-            "MISSION_REQUIREMENT_VALIDATION_PASSED"
-            if val_verdict == "PASS"
-            else (
-                "MISSION_REQUIREMENT_VALIDATION_BLOCKED"
-                if val_verdict == "FAIL"
-                else "MISSION_REQUIREMENT_VALIDATION_WARNED"
-            )
-        )
-        append_chain_event(
-            metadata,
-            event_type=val_event,
-            agent_id="AGENT-60-VALIDATOR",
-            details={
-                "verdict": val_verdict,
-                "verified_count": val_report.get("verified_count"),
-                "total_requirements": val_report.get("total_requirements"),
-                "stale_evidence_invalidated": bool(val_report.get("stale_evidence_invalidated")),
-            },
-        )
+
+async def _record_postbuild_audit_actions(
+    app: Any, mission: Any, post_reports: dict[str, Any]
+) -> None:
     try:
         from ..audit_events import record_support_agent_action as record_post_action
 
         for post_aid, post_doc in sorted(post_reports.items()):
             if not isinstance(post_doc, dict):
                 continue
-            p_status_raw = str(post_doc.get("verdict") or post_doc.get("status") or "ADVISORY").upper()
+            p_status_raw = str(
+                post_doc.get("verdict") or post_doc.get("status") or "ADVISORY"
+            ).upper()
             p_status = (
                 "SUCCESS"
                 if p_status_raw == "PASS"
@@ -327,33 +311,43 @@ async def _run_postbuild_expanded_roles(
             type(exc).__name__,
         )
 
+
+async def _dispatch_postbuild_delta_audits(
+    *,
+    settings: Any,
+    mission_id: str,
+    target_language: str,
+    val_report: Any,
+    rev_report: Any,
+) -> None:
     if isinstance(val_report, dict):
         try:
             from ..protocol_bus_producer import send_delta_audit
 
             v_total = int(val_report.get("total_requirements") or 0)
             v_ok = int(val_report.get("verified_count") or 0)
-            v_verdict = str(val_report.get("verdict") or "WARN").lower()
             await asyncio.to_thread(
                 send_delta_audit,
                 settings=settings,
                 sender="AGENT-60-VALIDATOR",
                 recipient="broadcast",
-                audit_result=v_verdict,
+                audit_result=str(val_report.get("verdict") or "WARN").lower(),
                 verification_method="requirement_validation",
                 tolerance_score=(v_ok / v_total) if v_total > 0 else 1.0,
                 findings={
-                    "mission_id": mission.mission_id,
+                    "mission_id": mission_id,
                     "verified_count": v_ok,
                     "total_requirements": v_total,
-                    "stale_evidence_invalidated": bool(val_report.get("stale_evidence_invalidated")),
+                    "stale_evidence_invalidated": bool(
+                        val_report.get("stale_evidence_invalidated")
+                    ),
                 },
-                correlation_id=f"delta-{mission.mission_id}-requirement-validation",
+                correlation_id=f"delta-{mission_id}-requirement-validation",
             )
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug(
                 "Delta requirement validation dispatch skipped for %s: %s",
-                mission.mission_id,
+                mission_id,
                 type(exc).__name__,
             )
         if val_report.get("unverified_mandatory"):
@@ -363,7 +357,7 @@ async def _run_postbuild_expanded_roles(
                 await asyncio.to_thread(
                     knowledge_lake.index_mission_lesson,
                     settings=settings,
-                    mission_id=mission.mission_id,
+                    mission_id=mission_id,
                     category="requirement_validation",
                     topic="unverified-mandatory-criteria",
                     language=target_language,
@@ -379,10 +373,9 @@ async def _run_postbuild_expanded_roles(
             except Exception as exc:  # noqa: BLE001
                 LOGGER.debug(
                     "Knowledge Lake validation lesson skipped for %s: %s",
-                    mission.mission_id,
+                    mission_id,
                     type(exc).__name__,
                 )
-    rev_report = post_reports.get("AGENT-50-REVIEWER")
     if isinstance(rev_report, dict):
         try:
             from ..protocol_bus_producer import send_delta_audit
@@ -397,20 +390,70 @@ async def _run_postbuild_expanded_roles(
                 verification_method="code_review",
                 tolerance_score=1.0 if r_status == "pass" else 0.7,
                 findings={
-                    "mission_id": mission.mission_id,
+                    "mission_id": mission_id,
                     "deduplicated_against_pod_audit_count": rev_report.get(
                         "deduplicated_against_pod_audit_count", 0
                     ),
                     "finding_count": len(rev_report.get("findings") or []),
                 },
-                correlation_id=f"delta-{mission.mission_id}-code-review",
+                correlation_id=f"delta-{mission_id}-code-review",
             )
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug(
                 "Delta code review dispatch skipped for %s: %s",
-                mission.mission_id,
+                mission_id,
                 type(exc).__name__,
             )
+
+
+async def _run_postbuild_expanded_roles(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    updated: Any,
+    metadata: dict[str, Any],
+    generated_output: Any,
+    build_tier: str,
+    target_language: str,
+) -> tuple[Any, bool]:
+    """Run deterministic post-build verification roles (AGENT-60-VALIDATOR, AGENT-50-REVIEWER)."""
+    rt = _rt()
+    expanded_plan = metadata.get("expanded_role_plan")
+    if not (isinstance(expanded_plan, dict) and expanded_plan.get("selected_roles")):
+        return updated, False
+
+    from ..expanded_roles import run_postbuild_verification_roles
+
+    post_reports = run_postbuild_verification_roles(
+        mission_id=mission.mission_id,
+        role_plan=expanded_plan,
+        generated_output=generated_output if isinstance(generated_output, dict) else None,
+        metadata=metadata,
+    )
+    if not post_reports:
+        return updated, False
+
+    metadata["postbuild_specialty_reports"] = post_reports
+    val_report = post_reports.get("AGENT-60-VALIDATOR")
+    validation_blocked = (
+        _apply_validator_postbuild_report(
+            settings=settings,
+            metadata=metadata,
+            val_report=val_report,
+            build_tier=build_tier,
+        )
+        if isinstance(val_report, dict)
+        else False
+    )
+    await _record_postbuild_audit_actions(app, mission, post_reports)
+    await _dispatch_postbuild_delta_audits(
+        settings=settings,
+        mission_id=mission.mission_id,
+        target_language=target_language,
+        val_report=val_report,
+        rev_report=post_reports.get("AGENT-50-REVIEWER"),
+    )
     updated = await asyncio.to_thread(
         rt._pkg().storage.update_mission_metadata,
         settings,

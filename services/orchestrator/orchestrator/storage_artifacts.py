@@ -7,7 +7,7 @@ from typing import Any
 
 from .models import MissionBuildArtifactRecord
 from .settings import Settings
-from .storage_core import _json_to_dict, _to_iso, get_connection, safe_pg_json_dumps
+from .storage_core import _json_to_dict, _to_datetime, _to_iso, get_connection, safe_pg_json_dumps
 
 LOGGER = logging.getLogger(__name__)
 
@@ -36,8 +36,8 @@ def _row_to_build_artifact(row: Any) -> MissionBuildArtifactRecord:
         verification=_json_to_dict(row[10]),
         build_log=str(row[11] or ""),
         artifact_text=row[12],
-        created_at=_to_iso(row[13]),
-        updated_at=_to_iso(row[14]),
+        created_at=_to_datetime(row[13]),
+        updated_at=_to_datetime(row[14]),
     )
 
 
@@ -430,15 +430,15 @@ def upsert_build_artifact(
     record = _row_to_build_artifact(row).model_dump(mode="json")
     persisted_text = record.get("artifact_text")
     if isinstance(persisted_text, str):
-        manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
-        encoding_trace = (
-            manifest.get("encoding_trace") if isinstance(manifest.get("encoding_trace"), dict) else {}
-        )
-        manifest["encoding_trace"] = {
+        raw_manifest = record.get("manifest")
+        artifact_manifest: dict[str, Any] = raw_manifest if isinstance(raw_manifest, dict) else {}
+        raw_trace = artifact_manifest.get("encoding_trace")
+        encoding_trace: dict[str, Any] = raw_trace if isinstance(raw_trace, dict) else {}
+        artifact_manifest["encoding_trace"] = {
             **encoding_trace,
             "storage_readback": _artifact_text_trace(persisted_text),
         }
-        record["manifest"] = manifest
+        record["manifest"] = artifact_manifest
     return record
 
 

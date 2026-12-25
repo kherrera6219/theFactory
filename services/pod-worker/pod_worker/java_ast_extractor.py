@@ -159,67 +159,91 @@ def _annotation_names(node: Any) -> tuple[str, ...]:
     )
 
 
+def _record_java_method_invocation(
+    sub: Any,
+    ops: list[tuple[str, str]],
+    effects: list[str],
+) -> bool:
+    member = str(getattr(sub, "member", "") or "call")
+    qualifier = str(getattr(sub, "qualifier", "") or "")
+    ops.append(("CALL", f"{qualifier}.{member}" if qualifier else member))
+    if qualifier.startswith(("System.out", "System.err")):
+        effects.append("io.stdout")
+        return False
+    if qualifier.startswith(("Files", "File", "Paths", "FileInputStream", "FileOutputStream")):
+        effects.append("io.filesystem")
+        return False
+    if qualifier.startswith(("HttpClient", "URL", "Socket", "HttpURLConnection")):
+        effects.append("io.network")
+        return False
+    return qualifier not in _PURE_JAVA_QUALIFIERS and member not in _PURE_JAVA_METHODS
+
+
+_SIMPLE_JAVA_OPCODES: dict[str, str] = {
+    "IfStatement": "BRANCH",
+    "SwitchStatement": "BRANCH",
+    "TernaryExpression": "BRANCH",
+    "ForStatement": "LOOP",
+    "WhileStatement": "LOOP",
+    "DoStatement": "LOOP",
+    "TryStatement": "TRY",
+    "ThrowStatement": "TRY",
+    "SynchronizedStatement": "TRY",
+}
+
+
+def _record_java_assignment(sub: Any, cls_name: str, ops: list[tuple[str, str]], effects: list[str]) -> None:
+    if cls_name == "LocalVariableDeclaration":
+        for decl in getattr(sub, "declarators", None) or []:
+            ops.append(("ASSIGN", str(getattr(decl, "name", "") or "var")))
+        return
+    lhs = getattr(sub, "expressionl", None)
+    ops.append(("ASSIGN", str(getattr(lhs, "member", None) or "field")))
+    if getattr(lhs, "qualifier", None) in {"this", "super"}:
+        effects.append("state.mutation")
+
+
+def _record_java_subnode(
+    sub: Any,
+    ops: list[tuple[str, str]],
+    effects: list[str],
+) -> bool:
+    cls_name = sub.__class__.__name__
+    simple_opcode = _SIMPLE_JAVA_OPCODES.get(cls_name)
+    if simple_opcode is not None:
+        ops.append((simple_opcode, cls_name))
+        if cls_name == "SynchronizedStatement":
+            effects.append("concurrency.lock")
+        return False
+    if cls_name == "ReturnStatement":
+        expr = getattr(sub, "expression", None)
+        detail = str(getattr(expr, "member", None) or getattr(expr, "value", None) or "value")
+        ops.append(("RETURN", detail))
+    elif cls_name in {"LocalVariableDeclaration", "Assignment"}:
+        _record_java_assignment(sub, cls_name, ops, effects)
+    elif cls_name == "MethodInvocation":
+        return _record_java_method_invocation(sub, ops, effects)
+    return False
+
+
 def _analyse_java_method(
     node: Any,
 ) -> tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]:
     """Inspect a javalang MethodDeclaration/ConstructorDeclaration for effects, purity, and ops."""
-    body = getattr(node, "body", None)
-    if body is None:
+    if getattr(node, "body", None) is None:
         return (), "UNKNOWN", ()
-
-    effects: list[str] = []
-    ops: list[tuple[str, str]] = []
-    has_unknown_call = False
 
     try:
         iterator = iter(node)
     except Exception:
         return (), "UNKNOWN", ()
 
+    effects: list[str] = []
+    ops: list[tuple[str, str]] = []
+    has_unknown_call = False
     for _path, sub in iterator:
-        if sub is node:
-            continue
-        cls_name = sub.__class__.__name__
-        if cls_name == "ReturnStatement":
-            expr = getattr(sub, "expression", None)
-            detail = str(getattr(expr, "member", None) or getattr(expr, "value", None) or "value")
-            ops.append(("RETURN", detail))
-        elif cls_name in {"IfStatement", "SwitchStatement", "TernaryExpression"}:
-            ops.append(("BRANCH", cls_name))
-        elif cls_name in {"ForStatement", "WhileStatement", "DoStatement"}:
-            ops.append(("LOOP", cls_name))
-        elif cls_name in {"TryStatement", "ThrowStatement", "SynchronizedStatement"}:
-            ops.append(("TRY", cls_name))
-            if cls_name == "SynchronizedStatement":
-                effects.append("concurrency.lock")
-        elif cls_name == "LocalVariableDeclaration":
-            decls = getattr(sub, "declarators", None) or []
-            for decl in decls:
-                vname = str(getattr(decl, "name", "") or "var")
-                ops.append(("ASSIGN", vname))
-        elif cls_name == "Assignment":
-            lhs = getattr(sub, "expressionl", None)
-            lhs_name = str(getattr(lhs, "member", None) or "field")
-            ops.append(("ASSIGN", lhs_name))
-            if getattr(lhs, "qualifier", None) in {"this", "super"}:
-                effects.append("state.mutation")
-        elif cls_name == "MethodInvocation":
-            member = str(getattr(sub, "member", "") or "call")
-            qualifier = str(getattr(sub, "qualifier", "") or "")
-            full_call = f"{qualifier}.{member}" if qualifier else member
-            ops.append(("CALL", full_call))
-            if qualifier.startswith(("System.out", "System.err")):
-                effects.append("io.stdout")
-            elif qualifier.startswith(
-                ("Files", "File", "Paths", "FileInputStream", "FileOutputStream")
-            ):
-                effects.append("io.filesystem")
-            elif qualifier.startswith(("HttpClient", "URL", "Socket", "HttpURLConnection")):
-                effects.append("io.network")
-            elif qualifier in _PURE_JAVA_QUALIFIERS or member in _PURE_JAVA_METHODS:
-                pass
-            else:
-                has_unknown_call = True
+        if sub is not node and _record_java_subnode(sub, ops, effects):
+            has_unknown_call = True
 
     dedup_effects = tuple(dict.fromkeys(effects))
     if dedup_effects:

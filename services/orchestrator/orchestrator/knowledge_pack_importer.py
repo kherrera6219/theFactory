@@ -239,73 +239,36 @@ def _make_error(code: str, message: str, *, path: str | None = None, entry_id: s
     return err
 
 
-def preview_pack(
-    pack_dir: str | Path,
-    *,
-    active_documents: dict[str, dict[str, Any]] | None = None,
-    base_generation: int = 0,
-    max_file_bytes: int = MAX_PACK_FILE_BYTES,
-    max_files: int = MAX_PACK_FILES,
+def _invalid_pack_report(
+    pack_id: str,
+    base_generation: int,
+    errors: list[dict[str, str]],
 ) -> dict[str, Any]:
-    """Validate and preview a local Knowledge Lake pack with zero side effects.
+    return {
+        "pack_id": pack_id,
+        "version": "",
+        "release_status": "invalid",
+        "approved": False,
+        "candidate_digest": "",
+        "base_generation": int(base_generation),
+        "eligible_count": 0,
+        "total_raw_bytes": 0,
+        "documents": [],
+        "excluded_unlisted_files": [],
+        "validation_errors": errors,
+        "diff": {"added": [], "changed": [], "unchanged": [], "removed": []},
+        "outbound_calls": 0,
+        "db_writes": 0,
+        "estimated_embedding_cost_usd": 0.0,
+        "valid": False,
+    }
 
-    Never writes to any database, never executes network calls, never invokes
-    embedding/LLM providers, and never logs or leaks document body contents on error.
-    """
-    pack_path = Path(pack_dir)
-    pack_id = pack_path.name
-    errors: list[dict[str, str]] = []
-    documents: list[dict[str, Any]] = []
-    excluded_unlisted: list[str] = []
 
-    if pack_path.is_symlink():
-        errors.append(_make_error("symlink_rejected", "Pack root cannot be a symlink", path=pack_id))
-    if not pack_path.exists() or not pack_path.is_dir():
-        errors.append(_make_error("pack_not_found", "Pack directory does not exist", path=pack_id))
-        return {
-            "pack_id": pack_id,
-            "version": "",
-            "release_status": "invalid",
-            "approved": False,
-            "candidate_digest": "",
-            "base_generation": int(base_generation),
-            "eligible_count": 0,
-            "total_raw_bytes": 0,
-            "documents": [],
-            "excluded_unlisted_files": [],
-            "validation_errors": errors,
-            "diff": {"added": [], "changed": [], "unchanged": [], "removed": []},
-            "outbound_calls": 0,
-            "db_writes": 0,
-            "estimated_embedding_cost_usd": 0.0,
-            "valid": False,
-        }
-
-    pack_root = pack_path.resolve()
-    manifest_path = pack_path / "manifest.json"
-    if manifest_path.is_symlink():
-        errors.append(_make_error("symlink_rejected", "Manifest cannot be a symlink", path="manifest.json"))
-    if not manifest_path.is_file():
-        errors.append(_make_error("manifest_missing", "manifest.json is missing", path="manifest.json"))
-        return {
-            "pack_id": pack_id,
-            "version": "",
-            "release_status": "invalid",
-            "approved": False,
-            "candidate_digest": "",
-            "base_generation": int(base_generation),
-            "eligible_count": 0,
-            "total_raw_bytes": 0,
-            "documents": [],
-            "excluded_unlisted_files": [],
-            "validation_errors": errors,
-            "diff": {"added": [], "changed": [], "unchanged": [], "removed": []},
-            "outbound_calls": 0,
-            "db_writes": 0,
-            "estimated_embedding_cost_usd": 0.0,
-            "valid": False,
-        }
-
+def _load_pack_manifest(
+    manifest_path: Path,
+    max_file_bytes: int,
+    errors: list[dict[str, str]],
+) -> dict[str, Any]:
     try:
         manifest_raw = manifest_path.read_bytes()
         if len(manifest_raw) > max_file_bytes:
@@ -319,199 +282,218 @@ def preview_pack(
                 path="manifest.json",
             )
         )
-        manifest = {}
-
+        return {}
     if not isinstance(manifest, dict):
         errors.append(_make_error("manifest_invalid", "manifest.json must be a JSON object", path="manifest.json"))
-        manifest = {}
+        return {}
+    return manifest
 
+
+def _validate_entry_fields(
+    entry: dict[str, Any],
+    idx: int,
+    entry_id: str,
+    raw_file: str,
+    errors: list[dict[str, str]],
+) -> None:
+    for field in REQUIRED_ENTRY_FIELDS:
+        val = entry.get(field)
+        if field == "agents":
+            if not isinstance(val, list) or not val:
+                errors.append(
+                    _make_error(
+                        "missing_field",
+                        f"Entry missing non-empty '{field}' list",
+                        path=raw_file or None,
+                        entry_id=entry_id or f"index:{idx}",
+                    )
+                )
+        elif not str(val or "").strip():
+            errors.append(
+                _make_error(
+                    "missing_field",
+                    f"Entry missing required field '{field}'",
+                    path=raw_file or None,
+                    entry_id=entry_id or f"index:{idx}",
+                )
+            )
+
+
+def _resolve_entry_agents(
+    raw_agents: list[Any],
+    norm_posix: str,
+    entry_id: str,
+    errors: list[dict[str, str]],
+) -> list[str]:
+    resolved_agents: list[str] = []
+    for agent_ref in raw_agents:
+        canonical = resolve_agent_id(agent_ref)
+        if not canonical:
+            errors.append(
+                _make_error(
+                    "unknown_agent_id",
+                    f"Unknown agent ID '{agent_ref}'",
+                    path=norm_posix,
+                    entry_id=entry_id or None,
+                )
+            )
+        elif canonical not in resolved_agents:
+            resolved_agents.append(canonical)
+    return resolved_agents
+
+
+def _read_and_decode_entry_file(
+    pack_path: Path,
+    pack_root: Path,
+    norm_posix: str,
+    entry_id: str,
+    max_file_bytes: int,
+    errors: list[dict[str, str]],
+) -> tuple[bytes, str] | None:
+    candidate_file = pack_path / norm_posix
+    if candidate_file.is_symlink():
+        errors.append(_make_error("symlink_rejected", "Listed file cannot be a symlink", path=norm_posix, entry_id=entry_id or None))
+        return None
+    try:
+        if not candidate_file.resolve(strict=False).is_relative_to(pack_root):
+            errors.append(_make_error("path_traversal", "Resolved path escapes pack directory", path=norm_posix, entry_id=entry_id or None))
+            return None
+    except (OSError, ValueError):
+        errors.append(_make_error("path_traversal", "Unable to safely resolve path", path=norm_posix, entry_id=entry_id or None))
+        return None
+    if not candidate_file.exists() or not candidate_file.is_file():
+        errors.append(_make_error("file_missing", "Listed file does not exist", path=norm_posix, entry_id=entry_id or None))
+        return None
+    try:
+        raw_bytes = candidate_file.read_bytes()
+    except OSError:
+        errors.append(_make_error("file_unreadable", "Unable to read listed file", path=norm_posix, entry_id=entry_id or None))
+        return None
+    if len(raw_bytes) > max_file_bytes:
+        errors.append(_make_error("file_too_large", f"File size {len(raw_bytes)} exceeds limit {max_file_bytes}", path=norm_posix, entry_id=entry_id or None))
+        return None
+    try:
+        return raw_bytes, _normalize_utf8_text(raw_bytes.decode("utf-8"))
+    except UnicodeDecodeError:
+        errors.append(_make_error("invalid_utf8", "File is not valid UTF-8", path=norm_posix, entry_id=entry_id or None))
+        return None
+
+
+def _process_manifest_entry(
+    idx: int,
+    entry: Any,
+    pack_path: Path,
+    pack_root: Path,
+    max_file_bytes: int,
+    listed_norm_paths: set[str],
+    seen_ids: set[str],
+    errors: list[dict[str, str]],
+) -> dict[str, Any] | None:
+    if not isinstance(entry, dict):
+        errors.append(_make_error("entry_invalid", f"Entry #{idx} must be a JSON object"))
+        return None
+    entry_id = str(entry.get("id") or "").strip()
+    raw_file = str(entry.get("file") or "").strip()
+    _validate_entry_fields(entry, idx, entry_id, raw_file, errors)
+    if entry_id:
+        if entry_id in seen_ids:
+            errors.append(_make_error("duplicate_id", f"Duplicate entry id '{entry_id}'", path=raw_file or None, entry_id=entry_id))
+        seen_ids.add(entry_id)
+    unsafe_reason = _is_unsafe_relative_path(raw_file)
+    if unsafe_reason:
+        errors.append(_make_error(unsafe_reason, f"Unsafe relative path rejected ({unsafe_reason})", path=raw_file, entry_id=entry_id or None))
+        return None
+    norm_posix = PurePosixPath(raw_file.replace("\\", "/")).as_posix()
+    norm_key = norm_posix.casefold()
+    if norm_key in listed_norm_paths:
+        errors.append(_make_error("duplicate_path", f"Duplicate normalized file path '{norm_posix}'", path=norm_posix, entry_id=entry_id or None))
+        return None
+    listed_norm_paths.add(norm_key)
+    raw_agents_val = entry.get("agents")
+    raw_agents: list[Any] = raw_agents_val if isinstance(raw_agents_val, list) else []
+    resolved_agents = _resolve_entry_agents(raw_agents, norm_posix, entry_id, errors)
+    loaded = _read_and_decode_entry_file(pack_path, pack_root, norm_posix, entry_id, max_file_bytes, errors)
+    if loaded is None:
+        return None
+    raw_bytes, norm_text = loaded
+    return {
+        "id": entry_id,
+        "file": norm_posix,
+        "library": str(entry.get("library") or "").strip(),
+        "agents": resolved_agents,
+        "agent_numbers": [str(a).strip() for a in raw_agents],
+        "url": str(entry.get("url") or "").strip(),
+        "source": str(entry.get("source") or "").strip(),
+        "summary": str(entry.get("summary") or "").strip(),
+        "deliverable": str(entry.get("deliverable") or "").strip(),
+        "title": _extract_title(norm_text, entry_id),
+        "raw_bytes": len(raw_bytes),
+        "raw_sha256": _sha256_bytes(raw_bytes),
+        "normalized_sha256": _sha256_bytes(norm_text.encode("utf-8")),
+        "text": norm_text,
+    }
+
+
+def _find_excluded_unlisted(pack_path: Path, listed_norm_paths: set[str]) -> list[str]:
+    excluded: list[str] = []
+    for child in sorted(pack_path.rglob("*"), key=lambda p: p.relative_to(pack_path).as_posix()):
+        if not child.is_file() or child.is_symlink():
+            continue
+        rel = child.relative_to(pack_path).as_posix()
+        if rel.casefold() != "manifest.json" and rel.casefold() not in listed_norm_paths:
+            excluded.append(rel)
+    return sorted(excluded)
+
+
+def preview_pack(
+    pack_dir: str | Path,
+    *,
+    active_documents: dict[str, dict[str, Any]] | None = None,
+    base_generation: int = 0,
+    max_file_bytes: int = MAX_PACK_FILE_BYTES,
+    max_files: int = MAX_PACK_FILES,
+) -> dict[str, Any]:
+    """Validate and preview a local Knowledge Lake pack with zero side effects."""
+    pack_path = Path(pack_dir)
+    pack_id = pack_path.name
+    errors: list[dict[str, str]] = []
+    if pack_path.is_symlink():
+        errors.append(_make_error("symlink_rejected", "Pack root cannot be a symlink", path=pack_id))
+    if not pack_path.exists() or not pack_path.is_dir():
+        errors.append(_make_error("pack_not_found", "Pack directory does not exist", path=pack_id))
+        return _invalid_pack_report(pack_id, base_generation, errors)
+
+    pack_root = pack_path.resolve()
+    manifest_path = pack_path / "manifest.json"
+    if manifest_path.is_symlink():
+        errors.append(_make_error("symlink_rejected", "Manifest cannot be a symlink", path="manifest.json"))
+    if not manifest_path.is_file():
+        errors.append(_make_error("manifest_missing", "manifest.json is missing", path="manifest.json"))
+        return _invalid_pack_report(pack_id, base_generation, errors)
+
+    manifest = _load_pack_manifest(manifest_path, max_file_bytes, errors)
     version = str(manifest.get("version") or "").strip()
     if not version:
         errors.append(_make_error("missing_version", "manifest.json must declare version", path="manifest.json"))
-
-    # Release status is informational only; an upload/manifest can NEVER grant approval.
-    raw_status = str(manifest.get("status") or "draft_for_review").strip()
-    release_status = raw_status if raw_status else "draft_for_review"
+    release_status = str(manifest.get("status") or "draft_for_review").strip() or "draft_for_review"
 
     raw_entries = manifest.get("entries")
     if not isinstance(raw_entries, list) or not raw_entries:
         errors.append(_make_error("entries_invalid", "manifest.json must contain a non-empty entries list", path="manifest.json"))
         raw_entries = []
     elif len(raw_entries) > max_files:
-        errors.append(
-            _make_error(
-                "too_many_files",
-                f"manifest.json lists {len(raw_entries)} entries (limit {max_files})",
-                path="manifest.json",
-            )
-        )
+        errors.append(_make_error("too_many_files", f"manifest.json lists {len(raw_entries)} entries (limit {max_files})", path="manifest.json"))
 
     listed_norm_paths: set[str] = set()
     seen_ids: set[str] = set()
-    total_raw_bytes = 0
-
+    documents: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_entries):
-        if not isinstance(entry, dict):
-            errors.append(_make_error("entry_invalid", f"Entry #{idx} must be a JSON object"))
-            continue
+        doc = _process_manifest_entry(idx, entry, pack_path, pack_root, max_file_bytes, listed_norm_paths, seen_ids, errors)
+        if doc is not None:
+            documents.append(doc)
 
-        entry_id = str(entry.get("id") or "").strip()
-        raw_file = str(entry.get("file") or "").strip()
-        for field in REQUIRED_ENTRY_FIELDS:
-            val = entry.get(field)
-            if field == "agents":
-                if not isinstance(val, list) or not val:
-                    errors.append(
-                        _make_error(
-                            "missing_field",
-                            f"Entry missing non-empty '{field}' list",
-                            path=raw_file or None,
-                            entry_id=entry_id or f"index:{idx}",
-                        )
-                    )
-            elif not str(val or "").strip():
-                errors.append(
-                    _make_error(
-                        "missing_field",
-                        f"Entry missing required field '{field}'",
-                        path=raw_file or None,
-                        entry_id=entry_id or f"index:{idx}",
-                    )
-                )
-
-        if entry_id:
-            if entry_id in seen_ids:
-                errors.append(
-                    _make_error("duplicate_id", f"Duplicate entry id '{entry_id}'", path=raw_file or None, entry_id=entry_id)
-                )
-            seen_ids.add(entry_id)
-
-        unsafe_reason = _is_unsafe_relative_path(raw_file)
-        if unsafe_reason:
-            errors.append(
-                _make_error(
-                    unsafe_reason,
-                    f"Unsafe relative path rejected ({unsafe_reason})",
-                    path=raw_file,
-                    entry_id=entry_id or None,
-                )
-            )
-            continue
-
-        norm_posix = PurePosixPath(raw_file.replace("\\", "/")).as_posix()
-        norm_key = norm_posix.casefold()
-        if norm_key in listed_norm_paths:
-            errors.append(
-                _make_error(
-                    "duplicate_path",
-                    f"Duplicate normalized file path '{norm_posix}'",
-                    path=norm_posix,
-                    entry_id=entry_id or None,
-                )
-            )
-            continue
-        listed_norm_paths.add(norm_key)
-
-        resolved_agents: list[str] = []
-        raw_agents = entry.get("agents") if isinstance(entry.get("agents"), list) else []
-        for agent_ref in raw_agents:
-            canonical = resolve_agent_id(agent_ref)
-            if not canonical:
-                errors.append(
-                    _make_error(
-                        "unknown_agent_id",
-                        f"Unknown agent ID '{agent_ref}'",
-                        path=norm_posix,
-                        entry_id=entry_id or None,
-                    )
-                )
-            elif canonical not in resolved_agents:
-                resolved_agents.append(canonical)
-
-        candidate_file = pack_path / norm_posix
-        if candidate_file.is_symlink():
-            errors.append(
-                _make_error("symlink_rejected", "Listed file cannot be a symlink", path=norm_posix, entry_id=entry_id or None)
-            )
-            continue
-
-        try:
-            resolved_file = candidate_file.resolve(strict=False)
-            if not resolved_file.is_relative_to(pack_root):
-                errors.append(
-                    _make_error("path_traversal", "Resolved path escapes pack directory", path=norm_posix, entry_id=entry_id or None)
-                )
-                continue
-        except (OSError, ValueError):
-            errors.append(
-                _make_error("path_traversal", "Unable to safely resolve path", path=norm_posix, entry_id=entry_id or None)
-            )
-            continue
-
-        if not candidate_file.exists() or not candidate_file.is_file():
-            errors.append(
-                _make_error("file_missing", "Listed file does not exist", path=norm_posix, entry_id=entry_id or None)
-            )
-            continue
-
-        try:
-            raw_bytes = candidate_file.read_bytes()
-        except OSError:
-            errors.append(
-                _make_error("file_unreadable", "Unable to read listed file", path=norm_posix, entry_id=entry_id or None)
-            )
-            continue
-
-        if len(raw_bytes) > max_file_bytes:
-            errors.append(
-                _make_error(
-                    "file_too_large",
-                    f"File size {len(raw_bytes)} exceeds limit {max_file_bytes}",
-                    path=norm_posix,
-                    entry_id=entry_id or None,
-                )
-            )
-            continue
-
-        try:
-            decoded_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            errors.append(
-                _make_error("invalid_utf8", "File is not valid UTF-8", path=norm_posix, entry_id=entry_id or None)
-            )
-            continue
-
-        norm_text = _normalize_utf8_text(decoded_text)
-        total_raw_bytes += len(raw_bytes)
-        documents.append(
-            {
-                "id": entry_id,
-                "file": norm_posix,
-                "library": str(entry.get("library") or "").strip(),
-                "agents": resolved_agents,
-                "agent_numbers": [str(a).strip() for a in raw_agents],
-                "url": str(entry.get("url") or "").strip(),
-                "source": str(entry.get("source") or "").strip(),
-                "summary": str(entry.get("summary") or "").strip(),
-                "deliverable": str(entry.get("deliverable") or "").strip(),
-                "title": _extract_title(norm_text, entry_id),
-                "raw_bytes": len(raw_bytes),
-                "raw_sha256": _sha256_bytes(raw_bytes),
-                "normalized_sha256": _sha256_bytes(norm_text.encode("utf-8")),
-                "text": norm_text,
-            }
-        )
-
-    for child in sorted(pack_path.rglob("*"), key=lambda p: p.relative_to(pack_path).as_posix()):
-        if not child.is_file() or child.is_symlink():
-            continue
-        rel = child.relative_to(pack_path).as_posix()
-        if rel.casefold() == "manifest.json":
-            continue
-        if rel.casefold() not in listed_norm_paths:
-            excluded_unlisted.append(rel)
-    excluded_unlisted.sort()
-
+    total_raw_bytes = sum(int(d["raw_bytes"]) for d in documents)
+    excluded_unlisted = _find_excluded_unlisted(pack_path, listed_norm_paths)
     editorial = {
         "curator": str(manifest.get("curator") or "").strip(),
         "reviewed": str(manifest.get("reviewed") or "").strip(),
@@ -520,21 +502,14 @@ def preview_pack(
     }
     valid = not errors
     candidate_digest = (
-        _compute_candidate_digest(
-            pack_id=pack_id,
-            version=version,
-            editorial=editorial,
-            documents=documents,
-        )
+        _compute_candidate_digest(pack_id=pack_id, version=version, editorial=editorial, documents=documents)
         if valid
         else ""
     )
-
     return {
         "pack_id": pack_id,
         "version": version,
         "release_status": release_status,
-        # KL-06: approval can ONLY come from an authenticated database record.
         "approved": False,
         "editorial": editorial,
         "candidate_digest": candidate_digest,
@@ -562,6 +537,41 @@ def strip_document_bodies(report: dict[str, Any]) -> dict[str, Any]:
     return {**report, "documents": slim_docs}
 
 
+def _score_preview_doc(
+    doc: dict[str, Any],
+    q_unique: list[str],
+    q_phrase: str,
+    resolved_agent: str | None,
+) -> float:
+    title_tokens = Counter(_tokenize(str(doc.get("title") or "")))
+    deliverable_tokens = Counter(_tokenize(str(doc.get("deliverable") or "")))
+    library_tokens = Counter(
+        _tokenize(f"{doc.get('library') or ''} {doc.get('source') or ''}")
+    )
+    summary_tokens = Counter(_tokenize(str(doc.get("summary") or "")))
+    body_tokens = Counter(_tokenize(str(doc.get("text") or "")))
+    score = 0.0
+    for tok in q_unique:
+        score += 4.0 if title_tokens[tok] else 0.0
+        score += 3.0 if deliverable_tokens[tok] else 0.0
+        score += 2.5 if library_tokens[tok] else 0.0
+        score += 2.5 if summary_tokens[tok] else 0.0
+        if body_tokens[tok]:
+            score += 1.0 + min(body_tokens[tok] - 1, 3) * 0.25
+    if len(q_unique) >= 2 and q_phrase:
+        title_norm = " ".join(_tokenize(str(doc.get("title") or "")))
+        summary_norm = " ".join(_tokenize(str(doc.get("summary") or "")))
+        if q_phrase in title_norm:
+            score += 3.0
+        elif q_phrase in summary_norm:
+            score += 2.0
+    if score <= 0:
+        return 0.0
+    if resolved_agent and resolved_agent in (doc.get("agents") or []):
+        score += 1.5
+    return round(score, 4)
+
+
 def preview_lexical_query(
     report: dict[str, Any],
     query: str,
@@ -569,10 +579,7 @@ def preview_lexical_query(
     agent_id: str | None = None,
     top_k: int = 5,
 ) -> list[dict[str, Any]]:
-    """Rank pack documents offline using deterministic weighted lexical scoring.
-
-    Agent hints affect ranking only and never exclude language-neutral guidance.
-    """
+    """Rank pack documents offline using deterministic weighted lexical scoring."""
     q_tokens = _tokenize(query)
     if not q_tokens:
         return []
@@ -584,59 +591,24 @@ def preview_lexical_query(
     for doc in report.get("documents") or []:
         if not isinstance(doc, dict):
             continue
-        title_tokens = Counter(_tokenize(str(doc.get("title") or "")))
-        deliverable_tokens = Counter(_tokenize(str(doc.get("deliverable") or "")))
-        library_tokens = Counter(
-            _tokenize(f"{doc.get('library') or ''} {doc.get('source') or ''}")
-        )
-        summary_tokens = Counter(_tokenize(str(doc.get("summary") or "")))
-        body_tokens = Counter(_tokenize(str(doc.get("text") or "")))
-
-        score = 0.0
-        for tok in q_unique:
-            if title_tokens[tok]:
-                score += 4.0
-            if deliverable_tokens[tok]:
-                score += 3.0
-            if library_tokens[tok]:
-                score += 2.5
-            if summary_tokens[tok]:
-                score += 2.5
-            if body_tokens[tok]:
-                score += 1.0 + min(body_tokens[tok] - 1, 3) * 0.25
-
-        if len(q_unique) >= 2:
-            title_norm = " ".join(_tokenize(str(doc.get("title") or "")))
-            summary_norm = " ".join(_tokenize(str(doc.get("summary") or "")))
-            if q_phrase and q_phrase in title_norm:
-                score += 3.0
-            elif q_phrase and q_phrase in summary_norm:
-                score += 2.0
-
-        # Keep preview eligibility consistent with runtime lexical search.
-        if score <= 0:
-            continue
-        if resolved_agent and resolved_agent in (doc.get("agents") or []):
-            score += 1.5
-
-        scored.append((round(score, 4), str(doc.get("id") or ""), doc))
+        score = _score_preview_doc(doc, q_unique, q_phrase, resolved_agent)
+        if score > 0:
+            scored.append((score, str(doc.get("id") or ""), doc))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
-    results: list[dict[str, Any]] = []
-    for score, doc_id, doc in scored[: max(1, int(top_k))]:
-        results.append(
-            {
-                "id": doc_id,
-                "score": score,
-                "title": doc.get("title", ""),
-                "summary": doc.get("summary", ""),
-                "deliverable": doc.get("deliverable", ""),
-                "agents": doc.get("agents", []),
-                "source": doc.get("source", ""),
-                "url": doc.get("url", ""),
-            }
-        )
-    return results
+    return [
+        {
+            "id": doc_id,
+            "score": score,
+            "title": doc.get("title", ""),
+            "summary": doc.get("summary", ""),
+            "deliverable": doc.get("deliverable", ""),
+            "agents": doc.get("agents", []),
+            "source": doc.get("source", ""),
+            "url": doc.get("url", ""),
+        }
+        for score, doc_id, doc in scored[: max(1, int(top_k))]
+    ]
 
 
 def evaluate_acceptance_queries(
@@ -645,7 +617,8 @@ def evaluate_acceptance_queries(
 ) -> dict[str, Any]:
     """Run ranking queries from ``knowledge/ingestion-acceptance.json`` offline."""
     data = json.loads(Path(acceptance_path).read_text(encoding="utf-8"))
-    queries = data.get("queries") if isinstance(data, dict) else []
+    raw_queries = data.get("queries") if isinstance(data, dict) else []
+    queries: list[Any] = raw_queries if isinstance(raw_queries, list) else []
     results: list[dict[str, Any]] = []
     passed_count = 0
     for item in queries:

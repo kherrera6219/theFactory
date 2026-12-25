@@ -140,20 +140,28 @@ def test_charter_approved_at_set_on_accept(tmp_path: Path) -> None:
 def test_intake_uses_approved_snapshot_not_regenerated_contract() -> None:
     from orchestrator.mission_flow_v2 import phases_intake
 
-    source = inspect.getsource(phases_intake._prepare_pm_intake)
-    assert "load_approved_sow" in source
-    assert "sow_id" in source
-    assert "generate_pm_feature_contract" in source
+    intake_source = inspect.getsource(phases_intake._prepare_pm_intake)
+    assert "sow_id" in intake_source
+    assert "_load_approved_sow_contract(" in intake_source
+    assert "_invoke_pm_feature_contract(" in intake_source
+    load_source = inspect.getsource(phases_intake._load_approved_sow_contract)
+    assert "load_approved_sow" in load_source
+    invoke_source = inspect.getsource(phases_intake._invoke_pm_feature_contract)
+    assert "generate_pm_feature_contract" in invoke_source
 
 
 def test_codegen_context_includes_repo_bundle_for_import() -> None:
-    from orchestrator.mission_flow_v2 import phases_build
+    from orchestrator.mission_flow_v2 import build_codegen_helpers, phases_build
 
-    # The repo bundle is injected by the single-shot codegen helper that
-    # _prepare_specialist_plan delegates to (split out in 9e3bc9d).
+    # _prepare_specialist_plan delegates to _run_specialist_codegen_stage, which
+    # delegates single-shot codegen and repo bundle injection to build_codegen_helpers.
     plan_source = inspect.getsource(phases_build._prepare_specialist_plan)
-    assert "_execute_single_shot_specialist_codegen(" in plan_source
-    helper_source = inspect.getsource(phases_build._execute_single_shot_specialist_codegen)
+    assert "_run_specialist_codegen_stage(" in plan_source
+    stage_source = inspect.getsource(phases_build._run_specialist_codegen_stage)
+    assert "_execute_single_shot_specialist_codegen(" in stage_source
+    codegen_source = inspect.getsource(phases_build._execute_single_shot_specialist_codegen)
+    assert "_build_single_shot_codegen_context(" in codegen_source
+    helper_source = inspect.getsource(build_codegen_helpers._build_single_shot_codegen_context)
     assert 'metadata.get("source_code")' in helper_source
     assert "imported_source_code" in helper_source
 
@@ -161,8 +169,10 @@ def test_codegen_context_includes_repo_bundle_for_import() -> None:
 def test_intake_may_add_execution_assumptions_only() -> None:
     from orchestrator.mission_flow_v2 import phases_intake
 
-    source = inspect.getsource(phases_intake._prepare_pm_intake)
-    assert "approved_sow_digest" in source
+    intake_source = inspect.getsource(phases_intake._prepare_pm_intake)
+    assert "_load_approved_sow_contract(" in intake_source
+    load_source = inspect.getsource(phases_intake._load_approved_sow_contract)
+    assert "approved_sow_digest" in load_source
 
 
 def test_sow_root_and_write_artifact_ignore_non_string_settings_dir(

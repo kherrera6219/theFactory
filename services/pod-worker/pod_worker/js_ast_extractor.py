@@ -232,95 +232,108 @@ def _params(node: Any) -> str:
     return ", ".join(names)
 
 
+_JS_FN_NODE_TYPES = frozenset(
+    {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"}
+)
+_JS_BRANCH_TYPES = frozenset({"IfStatement", "SwitchStatement", "ConditionalExpression"})
+_JS_LOOP_TYPES = frozenset(
+    {"ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"}
+)
+
+
+def _iter_ast_children(node: Any) -> list[Any]:
+    if not hasattr(node, "__dict__"):
+        return []
+    children: list[Any] = []
+    for val in vars(node).values():
+        if hasattr(val, "type"):
+            children.append(val)
+        elif isinstance(val, list):
+            children.extend(item for item in val if hasattr(item, "type"))
+    return children
+
+
+def _record_js_call_effect(sub: Any, ops: list[tuple[str, str]], effects: list[str]) -> bool:
+    cname = _callee_name(getattr(sub, "callee", None))
+    ops.append(("CALL", cname or "anonymous"))
+    method_tail = cname.rsplit(".", 1)[-1] if "." in cname else ""
+    if cname.startswith("console."):
+        effects.append("io.stdout")
+        return False
+    if cname == "fetch" or cname.startswith(("axios.", "http.", "https.")):
+        effects.append("io.network")
+        return False
+    if cname.startswith("fs."):
+        effects.append("io.filesystem")
+        return False
+    return not (cname in _PURE_JS_CALLS or method_tail in _PURE_JS_METHODS)
+
+
+def _record_js_node_op(
+    sub: Any,
+    ntype: str,
+    ops: list[tuple[str, str]],
+    effects: list[str],
+) -> bool:
+    """Append opcode/effect for one JS AST node; return True if an unknown call was seen."""
+    if ntype == "ReturnStatement":
+        arg = getattr(sub, "argument", None)
+        ops.append(("RETURN", _name(arg, "value") if arg is not None else "void"))
+    elif ntype in _JS_BRANCH_TYPES:
+        ops.append(("BRANCH", ntype))
+    elif ntype in _JS_LOOP_TYPES:
+        ops.append(("LOOP", ntype))
+    elif ntype in {"TryStatement", "ThrowStatement"}:
+        ops.append(("TRY", ntype))
+    elif ntype == "AwaitExpression":
+        ops.append(("AWAIT", "await"))
+        effects.append("io.async")
+    elif ntype == "VariableDeclarator":
+        ops.append(("ASSIGN", _name(getattr(sub, "id", None), "var")))
+    elif ntype == "AssignmentExpression":
+        left = getattr(sub, "left", None)
+        left_name = _callee_name(left) or _name(left, "target")
+        ops.append(("ASSIGN", left_name))
+        if left_name.startswith(("this.", "window.", "global.", "globalThis.")):
+            effects.append("state.mutation")
+    elif ntype == "CallExpression":
+        return _record_js_call_effect(sub, ops, effects)
+    return False
+
+
+def _walk_js_body(
+    sub: Any,
+    fn_node: Any,
+    ops: list[tuple[str, str]],
+    effects: list[str],
+) -> bool:
+    ntype = _node_type(sub)
+    if not ntype or (ntype in _JS_FN_NODE_TYPES and sub is not fn_node):
+        return False
+    has_unknown_call = _record_js_node_op(sub, ntype, ops, effects)
+    for child in _iter_ast_children(sub):
+        has_unknown_call = _walk_js_body(child, fn_node, ops, effects) or has_unknown_call
+    return has_unknown_call
+
+
 def _analyse_js_body(
     fn_node: Any,
     *,
     is_async: bool,
 ) -> tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]:
     """Inspect an esprima function node for side effects, purity, and opcodes."""
-    effects: list[str] = []
+    effects: list[str] = ["io.async"] if is_async else []
     ops: list[tuple[str, str]] = []
-    has_unknown_call = False
-
-    if is_async:
-        effects.append("io.async")
-
     body = getattr(fn_node, "body", None)
     if body is None:
         return tuple(dict.fromkeys(effects)), "IMPURE" if effects else "UNKNOWN", ()
 
-    def _visit(sub: Any) -> None:
-        nonlocal has_unknown_call
-        ntype = _node_type(sub)
-        if not ntype:
-            return
-        if (
-            ntype in {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"}
-            and sub is not fn_node
-        ):
-            return
-
-        if ntype == "ReturnStatement":
-            arg = getattr(sub, "argument", None)
-            ops.append(("RETURN", _name(arg, "value") if arg is not None else "void"))
-        elif ntype in {"IfStatement", "SwitchStatement", "ConditionalExpression"}:
-            ops.append(("BRANCH", ntype))
-        elif ntype in {
-            "ForStatement",
-            "ForInStatement",
-            "ForOfStatement",
-            "WhileStatement",
-            "DoWhileStatement",
-        }:
-            ops.append(("LOOP", ntype))
-        elif ntype in {"TryStatement", "ThrowStatement"}:
-            ops.append(("TRY", ntype))
-        elif ntype == "AwaitExpression":
-            ops.append(("AWAIT", "await"))
-            effects.append("io.async")
-        elif ntype == "VariableDeclarator":
-            target_name = _name(getattr(sub, "id", None), "var")
-            ops.append(("ASSIGN", target_name))
-        elif ntype == "AssignmentExpression":
-            left = getattr(sub, "left", None)
-            left_name = _callee_name(left) or _name(left, "target")
-            ops.append(("ASSIGN", left_name))
-            if left_name.startswith(("this.", "window.", "global.", "globalThis.")):
-                effects.append("state.mutation")
-        elif ntype == "CallExpression":
-            cname = _callee_name(getattr(sub, "callee", None))
-            ops.append(("CALL", cname or "anonymous"))
-            method_tail = cname.rsplit(".", 1)[-1] if "." in cname else ""
-            if cname.startswith("console."):
-                effects.append("io.stdout")
-            elif cname == "fetch" or cname.startswith(("axios.", "http.", "https.")):
-                effects.append("io.network")
-            elif cname.startswith("fs."):
-                effects.append("io.filesystem")
-            elif cname in _PURE_JS_CALLS or method_tail in _PURE_JS_METHODS:
-                pass
-            else:
-                has_unknown_call = True
-
-        for val in vars(sub).values() if hasattr(sub, "__dict__") else []:
-            if hasattr(val, "type"):
-                _visit(val)
-            elif isinstance(val, list):
-                for item in val:
-                    if hasattr(item, "type"):
-                        _visit(item)
-
-    _visit(body)
+    has_unknown_call = _walk_js_body(body, fn_node, ops, effects)
     if _node_type(body) != "BlockStatement" and not any(op[0] == "RETURN" for op in ops):
         ops.append(("RETURN", _name(body, "expr")))
 
     dedup_effects = tuple(dict.fromkeys(effects))
-    if dedup_effects:
-        purity = "IMPURE"
-    elif has_unknown_call:
-        purity = "UNKNOWN"
-    else:
-        purity = "PURE"
+    purity = "IMPURE" if dedup_effects else ("UNKNOWN" if has_unknown_call else "PURE")
     return dedup_effects, purity, tuple(ops[:32])
 
 
@@ -418,6 +431,16 @@ def _record_import(result: JsAstExtractionResult, node: Any) -> None:
     )
 
 
+def _record_require_import(result: JsAstExtractionResult, node: Any) -> None:
+    if _name(getattr(node, "callee", None)) != "require":
+        return
+    args = getattr(node, "arguments", None) or []
+    if args:
+        result.imports.append(
+            JsImportInfo(module=_name(args[0]), names=(), is_default=False, line=_line(node))
+        )
+
+
 def _walk_js_tree(
     node: Any,
     result: JsAstExtractionResult,
@@ -447,23 +470,7 @@ def _walk_js_tree(
     elif node_type == "ImportDeclaration":
         _record_import(result, node)
     elif node_type == "CallExpression":
-        callee = getattr(node, "callee", None)
-        if _name(callee) == "require":
-            args = getattr(node, "arguments", None) or []
-            if args:
-                result.imports.append(
-                    JsImportInfo(
-                        module=_name(args[0]),
-                        names=(),
-                        is_default=False,
-                        line=_line(node),
-                    )
-                )
+        _record_require_import(result, node)
 
-    for value in vars(node).values() if hasattr(node, "__dict__") else []:
-        if hasattr(value, "type"):
-            _walk_js_tree(value, result, ts_signatures)
-        elif isinstance(value, list):
-            for item in value:
-                if hasattr(item, "type"):
-                    _walk_js_tree(item, result, ts_signatures)
+    for child in _iter_ast_children(node):
+        _walk_js_tree(child, result, ts_signatures)

@@ -58,6 +58,21 @@ _WEB_LANGS = frozenset({"javascript", "typescript"})
 _NON_DESIGN_MISSION_TYPES = frozenset({"ANALYZE_ONLY", "RUN_QC", "ARCHITECTURE_DOCS", "SELF_ANALYZE"})
 
 
+def _append_deliverables(raw_delivs: Any, chunks: list[str], deliv_paths: list[str]) -> None:
+    if not isinstance(raw_delivs, list):
+        return
+    for item in raw_delivs[:24]:
+        if isinstance(item, dict):
+            hint = str(item.get("artifact_hint") or item.get("path") or item.get("name") or "")
+            if hint:
+                deliv_paths.append(hint)
+                chunks.append(hint)
+        elif item:
+            text = str(item)
+            deliv_paths.append(text)
+            chunks.append(text)
+
+
 def _collect_text(
     *,
     prompt: str,
@@ -70,37 +85,13 @@ def _collect_text(
     for src in (feature_contract, mission_contract):
         if not isinstance(src, dict):
             continue
-        for key in ("title", "summary", "objective", "user_goal"):
-            val = src.get(key)
-            if val:
-                chunks.append(str(val))
+        chunks.extend(str(src[k]) for k in ("title", "summary", "objective", "user_goal") if src.get(k))
         for list_key in ("functional_requirements", "non_functional_requirements", "acceptance_criteria"):
             vals = src.get(list_key)
             if isinstance(vals, list):
                 chunks.extend(str(item) for item in vals[:16])
-        raw_delivs = src.get("deliverables")
-        if isinstance(raw_delivs, list):
-            for item in raw_delivs[:24]:
-                if isinstance(item, dict):
-                    hint = str(item.get("artifact_hint") or item.get("path") or item.get("name") or "")
-                    if hint:
-                        deliv_paths.append(hint)
-                        chunks.append(hint)
-                elif item:
-                    text = str(item)
-                    deliv_paths.append(text)
-                    chunks.append(text)
-    if isinstance(deliverables, list):
-        for item in deliverables[:24]:
-            if isinstance(item, dict):
-                hint = str(item.get("artifact_hint") or item.get("path") or item.get("name") or "")
-                if hint:
-                    deliv_paths.append(hint)
-                    chunks.append(hint)
-            elif item:
-                text = str(item)
-                deliv_paths.append(text)
-                chunks.append(text)
+        _append_deliverables(src.get("deliverables"), chunks, deliv_paths)
+    _append_deliverables(deliverables, chunks, deliv_paths)
     return "\n".join(chunks), deliv_paths
 
 
@@ -623,6 +614,61 @@ async def generate_audio_design_brief(
     return fallback
 
 
+def _format_visual_brief(visual_brief: dict[str, Any]) -> str:
+    lines = ["UI/UX, User Stories, User Journeys & Graphics Spec (AGENT-42-DESIGNER — REQUIRED):"]
+    if visual_brief.get("art_direction_summary"):
+        lines.append(f"- Art Direction: {str(visual_brief['art_direction_summary'])[:400]}")
+    if isinstance(palette := visual_brief.get("color_palette"), dict) and palette:
+        lines.append("- Palette Tokens: " + ", ".join(f"{k}={v}" for k, v in list(palette.items())[:10]))
+    if typo := visual_brief.get("typography"):
+        typo_str = json.dumps(typo, ensure_ascii=True) if isinstance(typo, dict) else str(typo)
+        lines.append(f"- Typography: {typo_str[:300]}")
+    if visual_brief.get("layout_and_hud"):
+        lines.append(f"- Layout & HUD: {str(visual_brief['layout_and_hud'])[:400]}")
+    if visual_brief.get("graphics_and_rendering"):
+        lines.append(f"- Graphics & Rendering: {str(visual_brief['graphics_and_rendering'])[:600]}")
+    if isinstance(stories := visual_brief.get("user_stories"), list) and stories:
+        lines.append("- User Stories:")
+        lines.extend(
+            f"  * [{st.get('id', 'US')}] As {st.get('persona', 'user')}, {st.get('goal', '')} so that {st.get('benefit', '')}."
+            for st in stories[:6] if isinstance(st, dict)
+        )
+    if isinstance(journeys := visual_brief.get("user_journeys"), list) and journeys:
+        lines.append("- User Journeys (implement EVERY step & transition cleanly):")
+        lines.extend(_format_journey_line(j) for j in journeys[:4] if isinstance(j, dict))
+    if isinstance(criteria := visual_brief.get("visual_acceptance_criteria"), list) and criteria:
+        lines.append("- Visual QC Acceptance: " + "; ".join(str(c)[:160] for c in criteria[:5]))
+    return "\n".join(lines)
+
+
+def _format_journey_line(journey: dict[str, Any]) -> str:
+    steps_str = " -> ".join(
+        str(s.get("action") or "")
+        + (f" [{s.get('audio_cue')}]" if s.get("audio_cue") and s.get("audio_cue") != "none" else "")
+        for s in (journey.get("steps") or [])[:5]
+        if isinstance(s, dict)
+    )
+    return f"  * [{journey.get('id', 'UJ')}] {journey.get('name', '')}: {steps_str}"
+
+
+def _format_audio_brief(audio_brief: dict[str, Any]) -> str:
+    lines = ["Sound, Procedural SFX & Adaptive Music Spec (AGENT-43-AUDIO — REQUIRED):"]
+    fields = (
+        ("architecture", "Audio Architecture", 450),
+        ("autoplay_unlock_policy", "Autoplay Unlock", 300),
+        ("music_system", "Adaptive Music", 350),
+        ("controls_and_mix", "HUD Audio Controls & Mix", 350),
+    )
+    lines.extend(f"- {label}: {str(audio_brief[key])[:limit]}" for key, label, limit in fields if audio_brief.get(key))
+    if isinstance(sfx := audio_brief.get("sfx_catalog"), list) and sfx:
+        lines.append("- SFX Cues:")
+        lines.extend(
+            f"  * {item.get('id', 'sfx')} ({item.get('trigger', '')}): {str(item.get('recipe', ''))[:180]}"
+            for item in sfx[:8] if isinstance(item, dict)
+        )
+    return "\n".join(lines)
+
+
 def format_experience_briefs_for_prompt(
     visual_brief: dict[str, Any] | None,
     audio_brief: dict[str, Any] | None,
@@ -630,74 +676,9 @@ def format_experience_briefs_for_prompt(
     """Format compact, actionable User Stories, Journeys, Visual & Audio directives for prompts."""
     sections: list[str] = []
     if isinstance(visual_brief, dict) and visual_brief:
-        lines = [
-            "UI/UX, User Stories, User Journeys & Graphics Spec (AGENT-42-DESIGNER — REQUIRED):"
-        ]
-        if visual_brief.get("art_direction_summary"):
-            lines.append(f"- Art Direction: {str(visual_brief['art_direction_summary'])[:400]}")
-        palette = visual_brief.get("color_palette")
-        if isinstance(palette, dict) and palette:
-            pairs = ", ".join(f"{k}={v}" for k, v in list(palette.items())[:10])
-            lines.append(f"- Palette Tokens: {pairs}")
-        if visual_brief.get("typography"):
-            typo = visual_brief["typography"]
-            typo_str = json.dumps(typo, ensure_ascii=True) if isinstance(typo, dict) else str(typo)
-            lines.append(f"- Typography: {typo_str[:300]}")
-        if visual_brief.get("layout_and_hud"):
-            lines.append(f"- Layout & HUD: {str(visual_brief['layout_and_hud'])[:400]}")
-        if visual_brief.get("graphics_and_rendering"):
-            lines.append(f"- Graphics & Rendering: {str(visual_brief['graphics_and_rendering'])[:600]}")
-
-        stories = visual_brief.get("user_stories")
-        if isinstance(stories, list) and stories:
-            lines.append("- User Stories:")
-            for st in stories[:6]:
-                if isinstance(st, dict):
-                    lines.append(
-                        f"  * [{st.get('id', 'US')}] As {st.get('persona', 'user')}, "
-                        f"{st.get('goal', '')} so that {st.get('benefit', '')}."
-                    )
-        journeys = visual_brief.get("user_journeys")
-        if isinstance(journeys, list) and journeys:
-            lines.append("- User Journeys (implement EVERY step & transition cleanly):")
-            for j in journeys[:4]:
-                if isinstance(j, dict):
-                    steps_str = " -> ".join(
-                        str(s.get("action") or "")
-                        + (f" [{s.get('audio_cue')}]" if s.get("audio_cue") and s.get("audio_cue") != "none" else "")
-                        for s in (j.get("steps") or [])[:5]
-                        if isinstance(s, dict)
-                    )
-                    lines.append(f"  * [{j.get('id', 'UJ')}] {j.get('name', '')}: {steps_str}")
-        criteria = visual_brief.get("visual_acceptance_criteria")
-        if isinstance(criteria, list) and criteria:
-            lines.append(
-                "- Visual QC Acceptance: " + "; ".join(str(c)[:160] for c in criteria[:5])
-            )
-        sections.append("\n".join(lines))
-
+        sections.append(_format_visual_brief(visual_brief))
     if isinstance(audio_brief, dict) and audio_brief:
-        lines = [
-            "Sound, Procedural SFX & Adaptive Music Spec (AGENT-43-AUDIO — REQUIRED):"
-        ]
-        if audio_brief.get("architecture"):
-            lines.append(f"- Audio Architecture: {str(audio_brief['architecture'])[:450]}")
-        if audio_brief.get("autoplay_unlock_policy"):
-            lines.append(f"- Autoplay Unlock: {str(audio_brief['autoplay_unlock_policy'])[:300]}")
-        if audio_brief.get("music_system"):
-            lines.append(f"- Adaptive Music: {str(audio_brief['music_system'])[:350]}")
-        if audio_brief.get("controls_and_mix"):
-            lines.append(f"- HUD Audio Controls & Mix: {str(audio_brief['controls_and_mix'])[:350]}")
-        sfx = audio_brief.get("sfx_catalog")
-        if isinstance(sfx, list) and sfx:
-            lines.append("- SFX Cues:")
-            for item in sfx[:8]:
-                if isinstance(item, dict):
-                    lines.append(
-                        f"  * {item.get('id', 'sfx')} ({item.get('trigger', '')}): {str(item.get('recipe', ''))[:180]}"
-                    )
-        sections.append("\n".join(lines))
-
+        sections.append(_format_audio_brief(audio_brief))
     return ("\n\n".join(sections) + "\n\n") if sections else ""
 
 

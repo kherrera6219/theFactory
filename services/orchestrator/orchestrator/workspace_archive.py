@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import io
 import os
 import stat
@@ -26,7 +25,9 @@ from .workspace_git import (
 
 def _ws_mod() -> Any:
     """Resolve the public ``orchestrator.workspace`` module for monkeypatch safety."""
-    return importlib.import_module(f"{__package__}.workspace")
+    from . import workspace as mod
+
+    return mod
 
 
 def _validate_zip_entry_name(raw_name: str) -> str:
@@ -56,25 +57,9 @@ def _detect_common_root_prefix(file_paths: list[str]) -> str:
     return ""
 
 
-def extract_zip_into_workspace(
-    archive: bytes | Path,
-    ws_dir: Path,
-    *,
-    strip_common_prefix: bool = True,
-) -> str:
-    """Safely unpack a ZIP archive into *ws_dir* and return any stripped root prefix."""
-    source_obj: Any = (
-        io.BytesIO(archive) if isinstance(archive, (bytes, bytearray)) else Path(archive)
-    )
-    if not zipfile.is_zipfile(source_obj):
-        raise WorkspaceError("Input is not a valid ZIP archive.")
-    if isinstance(source_obj, io.BytesIO):
-        source_obj.seek(0)
-
-    total_entries = 0
+def _read_zip_entries(source_obj: Any) -> list[tuple[str, bytes]]:
     total_bytes = 0
     extracted_items: list[tuple[str, bytes]] = []
-
     with zipfile.ZipFile(source_obj, "r") as zf:
         infos = zf.infolist()
         if len(infos) > MAX_WORKSPACE_ENTRIES:
@@ -82,14 +67,12 @@ def extract_zip_into_workspace(
                 f"ZIP archive exceeds entry limit ({len(infos)} > {MAX_WORKSPACE_ENTRIES})."
             )
         for info in infos:
-            total_entries += 1
             unix_mode = (info.external_attr >> 16) & 0o170000
             if unix_mode == stat.S_IFLNK:
                 raise WorkspaceSecurityError(
                     f"Symlink entry forbidden in ZIP archive: {info.filename!r}"
                 )
             if info.is_dir():
-                # Validate directory entry name against traversal too.
                 _validate_zip_entry_name(info.filename)
                 continue
             clean_name = _validate_zip_entry_name(info.filename)
@@ -105,7 +88,25 @@ def extract_zip_into_workspace(
                     "ZIP archive exceeds maximum uncompressed workspace limit."
                 )
             extracted_items.append((clean_name, data))
+    return extracted_items
 
+
+def extract_zip_into_workspace(
+    archive: bytes | Path,
+    ws_dir: Path,
+    *,
+    strip_common_prefix: bool = True,
+) -> str:
+    """Safely unpack a ZIP archive into *ws_dir* and return any stripped root prefix."""
+    source_obj: Any = (
+        io.BytesIO(archive) if isinstance(archive, (bytes, bytearray)) else Path(archive)
+    )
+    if not zipfile.is_zipfile(source_obj):
+        raise WorkspaceError("Input is not a valid ZIP archive.")
+    if isinstance(source_obj, io.BytesIO):
+        source_obj.seek(0)
+
+    extracted_items = _read_zip_entries(source_obj)
     prefix = (
         _detect_common_root_prefix([name for name, _ in extracted_items])
         if strip_common_prefix
@@ -123,6 +124,56 @@ def extract_zip_into_workspace(
         target.write_bytes(data)
 
     return prefix
+
+
+def _assert_within_root(path_real: str, root_norm: str, error_msg: str) -> None:
+    try:
+        if os.path.commonpath([root_norm, os.path.normcase(path_real)]) != root_norm:
+            raise WorkspaceSecurityError(error_msg)
+    except ValueError as exc:
+        raise WorkspaceSecurityError(error_msg) from exc
+
+
+def _copy_single_plain_file(
+    src_file: Path,
+    rel_posix: str,
+    src_norm: str,
+    dst_real: str,
+    dst_norm: str,
+    total_bytes: int,
+) -> int:
+    if src_file.is_symlink():
+        raise WorkspaceSecurityError(
+            f"Symlink file forbidden in local directory import: {src_file}"
+        )
+    _assert_within_root(
+        os.path.realpath(str(src_file)),
+        src_norm,
+        f"Source file escapes import root: {src_file}",
+    )
+    file_stat = src_file.lstat()
+    if stat.S_ISLNK(file_stat.st_mode) or not stat.S_ISREG(file_stat.st_mode):
+        raise WorkspaceSecurityError(
+            f"Non-regular file forbidden in local directory import: {src_file}"
+        )
+    if (
+        file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
+        or total_bytes + file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
+    ):
+        raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
+    data = src_file.read_bytes()
+    new_total = total_bytes + len(data)
+    if new_total > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
+        raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
+    validate_workspace_rel_path(rel_posix)
+    target = Path(dst_real).joinpath(*rel_posix.split("/"))
+    target_real = os.path.realpath(str(target))
+    _assert_within_root(target_real, dst_norm, f"Escaping path rejected: {rel_posix!r}")
+    if os.path.normcase(target_real) == dst_norm:
+        raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return new_total
 
 
 def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
@@ -145,52 +196,17 @@ def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
         for filename in sorted(files):
             if filename == WORKSPACE_META_FILENAME:
                 continue
-            src_file = Path(root_str) / filename
-            if src_file.is_symlink():
-                raise WorkspaceSecurityError(
-                    f"Symlink file forbidden in local directory import: {src_file}"
-                )
-            src_file_real = os.path.realpath(str(src_file))
-            try:
-                if os.path.commonpath([src_norm, os.path.normcase(src_file_real)]) != src_norm:
-                    raise WorkspaceSecurityError(
-                        f"Source file escapes import root: {src_file}"
-                    )
-            except ValueError as exc:
-                raise WorkspaceSecurityError(
-                    f"Source file escapes import root: {src_file}"
-                ) from exc
-            file_stat = src_file.lstat()
-            if stat.S_ISLNK(file_stat.st_mode) or not stat.S_ISREG(file_stat.st_mode):
-                raise WorkspaceSecurityError(
-                    f"Non-regular file forbidden in local directory import: {src_file}"
-                )
-            if (
-                file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
-                or total_bytes + file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
-            ):
-                raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
             entry_count += 1
             if entry_count > MAX_WORKSPACE_ENTRIES:
                 raise WorkspaceSecurityError("Local directory exceeds workspace entry limit.")
-            data = src_file.read_bytes()
-            total_bytes += len(data)
-            if total_bytes > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
-                raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
-            rel_posix = (rel_dir / filename).as_posix()
-            validate_workspace_rel_path(rel_posix)
-            target = Path(dst_real).joinpath(*rel_posix.split("/"))
-            target_real = os.path.realpath(str(target))
-            try:
-                if (
-                    os.path.commonpath([dst_norm, os.path.normcase(target_real)]) != dst_norm
-                    or os.path.normcase(target_real) == dst_norm
-                ):
-                    raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}")
-            except ValueError as exc:
-                raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}") from exc
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            total_bytes = _copy_single_plain_file(
+                Path(root_str) / filename,
+                (rel_dir / filename).as_posix(),
+                src_norm,
+                dst_real,
+                dst_norm,
+                total_bytes,
+            )
 
 
 def verify_no_escaping_symlinks(ws_dir: Path) -> None:

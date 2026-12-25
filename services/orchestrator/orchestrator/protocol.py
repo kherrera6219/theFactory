@@ -90,7 +90,7 @@ class EnvelopeValidator:
         }
         inject_envelope_trace_context(envelope)
         self.validate(envelope)
-        return envelope
+        return dict(envelope)
 
     def parse_intake_envelope(
         self, raw_fields: dict[str, str], payload: dict[str, Any]
@@ -126,4 +126,4 @@ class EnvelopeValidator:
                 envelope["tracestate"] = raw_fields.get("tracestate")
 
         self.validate(envelope)
-        return envelope
+        return dict(envelope)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import shlex
 from typing import Any
 
@@ -20,7 +19,9 @@ from .rqca_sandbox_commands import (
 
 def _rqca() -> Any:
     """Resolve the live ``rqca_agent`` facade module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.rqca_agent")
+    from . import rqca_agent  # noqa: PLC0415
+
+    return rqca_agent
 
 
 async def _maybe_browser_smoke(
@@ -179,7 +180,7 @@ async def _maybe_typescript_compile_check(
     testdata_manifest: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Short-circuit helper for ``run_runtime_qc``: returns a report dict only on FAIL."""
-    result = await _rqca().run_typescript_compile_check(
+    result: dict[str, Any] = await _rqca().run_typescript_compile_check(
         mission_id=mission_id,
         generated_output=generated_output,
         language=language,

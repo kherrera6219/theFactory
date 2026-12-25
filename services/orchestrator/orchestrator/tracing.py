@@ -61,44 +61,53 @@ def trace_from_carrier(
         yield span
 
 
+def _set_span_attributes(span: Any, attributes: dict[str, Any] | None) -> None:
+    if attributes:
+        for key, value in attributes.items():
+            span.set_attribute(key, str(value))
+
+
+def _make_sync_wrapper(func: Any, operation_name: str, attributes: dict[str, Any] | None) -> Any:
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            from opentelemetry import trace
+
+            tracer = trace.get_tracer(__name__)
+            with tracer.start_as_current_span(operation_name) as span:
+                _set_span_attributes(span, attributes)
+                return func(*args, **kwargs)
+        except Exception:
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+def _make_async_wrapper(func: Any, operation_name: str, attributes: dict[str, Any] | None) -> Any:
+    @functools.wraps(func)
+    async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            from opentelemetry import trace
+
+            tracer = trace.get_tracer(__name__)
+            with tracer.start_as_current_span(operation_name) as span:
+                _set_span_attributes(span, attributes)
+                return await func(*args, **kwargs)
+        except Exception:
+            return await func(*args, **kwargs)
+
+    return async_wrapper
+
+
 def trace_operation(operation_name: str, attributes: dict[str, Any] | None = None):
     """Decorator to trace a function call with OTEL spans."""
 
-    def decorator(func):
+    def decorator(func: Any) -> Any:
         if not _enabled():
             return func
-
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            try:
-                from opentelemetry import trace
-
-                tracer = trace.get_tracer(__name__)
-                with tracer.start_as_current_span(operation_name) as span:
-                    if attributes:
-                        for key, value in attributes.items():
-                            span.set_attribute(key, str(value))
-                    return func(*args, **kwargs)
-            except Exception:
-                return func(*args, **kwargs)
-
-        @functools.wraps(func)
-        async def async_wrapper(*args, **kwargs):
-            try:
-                from opentelemetry import trace
-
-                tracer = trace.get_tracer(__name__)
-                with tracer.start_as_current_span(operation_name) as span:
-                    if attributes:
-                        for key, value in attributes.items():
-                            span.set_attribute(key, str(value))
-                    return await func(*args, **kwargs)
-            except Exception:
-                return await func(*args, **kwargs)
-
         if inspect.iscoroutinefunction(func):
-            return async_wrapper
-        return wrapper
+            return _make_async_wrapper(func, operation_name, attributes)
+        return _make_sync_wrapper(func, operation_name, attributes)
 
     return decorator
 

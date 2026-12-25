@@ -43,7 +43,7 @@ def _fallback_maintenance_root() -> Path:
 
 
 def _resolve_writable_root(raw_root: str | None = None) -> Path:
-    candidate = Path(raw_root or os.getenv("FACTORY_DATA_ROOT", "/data"))
+    candidate = Path(raw_root or os.getenv("FACTORY_DATA_ROOT") or "/data")
     try:
         candidate.mkdir(parents=True, exist_ok=True)
         if os.access(candidate, os.W_OK):
@@ -124,6 +124,8 @@ class MaintenanceManager:
         return str(backup_file)
 
 def get_maintenance_manager(app: Any) -> MaintenanceManager:
-    if not hasattr(app.state, "maintenance_manager"):
-        app.state.maintenance_manager = MaintenanceManager(app.state.settings)
-    return app.state.maintenance_manager
+    manager = getattr(app.state, "maintenance_manager", None)
+    if not isinstance(manager, MaintenanceManager):
+        manager = MaintenanceManager(app.state.settings)
+        app.state.maintenance_manager = manager
+    return manager

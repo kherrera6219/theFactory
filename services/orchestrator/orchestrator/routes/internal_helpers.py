@@ -147,7 +147,7 @@ def _build_mission_chain_trace(
         chain_trace,
         key=lambda record: str(record.get("ts", "")),
     )
-    route_provenance = {
+    route_provenance: dict[str, Any] = {
         "ceo": _route_provenance_snapshot(ceo_delegation, role="ceo"),
         "pod_manager": _route_provenance_snapshot(pod_manager_delegation, role="pod_manager"),
         "specialist": _route_provenance_snapshot(specialist_plan, role="specialist"),

@@ -33,15 +33,21 @@ from typing import Any, Awaitable, Callable
 LOGGER = logging.getLogger(__name__)
 
 try:
-    from redis.exceptions import ResponseError as RedisResponseError
-    from redis.exceptions import TimeoutError as RedisTimeoutError
+    from redis.exceptions import ResponseError as _RedisResponseError
+    from redis.exceptions import TimeoutError as _RedisTimeoutError
+
+    RedisResponseError: type[Exception] = _RedisResponseError
+    RedisTimeoutError: type[Exception] = _RedisTimeoutError
 except ModuleNotFoundError:
 
-    class RedisTimeoutError(Exception):
+    class _FallbackRedisTimeoutError(Exception):
         pass
 
-    class RedisResponseError(Exception):
+    class _FallbackRedisResponseError(Exception):
         pass
+
+    RedisTimeoutError = _FallbackRedisTimeoutError
+    RedisResponseError = _FallbackRedisResponseError
 
 # Handler signature: async def handler(message: dict[str, Any]) -> None
 Handler = Callable[[dict[str, Any]], Awaitable[None]]
@@ -159,6 +165,58 @@ class ProtocolBusConsumer:
                     cursors[channel] = entry_id
                     await self._dispatch(protocol, handler, channel, entry_id, fields)
 
+    async def _read_grouped_records(
+        self,
+        pending_streams: dict[str, str],
+        new_streams: dict[str, str],
+    ) -> Any:
+        records = await self.redis.xreadgroup(
+            groupname=self.consumer_group,
+            consumername=self.consumer_name,
+            streams=pending_streams,
+            count=self.count,
+        )
+        if not any(entries for _, entries in (records or [])):
+            records = await self.redis.xreadgroup(
+                groupname=self.consumer_group,
+                consumername=self.consumer_name,
+                streams=new_streams,
+                count=self.count,
+                block=self.block_ms,
+            )
+        return records
+
+    async def _handle_grouped_response_error(
+        self,
+        protocol: str,
+        channels: list[str],
+        exc: Exception,
+    ) -> None:
+        if "NOGROUP" not in str(exc).upper():
+            LOGGER.warning(
+                "ProtocolBusConsumer xreadgroup response error on lane %s: %s",
+                protocol,
+                exc,
+            )
+            await asyncio.sleep(1.0)
+            return
+        LOGGER.warning(
+            "ProtocolBusConsumer group %s missing on lane %s; recreating",
+            self.consumer_group,
+            protocol,
+        )
+        try:
+            await self._ensure_consumer_groups(channels)
+        except asyncio.CancelledError:
+            raise
+        except Exception as ensure_exc:
+            LOGGER.warning(
+                "ProtocolBusConsumer failed to recreate group on lane %s: %s",
+                protocol,
+                ensure_exc,
+            )
+            await asyncio.sleep(1.0)
+
     async def _consume_lane_grouped(self, protocol: str, channels: list[str]) -> None:
         handler = self.handlers[protocol]
         await self._ensure_consumer_groups(channels)
@@ -166,20 +224,7 @@ class ProtocolBusConsumer:
         new_streams = {channel: ">" for channel in channels}
         while self._running:
             try:
-                records = await self.redis.xreadgroup(
-                    groupname=self.consumer_group,
-                    consumername=self.consumer_name,
-                    streams=pending_streams,
-                    count=self.count,
-                )
-                if not any(entries for _, entries in (records or [])):
-                    records = await self.redis.xreadgroup(
-                        groupname=self.consumer_group,
-                        consumername=self.consumer_name,
-                        streams=new_streams,
-                        count=self.count,
-                        block=self.block_ms,
-                    )
+                records = await self._read_grouped_records(pending_streams, new_streams)
             except asyncio.CancelledError:
                 raise
             except RedisTimeoutError as exc:
@@ -190,30 +235,7 @@ class ProtocolBusConsumer:
                 )
                 continue
             except RedisResponseError as exc:
-                if "NOGROUP" in str(exc).upper():
-                    LOGGER.warning(
-                        "ProtocolBusConsumer group %s missing on lane %s; recreating",
-                        self.consumer_group,
-                        protocol,
-                    )
-                    try:
-                        await self._ensure_consumer_groups(channels)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as ensure_exc:
-                        LOGGER.warning(
-                            "ProtocolBusConsumer failed to recreate group on lane %s: %s",
-                            protocol,
-                            ensure_exc,
-                        )
-                        await asyncio.sleep(1.0)
-                    continue
-                LOGGER.warning(
-                    "ProtocolBusConsumer xreadgroup response error on lane %s: %s",
-                    protocol,
-                    exc,
-                )
-                await asyncio.sleep(1.0)
+                await self._handle_grouped_response_error(protocol, channels, exc)
                 continue
             except Exception as exc:
                 LOGGER.warning(

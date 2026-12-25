@@ -336,7 +336,8 @@ def _check_deliverable_completeness(
         )
 
     code = str(generated_output.get("generated_code") or "")
-    files_list = generated_output.get("files") if isinstance(generated_output.get("files"), list) else []
+    raw_files = generated_output.get("files")
+    files_list: list[Any] = raw_files if isinstance(raw_files, list) else []
     delivered_paths = {
         str(f.get("path") or "").strip().lower()
         for f in files_list

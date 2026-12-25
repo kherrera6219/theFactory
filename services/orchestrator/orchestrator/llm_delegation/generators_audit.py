@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 import re
@@ -51,7 +50,42 @@ _FLAGSHIP_AUDIT_MODEL_BY_PROVIDER: dict[str, str] = {
 
 
 def _facade() -> Any:
-    return importlib.import_module(f"{__package__}.generators_artifacts")
+    from . import generators_artifacts as mod
+
+    return mod
+
+
+def _extract_security_files_map(generated_output: dict[str, Any]) -> tuple[dict[str, str], str]:
+    files_map: dict[str, str] = {}
+    raw_files = generated_output.get("files")
+    if isinstance(raw_files, list):
+        for item in raw_files:
+            if isinstance(item, dict) and item.get("path") and item.get("content") is not None:
+                if rel := str(item["path"]).strip().replace("\\", "/").lstrip("/"):
+                    files_map[rel] = str(item["content"])
+    if files_map:
+        return files_map, ""
+    raw_code = str(generated_output.get("generated_code") or generated_output.get("code") or "")
+    if not raw_code.strip():
+        return {}, ""
+    from ..file_tree import parse_file_tree
+
+    parsed = parse_file_tree(raw_code)
+    if not parsed:
+        return {}, raw_code
+    for entry in parsed:
+        if rel := str(entry.get("path") or "").strip().replace("\\", "/").lstrip("/"):
+            files_map[rel] = str(entry.get("content") or "")
+    return files_map, ""
+
+
+def _security_file_priority(path: str) -> tuple[int, str]:
+    lower = path.lower()
+    if re.search(r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:test|spec)\.", lower):
+        return (2, lower)
+    if lower in {"package.json", "tsconfig.json", "pyproject.toml", "go.mod", "cargo.toml"}:
+        return (0, lower)
+    return (1, lower)
 
 
 def _assemble_security_audit_code(
@@ -62,65 +96,13 @@ def _assemble_security_audit_code(
     """Assemble multi-file source for AGENT-05-SECURITY up to ``max_chars``."""
     if not isinstance(generated_output, dict):
         return "", False, 0
-    files_map: dict[str, str] = {}
-    raw_files = generated_output.get("files")
-    if isinstance(raw_files, list):
-        for item in raw_files:
-            if (
-                isinstance(item, dict)
-                and item.get("path")
-                and item.get("content") is not None
-            ):
-                rel = str(item["path"]).strip().replace("\\", "/").lstrip("/")
-                if rel:
-                    files_map[rel] = str(item["content"])
+    files_map, raw_fallback = _extract_security_files_map(generated_output)
     if not files_map:
-        raw_code = str(
-            generated_output.get("generated_code") or generated_output.get("code") or ""
-        )
-        if raw_code.strip():
-            from ..file_tree import parse_file_tree
-
-            parsed = parse_file_tree(raw_code)
-            if parsed:
-                for entry in parsed:
-                    rel = (
-                        str(entry.get("path") or "")
-                        .strip()
-                        .replace("\\", "/")
-                        .lstrip("/")
-                    )
-                    if rel:
-                        files_map[rel] = str(entry.get("content") or "")
-            else:
-                cleaned = raw_code[:max_chars]
-                return cleaned, len(raw_code) > max_chars, len(raw_code)
-    if not files_map:
-        return "", False, 0
-
-    def _priority(path: str) -> tuple[int, str]:
-        lower = path.lower()
-        is_test = bool(
-            re.search(r"(?:^|/)(?:tests?|__tests__|spec)/|\.(?:test|spec)\.", lower)
-        )
-        if is_test:
-            return (2, lower)
-        if lower in {
-            "package.json",
-            "tsconfig.json",
-            "pyproject.toml",
-            "go.mod",
-            "cargo.toml",
-        }:
-            return (0, lower)
-        return (1, lower)
-
-    ordered = sorted(files_map.items(), key=lambda kv: _priority(kv[0]))
+        return (raw_fallback[:max_chars], len(raw_fallback) > max_chars, len(raw_fallback)) if raw_fallback else ("", False, 0)
+    ordered = sorted(files_map.items(), key=lambda kv: _security_file_priority(kv[0]))
     full_text = "\n\n".join(f"## FILE {rel}\n{content}" for rel, content in ordered)
     total_chars = len(full_text)
-    if total_chars <= max_chars:
-        return full_text, False, total_chars
-    return full_text[:max_chars], True, total_chars
+    return (full_text, False, total_chars) if total_chars <= max_chars else (full_text[:max_chars], True, total_chars)
 
 
 async def generate_security_analysis(
@@ -375,12 +357,82 @@ def _logicnodes_are_unstated(nodes: Any) -> bool:
         if not isinstance(node, dict):
             continue
         cmd = str(node.get("cmd") or "").strip().lower()
-        payload = node.get("payload") if isinstance(node.get("payload"), dict) else {}
+        raw_payload = node.get("payload")
+        payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
         origin = str(payload.get("origin") or payload.get("concept") or "").strip().lower()
         if cmd in {"routing_stub", "stub"} or origin in {"routing_stub", "stub"}:
             continue
         stated += 1
     return stated == 0
+
+
+def _unstated_pod_audit_verdict(
+    mission_id: str, pod_name: str, audit_agent_id: str, provider: str, model: str
+) -> dict[str, Any]:
+    return {
+        "schema_version": "pod_audit_verdict.v1",
+        "mission_id": _clean_text(mission_id, max_length=96),
+        "pod_name": pod_name, "agent_id": audit_agent_id,
+        "verdict": "WARN", "passed": True, "quality_score": 0.0,
+        "findings": [{
+            "id": "F000", "severity": "info",
+            "description": "No extracted LogicNodes to audit on this BUILD_NEW path. Codegen already produced the artifact; this is not a quality score.",
+        }],
+        "summary": "Pod audit skipped scoring: there is no extracted LogicNode graph to review. Do not treat this as a 0.96 PASS.",
+        "recommendations": ["Use runtime QC and generated tests to judge BUILD_NEW quality."],
+        "source": "no_extractable_logicnodes", "model_provider": provider, "model": model,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def _parse_pod_audit_findings(parsed: dict[str, Any]) -> list[dict[str, Any]]:
+    findings_raw = parsed.get("findings") or []
+    if not isinstance(findings_raw, list):
+        return []
+    findings: list[dict[str, Any]] = []
+    for item in findings_raw[:6]:
+        if isinstance(item, dict):
+            findings.append({
+                "id": _clean_text(item.get("id", ""), max_length=16) or f"F{len(findings) + 1:03d}",
+                "severity": _clean_text(item.get("severity", "info"), max_length=16).lower(),
+                "description": _clean_text(item.get("description", ""), max_length=240),
+            })
+    return findings
+
+
+def _parse_quality_score(raw_value: Any) -> float:
+    try:
+        return max(0.0, min(1.0, float(raw_value or 0.8)))
+    except (TypeError, ValueError):
+        return 0.8
+
+
+_VALID_POD_AUDIT_VERDICTS = frozenset({"PASS", "FAIL", "WARN"})
+
+
+def _parse_escalated_audit_updates(
+    esc_parsed: dict[str, Any], verdict: str, findings: list[dict[str, Any]], quality_score: float
+) -> tuple[str, list[dict[str, Any]], float]:
+    esc_verdict = _clean_text(esc_parsed.get("verdict", verdict), max_length=8).upper()
+    if esc_verdict in _VALID_POD_AUDIT_VERDICTS:
+        verdict = esc_verdict
+    if isinstance(esc_parsed.get("findings"), list):
+        findings = _parse_pod_audit_findings(esc_parsed)
+    if esc_parsed.get("quality_score") is not None:
+        quality_score = _parse_quality_score(esc_parsed.get("quality_score"))
+    return verdict, findings, quality_score
+
+
+def _should_escalate_pod_audit(
+    flagship_model: str | None, resolved_model_lower: str, verdict: str, quality_score: float, findings: list[dict[str, Any]]
+) -> bool:
+    has_severe = any(str(f.get("severity") or "").lower() in {"high", "critical", "error"} for f in findings)
+    return bool(
+        flagship_model
+        and resolved_model_lower in _ECONOMY_AUDIT_MODELS
+        and resolved_model_lower != flagship_model.lower()
+        and (verdict in {"FAIL", "WARN"} or quality_score < 0.75 or has_severe)
+    )
 
 
 async def generate_pod_audit_verdict(
@@ -391,181 +443,55 @@ async def generate_pod_audit_verdict(
     pod_group_standard: dict[str, Any],
     generated_output: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Ask the appropriate pod QC/Audit agent to verdict the pod's output.
-
-    ``pod_name`` must be one of ``podA``, ``podB``, ``podC``, ``podD``.
-    Selects the correct audit agent (13/19/25/31) and returns a
-    ``pod_audit_verdict.v1`` document.
-    """
+    """Ask the appropriate pod QC/Audit agent to verdict the pod's output."""
     ga = _facade()
-    normalized_pod = pod_name.strip().lower()
-    audit_agent_id = _POD_AUDIT_AGENTS_BY_LOWER.get(normalized_pod, _DEFAULT_AUDIT_AGENT)
+    audit_agent_id = _POD_AUDIT_AGENTS_BY_LOWER.get(pod_name.strip().lower(), _DEFAULT_AUDIT_AGENT)
     recommendation = ga._pkg()._agent_recommendation(audit_agent_id)
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
 
     nodes = pod_group_standard.get("canonical_logicnodes") or []
     if _logicnodes_are_unstated(nodes):
-        return {
-            "schema_version": "pod_audit_verdict.v1",
-            "mission_id": _clean_text(mission_id, max_length=96),
-            "pod_name": pod_name,
-            "agent_id": audit_agent_id,
-            "verdict": "WARN",
-            "passed": True,
-            "quality_score": 0.0,
-            "findings": [
-                {
-                    "id": "F000",
-                    "severity": "info",
-                    "description": (
-                        "No extracted LogicNodes to audit on this BUILD_NEW path. "
-                        "Codegen already produced the artifact; this is not a quality score."
-                    ),
-                }
-            ],
-            "summary": (
-                "Pod audit skipped scoring: there is no extracted LogicNode graph "
-                "to review. Do not treat this as a 0.96 PASS."
-            ),
-            "recommendations": [
-                "Use runtime QC and generated tests to judge BUILD_NEW quality."
-            ],
-            "source": "no_extractable_logicnodes",
-            "model_provider": provider,
-            "model": model,
-            "created_at": datetime.now(UTC).isoformat(),
-        }
+        return _unstated_pod_audit_verdict(mission_id, pod_name, audit_agent_id, provider, model)
 
-    canonical_count = len(nodes)
-    eliminated = int(pod_group_standard.get("eliminated_duplicates") or 0)
-    contract_summary = _clean_text(
-        str(mission_context.get("contract_summary") or ""), max_length=300
-    )
-    language = _clean_text(
-        str(
-            (generated_output or {}).get("language")
-            or mission_context.get("requested_target_language")
-            or "unknown"
-        ),
-        max_length=32,
-    )
-    code_preview = _clean_code(
-        str((generated_output or {}).get("generated_code") or ""), max_length=6000
-    )
-    mc = (
-        mission_context.get("mission_contract")
-        if isinstance(mission_context.get("mission_contract"), dict)
-        else {}
-    )
-    fc = (
-        mission_context.get("feature_contract")
-        if isinstance(mission_context.get("feature_contract"), dict)
-        else {}
-    )
-    audit_criteria = _string_list(
-        mc.get("acceptance_criteria") or fc.get("acceptance_criteria"),
-        limit=12,
-        max_length=500,
-    )
-    audit_reqs = _string_list(
-        mc.get("functional_requirements") or fc.get("functional_requirements"),
-        limit=12,
-        max_length=500,
-    )
-
+    language = _clean_text(str((generated_output or {}).get("language") or mission_context.get("requested_target_language") or "unknown"), max_length=32)
+    code_preview = _clean_code(str((generated_output or {}).get("generated_code") or ""), max_length=6000)
+    raw_mc = mission_context.get("mission_contract")
+    mc: dict[str, Any] = raw_mc if isinstance(raw_mc, dict) else {}
+    raw_fc = mission_context.get("feature_contract")
+    fc: dict[str, Any] = raw_fc if isinstance(raw_fc, dict) else {}
+    audit_criteria = _string_list(mc.get("acceptance_criteria") or fc.get("acceptance_criteria"), limit=12, max_length=500)
+    audit_reqs = _string_list(mc.get("functional_requirements") or fc.get("functional_requirements"), limit=12, max_length=500)
     prompt = (
         f"You are {audit_agent_id} performing QC audit of pod {pod_name}.\n"
         f"Recommended model: {provider}/{model}\n"
-        "Review the pod's group standard and generated output for quality, "
-        "completeness, and contract alignment against functional requirements "
-        "and acceptance criteria.\n"
+        "Review the pod's group standard and generated output for quality, completeness, and contract alignment against functional requirements and acceptance criteria.\n"
         "Return only JSON. No markdown.\n\n"
-        f"Mission ID: {_clean_text(mission_id, max_length=96)}\n"
-        f"Pod: {pod_name}\n"
-        f"Language: {language}\n"
-        f"Contract summary: {contract_summary}\n"
-        f"Functional requirements: {json.dumps(audit_reqs)}\n"
-        f"Acceptance criteria: {json.dumps(audit_criteria)}\n"
-        f"Canonical LogicNodes produced: {canonical_count}\n"
-        f"Duplicates eliminated: {eliminated}\n"
+        f"Mission ID: {_clean_text(mission_id, max_length=96)}\nPod: {pod_name}\nLanguage: {language}\n"
+        f"Contract summary: {_clean_text(str(mission_context.get('contract_summary') or ''), max_length=300)}\n"
+        f"Functional requirements: {json.dumps(audit_reqs)}\nAcceptance criteria: {json.dumps(audit_criteria)}\n"
+        f"Canonical LogicNodes produced: {len(nodes)}\nDuplicates eliminated: {int(pod_group_standard.get('eliminated_duplicates') or 0)}\n"
         + (f"Generated code preview:\n```\n{code_preview}\n```\n\n" if code_preview else "\n")
-        + "Required JSON keys:\n"
-        "{\n"
-        '  "schema_version": "pod_audit_verdict.v1",\n'
-        '  "verdict": "PASS|FAIL|WARN",\n'
-        '  "passed": true,\n'
-        '  "quality_score": 0.85,\n'
-        '  "findings": [\n'
-        '    {"id": "F001", "severity": "warn", "description": "..."}\n'
-        "  ],\n"
-        '  "summary": "Pod audit complete.",\n'
-        '  "recommendations": ["..."]\n'
-        "}\n\n"
-        "verdict must be PASS, FAIL, or WARN. quality_score is 0.0–1.0.\n"
-        "Limit findings to 6 items.\n"
+        + 'Required JSON keys:\n{\n  "schema_version": "pod_audit_verdict.v1",\n  "verdict": "PASS|FAIL|WARN",\n  "passed": true,\n  "quality_score": 0.85,\n  "findings": [\n    {"id": "F001", "severity": "warn", "description": "..."}\n  ],\n  "summary": "Pod audit complete.",\n  "recommendations": ["..."]\n}\n\n'
+        "verdict must be PASS, FAIL, or WARN. quality_score is 0.0–1.0.\nLimit findings to 6 items.\n"
     )
-
     parsed, resolved_provider, resolved_model, _route = await ga._call_with_agent_system(
-        recommendation=recommendation,
-        prompt=prompt,
-        call_context=f"pod audit {pod_name}",
-        agent_id=audit_agent_id,
+        recommendation=recommendation, prompt=prompt, call_context=f"pod audit {pod_name}", agent_id=audit_agent_id,
     )
-
     if not isinstance(parsed, dict):
-        return _fallback_pod_audit_verdict(
-            mission_id=mission_id,
-            pod_name=pod_name,
-            audit_agent_id=audit_agent_id,
-        )
-
-    valid_verdicts = {"PASS", "FAIL", "WARN"}
+        return _fallback_pod_audit_verdict(mission_id=mission_id, pod_name=pod_name, audit_agent_id=audit_agent_id)
     verdict = _clean_text(parsed.get("verdict", "PASS"), max_length=8).upper()
-    if verdict not in valid_verdicts:
+    if verdict not in _VALID_POD_AUDIT_VERDICTS:
         verdict = "PASS"
-
-    findings_raw = parsed.get("findings") or []
-    findings: list[dict[str, Any]] = []
-    if isinstance(findings_raw, list):
-        for item in findings_raw[:6]:
-            if not isinstance(item, dict):
-                continue
-            findings.append(
-                {
-                    "id": (
-                        _clean_text(item.get("id", ""), max_length=16)
-                        or f"F{len(findings) + 1:03d}"
-                    ),
-                    "severity": _clean_text(
-                        item.get("severity", "info"), max_length=16
-                    ).lower(),
-                    "description": _clean_text(item.get("description", ""), max_length=240),
-                }
-            )
-
-    try:
-        quality_score = max(0.0, min(1.0, float(parsed.get("quality_score") or 0.8)))
-    except (TypeError, ValueError):
-        quality_score = 0.8
+    findings = _parse_pod_audit_findings(parsed)
+    quality_score = _parse_quality_score(parsed.get("quality_score"))
 
     escalated = False
     escalated_from_model: str | None = None
     escalated_to_model: str | None = None
-    has_severe_finding = any(
-        str(f.get("severity") or "").lower() in {"high", "critical", "error"}
-        for f in findings
-    )
-    resolved_model_lower = str(resolved_model or model).strip().lower()
-    flagship_model = _FLAGSHIP_AUDIT_MODEL_BY_PROVIDER.get(
-        str(resolved_provider or provider).strip().lower()
-    )
-    if (
-        flagship_model
-        and resolved_model_lower in _ECONOMY_AUDIT_MODELS
-        and resolved_model_lower != flagship_model.lower()
-        and (verdict in {"FAIL", "WARN"} or quality_score < 0.75 or has_severe_finding)
-    ):
+    flagship_model = _FLAGSHIP_AUDIT_MODEL_BY_PROVIDER.get(str(resolved_provider or provider).strip().lower())
+    if _should_escalate_pod_audit(flagship_model, str(resolved_model or model).strip().lower(), verdict, quality_score, findings):
+        assert flagship_model is not None
         escalated_rec = {
             **recommendation,
             "provider": str(resolved_provider or provider).strip().lower(),
@@ -585,39 +511,9 @@ async def generate_pod_audit_verdict(
             escalated_to_model = esc_model or flagship_model
             resolved_provider = esc_provider or resolved_provider
             resolved_model = esc_model or flagship_model
-            esc_verdict = _clean_text(
-                esc_parsed.get("verdict", verdict), max_length=8
-            ).upper()
-            if esc_verdict in valid_verdicts:
-                verdict = esc_verdict
-            esc_findings_raw = esc_parsed.get("findings")
-            if isinstance(esc_findings_raw, list):
-                esc_findings: list[dict[str, Any]] = []
-                for item in esc_findings_raw[:6]:
-                    if not isinstance(item, dict):
-                        continue
-                    esc_findings.append(
-                        {
-                            "id": (
-                                _clean_text(item.get("id", ""), max_length=16)
-                                or f"F{len(esc_findings) + 1:03d}"
-                            ),
-                            "severity": _clean_text(
-                                item.get("severity", "info"), max_length=16
-                            ).lower(),
-                            "description": _clean_text(
-                                item.get("description", ""), max_length=240
-                            ),
-                        }
-                    )
-                findings = esc_findings
-            try:
-                if esc_parsed.get("quality_score") is not None:
-                    quality_score = max(
-                        0.0, min(1.0, float(esc_parsed["quality_score"]))
-                    )
-            except (TypeError, ValueError):
-                pass
+            verdict, findings, quality_score = _parse_escalated_audit_updates(
+                esc_parsed, verdict, findings, quality_score
+            )
             parsed = esc_parsed
 
     result_payload: dict[str, Any] = {

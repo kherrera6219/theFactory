@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import ipaddress
 import json
 import logging
@@ -29,7 +28,9 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _agent_tools() -> Any:
-    return importlib.import_module(f"{__package__}.agent_tools")
+    from . import agent_tools as _mod
+
+    return _mod
 
 
 def _is_non_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -47,6 +48,28 @@ def _is_non_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> 
     )
 
 
+def _resolve_public_hostname(host: str) -> tuple[bool, str, str | None]:
+    facade_socket = _agent_tools().socket
+    resolved_ip: str | None = None
+    try:
+        infos = facade_socket.getaddrinfo(host, None)
+    except OSError:
+        # Fail closed: if we cannot resolve the host we cannot validate or
+        # pin it, and letting the HTTP layer resolve it unchecked would
+        # bypass every private-range check above.
+        return False, f"Hostname could not be resolved: {host}", None
+    for info in infos:
+        addr = info[4][0].split("%", 1)[0]
+        ip_resolved = ipaddress.ip_address(addr)
+        if _is_non_public_ip(ip_resolved):
+            return False, f"Hostname resolves to non-public address: {host}", None
+        if resolved_ip is None:
+            resolved_ip = str(ip_resolved)
+    if resolved_ip is None:
+        return False, f"Hostname resolved to no addresses: {host}", None
+    return True, "", resolved_ip
+
+
 def _resolve_and_validate_fetch_target(url: str) -> tuple[bool, str, str | None]:
     parsed = urlparse(str(url or "").strip())
     if parsed.scheme.lower() not in {"http", "https"}:
@@ -56,31 +79,13 @@ def _resolve_and_validate_fetch_target(url: str) -> tuple[bool, str, str | None]
         return False, "Missing hostname in URL.", None
     if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
         return False, f"Loopback or local hostname rejected: {host}", None
-    resolved_ip: str | None = None
     try:
         ip_obj = ipaddress.ip_address(host)
-        if _is_non_public_ip(ip_obj):
-            return False, f"Private/reserved IP rejected: {host}", None
-        resolved_ip = str(ip_obj)
     except ValueError:
-        facade_socket = _agent_tools().socket
-        try:
-            infos = facade_socket.getaddrinfo(host, None)
-            for info in infos:
-                addr = info[4][0].split("%", 1)[0]
-                ip_resolved = ipaddress.ip_address(addr)
-                if _is_non_public_ip(ip_resolved):
-                    return False, f"Hostname resolves to non-public address: {host}", None
-                if resolved_ip is None:
-                    resolved_ip = str(ip_resolved)
-        except OSError:
-            # Fail closed: if we cannot resolve the host we cannot validate or
-            # pin it, and letting the HTTP layer resolve it unchecked would
-            # bypass every private-range check above.
-            return False, f"Hostname could not be resolved: {host}", None
-    if resolved_ip is None:
-        return False, f"Hostname resolved to no addresses: {host}", None
-    return True, "", resolved_ip
+        return _resolve_public_hostname(host)
+    if _is_non_public_ip(ip_obj):
+        return False, f"Private/reserved IP rejected: {host}", None
+    return True, "", str(ip_obj)
 
 
 def _is_safe_fetch_url(url: str) -> tuple[bool, str]:

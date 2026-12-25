@@ -220,7 +220,8 @@ def _map_vector_hits(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for rec in records:
         if not isinstance(rec, dict):
             continue
-        content = rec.get("content") if isinstance(rec.get("content"), dict) else {}
+        raw_content = rec.get("content")
+        content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
         if content.get("kind") != "knowledge_pack":
             continue
         hits.append(
@@ -302,6 +303,119 @@ def _default_sigma_notify(settings: Any, job: dict[str, Any]) -> bool:
     )
 
 
+def _collect_pending_jobs(
+    store: KnowledgePackStore,
+    *,
+    worker_id: str,
+    revision_id: str | None,
+    limit: int,
+    max_retries: int,
+    lease_seconds: int,
+) -> list[dict[str, Any]]:
+    claim_fn = getattr(store, "claim_pending_jobs", None)
+    if callable(claim_fn):
+        return list(
+            claim_fn(
+                worker_id=worker_id,
+                revision_id=revision_id,
+                limit=max(1, int(limit)),
+                max_retries=max_retries,
+                lease_seconds=lease_seconds,
+            )
+        )
+    pending = list(store.list_jobs(revision_id=revision_id, state="queued"))
+    failed_retryable = [
+        job
+        for job in store.list_jobs(revision_id=revision_id, state="failed")
+        if int(job.get("retry_count") or 0) < max_retries
+    ]
+    return (pending + failed_retryable)[: max(1, int(limit))]
+
+
+def _execute_simple_mirror_job(
+    store: KnowledgePackStore,
+    job: dict[str, Any],
+    *,
+    fn: Callable[[], bool],
+    verified_digest: str | None,
+    max_retries: int,
+    stats: dict[str, int],
+) -> None:
+    try:
+        if fn():
+            if verified_digest is not None:
+                store.update_job_state(str(job["job_id"]), state="verified", verified_digest=verified_digest)
+            else:
+                store.update_job_state(str(job["job_id"]), state="verified")
+            stats["verified"] += 1
+        else:
+            stats["skipped"] += 1
+    except Exception as exc:  # noqa: BLE001
+        _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
+
+
+def _execute_vector_mirror_job(
+    store: KnowledgePackStore,
+    job: dict[str, Any],
+    doc: dict[str, Any],
+    target: str,
+    *,
+    settings: Any,
+    cache: EmbeddingReuseCache,
+    provider: str,
+    model: str,
+    embed_fn: Callable[[str], list[float] | None] | None,
+    qdrant_upsert: Callable[[dict[str, Any], list[float]], bool] | None,
+    milvus_upsert: Callable[[dict[str, Any], list[float]], bool] | None,
+    max_retries: int,
+    stats: dict[str, int],
+) -> None:
+    cache_key = cache.key_for(
+        scope=str(doc["scope"]),
+        owner=str(doc["owner"]),
+        normalized_sha256=str(doc["normalized_sha256"]),
+        provider=provider,
+        model=model,
+    )
+    vector = cache.get(cache_key)
+    if vector is not None:
+        stats["embedding_cache_hits"] += 1
+    else:
+        try:
+            vector = (
+                embed_fn(str(doc["full_text"]))
+                if embed_fn is not None
+                else _default_embed_sync(str(doc["full_text"]), settings, doc=doc)
+            )
+            if embed_fn is not None or vector is not None:
+                stats["embedding_calls"] += 1
+        except Exception as exc:  # noqa: BLE001
+            _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
+            return
+        if vector is None:
+            stats["skipped"] += 1
+            return
+        cache.put(cache_key, vector)
+
+    try:
+        if target == "qdrant":
+            ok = qdrant_upsert(doc, vector) if qdrant_upsert is not None else _default_qdrant_upsert(settings, doc, vector)
+        else:
+            ok = milvus_upsert(doc, vector) if milvus_upsert is not None else _default_milvus_upsert(settings, doc, vector)
+        if ok:
+            store.update_job_state(
+                str(job["job_id"]),
+                state="verified",
+                verified_digest=str(doc["normalized_sha256"]),
+                embedding_cache_key=cache.format_key(cache_key),
+            )
+            stats["verified"] += 1
+        else:
+            stats["skipped"] += 1
+    except Exception as exc:  # noqa: BLE001
+        _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats, embedding_cache_key=cache.format_key(cache_key))
+
+
 def process_pending_jobs(
     store: KnowledgePackStore,
     *,
@@ -318,36 +432,14 @@ def process_pending_jobs(
     worker_id: str = "orchestrator-worker",
     lease_seconds: int = 120,
 ) -> dict[str, int]:
-    """Drain queued and retryable failed Knowledge Lake mirror jobs.
-
-    Always rechecks document revocation before writing. Reuses approved embeddings
-    across Qdrant, Milvus, and retries via *embedding_cache* (KL-20).
-    """
+    """Drain queued and retryable failed Knowledge Lake mirror jobs."""
     cache = embedding_cache if embedding_cache is not None else EmbeddingReuseCache()
     provider, model = _embedding_profile(settings)
     if embed_fn is not None and provider == "none":
         provider = "custom"
-
-    claim_fn = getattr(store, "claim_pending_jobs", None)
-    if callable(claim_fn):
-        candidates = list(
-            claim_fn(
-                worker_id=worker_id,
-                revision_id=revision_id,
-                limit=max(1, int(limit)),
-                max_retries=max_retries,
-                lease_seconds=lease_seconds,
-            )
-        )
-    else:
-        pending = list(store.list_jobs(revision_id=revision_id, state="queued"))
-        failed_retryable = [
-            job
-            for job in store.list_jobs(revision_id=revision_id, state="failed")
-            if int(job.get("retry_count") or 0) < max_retries
-        ]
-        candidates = (pending + failed_retryable)[: max(1, int(limit))]
-
+    candidates = _collect_pending_jobs(
+        store, worker_id=worker_id, revision_id=revision_id, limit=limit, max_retries=max_retries, lease_seconds=lease_seconds
+    )
     stats = {
         "processed": 0,
         "verified": 0,
@@ -357,125 +449,66 @@ def process_pending_jobs(
         "embedding_calls": 0,
         "embedding_cache_hits": 0,
     }
-
     for job in candidates:
         stats["processed"] += 1
         job_id = str(job["job_id"])
         target = str(job.get("target_store") or "")
         doc_vid = job.get("doc_version_id")
-
         if target == "sigma":
-            try:
-                ok = (
-                    sigma_notify(job)
-                    if sigma_notify is not None
-                    else _default_sigma_notify(settings, job)
-                )
-                if ok:
-                    store.update_job_state(job_id, state="verified")
-                    stats["verified"] += 1
-                else:
-                    stats["skipped"] += 1
-            except Exception as exc:  # noqa: BLE001
-                _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
-            continue
 
+            def _run_sigma(j: dict[str, Any] = job) -> bool:
+                return sigma_notify(j) if sigma_notify is not None else _default_sigma_notify(settings, j)
+
+            _execute_simple_mirror_job(
+                store,
+                job,
+                fn=_run_sigma,
+                verified_digest=None,
+                max_retries=max_retries,
+                stats=stats,
+            )
+            continue
         if not doc_vid:
             store.update_job_state(job_id, state="disabled", error_class="missing_doc_version")
             stats["skipped"] += 1
             continue
-
         doc = store.get_document_version(str(doc_vid))
         if not doc or doc.get("revoked"):
-            # Delayed worker must never mirror revoked content.
             store.update_job_state(job_id, state="disabled", error_class="revoked_or_missing")
             stats["skipped"] += 1
             continue
-
         if target == "neo4j":
-            try:
-                ok = (
-                    neo4j_upsert(doc)
-                    if neo4j_upsert is not None
-                    else _default_neo4j_upsert(settings, doc)
-                )
-                if ok:
-                    store.update_job_state(
-                        job_id,
-                        state="verified",
-                        verified_digest=str(doc["normalized_sha256"]),
-                    )
-                    stats["verified"] += 1
-                else:
-                    stats["skipped"] += 1
-            except Exception as exc:  # noqa: BLE001
-                _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
-            continue
 
+            def _run_neo4j(d: dict[str, Any] = doc) -> bool:
+                return neo4j_upsert(d) if neo4j_upsert is not None else _default_neo4j_upsert(settings, d)
+
+            _execute_simple_mirror_job(
+                store,
+                job,
+                fn=_run_neo4j,
+                verified_digest=str(doc["normalized_sha256"]),
+                max_retries=max_retries,
+                stats=stats,
+            )
+            continue
         if target in {"qdrant", "milvus"}:
-            cache_key = cache.key_for(
-                scope=str(doc["scope"]),
-                owner=str(doc["owner"]),
-                normalized_sha256=str(doc["normalized_sha256"]),
+            _execute_vector_mirror_job(
+                store,
+                job,
+                doc,
+                target,
+                settings=settings,
+                cache=cache,
                 provider=provider,
                 model=model,
+                embed_fn=embed_fn,
+                qdrant_upsert=qdrant_upsert,
+                milvus_upsert=milvus_upsert,
+                max_retries=max_retries,
+                stats=stats,
             )
-            vector = cache.get(cache_key)
-            if vector is not None:
-                stats["embedding_cache_hits"] += 1
-            else:
-                try:
-                    vector = (
-                        embed_fn(str(doc["full_text"]))
-                        if embed_fn is not None
-                        else _default_embed_sync(str(doc["full_text"]), settings, doc=doc)
-                    )
-                    if embed_fn is not None or vector is not None:
-                        stats["embedding_calls"] += 1
-                except Exception as exc:  # noqa: BLE001
-                    _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
-                    continue
-                if vector is None:
-                    stats["skipped"] += 1
-                    continue
-                cache.put(cache_key, vector)
-
-            try:
-                if target == "qdrant":
-                    ok = (
-                        qdrant_upsert(doc, vector)
-                        if qdrant_upsert is not None
-                        else _default_qdrant_upsert(settings, doc, vector)
-                    )
-                else:
-                    ok = (
-                        milvus_upsert(doc, vector)
-                        if milvus_upsert is not None
-                        else _default_milvus_upsert(settings, doc, vector)
-                    )
-                if ok:
-                    store.update_job_state(
-                        job_id,
-                        state="verified",
-                        verified_digest=str(doc["normalized_sha256"]),
-                        embedding_cache_key=cache.format_key(cache_key),
-                    )
-                    stats["verified"] += 1
-                else:
-                    stats["skipped"] += 1
-            except Exception as exc:  # noqa: BLE001
-                _record_job_failure(
-                    store,
-                    job,
-                    exc,
-                    max_retries=max_retries,
-                    stats=stats,
-                    embedding_cache_key=cache.format_key(cache_key),
-                )
             continue
-
         stats["skipped"] += 1
-
     return stats
 
 
@@ -525,6 +558,75 @@ def _scope_auth_epoch(store: KnowledgePackStore, docs: list[dict[str, Any]]) -> 
     return epoch
 
 
+def _run_semantic_pack_search(
+    *,
+    query: str,
+    scope: str,
+    owner: str,
+    top_k: int,
+    qdrant_search: Callable[[str, str, str, int], list[dict[str, Any]]] | None,
+    milvus_search: Callable[[str, str, str, int], list[dict[str, Any]]] | None,
+    qdrant_available: bool,
+    milvus_available: bool,
+    eligible_by_vid: dict[str, dict[str, Any]],
+    eligible_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str]:
+    fetch_k = max(top_k * 2, 10)
+    if qdrant_available and qdrant_search is not None:
+        try:
+            hits = _filter_semantic_to_eligible(qdrant_search(query, scope, owner, fetch_k), eligible_by_vid, eligible_by_id)
+            if hits:
+                return hits, "hybrid_qdrant"
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Qdrant pack search failed; attempting Milvus fallback: %s", exc)
+    if milvus_available and milvus_search is not None:
+        try:
+            hits = _filter_semantic_to_eligible(milvus_search(query, scope, owner, fetch_k), eligible_by_vid, eligible_by_id)
+            if hits:
+                return hits, "hybrid_milvus_fallback"
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Milvus pack search fallback failed: %s", exc)
+    return [], "postgres_lexical"
+
+
+def _fuse_hybrid_hits(
+    semantic_hits: list[dict[str, Any]],
+    lex_hits: list[dict[str, Any]],
+    top_k: int,
+) -> list[dict[str, Any]]:
+    if semantic_hits and lex_hits:
+        lex_rrf = [{**h, "knowledge_id": h["id"]} for h in lex_hits]
+        sem_rrf = [{**h, "knowledge_id": h["id"]} for h in semantic_hits]
+        fused = reciprocal_rank_fusion([sem_rrf, lex_rrf], k=60, top_k=top_k)
+        return [{k: v for k, v in item.items() if k != "knowledge_id"} for item in fused]
+    return (semantic_hits or lex_hits)[:top_k]
+
+
+def _rehydrate_cached_docs(
+    cached_ids: list[str],
+    eligible_by_id: dict[str, dict[str, Any]],
+    top_k: int,
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": d["logical_doc_id"],
+            "doc_version_id": d["doc_version_id"],
+            "pack_key": d["pack_key"],
+            "revision_id": d.get("revision_id"),
+            "language": d.get("language", "general"),
+            "title": d.get("title", ""),
+            "summary": d.get("summary", ""),
+            "deliverable": d.get("deliverable", ""),
+            "source": d.get("source", ""),
+            "url": d.get("url", ""),
+            "agents": d.get("agents", []),
+            "full_text": d.get("full_text", ""),
+        }
+        for cid in cached_ids
+        if (d := eligible_by_id.get(cid)) is not None and not d.get("revoked")
+    ][:top_k]
+
+
 def hybrid_query_packs(
     service: KnowledgePackService,
     *,
@@ -556,11 +658,7 @@ def hybrid_query_packs(
             "results": [],
         }
 
-    eligible_docs = service.store.list_eligible_documents(
-        scope=scope,
-        owner=owner,
-        snapshot_id=snapshot_id,
-    )
+    eligible_docs = service.store.list_eligible_documents(scope=scope, owner=owner, snapshot_id=snapshot_id)
     eligible_by_id = {str(d["logical_doc_id"]): d for d in eligible_docs}
     eligible_by_vid = {str(d["doc_version_id"]): d for d in eligible_docs}
     current_epoch = _scope_auth_epoch(service.store, eligible_docs)
@@ -568,85 +666,29 @@ def hybrid_query_packs(
     cache_key: tuple[Any, ...] | None = None
     if result_cache is not None:
         cache_key = result_cache.build_key(
-            auth_epoch=current_epoch,
-            snapshot_id=snapshot_id,
-            scope=scope,
-            owner=owner,
-            agent_id=agent_id,
-            query=query,
-            language=language,
+            auth_epoch=current_epoch, snapshot_id=snapshot_id, scope=scope, owner=owner,
+            agent_id=agent_id, query=query, language=language,
         )
         cached_ids = result_cache.get(cache_key, current_auth_epoch=current_epoch)
         if cached_ids is not None:
-            rehydrated = [
-                {
-                    "id": d["logical_doc_id"],
-                    "doc_version_id": d["doc_version_id"],
-                    "pack_key": d["pack_key"],
-                    "revision_id": d.get("revision_id"),
-                    "language": d.get("language", "general"),
-                    "title": d.get("title", ""),
-                    "summary": d.get("summary", ""),
-                    "deliverable": d.get("deliverable", ""),
-                    "source": d.get("source", ""),
-                    "url": d.get("url", ""),
-                    "agents": d.get("agents", []),
-                    "full_text": d.get("full_text", ""),
-                }
-                for cid in cached_ids
-                if (d := eligible_by_id.get(cid)) is not None and not d.get("revoked")
-            ]
             return {
-                "query": query,
-                "scope": scope,
-                "owner": owner,
-                "language": language,
-                "snapshot_id": snapshot_id,
-                "eligible_doc_count": len(eligible_docs),
-                "backend_used": "cache",
-                "cache_hit": True,
-                "results": rehydrated[:top_k],
+                "query": query, "scope": scope, "owner": owner, "language": language,
+                "snapshot_id": snapshot_id, "eligible_doc_count": len(eligible_docs),
+                "backend_used": "cache", "cache_hit": True,
+                "results": _rehydrate_cached_docs(cached_ids, eligible_by_id, top_k),
             }
 
     lex_resp = service.query(
-        query,
-        scope=scope,
-        owner=owner,
-        language=language,
-        agent_id=agent_id,
-        top_k=max(top_k * 2, 10),
-        snapshot_id=snapshot_id,
+        query, scope=scope, owner=owner, language=language,
+        agent_id=agent_id, top_k=max(top_k * 2, 10), snapshot_id=snapshot_id,
     )
-    lex_hits = lex_resp.get("results") or []
-    semantic_hits: list[dict[str, Any]] = []
-    backend_used = "postgres_lexical"
-
-    if qdrant_available and qdrant_search is not None:
-        try:
-            raw_sem = qdrant_search(query, scope, owner, max(top_k * 2, 10))
-            semantic_hits = _filter_semantic_to_eligible(raw_sem, eligible_by_vid, eligible_by_id)
-            if semantic_hits:
-                backend_used = "hybrid_qdrant"
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Qdrant pack search failed; attempting Milvus fallback: %s", exc)
-    if not semantic_hits and milvus_available and milvus_search is not None:
-        try:
-            raw_sem = milvus_search(query, scope, owner, max(top_k * 2, 10))
-            semantic_hits = _filter_semantic_to_eligible(raw_sem, eligible_by_vid, eligible_by_id)
-            if semantic_hits:
-                backend_used = "hybrid_milvus_fallback"
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Milvus pack search fallback failed: %s", exc)
-
-    if semantic_hits and lex_hits:
-        lex_rrf = [{**h, "knowledge_id": h["id"]} for h in lex_hits]
-        sem_rrf = [{**h, "knowledge_id": h["id"]} for h in semantic_hits]
-        fused = reciprocal_rank_fusion([sem_rrf, lex_rrf], k=60, top_k=top_k)
-        final = [{k: v for k, v in item.items() if k != "knowledge_id"} for item in fused]
-    elif semantic_hits:
-        final = semantic_hits[:top_k]
-    else:
-        final = lex_hits[:top_k]
+    semantic_hits, backend_used = _run_semantic_pack_search(
+        query=query, scope=scope, owner=owner, top_k=top_k,
+        qdrant_search=qdrant_search, milvus_search=milvus_search,
+        qdrant_available=qdrant_available, milvus_available=milvus_available,
+        eligible_by_vid=eligible_by_vid, eligible_by_id=eligible_by_id,
+    )
+    final = _fuse_hybrid_hits(semantic_hits, lex_resp.get("results") or [], top_k)
 
     if result_cache is not None and cache_key is not None:
         result_cache.put(
@@ -656,15 +698,9 @@ def hybrid_query_packs(
         )
 
     return {
-        "query": query,
-        "scope": scope,
-        "owner": owner,
-        "language": language,
-        "snapshot_id": snapshot_id,
-        "eligible_doc_count": len(eligible_docs),
-        "backend_used": backend_used,
-        "cache_hit": False,
-        "results": final,
+        "query": query, "scope": scope, "owner": owner, "language": language,
+        "snapshot_id": snapshot_id, "eligible_doc_count": len(eligible_docs),
+        "backend_used": backend_used, "cache_hit": False, "results": final,
     }
 
 

@@ -233,41 +233,7 @@ def generate_unified_patch_bundle(
     return "".join(patch_chunks)
 
 
-def generate_cyclonedx_sbom(
-    mission_id: str,
-    generated_output: dict[str, Any] | None = None,
-    dependency_inventory: dict[str, Any] | None = None,
-    sbom_delta: dict[str, Any] | None = None,
-    provisioning_manifest: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Generate a CycloneDX 1.5 JSON SBOM with cryptographic provenance attestation."""
-    output_dict = generated_output if isinstance(generated_output, dict) else {}
-    inv_dict = dependency_inventory if isinstance(dependency_inventory, dict) else {}
-    delta_dict = sbom_delta if isinstance(sbom_delta, dict) else {}
-    prov_dict = (
-        provisioning_manifest
-        if isinstance(provisioning_manifest, dict)
-        else (
-            output_dict.get("provisioning_manifest")
-            if isinstance(output_dict.get("provisioning_manifest"), dict)
-            else {}
-        )
-    )
-
-    language = str(output_dict.get("language") or "python").strip().lower()
-    ecosystem = {
-        "python": "pypi",
-        "javascript": "npm",
-        "typescript": "npm",
-        "go": "golang",
-        "rust": "cargo",
-        "java": "maven",
-        "csharp": "nuget",
-        "c#": "nuget",
-        "php": "composer",
-        "ruby": "gem",
-    }.get(language, "generic")
-
+def _extract_provisioned_meta(prov_dict: dict[str, Any], ecosystem: str) -> dict[str, dict[str, str]]:
     provisioned_meta: dict[str, dict[str, str]] = {}
     for pkg in prov_dict.get("packages") or []:
         if not isinstance(pkg, dict):
@@ -281,26 +247,28 @@ def generate_cyclonedx_sbom(
             "ecosystem": str(pkg.get("ecosystem") or ecosystem).strip() or ecosystem,
             "sha256": str(pkg.get("sha256") or "").strip(),
         }
+    return provisioned_meta
 
+
+def _collect_sbom_dep_names(candidates: tuple[Any, ...]) -> list[str]:
     dep_names: list[str] = []
     seen: set[str] = set()
+    for candidate in candidates:
+        if not isinstance(candidate, list):
+            continue
+        for item in candidate:
+            name = str(item.get("name") or "").strip() if isinstance(item, dict) else str(item or "").strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                dep_names.append(name)
+    return dep_names
 
-    for candidate in (
-        prov_dict.get("packages"),
-        output_dict.get("dependencies"),
-        delta_dict.get("remaining"),
-        inv_dict.get("dependencies"),
-    ):
-        if isinstance(candidate, list):
-            for item in candidate:
-                if isinstance(item, dict):
-                    name = str(item.get("name") or "").strip()
-                else:
-                    name = str(item or "").strip()
-                if name and name.lower() not in seen:
-                    seen.add(name.lower())
-                    dep_names.append(name)
 
+def _build_sbom_components(
+    dep_names: list[str],
+    provisioned_meta: dict[str, dict[str, str]],
+    ecosystem: str,
+) -> list[dict[str, Any]]:
     components: list[dict[str, Any]] = []
     for raw_dep in dep_names:
         if "==" in raw_dep:
@@ -324,6 +292,51 @@ def generate_cyclonedx_sbom(
         if meta.get("sha256"):
             component["hashes"] = [{"alg": "SHA-256", "content": meta["sha256"]}]
         components.append(component)
+    return components
+
+
+def generate_cyclonedx_sbom(
+    mission_id: str,
+    generated_output: dict[str, Any] | None = None,
+    dependency_inventory: dict[str, Any] | None = None,
+    sbom_delta: dict[str, Any] | None = None,
+    provisioning_manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a CycloneDX 1.5 JSON SBOM with cryptographic provenance attestation."""
+    output_dict: dict[str, Any] = generated_output if isinstance(generated_output, dict) else {}
+    inv_dict: dict[str, Any] = dependency_inventory if isinstance(dependency_inventory, dict) else {}
+    delta_dict: dict[str, Any] = sbom_delta if isinstance(sbom_delta, dict) else {}
+    raw_prov = output_dict.get("provisioning_manifest")
+    prov_dict: dict[str, Any] = (
+        provisioning_manifest
+        if isinstance(provisioning_manifest, dict)
+        else (raw_prov if isinstance(raw_prov, dict) else {})
+    )
+
+    language = str(output_dict.get("language") or "python").strip().lower()
+    ecosystem = {
+        "python": "pypi",
+        "javascript": "npm",
+        "typescript": "npm",
+        "go": "golang",
+        "rust": "cargo",
+        "java": "maven",
+        "csharp": "nuget",
+        "c#": "nuget",
+        "php": "composer",
+        "ruby": "gem",
+    }.get(language, "generic")
+
+    provisioned_meta = _extract_provisioned_meta(prov_dict, ecosystem)
+    dep_names = _collect_sbom_dep_names(
+        (
+            prov_dict.get("packages"),
+            output_dict.get("dependencies"),
+            delta_dict.get("remaining"),
+            inv_dict.get("dependencies"),
+        )
+    )
+    components = _build_sbom_components(dep_names, provisioned_meta, ecosystem)
 
     code_text = str(output_dict.get("code") or output_dict.get("generated_code") or "")
     artifact_sha256 = hashlib.sha256(code_text.encode("utf-8")).hexdigest()
@@ -526,6 +539,83 @@ def _collect_existing_files_map(generated_output: dict[str, Any] | None) -> dict
     return files_map
 
 
+def _parse_package_json_meta(files: dict[str, str], lower_paths: dict[str, str]) -> tuple[dict[str, Any], bool]:
+    pkg_key = lower_paths.get("package.json")
+    if not pkg_key:
+        return {}, False
+    try:
+        pkg_json = json.loads(files[pkg_key])
+    except ValueError:
+        return {}, False
+    if not isinstance(pkg_json, dict):
+        return {}, False
+    raw_scripts = pkg_json.get("scripts")
+    pkg_scripts: dict[str, Any] = raw_scripts if isinstance(raw_scripts, dict) else {}
+    raw_deps = pkg_json.get("dependencies")
+    raw_dev_deps = pkg_json.get("devDependencies")
+    deps = {
+        **(raw_deps if isinstance(raw_deps, dict) else {}),
+        **(raw_dev_deps if isinstance(raw_dev_deps, dict) else {}),
+    }
+    return pkg_scripts, "vite" in {str(k).lower() for k in deps}
+
+
+def _resolve_node_entrypoint(entrypoint: str, files: dict[str, str]) -> str:
+    resolved_entry = entrypoint or "index.js"
+    if resolved_entry not in files and "_" in resolved_entry:
+        unflattened = resolved_entry.replace("_", "/")
+        if unflattened in files:
+            resolved_entry = unflattened
+    if resolved_entry not in files:
+        for candidate in ("src/index.js", "src/main.js", "index.js", "dist/main.js", "src/main.ts"):
+            if candidate in files:
+                return candidate
+    return resolved_entry
+
+
+def _build_node_dockerfile(label: str, entrypoint: str, files: dict[str, str]) -> str:
+    lower_paths = {p.lower(): p for p in files}
+    pkg_scripts, pkg_has_vite = _parse_package_json_meta(files, lower_paths)
+    has_index_html = "index.html" in lower_paths
+    has_ts_source = any(p.endswith(".ts") or p.endswith(".tsx") for p in lower_paths)
+    is_vite_or_build_app = (
+        "build" in pkg_scripts
+        or pkg_has_vite
+        or (has_index_html and has_ts_source)
+    )
+    if is_vite_or_build_app:
+        if "preview" in pkg_scripts or pkg_has_vite:
+            cmd_line = 'CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "4173"]\n'
+            port_line = "EXPOSE 4173\n"
+        elif "start" in pkg_scripts:
+            cmd_line = 'CMD ["npm", "start"]\n'
+            port_line = "EXPOSE 8080\n"
+        else:
+            cmd_line = 'CMD ["npm", "run", "build"]\n'
+            port_line = ""
+        return (
+            label
+            + "FROM node:22-alpine\n"
+            + "WORKDIR /app\n"
+            + "COPY package*.json ./\n"
+            + "RUN if [ -f package.json ]; then npm ci || npm install; fi\n"
+            + "COPY . .\n"
+            + ("RUN npm run build\n" if "build" in pkg_scripts else "")
+            + port_line
+            + cmd_line
+        )
+    resolved_entry = _resolve_node_entrypoint(entrypoint, files)
+    return (
+        label
+        + "FROM node:22-alpine\n"
+        + "WORKDIR /app\n"
+        + "COPY package*.json ./\n"
+        + "RUN if [ -f package.json ]; then npm ci --omit=dev || npm install --omit=dev; fi\n"
+        + "COPY . .\n"
+        + f'CMD ["node", "{resolved_entry}"]\n'
+    )
+
+
 def _build_dockerfile(
     *,
     language: str,
@@ -547,70 +637,7 @@ def _build_dockerfile(
             + f'CMD ["python", "{entrypoint or "main.py"}"]\n'
         )
     if lang in {"javascript", "typescript", "js", "ts"}:
-        lower_paths = {p.lower(): p for p in files}
-        pkg_scripts: dict[str, Any] = {}
-        pkg_has_vite = False
-        pkg_key = lower_paths.get("package.json")
-        if pkg_key:
-            try:
-                pkg_json = json.loads(files[pkg_key])
-                if isinstance(pkg_json, dict):
-                    if isinstance(pkg_json.get("scripts"), dict):
-                        pkg_scripts = pkg_json["scripts"]
-                    deps = {
-                        **(pkg_json.get("dependencies") if isinstance(pkg_json.get("dependencies"), dict) else {}),
-                        **(pkg_json.get("devDependencies") if isinstance(pkg_json.get("devDependencies"), dict) else {}),
-                    }
-                    pkg_has_vite = "vite" in {str(k).lower() for k in deps}
-            except ValueError:
-                pass
-        has_index_html = "index.html" in lower_paths
-        has_ts_source = any(p.endswith(".ts") or p.endswith(".tsx") for p in lower_paths)
-        is_vite_or_build_app = (
-            "build" in pkg_scripts
-            or pkg_has_vite
-            or (has_index_html and has_ts_source)
-        )
-        if is_vite_or_build_app:
-            if "preview" in pkg_scripts or pkg_has_vite:
-                cmd_line = 'CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "4173"]\n'
-                port_line = "EXPOSE 4173\n"
-            elif "start" in pkg_scripts:
-                cmd_line = 'CMD ["npm", "start"]\n'
-                port_line = "EXPOSE 8080\n"
-            else:
-                cmd_line = 'CMD ["npm", "run", "build"]\n'
-                port_line = ""
-            return (
-                label
-                + "FROM node:22-alpine\n"
-                + "WORKDIR /app\n"
-                + "COPY package*.json ./\n"
-                + "RUN if [ -f package.json ]; then npm ci || npm install; fi\n"
-                + "COPY . .\n"
-                + ("RUN npm run build\n" if "build" in pkg_scripts else "")
-                + port_line
-                + cmd_line
-            )
-        resolved_entry = entrypoint or "index.js"
-        if resolved_entry not in files and "_" in resolved_entry:
-            unflattened = resolved_entry.replace("_", "/")
-            if unflattened in files:
-                resolved_entry = unflattened
-        if resolved_entry not in files:
-            for candidate in ("src/index.js", "src/main.js", "index.js", "dist/main.js", "src/main.ts"):
-                if candidate in files:
-                    resolved_entry = candidate
-                    break
-        return (
-            label
-            + "FROM node:22-alpine\n"
-            + "WORKDIR /app\n"
-            + "COPY package*.json ./\n"
-            + "RUN if [ -f package.json ]; then npm ci --omit=dev || npm install --omit=dev; fi\n"
-            + "COPY . .\n"
-            + f'CMD ["node", "{resolved_entry}"]\n'
-        )
+        return _build_node_dockerfile(label, entrypoint, files)
     if lang == "go":
         return (
             label

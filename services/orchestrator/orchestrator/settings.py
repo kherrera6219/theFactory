@@ -183,6 +183,16 @@ class Settings:
         """Connection URL for schema migrations (Postgres directly, no bouncer)."""
         return self.migration_postgres_url_override.strip() or self.postgres_url
 
+    def _add_extra_api_key_roles(self, mapping: dict[str, set[str]]) -> None:
+        # Format: "key=role1,role2;otherkey=role3"
+        for entry in (part.strip() for part in self.extra_api_keys.split(";") if part.strip()):
+            if "=" not in entry:
+                continue
+            key, roles_csv = entry.split("=", 1)
+            roles = {role.strip().lower() for role in roles_csv.split(",") if role.strip()}
+            if key.strip() and roles:
+                mapping[key.strip()] = roles
+
     @property
     def api_key_roles(self) -> dict[str, set[str]]:
         mapping: dict[str, set[str]] = {}
@@ -194,22 +204,12 @@ class Settings:
         if self.readonly_api_key:
             mapping[self.readonly_api_key] = {"read"}
 
-        # Format: "key=role1,role2;otherkey=role3"
-        for entry in (part.strip() for part in self.extra_api_keys.split(";") if part.strip()):
-            if "=" not in entry:
-                continue
-            key, roles_csv = entry.split("=", 1)
-            roles = {role.strip().lower() for role in roles_csv.split(",") if role.strip()}
-            if key.strip() and roles:
-                mapping[key.strip()] = roles
+        self._add_extra_api_key_roles(mapping)
 
-        for key in self.agent_service_api_keys.values():
+        worker_roles = {"worker", "mutate", "internal", "read"}
+        for key in (*self.agent_service_api_keys.values(), *self.worker_service_api_keys):
             if key:
-                mapping[key] = {"worker", "mutate", "internal", "read"}
-
-        for key in self.worker_service_api_keys:
-            if key:
-                mapping[key] = {"worker", "mutate", "internal", "read"}
+                mapping[key] = worker_roles
 
         return mapping
 

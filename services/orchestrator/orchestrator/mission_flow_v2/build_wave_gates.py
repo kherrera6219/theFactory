@@ -9,64 +9,19 @@ from typing import Any
 LOGGER = logging.getLogger(__name__)
 
 
-async def _run_wave_ts_gate(
-    *,
-    mission_id: str,
-    target_lang: str,
-    settings: Any,
-    all_slice_files: dict[str, str],
-    generate_slice_files_fn: Any,
-    wave_index: int,
-    total_waves: int,
-    wave_slice_ids: list[str],
-    wave_files: list[str],
-    ws: Any,
-    metadata: dict[str, Any],
-) -> dict[str, Any]:
-    """Run explicit PASS/FAIL/BLOCKED/NOT_EXECUTED TypeScript gate with 1-pass monotonic repair."""
-    base_record: dict[str, Any] = {
-        "wave_index": wave_index,
-        "total_waves": total_waves,
-        "slice_ids": list(wave_slice_ids),
-        "wave_files": list(wave_files),
-        "gate": "wave_ts_typecheck",
-    }
-    if target_lang != "typescript" or len(all_slice_files) < 4:
-        return {
-            **base_record,
-            "status": "NOT_EXECUTED",
-            "reason": (
-                "insufficient_typescript_files"
-                if target_lang == "typescript"
-                else "non_typescript_target"
-            ),
-        }
-    ts_count = sum(1 for p in all_slice_files if p.lower().endswith((".ts", ".tsx")))
-    if ts_count == 0 and "tsconfig.json" not in all_slice_files:
-        return {**base_record, "status": "NOT_EXECUTED", "reason": "no_typescript_or_tsconfig"}
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
-    from ..file_tree import serialize_file_tree
-    from ..rqca_agent import run_typescript_compile_check
-    from ..rqca_repair import (
-        build_surgical_repair_context,
-        execution_error_count,
-        extract_failing_files,
-    )
 
-    bundle_items = [{"path": p, "content": c} for p, c in all_slice_files.items()]
-    bundle_code = serialize_file_tree(bundle_items)
-    probe_out: dict[str, Any] = {
-        "generated_code": bundle_code,
-        "filename": "vite.config.ts" if "vite.config.ts" in all_slice_files else next(iter(all_slice_files)),
-        "language": target_lang,
-        "provisioning_manifest": metadata.get("provisioning_manifest"),
-    }
-    res = await run_typescript_compile_check(
-        mission_id=mission_id,
-        generated_output=probe_out,
-        language=target_lang,
-        settings=settings,
-    )
+def _list_or_empty(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _classify_wave_ts_initial(
+    base_record: dict[str, Any],
+    res: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return a terminal wave gate payload when the initial compile check is not FAIL."""
     init_status = str(res.get("status") or "BLOCKED").upper()
     if init_status == "NOT_EXECUTED":
         return {
@@ -89,21 +44,90 @@ async def _run_wave_ts_gate(
             "errors_by_file": {},
             "partial_repair_retained": False,
             "repaired_files": [],
-            "external_deps_stubbed": list(res.get("external_deps_stubbed") or []),
+            "external_deps_stubbed": list(_list_or_empty(res.get("external_deps_stubbed"))),
             "verified_scope_detail": res.get("verified_scope_detail"),
         }
+    return None
+
+
+def _wave_ts_fail_record(
+    base_record: dict[str, Any],
+    *,
+    reason: str,
+    before_errs: int,
+    errors_by_file: dict[str, Any],
+    stubbed: list[Any],
+    status: str = "FAIL",
+) -> dict[str, Any]:
+    return {
+        **base_record,
+        "status": status,
+        "reason": reason,
+        "error_count_before": before_errs,
+        "error_count_after": before_errs,
+        "errors_by_file": errors_by_file,
+        "partial_repair_retained": False,
+        "repaired_files": [],
+        "external_deps_stubbed": stubbed,
+    }
+
+
+async def _run_wave_ts_gate(
+    *,
+    mission_id: str,
+    target_lang: str,
+    settings: Any,
+    all_slice_files: dict[str, str],
+    generate_slice_files_fn: Any,
+    wave_index: int,
+    total_waves: int,
+    wave_slice_ids: list[str],
+    wave_files: list[str],
+    ws: Any,
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Run explicit PASS/FAIL/BLOCKED/NOT_EXECUTED TypeScript gate with 1-pass monotonic repair."""
+    base_record: dict[str, Any] = {
+        "wave_index": wave_index,
+        "total_waves": total_waves,
+        "slice_ids": list(wave_slice_ids),
+        "wave_files": list(wave_files),
+        "gate": "wave_ts_typecheck",
+    }
+    skip_reason = _wave_ts_skip_reason(target_lang, all_slice_files)
+    if skip_reason is not None:
+        return {**base_record, "status": "NOT_EXECUTED", "reason": skip_reason}
+
+    from ..file_tree import serialize_file_tree
+    from ..rqca_agent import run_typescript_compile_check
+    from ..rqca_repair import (
+        build_surgical_repair_context,
+        execution_error_count,
+        extract_failing_files,
+    )
+
+    bundle_code = serialize_file_tree(
+        [{"path": p, "content": c} for p, c in all_slice_files.items()]
+    )
+    probe_out: dict[str, Any] = {
+        "generated_code": bundle_code,
+        "filename": "vite.config.ts" if "vite.config.ts" in all_slice_files else next(iter(all_slice_files)),
+        "language": target_lang,
+        "provisioning_manifest": metadata.get("provisioning_manifest"),
+    }
+    res = await run_typescript_compile_check(
+        mission_id=mission_id,
+        generated_output=probe_out,
+        language=target_lang,
+        settings=settings,
+    )
+    terminal = _classify_wave_ts_initial(base_record, res)
+    if terminal is not None:
+        return terminal
 
     before_errs = execution_error_count(res)
-    errors_by_file = (
-        res.get("diagnostic_errors_by_file")
-        if isinstance(res.get("diagnostic_errors_by_file"), dict)
-        else {}
-    )
-    stubbed = (
-        res.get("external_deps_stubbed")
-        if isinstance(res.get("external_deps_stubbed"), list)
-        else []
-    )
+    errors_by_file = _dict_or_empty(res.get("diagnostic_errors_by_file"))
+    stubbed = _list_or_empty(res.get("external_deps_stubbed"))
     wave_set = set(wave_files)
     all_items = [{"path": p, "content": c} for p, c in all_slice_files.items()]
     failing = extract_failing_files(
@@ -116,17 +140,13 @@ async def _run_wave_ts_gate(
         key=lambda p: -int(errors_by_file.get(p, 0)),
     )[:4]
     if not ranked_failing:
-        return {
-            **base_record,
-            "status": "FAIL",
-            "reason": "errors_outside_wave_files",
-            "error_count_before": before_errs,
-            "error_count_after": before_errs,
-            "errors_by_file": errors_by_file,
-            "partial_repair_retained": False,
-            "repaired_files": [],
-            "external_deps_stubbed": stubbed,
-        }
+        return _wave_ts_fail_record(
+            base_record,
+            reason="errors_outside_wave_files",
+            before_errs=before_errs,
+            errors_by_file=errors_by_file,
+            stubbed=stubbed,
+        )
 
     repair_ctx = build_surgical_repair_context(
         execution=res,
@@ -152,34 +172,26 @@ async def _run_wave_ts_gate(
         task_kind="repair",
     )
     if not rep_parsed:
-        return {
-            **base_record,
-            "status": "FAIL",
-            "reason": "repair_returned_empty",
-            "error_count_before": before_errs,
-            "error_count_after": before_errs,
-            "errors_by_file": errors_by_file,
-            "partial_repair_retained": False,
-            "repaired_files": [],
-            "external_deps_stubbed": stubbed,
-        }
+        return _wave_ts_fail_record(
+            base_record,
+            reason="repair_returned_empty",
+            before_errs=before_errs,
+            errors_by_file=errors_by_file,
+            stubbed=stubbed,
+        )
 
     ranked_set = set(ranked_failing)
     updated_wave_files = {
         p: c for p, c in rep_parsed.items() if p in ranked_set and c.strip()
     }
     if not updated_wave_files:
-        return {
-            **base_record,
-            "status": "FAIL",
-            "reason": "repair_modified_no_target_files",
-            "error_count_before": before_errs,
-            "error_count_after": before_errs,
-            "errors_by_file": errors_by_file,
-            "partial_repair_retained": False,
-            "repaired_files": [],
-            "external_deps_stubbed": stubbed,
-        }
+        return _wave_ts_fail_record(
+            base_record,
+            reason="repair_modified_no_target_files",
+            before_errs=before_errs,
+            errors_by_file=errors_by_file,
+            stubbed=stubbed,
+        )
     candidate = {**all_slice_files, **updated_wave_files}
     cand_code = serialize_file_tree([{"path": p, "content": c} for p, c in candidate.items()])
     res_after = await run_typescript_compile_check(
@@ -190,26 +202,60 @@ async def _run_wave_ts_gate(
     )
     after_status = str(res_after.get("status") or "BLOCKED").upper()
     if after_status in {"BLOCKED", "NOT_EXECUTED"}:
-        return {
-            **base_record,
-            "status": "BLOCKED",
-            "reason": f"post_repair_check_not_live:{res_after.get('reason') or after_status}",
-            "error_count_before": before_errs,
-            "error_count_after": before_errs,
-            "errors_by_file": errors_by_file,
-            "partial_repair_retained": False,
-            "repaired_files": [],
-            "external_deps_stubbed": stubbed,
-        }
-    after_errs = 0 if after_status == "PASS" else execution_error_count(res_after)
+        return _wave_ts_fail_record(
+            base_record,
+            status="BLOCKED",
+            reason=f"post_repair_check_not_live:{res_after.get('reason') or after_status}",
+            before_errs=before_errs,
+            errors_by_file=errors_by_file,
+            stubbed=stubbed,
+        )
+    return await _finalize_wave_ts_repair(
+        base_record=base_record,
+        mission_id=mission_id,
+        wave_index=wave_index,
+        total_waves=total_waves,
+        all_slice_files=all_slice_files,
+        updated_wave_files=updated_wave_files,
+        ws=ws,
+        before_errs=before_errs,
+        after_status=after_status,
+        res_after=res_after,
+        after_errs=0 if after_status == "PASS" else execution_error_count(res_after),
+        stubbed=stubbed,
+    )
+
+
+def _wave_ts_skip_reason(target_lang: str, all_slice_files: dict[str, str]) -> str | None:
+    if target_lang != "typescript":
+        return "non_typescript_target"
+    if len(all_slice_files) < 4:
+        return "insufficient_typescript_files"
+    ts_count = sum(1 for p in all_slice_files if p.lower().endswith((".ts", ".tsx")))
+    if ts_count == 0 and "tsconfig.json" not in all_slice_files:
+        return "no_typescript_or_tsconfig"
+    return None
+
+
+async def _finalize_wave_ts_repair(
+    *,
+    base_record: dict[str, Any],
+    mission_id: str,
+    wave_index: int,
+    total_waves: int,
+    all_slice_files: dict[str, str],
+    updated_wave_files: dict[str, str],
+    ws: Any,
+    before_errs: int,
+    after_status: str,
+    res_after: dict[str, Any],
+    after_errs: int,
+    stubbed: list[Any],
+) -> dict[str, Any]:
     after_by_file = (
         {}
         if after_status == "PASS"
-        else (
-            res_after.get("diagnostic_errors_by_file")
-            if isinstance(res_after.get("diagnostic_errors_by_file"), dict)
-            else {}
-        )
+        else _dict_or_empty(res_after.get("diagnostic_errors_by_file"))
     )
     partial_retained = False
     repaired_files: list[str] = []
@@ -235,7 +281,7 @@ async def _run_wave_ts_gate(
             after_errs,
             repaired_files,
         )
-
+    after_stubbed = _list_or_empty(res_after.get("external_deps_stubbed")) or stubbed
     return {
         **base_record,
         "status": "PASS" if after_errs == 0 else "FAIL",
@@ -244,5 +290,5 @@ async def _run_wave_ts_gate(
         "errors_by_file": after_by_file,
         "partial_repair_retained": partial_retained,
         "repaired_files": repaired_files,
-        "external_deps_stubbed": list(res_after.get("external_deps_stubbed") or stubbed),
+        "external_deps_stubbed": list(after_stubbed),
     }

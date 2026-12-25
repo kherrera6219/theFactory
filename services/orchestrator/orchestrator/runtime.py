@@ -28,21 +28,31 @@ from .models import MissionRecord, MissionState
 from .protocol import EnvelopeValidator, ProtocolValidationError
 from .settings import Settings
 
+redis: Any
+ResponseError: type[Exception]
+RedisTimeoutError: type[Exception]
 try:
-    import redis.asyncio as redis
+    import redis.asyncio as _redis_async
+
+    redis = _redis_async
 except ModuleNotFoundError:
     redis = None
 
 try:
-    from redis.exceptions import ResponseError
-    from redis.exceptions import TimeoutError as RedisTimeoutError
+    from redis.exceptions import ResponseError as _ImpResponseError
+    from redis.exceptions import TimeoutError as _ImpRedisTimeoutError
+
+    ResponseError = _ImpResponseError
+    RedisTimeoutError = _ImpRedisTimeoutError
 except ModuleNotFoundError:
-
-    class ResponseError(Exception):
+    class _FallbackResponseError(Exception):
         pass
 
-    class RedisTimeoutError(Exception):
+    class _FallbackRedisTimeoutError(Exception):
         pass
+
+    ResponseError = _FallbackResponseError
+    RedisTimeoutError = _FallbackRedisTimeoutError
 
 
 LOGGER = logging.getLogger(__name__)
@@ -564,133 +574,84 @@ async def _write_intake_dlq(
     )
 
 
+async def _handle_intake_entry(
+    app: FastAPI,
+    settings: Settings,
+    validator: EnvelopeValidator,
+    redis_client: Any,
+    entry_id: str,
+    fields: dict[str, Any],
+) -> None:
+    acknowledge = False
+    try:
+        payload_json = json.loads(fields.get("payload", "{}"))
+        validator.parse_intake_envelope(fields, payload_json)
+        intake_metadata, intake_vault = split_vault(_normalize_metadata(payload_json.get("metadata")))
+        await store_vault(redis_client, payload_json["mission_id"], intake_vault)
+        existing = await asyncio.to_thread(storage.fetch_mission, settings, payload_json["mission_id"])
+        if existing is not None:
+            if existing.state == MissionState.queued:
+                start_lifecycle_task(app, existing.mission_id)
+            acknowledge = True
+        else:
+            raw_created = payload_json.get("created_at")
+            created_dt = (
+                raw_created if isinstance(raw_created, datetime)
+                else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                if raw_created else datetime.now(UTC)
+            )
+            mission = MissionRecord(
+                mission_id=payload_json["mission_id"],
+                prompt=payload_json["prompt"],
+                requested_target_language=payload_json.get("requested_target_language"),
+                metadata=intake_metadata,
+                state=MissionState.queued,
+                created_at=created_dt,
+            )
+            if await asyncio.to_thread(storage.persist_intake_mission, settings, mission, entry_id):
+                try:
+                    await emit_state_event(settings=settings, validator=validator, redis_client=redis_client, mission=mission, event_type="MISSION_QUEUED")
+                except Exception as exc:
+                    LOGGER.warning("failed to emit queued event for mission %s: %s", mission.mission_id, exc)
+            start_lifecycle_task(app, mission.mission_id)
+            acknowledge = True
+    except (json.JSONDecodeError, ValidationError, ProtocolValidationError, KeyError, ValueError) as exc:
+        LOGGER.warning("discarding invalid intake event %s: %s", entry_id, exc)
+        await _write_intake_dlq(settings, redis_client, entry_id, fields, str(exc))
+        acknowledge = True
+    if acknowledge:
+        await redis_client.xack(settings.intake_stream, settings.consumer_group, entry_id)
+
+
+async def _read_intake_batch(redis_client: Any, settings: Settings) -> list[Any]:
+    streams = await redis_client.xreadgroup(groupname=settings.consumer_group, consumername=settings.consumer_name, streams={settings.intake_stream: "0"}, count=20)
+    if any(entries for _, entries in streams or []):
+        return list(streams)
+    streams = await redis_client.xreadgroup(groupname=settings.consumer_group, consumername=settings.consumer_name, streams={settings.intake_stream: ">"}, count=20, block=5000)
+    return list(streams) if any(entries for _, entries in streams or []) else []
+
+
 async def consume_intake_stream(app: FastAPI) -> None:
     settings: Settings = app.state.settings
     validator: EnvelopeValidator = app.state.envelope_validator
     redis_client = app.state.redis
-
     while True:
         try:
-            # Drain entries already assigned to this consumer before accepting
-            # new work. This retries transient failures and processes entries
-            # reassigned by XAUTOCLAIM after a consumer restart.
-            streams = await redis_client.xreadgroup(
-                groupname=settings.consumer_group,
-                consumername=settings.consumer_name,
-                streams={settings.intake_stream: "0"},
-                count=20,
-            )
-            if not any(entries for _, entries in streams or []):
-                streams = await redis_client.xreadgroup(
-                    groupname=settings.consumer_group,
-                    consumername=settings.consumer_name,
-                    streams={settings.intake_stream: ">"},
-                    count=20,
-                    block=5000,
-                )
-                if not any(entries for _, entries in streams or []):
-                    continue
-
+            streams = await _read_intake_batch(redis_client, settings)
             for _, entries in streams:
                 for entry_id, fields in entries:
-                    acknowledge = False
-                    try:
-                        payload_raw = fields.get("payload", "{}")
-                        payload_json = json.loads(payload_raw)
-                        validator.parse_intake_envelope(fields, payload_json)
-
-                        intake_metadata, intake_vault = split_vault(
-                            _normalize_metadata(payload_json.get("metadata"))
-                        )
-                        await store_vault(redis_client, payload_json["mission_id"], intake_vault)
-
-                        existing = await asyncio.to_thread(
-                            storage.fetch_mission,
-                            settings,
-                            payload_json["mission_id"],
-                        )
-                        if existing is not None:
-                            if existing.state == MissionState.queued:
-                                start_lifecycle_task(app, existing.mission_id)
-                            acknowledge = True
-                        else:
-                            mission = MissionRecord(
-                                mission_id=payload_json["mission_id"],
-                                prompt=payload_json["prompt"],
-                                requested_target_language=payload_json.get(
-                                    "requested_target_language"
-                                ),
-                                metadata=intake_metadata,
-                                state=MissionState.queued,
-                                created_at=payload_json.get("created_at")
-                                or datetime.now(UTC).isoformat(),
-                            )
-
-                            created = await asyncio.to_thread(
-                                storage.persist_intake_mission,
-                                settings,
-                                mission,
-                                entry_id,
-                            )
-
-                            if created:
-                                try:
-                                    await emit_state_event(
-                                        settings=settings,
-                                        validator=validator,
-                                        redis_client=redis_client,
-                                        mission=mission,
-                                        event_type="MISSION_QUEUED",
-                                    )
-                                except Exception as exc:
-                                    # Never block intake on outbound stream emission errors.
-                                    LOGGER.warning(
-                                        "failed to emit queued event for mission %s: %s",
-                                        mission.mission_id,
-                                        exc,
-                                    )
-
-                            start_lifecycle_task(app, mission.mission_id)
-                            acknowledge = True
-                    except (
-                        json.JSONDecodeError,
-                        ValidationError,
-                        ProtocolValidationError,
-                        KeyError,
-                        ValueError,
-                    ) as exc:
-                        LOGGER.warning("discarding invalid intake event %s: %s", entry_id, exc)
-                        await _write_intake_dlq(
-                            settings,
-                            redis_client,
-                            entry_id,
-                            fields,
-                            str(exc),
-                        )
-                        acknowledge = True
-                    if acknowledge:
-                        await redis_client.xack(
-                            settings.intake_stream,
-                            settings.consumer_group,
-                            entry_id,
-                        )
+                    await _handle_intake_entry(app, settings, validator, redis_client, entry_id, fields)
         except asyncio.CancelledError:
             raise
         except ResponseError as exc:
-            if "NOGROUP" in str(exc):
-                LOGGER.warning(
-                    "intake stream group %s missing for %s; recreating",
-                    settings.consumer_group,
-                    settings.intake_stream,
-                )
-                await ensure_consumer_group(settings, redis_client)
-                app.state.redis_ready = True
-                continue
-            raise
+            if "NOGROUP" not in str(exc):
+                raise
+            LOGGER.warning("intake stream group %s missing for %s; recreating", settings.consumer_group, settings.intake_stream)
+            await ensure_consumer_group(settings, redis_client)
+            app.state.redis_ready = True
         except RedisTimeoutError as exc:
             LOGGER.debug("intake stream read timed out while idle: %s", exc)
             app.state.redis_ready = True
-            continue
         except Exception:
             app.state.redis_ready = False
             LOGGER.exception("intake consumer loop failed; retrying")
@@ -823,38 +784,39 @@ async def migrate_legacy_vaults(settings: Settings, redis_client: Any) -> int:
     return scrubbed
 
 
+async def _start_intake_consumer_if_ready(app: FastAPI, settings: Settings, redis_client: Any) -> None:
+    try:
+        await ensure_consumer_group(settings, redis_client)
+        try:
+            await reap_stale_consumers(settings, redis_client)
+        except Exception:
+            LOGGER.exception("startup stale-consumer reap failed")
+        try:
+            await migrate_legacy_vaults(settings, redis_client)
+        except Exception:
+            LOGGER.exception("legacy mission vault migration failed")
+        app.state.consumer_task = asyncio.create_task(consume_intake_stream(app))
+    except Exception:
+        LOGGER.exception("ensure_runtime_ready failed to start intake consumer")
+        app.state.consumer_task = None
+
+
 async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
     settings: Settings = app.state.settings
     protocol_ready = bool(getattr(app.state, "protocol_ready", False))
-
-    lock = getattr(app.state, "startup_lock", None)
-    if lock is None:
-        lock = asyncio.Lock()
-        app.state.startup_lock = lock
-
-    if getattr(app.state, "lifecycle_tasks", None) is None:
-        app.state.lifecycle_tasks = {}
-
-    if getattr(app.state, "redis_ready", None) is None:
-        app.state.redis_ready = False
-
-    if getattr(app.state, "db_ready", None) is None:
-        app.state.db_ready = False
+    lock = getattr(app.state, "startup_lock", None) or asyncio.Lock()
+    app.state.startup_lock = lock
+    for attr, default in (("lifecycle_tasks", {}), ("redis_ready", False), ("db_ready", False)):
+        if getattr(app.state, attr, None) is None:
+            setattr(app.state, attr, default)
 
     async with lock:
         redis_client = getattr(app.state, "redis", None)
         redis_ready = bool(getattr(app.state, "redis_ready", False))
         db_ready = bool(getattr(app.state, "db_ready", False))
-
         if redis is not None and redis_client is None:
-            redis_client = redis.from_url(
-                settings.redis_url,
-                decode_responses=True,
-                socket_connect_timeout=5.0,
-                socket_timeout=15.0,
-            )
+            redis_client = redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=5.0, socket_timeout=15.0)
             app.state.redis = redis_client
-
         if redis_client is not None and not redis_ready:
             try:
                 redis_ready = bool(await redis_client.ping())
@@ -862,7 +824,6 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
                 LOGGER.warning("ensure_runtime_ready redis ping failed: %s", exc)
                 redis_ready = False
             app.state.redis_ready = redis_ready
-
         if not db_ready:
             try:
                 await asyncio.to_thread(storage.ensure_db_schema, settings)
@@ -871,32 +832,10 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
                 LOGGER.warning("ensure_runtime_ready db schema check failed: %s", exc)
                 db_ready = False
             app.state.db_ready = db_ready
-
         consumer_task = getattr(app.state, "consumer_task", None)
         consumer_running = consumer_task is not None and not consumer_task.done()
-
-        if (
-            protocol_ready
-            and redis_ready
-            and db_ready
-            and not consumer_running
-            and redis_client is not None
-        ):
-            try:
-                await ensure_consumer_group(settings, redis_client)
-                try:
-                    await reap_stale_consumers(settings, redis_client)
-                except Exception:
-                    LOGGER.exception("startup stale-consumer reap failed")
-                try:
-                    await migrate_legacy_vaults(settings, redis_client)
-                except Exception:
-                    LOGGER.exception("legacy mission vault migration failed")
-                app.state.consumer_task = asyncio.create_task(consume_intake_stream(app))
-            except Exception:
-                LOGGER.exception("ensure_runtime_ready failed to start intake consumer")
-                app.state.consumer_task = None
-
+        if protocol_ready and redis_ready and db_ready and not consumer_running and redis_client is not None:
+            await _start_intake_consumer_if_ready(app, settings, redis_client)
         return redis_ready, db_ready
 
 

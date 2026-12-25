@@ -79,27 +79,13 @@ def _extract_live_sweep_metrics(
     return {}
 
 
-def run_post_build_gap_analysis(
-    *,
-    mission_id: str,
-    generated_output: dict[str, Any] | None,
-    feature_contract: dict[str, Any] | None = None,
-    mission_contract: dict[str, Any] | None = None,
-    runtime_qc_report: dict[str, Any] | None = None,
-    visual_qc_report: dict[str, Any] | None = None,
-    error_sweep_report: dict[str, Any] | None = None,
-    entrypoint_sweep_report: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Run deterministic post-build gap analysis and return a structured report."""
-    bundle_str, files = _extract_bundle_and_files(generated_output)
-    blocking_gaps: list[dict[str, Any]] = []
-    warnings: list[dict[str, Any]] = []
-    target_files: set[str] = set()
-
-    # 1. Truncation & completeness across every file type.
-    trunc_findings = scan_bundle_truncation(files)
+def _collect_truncation_gaps(
+    files: list[dict[str, str]],
+    blocking_gaps: list[dict[str, Any]],
+    target_files: set[str],
+) -> set[str]:
     truncated_paths: set[str] = set()
-    for item in trunc_findings:
+    for item in scan_bundle_truncation(files):
         file_path = str(item.get("file") or "").strip()
         issues = [str(x) for x in (item.get("issues") or []) if str(x).strip()]
         if file_path:
@@ -116,36 +102,47 @@ def run_post_build_gap_analysis(
                 "issues": issues,
             }
         )
+    return truncated_paths
 
-    # 2. Cross-slice browser bundle seam audit (deduplicate truncated_file already reported above).
-    has_pages = any(f["path"].lower().endswith(_HTML_EXTS) for f in files)
-    if has_pages and bundle_str:
-        cross_findings = check_browser_bundle(bundle_str)
-        for cf in cross_findings:
-            if not isinstance(cf, dict):
-                continue
-            kind = str(cf.get("kind") or "cross_file_mismatch")
-            file_path = str(cf.get("file") or "").strip()
-            if kind == "truncated_file" and file_path in truncated_paths:
-                continue
-            if file_path:
-                target_files.add(file_path)
-            blocking_gaps.append(
-                {
-                    "category": "cross_slice_wiring",
-                    "agent_id": "AGENT-59-INTEGRATION",
-                    "severity": "blocking",
-                    "kind": kind,
-                    "file": file_path,
-                    "line": cf.get("line"),
-                    "message": str(cf.get("message") or kind),
-                }
-            )
 
-    # 3. Entry-point & speculative dynamic-wiring risk checks.
-    ui_controller_paths = [
-        f["path"] for f in files if _UI_CONTROLLER_HINT_RE.search(f["path"])
-    ]
+def _collect_cross_slice_gaps(
+    bundle_str: str,
+    files: list[dict[str, str]],
+    truncated_paths: set[str],
+    blocking_gaps: list[dict[str, Any]],
+    target_files: set[str],
+) -> None:
+    if not bundle_str or not any(f["path"].lower().endswith(_HTML_EXTS) for f in files):
+        return
+    for cf in check_browser_bundle(bundle_str):
+        if not isinstance(cf, dict):
+            continue
+        kind = str(cf.get("kind") or "cross_file_mismatch")
+        file_path = str(cf.get("file") or "").strip()
+        if kind == "truncated_file" and file_path in truncated_paths:
+            continue
+        if file_path:
+            target_files.add(file_path)
+        blocking_gaps.append(
+            {
+                "category": "cross_slice_wiring",
+                "agent_id": "AGENT-59-INTEGRATION",
+                "severity": "blocking",
+                "kind": kind,
+                "file": file_path,
+                "line": cf.get("line"),
+                "message": str(cf.get("message") or kind),
+            }
+        )
+
+
+def _collect_wiring_risk_warnings(
+    files: list[dict[str, str]],
+    warnings: list[dict[str, Any]],
+) -> None:
+    ui_controller_paths = [f["path"] for f in files if _UI_CONTROLLER_HINT_RE.search(f["path"])]
+    if not ui_controller_paths:
+        return
     for f in files:
         rel_path = f["path"]
         content = f["content"]
@@ -154,7 +151,7 @@ def run_post_build_gap_analysis(
         if lower.endswith(_HTML_EXTS):
             has_script_src = bool(_SCRIPT_SRC_RE.search(content))
             has_inline_code = any(m.group(1).strip() for m in _INLINE_SCRIPT_RE.finditer(content))
-            if not has_script_src and not has_inline_code and ui_controller_paths:
+            if not has_script_src and not has_inline_code:
                 warnings.append(
                     {
                         "category": "wiring_risk",
@@ -165,7 +162,7 @@ def run_post_build_gap_analysis(
                         "message": f"{rel_path} declares no script entrypoint despite {len(ui_controller_paths)} UI/controller module(s) in bundle.",
                     }
                 )
-        if basename in _ENTRY_BASENAMES and ui_controller_paths and _IMPORT_META_GLOB_RE.search(content):
+        if basename in _ENTRY_BASENAMES and _IMPORT_META_GLOB_RE.search(content):
             warnings.append(
                 {
                     "category": "wiring_risk",
@@ -180,39 +177,20 @@ def run_post_build_gap_analysis(
                 }
             )
 
-    # 4. SOW / Feature-Contract requirement-to-evidence gap check (AGENT-60-VALIDATOR).
-    req_validation: dict[str, Any] | None = None
-    if feature_contract or mission_contract:
-        req_validation = run_independent_requirement_validation(
-            mission_id=mission_id,
-            generated_output=generated_output,
-            feature_contract=feature_contract,
-            mission_contract=mission_contract,
-            runtime_qc_report=runtime_qc_report,
-            visual_qc_report=visual_qc_report,
-        )
-        unverified = list(req_validation.get("unverified_mandatory") or [])
-        for item in unverified:
-            warnings.append(
-                {
-                    "category": "requirement_gap",
-                    "agent_id": "AGENT-60-VALIDATOR",
-                    "severity": "warning",
-                    "kind": "unverified_mandatory_requirement",
-                    "file": "",
-                    "message": str(item),
-                }
-            )
 
-    # 5. Live Error & Debugging Sweep defects (AGENT-41-RQCA / AGENT-42-DESIGNER).
-    sweep = _extract_live_sweep_metrics(
-        error_sweep_report=error_sweep_report,
-        visual_qc_report=visual_qc_report,
-    )
-    page_errors = [str(e).strip() for e in (sweep.get("pageErrors") or []) if str(e).strip()]
-    console_errors = [str(e).strip() for e in (sweep.get("consoleErrors") or []) if str(e).strip()]
-    dead_clicks = [str(d).strip() for d in (sweep.get("deadClicks") or []) if str(d).strip()]
-    failed_requests = [str(r).strip() for r in (sweep.get("failedRequests") or []) if str(r).strip()]
+def _clean_sweep_list(sweep: dict[str, Any], key: str) -> list[str]:
+    return [str(item).strip() for item in (sweep.get(key) or []) if str(item).strip()]
+
+
+def _collect_live_sweep_gaps(
+    sweep: dict[str, Any],
+    blocking_gaps: list[dict[str, Any]],
+    warnings: list[dict[str, Any]],
+) -> tuple[int, int]:
+    page_errors = _clean_sweep_list(sweep, "pageErrors")
+    console_errors = _clean_sweep_list(sweep, "consoleErrors")
+    dead_clicks = _clean_sweep_list(sweep, "deadClicks")
+    failed_requests = _clean_sweep_list(sweep, "failedRequests")
 
     for err in page_errors[:10]:
         blocking_gaps.append(
@@ -258,30 +236,117 @@ def run_post_build_gap_analysis(
                 "message": req[:240],
             }
         )
+    return len(page_errors) + len(dead_clicks), len(console_errors)
 
-    # 6. Non-UI entrypoint boot/smoke sweep defects (AGENT-10-TESTER).
-    entrypoint_errors = 0
-    if isinstance(entrypoint_sweep_report, dict) and str(entrypoint_sweep_report.get("verdict") or "").upper() == "FAIL":
-        entrypoint_errors = 1
-        entry_file = str(entrypoint_sweep_report.get("entrypoint") or "").strip()
-        if entry_file:
-            target_files.add(entry_file)
-        tracebacks = [str(t).strip() for t in (entrypoint_sweep_report.get("tracebacks") or []) if str(t).strip()]
-        detail = (
-            tracebacks[0]
-            if tracebacks
-            else str(entrypoint_sweep_report.get("stderr_preview") or entrypoint_sweep_report.get("reason") or "Entrypoint boot sweep failed.")
+
+def _collect_entrypoint_sweep_gaps(
+    entrypoint_sweep_report: dict[str, Any] | None,
+    blocking_gaps: list[dict[str, Any]],
+    target_files: set[str],
+) -> int:
+    if not isinstance(entrypoint_sweep_report, dict):
+        return 0
+    if str(entrypoint_sweep_report.get("verdict") or "").upper() != "FAIL":
+        return 0
+    entry_file = str(entrypoint_sweep_report.get("entrypoint") or "").strip()
+    if entry_file:
+        target_files.add(entry_file)
+    tracebacks = _clean_sweep_list(entrypoint_sweep_report, "tracebacks")
+    detail = (
+        tracebacks[0]
+        if tracebacks
+        else str(
+            entrypoint_sweep_report.get("stderr_preview")
+            or entrypoint_sweep_report.get("reason")
+            or "Entrypoint boot sweep failed."
         )
-        blocking_gaps.append(
+    )
+    blocking_gaps.append(
+        {
+            "category": "runtime_error",
+            "agent_id": "AGENT-10-TESTER",
+            "severity": "blocking",
+            "kind": "entrypoint_boot_error",
+            "file": entry_file,
+            "message": detail[:320],
+        }
+    )
+    return 1
+
+
+def _collect_requirement_gaps(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any] | None,
+    feature_contract: dict[str, Any] | None,
+    mission_contract: dict[str, Any] | None,
+    runtime_qc_report: dict[str, Any] | None,
+    visual_qc_report: dict[str, Any] | None,
+    warnings: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not feature_contract and not mission_contract:
+        return None
+    req_validation = run_independent_requirement_validation(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        feature_contract=feature_contract,
+        mission_contract=mission_contract,
+        runtime_qc_report=runtime_qc_report,
+        visual_qc_report=visual_qc_report,
+    )
+    for item in list(req_validation.get("unverified_mandatory") or []):
+        warnings.append(
             {
-                "category": "runtime_error",
-                "agent_id": "AGENT-10-TESTER",
-                "severity": "blocking",
-                "kind": "entrypoint_boot_error",
-                "file": entry_file,
-                "message": detail[:320],
+                "category": "requirement_gap",
+                "agent_id": "AGENT-60-VALIDATOR",
+                "severity": "warning",
+                "kind": "unverified_mandatory_requirement",
+                "file": "",
+                "message": str(item),
             }
         )
+    return req_validation
+
+
+def run_post_build_gap_analysis(
+    *,
+    mission_id: str,
+    generated_output: dict[str, Any] | None,
+    feature_contract: dict[str, Any] | None = None,
+    mission_contract: dict[str, Any] | None = None,
+    runtime_qc_report: dict[str, Any] | None = None,
+    visual_qc_report: dict[str, Any] | None = None,
+    error_sweep_report: dict[str, Any] | None = None,
+    entrypoint_sweep_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run deterministic post-build gap analysis and return a structured report."""
+    bundle_str, files = _extract_bundle_and_files(generated_output)
+    blocking_gaps: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    target_files: set[str] = set()
+
+    truncated_paths = _collect_truncation_gaps(files, blocking_gaps, target_files)
+    _collect_cross_slice_gaps(bundle_str, files, truncated_paths, blocking_gaps, target_files)
+    _collect_wiring_risk_warnings(files, warnings)
+    req_validation = _collect_requirement_gaps(
+        mission_id=mission_id,
+        generated_output=generated_output,
+        feature_contract=feature_contract,
+        mission_contract=mission_contract,
+        runtime_qc_report=runtime_qc_report,
+        visual_qc_report=visual_qc_report,
+        warnings=warnings,
+    )
+    sweep = _extract_live_sweep_metrics(
+        error_sweep_report=error_sweep_report,
+        visual_qc_report=visual_qc_report,
+    )
+    live_runtime_errors, console_errors_count = _collect_live_sweep_gaps(
+        sweep, blocking_gaps, warnings
+    )
+    entrypoint_errors = _collect_entrypoint_sweep_gaps(
+        entrypoint_sweep_report, blocking_gaps, target_files
+    )
 
     passed = len(blocking_gaps) == 0
     verdict = "PASS" if passed else "FAIL"
@@ -291,9 +356,9 @@ def run_post_build_gap_analysis(
         "warnings": len(warnings),
         "truncation": sum(1 for g in blocking_gaps if g["category"] == "truncation"),
         "cross_slice_wiring": sum(1 for g in blocking_gaps if g["category"] == "cross_slice_wiring"),
-        "runtime_errors": len(page_errors) + len(dead_clicks) + entrypoint_errors,
+        "runtime_errors": live_runtime_errors + entrypoint_errors,
         "entrypoint_errors": entrypoint_errors,
-        "console_errors": len(console_errors),
+        "console_errors": console_errors_count,
         "requirement_gaps": sum(1 for w in warnings if w["category"] == "requirement_gap"),
     }
     summary = (

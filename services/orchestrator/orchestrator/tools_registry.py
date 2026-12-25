@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import importlib
 import json
 import logging
 import os
@@ -48,7 +47,9 @@ _MCP_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _agent_tools() -> Any:
-    return importlib.import_module(f"{__package__}.agent_tools")
+    from . import agent_tools as _mod
+
+    return _mod
 
 
 def _builtin_tool_specs() -> list[ToolSpec]:
@@ -449,6 +450,151 @@ class ToolRegistry:
         return result
 
 
+async def _read_mcp_stream_capped(resp: Any) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in resp.aiter_bytes():
+        remaining = _MAX_FETCH_BYTES - total
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        total += min(len(chunk), remaining)
+        if total >= _MAX_FETCH_BYTES:
+            break
+    return b"".join(chunks).decode(resp.encoding or "utf-8", errors="replace")
+
+
+async def _invoke_mcp_transport(
+    server: MCPServerConfig,
+    tool_name: str,
+    args: dict[str, Any],
+    headers: dict[str, str],
+    transport_fn: Callable[
+        [MCPServerConfig, str, dict[str, Any], dict[str, str]], Awaitable[str]
+    ]
+    | None,
+) -> str:
+    if transport_fn is not None:
+        return await transport_fn(server, tool_name, args, headers)
+    facade = _agent_tools()
+    async with facade.httpx.AsyncClient(
+        timeout=server.timeout_seconds,
+        trust_env=False,
+    ) as client:
+        async with client.stream(
+            "POST",
+            f"{server.endpoint.rstrip('/')}/tools/{tool_name}",
+            json={"arguments": args},
+            headers=headers,
+        ) as resp:
+            resp.raise_for_status()
+            return await _read_mcp_stream_capped(resp)
+
+
+def _make_mcp_tool_handler(
+    *,
+    server: MCPServerConfig,
+    raw_tool_name: str,
+    full_name: str,
+    headers: dict[str, str],
+    transport_fn: Callable[
+        [MCPServerConfig, str, dict[str, Any], dict[str, str]], Awaitable[str]
+    ]
+    | None,
+) -> Callable[[dict[str, Any], ToolExecutionContext], Awaitable[ToolResult]]:
+    async def _mcp_handler(
+        args: dict[str, Any],
+        _ctx: ToolExecutionContext,
+    ) -> ToolResult:
+        call_id = str(args.pop("_call_id", "") or "")
+        if not _MCP_TOOL_NAME_RE.fullmatch(raw_tool_name) or ".." in raw_tool_name:
+            return ToolResult(
+                call_id,
+                full_name,
+                f"MCP tool {full_name} error: invalid tool name",
+                is_error=True,
+            )
+        try:
+            raw_text = await _invoke_mcp_transport(
+                server, raw_tool_name, args, headers, transport_fn
+            )
+        except Exception as exc:
+            return ToolResult(
+                call_id,
+                full_name,
+                f"MCP tool {full_name} error: {exc}",
+                is_error=True,
+            )
+        wrapped = wrap_untrusted_content(
+            raw_text[:_MAX_FETCH_BYTES],
+            source=full_name,
+            kind="mcp_tool_output",
+        )
+        return ToolResult(
+            call_id,
+            full_name,
+            wrapped,
+            output_data={
+                "server": server.server_id,
+                "tool": raw_tool_name,
+                "text": wrapped,
+            },
+        )
+
+    return _mcp_handler
+
+
+def _register_server_mcp_tools(
+    registry: ToolRegistry,
+    *,
+    server: MCPServerConfig,
+    headers: dict[str, str],
+    transport_fn: Callable[
+        [MCPServerConfig, str, dict[str, Any], dict[str, str]], Awaitable[str]
+    ]
+    | None,
+) -> list[str]:
+    registered: list[str] = []
+    for tool_meta in server.allowed_tools:
+        raw_tool_name = str(tool_meta.get("name") or "").strip()
+        if not raw_tool_name:
+            continue
+        if not _MCP_TOOL_NAME_RE.fullmatch(raw_tool_name) or ".." in raw_tool_name:
+            raise ValueError(
+                f"Invalid MCP tool name {raw_tool_name!r} on server {server.server_id!r}"
+            )
+        full_name = f"mcp.{server.server_id}.{raw_tool_name}"
+        params = tool_meta.get("parameters")
+        schema = (
+            dict(params)
+            if isinstance(params, dict)
+            else {"type": "object", "properties": {}}
+        )
+        handler = _make_mcp_tool_handler(
+            server=server,
+            raw_tool_name=raw_tool_name,
+            full_name=full_name,
+            headers=headers,
+            transport_fn=transport_fn,
+        )
+        registry.register(
+            ToolSpec(
+                ToolDefinition(
+                    name=full_name,
+                    description=str(
+                        tool_meta.get("description")
+                        or f"MCP tool {raw_tool_name} from {server.server_id}"
+                    ),
+                    parameters=schema,
+                ),
+                handler,
+                is_mcp=True,
+            )
+        )
+        registered.append(full_name)
+    return registered
+
+
 def register_mcp_tools(
     registry: ToolRegistry,
     *,
@@ -470,106 +616,13 @@ def register_mcp_tools(
             continue
         token = secrets.get(server.secret_key_name, "") if server.secret_key_name else ""
         headers = {"Authorization": f"Bearer {token}"} if token else {}
-
-        for tool_meta in server.allowed_tools:
-            raw_tool_name = str(tool_meta.get("name") or "").strip()
-            if not raw_tool_name:
-                continue
-            if not _MCP_TOOL_NAME_RE.fullmatch(raw_tool_name) or ".." in raw_tool_name:
-                raise ValueError(
-                    f"Invalid MCP tool name {raw_tool_name!r} on server {server.server_id!r}"
-                )
-            full_name = f"mcp.{server.server_id}.{raw_tool_name}"
-            params = tool_meta.get("parameters")
-            schema = (
-                dict(params)
-                if isinstance(params, dict)
-                else {"type": "object", "properties": {}}
+        registered_names.extend(
+            _register_server_mcp_tools(
+                registry,
+                server=server,
+                headers=headers,
+                transport_fn=transport_fn,
             )
-
-            async def _mcp_handler(
-                args: dict[str, Any],
-                _ctx: ToolExecutionContext,
-                *,
-                _server: MCPServerConfig = server,
-                _tool_name: str = raw_tool_name,
-                _full_name: str = full_name,
-                _headers: dict[str, str] = headers,
-            ) -> ToolResult:
-                call_id = str(args.pop("_call_id", "") or "")
-                if not _MCP_TOOL_NAME_RE.fullmatch(_tool_name) or ".." in _tool_name:
-                    return ToolResult(
-                        call_id,
-                        _full_name,
-                        f"MCP tool {_full_name} error: invalid tool name",
-                        is_error=True,
-                    )
-                try:
-                    if transport_fn is not None:
-                        raw_text = await transport_fn(_server, _tool_name, args, _headers)
-                    else:
-                        facade = _agent_tools()
-                        async with facade.httpx.AsyncClient(
-                            timeout=_server.timeout_seconds,
-                            trust_env=False,
-                        ) as client:
-                            async with client.stream(
-                                "POST",
-                                f"{_server.endpoint.rstrip('/')}/tools/{_tool_name}",
-                                json={"arguments": args},
-                                headers=_headers,
-                            ) as resp:
-                                resp.raise_for_status()
-                                chunks: list[bytes] = []
-                                total = 0
-                                async for chunk in resp.aiter_bytes():
-                                    remaining = _MAX_FETCH_BYTES - total
-                                    if remaining <= 0:
-                                        break
-                                    chunks.append(chunk[:remaining])
-                                    total += min(len(chunk), remaining)
-                                    if total >= _MAX_FETCH_BYTES:
-                                        break
-                                raw_text = b"".join(chunks).decode(
-                                    resp.encoding or "utf-8", errors="replace"
-                                )
-                except Exception as exc:
-                    return ToolResult(
-                        call_id,
-                        _full_name,
-                        f"MCP tool {_full_name} error: {exc}",
-                        is_error=True,
-                    )
-                wrapped = wrap_untrusted_content(
-                    raw_text[:_MAX_FETCH_BYTES],
-                    source=_full_name,
-                    kind="mcp_tool_output",
-                )
-                return ToolResult(
-                    call_id,
-                    _full_name,
-                    wrapped,
-                    output_data={
-                        "server": _server.server_id,
-                        "tool": _tool_name,
-                        "text": wrapped,
-                    },
-                )
-
-            registry.register(
-                ToolSpec(
-                    ToolDefinition(
-                        name=full_name,
-                        description=str(
-                            tool_meta.get("description")
-                            or f"MCP tool {raw_tool_name} from {server.server_id}"
-                        ),
-                        parameters=schema,
-                    ),
-                    _mcp_handler,
-                    is_mcp=True,
-                )
-            )
-            registered_names.append(full_name)
+        )
 
     return registered_names

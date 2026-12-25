@@ -19,7 +19,6 @@ on this module and are resolved dynamically by the helper submodules.
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
@@ -103,302 +102,128 @@ def _pkg() -> Any:
     reaching the live call sites after the monolith was split into this
     package (issue #186).
     """
-    return importlib.import_module(__package__)
+    from .. import mission_flow_v2 as pkg
+
+    return pkg
 
 
-async def _prepare_runtime_qc(
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _register_runtime_spend_policy(mission_id: str, metadata: dict[str, Any]) -> None:
+    from ..llm_cost_ledger import register_mission_spend_policy
+
+    fc = _dict_or_empty(metadata.get("feature_contract"))
+    est = _dict_or_empty(fc.get("cost_estimate"))
+    saved = metadata.get("spend_cap")
+    cap = _resolve_effective_spend_cap_usd(metadata, fc, est, saved)
+    if cap is None:
+        return
+    override = isinstance(saved, dict) and saved.get("operator_override") is True
+    register_mission_spend_policy(
+        mission_id,
+        cap_usd=float(cap),
+        policy="continue" if override else _resolve_spend_policy(metadata, fc),
+        operator_override=override,
+    )
+
+
+async def _handle_cached_runtime_qc(
+    *,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    cached_report: dict[str, Any],
+) -> tuple[Any, bool, dict[str, Any]] | None:
+    if _cached_runtime_qc_is_stale(cached_report):
+        if _report_harness_version(cached_report) < RQCA_HARNESS_VERSION:
+            _requalify_runtime_qc(metadata, cached_report)
+        return None
+    cached_qc_assessment = _dict_or_empty(cached_report.get("qc_assessment"))
+    preservation = cached_report.get("preservation_report")
+    if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
+        cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
+        metadata["runtime_qc_report"] = cached_report
+        mission = await asyncio.to_thread(
+            _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+        ) or mission
+        preservation = None
+    spend_state, spend_changed = await _refresh_spend_cap_state(
+        settings=settings, mission_id=mission.mission_id, metadata=metadata
+    )
+    if spend_changed:
+        mission = await asyncio.to_thread(
+            _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+        ) or mission
+    ready, _blocked, _paused = _evaluate_runtime_qc_gate(
+        enforcement_enabled=_setting_bool(settings, "rqca_enforcement_enabled", False),
+        qc_verdict=cached_qc_assessment.get("qc_verdict"),
+        preservation_report=preservation,
+        spend_state=spend_state,
+        spend_cap_hit=metadata.get("spend_cap_hit") is True,
+    )
+    if (
+        metadata.get("security_qc_blocked") is True
+        or metadata.get("visual_qc_blocked") is True
+        or metadata.get("requirement_validation_blocked") is True
+    ):
+        ready = False
+    return mission, ready, cached_report
+
+
+async def _ensure_testdata_manifest(
+    *,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    target_language: str,
+) -> dict[str, Any]:
+    existing = metadata.get("testdata_manifest")
+    if isinstance(existing, dict):
+        return existing
+    raw_tests = metadata.get("integration_tests")
+    manifest = await generate_testdata_manifest(
+        mission_id=mission.mission_id,
+        generated_output=generated_output,
+        integration_tests=raw_tests if isinstance(raw_tests, dict) else None,
+        mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+        language=target_language,
+        settings=settings,
+    )
+    metadata["testdata_manifest"] = manifest
+    append_chain_event(
+        metadata,
+        event_type="MISSION_TESTDATA_MANIFEST_READY",
+        agent_id="AGENT-40-TESTDATA",
+        details={
+            "base_image": manifest.get("base_image"),
+            "timeout_seconds": manifest.get("timeout_seconds"),
+            "synthetic_input_count": len(manifest.get("synthetic_inputs") or []),
+            "source": manifest.get("source"),
+        },
+    )
+    try:
+        await asyncio.to_thread(
+            _pkg().storage.insert_testdata_manifest, settings, mission.mission_id, manifest
+        )
+    except Exception as exc:
+        LOGGER.warning("failed to persist testdata manifest for %s: %s", mission.mission_id, exc)
+    return dict(manifest) if isinstance(manifest, dict) else {}
+
+
+async def _persist_runtime_qc_report_and_audit(
     *,
     app: Any,
     settings: Any,
     mission: Any,
-) -> tuple[Any, bool, dict[str, Any]]:
-    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
-
-    cached_report = metadata.get("runtime_qc_report")
-    if isinstance(cached_report, dict) and not cached_report.get("skipped"):
-        # Reuse a real QC report on completion retries so the sandbox is not
-        # re-run. Re-assess dishonest started_only PASS reports from older builds.
-        if _cached_runtime_qc_is_stale(cached_report) and (
-            _report_harness_version(cached_report) < RQCA_HARNESS_VERSION
-        ):
-            _requalify_runtime_qc(metadata, cached_report)
-        elif not _cached_runtime_qc_is_stale(cached_report):
-            cached_qc_assessment = cached_report.get("qc_assessment")
-            if not isinstance(cached_qc_assessment, dict):
-                cached_qc_assessment = {}
-            preservation = cached_report.get("preservation_report")
-            if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
-                cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
-                metadata["runtime_qc_report"] = cached_report
-                mission = await asyncio.to_thread(
-                    _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
-                ) or mission
-                preservation = None
-            spend_state, spend_changed = await _refresh_spend_cap_state(
-                settings=settings,
-                mission_id=mission.mission_id,
-                metadata=metadata,
-            )
-            if spend_changed:
-                mission = await asyncio.to_thread(
-                    _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
-                ) or mission
-            ready, _blocked, _paused = _evaluate_runtime_qc_gate(
-                enforcement_enabled=_setting_bool(settings, "rqca_enforcement_enabled", False),
-                qc_verdict=cached_qc_assessment.get("qc_verdict"),
-                preservation_report=preservation,
-                spend_state=spend_state,
-                spend_cap_hit=metadata.get("spend_cap_hit") is True,
-            )
-            if (
-                metadata.get("security_qc_blocked") is True
-                or metadata.get("visual_qc_blocked") is True
-                or metadata.get("requirement_validation_blocked") is True
-            ):
-                ready = False
-            return mission, ready, cached_report
-
-    generated_output = metadata.get("generated_output")
-    if not isinstance(generated_output, dict):
-        return await _persist_runtime_qc_skip(
-            settings=settings,
-            mission=mission,
-            metadata=metadata,
-            reason="no generated output",
-        )
-    # RQCA carries its own runtimes in _LANGUAGE_RUNTIMES; skip only when both
-    # testdata and a known runtime are unavailable and RQCA is disabled.
-    from ..rqca_agent import _LANGUAGE_RUNTIMES  # noqa: PLC0415
-
-    qc_language = str(
-        mission.requested_target_language or generated_output.get("language") or ""
-    ).strip().lower()
-    if (
-        not bool(getattr(settings, "testdata_agent_enabled", False))
-        and qc_language not in _LANGUAGE_RUNTIMES
-        and not bool(getattr(settings, "rqca_agent_enabled", False))
-    ):
-        return await _persist_runtime_qc_skip(
-            settings=settings,
-            mission=mission,
-            metadata=metadata,
-            reason=f"TESTDATA disabled and no known runtime for {qc_language or 'unknown'}",
-        )
-    target_language = mission.requested_target_language or str(
-        generated_output.get("language") or "python"
-    )
-    from ..llm_cost_ledger import register_mission_spend_policy
-
-    fc = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    est = fc.get("cost_estimate") if isinstance(fc.get("cost_estimate"), dict) else {}
-    saved = metadata.get("spend_cap")
-    cap = _resolve_effective_spend_cap_usd(metadata, fc, est, saved)
-    if cap is not None:
-        override = isinstance(saved, dict) and saved.get("operator_override") is True
-        register_mission_spend_policy(
-            mission.mission_id,
-            cap_usd=float(cap),
-            policy="continue" if override else _resolve_spend_policy(metadata, fc),
-            operator_override=override,
-        )
-
-    if not bool(getattr(settings, "rqca_agent_enabled", False)):
-        manifest = metadata.get("testdata_manifest")
-        if not isinstance(manifest, dict) and bool(
-            getattr(settings, "testdata_agent_enabled", False)
-        ):
-            manifest = await generate_testdata_manifest(
-                mission_id=mission.mission_id,
-                generated_output=generated_output,
-                integration_tests=metadata.get("integration_tests")
-                if isinstance(metadata.get("integration_tests"), dict)
-                else None,
-                mission_contract=metadata.get("mission_contract")
-                if isinstance(metadata.get("mission_contract"), dict)
-                else {},
-                language=target_language,
-                settings=settings,
-            )
-            metadata["testdata_manifest"] = manifest
-            append_chain_event(
-                metadata,
-                event_type="MISSION_TESTDATA_MANIFEST_READY",
-                agent_id="AGENT-40-TESTDATA",
-                details={
-                    "base_image": manifest.get("base_image"),
-                    "timeout_seconds": manifest.get("timeout_seconds"),
-                    "synthetic_input_count": len(manifest.get("synthetic_inputs") or []),
-                    "source": manifest.get("source"),
-                },
-            )
-            try:
-                await asyncio.to_thread(
-                    _pkg().storage.insert_testdata_manifest,
-                    settings,
-                    mission.mission_id,
-                    manifest,
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "failed to persist testdata manifest for %s: %s",
-                    mission.mission_id,
-                    exc,
-                )
-        return await _persist_runtime_qc_skip(
-            settings=settings,
-            mission=mission,
-            metadata=metadata,
-            reason="RQCA disabled",
-        )
-
-    # Generate tests before the testdata manifest so the QC command can name them.
-    if not isinstance(metadata.get("integration_tests"), dict):
-        integration_tests = await generate_integration_tests(
-            mission_id=mission.mission_id,
-            mission_context=_mission_context(mission, metadata),
-            generated_output=generated_output
-            if isinstance(generated_output, dict)
-            else None,
-            mission_contract=metadata.get("mission_contract")
-            if isinstance(metadata.get("mission_contract"), dict)
-            else {},
-        )
-        metadata["integration_tests"] = integration_tests
-        if not _chain_event_exists(metadata, "MISSION_INTEGRATION_TESTS_GENERATED"):
-            append_chain_event(
-                metadata,
-                event_type="MISSION_INTEGRATION_TESTS_GENERATED",
-                agent_id="AGENT-10-TESTER",
-                details={
-                    "test_filename": integration_tests.get("test_filename"),
-                    "test_case_count": len(integration_tests.get("test_cases") or []),
-                    "framework": integration_tests.get("framework"),
-                    "source": integration_tests.get("source"),
-                    "when": "before_runtime_qc",
-                },
-            )
-
-    manifest = metadata.get("testdata_manifest")
-    if not isinstance(manifest, dict):
-        manifest = await generate_testdata_manifest(
-            mission_id=mission.mission_id,
-            generated_output=generated_output,
-            integration_tests=metadata.get("integration_tests")
-            if isinstance(metadata.get("integration_tests"), dict)
-            else None,
-            mission_contract=metadata.get("mission_contract")
-            if isinstance(metadata.get("mission_contract"), dict)
-            else {},
-            language=target_language,
-            settings=settings,
-        )
-        metadata["testdata_manifest"] = manifest
-        append_chain_event(
-            metadata,
-            event_type="MISSION_TESTDATA_MANIFEST_READY",
-            agent_id="AGENT-40-TESTDATA",
-            details={
-                "base_image": manifest.get("base_image"),
-                "timeout_seconds": manifest.get("timeout_seconds"),
-                "synthetic_input_count": len(manifest.get("synthetic_inputs") or []),
-                "source": manifest.get("source"),
-            },
-        )
-        try:
-            await asyncio.to_thread(
-                _pkg().storage.insert_testdata_manifest,
-                settings,
-                mission.mission_id,
-                manifest,
-            )
-        except Exception as exc:
-            LOGGER.warning(
-                "failed to persist testdata manifest for %s: %s",
-                mission.mission_id,
-                exc,
-            )
-
-    await _ensure_workspace_dependencies_provisioned(
-        metadata=metadata,
-        generated_output=generated_output,
-        manifest=manifest,
-        mission_id=mission.mission_id,
-        target_language=target_language,
-        settings=settings,
-    )
-
-    execution = await run_runtime_qc(
-        mission_id=mission.mission_id,
-        generated_output=generated_output,
-        testdata_manifest=manifest,
-        integration_tests=metadata.get("integration_tests")
-        if isinstance(metadata.get("integration_tests"), dict)
-        else None,
-        language=target_language,
-        settings=settings,
-    )
-    execution = await _retry_with_corrected_tests(
-        mission=mission,
-        metadata=metadata,
-        generated_output=generated_output,
-        manifest=manifest,
-        execution=execution,
-        target_language=target_language,
-        settings=settings,
-    )
-    enforcement_enabled = _setting_bool(settings, "rqca_enforcement_enabled", False)
-    preservation_report = await _evaluate_workspace_preservation(
-        metadata=metadata,
-        settings=settings,
-        enforcement_enabled=enforcement_enabled,
-    )
-    if (
-        isinstance(preservation_report, dict)
-        and preservation_report.get("verdict") == "REGRESSED"
-        and execution.get("verdict") != "FAIL"
-    ):
-        execution = {
-            **execution,
-            "verdict": "FAIL",
-            "exit_code": preservation_report.get("exit_code") or 1,
-            "stderr_preview": (
-                f"Baseline regression in: {', '.join(preservation_report.get('regressed_tests') or [])}\n"
-                + str(preservation_report.get("stderr_preview") or preservation_report.get("stdout_preview") or "")
-            )[:4000],
-        }
-    if (
-        execution.get("verdict") == "FAIL"
-        and not metadata.get("runtime_qc_repair_attempted")
-        and isinstance(generated_output, dict)
-        and str(generated_output.get("generated_code") or "").strip()
-    ):
-        metadata, generated_output, execution, preservation_report = (
-            await _run_runtime_qc_repair_loop(
-                app=app,
-                settings=settings,
-                mission=mission,
-                metadata=metadata,
-                generated_output=generated_output,
-                manifest=manifest,
-                execution=execution,
-                preservation_report=preservation_report,
-                target_language=target_language,
-                enforcement_enabled=enforcement_enabled,
-            )
-        )
-
-    qc_assessment = await generate_rqca_assessment(
-        mission_id=mission.mission_id,
-        execution_result=execution,
-        mission_contract=metadata.get("mission_contract")
-        if isinstance(metadata.get("mission_contract"), dict)
-        else {},
-        language=target_language,
-        integration_tests=metadata.get("integration_tests")
-        if isinstance(metadata.get("integration_tests"), dict)
-        else None,
-    )
-    runtime_qc_report = {
+    metadata: dict[str, Any],
+    execution: dict[str, Any],
+    qc_assessment: dict[str, Any],
+    preservation_report: dict[str, Any] | None,
+) -> dict[str, Any]:
+    runtime_qc_report: dict[str, Any] = {
         **execution,
         "qc_assessment": qc_assessment,
         "harness_version": RQCA_HARNESS_VERSION,
@@ -468,47 +293,22 @@ async def _prepare_runtime_qc(
         },
         content_hash_source=runtime_qc_report,
     )
-    updated = await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata,
-        settings,
-        mission.mission_id,
-        metadata,
-    )
-    preservation_blocked = bool(
-        enforcement_enabled and _preservation_blocks(preservation_report)
-    )
-    spend_state, spend_changed = await _refresh_spend_cap_state(
-        settings=settings,
-        mission_id=mission.mission_id,
-        metadata=metadata,
-    )
-    if spend_changed:
-        updated = await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission.mission_id,
-            metadata,
-        )
-    _ready, blocked, spend_paused = _evaluate_runtime_qc_gate(
-        enforcement_enabled=enforcement_enabled,
-        qc_verdict=qc_assessment.get("qc_verdict"),
-        preservation_report=preservation_report,
-        spend_state=spend_state,
-        spend_cap_hit=metadata.get("spend_cap_hit") is True,
-    )
-    if spend_paused:
-        return updated or mission, False, runtime_qc_report
-    if blocked:
-        updated = await _build_and_persist_qc_escalation(
-            settings=settings,
-            mission=mission,
-            updated=updated,
-            metadata=metadata,
-            generated_output=generated_output,
-            execution=execution,
-            preservation_report=preservation_report,
-            preservation_blocked=preservation_blocked,
-        )
+    return runtime_qc_report
+
+
+async def _run_post_runtime_qc_subgates(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    updated: Any,
+    metadata: dict[str, Any],
+    generated_output: Any,
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    target_language: str,
+    blocked: bool,
+) -> tuple[Any, bool, bool, bool]:
     security_blocked = False
     build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
     if (
@@ -567,7 +367,6 @@ async def _prepare_runtime_qc(
         execution=execution,
         target_language=target_language,
     )
-
     updated, validation_blocked = await _run_postbuild_expanded_roles(
         app=app,
         settings=settings,
@@ -578,12 +377,279 @@ async def _prepare_runtime_qc(
         build_tier=build_tier,
         target_language=target_language,
     )
+    return updated, security_blocked, visual_blocked, validation_blocked
 
+
+async def _ensure_integration_tests_before_qc(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+) -> None:
+    if isinstance(metadata.get("integration_tests"), dict):
+        return
+    integration_tests = await generate_integration_tests(
+        mission_id=mission.mission_id,
+        mission_context=_mission_context(mission, metadata),
+        generated_output=generated_output,
+        mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+    )
+    metadata["integration_tests"] = integration_tests
+    if not _chain_event_exists(metadata, "MISSION_INTEGRATION_TESTS_GENERATED"):
+        append_chain_event(
+            metadata,
+            event_type="MISSION_INTEGRATION_TESTS_GENERATED",
+            agent_id="AGENT-10-TESTER",
+            details={
+                "test_filename": integration_tests.get("test_filename"),
+                "test_case_count": len(integration_tests.get("test_cases") or []),
+                "framework": integration_tests.get("framework"),
+                "source": integration_tests.get("source"),
+                "when": "before_runtime_qc",
+            },
+        )
+
+
+def _runtime_qc_unavailable_reason(
+    settings: Any, mission: Any, generated_output: dict[str, Any]
+) -> str | None:
+    from ..rqca_agent import _LANGUAGE_RUNTIMES  # noqa: PLC0415
+
+    qc_language = str(
+        mission.requested_target_language or generated_output.get("language") or ""
+    ).strip().lower()
+    if (
+        not bool(getattr(settings, "testdata_agent_enabled", False))
+        and qc_language not in _LANGUAGE_RUNTIMES
+        and not bool(getattr(settings, "rqca_agent_enabled", False))
+    ):
+        return f"TESTDATA disabled and no known runtime for {qc_language or 'unknown'}"
+    return None
+
+
+async def _prepare_runtime_qc(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+) -> tuple[Any, bool, dict[str, Any]]:
+    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    cached_report = metadata.get("runtime_qc_report")
+    if isinstance(cached_report, dict) and not cached_report.get("skipped"):
+        cached_result = await _handle_cached_runtime_qc(
+            settings=settings, mission=mission, metadata=metadata, cached_report=cached_report
+        )
+        if cached_result is not None:
+            return cached_result
+
+    generated_output = metadata.get("generated_output")
+    if not isinstance(generated_output, dict):
+        return await _persist_runtime_qc_skip(
+            settings=settings, mission=mission, metadata=metadata, reason="no generated output"
+        )
+    skip_reason = _runtime_qc_unavailable_reason(settings, mission, generated_output)
+    if skip_reason is not None:
+        return await _persist_runtime_qc_skip(
+            settings=settings, mission=mission, metadata=metadata, reason=skip_reason
+        )
+    target_language = mission.requested_target_language or str(
+        generated_output.get("language") or "python"
+    )
+    _register_runtime_spend_policy(mission.mission_id, metadata)
+
+    if not bool(getattr(settings, "rqca_agent_enabled", False)):
+        if bool(getattr(settings, "testdata_agent_enabled", False)):
+            await _ensure_testdata_manifest(
+                settings=settings,
+                mission=mission,
+                metadata=metadata,
+                generated_output=generated_output,
+                target_language=target_language,
+            )
+        return await _persist_runtime_qc_skip(
+            settings=settings, mission=mission, metadata=metadata, reason="RQCA disabled"
+        )
+
+    await _ensure_integration_tests_before_qc(
+        mission=mission, metadata=metadata, generated_output=generated_output
+    )
+    manifest = await _ensure_testdata_manifest(
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        target_language=target_language,
+    )
+    await _ensure_workspace_dependencies_provisioned(
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        mission_id=mission.mission_id,
+        target_language=target_language,
+        settings=settings,
+    )
+    raw_tests = metadata.get("integration_tests")
+    execution = await run_runtime_qc(
+        mission_id=mission.mission_id,
+        generated_output=generated_output,
+        testdata_manifest=manifest,
+        integration_tests=raw_tests if isinstance(raw_tests, dict) else None,
+        language=target_language,
+        settings=settings,
+    )
+    execution = await _retry_with_corrected_tests(
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        target_language=target_language,
+        settings=settings,
+    )
+    enforcement_enabled = _setting_bool(settings, "rqca_enforcement_enabled", False)
+    preservation_report = await _evaluate_workspace_preservation(
+        metadata=metadata, settings=settings, enforcement_enabled=enforcement_enabled
+    )
+    execution = _apply_preservation_regression(execution, preservation_report)
+    if (
+        execution.get("verdict") == "FAIL"
+        and not metadata.get("runtime_qc_repair_attempted")
+        and str(generated_output.get("generated_code") or "").strip()
+    ):
+        metadata, generated_output, execution, preservation_report = (
+            await _run_runtime_qc_repair_loop(
+                app=app,
+                settings=settings,
+                mission=mission,
+                metadata=metadata,
+                generated_output=generated_output,
+                manifest=manifest,
+                execution=execution,
+                preservation_report=preservation_report,
+                target_language=target_language,
+                enforcement_enabled=enforcement_enabled,
+            )
+        )
+
+    return await _finalize_runtime_qc_evaluation(
+        app=app,
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        preservation_report=preservation_report,
+        target_language=target_language,
+        enforcement_enabled=enforcement_enabled,
+    )
+
+
+async def _finalize_runtime_qc_evaluation(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    generated_output: Any,
+    manifest: dict[str, Any],
+    execution: dict[str, Any],
+    preservation_report: dict[str, Any] | None,
+    target_language: str,
+    enforcement_enabled: bool,
+) -> tuple[Any, bool, dict[str, Any]]:
+    raw_tests_after = metadata.get("integration_tests")
+    qc_assessment = await generate_rqca_assessment(
+        mission_id=mission.mission_id,
+        execution_result=execution,
+        mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+        language=target_language,
+        integration_tests=raw_tests_after if isinstance(raw_tests_after, dict) else None,
+    )
+    runtime_qc_report = await _persist_runtime_qc_report_and_audit(
+        app=app,
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        execution=execution,
+        qc_assessment=qc_assessment,
+        preservation_report=preservation_report,
+    )
+    updated = await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+    )
+    preservation_blocked = bool(enforcement_enabled and _preservation_blocks(preservation_report))
+    spend_state, spend_changed = await _refresh_spend_cap_state(
+        settings=settings, mission_id=mission.mission_id, metadata=metadata
+    )
+    if spend_changed:
+        updated = await asyncio.to_thread(
+            _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+        )
+    _ready, blocked, spend_paused = _evaluate_runtime_qc_gate(
+        enforcement_enabled=enforcement_enabled,
+        qc_verdict=qc_assessment.get("qc_verdict"),
+        preservation_report=preservation_report,
+        spend_state=spend_state,
+        spend_cap_hit=metadata.get("spend_cap_hit") is True,
+    )
+    if spend_paused:
+        return updated or mission, False, runtime_qc_report
+    if blocked:
+        updated = await _build_and_persist_qc_escalation(
+            settings=settings,
+            mission=mission,
+            updated=updated,
+            metadata=metadata,
+            generated_output=generated_output,
+            execution=execution,
+            preservation_report=preservation_report,
+            preservation_blocked=preservation_blocked,
+        )
+    updated, security_blocked, visual_blocked, validation_blocked = (
+        await _run_post_runtime_qc_subgates(
+            app=app,
+            settings=settings,
+            mission=mission,
+            updated=updated,
+            metadata=metadata,
+            generated_output=generated_output,
+            manifest=manifest,
+            execution=execution,
+            target_language=target_language,
+            blocked=blocked,
+        )
+    )
     return (
         updated or mission,
         not (blocked or security_blocked or visual_blocked or validation_blocked),
         runtime_qc_report,
     )
+
+
+def _apply_preservation_regression(
+    execution: dict[str, Any],
+    preservation_report: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not (
+        isinstance(preservation_report, dict)
+        and preservation_report.get("verdict") == "REGRESSED"
+        and execution.get("verdict") != "FAIL"
+    ):
+        return execution
+    return {
+        **execution,
+        "verdict": "FAIL",
+        "exit_code": preservation_report.get("exit_code") or 1,
+        "stderr_preview": (
+            f"Baseline regression in: {', '.join(preservation_report.get('regressed_tests') or [])}\n"
+            + str(
+                preservation_report.get("stderr_preview")
+                or preservation_report.get("stdout_preview")
+                or ""
+            )
+        )[:4000],
+    }
 
 
 def _verify_rir_module_signatures(mission_id: str) -> None:
@@ -653,6 +719,93 @@ async def _send_beta_production_result(
         )
 
 
+async def _sort_pod_standards_by_neo4j(
+    settings: Any, mission_id: str, pod_group_standards: dict[str, Any]
+) -> dict[str, Any]:
+    if not (settings.neo4j_enabled and pod_group_standards):
+        return pod_group_standards
+    try:
+        from .. import neo4j_store as _neo4j
+
+        graph_nodes = await asyncio.to_thread(
+            _neo4j.list_logicnodes_by_depth, settings, mission_id, 2000
+        )
+        if not graph_nodes:
+            return pod_group_standards
+        ordered: dict[str, Any] = {}
+        for node in graph_nodes:
+            nid = node["node_id"]
+            if nid in pod_group_standards:
+                ordered[nid] = pod_group_standards[nid]
+        for nid, val in pod_group_standards.items():
+            ordered.setdefault(nid, val)
+        return ordered
+    except Exception as neo_exc:
+        LOGGER.warning("v2: neo4j depth sort skipped for %s: %s", mission_id, neo_exc)
+        return pod_group_standards
+
+
+async def _maybe_run_fusion_codegen(
+    *,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    mission_contract: dict[str, Any],
+    master_stream: dict[str, Any],
+) -> None:
+    output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
+    if not (
+        output_mode != "ANALYZE_ONLY"
+        and master_stream.get("ready_for_codegen")
+        and not build_artifact_support.mission_has_generated_output(metadata)
+    ):
+        return
+    specialist_agent_id = _validate_agent_id(
+        metadata.get("assigned_specialist_agent_id"),
+        fallback=resolve_specialist_agent_id(mission.requested_target_language),
+    )
+    try:
+        generated_output = await _pkg().generate_code_from_contract(
+            mission_context={
+                **_mission_context(mission, metadata),
+                "mission_contract": mission_contract,
+                "specialist_plan": metadata.get("specialist_plan") or {},
+                "master_logic_stream": master_stream,
+            },
+            specialist_agent_id=specialist_agent_id,
+            mission_contract=mission_contract,
+            logicnodes=master_stream.get("master_logic_stream") or [],
+            target_language=mission.requested_target_language or "python",
+        )
+        metadata["generated_output"] = generated_output
+        from ..workspace import sync_generated_output_to_workspace
+
+        await asyncio.to_thread(
+            sync_generated_output_to_workspace,
+            mission.mission_id,
+            metadata,
+            generated_output,
+            commit_message=f"mission {mission.mission_id}: fusion codegen",
+            settings=settings,
+        )
+        beta_pod_manager = _validate_agent_id(
+            metadata.get("assigned_pod_manager_agent_id"),
+            fallback=resolve_pod_manager_agent_id(mission.requested_target_language),
+        )
+        await _send_beta_production_result(
+            settings=settings,
+            mission_id=mission.mission_id,
+            specialist_agent_id=generated_output.get("specialist_agent_id", specialist_agent_id),
+            pod_manager_agent_id=beta_pod_manager,
+            logicnode_id=f"ln-{mission.mission_id}-fused",
+            confidence_score=0.0,
+            source_language=str(generated_output.get("language") or "python"),
+            payload={"unified_node_count": master_stream.get("total_unified_nodes")},
+        )
+    except Exception as exc:
+        LOGGER.warning("v2: fusion codegen failed for mission %s: %s", mission.mission_id, exc)
+
+
 async def _prepare_fusion(
     *,
     app: Any,
@@ -662,38 +815,14 @@ async def _prepare_fusion(
     mission: Any,
 ) -> Any:
     """Phase 9: CEO Logic Folding — fuse pod Group Standards into Master Logic Stream."""
+    del app, validator, emit_state_event_fn
     metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
-
     pod_group_standards = metadata.get("pod_group_standards") or {}
     mission_contract = metadata.get("mission_contract") or {}
-
     _verify_rir_module_signatures(mission.mission_id)
-
-    if settings.neo4j_enabled and pod_group_standards:
-        try:
-            from .. import neo4j_store as _neo4j
-
-            graph_nodes = await asyncio.to_thread(
-                _neo4j.list_logicnodes_by_depth,
-                settings,
-                mission.mission_id,
-                2000,
-            )
-            if graph_nodes:
-                depth_order = [n["node_id"] for n in graph_nodes]
-                ordered: dict[str, Any] = {}
-                for nid in depth_order:
-                    if nid in pod_group_standards:
-                        ordered[nid] = pod_group_standards[nid]
-                for nid, val in pod_group_standards.items():
-                    if nid not in ordered:
-                        ordered[nid] = val
-                pod_group_standards = ordered
-        except Exception as neo_exc:
-            LOGGER.warning(
-                "v2: neo4j depth sort skipped for %s: %s", mission.mission_id, neo_exc
-            )
-
+    pod_group_standards = await _sort_pod_standards_by_neo4j(
+        settings, mission.mission_id, pod_group_standards
+    )
     try:
         master_stream = await _pkg().generate_master_logic_stream(
             pod_group_standards=pod_group_standards,
@@ -711,60 +840,13 @@ async def _prepare_fusion(
         }
 
     metadata["master_logic_stream"] = master_stream
-
-    output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
-    if (
-        output_mode != "ANALYZE_ONLY"
-        and master_stream.get("ready_for_codegen")
-        and not build_artifact_support.mission_has_generated_output(metadata)
-    ):
-        specialist_agent_id = _validate_agent_id(
-            metadata.get("assigned_specialist_agent_id"),
-            fallback=resolve_specialist_agent_id(mission.requested_target_language),
-        )
-        try:
-            generated_output = await _pkg().generate_code_from_contract(
-                mission_context={
-                    **_mission_context(mission, metadata),
-                    "mission_contract": mission_contract,
-                    "specialist_plan": metadata.get("specialist_plan") or {},
-                    "master_logic_stream": master_stream,
-                },
-                specialist_agent_id=specialist_agent_id,
-                mission_contract=mission_contract,
-                logicnodes=master_stream.get("master_logic_stream") or [],
-                target_language=mission.requested_target_language or "python",
-            )
-            metadata["generated_output"] = generated_output
-            from ..workspace import sync_generated_output_to_workspace
-
-            await asyncio.to_thread(
-                sync_generated_output_to_workspace,
-                mission.mission_id,
-                metadata,
-                generated_output,
-                commit_message=f"mission {mission.mission_id}: fusion codegen",
-                settings=settings,
-            )
-            beta_pod_manager = _validate_agent_id(
-                metadata.get("assigned_pod_manager_agent_id"),
-                fallback=resolve_pod_manager_agent_id(mission.requested_target_language),
-            )
-            await _send_beta_production_result(
-                settings=settings,
-                mission_id=mission.mission_id,
-                specialist_agent_id=generated_output.get(
-                    "specialist_agent_id", specialist_agent_id
-                ),
-                pod_manager_agent_id=beta_pod_manager,
-                logicnode_id=f"ln-{mission.mission_id}-fused",
-                confidence_score=0.0,
-                source_language=str(generated_output.get("language") or "python"),
-                payload={"unified_node_count": master_stream.get("total_unified_nodes")},
-            )
-        except Exception as exc:
-            LOGGER.warning("v2: fusion codegen failed for mission %s: %s", mission.mission_id, exc)
-
+    await _maybe_run_fusion_codegen(
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        mission_contract=mission_contract,
+        master_stream=master_stream,
+    )
     if not _chain_event_exists(metadata, "MISSION_LOGIC_FOLDED"):
         append_chain_event(
             metadata,
@@ -777,11 +859,7 @@ async def _prepare_fusion(
                 "source": master_stream.get("source"),
             },
         )
-
     updated = await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata,
-        settings,
-        mission.mission_id,
-        metadata,
+        _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
     )
     return updated or mission

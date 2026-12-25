@@ -294,6 +294,25 @@ def _normalize_pkg_token(raw_name: Any) -> set[str]:
     return {base, base.replace("_", "-"), base.replace("-", "_")}
 
 
+def _extract_manifest_package_names(fname: str, body: str) -> set[str]:
+    """Extract package names from a single manifest file body."""
+    names: set[str] = set()
+    if fname.endswith(".cabal"):
+        names.update(_normalize_pkg_token(fname[: -len(".cabal")]))
+        if name_match := re.search(r"(?im)^\s*name\s*:\s*([A-Za-z0-9_.-]+)", body):
+            names.update(_normalize_pkg_token(name_match.group(1)))
+    elif fname == "package.yaml":
+        if name_match := re.search(r"(?im)^\s*name\s*:\s*[\"']?([A-Za-z0-9_.-]+)", body):
+            names.update(_normalize_pkg_token(name_match.group(1)))
+    elif fname in {"cargo.toml", "pyproject.toml"}:
+        if name_match := re.search(r'(?im)^\s*name\s*=\s*["\']([A-Za-z0-9_.-]+)["\']', body):
+            names.update(_normalize_pkg_token(name_match.group(1)))
+    elif fname == "package.json":
+        if name_match := re.search(r'"name"\s*:\s*"([^"]+)"', body):
+            names.update(_normalize_pkg_token(name_match.group(1)))
+    return names
+
+
 def local_bundle_package_names(bundle_text: str) -> set[str]:
     """Extract self-declared package names from manifests inside a source bundle."""
     text = str(bundle_text or "")
@@ -306,21 +325,7 @@ def local_bundle_package_names(bundle_text: str) -> set[str]:
         fname = path.rsplit("/", 1)[-1].lower()
         start = match.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
-        body = text[start:end]
-        if fname.endswith(".cabal"):
-            stem = fname[: -len(".cabal")]
-            names.update(_normalize_pkg_token(stem))
-            if name_match := re.search(r"(?im)^\s*name\s*:\s*([A-Za-z0-9_.-]+)", body):
-                names.update(_normalize_pkg_token(name_match.group(1)))
-        elif fname == "package.yaml":
-            if name_match := re.search(r"(?im)^\s*name\s*:\s*[\"']?([A-Za-z0-9_.-]+)", body):
-                names.update(_normalize_pkg_token(name_match.group(1)))
-        elif fname in {"cargo.toml", "pyproject.toml"}:
-            if name_match := re.search(r'(?im)^\s*name\s*=\s*["\']([A-Za-z0-9_.-]+)["\']', body):
-                names.update(_normalize_pkg_token(name_match.group(1)))
-        elif fname == "package.json":
-            if name_match := re.search(r'"name"\s*:\s*"([^"]+)"', body):
-                names.update(_normalize_pkg_token(name_match.group(1)))
+        names.update(_extract_manifest_package_names(fname, text[start:end]))
     return names
 
 
@@ -378,6 +383,27 @@ def _split_test_dependencies(
     return runtime, test_only
 
 
+def _norm_pkg_keys(raw_name: Any) -> set[str]:
+    s = str(raw_name or "").strip().lower()
+    if not s:
+        return set()
+    base = s.split("==")[0].split(">=")[0].split("<=")[0].split("[")[0].strip()
+    return {s, base, base.replace("_", "-"), base.replace("-", "_")}
+
+
+def _record_manifest_pkg(
+    pkg: Mapping[str, Any], provisioned: set[str], reasons: dict[str, str]
+) -> None:
+    name = pkg.get("name")
+    status = str(pkg.get("status") or "").strip().lower()
+    reason = str(pkg.get("reason") or status or "not_in_registry").strip()
+    if status == "provisioned":
+        provisioned.update(_norm_pkg_keys(name))
+        return
+    for key in _norm_pkg_keys(name):
+        reasons.setdefault(key, reason)
+
+
 def _provisioned_package_index(
     provisioning_manifest: Mapping[str, Any] | None,
 ) -> tuple[set[str], dict[str, str]]:
@@ -386,31 +412,15 @@ def _provisioned_package_index(
         return set(), {}
     provisioned: set[str] = set()
     reasons: dict[str, str] = {}
-
-    def _norm_keys(raw_name: Any) -> set[str]:
-        s = str(raw_name or "").strip().lower()
-        if not s:
-            return set()
-        base = s.split("==")[0].split(">=")[0].split("<=")[0].split("[")[0].strip()
-        return {s, base, base.replace("_", "-"), base.replace("-", "_")}
-
     for raw in provisioning_manifest.get("provisioned_packages") or []:
-        provisioned.update(_norm_keys(raw))
+        provisioned.update(_norm_pkg_keys(raw))
     for pkg in provisioning_manifest.get("packages") or []:
-        if not isinstance(pkg, Mapping):
-            continue
-        name = pkg.get("name")
-        status = str(pkg.get("status") or "").strip().lower()
-        reason = str(pkg.get("reason") or status or "not_in_registry").strip()
-        if status == "provisioned":
-            provisioned.update(_norm_keys(name))
-        else:
-            for key in _norm_keys(name):
-                reasons.setdefault(key, reason)
+        if isinstance(pkg, Mapping):
+            _record_manifest_pkg(pkg, provisioned, reasons)
     raw_reasons = provisioning_manifest.get("unmet_reasons")
     if isinstance(raw_reasons, Mapping):
         for k, v in raw_reasons.items():
-            for key in _norm_keys(k):
+            for key in _norm_pkg_keys(k):
                 reasons.setdefault(key, str(v or "not_in_registry"))
     return provisioned, reasons
 
@@ -448,6 +458,44 @@ def classify_unmet_dependencies(
     return result
 
 
+_JVM_STDLIB_PREFIXES: dict[str, tuple[str, ...]] = {
+    "kotlin": ("org.jetbrains.kotlin:kotlin-stdlib", "kotlin-stdlib"),
+    "scala": (
+        "org.scala-lang:scala-library",
+        "org.scala-lang:scala3-library",
+        "scala-library",
+        "scala3-library",
+    ),
+}
+
+
+def _filter_provisioned_deps(
+    names: list[str], provisioning_manifest: Mapping[str, Any] | None
+) -> list[str]:
+    provisioned, _ = _provisioned_package_index(provisioning_manifest)
+    if not provisioned:
+        return names
+    return [
+        n
+        for n in names
+        if n.lower() not in provisioned
+        and n.split("==")[0].split("[")[0].strip().lower() not in provisioned
+        and n.split("==")[0].split("[")[0].strip().lower().replace("_", "-") not in provisioned
+    ]
+
+
+def _unmet_by_prefix(normalized: str, names: list[str], prefixes: Any) -> list[str]:
+    jvm_prefixes = _JVM_STDLIB_PREFIXES.get(normalized, ())
+    unmet: list[str] = []
+    for name in names:
+        if jvm_prefixes and name.strip().lower().startswith(jvm_prefixes):
+            continue
+        first = name.split(".")[0].split("/")[0].split("::")[0].lower()
+        if first not in prefixes:
+            unmet.append(name)
+    return unmet
+
+
 def _unmet_dependencies(
     language: str,
     dependencies: Any,
@@ -465,65 +513,21 @@ def _unmet_dependencies(
     dependency as unmet.
     """
     names = [str(d).strip() for d in dependencies or [] if str(d).strip()]
+    names = _filter_provisioned_deps(names, provisioning_manifest) if names else []
     if not names:
         return []
-    provisioned, _ = _provisioned_package_index(provisioning_manifest)
-    if provisioned:
-        names = [
-            n
-            for n in names
-            if n.lower() not in provisioned
-            and n.split("==")[0].split("[")[0].strip().lower() not in provisioned
-            and n.split("==")[0].split("[")[0].strip().lower().replace("_", "-") not in provisioned
-        ]
-        if not names:
-            return []
     normalized = str(language or "").strip().lower()
-
     if normalized == "python":
         import sys  # noqa: PLC0415
 
-        stdlib = getattr(sys, "stdlib_module_names", frozenset())
-        return [
-            n
-            for n in names
-            if n.split(".")[0].split("[")[0].lower() not in {m.lower() for m in stdlib}
-        ]
-
+        stdlib: frozenset[str] = frozenset(getattr(sys, "stdlib_module_names", frozenset()))
+        lower_stdlib = {m.lower() for m in stdlib}
+        return [n for n in names if n.split(".")[0].split("[")[0].lower() not in lower_stdlib]
     if normalized == "go":
-        # A Go import path is external exactly when its first segment is a host
-        # name: "github.com/x/y" versus "unicode/utf8".
         return [n for n in names if "." in n.split("/")[0]]
-
     if normalized in {"javascript", "typescript"}:
-        return [
-            n
-            for n in names
-            if n.split("/")[0].removeprefix("node:") not in _NODE_BUILTIN_MODULES
-        ]
-
+        return [n for n in names if n.split("/")[0].removeprefix("node:") not in _NODE_BUILTIN_MODULES]
     prefixes = _STDLIB_PREFIXES.get(normalized)
     if prefixes is not None:
-        unmet: list[str] = []
-        for name in names:
-            raw_lower = name.strip().lower()
-            if normalized == "kotlin" and raw_lower.startswith(
-                ("org.jetbrains.kotlin:kotlin-stdlib", "kotlin-stdlib")
-            ):
-                continue
-            if normalized == "scala" and raw_lower.startswith(
-                (
-                    "org.scala-lang:scala-library",
-                    "org.scala-lang:scala3-library",
-                    "scala-library",
-                    "scala3-library",
-                )
-            ):
-                continue
-            first = name.split(".")[0].split("/")[0].split("::")[0].lower()
-            if first not in prefixes:
-                unmet.append(name)
-        return unmet
-
-    # Unknown language with a declared dependency list: do not execute.
+        return _unmet_by_prefix(normalized, names, prefixes)
     return list(names)

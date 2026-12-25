@@ -276,6 +276,61 @@ _TYPE_SAMPLES: dict[str, dict[str, Any]] = {
 }
 
 
+_WRAPPER_PREFIXES = (
+    "optional[",
+    "optional<",
+    "option<",
+    "promise<",
+    "task<",
+    "future<",
+    "maybe ",
+    "io ",
+)
+_GENERIC_CONTAINER_PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "list",
+        (
+            "list[", "sequence[", "iterable[",
+            "list<", "arraylist<", "ienumerable<", "vec<", "std::vector<", "array<",
+            "vector{", "array{",
+        ),
+    ),
+    (
+        "dict",
+        ("dict[", "mapping[", "map<", "hashmap<", "dictionary<", "std::map<", "dict{"),
+    ),
+    (
+        "set",
+        ("set[", "set<", "hashset<", "iset<", "set{"),
+    ),
+)
+
+
+def _normalize_sample_type_name(raw_type: str) -> str:
+    normalized = raw_type.strip().lower()
+    if not normalized:
+        return ""
+    if normalized != "&str" and normalized.startswith("&"):
+        normalized = normalized.lstrip("&").removeprefix("mut ").strip()
+    if (
+        (normalized.startswith("[") and normalized.endswith("]"))
+        or normalized.endswith("[]")
+        or normalized.startswith("[]")
+    ):
+        return "list"
+    for prefix in _WRAPPER_PREFIXES:
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix) :].rstrip("]>").strip()
+            break
+    for canonical, prefixes in _GENERIC_CONTAINER_PREFIXES:
+        if normalized.startswith(prefixes):
+            return canonical
+    for sep in ("[", "<", "{"):
+        if sep in normalized:
+            return normalized.split(sep, 1)[0].strip()
+    return normalized
+
+
 def _sample_value_for_type(type_name: str, case: str) -> Any:
     """Return a concrete sample value for *type_name*, or ``_NO_SAMPLE``.
 
@@ -284,62 +339,9 @@ def _sample_value_for_type(type_name: str, case: str) -> Any:
     user-defined class yields no sample. Guessing a value for an unknown type
     would produce a vector that fails for reasons unrelated to the code under test.
     """
-    normalized = str(type_name or "").strip().lower()
-    if not normalized:
-        return _NO_SAMPLE
-
-    # Strip Rust/C++ references (`&mut Vec<i32>`, `&[u8]`) except `&str`.
-    if normalized != "&str" and normalized.startswith("&"):
-        normalized = normalized.lstrip("&").removeprefix("mut ").strip()
-
-    # Bracket notations must be recognised BEFORE generic parameters are
-    # stripped: splitting "[int]" on "[" yields an empty string, which silently
-    # dropped every Haskell list type (`[Int]`) and Go slice (`[]string`).
-    if (
-        (normalized.startswith("[") and normalized.endswith("]"))
-        or normalized.endswith("[]")
-        or normalized.startswith("[]")
-    ):
-        normalized = "list"
-    else:
-        # Strip Optional/Maybe/Option/Promise/Task wrappers, then collapse generic containers.
-        for prefix in (
-            "optional[",
-            "optional<",
-            "option<",
-            "promise<",
-            "task<",
-            "future<",
-            "maybe ",
-            "io ",
-        ):
-            if normalized.startswith(prefix):
-                normalized = normalized[len(prefix) :].rstrip("]>").strip()
-                break
-        if normalized.startswith(
-            (
-                "list[", "sequence[", "iterable[",
-                "list<", "arraylist<", "ienumerable<", "vec<", "std::vector<", "array<",
-                "vector{", "array{",
-            )
-        ):
-            normalized = "list"
-        elif normalized.startswith(
-            ("dict[", "mapping[", "map<", "hashmap<", "dictionary<", "std::map<", "dict{")
-        ):
-            normalized = "dict"
-        elif normalized.startswith(("set[", "set<", "hashset<", "iset<", "set{")):
-            normalized = "set"
-        else:
-            for sep in ("[", "<", "{"):
-                if sep in normalized:
-                    normalized = normalized.split(sep, 1)[0].strip()
-                    break
-
-    samples = _TYPE_SAMPLES.get(normalized)
-    if samples is None:
-        return _NO_SAMPLE
-    return samples.get(case, _NO_SAMPLE)
+    normalized = _normalize_sample_type_name(str(type_name or ""))
+    samples = _TYPE_SAMPLES.get(normalized) if normalized else None
+    return samples.get(case, _NO_SAMPLE) if samples is not None else _NO_SAMPLE
 
 
 def build_refined_ir_module(

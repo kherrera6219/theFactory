@@ -168,10 +168,11 @@ def test_s3_client_builds_boto_configuration(monkeypatch) -> None:
     botocore_config_module = ModuleType("botocore.config")
     botocore_config_module.Config = _FakeConfig
 
-    monkeypatch.setattr(object_store.importlib, "import_module", lambda name: {
-        "boto3": boto3_module,
-        "botocore.config": botocore_config_module,
-    }[name])
+    botocore_module = ModuleType("botocore")
+    botocore_module.config = botocore_config_module
+    monkeypatch.setitem(sys.modules, "boto3", boto3_module)
+    monkeypatch.setitem(sys.modules, "botocore", botocore_module)
+    monkeypatch.setitem(sys.modules, "botocore.config", botocore_config_module)
 
     client = object_store._s3_client(
         _settings(
@@ -188,10 +189,9 @@ def test_s3_client_builds_boto_configuration(monkeypatch) -> None:
 
 
 def test_s3_client_raises_when_boto_missing(monkeypatch) -> None:
-    def _import_module(_name: str):
-        raise ImportError("missing")
-
-    monkeypatch.setattr(object_store.importlib, "import_module", _import_module)
+    monkeypatch.setitem(sys.modules, "boto3", None)
+    monkeypatch.setitem(sys.modules, "botocore", None)
+    monkeypatch.setitem(sys.modules, "botocore.config", None)
 
     with pytest.raises(RuntimeError, match="boto3/botocore"):
         object_store._s3_client(_settings())

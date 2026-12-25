@@ -25,12 +25,16 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "S110", "S112", "TRY400", "PERF102"]
+select = ["E", "F", "I", "B", "C901", "S110", "S112", "TRY400", "PERF102"]
 ignore = ["E501"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["E402"]
-"scripts/**" = ["S110", "S112"]
+"tests/**" = ["E402", "C901"]
+"services/*/tests/**" = ["C901"]
+"scripts/**" = ["S110", "S112", "C901"]
 # Re-export façades: submodule symbols are intentionally surfaced on the
 # package namespace for backward-compatible imports and test monkeypatching.
 "services/orchestrator/orchestrator/llm_delegation/__init__.py" = ["F401"]

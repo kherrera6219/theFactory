@@ -9,7 +9,7 @@ from typing import Any
 
 from .models import AgentActionEventRecord
 from .settings import Settings
-from .storage_core import _json_to_dict, _json_to_list, _to_iso, get_connection
+from .storage_core import _json_to_dict, _json_to_list, _to_datetime, _to_iso, get_connection
 
 
 def upsert_agent_heartbeat(
@@ -517,15 +517,15 @@ def create_agent_action_event(
         span_id=span_id,
         correlation_id=correlation_id,
         parent_event_id=parent_event_id,
-        started_at=started_at,
-        ended_at=ended_at,
+        started_at=_to_datetime(started_at),
+        ended_at=_to_datetime(ended_at) if ended_at is not None else None,
         duration_ms=_event_duration_ms(started_at, ended_at),
         payload_summary=_normalize_payload_summary(payload_summary),
         content_sha256=content_sha256,
         blob_ref=blob_ref,
         prev_event_digest_sha256=None,
         event_digest_sha256="pending",
-        created_at=ended_at or started_at,
+        created_at=_to_datetime(ended_at or started_at),
     )
     return insert_agent_action_event(settings, record)
 

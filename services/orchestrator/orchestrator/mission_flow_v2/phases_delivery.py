@@ -15,7 +15,6 @@ this module and are resolved dynamically by the helper submodules.
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
@@ -68,7 +67,9 @@ def _pkg() -> Any:
     reaching the live call sites after the monolith was split into this
     package (issue #186).
     """
-    return importlib.import_module(__package__)
+    from .. import mission_flow_v2 as pkg
+
+    return pkg
 
 
 async def _send_omega_handoff(
@@ -268,45 +269,64 @@ async def _prepare_delivery_summary(
     return updated or mission
 
 
-async def _prepare_equivalence_report(
+async def _maybe_run_port_dual_equivalence(
     *,
-    app: Any,
-    settings: Any,
     mission: Any,
-) -> tuple[Any, bool, dict[str, Any]]:
-    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
-    if not mission_requires_equivalence(metadata):
-        return mission, True, {"skipped": True, "reason": "generated output not present"}
+    metadata: dict[str, Any],
+    settings: Any,
+    behavioural: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    is_port_mission = str(metadata.get("mission_type") or "").strip().upper() == "PORT"
+    dual_vectors = metadata.get("port_dual_vectors")
+    if not (
+        is_port_mission
+        and (behavioural is None or behavioural.get("status") == "skipped")
+        and isinstance(dual_vectors, list)
+        and dual_vectors
+        and str(metadata.get("source_code") or "").strip()
+    ):
+        return behavioural
+    from ..equivalence_execution import run_port_dual_equivalence
 
-    build_artifacts = await asyncio.to_thread(
-        _pkg().storage.list_build_artifacts,
-        settings,
-        mission.mission_id,
-        50,
+    gen_out = metadata.get("generated_output")
+    gen_dict = gen_out if isinstance(gen_out, dict) else {}
+    raw_aim = metadata.get("application_intelligence_map")
+    aim_dict = raw_aim if isinstance(raw_aim, dict) else {}
+    src_lang = str(
+        metadata.get("port_source_language") or aim_dict.get("primary_language") or "python"
     )
-    enforcement_enabled = _setting_bool(
-        settings,
-        "mission_equivalence_enforcement_enabled",
-        False,
+    src_filename = str(metadata.get("port_source_filename") or "main.py")
+    tgt_lang = str(
+        metadata.get("port_target_language")
+        or gen_dict.get("language")
+        or mission.requested_target_language
+        or "go"
     )
-    report = build_equivalence_report(
+    tgt_filename = str(gen_dict.get("filename") or "main.go")
+    dual_report = await run_port_dual_equivalence(
         mission_id=mission.mission_id,
-        requested_target_language=mission.requested_target_language,
-        metadata=metadata,
-        build_artifacts=build_artifacts,
-        enforcement_enabled=enforcement_enabled,
+        source_language=src_lang,
+        source_filename=src_filename,
+        source_code=str(metadata.get("source_code") or ""),
+        target_language=tgt_lang,
+        target_filename=tgt_filename,
+        target_code=str(gen_dict.get("generated_code") or ""),
+        vectors=dual_vectors,
+        docker_bin=str(getattr(settings, "docker_bin", "docker") or "docker"),
     )
+    return dual_report or behavioural
 
-    # UPG-51: behavioural equivalence, gated on the flag UPG-21 identified as
-    # dead. Default false => the report below is byte-identical to before this
-    # code existed. Failures here never raise: a verification step that can
-    # crash a mission is worse than one that reports it could not run.
+
+async def _evaluate_behavioural_equivalence_report(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    settings: Any,
+    report: dict[str, Any],
+) -> dict[str, Any]:
     behavioural: dict[str, Any] | None = None
     if _setting_bool(settings, "mission_equivalence_python_execution_enabled", False):
         behavioural = await _run_behavioural_equivalence(mission, metadata, settings)
-    # WQ7: a mission with no Refined-IR vectors (every BUILD_NEW) still has an
-    # oracle -- its approved contract. Runs whenever the Refined-IR path did
-    # not produce a verdict, so it never displaces real source-derived vectors.
     if (behavioural is None or behavioural.get("status") == "skipped") and _setting_bool(
         settings, "mission_equivalence_contract_oracle_enabled", False
     ):
@@ -318,75 +338,60 @@ async def _prepare_equivalence_report(
                     "reason": behavioural.get("reason"),
                 }
             behavioural = contract_report
-    # PORT dual-run equivalence: compare original source vs ported target outputs.
-    is_port_mission = str(metadata.get("mission_type") or "").strip().upper() == "PORT"
-    dual_vectors = metadata.get("port_dual_vectors")
-    if (
-        is_port_mission
-        and (behavioural is None or behavioural.get("status") == "skipped")
-        and isinstance(dual_vectors, list)
-        and dual_vectors
-        and str(metadata.get("source_code") or "").strip()
-    ):
-        from ..equivalence_execution import run_port_dual_equivalence
+    behavioural = await _maybe_run_port_dual_equivalence(
+        mission=mission, metadata=metadata, settings=settings, behavioural=behavioural
+    )
+    if not behavioural:
+        return report
+    mission_type_upper = str(metadata.get("mission_type") or "").strip().upper()
+    b_failed = str(behavioural.get("status") or "").strip().lower() == "failed"
+    enforce_behavioural = _setting_bool(
+        settings, "mission_behavioural_enforcement_enabled", False
+    ) or (mission_type_upper in {"PORT", "IMPORT_MODERNIZE"} and b_failed)
+    report = attach_behavioural_report(report, behavioural, enforce=enforce_behavioural)
+    if not _chain_event_exists(metadata, "MISSION_BEHAVIOURAL_EQUIVALENCE_RECORDED"):
+        append_chain_event(
+            metadata,
+            event_type="MISSION_BEHAVIOURAL_EQUIVALENCE_RECORDED",
+            agent_id="AGENT-10-TESTER",
+            details={
+                "status": behavioural.get("status"),
+                "verification_basis": behavioural.get("verification_basis", "refined_ir"),
+                "vectors_total": behavioural.get("equivalence_vectors_total", 0),
+                "vectors_passed": behavioural.get("equivalence_vectors_passed", 0),
+                "vectors_failed": behavioural.get("equivalence_vectors_failed", 0),
+                "reason": behavioural.get("reason"),
+            },
+        )
+    return report
 
-        gen_out = metadata.get("generated_output")
-        gen_dict = gen_out if isinstance(gen_out, dict) else {}
-        src_lang = str(
-            metadata.get("port_source_language")
-            or (metadata.get("application_intelligence_map") or {}).get("primary_language")
-            or "python"
-        )
-        src_filename = str(metadata.get("port_source_filename") or "main.py")
-        tgt_lang = str(
-            metadata.get("port_target_language")
-            or gen_dict.get("language")
-            or mission.requested_target_language
-            or "go"
-        )
-        tgt_filename = str(gen_dict.get("filename") or "main.go")
-        dual_report = await run_port_dual_equivalence(
-            mission_id=mission.mission_id,
-            source_language=src_lang,
-            source_filename=src_filename,
-            source_code=str(metadata.get("source_code") or ""),
-            target_language=tgt_lang,
-            target_filename=tgt_filename,
-            target_code=str(gen_dict.get("generated_code") or ""),
-            vectors=dual_vectors,
-            docker_bin=str(getattr(settings, "docker_bin", "docker") or "docker"),
-        )
-        if dual_report:
-            behavioural = dual_report
 
-    if behavioural:
-        mission_type_upper = str(metadata.get("mission_type") or "").strip().upper()
-        b_failed = str(behavioural.get("status") or "").strip().lower() == "failed"
-        enforce_behavioural = _setting_bool(
-            settings, "mission_behavioural_enforcement_enabled", False
-        ) or (mission_type_upper in {"PORT", "IMPORT_MODERNIZE"} and b_failed)
-        report = attach_behavioural_report(
-            report,
-            behavioural,
-            enforce=enforce_behavioural,
-        )
-        if not _chain_event_exists(metadata, "MISSION_BEHAVIOURAL_EQUIVALENCE_RECORDED"):
-            append_chain_event(
-                metadata,
-                event_type="MISSION_BEHAVIOURAL_EQUIVALENCE_RECORDED",
-                agent_id="AGENT-10-TESTER",
-                details={
-                    "status": behavioural.get("status"),
-                    "verification_basis": behavioural.get(
-                        "verification_basis", "refined_ir"
-                    ),
-                    "vectors_total": behavioural.get("equivalence_vectors_total", 0),
-                    "vectors_passed": behavioural.get("equivalence_vectors_passed", 0),
-                    "vectors_failed": behavioural.get("equivalence_vectors_failed", 0),
-                    "reason": behavioural.get("reason"),
-                },
-            )
+async def _prepare_equivalence_report(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+) -> tuple[Any, bool, dict[str, Any]]:
+    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    if not mission_requires_equivalence(metadata):
+        return mission, True, {"skipped": True, "reason": "generated output not present"}
 
+    build_artifacts = await asyncio.to_thread(
+        _pkg().storage.list_build_artifacts, settings, mission.mission_id, 50
+    )
+    enforcement_enabled = _setting_bool(
+        settings, "mission_equivalence_enforcement_enabled", False
+    )
+    report = build_equivalence_report(
+        mission_id=mission.mission_id,
+        requested_target_language=mission.requested_target_language,
+        metadata=metadata,
+        build_artifacts=build_artifacts,
+        enforcement_enabled=enforcement_enabled,
+    )
+    report = await _evaluate_behavioural_equivalence_report(
+        mission=mission, metadata=metadata, settings=settings, report=report
+    )
     metadata["equivalence_report"] = report
     event_type = (
         "MISSION_EQUIVALENCE_BLOCKED"
@@ -439,10 +444,7 @@ async def _prepare_equivalence_report(
         content_hash_source=report,
     )
     updated = await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata,
-        settings,
-        mission.mission_id,
-        metadata,
+        _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
     )
     return updated or mission, not bool(report.get("blocking")), report
 

@@ -46,6 +46,201 @@ def _detect_copyleft(text: str) -> list[str]:
     return hits
 
 
+def _append_copyleft_conflicts(
+    conflicts: list[dict[str, str]],
+    *,
+    path: str,
+    text: str,
+    reason_fn: Any,
+) -> None:
+    for hit in _detect_copyleft(text):
+        conflicts.append(
+            {
+                "file": path,
+                "license": hit,
+                "severity": "high",
+                "reason": reason_fn(hit),
+            }
+        )
+
+
+def _append_missing_license(
+    conflicts: list[dict[str, str]],
+    *,
+    path: str,
+    tier: str,
+    reason: str,
+) -> None:
+    if tier == "enterprise_grade":
+        conflicts.append(
+            {
+                "file": path,
+                "license": "MISSING",
+                "severity": "medium",
+                "reason": reason,
+            }
+        )
+
+
+def _scan_package_json(
+    path: str,
+    content: str,
+    tier: str,
+    declared_licenses: list[dict[str, str]],
+    conflicts: list[dict[str, str]],
+) -> None:
+    try:
+        parsed = json.loads(content)
+    except ValueError:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        return
+    lic = str(parsed.get("license") or "").strip()
+    if lic:
+        declared_licenses.append({"file": path, "license": lic})
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=lic,
+            reason_fn=lambda hit: f"Restrictive license '{hit}' declared in {path}",
+        )
+    else:
+        _append_missing_license(
+            conflicts,
+            path=path,
+            tier=tier,
+            reason=f"Missing license field in {path} (required for enterprise_grade)",
+        )
+    for dep_section in ("dependencies", "devDependencies"):
+        deps = parsed.get(dep_section)
+        if not isinstance(deps, dict):
+            continue
+        for dep_name, dep_ver in deps.items():
+            _append_copyleft_conflicts(
+                conflicts,
+                path=path,
+                text=f"{dep_name} {dep_ver}",
+                reason_fn=lambda hit, name=dep_name: (
+                    f"Potentially restrictive dependency '{name}' ({hit}) in {path}"
+                ),
+            )
+
+
+def _scan_toml_license(
+    path: str,
+    content: str,
+    pattern: str,
+    tier: str,
+    declared_licenses: list[dict[str, str]],
+    conflicts: list[dict[str, str]],
+) -> None:
+    match = re.search(pattern, content)
+    if match:
+        lic = next((g for g in match.groups() if g), "").strip()
+        declared_licenses.append({"file": path, "license": lic})
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=lic,
+            reason_fn=lambda hit: f"Restrictive license '{hit}' declared in {path}",
+        )
+    else:
+        _append_missing_license(
+            conflicts,
+            path=path,
+            tier=tier,
+            reason=f"Missing license field in {path} (required for enterprise_grade)",
+        )
+
+
+def _scan_pom_xml(
+    path: str,
+    content: str,
+    tier: str,
+    declared_licenses: list[dict[str, str]],
+    conflicts: list[dict[str, str]],
+) -> None:
+    lic_matches = re.findall(
+        r"<license>.*?<name>\s*([^<]+?)\s*</name>",
+        content,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if lic_matches:
+        for lic in lic_matches:
+            declared_licenses.append({"file": path, "license": lic.strip()})
+            _append_copyleft_conflicts(
+                conflicts,
+                path=path,
+                text=lic,
+                reason_fn=lambda hit: f"Restrictive license '{hit}' declared in {path}",
+            )
+    else:
+        _append_missing_license(
+            conflicts,
+            path=path,
+            tier=tier,
+            reason=f"Missing <license> element in {path} (required for enterprise_grade)",
+        )
+
+
+def _scan_requirements_txt(
+    path: str,
+    content: str,
+    conflicts: list[dict[str, str]],
+) -> None:
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=line,
+            reason_fn=lambda hit, ln=line: f"Restrictive license marker '{hit}' in {path}: {ln[:80]}",
+        )
+
+
+def _scan_manifest_file(
+    base: str,
+    path: str,
+    content: str,
+    tier: str,
+    declared_licenses: list[dict[str, str]],
+    conflicts: list[dict[str, str]],
+) -> None:
+    if base == "package.json":
+        _scan_package_json(path, content, tier, declared_licenses, conflicts)
+    elif base == "pyproject.toml":
+        _scan_toml_license(
+            path,
+            content,
+            r'(?im)^\s*license\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|\{[^}]*text\s*=\s*"([^"]+)")',
+            tier,
+            declared_licenses,
+            conflicts,
+        )
+    elif base == "cargo.toml":
+        _scan_toml_license(
+            path,
+            content,
+            r'(?im)^\s*license\s*=\s*"([^"]+)"',
+            tier,
+            declared_licenses,
+            conflicts,
+        )
+    elif base == "pom.xml":
+        _scan_pom_xml(path, content, tier, declared_licenses, conflicts)
+    elif base == "requirements.txt":
+        _scan_requirements_txt(path, content, conflicts)
+    elif base == "go.mod":
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=content,
+            reason_fn=lambda hit: f"Restrictive license marker '{hit}' found in {path}",
+        )
+
+
 def scan_license_compliance(
     generated_output: dict[str, Any] | None,
     *,
@@ -60,157 +255,16 @@ def scan_license_compliance(
 
     for path, content in sorted(files.items()):
         base = path.rsplit("/", 1)[-1].lower()
-        if base not in _MANIFEST_NAMES:
-            continue
-        manifests_scanned.append(path)
-
-        if base == "package.json":
-            try:
-                parsed = json.loads(content)
-            except ValueError:
-                parsed = {}
-            if isinstance(parsed, dict):
-                lic = str(parsed.get("license") or "").strip()
-                if lic:
-                    declared_licenses.append({"file": path, "license": lic})
-                    for hit in _detect_copyleft(lic):
-                        conflicts.append(
-                            {
-                                "file": path,
-                                "license": hit,
-                                "severity": "high",
-                                "reason": f"Restrictive license '{hit}' declared in {path}",
-                            }
-                        )
-                elif tier == "enterprise_grade":
-                    conflicts.append(
-                        {
-                            "file": path,
-                            "license": "MISSING",
-                            "severity": "medium",
-                            "reason": f"Missing license field in {path} (required for enterprise_grade)",
-                        }
-                    )
-                for dep_section in ("dependencies", "devDependencies"):
-                    deps = parsed.get(dep_section)
-                    if isinstance(deps, dict):
-                        for dep_name, dep_ver in deps.items():
-                            for hit in _detect_copyleft(f"{dep_name} {dep_ver}"):
-                                conflicts.append(
-                                    {
-                                        "file": path,
-                                        "license": hit,
-                                        "severity": "high",
-                                        "reason": f"Potentially restrictive dependency '{dep_name}' ({hit}) in {path}",
-                                    }
-                                )
-        elif base == "pyproject.toml":
-            match = re.search(r'(?im)^\s*license\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|\{[^}]*text\s*=\s*"([^"]+)")', content)
-            if match:
-                lic = next((g for g in match.groups() if g), "").strip()
-                declared_licenses.append({"file": path, "license": lic})
-                for hit in _detect_copyleft(lic):
-                    conflicts.append(
-                        {
-                            "file": path,
-                            "license": hit,
-                            "severity": "high",
-                            "reason": f"Restrictive license '{hit}' declared in {path}",
-                        }
-                    )
-            elif tier == "enterprise_grade":
-                conflicts.append(
-                    {
-                        "file": path,
-                        "license": "MISSING",
-                        "severity": "medium",
-                        "reason": f"Missing license field in {path} (required for enterprise_grade)",
-                    }
-                )
-        elif base == "cargo.toml":
-            match = re.search(r'(?im)^\s*license\s*=\s*"([^"]+)"', content)
-            if match:
-                lic = match.group(1).strip()
-                declared_licenses.append({"file": path, "license": lic})
-                for hit in _detect_copyleft(lic):
-                    conflicts.append(
-                        {
-                            "file": path,
-                            "license": hit,
-                            "severity": "high",
-                            "reason": f"Restrictive license '{hit}' declared in {path}",
-                        }
-                    )
-            elif tier == "enterprise_grade":
-                conflicts.append(
-                    {
-                        "file": path,
-                        "license": "MISSING",
-                        "severity": "medium",
-                        "reason": f"Missing license field in {path} (required for enterprise_grade)",
-                    }
-                )
-        elif base == "pom.xml":
-            lic_matches = re.findall(r"<license>.*?<name>\s*([^<]+?)\s*</name>", content, flags=re.IGNORECASE | re.DOTALL)
-            if lic_matches:
-                for lic in lic_matches:
-                    declared_licenses.append({"file": path, "license": lic.strip()})
-                    for hit in _detect_copyleft(lic):
-                        conflicts.append(
-                            {
-                                "file": path,
-                                "license": hit,
-                                "severity": "high",
-                                "reason": f"Restrictive license '{hit}' declared in {path}",
-                            }
-                        )
-            elif tier == "enterprise_grade":
-                conflicts.append(
-                    {
-                        "file": path,
-                        "license": "MISSING",
-                        "severity": "medium",
-                        "reason": f"Missing <license> element in {path} (required for enterprise_grade)",
-                    }
-                )
-        elif base == "requirements.txt":
-            for raw_line in content.splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                for hit in _detect_copyleft(line):
-                    conflicts.append(
-                        {
-                            "file": path,
-                            "license": hit,
-                            "severity": "high",
-                            "reason": f"Restrictive license marker '{hit}' in {path}: {line[:80]}",
-                        }
-                    )
-        elif base == "go.mod":
-            for hit in _detect_copyleft(content):
-                conflicts.append(
-                    {
-                        "file": path,
-                        "license": hit,
-                        "severity": "high",
-                        "reason": f"Restrictive license marker '{hit}' found in {path}",
-                    }
-                )
-
-    # Also detect LICENSE file copyleft declarations when present.
-    for path, content in sorted(files.items()):
-        base = path.rsplit("/", 1)[-1].upper()
-        if base in {"LICENSE", "LICENSE.MD", "LICENSE.TXT"}:
-            for hit in _detect_copyleft(content[:1000]):
-                conflicts.append(
-                    {
-                        "file": path,
-                        "license": hit,
-                        "severity": "high",
-                        "reason": f"Restrictive license '{hit}' detected in {path}",
-                    }
-                )
+        if base in _MANIFEST_NAMES:
+            manifests_scanned.append(path)
+            _scan_manifest_file(base, path, content, tier, declared_licenses, conflicts)
+        if base.upper() in {"LICENSE", "LICENSE.MD", "LICENSE.TXT"}:
+            _append_copyleft_conflicts(
+                conflicts,
+                path=path,
+                text=content[:1000],
+                reason_fn=lambda hit, p=path: f"Restrictive license '{hit}' detected in {p}",
+            )
 
     has_conflicts = bool(conflicts)
     return {

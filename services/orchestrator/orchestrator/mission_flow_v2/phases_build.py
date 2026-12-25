@@ -23,7 +23,6 @@ on this module and are resolved dynamically by the helper submodules.
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
@@ -123,7 +122,99 @@ def _pkg() -> Any:
     reaching the live call sites after the monolith was split into this
     package (issue #186).
     """
-    return importlib.import_module(__package__)
+    from .. import mission_flow_v2 as pkg
+
+    return pkg
+
+
+def _register_early_spend_policy(mission_id: str, metadata: dict[str, Any]) -> None:
+    from ..llm_cost_ledger import register_mission_spend_policy as reg_spend
+    from .phases_runtime import _resolve_effective_spend_cap_usd, _resolve_spend_policy
+
+    raw_fc = metadata.get("feature_contract")
+    early_fc: dict[str, Any] = raw_fc if isinstance(raw_fc, dict) else {}
+    raw_est = early_fc.get("cost_estimate")
+    early_est: dict[str, Any] = raw_est if isinstance(raw_est, dict) else {}
+    early_saved = metadata.get("spend_cap")
+    early_cap = _resolve_effective_spend_cap_usd(metadata, early_fc, early_est, early_saved)
+    if early_cap is None:
+        return
+    early_override = isinstance(early_saved, dict) and early_saved.get("operator_override") is True
+    reg_spend(
+        mission_id,
+        cap_usd=float(early_cap),
+        policy="continue" if early_override else _resolve_spend_policy(metadata, early_fc),
+        operator_override=early_override,
+    )
+
+
+def _should_run_port_extraction(settings: Any, metadata: dict[str, Any]) -> bool:
+    return (
+        str(metadata.get("mission_type") or "").strip().upper() == "PORT"
+        and _setting_bool(settings, "port_two_phase_enabled")
+        and str(metadata.get("port_phase") or "").strip().lower() == "extraction"
+        and not _chain_event_exists(metadata, "MISSION_PORT_EXTRACTION_COMPLETE")
+    )
+
+
+def _specialist_plan_context(mission: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+    ctx: dict[str, Any] = {
+        **_mission_context(mission, metadata),
+        "feature_contract": metadata.get("feature_contract"),
+        "mission_contract": metadata.get("mission_contract"),
+        "ceo_delegation": metadata.get("ceo_delegation"),
+        "pod_manager_delegation": metadata.get("pod_manager_delegation"),
+    }
+    for key in (
+        "visual_design_brief",
+        "audio_design_brief",
+        "specialty_briefs",
+        "pod_e_analysis",
+    ):
+        if isinstance(metadata.get(key), dict):
+            ctx[key] = metadata[key]
+    return ctx
+
+
+async def _audit_generated_output_record(
+    *,
+    app: Any,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    specialist_agent_id: str,
+) -> None:
+    generated_output_for_audit = metadata.get("generated_output")
+    if not isinstance(generated_output_for_audit, dict):
+        return
+    audit_code_len = int(
+        generated_output_for_audit.get("code_length_chars")
+        or len(
+            str(
+                generated_output_for_audit.get("generated_code")
+                or generated_output_for_audit.get("code")
+                or ""
+            )
+        )
+    )
+    await _pkg().record_audit_event(
+        app,
+        mission_id=mission_id,
+        mission=mission,
+        agent_id=specialist_agent_id,
+        service_name="orchestrator",
+        event_type="GENERATED_OUTPUT_CREATED",
+        object_type="generated_output",
+        object_id=str(generated_output_for_audit.get("filename") or "generated_output"),
+        tool_name="llm_delegation",
+        payload_summary={
+            "source": generated_output_for_audit.get("source"),
+            "filename": generated_output_for_audit.get("filename"),
+            "language": generated_output_for_audit.get("language"),
+            "code_length_chars": audit_code_len,
+        },
+        content_hash_source=generated_output_for_audit,
+    )
 
 
 async def _prepare_specialist_plan(
@@ -139,39 +230,13 @@ async def _prepare_specialist_plan(
         return False
 
     metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    _register_early_spend_policy(mission_id, metadata)
 
-    # Register caller-supplied or contract spend cap before any build-phase LLM calls run.
-    from ..llm_cost_ledger import register_mission_spend_policy as reg_spend
-    from .phases_runtime import _resolve_effective_spend_cap_usd, _resolve_spend_policy
-
-    early_fc = metadata.get("feature_contract") if isinstance(metadata.get("feature_contract"), dict) else {}
-    early_est = early_fc.get("cost_estimate") if isinstance(early_fc.get("cost_estimate"), dict) else {}
-    early_saved = metadata.get("spend_cap")
-    early_cap = _resolve_effective_spend_cap_usd(metadata, early_fc, early_est, early_saved)
-    if early_cap is not None:
-        early_override = isinstance(early_saved, dict) and early_saved.get("operator_override") is True
-        reg_spend(
-            mission_id,
-            cap_usd=float(early_cap),
-            policy="continue" if early_override else _resolve_spend_policy(metadata, early_fc),
-            operator_override=early_override,
-        )
-
-    # PORT two-phase: run extraction phase on first pass
-    if (
-        str(metadata.get("mission_type") or "").strip().upper() == "PORT"
-        and _setting_bool(settings, "port_two_phase_enabled")
-        and str(metadata.get("port_phase") or "").strip().lower() == "extraction"
-        and not _chain_event_exists(metadata, "MISSION_PORT_EXTRACTION_COMPLETE")
-    ):
+    if _should_run_port_extraction(settings, metadata):
         extraction_updates = await run_port_extraction_phase(
-            mission_id=mission_id,
-            mission=mission,
-            metadata=metadata,
-            settings=settings,
+            mission_id=mission_id, mission=mission, metadata=metadata, settings=settings
         )
-        for key, value in extraction_updates.items():
-            metadata[key] = value
+        metadata.update(extraction_updates)
         await _ensure_expanded_roles_and_pod_e(
             app=app,
             settings=settings,
@@ -195,7 +260,6 @@ async def _prepare_specialist_plan(
         metadata.get("assigned_specialist_agent_id"),
         fallback=resolve_specialist_agent_id(mission.requested_target_language),
     )
-
     port_source_logicnodes = None
     if (
         str(metadata.get("mission_type") or "").strip().upper() == "PORT"
@@ -210,8 +274,8 @@ async def _prepare_specialist_plan(
             ),
         )
 
-    pre_output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
-    pre_target_lang = (
+    output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
+    target_lang = (
         str(metadata.get("port_target_language") or "").strip()
         or mission.requested_target_language
         or "python"
@@ -223,38 +287,12 @@ async def _prepare_specialist_plan(
         mission_id=mission_id,
         metadata=metadata,
         pod_manager_agent_id=pod_manager_agent_id,
-        pre_output_mode=pre_output_mode,
-        pre_target_lang=pre_target_lang,
+        pre_output_mode=output_mode,
+        pre_target_lang=target_lang,
     )
 
     specialist_plan = await _pkg().generate_specialist_plan(
-        mission_context={
-            **_mission_context(mission, metadata),
-            "feature_contract": metadata.get("feature_contract"),
-            "mission_contract": metadata.get("mission_contract"),
-            "ceo_delegation": metadata.get("ceo_delegation"),
-            "pod_manager_delegation": metadata.get("pod_manager_delegation"),
-            **(
-                {"visual_design_brief": metadata["visual_design_brief"]}
-                if isinstance(metadata.get("visual_design_brief"), dict)
-                else {}
-            ),
-            **(
-                {"audio_design_brief": metadata["audio_design_brief"]}
-                if isinstance(metadata.get("audio_design_brief"), dict)
-                else {}
-            ),
-            **(
-                {"specialty_briefs": metadata["specialty_briefs"]}
-                if isinstance(metadata.get("specialty_briefs"), dict)
-                else {}
-            ),
-            **(
-                {"pod_e_analysis": metadata["pod_e_analysis"]}
-                if isinstance(metadata.get("pod_e_analysis"), dict)
-                else {}
-            ),
-        },
+        mission_context=_specialist_plan_context(mission, metadata),
         requested_target_language=mission.requested_target_language,
         specialist_agent_id=specialist_agent_id,
         pod_manager_agent_id=pod_manager_agent_id,
@@ -266,53 +304,19 @@ async def _prepare_specialist_plan(
     metadata["selected_agent_id"] = specialist_agent_id
     metadata["agent_id"] = specialist_agent_id
 
-    mission_contract = metadata.get("mission_contract")
-    output_mode = str(metadata.get("output_mode") or "FULL_BUILD").strip().upper()
-    from ..sliced_execution import extract_mission_slices
-
-    mission_slices = extract_mission_slices(metadata)
-    generated_output: dict[str, Any] | None = None
-    target_lang = (
-        str(metadata.get("port_target_language") or "").strip()
-        or mission.requested_target_language
-        or "python"
+    generated_output, halted = await _run_specialist_codegen_stage(
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        settings=settings,
+        normalized=normalized,
+        specialist_agent_id=specialist_agent_id,
+        output_mode=output_mode,
+        target_lang=target_lang,
+        port_source_logicnodes=port_source_logicnodes,
     )
-    if (
-        isinstance(mission_contract, dict)
-        and output_mode != "ANALYZE_ONLY"
-        and mission_slices
-        and not metadata.get("slice_paused")
-        and not isinstance(metadata.get("generated_output"), dict)
-    ):
-        generated_output, paused_or_regressed = await _execute_sliced_specialist_codegen(
-            mission=mission,
-            mission_id=mission_id,
-            metadata=metadata,
-            settings=settings,
-            mission_contract=mission_contract,
-            normalized_plan=normalized,
-            specialist_agent_id=specialist_agent_id,
-            target_lang=target_lang,
-            port_source_logicnodes=port_source_logicnodes,
-        )
-        if paused_or_regressed:
-            return False
-    elif (
-        isinstance(mission_contract, dict)
-        and output_mode != "ANALYZE_ONLY"
-        and not isinstance(metadata.get("generated_output"), dict)
-    ):
-        generated_output = await _execute_single_shot_specialist_codegen(
-            mission=mission,
-            mission_id=mission_id,
-            metadata=metadata,
-            settings=settings,
-            mission_contract=mission_contract,
-            normalized_plan=normalized,
-            specialist_agent_id=specialist_agent_id,
-            target_lang=target_lang,
-            port_source_logicnodes=port_source_logicnodes,
-        )
+    if halted:
+        return False
 
     if isinstance(generated_output, dict):
         await _record_specialist_generation_outcome(
@@ -326,8 +330,7 @@ async def _prepare_specialist_plan(
             target_lang=target_lang,
             port_source_logicnodes=port_source_logicnodes,
         )
-        imported_source = str(metadata.get("source_code") or "").strip()
-        if not _generated_code_text(generated_output) and not imported_source:
+        if not _generated_code_text(generated_output) and not str(metadata.get("source_code") or "").strip():
             return await _fail_mission_without_code(
                 app=app,
                 settings=settings,
@@ -340,33 +343,7 @@ async def _prepare_specialist_plan(
                 specialist_agent_id=specialist_agent_id,
             )
 
-    should_emit = not _chain_event_exists(metadata, "MISSION_SPECIALIST_PLANNED")
-    if should_emit:
-        append_chain_event(
-            metadata,
-            event_type="MISSION_SPECIALIST_PLANNED",
-            agent_id=specialist_agent_id,
-            details={
-                "pod_manager_agent_id": pod_manager_agent_id,
-                "source": normalized.get("source"),
-                "llm_route": normalized.get("llm_route"),
-                "model_provider": normalized.get("model_provider"),
-                "model": normalized.get("model"),
-            },
-        )
-    _record_artifact(
-        metadata,
-        stage="specialist_planned",
-        event_type="MISSION_SPECIALIST_PLANNED",
-        agent_id=specialist_agent_id,
-        details={
-            "pod_manager_agent_id": pod_manager_agent_id,
-            "source": normalized.get("source"),
-            "llm_route": normalized.get("llm_route"),
-            "model_provider": normalized.get("model_provider"),
-            "model": normalized.get("model"),
-        },
-    )
+    should_emit = _record_specialist_plan_trace(metadata, specialist_agent_id, pod_manager_agent_id, normalized)
     await _pkg().record_audit_event(
         app,
         mission_id=mission_id,
@@ -387,37 +364,13 @@ async def _prepare_specialist_plan(
         },
         content_hash_source=normalized,
     )
-    generated_output_for_audit = metadata.get("generated_output")
-    if isinstance(generated_output_for_audit, dict):
-        audit_code_len = int(
-            generated_output_for_audit.get("code_length_chars")
-            or len(
-                str(
-                    generated_output_for_audit.get("generated_code")
-                    or generated_output_for_audit.get("code")
-                    or ""
-                )
-            )
-        )
-        await _pkg().record_audit_event(
-            app,
-            mission_id=mission_id,
-            mission=mission,
-            agent_id=specialist_agent_id,
-            service_name="orchestrator",
-            event_type="GENERATED_OUTPUT_CREATED",
-            object_type="generated_output",
-            object_id=str(generated_output_for_audit.get("filename") or "generated_output"),
-            tool_name="llm_delegation",
-            payload_summary={
-                "source": generated_output_for_audit.get("source"),
-                "filename": generated_output_for_audit.get("filename"),
-                "language": generated_output_for_audit.get("language"),
-                "code_length_chars": audit_code_len,
-            },
-            content_hash_source=generated_output_for_audit,
-        )
-
+    await _audit_generated_output_record(
+        app=app,
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        specialist_agent_id=specialist_agent_id,
+    )
     await _maybe_compute_specialist_scaling(
         app=app,
         mission=mission,
@@ -427,7 +380,6 @@ async def _prepare_specialist_plan(
         settings=settings,
         specialist_agent_id=specialist_agent_id,
     )
-
     return (
         await _persist_metadata(
             app=app,
@@ -441,3 +393,81 @@ async def _prepare_specialist_plan(
         )
         is not None
     )
+
+
+async def _run_specialist_codegen_stage(
+    *,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    settings: Any,
+    normalized: dict[str, Any],
+    specialist_agent_id: str,
+    output_mode: str,
+    target_lang: str,
+    port_source_logicnodes: Any,
+) -> tuple[dict[str, Any] | None, bool]:
+    mission_contract = metadata.get("mission_contract")
+    if (
+        not isinstance(mission_contract, dict)
+        or output_mode == "ANALYZE_ONLY"
+        or isinstance(metadata.get("generated_output"), dict)
+    ):
+        return None, False
+    from ..sliced_execution import extract_mission_slices
+
+    if extract_mission_slices(metadata) and not metadata.get("slice_paused"):
+        return await _execute_sliced_specialist_codegen(
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            settings=settings,
+            mission_contract=mission_contract,
+            normalized_plan=normalized,
+            specialist_agent_id=specialist_agent_id,
+            target_lang=target_lang,
+            port_source_logicnodes=port_source_logicnodes,
+        )
+    generated = await _execute_single_shot_specialist_codegen(
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        settings=settings,
+        mission_contract=mission_contract,
+        normalized_plan=normalized,
+        specialist_agent_id=specialist_agent_id,
+        target_lang=target_lang,
+        port_source_logicnodes=port_source_logicnodes,
+    )
+    return generated, False
+
+
+def _record_specialist_plan_trace(
+    metadata: dict[str, Any],
+    specialist_agent_id: str,
+    pod_manager_agent_id: str,
+    normalized: dict[str, Any],
+) -> bool:
+    details = {
+        "pod_manager_agent_id": pod_manager_agent_id,
+        "source": normalized.get("source"),
+        "llm_route": normalized.get("llm_route"),
+        "model_provider": normalized.get("model_provider"),
+        "model": normalized.get("model"),
+    }
+    should_emit = not _chain_event_exists(metadata, "MISSION_SPECIALIST_PLANNED")
+    if should_emit:
+        append_chain_event(
+            metadata,
+            event_type="MISSION_SPECIALIST_PLANNED",
+            agent_id=specialist_agent_id,
+            details=details,
+        )
+    _record_artifact(
+        metadata,
+        stage="specialist_planned",
+        event_type="MISSION_SPECIALIST_PLANNED",
+        agent_id=specialist_agent_id,
+        details=details,
+    )
+    return should_emit

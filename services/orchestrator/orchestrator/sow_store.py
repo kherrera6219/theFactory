@@ -115,16 +115,10 @@ def compute_change_order_diff(
         if any(tok in c.lower() for tok in changed_tokens)
     ]
 
-    base_est = (
-        base_contract.get("cost_estimate")
-        if isinstance(base_contract.get("cost_estimate"), dict)
-        else {}
-    )
-    prop_est = (
-        proposed_contract.get("cost_estimate")
-        if isinstance(proposed_contract.get("cost_estimate"), dict)
-        else {}
-    )
+    raw_base_est = base_contract.get("cost_estimate")
+    base_est: dict[str, Any] = raw_base_est if isinstance(raw_base_est, dict) else {}
+    raw_prop_est = proposed_contract.get("cost_estimate")
+    prop_est: dict[str, Any] = raw_prop_est if isinstance(raw_prop_est, dict) else {}
     spend_delta_usd: float | None = None
     if (
         base_est.get("pricing_known")
@@ -196,7 +190,8 @@ def validate_sow_for_accept(
     deliverables = feature_contract.get("deliverables") or []
     if not any(str(item).strip() if not isinstance(item, dict) else str(item.get("name") or "").strip() for item in deliverables):
         errors.append("at least one deliverable is required")
-    estimate = feature_contract.get("cost_estimate") if isinstance(feature_contract.get("cost_estimate"), dict) else {}
+    raw_estimate = feature_contract.get("cost_estimate")
+    estimate: dict[str, Any] = raw_estimate if isinstance(raw_estimate, dict) else {}
     if not estimate.get("pricing_known") and not unpriced_ack:
         errors.append("cost_estimate is missing or unpriced; pass unpriced_ack to proceed anyway")
     return errors
@@ -271,14 +266,14 @@ def save_approved_sow(
     if errors:
         raise ValueError("; ".join(errors))
     sow_id = f"sow-{uuid.uuid4()}"
-    document = {
+    document: dict[str, Any] = {
         "sow_id": sow_id,
         "feature_contract": feature_contract,
         "approved_at": datetime.now(UTC).isoformat(),
         "approved_by": approved_by,
         "digest": "",
     }
-    document["digest"] = sow_digest(document["feature_contract"])
+    document["digest"] = sow_digest(feature_contract)
     path = _safe_sow_path(settings, sow_id)
     if path is None:
         raise ValueError("refusing to write sow outside the sow root")

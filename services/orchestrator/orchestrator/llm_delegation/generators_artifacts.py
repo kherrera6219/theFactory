@@ -12,7 +12,6 @@ through this façade so test monkeypatches on ``generators_artifacts`` remain ac
 
 from __future__ import annotations
 
-import importlib
 import logging
 from typing import Any
 
@@ -128,7 +127,9 @@ def _pkg() -> Any:
     which ``monkeypatch.setattr`` them on the package namespace still affect
     these call sites after the monolith was split into this package (#186).
     """
-    return importlib.import_module(__package__)
+    from .. import llm_delegation as pkg
+
+    return pkg
 
 
 __all__ = [

@@ -49,7 +49,7 @@ def _default_run_command(filename: str, language: str) -> str:
 
     runtime = _LANGUAGE_RUNTIMES.get(language.strip().lower())
     if runtime:
-        return runtime["run_command"].format(filename=filename, stem=_Path(filename).stem)
+        return str(runtime["run_command"]).format(filename=filename, stem=_Path(filename).stem)
     # No known runtime. `cat` is deliberate here and only reachable for languages
     # RQCA refuses to execute anyway (run_runtime_qc dry-runs anything outside
     # _ALL_LIVE_LANGUAGES), so it can never produce a passing verdict.

@@ -97,104 +97,97 @@ def _analyse_julia_body(
     return dedup_effects, purity, tuple(ops)
 
 
+def _build_julia_function_info(
+    source: str,
+    match: re.Match[str],
+    body_snippet: str,
+) -> JuliaFunctionInfo:
+    sig = match.group(1).strip()
+    fn_name = sig.split("(")[0].strip()
+    line_no = source[: match.start()].count("\n") + 1
+    arg_types, return_type = _parse_julia_signature(sig)
+    side_effects, purity, ops = _analyse_julia_body(fn_name, body_snippet)
+    return JuliaFunctionInfo(
+        name=fn_name,
+        line=line_no,
+        signature=sig,
+        arg_types=arg_types,
+        return_type=return_type,
+        side_effects=side_effects,
+        purity=purity,
+        ops=ops,
+    )
+
+
+def _extract_julia_functions(source: str) -> list[JuliaFunctionInfo]:
+    functions: list[JuliaFunctionInfo] = []
+    seen_fns: set[str] = set()
+    fn_matches = re.finditer(
+        r"^\s*function\s+([a-z_][A-Za-z0-9_!']*\([^)\n]*\)(?:\s*::\s*[A-Za-z0-9_{},.]+)?)",
+        source,
+        re.MULTILINE,
+    )
+    for match in fn_matches:
+        fn_name = match.group(1).strip().split("(")[0].strip()
+        if fn_name in seen_fns:
+            continue
+        seen_fns.add(fn_name)
+        end_pos = source.find("\nend", match.end())
+        body_snippet = source[match.end() : end_pos if end_pos > 0 else match.end() + 400]
+        functions.append(_build_julia_function_info(source, match, body_snippet))
+
+    oneline_matches = re.finditer(
+        r"^\s*([a-z_][A-Za-z0-9_!']*\([^)\n]*\)(?:\s*::\s*[A-Za-z0-9_{},.]+)?)\s*=\s*([^\n]+)",
+        source,
+        re.MULTILINE,
+    )
+    for match in oneline_matches:
+        fn_name = match.group(1).strip().split("(")[0].strip()
+        if fn_name in seen_fns or fn_name in {"if", "while", "for"}:
+            continue
+        seen_fns.add(fn_name)
+        functions.append(_build_julia_function_info(source, match, match.group(2)))
+    return functions
+
+
+def _extract_julia_imports(source: str) -> list[str]:
+    imports: list[str] = []
+    for match in re.finditer(r"^\s*(?:using|import)\s+([A-Za-z0-9_.', ]+)", source, re.MULTILINE):
+        imports.extend(p.strip() for p in match.group(1).split(",") if p.strip())
+    return imports
+
+
+def _extract_julia_structs(source: str) -> list[JuliaStructInfo]:
+    structs: list[JuliaStructInfo] = []
+    for match in re.finditer(
+        r"^\s*(mutable\s+)?struct\s+([A-Z][A-Za-z0-9_']*)", source, re.MULTILINE
+    ):
+        structs.append(
+            JuliaStructInfo(
+                name=match.group(2),
+                line=source[: match.start()].count("\n") + 1,
+                is_mutable=bool(match.group(1)),
+            )
+        )
+    return structs
+
+
 def extract_julia_ast(source: str) -> JuliaAstExtractionResult | None:
     """Extract structural definitions from Julia source code.
 
     Returns None if parsing fails or if source is invalid.
     """
-    if not JULIA_AST_EXTRACTOR_ENABLED:
-        return None
-
-    if not source or not source.strip():
+    if not JULIA_AST_EXTRACTOR_ENABLED or not source or not source.strip():
         return None
 
     try:
-        result = JuliaAstExtractionResult()
-
         mod_match = re.search(r"^\s*module\s+([A-Z][A-Za-z0-9_']*)", source, re.MULTILINE)
-        if mod_match:
-            result.module_name = mod_match.group(1)
-
-        import_matches = re.finditer(
-            r"^\s*(?:using|import)\s+([A-Za-z0-9_.', ]+)", source, re.MULTILINE
+        return JuliaAstExtractionResult(
+            module_name=mod_match.group(1) if mod_match else None,
+            imports=_extract_julia_imports(source),
+            structs=_extract_julia_structs(source),
+            functions=_extract_julia_functions(source),
         )
-        for match in import_matches:
-            pkgs = [p.strip() for p in match.group(1).split(",") if p.strip()]
-            result.imports.extend(pkgs)
-
-        struct_matches = re.finditer(
-            r"^\s*(mutable\s+)?struct\s+([A-Z][A-Za-z0-9_']*)", source, re.MULTILINE
-        )
-        for match in struct_matches:
-            is_mut = bool(match.group(1))
-            name = match.group(2)
-            line_no = source[: match.start()].count("\n") + 1
-            result.structs.append(
-                JuliaStructInfo(
-                    name=name,
-                    line=line_no,
-                    is_mutable=is_mut,
-                )
-            )
-
-        fn_matches = re.finditer(
-            r"^\s*function\s+([a-z_][A-Za-z0-9_!']*\([^)\n]*\)(?:\s*::\s*[A-Za-z0-9_{},.]+)?)",
-            source,
-            re.MULTILINE,
-        )
-        seen_fns: set[str] = set()
-        for match in fn_matches:
-            sig = match.group(1).strip()
-            fn_name = sig.split("(")[0].strip()
-            if fn_name in seen_fns:
-                continue
-            seen_fns.add(fn_name)
-            line_no = source[: match.start()].count("\n") + 1
-            arg_types, return_type = _parse_julia_signature(sig)
-            end_pos = source.find("\nend", match.end())
-            body_snippet = source[match.end() : end_pos if end_pos > 0 else match.end() + 400]
-            side_effects, purity, ops = _analyse_julia_body(fn_name, body_snippet)
-            result.functions.append(
-                JuliaFunctionInfo(
-                    name=fn_name,
-                    line=line_no,
-                    signature=sig,
-                    arg_types=arg_types,
-                    return_type=return_type,
-                    side_effects=side_effects,
-                    purity=purity,
-                    ops=ops,
-                )
-            )
-
-        oneline_matches = re.finditer(
-            r"^\s*([a-z_][A-Za-z0-9_!']*\([^)\n]*\)(?:\s*::\s*[A-Za-z0-9_{},.]+)?)\s*=\s*([^\n]+)",
-            source,
-            re.MULTILINE,
-        )
-        for match in oneline_matches:
-            sig = match.group(1).strip()
-            fn_name = sig.split("(")[0].strip()
-            if fn_name in seen_fns or fn_name in {"if", "while", "for"}:
-                continue
-            seen_fns.add(fn_name)
-            line_no = source[: match.start()].count("\n") + 1
-            arg_types, return_type = _parse_julia_signature(sig)
-            side_effects, purity, ops = _analyse_julia_body(fn_name, match.group(2))
-            result.functions.append(
-                JuliaFunctionInfo(
-                    name=fn_name,
-                    line=line_no,
-                    signature=sig,
-                    arg_types=arg_types,
-                    return_type=return_type,
-                    side_effects=side_effects,
-                    purity=purity,
-                    ops=ops,
-                )
-            )
-
-        return result
     except Exception as exc:
         LOGGER.warning("extract_julia_ast failed: %s", exc)
         return None

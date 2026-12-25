@@ -1,0 +1,640 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import socket
+import time
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+
+from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
+from .data_plane_metrics import observe_optional_adapter_mirror_write
+from .models import MissionRecord
+from .protocol import EnvelopeValidator, ProtocolValidationError
+from .routes._deps import SETTINGS
+from .runtime import ensure_runtime_ready
+
+LOGGER = logging.getLogger(__name__)
+
+LIFECYCLE_RECOVERY_RETRY_SECONDS = max(
+    1.0,
+    float(os.getenv("LIFECYCLE_RECOVERY_RETRY_SECONDS", "2.0")),
+)
+LIFECYCLE_RECOVERY_MAX_MISSIONS = max(
+    100,
+    int(os.getenv("LIFECYCLE_RECOVERY_MAX_MISSIONS", "2000")),
+)
+
+# Agent identity the orchestrator uses when subscribing to the Protocol Bus.
+# AGENT-03-BROKER is the message-broker agent in the registry — the natural
+# orchestrator-side consumer identity for the typed protocol lanes.
+ORCHESTRATOR_BUS_AGENT_ID = "AGENT-03-BROKER"
+
+#: Delta ``audit_result`` values that count as a pass. Anything else -- including
+#: an unrecognised value -- is treated as not-a-pass, so a producer that invents
+#: a new verdict blocks rather than sails through.
+_DELTA_PASS_RESULTS = frozenset({"pass", "passed", "verified", "approved", "ok"})
+
+#: Where a consumed Delta verdict is recorded on the mission.
+DELTA_AUDIT_GATE_KEY = "delta_audit_gate"
+
+_POD_AUDITOR_IDS = frozenset(
+    {
+        "AGENT-13-PODA-AUDIT",
+        "AGENT-19-PODB-AUDIT",
+        "AGENT-25-PODC-AUDIT",
+        "AGENT-31-PODD-AUDIT",
+    }
+)
+_SUPPORT_DELTA_METHODS = (
+    ("security_qc", "-security-qc"),
+    ("visual_qc", "-visual-qc"),
+    ("requirement_validation", "-requirement-validation"),
+    ("code_review", "-code-review"),
+    ("pod_e_traceability", "-pod-e-traceability"),
+    ("privacy_audit", "-privacy-audit"),
+    ("data_migration", "-data-migration"),
+    ("performance_audit", "-performance-audit"),
+    ("sre_audit", "-sre-audit"),
+)
+
+
+def initialize_app_state(
+    app: FastAPI,
+    *,
+    validator_cls: type[EnvelopeValidator] = EnvelopeValidator,
+) -> None:
+    defaults: tuple[tuple[str, Any], ...] = (
+        ("settings", SETTINGS),
+        ("redis", None),
+        ("redis_ready", False),
+        ("db_ready", False),
+        ("consumer_task", None),
+        ("self_heal_task", None),
+        ("agent_heartbeat_task", None),
+        ("protocol_bus_consumer_task", None),
+        ("protocol_bus_consumer", None),
+        ("lifecycle_recovery_task", None),
+        ("lifecycle_tasks", {}),
+        ("lifecycle_recovery_bootstrapped", False),
+        ("lifecycle_recovery_recovered_count", 0),
+        ("lifecycle_recovery_scanned_count", 0),
+        ("lifecycle_recovery_last_at", None),
+        ("lifecycle_recovery_last_error", None),
+        ("protocol_ready", False),
+        ("protocol_error", None),
+        ("envelope_validator", None),
+    )
+    for attr, default_value in defaults:
+        if getattr(app.state, attr, None) is None:
+            setattr(app.state, attr, default_value)
+    if getattr(app.state, "startup_lock", None) is None:
+        app.state.startup_lock = asyncio.Lock()
+
+    if not app.state.protocol_ready and app.state.envelope_validator is None:
+        try:
+            app.state.envelope_validator = validator_cls.load(app.state.settings)
+            app.state.protocol_ready = True
+            app.state.protocol_error = None
+        except ProtocolValidationError as exc:
+            app.state.protocol_ready = False
+            app.state.protocol_error = str(exc)
+        except Exception as exc:  # pragma: no cover - deployment misconfiguration
+            # A malformed/unreadable schema or topics file must not crash the
+            # process at import or startup — degrade to not-ready and let the
+            # self-heal loop retry so the orchestrator can still serve /health.
+            app.state.protocol_ready = False
+            app.state.protocol_error = f"{type(exc).__name__}: {exc}"
+            LOGGER.exception("failed to load envelope validator at startup: %s", exc)
+
+    # Warm the LogicNode schema validator once so the /internal/logicnodes
+    # write boundary validates many nodes without re-reading the schema file.
+    if getattr(app.state, "logicnode_schema_ready", None) is None:
+        from .logicnode_schema import _load_validator
+
+        try:
+            _load_validator(str(app.state.settings.logicnode_schema_path))
+            app.state.logicnode_schema_ready = True
+        except Exception as exc:  # pragma: no cover - deployment misconfiguration
+            app.state.logicnode_schema_ready = False
+            LOGGER.exception("failed to load logicnode schema at startup: %s", exc)
+
+
+async def ensure_db_ready(
+    app: FastAPI,
+    *,
+    init_state: Callable[[FastAPI], None] | None = None,
+) -> tuple[bool, bool]:
+    (init_state or initialize_app_state)(app)
+    redis_ready, db_ready = await ensure_runtime_ready(app)
+    if not db_ready:
+        raise HTTPException(status_code=503, detail="orchestrator database is unavailable")
+    return redis_ready, db_ready
+
+
+async def run_optional_mirror_write(
+    *,
+    adapter: str,
+    artifact: str,
+    fn: Any,
+    args: tuple[Any, ...],
+) -> None:
+    started = time.perf_counter()
+    success = False
+    try:
+        await asyncio.to_thread(fn, *args)
+        success = True
+    finally:
+        observe_optional_adapter_mirror_write(
+            adapter=adapter,
+            artifact=artifact,
+            duration_seconds=time.perf_counter() - started,
+            success=success,
+        )
+
+
+async def run_bounded_probe(
+    name: str,
+    fn: Any,
+    *args: Any,
+    timeout_seconds: float,
+    default: Any = False,
+) -> Any:
+    bound = max(1.0, float(timeout_seconds or 3.0) + 0.5)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=bound)
+    except TimeoutError:
+        LOGGER.warning("readiness probe %s timed out after %.2fs", name, bound)
+        return default
+    except Exception as exc:
+        LOGGER.debug("readiness probe %s failed: %s", name, exc)
+        return default
+
+
+def probe_jaeger() -> bool:
+    try:
+        with socket.create_connection(("jaeger", 4318), timeout=0.5):
+            return True
+    except Exception:
+        return False
+
+
+async def probe_jaeger_ready() -> bool | None:
+    if os.getenv("OTEL_TRACING_ENABLED", "true").lower() not in {"1", "true", "yes", "on"}:
+        return None
+    return bool(
+        await run_bounded_probe("jaeger", probe_jaeger, timeout_seconds=0.5, default=False)
+    )
+
+
+async def probe_optional_stores(
+    settings: Any,
+    *,
+    only_when_enabled: bool = True,
+) -> tuple[bool | None, bool | None, bool | None, bool | None]:
+    async def _probe(enabled: bool, name: str, fn: Any, timeout_s: float) -> bool | None:
+        if only_when_enabled and not enabled:
+            return None
+        return bool(
+            await run_bounded_probe(name, fn, settings, timeout_seconds=timeout_s, default=False)
+        )
+
+    results = await asyncio.gather(
+        _probe(
+            bool(getattr(settings, "qdrant_enabled", False)),
+            "qdrant",
+            qdrant_store.qdrant_ready,
+            float(getattr(settings, "qdrant_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "milvus_enabled", False)),
+            "milvus",
+            milvus_store.milvus_ready,
+            float(getattr(settings, "milvus_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "neo4j_enabled", False)),
+            "neo4j",
+            neo4j_store.neo4j_ready,
+            float(getattr(settings, "neo4j_timeout_seconds", 3.0) or 3.0),
+        ),
+        _probe(
+            bool(getattr(settings, "object_storage_enabled", False)),
+            "object_storage",
+            object_store.object_storage_ready,
+            float(getattr(settings, "object_storage_timeout_seconds", 5.0) or 5.0),
+        ),
+    )
+    return results[0], results[1], results[2], results[3]
+
+
+async def fetch_existing_mission(app: FastAPI, mission_id: str) -> MissionRecord:
+    mission = await asyncio.to_thread(storage.fetch_mission, app.state.settings, mission_id)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="mission not found")
+    return mission
+
+
+def langgraph_runtime_payload(app: FastAPI) -> dict[str, Any]:
+    settings = app.state.settings
+    return {
+        "langgraph_enabled": settings.langgraph_enabled,
+        "langgraph_fail_open": settings.langgraph_fail_open,
+        "langgraph_checkpointer": settings.langgraph_checkpointer,
+        "langgraph_checkpointer_setup": settings.langgraph_checkpointer_setup,
+        "langgraph_checkpoint_namespace": settings.langgraph_checkpoint_namespace or None,
+        "langgraph_postgres_checkpointer_setup_done": bool(
+            getattr(app.state, "langgraph_postgres_checkpointer_setup_done", False)
+        ),
+        "lifecycle_recovery_bootstrapped": bool(
+            getattr(app.state, "lifecycle_recovery_bootstrapped", False)
+        ),
+        "lifecycle_recovery_recovered_count": int(
+            getattr(app.state, "lifecycle_recovery_recovered_count", 0)
+        ),
+        "lifecycle_recovery_scanned_count": int(
+            getattr(app.state, "lifecycle_recovery_scanned_count", 0)
+        ),
+        "lifecycle_recovery_last_at": getattr(app.state, "lifecycle_recovery_last_at", None),
+        "lifecycle_recovery_last_error": getattr(
+            app.state,
+            "lifecycle_recovery_last_error",
+            None,
+        ),
+    }
+
+
+async def knowledge_pack_worker_loop(app: FastAPI) -> None:
+    """Periodically drain queued and retryable Knowledge Lake mirror jobs."""
+    from .knowledge_pack_service import PostgresKnowledgePackStore  # noqa: PLC0415
+    from .knowledge_pack_worker import process_pending_jobs  # noqa: PLC0415
+
+    while True:
+        try:
+            settings = app.state.settings
+            interval = max(
+                5.0,
+                float(getattr(settings, "knowledge_pack_worker_interval_seconds", 15.0) or 15.0),
+            )
+            await asyncio.sleep(interval)
+            if not getattr(settings, "knowledge_packs_enabled", True):
+                continue
+            _, db_ready = await ensure_runtime_ready(app)
+            if not db_ready:
+                continue
+            stats = await asyncio.to_thread(
+                process_pending_jobs,
+                PostgresKnowledgePackStore(),
+                settings=settings,
+                limit=25,
+                worker_id="orchestrator-bg-worker",
+            )
+            if stats.get("processed", 0) > 0:
+                LOGGER.info("knowledge_pack_worker_loop processed batch: %s", stats)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("knowledge pack worker loop iteration failed")
+
+
+async def knowledge_lake_refresh_loop(app: FastAPI) -> None:
+    """Periodically refresh bootstrap docs for all supported languages in the knowledge lake."""
+    from .is_agent import _KNOWLEDGE_LAKE_ID, SUPPORTED_LANGUAGES, run_fetch_phase  # noqa: PLC0415
+
+    while True:
+        try:
+            settings = app.state.settings
+            interval = getattr(settings, "knowledge_refresh_interval_seconds", 3600)
+            await asyncio.sleep(interval)
+
+            _, db_ready = await ensure_runtime_ready(app)
+            if not db_ready:
+                continue
+
+            LOGGER.info("Starting background auto-refresh for knowledge lake bootstrap documents.")
+            await run_fetch_phase(
+                mission_id=_KNOWLEDGE_LAKE_ID,
+                required_languages=list(SUPPORTED_LANGUAGES),
+                settings=settings,
+            )
+            LOGGER.info(
+                "Background auto-refresh for knowledge lake bootstrap documents completed."
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("knowledge lake refresh loop iteration failed")
+
+
+async def handle_sigma_knowledge_ready(message: dict[str, Any], *, app: FastAPI) -> None:
+    """Sigma lane handler: confirm Knowledge Lake availability on a ready event.
+
+    The IS-Agent broadcasts a Sigma ``knowledge_ready`` event after FETCH indexes
+    bootstrap docs. On receipt we re-check ``is_stocked`` against PostgreSQL (the
+    source of truth) and log confirmed availability so a silent write/broadcast
+    divergence surfaces in the logs rather than only on the producer side.
+    """
+    from .knowledge_lake import is_stocked  # noqa: PLC0415
+
+    payload = message.get("payload") or {}
+    content = payload.get("content") if isinstance(payload, dict) else None
+    content = content if isinstance(content, dict) else {}
+    mission_id = str(content.get("mission_id") or "")
+    languages = content.get("languages")
+    languages = languages if isinstance(languages, list) else []
+
+    if not mission_id:
+        LOGGER.debug("Sigma knowledge_ready event without mission_id; ignoring")
+        return
+
+    if mission_id.startswith("pack-rev:"):
+        revision_id = mission_id.split("pack-rev:", 1)[1].strip()
+        if not revision_id:
+            LOGGER.debug("Sigma knowledge_ready pack-rev event without revision_id; ignoring")
+            return
+
+        def _revision_exists(rev_id: str) -> bool:
+            from .storage_core import get_connection  # noqa: PLC0415
+
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT 1 FROM knowledge_revisions WHERE revision_id = %s LIMIT 1",
+                        (rev_id,),
+                    )
+                    return cur.fetchone() is not None
+
+        exists = False
+        try:
+            exists = await asyncio.to_thread(_revision_exists, revision_id)
+        except Exception as exc:
+            LOGGER.debug("Sigma pack-rev check failed for %s: %s", revision_id, exc)
+        if exists:
+            LOGGER.info(
+                "Sigma knowledge_ready confirmed: pack revision=%s languages=%s present in knowledge_revisions",
+                revision_id,
+                languages,
+            )
+        else:
+            LOGGER.warning(
+                "Sigma knowledge_ready received for pack revision=%s but no row found in knowledge_revisions",
+                revision_id,
+            )
+        return
+
+    settings = app.state.settings
+    stocked = await asyncio.to_thread(is_stocked, settings=settings, mission_id=mission_id)
+    if stocked:
+        LOGGER.info(
+            "Sigma knowledge_ready confirmed: mission=%s languages=%s knowledge present in lake",
+            mission_id,
+            languages,
+        )
+    else:
+        LOGGER.warning(
+            "Sigma knowledge_ready received for mission=%s but no rows found in storage "
+            "(possible write/broadcast divergence)",
+            mission_id,
+        )
+
+
+def mission_id_from_delta(content: dict[str, Any], message: dict[str, Any]) -> str:
+    """Resolve the mission a Delta verdict belongs to.
+
+    ``findings.mission_id`` is authoritative. The correlation id is the fallback
+    and is parsed by PREFIX, never compared for equality: the bus reuses
+    correlation ids for replay and dedup, and the producer builds them as
+    ``delta-<mission_id>-<pod_name>``.
+    """
+    findings = content.get("findings")
+    findings = findings if isinstance(findings, dict) else {}
+    mission_id = str(findings.get("mission_id") or "").strip()
+    if mission_id:
+        return mission_id
+
+    correlation_id = str(message.get("correlation_id") or "").strip()
+    if correlation_id.startswith("delta-"):
+        remainder = correlation_id[len("delta-") :]
+        # Strip the trailing -<pod_name>; mission ids contain hyphens themselves,
+        # so take everything up to the LAST separator.
+        return remainder.rsplit("-", 1)[0] if "-" in remainder else remainder
+    return ""
+
+
+async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -> None:
+    """Delta lane handler: record a pod-audit verdict so completion can gate on it.
+
+    This is what makes the Delta lane load bearing rather than telemetry. The
+    verdict is written onto the mission so ``_advance_verified_to_complete`` can
+    refuse COMPLETE without one -- meaning a *down* consumer blocks the mission
+    instead of letting it silently complete, which is the EDCP exit criterion.
+
+    Inert unless ``EVENT_DRIVEN_CONTROL_PLANE_ENABLED``: with the flag off the
+    message is consumed and dropped, so behaviour is byte-identical.
+    """
+    settings = app.state.settings
+    if not getattr(settings, "event_driven_control_plane_enabled", False):
+        return
+
+    raw_payload = message.get("payload")
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    raw_envelope = message.get("envelope")
+    envelope: dict[str, Any] = raw_envelope if isinstance(raw_envelope, dict) else {}
+    raw_content = payload.get("content")
+    content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else payload
+    correlation = {
+        "correlation_id": message.get("correlation_id") or envelope.get("correlation_id"),
+    }
+
+    mission_id = mission_id_from_delta(content, correlation)
+    if not mission_id:
+        LOGGER.warning("Delta verdict without a resolvable mission_id; ignoring")
+        return
+
+    audit_result = str(content.get("audit_result") or "").strip().lower()
+    verification_method = str(content.get("verification_method") or "").strip().lower()
+    raw_findings = content.get("findings")
+    findings: dict[str, Any] = raw_findings if isinstance(raw_findings, dict) else {}
+    corr_id = str(correlation.get("correlation_id") or "")
+    mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+    if mission is None:
+        LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
+        return
+
+    metadata = dict(mission.metadata) if isinstance(mission.metadata, dict) else {}
+    verdict_record = {
+        "audit_result": audit_result,
+        "passed": audit_result in _DELTA_PASS_RESULTS,
+        "pod": findings.get("pod"),
+        "verification_method": content.get("verification_method"),
+        "tolerance_score": content.get("tolerance_score"),
+        "consumed_at": datetime.now(UTC).isoformat(),
+        "correlation_id": corr_id or None,
+    }
+    # Keep non-pod-audit Support Ring & Pod E verdicts isolated so they never
+    # clobber the pod-audit DELTA_AUDIT_GATE_KEY used by EDCP-02a.
+    sender = str(
+        message.get("sender")
+        or envelope.get("sender")
+        or payload.get("sender")
+        or ""
+    ).strip().upper()
+    support_kind: str | None = None
+    for method_key, suffix in _SUPPORT_DELTA_METHODS:
+        if verification_method == method_key or corr_id.endswith(suffix):
+            support_kind = method_key
+            break
+    if support_kind is None and sender and sender not in _POD_AUDITOR_IDS:
+        support_kind = verification_method or sender.lower().replace("-", "_")
+    if support_kind is not None:
+        support_verdicts = (
+            dict(metadata["support_delta_verdicts"])
+            if isinstance(metadata.get("support_delta_verdicts"), dict)
+            else {}
+        )
+        support_verdicts[support_kind] = verdict_record
+        metadata["support_delta_verdicts"] = support_verdicts
+    else:
+        metadata[DELTA_AUDIT_GATE_KEY] = verdict_record
+    await asyncio.to_thread(storage.update_mission_metadata, settings, mission_id, metadata)
+    LOGGER.info(
+        "Delta audit verdict consumed: mission=%s kind=%s result=%s passed=%s",
+        mission_id,
+        support_kind or "pod_audit",
+        audit_result or "<empty>",
+        verdict_record["passed"],
+    )
+
+
+async def handle_rho_traffic_control(message: dict[str, Any]) -> None:
+    """Rho lane handler: apply AGENT-03-BROKER rate-limit/throttle directives."""
+    from .broker_throttle import record_rho_throttle  # noqa: PLC0415
+
+    raw_payload = message.get("payload")
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    action = str(payload.get("rate_limit_action") or "").strip()
+    target = str(payload.get("agent_target") or "global").strip() or "global"
+    raw_meta = payload.get("metadata")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    if not action:
+        LOGGER.debug("Rho traffic-control message without rate_limit_action; ignoring")
+        return
+    result = record_rho_throttle(
+        rate_limit_action=action,
+        agent_target=target,
+        metadata=meta,
+    )
+    LOGGER.info(
+        "Rho traffic-control consumed: target=%s action=%s active=%s max_workers=%s",
+        target,
+        action,
+        result.get("active"),
+        result.get("max_workers"),
+    )
+
+
+async def protocol_bus_consumer_loop(
+    app: FastAPI,
+    *,
+    handlers: dict[str, Any] | None = None,
+) -> None:
+    """Run the Protocol Bus consumer, restarting it if the Redis client rotates.
+
+    Subscribes the orchestrator to the Sigma (knowledge-ready), Delta (audit
+    verdicts), and Rho (traffic-control throttling) lanes. The consumer is
+    resilient: it waits for the async Redis client to be ready and restarts on
+    transient failures without crashing the lifespan.
+    """
+    from .protocol_bus_consumer import ProtocolBusConsumer  # noqa: PLC0415
+
+    settings = app.state.settings
+    if not getattr(settings, "protocol_bus_consumer_enabled", True):
+        LOGGER.info("Protocol Bus consumer disabled via PROTOCOL_BUS_CONSUMER_ENABLED")
+        return
+
+    lane_handlers = handlers or {
+        "sigma": lambda message: handle_sigma_knowledge_ready(message, app=app),
+        # Delta is load bearing when EDCP is on: the gate in
+        # _advance_verified_to_complete refuses COMPLETE without a consumed
+        # verdict, so a down consumer blocks rather than silently completes.
+        "delta": lambda message: handle_delta_audit_verdict(message, app=app),
+        # Rho activates AGENT-03-BROKER concurrency backoff on HTTP 429 bursts.
+        "rho": handle_rho_traffic_control,
+    }
+
+    while True:
+        try:
+            redis_ready, _ = await ensure_runtime_ready(app)
+            redis_client = getattr(app.state, "redis", None)
+            if not redis_ready or redis_client is None:
+                await asyncio.sleep(2.0)
+                continue
+
+            consumer = ProtocolBusConsumer(
+                redis_client=redis_client,
+                agent_id=ORCHESTRATOR_BUS_AGENT_ID,
+                handlers=lane_handlers,
+                # XREAD is the proven live path. Consumer groups remain available
+                # but a BUSYGROUP cursor can miss the single Delta verdict that
+                # EDCP-02a needs to consume.
+                use_consumer_group=False,
+                consumer_group="protocol-bus-orchestrator",
+                consumer_name=ORCHESTRATOR_BUS_AGENT_ID,
+            )
+            app.state.protocol_bus_consumer = consumer
+            await consumer.start()
+            # start() only returns when the consumer stops (e.g. all lanes
+            # errored out); loop back to re-establish after a short pause.
+            await asyncio.sleep(2.0)
+        except asyncio.CancelledError:
+            active_consumer = getattr(app.state, "protocol_bus_consumer", None)
+            if active_consumer is not None:
+                active_consumer.stop()
+            raise
+        except Exception:
+            LOGGER.exception("protocol bus consumer loop iteration failed")
+            await asyncio.sleep(2.0)
+
+
+async def shutdown_app_tasks(app: FastAPI) -> None:
+    """Cancel background lifespan tasks and close Redis/Postgres pools cleanly."""
+    for task_attr in (
+        "lifecycle_recovery_task",
+        "agent_heartbeat_task",
+        "knowledge_refresh_task",
+        "knowledge_pack_worker_task",
+        "stale_consumer_reap_task",
+        "protocol_bus_consumer_task",
+        "self_heal_task",
+        "consumer_task",
+    ):
+        task = getattr(app.state, task_attr, None)
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    lifecycle_tasks = getattr(app.state, "lifecycle_tasks", {})
+    for task in list(lifecycle_tasks.values()):
+        cancel = getattr(task, "cancel", None)
+        if callable(cancel):
+            cancel()
+    for task in list(lifecycle_tasks.values()):
+        if not hasattr(task, "__await__"):
+            continue
+        with suppress(asyncio.CancelledError):
+            await task
+
+    if app.state.redis is not None:
+        aclose = getattr(app.state.redis, "aclose", None)
+        if callable(aclose):
+            await aclose()
+        else:
+            await app.state.redis.close()
+
+    storage.close_connection_pool()

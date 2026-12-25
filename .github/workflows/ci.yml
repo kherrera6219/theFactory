@@ -119,9 +119,7 @@ jobs:
             services/pod-worker/pod_worker \
             services/dashboard/dashboard \
             services/api-gateway/api_gateway \
-            services/orchestrator/orchestrator/llm_safety.py \
-            services/orchestrator/orchestrator/gap_analysis.py \
-            services/orchestrator/orchestrator/entrypoint_sweep.py
+            services/orchestrator/orchestrator
 
       - name: Mission Control Lint
         run: npm run lint

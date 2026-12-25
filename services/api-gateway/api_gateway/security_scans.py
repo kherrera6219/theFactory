@@ -98,58 +98,65 @@ def metadata_prompt_fields(
     return fields
 
 
+def _record_prompt_findings(
+    findings: dict[tuple[str, str], dict[str, Any]],
+    field: str,
+    text: str | None,
+) -> None:
+    if not text:
+        return
+    result = check_prompt(text)
+    if not result.is_suspicious:
+        return
+    for match in result.matches:
+        key = (field, match.attack_type)
+        row = findings.setdefault(
+            key,
+            {
+                "field": field,
+                "attack_type": match.attack_type,
+                "risk_level": result.risk_level,
+                "count": 0,
+            },
+        )
+        row["count"] += 1
+        if _PROMPT_RISK_PRIORITY.get(result.risk_level, 0) > _PROMPT_RISK_PRIORITY.get(
+            str(row["risk_level"]), 0
+        ):
+            row["risk_level"] = result.risk_level
+
+
+def _max_prompt_risk_level(finding_rows: list[dict[str, Any]]) -> str:
+    return max(
+        (str(row["risk_level"]) for row in finding_rows),
+        key=lambda level: _PROMPT_RISK_PRIORITY.get(level, 0),
+        default="low",
+    )
+
+
 def build_prompt_input_scan(payload: MissionCreate) -> dict[str, Any]:
     """Return prompt-injection scan metadata without copying matched text."""
-
     findings: dict[tuple[str, str], dict[str, Any]] = {}
 
-    def _record(field: str, text: str | None) -> None:
-        if not text:
-            return
-        result = check_prompt(text)
-        if not result.is_suspicious:
-            return
-        for match in result.matches:
-            key = (field, match.attack_type)
-            row = findings.setdefault(
-                key,
-                {
-                    "field": field,
-                    "attack_type": match.attack_type,
-                    "risk_level": result.risk_level,
-                    "count": 0,
-                },
-            )
-            row["count"] += 1
-            if _PROMPT_RISK_PRIORITY.get(result.risk_level, 0) > _PROMPT_RISK_PRIORITY.get(
-                str(row["risk_level"]), 0
-            ):
-                row["risk_level"] = result.risk_level
-
-    _record("prompt", payload.prompt)
+    _record_prompt_findings(findings, "prompt", payload.prompt)
     for index, directive in enumerate(payload.global_style_directives):
-        _record(f"global_style_directives[{index}]", directive)
+        _record_prompt_findings(findings, f"global_style_directives[{index}]", directive)
     for index, attachment in enumerate(payload.attachments):
-        _record(f"attachments[{index}].filename", attachment.filename)
-        _record(f"attachments[{index}].content_type", attachment.content_type)
+        _record_prompt_findings(findings, f"attachments[{index}].filename", attachment.filename)
+        _record_prompt_findings(
+            findings, f"attachments[{index}].content_type", attachment.content_type
+        )
 
     metadata = payload.metadata if isinstance(payload.metadata, dict) else {}
     for field_path, text in metadata_prompt_fields(metadata):
-        _record(field_path, text)
+        _record_prompt_findings(findings, field_path, text)
 
     finding_rows = sorted(findings.values(), key=lambda row: (row["field"], row["attack_type"]))
-    max_risk = "low"
-    for row in finding_rows:
-        if _PROMPT_RISK_PRIORITY.get(str(row["risk_level"]), 0) > _PROMPT_RISK_PRIORITY.get(
-            max_risk, 0
-        ):
-            max_risk = str(row["risk_level"])
-
     return {
         "schema_version": "prompt_input_scan.v1",
         "scanner": "shared_runtime.prompt_guard",
         "has_prompt_injection_risk": bool(finding_rows),
-        "max_risk_level": max_risk,
+        "max_risk_level": _max_prompt_risk_level(finding_rows),
         "attack_types": sorted({str(row["attack_type"]) for row in finding_rows}),
         "total_matches": sum(int(row["count"]) for row in finding_rows),
         "fields": finding_rows,

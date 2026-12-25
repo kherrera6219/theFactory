@@ -147,7 +147,8 @@ def fetch_lane_activity(*, settings: Any, timeout: float = 3.0) -> dict[str, Any
                     resp.status,
                 )
                 return None
-            return json.loads(resp.read().decode("utf-8"))
+            data = json.loads(resp.read().decode("utf-8"))
+            return data if isinstance(data, dict) else None
     except (URLError, TimeoutError, ValueError) as exc:
         LOGGER.warning("protocol_bus_producer: lane-stats fetch failed: %s", exc)
         return None

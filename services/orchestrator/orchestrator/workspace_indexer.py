@@ -140,6 +140,51 @@ def _sync_new_chunks_to_knowledge_lake(
     return mirrored
 
 
+def _dedup_unit_chunks(
+    rel_path: str,
+    unit_chunks: list[dict[str, Any]],
+    prior_chunks_by_sha: dict[str, dict[str, Any]],
+    embed_fn: Callable[[str], list[float] | None] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int]:
+    deduped_chunks: list[dict[str, Any]] = []
+    new_chunks: list[dict[str, Any]] = []
+    reused_count = 0
+    reembedded_count = 0
+    for chunk in unit_chunks:
+        sha = str(chunk["content_sha256"])
+        prior = prior_chunks_by_sha.get(sha)
+        if prior is not None and str(prior.get("path") or "") == rel_path:
+            reused_chunk = dict(prior)
+            reused_chunk["chunk_id"] = chunk["chunk_id"]
+            reused_chunk["start_line"] = chunk["start_line"]
+            reused_chunk["end_line"] = chunk["end_line"]
+            deduped_chunks.append(reused_chunk)
+            reused_count += 1
+            continue
+        if embed_fn is not None:
+            vec = embed_fn(str(chunk["text"]))
+            if vec is not None:
+                chunk["embedding_dim"] = len(vec)
+            reembedded_count += 1
+        elif prior is None:
+            reembedded_count += 1
+        else:
+            reused_count += 1
+        deduped_chunks.append(chunk)
+        new_chunks.append(chunk)
+    return deduped_chunks, new_chunks, reused_count, reembedded_count
+
+
+def _read_indexable_file(ws: MissionWorkspace, entry: dict[str, Any]) -> str | None:
+    if int(entry.get("size_bytes") or 0) > MAX_STORED_FILE_BYTES:
+        return None
+    try:
+        content = ws.read_file(str(entry["path"]))
+    except OSError:
+        return None
+    return None if "\x00" in content else content
+
+
 def index_workspace(
     ws: MissionWorkspace,
     *,
@@ -149,10 +194,11 @@ def index_workspace(
 ) -> dict[str, Any]:
     """Index every file in *ws* with SHA-256 deduplication, symbol graph, and test discovery."""
     existing = load_workspace_index(ws) or {}
-    prior_chunks_by_sha: dict[str, dict[str, Any]] = {}
-    for chunk in existing.get("chunks") or []:
-        if isinstance(chunk, dict) and chunk.get("content_sha256"):
-            prior_chunks_by_sha[str(chunk["content_sha256"])] = chunk
+    prior_chunks_by_sha: dict[str, dict[str, Any]] = {
+        str(chunk["content_sha256"]): chunk
+        for chunk in (existing.get("chunks") or [])
+        if isinstance(chunk, dict) and chunk.get("content_sha256")
+    }
 
     entries = ws.list_files()
     files_by_path: dict[str, str] = {}
@@ -164,41 +210,17 @@ def index_workspace(
 
     for entry in entries:
         rel_path = str(entry["path"])
-        if int(entry.get("size_bytes") or 0) > MAX_STORED_FILE_BYTES:
-            continue
-        try:
-            content = ws.read_file(rel_path)
-        except OSError:
-            continue
-        if "\x00" in content:
+        content = _read_indexable_file(ws, entry)
+        if content is None:
             continue
         files_by_path[rel_path] = content
         unit = chunk_workspace_file(rel_path, content)
-        deduped_chunks: list[dict[str, Any]] = []
-        for chunk in unit["chunks"]:
-            sha = str(chunk["content_sha256"])
-            prior = prior_chunks_by_sha.get(sha)
-            if prior is not None and str(prior.get("path") or "") == rel_path:
-                reused_chunk = dict(prior)
-                reused_chunk["chunk_id"] = chunk["chunk_id"]
-                reused_chunk["start_line"] = chunk["start_line"]
-                reused_chunk["end_line"] = chunk["end_line"]
-                deduped_chunks.append(reused_chunk)
-                reused_count += 1
-                continue
-
-            if embed_fn is not None:
-                vec = embed_fn(str(chunk["text"]))
-                if vec is not None:
-                    chunk["embedding_dim"] = len(vec)
-                reembedded_count += 1
-            elif prior is None:
-                reembedded_count += 1
-            else:
-                reused_count += 1
-            deduped_chunks.append(chunk)
-            new_chunks.append(chunk)
-
+        deduped_chunks, fresh_chunks, reused, reembedded = _dedup_unit_chunks(
+            rel_path, unit["chunks"], prior_chunks_by_sha, embed_fn
+        )
+        reused_count += reused
+        reembedded_count += reembedded
+        new_chunks.extend(fresh_chunks)
         unit["chunks"] = deduped_chunks
         unit["file_sha256"] = str(entry.get("sha256") or _sha256_text(content))
         unit["size_bytes"] = int(entry.get("size_bytes") or len(content.encode("utf-8")))

@@ -270,6 +270,44 @@ def is_duplicate_error_signature(
     return (sig in previous_signatures, sig)
 
 
+def _prioritize_repair_files(
+    files: list[dict[str, str]],
+    primary_paths: list[str],
+    related_paths: list[str],
+) -> tuple[str, list[str]]:
+    """Serialize files with failing and related modules first, focusing large bundles."""
+    primary_set = set(primary_paths)
+    related_set = set(related_paths)
+    prioritized = (
+        [item for item in files if item["path"] in primary_set]
+        + [item for item in files if item["path"] in related_set]
+        + [item for item in files if item["path"] not in primary_set and item["path"] not in related_set]
+    )
+    full_serialized = serialize_file_tree(prioritized)
+    if not (len(full_serialized) > 90_000 and primary_set):
+        return full_serialized[:_MAX_SURGICAL_CODE_CHARS], primary_paths
+    focused_order: list[str] = list(primary_paths[:4])
+    focused_set = set(focused_order)
+    extra_candidates = [p for p in related_paths if _is_contract_path(p)] + [
+        item["path"] for item in files if _is_contract_path(item["path"])
+    ]
+    for cand in extra_candidates:
+        if cand not in focused_set:
+            focused_order.append(cand)
+            focused_set.add(cand)
+    by_path = {item["path"]: item for item in files}
+    focused = [by_path[p] for p in focused_order if p in by_path]
+    return serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS], primary_paths[:4]
+
+
+def _extract_file_refs(items: Any, key: str) -> list[str]:
+    return [
+        str(entry.get(key) or "").strip()
+        for entry in (items or [])
+        if isinstance(entry, dict) and str(entry.get(key) or "").strip()
+    ]
+
+
 def build_surgical_repair_context(
     *,
     execution: dict[str, Any],
@@ -287,59 +325,18 @@ def build_surgical_repair_context(
     all_paths = [item["path"] for item in files]
     failing_paths = extract_failing_files(stderr, stdout, files)
     symbol_index = build_bundle_symbol_index(generated_code)
-    plan_paths = [
-        str(step.get("file") or "").strip()
-        for step in (research_diagnosis or {}).get("repair_plan") or []
-        if isinstance(step, dict) and str(step.get("file") or "").strip()
-    ]
-    cross_paths = [
-        str(f.get("file") or "").strip()
-        for f in execution.get("cross_file_findings") or []
-        if isinstance(f, dict) and str(f.get("file") or "").strip()
-    ]
+    plan_paths = _extract_file_refs((research_diagnosis or {}).get("repair_plan"), "file")
+    cross_paths = _extract_file_refs(execution.get("cross_file_findings"), "file")
     primary_paths, related_paths = _expand_related_paths(
         failing_paths,
         files,
         symbol_index,
         extra_paths=[*plan_paths, *cross_paths],
     )
-
     if files:
-        prioritized: list[dict[str, str]] = []
-        primary_set = set(primary_paths)
-        related_set = set(related_paths)
-        for item in files:
-            if item["path"] in primary_set:
-                prioritized.append(item)
-        for item in files:
-            if item["path"] in related_set:
-                prioritized.append(item)
-        for item in files:
-            if item["path"] not in primary_set and item["path"] not in related_set:
-                prioritized.append(item)
-        full_serialized = serialize_file_tree(prioritized)
-        # Keep repair payloads focused when multi-slice bundles exceed 90k chars:
-        # send up to 4 primary failing files plus referenced contract files in full
-        # and rely on symbol_index_summary for the rest so repairs see exact types
-        # without overflowing the provider output cap.
-        if len(full_serialized) > 90_000 and primary_set:
-            focused_order: list[str] = list(primary_paths[:4])
-            focused_set = set(focused_order)
-            for rel_p in related_paths:
-                if _is_contract_path(rel_p) and rel_p not in focused_set:
-                    focused_order.append(rel_p)
-                    focused_set.add(rel_p)
-            for item in files:
-                p = item["path"]
-                if p not in focused_set and _is_contract_path(p):
-                    focused_order.append(p)
-                    focused_set.add(p)
-            by_path = {item["path"]: item for item in files}
-            focused = [by_path[p] for p in focused_order if p in by_path]
-            previous_code = serialize_file_tree(focused)[:_MAX_SURGICAL_CODE_CHARS]
-            primary_paths = primary_paths[:4]
-        else:
-            previous_code = full_serialized[:_MAX_SURGICAL_CODE_CHARS]
+        previous_code, primary_paths = _prioritize_repair_files(
+            files, primary_paths, related_paths
+        )
     else:
         previous_code = str(generated_code or "")[:_MAX_SURGICAL_CODE_CHARS]
 
@@ -410,6 +407,49 @@ def _has_truncation_marker(path: str, content: str) -> bool:
     return "contains_truncation_marker" in detect_truncated_source(path, content)
 
 
+def _fallback_headerless_repair(
+    orig_files: list[dict[str, str]],
+    repaired_code: str,
+    fallback_target_path: str | None,
+) -> list[dict[str, str]] | None:
+    """Resolve a headerless repair reply against the baseline, or return None to refuse."""
+    if len(orig_files) == 1:
+        only_path = sanitize_rel_path(orig_files[0]["path"])
+        if repaired_code.strip() and not _has_truncation_marker(only_path, repaired_code):
+            return [{"path": only_path, "content": repaired_code}]
+        LOGGER.warning("merge_repaired_files: refusing empty/truncated replacement for %s", only_path)
+        return None
+    target_norm = sanitize_rel_path(fallback_target_path) if fallback_target_path else ""
+    orig_paths = {sanitize_rel_path(item["path"]) for item in orig_files}
+    if (
+        target_norm
+        and target_norm in orig_paths
+        and not _is_test_file_path(target_norm)
+        and repaired_code.strip()
+        and not _has_truncation_marker(target_norm, repaired_code)
+    ):
+        return [{"path": target_norm, "content": repaired_code}]
+    LOGGER.warning(
+        "merge_repaired_files: refusing headerless repair reply against %d-file baseline (target=%r)",
+        len(orig_files),
+        fallback_target_path,
+    )
+    return None
+
+
+def _select_repaired_content(norm_path: str, original: str, rep_by_path: dict[str, str]) -> str:
+    if norm_path not in rep_by_path or _is_test_file_path(norm_path):
+        return original
+    rep_content = rep_by_path[norm_path]
+    if _has_truncation_marker(norm_path, rep_content):
+        LOGGER.warning(
+            "merge_repaired_files: keeping original %s because repair contains truncation marker",
+            norm_path,
+        )
+        return original
+    return rep_content
+
+
 def merge_repaired_files(
     original_code: str,
     repaired_code: str,
@@ -426,67 +466,29 @@ def merge_repaired_files(
     rep_files = parse_file_tree(repaired_code)
     if not orig_files:
         return repaired_code
-
     if not rep_files:
-        if len(orig_files) == 1:
-            only_path = sanitize_rel_path(orig_files[0]["path"])
-            if repaired_code.strip() and not _has_truncation_marker(only_path, repaired_code):
-                return serialize_file_tree([{"path": only_path, "content": repaired_code}])
-            LOGGER.warning(
-                "merge_repaired_files: refusing empty/truncated replacement for %s",
-                only_path,
-            )
+        fallback = _fallback_headerless_repair(orig_files, repaired_code, fallback_target_path)
+        if fallback is None:
             return serialize_file_tree(orig_files)
-
-        target_norm = sanitize_rel_path(fallback_target_path) if fallback_target_path else ""
-        orig_paths = {sanitize_rel_path(item["path"]) for item in orig_files}
-        if (
-            target_norm
-            and target_norm in orig_paths
-            and not _is_test_file_path(target_norm)
-            and repaired_code.strip()
-            and not _has_truncation_marker(target_norm, repaired_code)
-        ):
-            rep_files = [{"path": target_norm, "content": repaired_code}]
-        else:
-            LOGGER.warning(
-                "merge_repaired_files: refusing headerless repair reply against %d-file baseline (target=%r)",
-                len(orig_files),
-                fallback_target_path,
-            )
-            return serialize_file_tree(orig_files)
+        rep_files = fallback
 
     rep_by_path = {sanitize_rel_path(item["path"]): item["content"] for item in rep_files}
     merged: list[dict[str, str]] = []
     seen: set[str] = set()
-
     for item in orig_files:
         norm_path = sanitize_rel_path(item["path"])
         seen.add(norm_path)
-        if norm_path in rep_by_path and not _is_test_file_path(norm_path):
-            rep_content = rep_by_path[norm_path]
-            if _has_truncation_marker(norm_path, rep_content):
-                LOGGER.warning(
-                    "merge_repaired_files: keeping original %s because repair contains truncation marker",
-                    norm_path,
-                )
-                merged.append({"path": norm_path, "content": item["content"]})
-            else:
-                merged.append({"path": norm_path, "content": rep_content})
-        else:
-            merged.append({"path": norm_path, "content": item["content"]})
-
+        merged.append({"path": norm_path, "content": _select_repaired_content(norm_path, item["content"], rep_by_path)})
     for item in rep_files:
         norm_path = sanitize_rel_path(item["path"])
-        if norm_path not in seen:
-            seen.add(norm_path)
-            rep_content = item["content"]
-            if _has_truncation_marker(norm_path, rep_content):
-                LOGGER.warning(
-                    "merge_repaired_files: skipping new repaired file %s containing truncation marker",
-                    norm_path,
-                )
-                continue
-            merged.append({"path": norm_path, "content": rep_content})
-
+        if norm_path in seen:
+            continue
+        seen.add(norm_path)
+        if _has_truncation_marker(norm_path, item["content"]):
+            LOGGER.warning(
+                "merge_repaired_files: skipping new repaired file %s containing truncation marker",
+                norm_path,
+            )
+            continue
+        merged.append({"path": norm_path, "content": item["content"]})
     return serialize_file_tree(merged)

@@ -66,49 +66,142 @@ def _check_html_completeness(stripped: str) -> list[str]:
     return issues
 
 
+_BRACE_DELIM_DELTAS: dict[str, tuple[int, int, int]] = {
+    "{": (1, 0, 0),
+    "}": (-1, 0, 0),
+    "(": (0, 1, 0),
+    ")": (0, -1, 0),
+    "[": (0, 0, 1),
+    "]": (0, 0, -1),
+}
+
+
+def _skip_block_comment(text: str, start: int) -> tuple[int, bool]:
+    end = text.find("*/", start + 2)
+    if end == -1:
+        return len(text), False
+    return end + 2, True
+
+
+def _skip_line_comment(text: str, start: int) -> int:
+    end = text.find("\n", start + 2)
+    return len(text) if end == -1 else end + 1
+
+
+def _skip_quoted(text: str, start: int, quote: str) -> tuple[int, bool]:
+    n = len(text)
+    i = start + 1
+    escaped = False
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == quote:
+            return i + 1, True
+        i += 1
+    return n, False
+
+
 def _check_css_completeness(stripped: str) -> list[str]:
     issues: list[str] = []
     brace = 0
-    in_str: str | None = None
-    in_block_comment = False
-    escaped = False
+    unclosed_comment = False
     i = 0
     n = len(stripped)
     while i < n:
         ch = stripped[i]
-        nxt = stripped[i + 1] if i + 1 < n else ""
-        if in_block_comment:
-            if ch == "*" and nxt == "/":
-                in_block_comment = False
-                i += 2
-                continue
-            i += 1
-            continue
-        if in_str is not None:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == in_str:
-                in_str = None
-            i += 1
-            continue
-        if ch == "/" and nxt == "*":
-            in_block_comment = True
-            i += 2
+        if ch == "/" and i + 1 < n and stripped[i + 1] == "*":
+            i, closed = _skip_block_comment(stripped, i)
+            unclosed_comment = not closed
             continue
         if ch in ("'", '"'):
-            in_str = ch
-        elif ch == "{":
+            i, _ = _skip_quoted(stripped, i, ch)
+            continue
+        if ch == "{":
             brace += 1
         elif ch == "}":
             brace -= 1
         i += 1
-    if in_block_comment:
+    if unclosed_comment:
         issues.append("unclosed_block_comment")
     if brace != 0:
         issues.append(f"unbalanced_css_braces:{brace}")
     return issues
+
+
+def _check_json_completeness(stripped: str) -> list[str]:
+    import json as _json
+
+    try:
+        _json.loads(stripped)
+    except Exception as exc:  # noqa: BLE001
+        return [f"invalid_json:{exc}"]
+    return []
+
+
+def _collect_brace_source_issues(
+    *,
+    brace: int,
+    paren: int,
+    bracket: int,
+    unclosed_str: str | None,
+    unclosed_comment: bool,
+    stripped: str,
+) -> list[str]:
+    issues: list[str] = []
+    if unclosed_str is not None:
+        issues.append(f"unclosed_string:{unclosed_str}")
+    if unclosed_comment:
+        issues.append("unclosed_block_comment")
+    for label, count in (
+        ("unbalanced_braces", brace),
+        ("unbalanced_parens", paren),
+        ("unbalanced_brackets", bracket),
+    ):
+        if count != 0:
+            issues.append(f"{label}:{count}")
+    lines = stripped.splitlines()
+    last_line = lines[-1].strip() if lines else ""
+    if last_line and not last_line.startswith(("//", "/*", "*")) and _TRAILING_INCOMPLETE_RE.search(last_line):
+        issues.append(f"abrupt_eof:{last_line[-40:]}")
+    return issues
+
+
+def _check_brace_source_completeness(stripped: str) -> list[str]:
+    brace = paren = bracket = 0
+    unclosed_str: str | None = None
+    unclosed_comment = False
+    i = 0
+    n = len(stripped)
+    while i < n:
+        ch = stripped[i]
+        if ch == "/" and i + 1 < n and stripped[i + 1] in ("/", "*"):
+            if stripped[i + 1] == "/":
+                i = _skip_line_comment(stripped, i)
+            else:
+                i, closed = _skip_block_comment(stripped, i)
+                unclosed_comment = not closed
+            continue
+        if ch in ("'", '"', "`"):
+            i, closed = _skip_quoted(stripped, i, ch)
+            if not closed:
+                unclosed_str = ch
+            continue
+        db, dp, dk = _BRACE_DELIM_DELTAS.get(ch, (0, 0, 0))
+        brace += db
+        paren += dp
+        bracket += dk
+        i += 1
+    return _collect_brace_source_issues(
+        brace=brace,
+        paren=paren,
+        bracket=bracket,
+        unclosed_str=unclosed_str,
+        unclosed_comment=unclosed_comment,
+        stripped=stripped,
+    )
 
 
 def detect_truncated_source(path: str, content: str) -> list[str]:
@@ -125,92 +218,12 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
     lower_path = str(path or "").lower()
     if lower_path.endswith((".html", ".htm")):
         issues.extend(_check_html_completeness(stripped))
-        return issues
-    if lower_path.endswith(".css"):
+    elif lower_path.endswith(".css"):
         issues.extend(_check_css_completeness(stripped))
-        return issues
-    if not lower_path.endswith(_BRACE_LANG_EXTS):
-        if lower_path.endswith(".json"):
-            import json as _json
-
-            try:
-                _json.loads(stripped)
-            except Exception as exc:  # noqa: BLE001
-                issues.append(f"invalid_json:{exc}")
-        return issues
-
-    # Scan delimiters while skipping strings, template literals, and comments.
-    brace = 0
-    paren = 0
-    bracket = 0
-    in_str: str | None = None
-    in_line_comment = False
-    in_block_comment = False
-    escaped = False
-    i = 0
-    n = len(stripped)
-    while i < n:
-        ch = stripped[i]
-        nxt = stripped[i + 1] if i + 1 < n else ""
-        if in_line_comment:
-            if ch == "\n":
-                in_line_comment = False
-            i += 1
-            continue
-        if in_block_comment:
-            if ch == "*" and nxt == "/":
-                in_block_comment = False
-                i += 2
-                continue
-            i += 1
-            continue
-        if in_str is not None:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == in_str:
-                in_str = None
-            i += 1
-            continue
-        if ch == "/" and nxt == "/":
-            in_line_comment = True
-            i += 2
-            continue
-        if ch == "/" and nxt == "*":
-            in_block_comment = True
-            i += 2
-            continue
-        if ch in ("'", '"', "`"):
-            in_str = ch
-        elif ch == "{":
-            brace += 1
-        elif ch == "}":
-            brace -= 1
-        elif ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren -= 1
-        elif ch == "[":
-            bracket += 1
-        elif ch == "]":
-            bracket -= 1
-        i += 1
-
-    if in_str is not None:
-        issues.append(f"unclosed_string:{in_str}")
-    if in_block_comment:
-        issues.append("unclosed_block_comment")
-    if brace != 0:
-        issues.append(f"unbalanced_braces:{brace}")
-    if paren != 0:
-        issues.append(f"unbalanced_parens:{paren}")
-    if bracket != 0:
-        issues.append(f"unbalanced_brackets:{bracket}")
-
-    last_line = stripped.splitlines()[-1].strip() if stripped.splitlines() else ""
-    if last_line and not last_line.startswith(("//", "/*", "*")) and _TRAILING_INCOMPLETE_RE.search(last_line):
-        issues.append(f"abrupt_eof:{last_line[-40:]}")
+    elif lower_path.endswith(_BRACE_LANG_EXTS):
+        issues.extend(_check_brace_source_completeness(stripped))
+    elif lower_path.endswith(".json"):
+        issues.extend(_check_json_completeness(stripped))
     return issues
 
 

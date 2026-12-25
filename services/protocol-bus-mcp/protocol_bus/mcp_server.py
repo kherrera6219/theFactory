@@ -618,6 +618,138 @@ def _extract_mission_id_for_log(payload: dict[str, Any], correlation_id: str) ->
     return correlation_id
 
 
+def _parse_send_request(raw_body: bytes) -> tuple[dict[str, Any], SendMessageRequest]:
+    if len(raw_body) > MAX_MESSAGE_BYTES:
+        raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail=f"invalid JSON payload: {exc}") from exc
+    try:
+        payload = SendMessageRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=sanitize_validation_errors(exc.errors())) from exc
+    if not _is_valid_agent_id(payload.sender):
+        raise HTTPException(status_code=422, detail=f"invalid sender id: {payload.sender}")
+    return body, payload
+
+
+def _verify_agent_signature(sender: str, payload: dict[str, Any], x_agent_signature: str | None) -> None:
+    if not AGENT_HMAC_SIGNING_ENABLED:
+        return
+    if not x_agent_signature:
+        LOGGER.warning("protocol-bus-mcp rejected sender=%s: missing X-Agent-Signature", sender)
+        raise HTTPException(status_code=401, detail="missing agent signature")
+    secret = _agent_hmac_secret(sender)
+    if not secret:
+        LOGGER.warning("protocol-bus-mcp rejected sender=%s: no HMAC secret configured", sender)
+        raise HTTPException(status_code=401, detail="agent signing secret not configured")
+    if not verify_agent_message(
+        sender, secret, payload, x_agent_signature, max_age_seconds=AGENT_HMAC_MAX_AGE_SECONDS
+    ):
+        LOGGER.warning("protocol-bus-mcp rejected sender=%s: invalid agent signature", sender)
+        raise HTTPException(status_code=401, detail="invalid agent signature")
+
+
+async def _check_replay_and_dedup(
+    redis_client: Any,
+    envelope: MessageEnvelope,
+    payload: SendMessageRequest,
+    channels: list[str],
+) -> JSONResponse | None:
+    try:
+        await protocol_guard.check_replay(
+            envelope.correlation_id, redis_client, ttl_seconds=REPLAY_TTL_SECONDS
+        )
+    except protocol_guard.ReplayDetectedError as exc:
+        MESSAGES_REPLAYED.labels(protocol=payload.protocol).inc()
+        LOGGER.warning("protocol-bus-mcp: replay rejected correlation_id=%s", envelope.correlation_id)
+        raise HTTPException(
+            status_code=409,
+            detail=f"replay detected for correlation_id: {envelope.correlation_id}",
+        ) from exc
+    except Exception as exc:
+        LOGGER.exception("protocol-bus-mcp: replay check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Replay detection service unavailable") from exc
+
+    dedup_key = f"mcp:dedup:{envelope.correlation_id}"
+    try:
+        already_seen = not await redis_client.set(
+            dedup_key, "1", nx=True, ex=MESSAGE_DEDUP_TTL_SECONDS
+        )
+    except Exception as exc:
+        LOGGER.exception("protocol-bus-mcp: dedup check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Dedup service unavailable") from exc
+    if already_seen:
+        MESSAGES_DEDUPLICATED.labels(protocol=payload.protocol).inc()
+        LOGGER.info("protocol-bus-mcp: duplicate message rejected correlation_id=%s", envelope.correlation_id)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "message_id": envelope.message_id,
+                "schema_version": payload.schema_version,
+                "protocol": payload.protocol,
+                "channels": channels,
+                "queued_at": envelope.timestamp,
+                "deduplicated": True,
+            },
+        )
+    return None
+
+
+async def _enforce_backpressure(redis_client: Any, channels: list[str], *, use_pipeline: bool) -> None:
+    try:
+        if use_pipeline:
+            async with redis_client.pipeline(transaction=False) as pipe:
+                for channel in channels:
+                    pipe.xlen(channel)
+                depths = await pipe.execute()
+            queue_depths = dict(zip(channels, depths, strict=True))
+        else:
+            queue_depths = {channel: await redis_client.xlen(channel) for channel in channels}
+    except Exception as exc:
+        LOGGER.exception("protocol-bus-mcp: backpressure check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Backpressure service unavailable") from exc
+    for channel, queue_depth in queue_depths.items():
+        if queue_depth > BACKPRESSURE_QUEUE_LIMIT:
+            LOGGER.warning(
+                "protocol-bus-mcp: backpressure triggered channel=%s queue_depth=%d limit=%d",
+                channel, queue_depth, BACKPRESSURE_QUEUE_LIMIT,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="queue backpressure limit exceeded; retry later",
+                headers={"Retry-After": "5"},
+            )
+
+
+async def _publish_message(
+    redis_client: Any,
+    channels: list[str],
+    envelope_json: str,
+    payload: SendMessageRequest,
+    protocol_payload: dict[str, Any],
+    body: dict[str, Any],
+    *,
+    use_pipeline: bool,
+) -> None:
+    fields = {"envelope": envelope_json, "payload": json.dumps(protocol_payload), "sender": payload.sender}
+    try:
+        if use_pipeline:
+            async with redis_client.pipeline(transaction=False) as pipe:
+                for channel in channels:
+                    pipe.xadd(channel, fields, maxlen=MAX_STREAM_LEN, approximate=True)
+                await pipe.execute()
+        else:
+            for channel in channels:
+                await redis_client.xadd(channel, fields, maxlen=MAX_STREAM_LEN, approximate=True)
+        MESSAGES_QUEUED.labels(protocol=payload.protocol).inc()
+    except Exception as exc:
+        await _write_dlq(redis_client, payload.protocol, body, str(exc))
+        LOGGER.exception("protocol-bus-mcp failed to publish protocol message")
+        raise HTTPException(status_code=503, detail="failed to publish message") from exc
+
+
 @app.post("/send")
 async def send_message(
     request: Request,
@@ -625,74 +757,24 @@ async def send_message(
     x_api_key: str | None = Header(default=None),
     x_agent_signature: str | None = Header(default=None),
 ) -> JSONResponse:
-    raw_body = await request.body()
-    if len(raw_body) > MAX_MESSAGE_BYTES:
-        raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
-
-    try:
-        body = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=400, detail=f"invalid JSON payload: {exc}") from exc
-
-    try:
-        payload = SendMessageRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=sanitize_validation_errors(exc.errors())) from exc
-
-    if not _is_valid_agent_id(payload.sender):
-        raise HTTPException(status_code=422, detail=f"invalid sender id: {payload.sender}")
+    body, payload = _parse_send_request(await request.body())
     _require_mcp_api_key(x_api_key)
     if (x_agent_id or "").strip() != payload.sender:
         LOGGER.warning(
             "protocol-bus-mcp rejected sender mismatch header=%s sender=%s",
-            (x_agent_id or "").strip(),
-            payload.sender,
+            (x_agent_id or "").strip(), payload.sender,
         )
         raise HTTPException(status_code=403, detail="sender identity mismatch")
-
-    # Per-agent HMAC signing (opt-in). When enabled, every sender must present a
-    # valid X-Agent-Signature over the message payload, signed with that agent's
-    # secret. When disabled, the header is ignored — backward compatible.
-    if AGENT_HMAC_SIGNING_ENABLED:
-        if not x_agent_signature:
-            LOGGER.warning(
-                "protocol-bus-mcp rejected sender=%s: missing X-Agent-Signature "
-                "while AGENT_HMAC_SIGNING_ENABLED",
-                payload.sender,
-            )
-            raise HTTPException(status_code=401, detail="missing agent signature")
-        secret = _agent_hmac_secret(payload.sender)
-        if not secret:
-            LOGGER.warning(
-                "protocol-bus-mcp rejected sender=%s: no HMAC secret configured",
-                payload.sender,
-            )
-            raise HTTPException(status_code=401, detail="agent signing secret not configured")
-        if not verify_agent_message(
-            payload.sender,
-            secret,
-            payload.payload,
-            x_agent_signature,
-            max_age_seconds=AGENT_HMAC_MAX_AGE_SECONDS,
-        ):
-            LOGGER.warning(
-                "protocol-bus-mcp rejected sender=%s: invalid agent signature",
-                payload.sender,
-            )
-            raise HTTPException(status_code=401, detail="invalid agent signature")
+    _verify_agent_signature(payload.sender, payload.payload, x_agent_signature)
 
     recipients = _normalized_recipients(payload.recipient)
     channels = _resolve_channels(payload.protocol, recipients)
-
     try:
         protocol_payload = _validate_protocol_payload(payload.protocol, payload.payload)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=sanitize_validation_errors(exc.errors())) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    traceparent = payload.traceparent or request.headers.get("traceparent")
-    tracestate = payload.tracestate or request.headers.get("tracestate")
 
     envelope = MessageEnvelope(
         message_id=f"msg-{uuid.uuid4()}",
@@ -704,141 +786,23 @@ async def send_message(
         priority=payload.priority,
         timestamp=datetime.now(UTC).isoformat(),
         payload=protocol_payload,
-        traceparent=traceparent,
-        tracestate=tracestate,
+        traceparent=payload.traceparent or request.headers.get("traceparent"),
+        tracestate=payload.tracestate or request.headers.get("tracestate"),
     )
     envelope_json = json.dumps(envelope.model_dump(mode="json"))
 
-    log_mission_id = _extract_mission_id_for_log(protocol_payload, envelope.correlation_id)
-    with mission_log_context(log_mission_id):
+    with mission_log_context(_extract_mission_id_for_log(protocol_payload, envelope.correlation_id)):
         redis_client = await _get_or_reconnect_redis(app)
         if redis_client is None or not bool(getattr(app.state, "redis_ready", False)):
-                raise HTTPException(status_code=503, detail="redis unavailable")
-
-        # Replay detection: reject events whose correlation_id was already processed
-        # within the TTL window. This guards against replay attacks before the
-        # message is published to any Redis stream.
-        try:
-            await protocol_guard.check_replay(
-                envelope.correlation_id,
-                redis_client,
-                ttl_seconds=REPLAY_TTL_SECONDS,
-            )
-        except protocol_guard.ReplayDetectedError as exc:
-            MESSAGES_REPLAYED.labels(protocol=payload.protocol).inc()
-            LOGGER.warning(
-                "protocol-bus-mcp: replay rejected correlation_id=%s",
-                envelope.correlation_id,
-            )
-            raise HTTPException(
-                status_code=409,
-                detail=f"replay detected for correlation_id: {envelope.correlation_id}",
-            ) from exc
-        except Exception as exc:
-            # A Redis failure during replay detection must fail closed (503) —
-            # silently skipping the guard would let replays through unnoticed.
-            LOGGER.exception("protocol-bus-mcp: replay check failed: %s", exc)
-            raise HTTPException(
-                status_code=503, detail="Replay detection service unavailable"
-            ) from exc
-
-        # 2026 best practice: message deduplication via Redis SET NX EX.
-        # A Redis failure here must fail closed (503) — silently skipping the dedup
-        # guard would let duplicate messages through unnoticed.
-        dedup_key = f"mcp:dedup:{envelope.correlation_id}"
-        try:
-            already_seen = not await redis_client.set(
-                dedup_key, "1", nx=True, ex=MESSAGE_DEDUP_TTL_SECONDS
-            )
-        except Exception as exc:
-            LOGGER.exception("protocol-bus-mcp: dedup check failed: %s", exc)
-            raise HTTPException(status_code=503, detail="Dedup service unavailable") from exc
-        if already_seen:
-            MESSAGES_DEDUPLICATED.labels(protocol=payload.protocol).inc()
-            LOGGER.info(
-                "protocol-bus-mcp: duplicate message rejected correlation_id=%s",
-                envelope.correlation_id,
-            )
-            # Return 200 (idempotent) rather than 409 — clients shouldn't error on dedup
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "message_id": envelope.message_id,
-                    "schema_version": payload.schema_version,
-                    "protocol": payload.protocol,
-                    "channels": channels,
-                    "queued_at": envelope.timestamp,
-                    "deduplicated": True,
-                },
-            )
-
-        # 2026 best practice: backpressure — check queue depth before accepting more.
-        # Failing open here would let the system be flooded silently, so a Redis
-        # failure must fail closed (503). Every resolved channel is inspected: if
-        # ANY channel is over the limit, the request is rejected.
+            raise HTTPException(status_code=503, detail="redis unavailable")
+        dedup_response = await _check_replay_and_dedup(redis_client, envelope, payload, channels)
+        if dedup_response is not None:
+            return dedup_response
         use_pipeline = len(channels) > 1 and callable(getattr(redis_client, "pipeline", None))
-        try:
-            if use_pipeline:
-                async with redis_client.pipeline(transaction=False) as pipe:
-                    for channel in channels:
-                        pipe.xlen(channel)
-                    depths = await pipe.execute()
-                queue_depths = dict(zip(channels, depths, strict=True))
-            else:
-                queue_depths = {
-                    channel: await redis_client.xlen(channel) for channel in channels
-                }
-        except Exception as exc:
-            LOGGER.exception("protocol-bus-mcp: backpressure check failed: %s", exc)
-            raise HTTPException(
-                status_code=503, detail="Backpressure service unavailable"
-            ) from exc
-        for channel, queue_depth in queue_depths.items():
-            if queue_depth > BACKPRESSURE_QUEUE_LIMIT:
-                LOGGER.warning(
-                    "protocol-bus-mcp: backpressure triggered channel=%s queue_depth=%d limit=%d",
-                    channel, queue_depth, BACKPRESSURE_QUEUE_LIMIT,
-                )
-                raise HTTPException(
-                    status_code=503,
-                    detail="queue backpressure limit exceeded; retry later",
-                    headers={"Retry-After": "5"},
-                )
-
-        try:
-            serialized_payload = json.dumps(protocol_payload)
-            if use_pipeline:
-                async with redis_client.pipeline(transaction=False) as pipe:
-                    for channel in channels:
-                        pipe.xadd(
-                            channel,
-                            {
-                                "envelope": envelope_json,
-                                "payload": serialized_payload,
-                                "sender": payload.sender,
-                            },
-                            maxlen=MAX_STREAM_LEN,
-                            approximate=True,
-                        )
-                    await pipe.execute()
-            else:
-                for channel in channels:
-                    await redis_client.xadd(
-                        channel,
-                        {
-                            "envelope": envelope_json,
-                            "payload": serialized_payload,
-                            "sender": payload.sender,
-                        },
-                        maxlen=MAX_STREAM_LEN,
-                        approximate=True,
-                    )
-            MESSAGES_QUEUED.labels(protocol=payload.protocol).inc()
-        except Exception as exc:
-            await _write_dlq(redis_client, payload.protocol, body, str(exc))
-            LOGGER.exception("protocol-bus-mcp failed to publish protocol message")
-            raise HTTPException(status_code=503, detail="failed to publish message") from exc
-
+        await _enforce_backpressure(redis_client, channels, use_pipeline=use_pipeline)
+        await _publish_message(
+            redis_client, channels, envelope_json, payload, protocol_payload, body, use_pipeline=use_pipeline
+        )
         return JSONResponse(
             status_code=200,
             content={

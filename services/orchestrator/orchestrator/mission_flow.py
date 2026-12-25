@@ -121,7 +121,7 @@ def append_chain_event(
     trace = metadata.get("chain_trace")
     if not isinstance(trace, list):
         trace = []
-    record = {
+    record: dict[str, Any] = {
         "event_type": event_type,
         "agent_id": agent_id,
         "ts": timestamp or datetime.now(UTC).isoformat(),

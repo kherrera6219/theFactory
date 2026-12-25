@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 import os
@@ -22,7 +21,9 @@ MAX_FUSION_NODES = int(os.getenv("MAX_FUSION_NODES", "500"))
 
 
 def _facade() -> Any:
-    return importlib.import_module(f"{__package__}.generators_artifacts")
+    from . import generators_artifacts as mod
+
+    return mod
 
 
 def build_deploy_readiness_assessment(

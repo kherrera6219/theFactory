@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from fastapi import FastAPI
 
@@ -111,16 +111,133 @@ class LegacyV1Engine:
     ``MissionFlowV2Engine`` for all new deployments.
     """
 
-    async def advance(self, app: FastAPI, mission_id: str) -> None:
-        # Lazy imports — runtime imports this module, so we defer to call-time.
-        from . import runtime as _rt  # noqa: PLC0415
+    async def _block_completion(
+        self,
+        app: FastAPI,
+        settings: Settings,
+        validator: Any,
+        mission: Any,
+        artifact_details: dict[str, Any],
+        block_event_type: str,
+    ) -> None:
         from . import storage
         from .mission_flow import CEO_AGENT_ID, append_chain_event, with_chain_defaults
         from .models import MissionState
 
+        metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+        append_chain_event(
+            metadata,
+            event_type=block_event_type,
+            agent_id=CEO_AGENT_ID,
+            details=artifact_details,
+        )
+        updated = await asyncio.to_thread(
+            storage.update_mission_metadata,
+            settings,
+            mission.mission_id,
+            metadata,
+        )
+        if updated is not None:
+            mission = updated
+        await asyncio.to_thread(
+            storage.insert_mission_event,
+            settings,
+            mission.mission_id,
+            MissionState.verified,
+            MissionState.verified,
+            block_event_type,
+        )
+        await self._emit_event_if_ready(app, settings, validator, mission, block_event_type)
+
+    async def _emit_event_if_ready(
+        self,
+        app: FastAPI,
+        settings: Settings,
+        validator: Any,
+        mission: Any,
+        event_type: str,
+    ) -> None:
+        from . import runtime as _rt  # noqa: PLC0415
+
+        redis_ready = bool(getattr(app.state, "redis_ready", False))
+        redis_client = getattr(app.state, "redis", None)
+        if not (redis_ready and redis_client is not None):
+            return
+        try:
+            await _rt.emit_state_event(
+                settings=settings,
+                validator=validator,
+                redis_client=redis_client,
+                mission=mission,
+                event_type=event_type,
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "failed to emit %s event for mission %s: %s",
+                event_type,
+                mission.mission_id,
+                exc,
+            )
+
+    async def _package_verified_artifact(self, settings: Settings, mission: Any) -> Any:
+        from . import runtime as _rt  # noqa: PLC0415
+
+        try:
+            return await _rt._ensure_verified_build_artifact(
+                settings=settings,
+                mission=mission,
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "failed to package verified build artifact for mission %s: %s",
+                mission.mission_id,
+                exc,
+            )
+            return mission
+
+    async def _check_completion_ready(
+        self, app: FastAPI, settings: Settings, validator: Any, mission_id: str, block_event_type: str
+    ) -> bool:
+        from . import runtime as _rt  # noqa: PLC0415
+        from . import storage
+
+        mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        if mission is None:
+            return False
+        artifacts_ready, artifact_details = await _rt._completion_artifacts_ready(
+            settings=settings, mission=mission
+        )
+        if not artifacts_ready:
+            await self._block_completion(
+                app, settings, validator, mission, artifact_details, block_event_type
+            )
+            return False
+        return True
+
+    async def _prepare_transition(
+        self, app: FastAPI, settings: Settings, validator: Any, mission_id: str,
+        event_type: str, block_event_type: str,
+    ) -> bool:
+        from . import runtime as _rt  # noqa: PLC0415
+
+        if event_type == "MISSION_RUNNING":
+            return bool(await _rt._prepare_mission_chain_for_running(
+                app=app, settings=settings, validator=validator, mission_id=mission_id
+            ))
+        if event_type == "MISSION_COMPLETE":
+            return await self._check_completion_ready(
+                app, settings, validator, mission_id, block_event_type
+            )
+        return True
+
+    async def advance(self, app: FastAPI, mission_id: str) -> None:
+        # Lazy imports — runtime imports this module, so we defer to call-time.
+        from . import runtime as _rt  # noqa: PLC0415
+        from . import storage
+        from .models import MissionState
+
         settings = app.state.settings
         validator = app.state.envelope_validator
-
         transitions = [
             (MissionState.queued, MissionState.running, "MISSION_RUNNING"),
             (MissionState.running, MissionState.verified, "MISSION_VERIFIED"),
@@ -128,120 +245,34 @@ class LegacyV1Engine:
         ]
 
         for expected_state, new_state, event_type in transitions:
-            if expected_state == MissionState.queued and new_state == MissionState.running:
-                prepared = await _rt._prepare_mission_chain_for_running(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    mission_id=mission_id,
-                )
-                if not prepared:
-                    return
-
-            if expected_state == MissionState.verified and new_state == MissionState.complete:
-                mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-                if mission is None:
-                    return
-                artifacts_ready, artifact_details = await _rt._completion_artifacts_ready(
-                    settings=settings,
-                    mission=mission,
-                )
-                if not artifacts_ready:
-                    metadata = with_chain_defaults(
-                        mission.metadata, mission.requested_target_language
-                    )
-                    append_chain_event(
-                        metadata,
-                        event_type="MISSION_COMPLETION_BLOCKED",
-                        agent_id=CEO_AGENT_ID,
-                        details=artifact_details,
-                    )
-                    updated = await asyncio.to_thread(
-                        storage.update_mission_metadata,
-                        settings,
-                        mission_id,
-                        metadata,
-                    )
-                    if updated is not None:
-                        mission = updated
-                    await asyncio.to_thread(
-                        storage.insert_mission_event,
-                        settings,
-                        mission_id,
-                        MissionState.verified,
-                        MissionState.verified,
-                        "MISSION_COMPLETION_BLOCKED",
-                    )
-                    redis_ready = bool(getattr(app.state, "redis_ready", False))
-                    redis_client = getattr(app.state, "redis", None)
-                    if redis_ready and redis_client is not None:
-                        try:
-                            await _rt.emit_state_event(
-                                settings=settings,
-                                validator=validator,
-                                redis_client=redis_client,
-                                mission=mission,
-                                event_type="MISSION_COMPLETION_BLOCKED",
-                            )
-                        except Exception as exc:
-                            LOGGER.warning(
-                                "failed to emit completion block event for mission %s: %s",
-                                mission_id,
-                                exc,
-                            )
-                    return
+            if not await self._prepare_transition(
+                app, settings, validator, mission_id, event_type, "MISSION_COMPLETION_BLOCKED"
+            ):
+                return
 
             await asyncio.sleep(settings.transition_step_seconds)
-
             record = await asyncio.to_thread(
                 storage.transition_mission_state,
-                settings,
-                mission_id,
-                expected_state,
-                new_state,
-                event_type,
+                settings, mission_id, expected_state, new_state, event_type,
             )
             if record is None:
                 return
-
             if new_state == MissionState.verified:
-                try:
-                    record = await _rt._ensure_verified_build_artifact(
-                        settings=settings,
-                        mission=record,
-                    )
-                except Exception as exc:
-                    LOGGER.warning(
-                        "failed to package verified build artifact for mission %s: %s",
-                        mission_id,
-                        exc,
-                    )
+                record = await self._package_verified_artifact(settings, record)
 
-            redis_ready = bool(getattr(app.state, "redis_ready", False))
             redis_client = getattr(app.state, "redis", None)
-            if redis_ready and redis_client is not None:
+            if bool(getattr(app.state, "redis_ready", False)) and redis_client is not None:
                 try:
                     await _rt.emit_state_event(
-                        settings=settings,
-                        validator=validator,
-                        redis_client=redis_client,
-                        mission=record,
-                        event_type=event_type,
+                        settings=settings, validator=validator,
+                        redis_client=redis_client, mission=record, event_type=event_type,
                     )
                 except Exception as exc:
-                    LOGGER.warning(
-                        "failed to emit transition event %s for mission %s: %s",
-                        event_type,
-                        mission_id,
-                        exc,
-                    )
+                    LOGGER.warning("failed to emit %s event for mission %s: %s", event_type, mission_id, exc)
 
             if event_type == "MISSION_RUNNING":
                 await _rt._emit_running_phase_checkpoints(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    mission=record,
+                    app=app, settings=settings, validator=validator, mission=record
                 )
 
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from typing import Any
 
@@ -51,7 +50,9 @@ LOGGER = logging.getLogger(__name__)
 
 def _pkg() -> Any:
     """Return the public ``mission_flow_v2`` package module (see base._pkg)."""
-    return importlib.import_module(__package__)
+    from .. import mission_flow_v2 as pkg
+
+    return pkg
 
 
 async def _advance_running_to_gating(
@@ -230,6 +231,312 @@ async def _record_verified_gate_block(
     return False
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _build_runtime_qc_block_details(
+    qc_metadata: dict[str, Any],
+    runtime_qc_report: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    spend_cap = qc_metadata.get("spend_cap")
+    spend_cap_paused = bool(qc_metadata.get("spend_cap_hit")) or (
+        isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
+    )
+    preservation = runtime_qc_report.get("preservation_report")
+    if isinstance(preservation, dict) and preservation.get("verdict") in {
+        "REGRESSED", "UNVERIFIABLE",
+    }:
+        return {
+            "gate": "preservation",
+            "reason": preservation.get("reason") or "Existing behaviour could not be verified",
+            "verdict": preservation.get("verdict"),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, False
+    if spend_cap_paused:
+        cap = spend_cap if isinstance(spend_cap, dict) else {}
+        return {
+            "gate": "spend_cap",
+            "reason": (
+                "LLM spend passed the approved cap, so the mission is paused before completion"
+            ),
+            "actual_usd": cap.get("actual_usd"),
+            "cap_usd": cap.get("cap_usd"),
+            "quoted_usd": cap.get("quoted_usd"),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, True
+    if qc_metadata.get("security_qc_blocked") is True:
+        sec_rep = _dict_or_empty(qc_metadata.get("security_qc_report"))
+        return {
+            "gate": "security_qc",
+            "reason": (
+                f"Security QC failed (verdict={sec_rep.get('verdict') or 'FAIL'}, "
+                f"findings={len(sec_rep.get('findings') or [])}); blocking completion"
+            ),
+            "verdict": sec_rep.get("verdict") or "FAIL",
+            "high_critical_count": sec_rep.get("high_critical_count", 0),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, False
+    if qc_metadata.get("requirement_validation_blocked") is True:
+        val_rep = _dict_or_empty(qc_metadata.get("requirement_validation_report"))
+        return {
+            "gate": "requirement_validation",
+            "reason": (
+                "Requirement validation failed "
+                f"({val_rep.get('verified_count', 0)}/{val_rep.get('total_requirements', 0)} verified); "
+                "blocking completion"
+            ),
+            "verdict": val_rep.get("verdict") or "FAIL",
+            "verified_count": val_rep.get("verified_count", 0),
+            "total_requirements": val_rep.get("total_requirements", 0),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, False
+    if qc_metadata.get("visual_qc_blocked") is True:
+        vis_rep = _dict_or_empty(qc_metadata.get("visual_qc_report"))
+        return {
+            "gate": "visual_qc",
+            "reason": (
+                f"Visual QC failed (verdict={vis_rep.get('verdict') or 'FAIL'}); blocking completion"
+            ),
+            "verdict": vis_rep.get("verdict") or "FAIL",
+            "visual_score": vis_rep.get("visual_score"),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, False
+    return {
+        "gate": "runtime_qc",
+        "reason": "runtime QC did not pass, so the mission may not complete",
+        "verdict": runtime_qc_report.get("verdict"),
+        "exit_code": runtime_qc_report.get("exit_code"),
+        "filename": runtime_qc_report.get("filename"),
+        "execution_type": runtime_qc_report.get("execution_type"),
+        "stderr_excerpt": str(runtime_qc_report.get("stderr_preview") or "")[:400],
+    }, False
+
+
+async def _sync_blocked_report_to_neo4j(
+    settings: Any,
+    mission_id: str,
+    report_id: str,
+    details: dict[str, Any],
+) -> None:
+    if not _setting_bool(settings, "neo4j_enabled", False):
+        return
+    try:
+        from datetime import UTC, datetime
+
+        from .. import neo4j_store as _neo4j
+
+        await asyncio.to_thread(
+            _neo4j.upsert_audit_report,
+            settings,
+            mission_id,
+            report_id,
+            "BLOCKED",
+            dict(details),
+            datetime.now(UTC).isoformat(),
+        )
+    except Exception as neo_exc:  # noqa: BLE001
+        LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
+
+
+async def _record_completion_check_block(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+    details: Any,
+) -> bool:
+    metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    details_dict = dict(details) if isinstance(details, dict) else {"reason": str(details)}
+    metadata["completion_blocked"] = True
+    metadata["block_reason"] = str(
+        details_dict.get("reason") if isinstance(details, dict) else "completion gate did not pass"
+    )
+    append_chain_event(
+        metadata, event_type="MISSION_COMPLETION_BLOCKED", agent_id=CEO_AGENT_ID, details=details
+    )
+    await asyncio.to_thread(_pkg().storage.update_mission_metadata, settings, mission_id, metadata)
+    await asyncio.to_thread(
+        _pkg().storage.insert_mission_event,
+        settings,
+        mission_id,
+        MissionState.verified,
+        MissionState.verified,
+        "MISSION_COMPLETION_BLOCKED",
+    )
+    await _sync_blocked_report_to_neo4j(
+        settings, mission_id, f"blocked-{details_dict.get('gate', 'completion')}", details_dict
+    )
+    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    redis_client = getattr(app.state, "redis", None)
+    if redis_ready and redis_client is not None:
+        try:
+            await emit_state_event_fn(
+                settings=settings,
+                validator=validator,
+                redis_client=redis_client,
+                mission=mission,
+                event_type="MISSION_COMPLETION_BLOCKED",
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "v2: failed to emit completion block event for mission %s: %s",
+                mission_id,
+                type(exc).__name__,
+            )
+    return False
+
+
+async def _record_runtime_qc_block(
+    *,
+    settings: Any,
+    mission: Any,
+    mission_id: str,
+    runtime_qc_report: dict[str, Any],
+) -> bool:
+    qc_metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    block_details, spend_cap_paused = _build_runtime_qc_block_details(qc_metadata, runtime_qc_report)
+    qc_metadata["completion_blocked"] = True
+    qc_metadata["block_reason"] = str(block_details.get("reason") or "")
+    if not spend_cap_paused and isinstance(qc_metadata.get("qc_blocker_resolution"), dict):
+        res_meta = qc_metadata["qc_blocker_resolution"]
+        append_chain_event(
+            qc_metadata,
+            event_type="MISSION_QC_DECISION_REQUIRED",
+            agent_id="AGENT-01-PM",
+            details={
+                "gate": block_details["gate"],
+                "diagnosis_summary": str(res_meta.get("diagnosis_summary") or "")[:300],
+                "question_count": len(res_meta.get("questions_structured") or []),
+            },
+        )
+    append_chain_event(
+        qc_metadata,
+        event_type="MISSION_COMPLETION_BLOCKED",
+        agent_id=CEO_AGENT_ID,
+        details=block_details,
+    )
+    await asyncio.to_thread(_pkg().storage.update_mission_metadata, settings, mission_id, qc_metadata)
+    await asyncio.to_thread(quarantine_blocked_delivery, settings, mission_id)
+    await asyncio.to_thread(
+        _pkg().storage.insert_mission_event,
+        settings,
+        mission_id,
+        MissionState.verified,
+        MissionState.verified,
+        "MISSION_COMPLETION_BLOCKED",
+    )
+    await _sync_blocked_report_to_neo4j(
+        settings, mission_id, f"blocked-{block_details.get('gate', 'completion')}", block_details
+    )
+    if not spend_cap_paused:
+        await asyncio.to_thread(
+            _pkg().storage.insert_mission_event,
+            settings,
+            mission_id,
+            MissionState.verified,
+            MissionState.verified,
+            "MISSION_RUNTIME_QC_BLOCKED",
+        )
+    LOGGER.info(
+        "v2: mission %s blocked by %s (qc=%s exit=%s)",
+        mission_id,
+        block_details["gate"],
+        runtime_qc_report.get("verdict"),
+        runtime_qc_report.get("exit_code"),
+    )
+    return False
+
+
+async def _recheck_post_repair_gates(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+) -> tuple[Any, bool]:
+    mission, eq_ok, eq_rep = await _prepare_equivalence_report(
+        app=app, settings=settings, mission=mission
+    )
+    if not eq_ok:
+        await _record_verified_gate_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+            gate_name="equivalence",
+            event_type="MISSION_EQUIVALENCE_BLOCKED",
+            report=eq_rep,
+            default_reason="Post-repair equivalence verification did not pass, so the mission may not complete",
+        )
+        return mission, False
+    try:
+        mission, sec_ok, sec_rep = await _prepare_security_compliance_report(
+            app=app, settings=settings, mission=mission, force_refresh=True
+        )
+    except TypeError as exc:
+        if "force_refresh" not in str(exc):
+            raise
+        mission, sec_ok, sec_rep = await _prepare_security_compliance_report(
+            app=app, settings=settings, mission=mission
+        )
+    if not sec_ok:
+        await _record_verified_gate_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+            gate_name="security_compliance",
+            event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
+            report=sec_rep,
+            default_reason="Post-repair security/compliance verification did not pass, so the mission may not complete",
+        )
+        return mission, False
+    return mission, True
+
+
+async def _assess_deploy_readiness(settings: Any, mission: Any, mission_id: str) -> Any:
+    mission = await asyncio.to_thread(_pkg().storage.fetch_mission, settings, mission_id) or mission
+    deploy_meta = with_chain_defaults(mission.metadata, mission.requested_target_language)
+    build_artifacts = await asyncio.to_thread(
+        _pkg().storage.list_build_artifacts, settings, mission_id, 50
+    )
+    deploy_readiness = build_deploy_readiness_assessment(
+        mission_id=mission_id, metadata=deploy_meta, build_artifacts=build_artifacts
+    )
+    deploy_meta["deploy_readiness"] = deploy_readiness
+    if not _chain_event_exists(deploy_meta, "MISSION_DEPLOY_READINESS_ASSESSED"):
+        append_chain_event(
+            deploy_meta,
+            event_type="MISSION_DEPLOY_READINESS_ASSESSED",
+            agent_id="AGENT-11-DEPLOY",
+            details={
+                "ready": deploy_readiness.get("ready"),
+                "blockers": deploy_readiness.get("blockers"),
+                "source": deploy_readiness.get("source"),
+            },
+        )
+    await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata, settings, mission_id, deploy_meta
+    )
+    if not deploy_readiness.get("ready", True):
+        LOGGER.info(
+            "v2: mission %s deploy readiness check failed - blockers: %s",
+            mission_id,
+            deploy_readiness.get("blockers"),
+        )
+    return mission
+
+
 async def _advance_verified_to_complete(
     *,
     app: Any,
@@ -240,426 +547,71 @@ async def _advance_verified_to_complete(
     completion_check_fn: Any,
 ) -> bool:
     mission = await asyncio.to_thread(_pkg().storage.fetch_mission, settings, mission_id)
-    if mission is None:
-        return False
-    if (mission.metadata or {}).get("generation_degraded_blocked"):
+    if mission is None or (mission.metadata or {}).get("generation_degraded_blocked"):
         return False
     ready, details = await completion_check_fn(settings=settings, mission=mission)
     if ready:
-        # EDCP: COMPLETE also requires a Delta audit verdict that was actually
-        # CONSUMED off the bus, not merely produced. Folded into the same
-        # ready/details pair so it reuses the MISSION_COMPLETION_BLOCKED path
-        # below rather than duplicating it. Inert with the flag off.
         ready, details = await _delta_audit_gate(settings=settings, mission=mission)
     if not ready:
-        metadata = with_chain_defaults(
-            mission.metadata,
-            mission.requested_target_language,
-        )
-        metadata["completion_blocked"] = True
-        metadata["block_reason"] = str(
-            (details or {}).get("reason")
-            if isinstance(details, dict)
-            else "completion gate did not pass"
-        )
-        append_chain_event(
-            metadata,
-            event_type="MISSION_COMPLETION_BLOCKED",
-            agent_id=CEO_AGENT_ID,
+        return await _record_completion_check_block(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
             details=details,
         )
-        await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission_id,
-            metadata,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_COMPLETION_BLOCKED",
-        )
-        # Ensure blocked VERIFIED missions are still captured in Neo4j graph storage.
-        if _setting_bool(settings, "neo4j_enabled", False):
-            try:
-                from datetime import UTC, datetime
 
-                from .. import neo4j_store as _neo4j
-
-                await asyncio.to_thread(
-                    _neo4j.upsert_audit_report,
-                    settings,
-                    mission_id,
-                    f"blocked-{details.get('gate', 'completion') if isinstance(details, dict) else 'completion'}",
-                    "BLOCKED",
-                    dict(details) if isinstance(details, dict) else {"reason": str(details)},
-                    datetime.now(UTC).isoformat(),
-                )
-            except Exception as neo_exc:  # noqa: BLE001
-                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-        redis_ready = bool(getattr(app.state, "redis_ready", False))
-        redis_client = getattr(app.state, "redis", None)
-        if redis_ready and redis_client is not None:
-            try:
-                await emit_state_event_fn(
-                    settings=settings,
-                    validator=validator,
-                    redis_client=redis_client,
-                    mission=mission,
-                    event_type="MISSION_COMPLETION_BLOCKED",
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "v2: failed to emit completion block event for mission %s: %s",
-                    mission_id,
-                    type(exc).__name__,
-                )
-        return False
-
-    mission, equivalence_ready, equivalence_report = await _prepare_equivalence_report(
-        app=app,
-        settings=settings,
-        mission=mission,
+    pre_gates = (
+        ("equivalence", "MISSION_EQUIVALENCE_BLOCKED", _prepare_equivalence_report,
+         "Equivalence verification did not pass, so the mission may not complete"),
+        ("security_compliance", "MISSION_SECURITY_COMPLIANCE_BLOCKED", _prepare_security_compliance_report,
+         "Security/compliance verification did not pass, so the mission may not complete"),
+        ("dependency_absorption", "MISSION_DEPENDENCY_ABSORPTION_BLOCKED", _prepare_dependency_absorption_reports,
+         "Dependency absorption verification did not pass, so the mission may not complete"),
     )
-    if not equivalence_ready:
-        return await _record_verified_gate_block(
-            app=app,
-            settings=settings,
-            validator=validator,
-            emit_state_event_fn=emit_state_event_fn,
-            mission=mission,
-            mission_id=mission_id,
-            gate_name="equivalence",
-            event_type="MISSION_EQUIVALENCE_BLOCKED",
-            report=equivalence_report,
-            default_reason="Equivalence verification did not pass, so the mission may not complete",
-        )
+    for gate_name, event_type, gate_fn, default_reason in pre_gates:
+        mission, gate_ok, gate_report = await gate_fn(app=app, settings=settings, mission=mission)
+        if not gate_ok:
+            return await _record_verified_gate_block(
+                app=app,
+                settings=settings,
+                validator=validator,
+                emit_state_event_fn=emit_state_event_fn,
+                mission=mission,
+                mission_id=mission_id,
+                gate_name=gate_name,
+                event_type=event_type,
+                report=gate_report,
+                default_reason=default_reason,
+            )
 
-    (
-        mission,
-        security_compliance_ready,
-        security_compliance_report,
-    ) = await _prepare_security_compliance_report(
-        app=app,
-        settings=settings,
-        mission=mission,
-    )
-    if not security_compliance_ready:
-        return await _record_verified_gate_block(
-            app=app,
-            settings=settings,
-            validator=validator,
-            emit_state_event_fn=emit_state_event_fn,
-            mission=mission,
-            mission_id=mission_id,
-            gate_name="security_compliance",
-            event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
-            report=security_compliance_report,
-            default_reason="Security/compliance verification did not pass, so the mission may not complete",
-        )
-
-    mission, dependency_absorption_ready, dependency_absorption_report = (
-        await _prepare_dependency_absorption_reports(
-            app=app,
-            settings=settings,
-            mission=mission,
-        )
-    )
-    if not dependency_absorption_ready:
-        return await _record_verified_gate_block(
-            app=app,
-            settings=settings,
-            validator=validator,
-            emit_state_event_fn=emit_state_event_fn,
-            mission=mission,
-            mission_id=mission_id,
-            gate_name="dependency_absorption",
-            event_type="MISSION_DEPENDENCY_ABSORPTION_BLOCKED",
-            report=dependency_absorption_report,
-            default_reason="Dependency absorption verification did not pass, so the mission may not complete",
-        )
-
-    mission = await _prepare_depabs_execution(
-        app=app,
-        settings=settings,
-        mission=mission,
-    )
+    mission = await _prepare_depabs_execution(app=app, settings=settings, mission=mission)
     mission, runtime_qc_ready, runtime_qc_report = await _prepare_runtime_qc(
-        app=app,
-        settings=settings,
-        mission=mission,
+        app=app, settings=settings, mission=mission
     )
     if not runtime_qc_ready:
-        # The state event alone left no cause an operator could read: it lands in
-        # mission_events, not in metadata.chain_trace, so /chain-trace showed a
-        # mission parked at VERIFIED with every gate passed and nothing saying
-        # why. Every other stop in this lifecycle records a reason; this one must
-        # too. Observed on javascript/ocaml/python in the 2026-08-27 language
-        # coverage run -- docs/LANGUAGE_COVERAGE_FINDINGS_2026-08-27.md.
-        qc_metadata = with_chain_defaults(
-            mission.metadata,
-            mission.requested_target_language,
-        )
-        # _prepare_runtime_qc also returns "not ready" when the mission's LLM
-        # spend passed its approved cap, even after QC passed. Recording that as
-        # "runtime QC did not pass" (with verdict PASS beside it) sent operators
-        # looking at QC for a budget stop.
-        spend_cap = qc_metadata.get("spend_cap")
-        spend_cap_paused = bool(qc_metadata.get("spend_cap_hit")) or (
-            isinstance(spend_cap, dict) and spend_cap.get("state") == "pause"
-        )
-        preservation = runtime_qc_report.get("preservation_report")
-        if isinstance(preservation, dict) and preservation.get("verdict") in {
-            "REGRESSED", "UNVERIFIABLE",
-        }:
-            block_details: dict[str, Any] = {
-                "gate": "preservation",
-                "reason": preservation.get("reason") or "Existing behaviour could not be verified",
-                "verdict": preservation.get("verdict"),
-                "qc_verdict": runtime_qc_report.get("verdict"),
-            }
-        elif spend_cap_paused:
-            cap = spend_cap if isinstance(spend_cap, dict) else {}
-            block_details = {
-                "gate": "spend_cap",
-                "reason": (
-                    "LLM spend passed the approved cap, so the mission is paused "
-                    "before completion"
-                ),
-                "actual_usd": cap.get("actual_usd"),
-                "cap_usd": cap.get("cap_usd"),
-                "quoted_usd": cap.get("quoted_usd"),
-                "qc_verdict": runtime_qc_report.get("verdict"),
-            }
-        elif qc_metadata.get("security_qc_blocked") is True:
-            sec_rep = (
-                qc_metadata.get("security_qc_report")
-                if isinstance(qc_metadata.get("security_qc_report"), dict)
-                else {}
-            )
-            block_details = {
-                "gate": "security_qc",
-                "reason": (
-                    f"Security QC failed (verdict={sec_rep.get('verdict') or 'FAIL'}, "
-                    f"findings={len(sec_rep.get('findings') or [])}); blocking completion"
-                ),
-                "verdict": sec_rep.get("verdict") or "FAIL",
-                "high_critical_count": sec_rep.get("high_critical_count", 0),
-                "qc_verdict": runtime_qc_report.get("verdict"),
-            }
-        elif qc_metadata.get("requirement_validation_blocked") is True:
-            val_rep = (
-                qc_metadata.get("requirement_validation_report")
-                if isinstance(qc_metadata.get("requirement_validation_report"), dict)
-                else {}
-            )
-            block_details = {
-                "gate": "requirement_validation",
-                "reason": (
-                    "Requirement validation failed "
-                    f"({val_rep.get('verified_count', 0)}/{val_rep.get('total_requirements', 0)} verified); "
-                    "blocking completion"
-                ),
-                "verdict": val_rep.get("verdict") or "FAIL",
-                "verified_count": val_rep.get("verified_count", 0),
-                "total_requirements": val_rep.get("total_requirements", 0),
-                "qc_verdict": runtime_qc_report.get("verdict"),
-            }
-        elif qc_metadata.get("visual_qc_blocked") is True:
-            vis_rep = (
-                qc_metadata.get("visual_qc_report")
-                if isinstance(qc_metadata.get("visual_qc_report"), dict)
-                else {}
-            )
-            block_details = {
-                "gate": "visual_qc",
-                "reason": (
-                    f"Visual QC failed (verdict={vis_rep.get('verdict') or 'FAIL'}); "
-                    "blocking completion"
-                ),
-                "verdict": vis_rep.get("verdict") or "FAIL",
-                "visual_score": vis_rep.get("visual_score"),
-                "qc_verdict": runtime_qc_report.get("verdict"),
-            }
-        else:
-            block_details = {
-                "gate": "runtime_qc",
-                "reason": "runtime QC did not pass, so the mission may not complete",
-                "verdict": runtime_qc_report.get("verdict"),
-                "exit_code": runtime_qc_report.get("exit_code"),
-                "filename": runtime_qc_report.get("filename"),
-                "execution_type": runtime_qc_report.get("execution_type"),
-                "stderr_excerpt": str(runtime_qc_report.get("stderr_preview") or "")[:400],
-            }
-        qc_metadata["completion_blocked"] = True
-        qc_metadata["block_reason"] = str(block_details.get("reason") or "")
-        if not spend_cap_paused and isinstance(qc_metadata.get("qc_blocker_resolution"), dict):
-            res_meta = qc_metadata["qc_blocker_resolution"]
-            append_chain_event(
-                qc_metadata,
-                event_type="MISSION_QC_DECISION_REQUIRED",
-                agent_id="AGENT-01-PM",
-                details={
-                    "gate": block_details["gate"],
-                    "diagnosis_summary": str(res_meta.get("diagnosis_summary") or "")[:300],
-                    "question_count": len(res_meta.get("questions_structured") or []),
-                },
-            )
-        append_chain_event(
-            qc_metadata,
-            event_type="MISSION_COMPLETION_BLOCKED",
-            agent_id=CEO_AGENT_ID,
-            details=block_details,
-        )
-        await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata,
-            settings,
-            mission_id,
-            qc_metadata,
-        )
-        await asyncio.to_thread(
-            quarantine_blocked_delivery,
-            settings,
-            mission_id,
-        )
-        # Both events on purpose: MISSION_COMPLETION_BLOCKED is what the
-        # operations alert counts (routes/operations.py), while
-        # MISSION_RUNTIME_QC_BLOCKED keeps the specific cause in state history.
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_COMPLETION_BLOCKED",
-        )
-        # Ensure blocked VERIFIED missions are still captured in Neo4j graph storage.
-        if _setting_bool(settings, "neo4j_enabled", False):
-            try:
-                from datetime import UTC, datetime
-
-                from .. import neo4j_store as _neo4j
-
-                await asyncio.to_thread(
-                    _neo4j.upsert_audit_report,
-                    settings,
-                    mission_id,
-                    f"blocked-{block_details.get('gate', 'completion')}",
-                    "BLOCKED",
-                    dict(block_details),
-                    datetime.now(UTC).isoformat(),
-                )
-            except Exception as neo_exc:  # noqa: BLE001
-                LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-        if not spend_cap_paused:
-            await asyncio.to_thread(
-                _pkg().storage.insert_mission_event,
-                settings,
-                mission_id,
-                MissionState.verified,
-                MissionState.verified,
-                "MISSION_RUNTIME_QC_BLOCKED",
-            )
-        LOGGER.info(
-            "v2: mission %s blocked by %s (qc=%s exit=%s)",
-            mission_id,
-            block_details["gate"],
-            runtime_qc_report.get("verdict"),
-            runtime_qc_report.get("exit_code"),
-        )
-        return False
-
-    if isinstance(runtime_qc_report, dict) and runtime_qc_report.get("repair_succeeded") is True:
-        mission, _eq_ok, _eq_rep = await _prepare_equivalence_report(
-            app=app,
+        return await _record_runtime_qc_block(
             settings=settings,
             mission=mission,
+            mission_id=mission_id,
+            runtime_qc_report=runtime_qc_report,
         )
-        if not _eq_ok:
-            return await _record_verified_gate_block(
-                app=app,
-                settings=settings,
-                validator=validator,
-                emit_state_event_fn=emit_state_event_fn,
-                mission=mission,
-                mission_id=mission_id,
-                gate_name="equivalence",
-                event_type="MISSION_EQUIVALENCE_BLOCKED",
-                report=_eq_rep,
-                default_reason="Post-repair equivalence verification did not pass, so the mission may not complete",
-            )
-        try:
-            mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
-                app=app,
-                settings=settings,
-                mission=mission,
-                force_refresh=True,
-            )
-        except TypeError as exc:
-            if "force_refresh" not in str(exc):
-                raise
-            mission, _sec_ok, _sec_rep = await _prepare_security_compliance_report(
-                app=app,
-                settings=settings,
-                mission=mission,
-            )
-        if not _sec_ok:
-            return await _record_verified_gate_block(
-                app=app,
-                settings=settings,
-                validator=validator,
-                emit_state_event_fn=emit_state_event_fn,
-                mission=mission,
-                mission_id=mission_id,
-                gate_name="security_compliance",
-                event_type="MISSION_SECURITY_COMPLIANCE_BLOCKED",
-                report=_sec_rep,
-                default_reason="Post-repair security/compliance verification did not pass, so the mission may not complete",
-            )
+    if isinstance(runtime_qc_report, dict) and runtime_qc_report.get("repair_succeeded") is True:
+        mission, post_ok = await _recheck_post_repair_gates(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=mission,
+            mission_id=mission_id,
+        )
+        if not post_ok:
+            return False
 
-    # S2-06: Deploy readiness assessment
-    mission = (
-        await asyncio.to_thread(_pkg().storage.fetch_mission, settings, mission_id) or mission
-    )
-    _deploy_meta = with_chain_defaults(mission.metadata, mission.requested_target_language)
-    _build_artifacts_for_deploy = await asyncio.to_thread(
-        _pkg().storage.list_build_artifacts, settings, mission_id, 50
-    )
-    deploy_readiness = build_deploy_readiness_assessment(
-        mission_id=mission_id,
-        metadata=_deploy_meta,
-        build_artifacts=_build_artifacts_for_deploy,
-    )
-    _deploy_meta["deploy_readiness"] = deploy_readiness
-    if not _chain_event_exists(_deploy_meta, "MISSION_DEPLOY_READINESS_ASSESSED"):
-        append_chain_event(
-            _deploy_meta,
-            event_type="MISSION_DEPLOY_READINESS_ASSESSED",
-            agent_id="AGENT-11-DEPLOY",
-            details={
-                "ready": deploy_readiness.get("ready"),
-                "blockers": deploy_readiness.get("blockers"),
-                "source": deploy_readiness.get("source"),
-            },
-        )
-    await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata, settings, mission_id, _deploy_meta
-    )
-    if not deploy_readiness.get("ready", True):
-        LOGGER.info(
-            "v2: mission %s deploy readiness check failed - blockers: %s",
-            mission_id,
-            deploy_readiness.get("blockers"),
-        )
-
-    mission = await _prepare_delivery_summary(
-        app=app,
-        settings=settings,
-        mission=mission,
-    )
+    mission = await _assess_deploy_readiness(settings, mission, mission_id)
+    await _prepare_delivery_summary(app=app, settings=settings, mission=mission)
     return True
 
 
@@ -701,6 +653,124 @@ async def _advance_runtime_phases(
     return record
 
 
+def _pending_v2_transitions(
+    current_state: MissionState,
+) -> tuple[tuple[MissionState, MissionState, str], ...]:
+    for index, (expected_state, _new_state, _event_type) in enumerate(V2_TRANSITIONS):
+        if expected_state == current_state:
+            return V2_TRANSITIONS[index:]
+    return ()
+
+
+async def _run_v2_transition_step(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission_id: str,
+    completion_check_fn: Any,
+    stage_preparers: dict[MissionState, Any],
+    expected_state: MissionState,
+    new_state: MissionState,
+    event_type: str,
+) -> bool:
+    preparer = stage_preparers.get(expected_state)
+    if preparer is not None and not await preparer(
+        app=app,
+        settings=settings,
+        validator=validator,
+        emit_state_event_fn=emit_state_event_fn,
+        mission_id=mission_id,
+    ):
+        return False
+
+    if expected_state == MissionState.running and new_state == MissionState.gating:
+        if not await _advance_running_to_gating(
+            app=app, settings=settings, validator=validator, mission_id=mission_id
+        ):
+            return False
+
+    if expected_state == MissionState.verified and new_state == MissionState.complete:
+        if not await _advance_verified_to_complete(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission_id=mission_id,
+            completion_check_fn=completion_check_fn,
+        ):
+            return False
+
+    await asyncio.sleep(settings.transition_step_seconds)
+    record = await asyncio.to_thread(
+        _pkg().storage.transition_mission_state,
+        settings,
+        mission_id,
+        expected_state,
+        new_state,
+        event_type,
+    )
+    if record is None:
+        return False
+
+    if new_state in RUNTIME_PHASES:
+        record = await _advance_runtime_phases(
+            app=app,
+            settings=settings,
+            validator=validator,
+            mission_id=mission_id,
+            record=record,
+            new_state=new_state,
+            event_type=event_type,
+        )
+    await _emit_v2_state_event(app, settings, validator, emit_state_event_fn, mission_id, record, event_type)
+    if new_state == MissionState.gating:
+        record = await _produce_pod_group_standard(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=record,
+        )
+    if new_state == MissionState.fusion:
+        await _prepare_fusion(
+            app=app,
+            settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
+            mission=record,
+        )
+    return True
+
+
+async def _emit_v2_state_event(
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission_id: str,
+    record: Any,
+    event_type: str,
+) -> None:
+    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    redis_client = getattr(app.state, "redis", None)
+    if not (redis_ready and redis_client is not None):
+        return
+    try:
+        await emit_state_event_fn(
+            settings=settings,
+            validator=validator,
+            redis_client=redis_client,
+            mission=record,
+            event_type=event_type,
+        )
+    except Exception as exc:
+        LOGGER.warning(
+            "v2: failed to emit %s for mission %s: %s", event_type, mission_id, type(exc).__name__
+        )
+
+
 async def advance_mission_lifecycle_v2(
     *,
     app: Any,
@@ -711,166 +781,36 @@ async def advance_mission_lifecycle_v2(
     prepare_chain_fn: Any,
     completion_check_fn: Any,
 ) -> None:
-    """Drive a mission through all 11 v2 phases.
-
-    This is the legacy (non-LangGraph) v2 driver. It mirrors the
-    structure of ``runtime.advance_mission_lifecycle`` but uses the
-    full v2 transition table.
-
-    Parameters
-    ----------
-    app : FastAPI
-        Application instance with ``app.state`` references.
-    mission_id : str
-        Mission to advance.
-    settings : Settings
-        Application settings (must have ``mission_flow_v2_enabled=True``).
-    validator : EnvelopeValidator
-        Protocol envelope validator.
-    emit_state_event_fn : callable
-        Async function to emit state events to Redis streams.
-    prepare_chain_fn : callable
-        Legacy compatibility hook. The v2 driver now performs its own
-        PM, CEO, pod-manager, and specialist stage preparation.
-    completion_check_fn : callable
-        Async function ``(settings, mission) -> (bool, dict)``
-        that checks whether completion artifacts are ready.
-    """
-
-    # Bind mission context so _record_usage_event can capture tokens/cost
-    # for every LLM call that runs within this lifecycle advance.
+    """Drive a mission through all 11 v2 phases."""
     _t1 = _llm_current_mission_id.set(mission_id)
     _t2 = _llm_current_settings.set(settings)
-
     stage_preparers = {
         MissionState.queued: _prepare_pm_intake,
-        MissionState.pm_intake: _prepare_fetch_phase,   # Phase 8: IS Agent
-        MissionState.fetch: _prepare_ceo_delegation,    # Phase 8: CEO after FETCH
+        MissionState.pm_intake: _prepare_fetch_phase,
+        MissionState.fetch: _prepare_ceo_delegation,
         MissionState.ceo_delegated: _prepare_pod_assignment,
         MissionState.pod_assigned: _prepare_specialist_assignment,
         MissionState.specialist_assigned: _prepare_specialist_plan,
     }
-
     _ = prepare_chain_fn
-
     try:
         mission = await asyncio.to_thread(_pkg().storage.fetch_mission, settings, mission_id)
         if mission is None:
             return
-        current_state = mission.state
-        # Skip transitions the mission has already passed. Without this, a
-        # re-invocation of this driver for a mission already at e.g. running
-        # or verified (the lifecycle-recovery loop restarts one of these
-        # tasks for every in-flight mission on every orchestrator restart)
-        # would unconditionally re-run the queued->pm_intake preparer before
-        # the atomic transition_mission_state compare-and-swap catches the
-        # state mismatch and exits — silently regenerating and overwriting
-        # the mission's LLM-derived feature_contract/mission_charter with a
-        # fresh, non-deterministic result on every restart.
-        try:
-            start_index = next(
-                index
-                for index, (expected_state, _new_state, _event_type) in enumerate(V2_TRANSITIONS)
-                if expected_state == current_state
-            )
-        except StopIteration:
-            return
-        pending_transitions = V2_TRANSITIONS[start_index:]
-
-        for expected_state, new_state, event_type in pending_transitions:
-            preparer = stage_preparers.get(expected_state)
-            if preparer is not None:
-                prepared = await preparer(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    emit_state_event_fn=emit_state_event_fn,
-                    mission_id=mission_id,
-                )
-                if not prepared:
-                    return
-
-            if expected_state == MissionState.running and new_state == MissionState.gating:
-                if not await _advance_running_to_gating(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    mission_id=mission_id,
-                ):
-                    return
-
-            # Completion gate before COMPLETE
-            if expected_state == MissionState.verified and new_state == MissionState.complete:
-                if not await _advance_verified_to_complete(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    emit_state_event_fn=emit_state_event_fn,
-                    mission_id=mission_id,
-                    completion_check_fn=completion_check_fn,
-                ):
-                    return
-
-            await asyncio.sleep(settings.transition_step_seconds)
-
-            record = await asyncio.to_thread(
-                _pkg().storage.transition_mission_state,
-                settings,
-                mission_id,
-                expected_state,
-                new_state,
-                event_type,
-            )
-            if record is None:
+        for expected_state, new_state, event_type in _pending_v2_transitions(mission.state):
+            if not await _run_v2_transition_step(
+                app=app,
+                settings=settings,
+                validator=validator,
+                emit_state_event_fn=emit_state_event_fn,
+                mission_id=mission_id,
+                completion_check_fn=completion_check_fn,
+                stage_preparers=stage_preparers,
+                expected_state=expected_state,
+                new_state=new_state,
+                event_type=event_type,
+            ):
                 return
-
-            if new_state in RUNTIME_PHASES:
-                record = await _advance_runtime_phases(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    mission_id=mission_id,
-                    record=record,
-                    new_state=new_state,
-                    event_type=event_type,
-                )
-
-            redis_ready = bool(getattr(app.state, "redis_ready", False))
-            redis_client = getattr(app.state, "redis", None)
-            if redis_ready and redis_client is not None:
-                try:
-                    await emit_state_event_fn(
-                        settings=settings,
-                        validator=validator,
-                        redis_client=redis_client,
-                        mission=record,
-                        event_type=event_type,
-                    )
-                except Exception as exc:
-                    LOGGER.warning(
-                        "v2: failed to emit %s for mission %s: %s",
-                        event_type,
-                        mission_id,
-                        type(exc).__name__,
-                    )
-
-            if new_state == MissionState.gating:
-                record = await _produce_pod_group_standard(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    emit_state_event_fn=emit_state_event_fn,
-                    mission=record,
-                )
-
-            if new_state == MissionState.fusion:
-                record = await _prepare_fusion(
-                    app=app,
-                    settings=settings,
-                    validator=validator,
-                    emit_state_event_fn=emit_state_event_fn,
-                    mission=record,
-                )
     finally:
         _llm_current_mission_id.reset(_t1)
         _llm_current_settings.reset(_t2)

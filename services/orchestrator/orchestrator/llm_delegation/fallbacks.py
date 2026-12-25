@@ -365,6 +365,55 @@ def _fallback_logic_clusters(
     }
 
 
+def _group_logicnodes_for_fallback(logicnodes: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for record in logicnodes[:200]:
+        payload = _logicnode_payload(record)
+        if not payload:
+            continue
+        domain = _logicnode_text(payload, "domain", "category", fallback="general")
+        concept = _logicnode_text(payload, "concept", "name", "title", fallback="") or _logicnode_text(
+            payload, "intent", "summary", fallback="primary_operation"
+        )
+        intent = _logicnode_text(payload, "intent", "summary", "description", fallback="Implement extracted mission behavior.")
+        key = (domain.lower(), concept.lower())
+        source_ids = _logicnode_sources(record, payload)
+        languages = _logicnode_languages(record, payload)
+        existing = grouped.get(key)
+        if existing is None:
+            confidence = payload.get("confidence")
+            grouped[key] = {
+                "domain": domain, "concept": concept, "intent": intent,
+                "source_node_ids": source_ids, "languages": languages,
+                "confidence": confidence if isinstance(confidence, (int, float)) else None,
+            }
+            continue
+        existing["source_node_ids"].extend(s for s in source_ids if s not in existing["source_node_ids"])
+        existing["languages"].extend(lang for lang in languages if lang not in existing["languages"])
+        if not existing.get("intent") or existing["intent"] == "Implement extracted mission behavior.":
+            existing["intent"] = intent
+    return grouped
+
+
+def _group_requirements_for_fallback(mission_contract: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    requirements = mission_contract.get("logicnode_requirements")
+    if not isinstance(requirements, list):
+        return grouped
+    target_langs = _string_list(mission_contract.get("target_languages"), limit=6, max_length=32)
+    for item in requirements[:8]:
+        if not isinstance(item, dict):
+            continue
+        domain = _clean_text(item.get("domain") or "general", max_length=64)
+        concept = _clean_text(item.get("concept") or "primary_operation", max_length=80)
+        grouped[(domain.lower(), concept.lower())] = {
+            "domain": domain, "concept": concept,
+            "intent": _clean_text(item.get("intent") or "Implement mission contract requirement.", max_length=180),
+            "source_node_ids": [], "languages": list(target_langs), "confidence": None,
+        }
+    return grouped
+
+
 def _fallback_pod_group_standard(
     *,
     pod_name: str,
@@ -376,115 +425,28 @@ def _fallback_pod_group_standard(
     source_code: str | None = None,
 ) -> dict[str, Any]:
     LLM_FALLBACK_TOTAL.labels(agent_id=f"{pod_name.upper()}-MGR", reason="offline").inc()
-    grouped: dict[tuple[str, str], dict[str, Any]] = {}
-    for record in logicnodes[:200]:
-        payload = _logicnode_payload(record)
-        if not payload:
-            continue
-        domain = _logicnode_text(payload, "domain", "category", fallback="general")
-        concept = _logicnode_text(payload, "concept", "name", "title", fallback="")
-        if not concept:
-            concept = _logicnode_text(payload, "intent", "summary", fallback="primary_operation")
-        intent = _logicnode_text(
-            payload,
-            "intent",
-            "summary",
-            "description",
-            fallback="Implement extracted mission behavior.",
-        )
-        key = (domain.lower(), concept.lower())
-        source_ids = _logicnode_sources(record, payload)
-        languages = _logicnode_languages(record, payload)
-        existing = grouped.get(key)
-        if existing is None:
-            confidence = payload.get("confidence")
-            grouped[key] = {
-                "domain": domain,
-                "concept": concept,
-                "intent": intent,
-                "source_node_ids": source_ids,
-                "languages": languages,
-                "confidence": confidence if isinstance(confidence, (int, float)) else None,
-            }
-            continue
-        for source_id in source_ids:
-            if source_id not in existing["source_node_ids"]:
-                existing["source_node_ids"].append(source_id)
-        for language in languages:
-            if language not in existing["languages"]:
-                existing["languages"].append(language)
-        if (
-            not existing.get("intent")
-            or existing["intent"] == "Implement extracted mission behavior."
-        ):
-            existing["intent"] = intent
-
-    if not grouped:
-        requirements = mission_contract.get("logicnode_requirements")
-        if isinstance(requirements, list):
-            for item in requirements[:8]:
-                if not isinstance(item, dict):
-                    continue
-                domain = _clean_text(item.get("domain") or "general", max_length=64)
-                concept = _clean_text(item.get("concept") or "primary_operation", max_length=80)
-                grouped[(domain.lower(), concept.lower())] = {
-                    "domain": domain,
-                    "concept": concept,
-                    "intent": _clean_text(
-                        item.get("intent") or "Implement mission contract requirement.",
-                        max_length=180,
-                    ),
-                    "source_node_ids": [],
-                    "languages": _string_list(
-                        mission_contract.get("target_languages"),
-                        limit=6,
-                        max_length=32,
-                    ),
-                    "confidence": None,
-                }
-
+    grouped = _group_logicnodes_for_fallback(logicnodes) or _group_requirements_for_fallback(mission_contract)
     canonical: list[dict[str, Any]] = []
-    for item in grouped.values():
-        node_index = len(canonical) + 1
+    for item in list(grouped.values())[:20]:
         confidence = item.get("confidence")
-        canonical.append(
-            {
-                "standard_node_id": _standard_node_id(
-                    node_index,
-                    str(item.get("domain") or "general"),
-                    str(item.get("concept") or "primary_operation"),
-                ),
-                "domain": item.get("domain") or "general",
-                "concept": item.get("concept") or "primary_operation",
-                "intent": item.get("intent") or "Implement extracted mission behavior.",
-                "source_node_ids": list(item.get("source_node_ids") or [])[:20],
-                "languages": list(item.get("languages") or [])[:6],
-                "confidence": confidence if isinstance(confidence, (int, float)) else None,
-            }
-        )
-        if len(canonical) >= 20:
-            break
-
+        canonical.append({
+            "standard_node_id": _standard_node_id(len(canonical) + 1, str(item.get("domain") or "general"), str(item.get("concept") or "primary_operation")),
+            "domain": item.get("domain") or "general",
+            "concept": item.get("concept") or "primary_operation",
+            "intent": item.get("intent") or "Implement extracted mission behavior.",
+            "source_node_ids": list(item.get("source_node_ids") or [])[:20],
+            "languages": list(item.get("languages") or [])[:6],
+            "confidence": confidence if isinstance(confidence, (int, float)) else None,
+        })
     return {
         "schema_version": "pod_group_standard.v1",
-        "pod": pod_name,
-        "pod_manager_agent_id": pod_manager_agent_id,
-        "mission_id": mission_id,
+        "pod": pod_name, "pod_manager_agent_id": pod_manager_agent_id, "mission_id": mission_id,
         "canonical_logicnodes": canonical,
-        "coverage_verdict": _pod_standard_coverage_verdict(
-            logicnodes=logicnodes,
-            canonical_logicnodes=canonical,
-            source_code=source_code,
-        ),
+        "coverage_verdict": _pod_standard_coverage_verdict(logicnodes=logicnodes, canonical_logicnodes=canonical, source_code=source_code),
         "eliminated_duplicates": max(0, len(logicnodes) - len(canonical)),
-        "summary": (
-            "Deterministic pod group standard produced by consolidating equivalent "
-            "LogicNodes for pod-manager fusion."
-        ),
-        "source": "fallback",
-        "model_provider": recommendation.get("provider"),
-        "model": recommendation.get("model"),
-        "created_at": datetime.now(UTC).isoformat(),
+        "summary": "Deterministic pod group standard produced by consolidating equivalent LogicNodes for pod-manager fusion.",
+        "source": "fallback", "model_provider": recommendation.get("provider"),
+        "model": recommendation.get("model"), "created_at": datetime.now(UTC).isoformat(),
     }
 
 

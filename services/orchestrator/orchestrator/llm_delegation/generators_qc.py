@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -24,7 +23,9 @@ _BLOCKER_CATEGORIES = frozenset(
 
 
 def _facade() -> Any:
-    return importlib.import_module(f"{__package__}.generators_artifacts")
+    from . import generators_artifacts as mod
+
+    return mod
 
 
 async def generate_rqca_assessment(
@@ -156,7 +157,7 @@ def _fallback_qc_research(
     failing = [str(x) for x in (dossier.get("failing_files") or [])[:6]]
     unmet = dossier.get("unmet_dependency_reasons") or []
     has_operator_decision = bool(operator_decisions)
-    if is_regressed and not has_operator_decision:
+    if isinstance(pres, dict) and is_regressed and not has_operator_decision:
         regressed = ", ".join(str(t) for t in (pres.get("regressed_tests") or [])[:5])
         return {
             "needs_user_input": True,

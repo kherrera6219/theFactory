@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 import re
 from typing import Any
@@ -22,7 +21,9 @@ LOGGER = logging.getLogger(__name__)
 
 def _pb() -> Any:
     """Resolve the live ``phases_build`` module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.phases_build")
+    from . import phases_build as mod
+
+    return mod
 
 
 _AIM_PROMPT_KEYS: tuple[str, ...] = (
@@ -241,8 +242,9 @@ def _earlier_slice_files_for_prompt(
     return selected
 
 
-async def _execute_single_shot_specialist_codegen(
+async def _build_single_shot_codegen_context(
     *,
+    pb: Any,
     mission: Any,
     mission_id: str,
     metadata: dict[str, Any],
@@ -253,12 +255,9 @@ async def _execute_single_shot_specialist_codegen(
     target_lang: str,
     port_source_logicnodes: Any,
 ) -> dict[str, Any]:
-    """Run single-shot specialist codegen plus optional multi-turn AgentHarness refinement."""
-    from ..agent_harness import is_role_harness_enabled, run_activation
     from ..context_pack import build_specialist_context_pack
-    from ..workspace import sync_generated_output_to_workspace, workspace_from_mission_metadata
+    from ..workspace import workspace_from_mission_metadata
 
-    pb = _pb()
     codegen_context: dict[str, Any] = {
         **_mission_context(mission, metadata),
         "feature_contract": metadata.get("feature_contract"),
@@ -314,21 +313,102 @@ async def _execute_single_shot_specialist_codegen(
     if single_pack_block:
         codegen_context["knowledge_pack_block"] = single_pack_block
         metadata["knowledge_context_playbooks"] = single_playbook_ids
-    if isinstance(metadata.get("visual_design_brief"), dict):
-        codegen_context["visual_design_brief"] = metadata["visual_design_brief"]
-    if isinstance(metadata.get("audio_design_brief"), dict):
-        codegen_context["audio_design_brief"] = metadata["audio_design_brief"]
-    if isinstance(metadata.get("specialty_briefs"), dict):
-        codegen_context["specialty_briefs"] = metadata["specialty_briefs"]
-    if isinstance(metadata.get("pod_e_analysis"), dict):
-        codegen_context["pod_e_analysis"] = metadata["pod_e_analysis"]
-    generated_output = await pb._pkg().generate_code_from_contract(
+    for key in ("visual_design_brief", "audio_design_brief", "specialty_briefs", "pod_e_analysis"):
+        if isinstance(metadata.get(key), dict):
+            codegen_context[key] = metadata[key]
+    return codegen_context
+
+
+async def _maybe_refine_with_specialist_harness(
+    *,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    settings: Any,
+    mission_contract: dict[str, Any],
+    normalized_plan: dict[str, Any],
+    specialist_agent_id: str,
+    target_lang: str,
+    generated_output: dict[str, Any],
+) -> dict[str, Any]:
+    from ..agent_harness import is_role_harness_enabled, run_activation
+    from ..workspace import workspace_from_mission_metadata
+
+    if not is_role_harness_enabled(settings, "specialist", specialist_agent_id, metadata):
+        return generated_output
+    ws = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
+    harness_result = await run_activation(
+        role="specialist",
+        agent_id=specialist_agent_id,
+        stage="specialist_harness",
+        goal=(
+            f"Inspect, verify, and refine generated deliverables for mission {mission_id} "
+            f"against the SOW and existing repository."
+        ),
+        context_pack={
+            "mission_contract": mission_contract,
+            "specialist_plan": normalized_plan,
+        },
+        workspace=ws,
+        settings=settings,
+        mission_id=mission_id,
+        mission_metadata=metadata,
+        data_classification=str(
+            getattr(mission.data_classification, "value", mission.data_classification)
+            or "TIER_1_INTERNAL"
+        ),
+        target_language=target_lang,
+    )
+    if ws is not None and harness_result.modified_files:
+        updated_bundle = await asyncio.to_thread(ws.build_source_bundle_excerpt)
+        if updated_bundle:
+            updated_output = {
+                **generated_output,
+                "code": updated_bundle,
+                "code_length_chars": len(updated_bundle),
+                "harness_status": harness_result.status,
+            }
+            metadata["generated_output"] = updated_output
+            return updated_output
+    return generated_output
+
+
+async def _execute_single_shot_specialist_codegen(
+    *,
+    mission: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    settings: Any,
+    mission_contract: dict[str, Any],
+    normalized_plan: dict[str, Any],
+    specialist_agent_id: str,
+    target_lang: str,
+    port_source_logicnodes: Any,
+) -> dict[str, Any]:
+    """Run single-shot specialist codegen plus optional multi-turn AgentHarness refinement."""
+    from ..workspace import sync_generated_output_to_workspace
+
+    pb = _pb()
+    codegen_context = await _build_single_shot_codegen_context(
+        pb=pb,
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        settings=settings,
+        mission_contract=mission_contract,
+        normalized_plan=normalized_plan,
+        specialist_agent_id=specialist_agent_id,
+        target_lang=target_lang,
+        port_source_logicnodes=port_source_logicnodes,
+    )
+    raw_output = await pb._pkg().generate_code_from_contract(
         mission_context=codegen_context,
         specialist_agent_id=specialist_agent_id,
         mission_contract=mission_contract,
         logicnodes=list(port_source_logicnodes) if port_source_logicnodes else [],
         target_language=target_lang,
     )
+    generated_output: dict[str, Any] = dict(raw_output) if isinstance(raw_output, dict) else {}
     metadata["generated_output"] = generated_output
 
     await asyncio.to_thread(
@@ -340,46 +420,17 @@ async def _execute_single_shot_specialist_codegen(
         settings=settings,
     )
 
-    if is_role_harness_enabled(settings, "specialist", specialist_agent_id, metadata):
-        ws = await asyncio.to_thread(
-            workspace_from_mission_metadata,
-            metadata,
-            settings=settings,
-        )
-        harness_result = await run_activation(
-            role="specialist",
-            agent_id=specialist_agent_id,
-            stage="specialist_harness",
-            goal=(
-                f"Inspect, verify, and refine generated deliverables for mission {mission_id} "
-                f"against the SOW and existing repository."
-            ),
-            context_pack={
-                "mission_contract": mission_contract,
-                "specialist_plan": normalized_plan,
-            },
-            workspace=ws,
-            settings=settings,
-            mission_id=mission_id,
-            mission_metadata=metadata,
-            data_classification=str(
-                getattr(mission.data_classification, "value", mission.data_classification)
-                or "TIER_1_INTERNAL"
-            ),
-            target_language=target_lang,
-        )
-        if ws is not None and harness_result.modified_files:
-            updated_bundle = await asyncio.to_thread(ws.build_source_bundle_excerpt)
-            if updated_bundle:
-                generated_output = {
-                    **generated_output,
-                    "code": updated_bundle,
-                    "code_length_chars": len(updated_bundle),
-                    "harness_status": harness_result.status,
-                }
-                metadata["generated_output"] = generated_output
-
-    return generated_output
+    return await _maybe_refine_with_specialist_harness(
+        mission=mission,
+        mission_id=mission_id,
+        metadata=metadata,
+        settings=settings,
+        mission_contract=mission_contract,
+        normalized_plan=normalized_plan,
+        specialist_agent_id=specialist_agent_id,
+        target_lang=target_lang,
+        generated_output=generated_output,
+    )
 
 
 async def _record_specialist_generation_outcome(

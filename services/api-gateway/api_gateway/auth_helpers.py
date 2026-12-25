@@ -108,6 +108,26 @@ def claim_includes_required_role(claims: dict[str, Any], required_role: str) -> 
     return required in tokens
 
 
+def _decode_oidc_with_jwks(gw: Any, token: str, decode_kwargs: dict[str, Any]) -> Any:
+    if gw.PyJWKClient is None:
+        raise HTTPException(
+            status_code=503,
+            detail="oidc jwks validation is unavailable",
+        )
+    jwks_url = gw.OIDC_JWKS_URL
+    if not jwks_url and gw.OIDC_ISSUER_URL:
+        jwks_url = f"{gw.OIDC_ISSUER_URL.rstrip('/')}/.well-known/jwks.json"
+    if not jwks_url:
+        raise HTTPException(
+            status_code=503,
+            detail="oidc jwks configuration is missing",
+        )
+    if gw._OIDC_JWKS_CLIENT is None:
+        gw._OIDC_JWKS_CLIENT = gw.PyJWKClient(jwks_url)
+    signing_key = gw._OIDC_JWKS_CLIENT.get_signing_key_from_jwt(token)
+    return gw.jwt.decode(token, signing_key.key, **decode_kwargs)
+
+
 def decode_oidc_token(token: str) -> dict[str, Any]:
     gw = _gw()
     if gw.jwt is None:
@@ -130,23 +150,7 @@ def decode_oidc_token(token: str) -> dict[str, Any]:
         if gw.OIDC_SHARED_SECRET:
             decoded = gw.jwt.decode(token, gw.OIDC_SHARED_SECRET, **decode_kwargs)
         else:
-            if gw.PyJWKClient is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail="oidc jwks validation is unavailable",
-                )
-            jwks_url = gw.OIDC_JWKS_URL
-            if not jwks_url and gw.OIDC_ISSUER_URL:
-                jwks_url = f"{gw.OIDC_ISSUER_URL.rstrip('/')}/.well-known/jwks.json"
-            if not jwks_url:
-                raise HTTPException(
-                    status_code=503,
-                    detail="oidc jwks configuration is missing",
-                )
-            if gw._OIDC_JWKS_CLIENT is None:
-                gw._OIDC_JWKS_CLIENT = gw.PyJWKClient(jwks_url)
-            signing_key = gw._OIDC_JWKS_CLIENT.get_signing_key_from_jwt(token)
-            decoded = gw.jwt.decode(token, signing_key.key, **decode_kwargs)
+            decoded = _decode_oidc_with_jwks(gw, token, decode_kwargs)
     except HTTPException:
         raise
     except Exception as exc:
@@ -222,6 +226,12 @@ def require_internal_service_api_key() -> str:
     raise HTTPException(status_code=503, detail="gateway internal auth is not configured")
 
 
+def _verify_bearer_role(gw: Any, bearer_token: str, required_oidc_role: str, detail: str) -> None:
+    claims = gw._decode_oidc_token(bearer_token)
+    if not gw._claim_includes_required_role(claims, required_oidc_role):
+        raise HTTPException(status_code=403, detail=detail)
+
+
 def require_operator_access(
     *,
     x_api_key: str | None,
@@ -235,7 +245,6 @@ def require_operator_access(
         return
 
     mode = gw.AUTH_MODE
-
     if mode == "api_key":
         # Operator routes proxy to privileged internal orchestrator endpoints using
         # the gateway's internal key, so the gateway MUST authorize the caller here.
@@ -247,15 +256,11 @@ def require_operator_access(
 
     bearer_token = gw._extract_bearer_token(authorization)
     oidc_role = required_oidc_role or gw.OIDC_OPERATOR_ROLE
+    detail = "insufficient oidc role for operator route"
 
     if mode == "hybrid":
         if bearer_token:
-            claims = gw._decode_oidc_token(bearer_token)
-            if not gw._claim_includes_required_role(claims, oidc_role):
-                raise HTTPException(
-                    status_code=403,
-                    detail="insufficient oidc role for operator route",
-                )
+            _verify_bearer_role(gw, bearer_token, oidc_role, detail)
             return
         if x_api_key:
             gw._require_api_key_role(x_api_key, required_role)
@@ -268,9 +273,7 @@ def require_operator_access(
     if mode == "oidc":
         if not bearer_token:
             raise HTTPException(status_code=401, detail="authorization bearer token is required")
-        claims = gw._decode_oidc_token(bearer_token)
-        if not gw._claim_includes_required_role(claims, oidc_role):
-            raise HTTPException(status_code=403, detail="insufficient oidc role for operator route")
+        _verify_bearer_role(gw, bearer_token, oidc_role, detail)
         return
 
     raise HTTPException(status_code=500, detail="gateway auth mode configuration error")

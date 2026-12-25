@@ -40,6 +40,22 @@ class GeminiAdapter(ProviderAdapter):
         )
 
     @staticmethod
+    def _extract_gemini_parts(content: Any) -> list[dict[str, Any]]:
+        if isinstance(content, str) and content:
+            return [{"text": content}]
+        if not isinstance(content, list):
+            return []
+        parts: list[dict[str, Any]] = []
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if "text" in block:
+                parts.append({"text": str(block["text"])})
+            elif "functionCall" in block or "functionResponse" in block:
+                parts.append(copy.deepcopy(block))
+        return parts
+
+    @staticmethod
     def _to_gemini_contents(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         contents: list[dict[str, Any]] = []
         for msg in messages:
@@ -51,19 +67,7 @@ class GeminiAdapter(ProviderAdapter):
             gemini_role = "model" if role in {"assistant", "model"} else "user"
             if isinstance(msg.get("parts"), list):
                 contents.append({"role": gemini_role, "parts": copy.deepcopy(msg["parts"])})
-                continue
-            parts: list[dict[str, Any]] = []
-            content = msg.get("content")
-            if isinstance(content, str) and content:
-                parts.append({"text": content})
-            elif isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict):
-                        if "text" in block:
-                            parts.append({"text": str(block["text"])})
-                        elif "functionCall" in block or "functionResponse" in block:
-                            parts.append(copy.deepcopy(block))
-            if parts:
+            elif parts := GeminiAdapter._extract_gemini_parts(msg.get("content")):
                 contents.append({"role": gemini_role, "parts": parts})
         return contents
 
@@ -103,6 +107,107 @@ class GeminiAdapter(ProviderAdapter):
         ]
         return [{"role": "user", "parts": parts}]
 
+    def _build_gemini_tools(
+        self, tools: list[ToolDefinition], native_tools: list[str]
+    ) -> list[dict[str, Any]]:
+        tool_entries: list[dict[str, Any]] = []
+        if tools and self.capabilities.supports_tools:
+            tool_entries.append({
+                "functionDeclarations": [
+                    {"name": t.name, "description": t.description, "parameters": copy.deepcopy(t.parameters)}
+                    for t in tools
+                ]
+            })
+        native_caps = {
+            "google_search": self.capabilities.supports_native_web_search,
+            "url_context": self.capabilities.supports_url_fetch,
+            "code_execution": self.capabilities.supports_native_code_execution,
+        }
+        tool_entries.extend(
+            {norm: {}} for n in native_tools if native_caps.get(norm := n.strip().lower())
+        )
+        return tool_entries
+
+    def _build_gemini_payload(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[ToolDefinition],
+        native_tools: list[str],
+        tool_choice: str | dict[str, Any] | None,
+        max_output_tokens: int | None,
+        thinking: dict[str, Any] | bool | None,
+        response_schema: dict[str, Any] | None,
+        system_prompt: str | None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"contents": self._to_gemini_contents(messages)}
+        if system_prompt:
+            payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+        if tool_entries := self._build_gemini_tools(tools, native_tools):
+            payload["tools"] = tool_entries
+        if tool_choice:
+            mode = str(tool_choice if isinstance(tool_choice, str) else tool_choice.get("mode", "AUTO")).upper()
+            if mode in {"AUTO", "ANY", "NONE", "VALIDATED"}:
+                payload["toolConfig"] = {"functionCallingConfig": {"mode": mode}}
+        gen_cfg: dict[str, Any] = {}
+        if max_output_tokens is not None:
+            gen_cfg["maxOutputTokens"] = int(max_output_tokens)
+        if response_schema and self.capabilities.supports_structured_output:
+            gen_cfg["responseMimeType"] = "application/json"
+            gen_cfg["responseSchema"] = copy.deepcopy(response_schema)
+        if self.capabilities.supports_thinking and thinking is not False:
+            level = (
+                str(thinking["level"]).strip().upper()
+                if isinstance(thinking, dict) and thinking.get("level")
+                else _GEMINI_THINKING_LEVEL.upper()
+            )
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": level}
+        if gen_cfg:
+            payload["generationConfig"] = gen_cfg
+        return payload
+
+    @staticmethod
+    def _parse_gemini_parts(
+        parts: Any,
+    ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]], list[ToolCall], list[ServerToolUse]]:
+        raw_blocks: list[dict[str, Any]] = []
+        text_chunks: list[str] = []
+        thinking_blocks: list[dict[str, Any]] = []
+        tool_calls: list[ToolCall] = []
+        server_uses: list[ServerToolUse] = []
+        if not isinstance(parts, list):
+            return raw_blocks, text_chunks, thinking_blocks, tool_calls, server_uses
+        for idx, part in enumerate(parts):
+            if not isinstance(part, dict):
+                continue
+            raw_blocks.append(copy.deepcopy(part))
+            if isinstance(part.get("text"), str):
+                if part.get("thought"):
+                    thinking_blocks.append({"type": "thought", "text": part["text"]})
+                else:
+                    text_chunks.append(part["text"])
+            if isinstance(part.get("functionCall"), dict):
+                fc = part["functionCall"]
+                fc_name = str(fc.get("name") or "")
+                tool_calls.append(ToolCall(id=f"gem-{idx}-{fc_name}", name=fc_name, arguments=_safe_json_dict(fc.get("args"))))
+            if isinstance(part.get("executableCode"), dict):
+                server_uses.append(ServerToolUse(id=f"gem-exec-{idx}", name="code_execution", tool_type="code_execution", input=dict(part["executableCode"])))
+            if isinstance(part.get("codeExecutionResult"), dict) and server_uses:
+                last = server_uses[-1]
+                server_uses[-1] = ServerToolUse(id=last.id, name=last.name, tool_type=last.tool_type, input=last.input, output=dict(part["codeExecutionResult"]))
+        return raw_blocks, text_chunks, thinking_blocks, tool_calls, server_uses
+
+    @staticmethod
+    def _parse_gemini_citations(grounding: Any) -> list[Citation]:
+        if not isinstance(grounding, dict):
+            return []
+        citations: list[Citation] = []
+        for chunk in grounding.get("groundingChunks") or []:
+            web = chunk.get("web") if isinstance(chunk, dict) else None
+            if isinstance(web, dict) and web.get("uri"):
+                citations.append(Citation(url=str(web["uri"]), title=str(web.get("title") or "")))
+        return citations
+
     async def _invoke(
         self,
         messages: list[dict[str, Any]],
@@ -122,195 +227,46 @@ class GeminiAdapter(ProviderAdapter):
         if not api_key:
             return None
         pkg = _adapters_mod()._pkg()
-        payload: dict[str, Any] = {
-            "contents": self._to_gemini_contents(messages),
-        }
-        if system_prompt:
-            payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
-
-        tool_entries: list[dict[str, Any]] = []
-        if tools and self.capabilities.supports_tools:
-            tool_entries.append(
-                {
-                    "functionDeclarations": [
-                        {
-                            "name": t.name,
-                            "description": t.description,
-                            "parameters": copy.deepcopy(t.parameters),
-                        }
-                        for t in tools
-                    ]
-                }
-            )
-        for native_name in native_tools:
-            norm_native = native_name.strip().lower()
-            if norm_native == "google_search" and self.capabilities.supports_native_web_search:
-                tool_entries.append({"google_search": {}})
-            elif norm_native == "url_context" and self.capabilities.supports_url_fetch:
-                tool_entries.append({"url_context": {}})
-            elif (
-                norm_native == "code_execution"
-                and self.capabilities.supports_native_code_execution
-            ):
-                tool_entries.append({"code_execution": {}})
-        if tool_entries:
-            payload["tools"] = tool_entries
-
-        if tool_choice:
-            mode = (
-                str(tool_choice).upper()
-                if isinstance(tool_choice, str)
-                else str(tool_choice.get("mode", "AUTO")).upper()
-            )
-            if mode in {"AUTO", "ANY", "NONE", "VALIDATED"}:
-                payload["toolConfig"] = {"functionCallingConfig": {"mode": mode}}
-
-        gen_cfg: dict[str, Any] = {}
-        if max_output_tokens is not None:
-            gen_cfg["maxOutputTokens"] = int(max_output_tokens)
-        if response_schema and self.capabilities.supports_structured_output:
-            gen_cfg["responseMimeType"] = "application/json"
-            gen_cfg["responseSchema"] = copy.deepcopy(response_schema)
-        if self.capabilities.supports_thinking and thinking is not False:
-            level = _GEMINI_THINKING_LEVEL.upper()
-            if isinstance(thinking, dict) and thinking.get("level"):
-                level = str(thinking["level"]).strip().upper()
-            gen_cfg["thinkingConfig"] = {"thinkingLevel": level}
-        if gen_cfg:
-            payload["generationConfig"] = gen_cfg
-
-        base_url = getattr(
-            pkg, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"
+        payload = self._build_gemini_payload(
+            messages, tools=tools, native_tools=native_tools, tool_choice=tool_choice,
+            max_output_tokens=max_output_tokens, thinking=thinking,
+            response_schema=response_schema, system_prompt=system_prompt,
         )
+        base_url = getattr(pkg, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
         timeout = float(getattr(pkg, "GEMINI_TIMEOUT_SECONDS", 180.0))
         response = await pkg._post_with_retry(
             f"{base_url.rstrip('/')}/models/{self.model}:generateContent",
             json_payload=payload,
-            headers={
-                "x-goog-api-key": api_key,
-                "content-type": "application/json",
-            },
-            timeout=timeout,
-            call_context=call_context,
+            headers={"x-goog-api-key": api_key, "content-type": "application/json"},
+            timeout=timeout, call_context=call_context,
         )
         if response is None or response.status_code >= 400:
             if response is not None:
-                LOGGER.warning(
-                    "%s gemini returned status %s", call_context, response.status_code
-                )
+                LOGGER.warning("%s gemini returned status %s", call_context, response.status_code)
             return None
-
         raw_data = response.json()
         if not isinstance(raw_data, dict):
             return None
-
         candidates = raw_data.get("candidates")
-        first_cand = candidates[0] if isinstance(candidates, list) and candidates else {}
-        content = first_cand.get("content") if isinstance(first_cand, dict) else {}
+        first_cand: dict[str, Any] = candidates[0] if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict) else {}
+        content = first_cand.get("content")
         parts = content.get("parts") if isinstance(content, dict) else []
-        raw_blocks: list[dict[str, Any]] = []
-        text_chunks: list[str] = []
-        thinking_blocks: list[dict[str, Any]] = []
-        tool_calls: list[ToolCall] = []
-        server_uses: list[ServerToolUse] = []
-
-        if isinstance(parts, list):
-            for idx, part in enumerate(parts):
-                if not isinstance(part, dict):
-                    continue
-                raw_blocks.append(copy.deepcopy(part))
-                if isinstance(part.get("text"), str):
-                    if part.get("thought"):
-                        thinking_blocks.append({"type": "thought", "text": part["text"]})
-                    else:
-                        text_chunks.append(part["text"])
-                if isinstance(part.get("functionCall"), dict):
-                    fc = part["functionCall"]
-                    fc_name = str(fc.get("name") or "")
-                    fc_args = _safe_json_dict(fc.get("args"))
-                    tool_calls.append(
-                        ToolCall(
-                            id=f"gem-{idx}-{fc_name}",
-                            name=fc_name,
-                            arguments=fc_args,
-                        )
-                    )
-                if isinstance(part.get("executableCode"), dict):
-                    server_uses.append(
-                        ServerToolUse(
-                            id=f"gem-exec-{idx}",
-                            name="code_execution",
-                            tool_type="code_execution",
-                            input=dict(part["executableCode"]),
-                        )
-                    )
-                if isinstance(part.get("codeExecutionResult"), dict) and server_uses:
-                    last = server_uses[-1]
-                    server_uses[-1] = ServerToolUse(
-                        id=last.id,
-                        name=last.name,
-                        tool_type=last.tool_type,
-                        input=last.input,
-                        output=dict(part["codeExecutionResult"]),
-                    )
-
-        citations: list[Citation] = []
-        grounding = (
-            first_cand.get("groundingMetadata") if isinstance(first_cand, dict) else None
-        )
-        if isinstance(grounding, dict):
-            chunks = grounding.get("groundingChunks") or []
-            for chunk in chunks:
-                if not isinstance(chunk, dict):
-                    continue
-                web = chunk.get("web")
-                if isinstance(web, dict) and web.get("uri"):
-                    citations.append(
-                        Citation(
-                            url=str(web["uri"]),
-                            title=str(web.get("title") or ""),
-                        )
-                    )
-
-        usage_meta = raw_data.get("usageMetadata")
+        raw_blocks, text_chunks, thinking_blocks, tool_calls, server_uses = self._parse_gemini_parts(parts)
+        citations = self._parse_gemini_citations(first_cand.get("groundingMetadata"))
+        raw_u = raw_data.get("usageMetadata")
+        usage_meta: dict[str, Any] = raw_u if isinstance(raw_u, dict) else {}
         usage = TokenUsage(
-            input_tokens=int(usage_meta.get("promptTokenCount") or 0)
-            if isinstance(usage_meta, dict)
-            else 0,
-            output_tokens=int(usage_meta.get("candidatesTokenCount") or 0)
-            if isinstance(usage_meta, dict)
-            else 0,
-            cached_input_tokens=int(usage_meta.get("cachedContentTokenCount") or 0)
-            if isinstance(usage_meta, dict)
-            else 0,
-            thinking_tokens=int(usage_meta.get("thoughtsTokenCount") or 0)
-            if isinstance(usage_meta, dict)
-            else 0,
-            total_tokens=int(usage_meta.get("totalTokenCount") or 0)
-            if isinstance(usage_meta, dict)
-            else 0,
+            input_tokens=int(usage_meta.get("promptTokenCount") or 0),
+            output_tokens=int(usage_meta.get("candidatesTokenCount") or 0),
+            cached_input_tokens=int(usage_meta.get("cachedContentTokenCount") or 0),
+            thinking_tokens=int(usage_meta.get("thoughtsTokenCount") or 0),
+            total_tokens=int(usage_meta.get("totalTokenCount") or 0),
         )
-        text = "\n".join(chunk for chunk in text_chunks if chunk).strip()
-        if not text:
-            text = _extract_gemini_text(raw_data)
-
-        finish_reason = (
-            str(first_cand.get("finishReason") or "stop").lower()
-            if isinstance(first_cand, dict)
-            else "stop"
-        )
-        stop_reason = "tool_use" if tool_calls else finish_reason
-
+        text = "\n".join(c for c in text_chunks if c).strip() or _extract_gemini_text(raw_data) or ""
+        finish_reason = str(first_cand.get("finishReason") or "stop").lower()
         return AssistantTurn(
-            provider=self.provider,
-            model=self.model,
-            text=text,
-            tool_calls=tool_calls,
-            server_tool_uses=server_uses,
-            citations=citations,
-            stop_reason=stop_reason,
-            usage=usage,
-            raw_blocks=raw_blocks,
-            thinking_blocks=thinking_blocks,
-            raw_response=raw_data,
+            provider=self.provider, model=self.model, text=text, tool_calls=tool_calls,
+            server_tool_uses=server_uses, citations=citations,
+            stop_reason="tool_use" if tool_calls else finish_reason,
+            usage=usage, raw_blocks=raw_blocks, thinking_blocks=thinking_blocks, raw_response=raw_data,
         )

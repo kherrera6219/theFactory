@@ -56,6 +56,8 @@ async def record_audit_event(
 
     normalized_started_at = started_at or datetime.now(UTC).isoformat()
     normalized_ended_at = ended_at or normalized_started_at
+    parsed_started_at = datetime.fromisoformat(normalized_started_at.replace("Z", "+00:00"))
+    parsed_ended_at = datetime.fromisoformat(normalized_ended_at.replace("Z", "+00:00"))
     summary = summarize_mapping(payload_summary)
     project_id = str(
         mission_record.project_id
@@ -75,8 +77,8 @@ async def record_audit_event(
         span_id=current_span_id(),
         correlation_id=correlation_id or mission_record.mission_id,
         parent_event_id=parent_event_id,
-        started_at=normalized_started_at,
-        ended_at=normalized_ended_at,
+        started_at=parsed_started_at,
+        ended_at=parsed_ended_at,
         payload_summary=summary,
         content_sha256=content_sha256_value
         or content_sha256(content_hash_source if content_hash_source is not None else summary),

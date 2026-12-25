@@ -80,6 +80,46 @@ def _run_toolchain_command(argv: list[str], language: str) -> ToolchainCheckResu
     )
 
 
+_TOOLCHAIN_EXTENSIONS: dict[str, str] = {
+    "python": ".py",
+    "javascript": ".js",
+    "typescript": ".ts",
+    "ruby": ".rb",
+    "php": ".php",
+    "c": ".c",
+    "cpp": ".cpp",
+    "rust": ".rs",
+    "go": ".go",
+    "zig": ".zig",
+    "java": ".java",
+    "csharp": ".cs",
+    "scala": ".scala",
+    "kotlin": ".kt",
+    "haskell": ".hs",
+    "ocaml": ".ml",
+    "julia": ".jl",
+}
+
+
+def _toolchain_command_for(lang: str, file_path: str, tmpdir: str) -> list[str] | None:
+    if lang == "python":
+        py_bin = "python3" if shutil.which("python3") else ("python" if shutil.which("python") else None)
+        return [py_bin, "-m", "py_compile", file_path] if py_bin else None
+    static_commands: dict[str, list[str]] = {
+        "javascript": ["node", "--check", file_path],
+        "typescript": ["tsc", "--noEmit", file_path],
+        "go": ["go", "vet", file_path],
+        "rust": ["rustc", "--crate-type=lib", "--emit=metadata", "--out-dir", tmpdir, file_path],
+        "c": ["gcc", "-fsyntax-only", file_path],
+        "cpp": ["g++", "-fsyntax-only", file_path],
+        "java": ["javac", file_path],
+        "haskell": ["ghc", "-fno-code", file_path],
+        "ocaml": ["ocamlc", "-c", file_path],
+    }
+    argv = static_commands.get(lang)
+    return argv if (argv is not None and shutil.which(argv[0])) else None
+
+
 def run_toolchain_check(
     language: str, source_code: str, filename: str | None = None
 ) -> ToolchainCheckResult:
@@ -96,26 +136,7 @@ def run_toolchain_check(
             output="Toolchain disabled or empty source",
         )
 
-    ext_map = {
-        "python": ".py",
-        "javascript": ".js",
-        "typescript": ".ts",
-        "ruby": ".rb",
-        "php": ".php",
-        "c": ".c",
-        "cpp": ".cpp",
-        "rust": ".rs",
-        "go": ".go",
-        "zig": ".zig",
-        "java": ".java",
-        "csharp": ".cs",
-        "scala": ".scala",
-        "kotlin": ".kt",
-        "haskell": ".hs",
-        "ocaml": ".ml",
-        "julia": ".jl",
-    }
-    ext = ext_map.get(lang, ".txt")
+    ext = _TOOLCHAIN_EXTENSIONS.get(lang, ".txt")
     file_name = _safe_temp_filename(filename, ext)
     if lang == "java":
         m = re.search(r"public\s+class\s+(\w+)", source_code)
@@ -129,54 +150,9 @@ def run_toolchain_check(
             raise ValueError(f"filename escapes temporary workspace: {filename!r}")
         file_path = str(candidate_path)
         candidate_path.write_text(source_code, encoding="utf-8")
-
-        if lang == "python":
-            if shutil.which("python") or shutil.which("python3"):
-                py_bin = "python3" if shutil.which("python3") else "python"
-                return _run_toolchain_command([py_bin, "-m", "py_compile", file_path], lang)
-
-        elif lang == "javascript":
-            if shutil.which("node"):
-                return _run_toolchain_command(["node", "--check", file_path], lang)
-
-        elif lang == "typescript":
-            if shutil.which("tsc"):
-                return _run_toolchain_command(["tsc", "--noEmit", file_path], lang)
-
-        elif lang == "go":
-            if shutil.which("go"):
-                return _run_toolchain_command(["go", "vet", file_path], lang)
-
-        elif lang == "rust":
-            if shutil.which("rustc"):
-                return _run_toolchain_command(
-                    [
-                        "rustc",
-                        "--crate-type=lib",
-                        "--emit=metadata",
-                        "--out-dir",
-                        tmpdir,
-                        file_path,
-                    ],
-                    lang,
-                )
-
-        elif lang in {"c", "cpp"}:
-            cc = "g++" if lang == "cpp" else "gcc"
-            if shutil.which(cc):
-                return _run_toolchain_command([cc, "-fsyntax-only", file_path], lang)
-
-        elif lang == "java":
-            if shutil.which("javac"):
-                return _run_toolchain_command(["javac", file_path], lang)
-
-        elif lang == "haskell":
-            if shutil.which("ghc"):
-                return _run_toolchain_command(["ghc", "-fno-code", file_path], lang)
-
-        elif lang == "ocaml":
-            if shutil.which("ocamlc"):
-                return _run_toolchain_command(["ocamlc", "-c", file_path], lang)
+        argv = _toolchain_command_for(lang, file_path, tmpdir)
+        if argv is not None:
+            return _run_toolchain_command(argv, lang)
 
     return ToolchainCheckResult(
         language=lang,

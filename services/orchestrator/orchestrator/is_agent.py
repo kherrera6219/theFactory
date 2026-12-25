@@ -270,6 +270,39 @@ SUPPORTED_LANGUAGES: frozenset[str] = ALL_SUPPORTED_LANGUAGES
 _KNOWLEDGE_LAKE_ID = "__knowledge_lake__"
 
 
+_SOURCE_LANGUAGE_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"^import |^from .+ import ", "python"),
+    (r"^import .+;|require\(|const .+ = require", "javascript"),
+    # Not unique to Java (Kotlin/Scala share import/package conventions), but
+    # requiring literal "java" dropped legitimate Java sources (e.g. "port this billing module").
+    (r"^import [A-Z]|^package [a-z]", "java"),
+    (r"^\s*#include\s+<stdio\.h>|^\s*#include\s+<stdlib\.h>", "c"),
+    (r"^\s*#include\s+<iostream>|std::", "cpp"),
+    (r"\bfn\s+\w+\s*\(|^\s*use\s+std::", "rust"),
+    (r"^\s*package\s+main\b|^\s*func\s+\w+\s*\(", "go"),
+    (r'@import\(\s*"std"\s*\)', "zig"),
+    (r"^\s*using\s+System(?:\.[\w.]+)?;", "csharp"),
+    (r"^\s*case\s+class\s+\w+|^\s*object\s+\w+\s+extends", "scala"),
+    (r"^\s*(?:suspend\s+)?fun\s+\w+\s*\(|^\s*data\s+class\s+\w+", "kotlin"),
+    (r"<\?php\b", "php"),
+    (r"^\s*require_relative\b|^\s*class\s+\w+\s*<\s*\w+\n\s*def\s+", "ruby"),
+    (r"\w+\s*<-\s*function\s*\(|^\s*library\s*\(", "r"),
+    (r"^\s*classdef\s+\w+", "matlab"),
+    (r"^\s*function\s+\w+\([^)]*::\w+\)|^\s*using\s+Test\b", "julia"),
+    (r"\w+\[\w+_\w*\]\s*:=", "mathematica"),
+    (r"^\s*module\s+[A-Z][\w.]*\s+where\b", "haskell"),
+    (r"^\s*let\s+rec\s+\w+", "ocaml"),
+)
+
+
+def _detect_source_languages(source_code: str) -> set[str]:
+    return {
+        lang
+        for pattern, lang in _SOURCE_LANGUAGE_PATTERNS
+        if re.search(pattern, source_code, re.MULTILINE)
+    }
+
+
 def detect_required_languages(
     *,
     prompt: str,
@@ -289,50 +322,7 @@ def detect_required_languages(
             languages.add(key)
 
     if source_code:
-        if re.search(r"^import |^from .+ import ", source_code, re.MULTILINE):
-            languages.add("python")
-        if re.search(r"^import .+;|require\(|const .+ = require", source_code, re.MULTILINE):
-            languages.add("javascript")
-        if re.search(r"^import [A-Z]|^package [a-z]", source_code, re.MULTILINE):
-            # Note: this pattern is not unique to Java (Kotlin/Scala share the
-            # same import/package conventions), but requiring the literal
-            # word "java" to also appear in the prompt or source text was too
-            # restrictive — legitimate Java source with no such mention
-            # (e.g. a prompt like "port this billing module") never got
-            # detected at all, silently skipping Java bootstrap docs.
-            languages.add("java")
-        if re.search(r"^\s*#include\s+<stdio\.h>|^\s*#include\s+<stdlib\.h>", source_code, re.MULTILINE):
-            languages.add("c")
-        if re.search(r"^\s*#include\s+<iostream>|std::", source_code, re.MULTILINE):
-            languages.add("cpp")
-        if re.search(r"\bfn\s+\w+\s*\(|^\s*use\s+std::", source_code, re.MULTILINE):
-            languages.add("rust")
-        if re.search(r"^\s*package\s+main\b|^\s*func\s+\w+\s*\(", source_code, re.MULTILINE):
-            languages.add("go")
-        if re.search(r'@import\(\s*"std"\s*\)', source_code):
-            languages.add("zig")
-        if re.search(r"^\s*using\s+System(?:\.[\w.]+)?;", source_code, re.MULTILINE):
-            languages.add("csharp")
-        if re.search(r"^\s*case\s+class\s+\w+|^\s*object\s+\w+\s+extends", source_code, re.MULTILINE):
-            languages.add("scala")
-        if re.search(r"^\s*(?:suspend\s+)?fun\s+\w+\s*\(|^\s*data\s+class\s+\w+", source_code, re.MULTILINE):
-            languages.add("kotlin")
-        if re.search(r"<\?php\b", source_code):
-            languages.add("php")
-        if re.search(r"^\s*require_relative\b|^\s*class\s+\w+\s*<\s*\w+\n\s*def\s+", source_code, re.MULTILINE):
-            languages.add("ruby")
-        if re.search(r"\w+\s*<-\s*function\s*\(|^\s*library\s*\(", source_code, re.MULTILINE):
-            languages.add("r")
-        if re.search(r"^\s*classdef\s+\w+", source_code, re.MULTILINE):
-            languages.add("matlab")
-        if re.search(r"^\s*function\s+\w+\([^)]*::\w+\)|^\s*using\s+Test\b", source_code, re.MULTILINE):
-            languages.add("julia")
-        if re.search(r"\w+\[\w+_\w*\]\s*:=", source_code):
-            languages.add("mathematica")
-        if re.search(r"^\s*module\s+[A-Z][\w.]*\s+where\b", source_code, re.MULTILINE):
-            languages.add("haskell")
-        if re.search(r"^\s*let\s+rec\s+\w+", source_code, re.MULTILINE):
-            languages.add("ocaml")
+        languages.update(_detect_source_languages(source_code))
 
     # Always index at least the target language
     if not languages and requested_target_language:

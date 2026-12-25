@@ -322,18 +322,31 @@ async def _fetch_optional_web_references(
     fetched: list[dict[str, str]] = []
     try:
         from .agent_tools import _tool_research_fetch, wrap_untrusted_content
+        from .tools_types import ToolExecutionContext
 
+        ctx = ToolExecutionContext(
+            role="is_agent",
+            agent_id="AGENT-06-IS",
+            mission_id="standards-research",
+        )
         for item in standards[:2]:
             url = str(item.get("reference_url") or "").strip()
             if not url.startswith("https://"):
                 continue
             try:
-                res = await _tool_research_fetch({"url": url}, context=None)  # type: ignore[arg-type]
-                if isinstance(res, dict) and res.get("content"):
-                    excerpt = wrap_untrusted_content(
-                        str(res["content"])[:500],
-                        source=url,
-                        kind="industry_standard_reference",
+                res = await _tool_research_fetch({"url": url}, ctx)
+                raw_text = ""
+                if not getattr(res, "is_error", False):
+                    raw_text = str(getattr(res, "output_text", "") or "")
+                if raw_text:
+                    excerpt = (
+                        raw_text[:700]
+                        if "<untrusted_external_content" in raw_text
+                        else wrap_untrusted_content(
+                            raw_text[:500],
+                            source=url,
+                            kind="industry_standard_reference",
+                        )
                     )
                     fetched.append({"standard_id": str(item["id"]), "url": url, "excerpt": excerpt})
             except Exception as exc:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 from typing import Any
@@ -62,7 +61,9 @@ def _pkg() -> Any:
     namespace still affect these call sites after the monolith was split into
     this package (issue #186).
     """
-    return importlib.import_module(__package__)
+    from .. import llm_delegation as pkg
+
+    return pkg
 
 
 # Narrative contract fields — the ones a grounded lookup can actually reach, and

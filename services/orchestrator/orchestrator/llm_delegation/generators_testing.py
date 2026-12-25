@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import logging
 import re
@@ -85,7 +84,9 @@ _TRIAGE_FAULTS = frozenset({"test", "code", "both"})
 
 
 def _facade() -> Any:
-    return importlib.import_module(f"{__package__}.generators_artifacts")
+    from . import generators_artifacts as mod
+
+    return mod
 
 
 def _has_meaningful_assertions(test_code: str, language: str = "python") -> bool:
@@ -268,11 +269,8 @@ async def generate_integration_tests(
     contract_summary = _clean_text(
         str((mission_contract or {}).get("contract_summary") or ""), max_length=500
     )
-    fc = (
-        mission_context.get("feature_contract")
-        if isinstance(mission_context.get("feature_contract"), dict)
-        else {}
-    )
+    raw_fc = mission_context.get("feature_contract")
+    fc: dict[str, Any] = raw_fc if isinstance(raw_fc, dict) else {}
     acceptance_criteria = _string_list(
         (mission_contract or {}).get("acceptance_criteria") or fc.get("acceptance_criteria"),
         limit=12,

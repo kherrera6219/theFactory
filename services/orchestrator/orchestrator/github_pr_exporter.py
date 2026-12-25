@@ -308,20 +308,7 @@ def _is_stray_file(path: str) -> bool:
     return any(pat in lower for pat in _STRAY_PATTERNS)
 
 
-def generate_vc_changelog(
-    mission_id: str,
-    metadata: dict[str, Any],
-    *,
-    ws: Any = None,
-) -> dict[str, Any]:
-    """Build a diff-grounded CHANGELOG.md entry, PR body, and stray-file audit (AGENT-07-VC)."""
-    meta = metadata if isinstance(metadata, dict) else {}
-    contract = meta.get("mission_contract") if isinstance(meta.get("mission_contract"), dict) else {}
-    vc_strategy = meta.get("vc_commit_strategy") if isinstance(meta.get("vc_commit_strategy"), dict) else {}
-    title = str(contract.get("title") or f"Mission {mission_id}").strip()
-    commit_type = str(vc_strategy.get("conventional_type") or "feat").strip()
-    date_str = datetime.now(UTC).strftime("%Y-%m-%d")
-
+def _collect_changelog_files(meta: dict[str, Any], ws: Any) -> list[str]:
     file_paths: list[str] = []
     if ws is not None and callable(getattr(ws, "list_files", None)):
         try:
@@ -329,17 +316,39 @@ def generate_vc_changelog(
         except Exception:  # noqa: BLE001
             file_paths = []
     if not file_paths:
-        gen_out = meta.get("generated_output") if isinstance(meta.get("generated_output"), dict) else {}
+        raw_gen = meta.get("generated_output")
+        gen_out: dict[str, Any] = raw_gen if isinstance(raw_gen, dict) else {}
         for item in (gen_out.get("files") or []):
             if isinstance(item, dict) and item.get("path"):
                 file_paths.append(str(item["path"]))
+    return file_paths
 
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def generate_vc_changelog(
+    mission_id: str,
+    metadata: dict[str, Any],
+    *,
+    ws: Any = None,
+) -> dict[str, Any]:
+    """Build a diff-grounded CHANGELOG.md entry, PR body, and stray-file audit (AGENT-07-VC)."""
+    meta: dict[str, Any] = _as_dict(metadata)
+    contract = _as_dict(meta.get("mission_contract"))
+    vc_strategy = _as_dict(meta.get("vc_commit_strategy"))
+    title = str(contract.get("title") or f"Mission {mission_id}").strip()
+    commit_type = str(vc_strategy.get("conventional_type") or "feat").strip()
+    date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+
+    file_paths = _collect_changelog_files(meta, ws)
     stray_files = sorted({p for p in file_paths if _is_stray_file(p)})
     slices = [s for s in (meta.get("slices_completed") or []) if isinstance(s, dict)]
-    standards = meta.get("standards_dossier") if isinstance(meta.get("standards_dossier"), dict) else {}
-    sec_qc = meta.get("security_qc_report") if isinstance(meta.get("security_qc_report"), dict) else {}
-    vis_qc = meta.get("visual_qc_report") if isinstance(meta.get("visual_qc_report"), dict) else {}
-    lic_rep = meta.get("license_compliance_report") if isinstance(meta.get("license_compliance_report"), dict) else {}
+    standards = _as_dict(meta.get("standards_dossier"))
+    sec_qc = _as_dict(meta.get("security_qc_report"))
+    vis_qc = _as_dict(meta.get("visual_qc_report"))
+    lic_rep = _as_dict(meta.get("license_compliance_report"))
 
     lines = [
         f"## [{date_str}] {commit_type}: {title}",

@@ -229,7 +229,7 @@ def _gemini_embedding(
     model = str(
         getattr(settings, "knowledge_embedding_model", "") or GEMINI_EMBEDDING_MODEL
     ).strip()
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "content": {"parts": [{"text": text}]},
         "task_type": task_type,

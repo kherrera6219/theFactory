@@ -7,7 +7,6 @@ PM PORT recommendations, and scripts share one canonical source of truth.
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 from typing import Any
@@ -51,8 +50,9 @@ _NATIVE_AST_LANGUAGES = frozenset({"python", "javascript", "typescript", "java",
 
 def _treesitter_languages() -> frozenset[str]:
     try:
-        mod = importlib.import_module("pod_worker.treesitter_extractor")
-        langs = getattr(mod, "TREESITTER_SUPPORTED_LANGUAGES", frozenset())
+        from pod_worker import treesitter_extractor as mod
+
+        langs: Any = getattr(mod, "TREESITTER_SUPPORTED_LANGUAGES", frozenset())
         return frozenset(str(x).lower() for x in langs)
     except Exception:
         # Local dev imports pod_worker via sibling path when not yet on sys.path.
@@ -60,12 +60,83 @@ def _treesitter_languages() -> frozenset[str]:
 
         if _ensure_pod_worker_on_path():
             try:
-                mod = importlib.import_module("pod_worker.treesitter_extractor")
-                langs = getattr(mod, "TREESITTER_SUPPORTED_LANGUAGES", frozenset())
-                return frozenset(str(x).lower() for x in langs)
+                from pod_worker import treesitter_extractor as mod
+
+                fallback_langs: Any = getattr(mod, "TREESITTER_SUPPORTED_LANGUAGES", frozenset())
+                return frozenset(str(x).lower() for x in fallback_langs)
             except Exception:
                 return frozenset()
         return frozenset()
+
+
+def _extraction_mode_for_lang(
+    lang: str,
+    *,
+    has_treesitter: bool,
+    extractor_supported: bool,
+) -> str:
+    if lang == "python":
+        return "ast + regex"
+    if lang in _NATIVE_AST_LANGUAGES and has_treesitter:
+        return "ast/structural + tree-sitter"
+    if has_treesitter:
+        return "tree-sitter/structural + regex"
+    return "regex" if extractor_supported else "unsupported"
+
+
+def _test_runner_support_for_lang(
+    lang: str,
+    *,
+    vendored_test: Any,
+    builtin_runner: Any,
+) -> str:
+    if vendored_test is not None:
+        return f"vendored ({vendored_test['image']})"
+    if builtin_runner is not None:
+        return "stdlib/runtime built-in"
+    if lang in {"go", "rust"}:
+        return f"toolchain built-in ({'go test' if lang == 'go' else 'cargo test'})"
+    return "compile/run only"
+
+
+def _maturity_tier_and_score(
+    *,
+    has_runtime: bool,
+    has_tests: bool,
+    has_deps: bool,
+    has_call_equiv: bool,
+    unofficial_image: bool,
+    runtime_sub: Any,
+) -> tuple[str, int]:
+    if has_runtime and has_tests and has_deps and has_call_equiv:
+        return "Tier 1 — Full Production", 100
+    if has_runtime and has_tests and has_deps:
+        return "Tier 1 — Full Production", 90
+    if has_runtime and has_tests and not unofficial_image and not runtime_sub:
+        return "Tier 2 — Standard", 75
+    if has_runtime and not runtime_sub:
+        tier = "Tier 2 — Standard (no dep cache)" if not has_deps else "Tier 2 — Standard"
+        return tier, 65
+    return "Tier 3 — Subset / Advisory", 35
+
+
+def _maturity_notes(
+    *,
+    unofficial_image: bool,
+    runtime_sub: Any,
+    has_call_equiv: bool,
+    has_runtime: bool,
+) -> str:
+    notes: list[str] = []
+    if unofficial_image:
+        notes.append("third-party community runtime image")
+    if runtime_sub:
+        notes.append(f"open-source substitute: {runtime_sub}")
+    if has_call_equiv:
+        notes.append("direct-call + process equivalence")
+    elif has_runtime:
+        notes.append("process/CLI equivalence")
+    return "; ".join(notes)
 
 
 def get_language_maturity_table() -> list[dict[str, Any]]:
@@ -78,77 +149,50 @@ def get_language_maturity_table() -> list[dict[str, Any]]:
         vendored_test = _VENDORED_TEST_RUNTIMES.get(lang)
         builtin_runner = _DEFAULT_TEST_COMMAND_TEMPLATES.get(lang)
         dep_ecosystem = _ECOSYSTEM_BY_LANGUAGE.get(lang)
-        extractor_supported = lang in _SUPPORTED_EXTRACTOR_LANGUAGES
         has_treesitter = lang in ts_langs
         has_call_equiv = lang in EQUIVALENCE_CALL_LANGUAGES
         unofficial_image = lang in _UNOFFICIAL_IMAGE_LANGUAGES
         runtime_sub = runtime.get("runtime_substitute") if isinstance(runtime, dict) else None
-
-        if lang == "python":
-            extraction_mode = "ast + regex"
-        elif lang in _NATIVE_AST_LANGUAGES and has_treesitter:
-            extraction_mode = "ast/structural + tree-sitter"
-        elif has_treesitter:
-            extraction_mode = "tree-sitter/structural + regex"
-        elif extractor_supported:
-            extraction_mode = "regex"
-        else:
-            extraction_mode = "unsupported"
-
-        if vendored_test is not None:
-            test_runner_support = f"vendored ({vendored_test['image']})"
-        elif builtin_runner is not None:
-            test_runner_support = "stdlib/runtime built-in"
-        elif lang in {"go", "rust"}:
-            test_runner_support = f"toolchain built-in ({'go test' if lang == 'go' else 'cargo test'})"
-        else:
-            test_runner_support = "compile/run only"
-
         has_runtime = runtime is not None
         has_tests = vendored_test is not None or builtin_runner is not None or lang in {"go", "rust"}
         has_deps = dep_ecosystem is not None
 
-        if has_runtime and has_tests and has_deps and has_call_equiv:
-            maturity_tier = "Tier 1 — Full Production"
-            port_score = 100
-        elif has_runtime and has_tests and has_deps:
-            maturity_tier = "Tier 1 — Full Production"
-            port_score = 90
-        elif has_runtime and has_tests and not unofficial_image and not runtime_sub:
-            maturity_tier = "Tier 2 — Standard"
-            port_score = 75
-        elif has_runtime and (not runtime_sub):
-            maturity_tier = "Tier 2 — Standard (no dep cache)" if not has_deps else "Tier 2 — Standard"
-            port_score = 65
-        else:
-            maturity_tier = "Tier 3 — Subset / Advisory"
-            port_score = 35
-
-        notes: list[str] = []
-        if unofficial_image:
-            notes.append("third-party community runtime image")
-        if runtime_sub:
-            notes.append(f"open-source substitute: {runtime_sub}")
-        if has_call_equiv:
-            notes.append("direct-call + process equivalence")
-        elif has_runtime:
-            notes.append("process/CLI equivalence")
-
+        maturity_tier, port_score = _maturity_tier_and_score(
+            has_runtime=has_runtime,
+            has_tests=has_tests,
+            has_deps=has_deps,
+            has_call_equiv=has_call_equiv,
+            unofficial_image=unofficial_image,
+            runtime_sub=runtime_sub,
+        )
         rows.append(
             {
                 "language": lang,
                 "maturity_tier": maturity_tier,
                 "port_score": port_score,
-                "extraction_mode": extraction_mode,
+                "extraction_mode": _extraction_mode_for_lang(
+                    lang,
+                    has_treesitter=has_treesitter,
+                    extractor_supported=lang in _SUPPORTED_EXTRACTOR_LANGUAGES,
+                ),
                 "sandbox_runtime": str(runtime.get("base_image")) if runtime else None,
-                "test_runner_support": test_runner_support,
+                "test_runner_support": _test_runner_support_for_lang(
+                    lang,
+                    vendored_test=vendored_test,
+                    builtin_runner=builtin_runner,
+                ),
                 "dependency_ecosystem": dep_ecosystem or "none",
                 "behavioural_equivalence": (
                     "direct-call + process" if has_call_equiv else ("process/CLI" if has_runtime else "none")
                 ),
                 "unofficial_image": unofficial_image,
                 "runtime_substitute": runtime_sub,
-                "notes": "; ".join(notes),
+                "notes": _maturity_notes(
+                    unofficial_image=unofficial_image,
+                    runtime_sub=runtime_sub,
+                    has_call_equiv=has_call_equiv,
+                    has_runtime=has_runtime,
+                ),
             }
         )
 

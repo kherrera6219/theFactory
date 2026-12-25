@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -23,7 +22,9 @@ router = APIRouter()
 
 def _internal() -> Any:
     """Resolve the public ``routes.internal`` façade so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.internal")
+    from . import internal as mod
+
+    return mod
 
 
 @router.post("/internal/knowledge")
@@ -132,7 +133,7 @@ async def upsert_knowledge(
         },
         content_hash_source=payload.content,
     )
-    return record
+    return dict(record)
 
 
 @router.get("/internal/missions/{mission_id}/knowledge")
@@ -158,7 +159,7 @@ async def get_knowledge(
                 limit,
             )
             if records:
-                return records
+                return [dict(r) for r in records]
         except Exception as exc:
             LOGGER.warning(
                 "failed to query qdrant knowledge for mission %s: %s", mission_id, exc
@@ -172,14 +173,15 @@ async def get_knowledge(
                 limit,
             )
             if records:
-                return records
+                return [dict(r) for r in records]
         except Exception as exc:
             LOGGER.warning(
                 "failed to query milvus knowledge for mission %s: %s", mission_id, exc
             )
-    return await asyncio.to_thread(
+    fallback_records = await asyncio.to_thread(
         internal.storage.list_knowledge, app.state.settings, mission_id, limit
     )
+    return list(fallback_records)
 
 
 def _repo_chunk_batch_items(
@@ -212,7 +214,7 @@ def _persist_repo_chunk_batch(
     """
     internal = _internal()
     with internal.storage.get_connection() as conn:
-        return internal.storage.upsert_knowledge_batch(conn, mission_id, items)
+        return int(internal.storage.upsert_knowledge_batch(conn, mission_id, items))
 
 
 @router.post("/internal/missions/{mission_id}/repo-import-index")

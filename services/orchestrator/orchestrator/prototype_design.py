@@ -51,7 +51,8 @@ def estimate_prototype_cost(
 
 def _normalize_view(raw: dict[str, Any], default_states: tuple[str, ...]) -> dict[str, Any]:
     view_id = str(raw.get("view_id") or raw.get("id") or f"view-{uuid.uuid4().hex[:6]}").strip()
-    states_raw = raw.get("states") if isinstance(raw.get("states"), dict) else {}
+    raw_states = raw.get("states")
+    states_raw: dict[str, Any] = raw_states if isinstance(raw_states, dict) else {}
     states: dict[str, dict[str, Any]] = {}
     for state_name in default_states:
         state_val = states_raw.get(state_name)

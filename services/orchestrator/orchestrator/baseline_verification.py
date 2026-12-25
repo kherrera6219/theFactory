@@ -65,21 +65,29 @@ def save_workspace_baseline(ws: MissionWorkspace, baseline: dict[str, Any]) -> P
     return path
 
 
+_TEST_IMAGE_PATTERNS: tuple[tuple[str, str, str], ...] = (
+    (r"\bdotnet\b", "csharp", "csharp"),
+    (r"\bcargo\b", "rust", "rust"),
+    (r"\bgo\s+test\b", "go", "go"),
+    (r"\bmake\b", "c", "c"),
+)
+
+
+def _resolve_vendored_or_base(lang: str, cmd_low: str, token: str, fallback: str) -> str:
+    if token in cmd_low and lang in _VENDORED_TEST_RUNTIMES:
+        return str(_VENDORED_TEST_RUNTIMES[lang]["image"])
+    return str(_LANGUAGE_RUNTIMES.get(lang, {}).get("base_image") or fallback)
+
+
 def _resolve_test_sandbox_image(language: str, command: str) -> str:
     lang = str(language or "").strip().lower()
     cmd_low = str(command or "").strip().lower()
     if "pytest" in cmd_low or lang == "python":
-        if "pytest" in cmd_low and "python" in _VENDORED_TEST_RUNTIMES:
-            return str(_VENDORED_TEST_RUNTIMES["python"]["image"])
-        return str(_LANGUAGE_RUNTIMES.get("python", {}).get("base_image") or "python:3.11-slim")
+        return _resolve_vendored_or_base("python", cmd_low, "pytest", "python:3.11-slim")
     if "phpunit" in cmd_low or lang == "php":
-        if "phpunit" in cmd_low and "php" in _VENDORED_TEST_RUNTIMES:
-            return str(_VENDORED_TEST_RUNTIMES["php"]["image"])
-        return str(_LANGUAGE_RUNTIMES.get("php", {}).get("base_image") or "php:8.3-cli")
+        return _resolve_vendored_or_base("php", cmd_low, "phpunit", "php:8.3-cli")
     if "mvn" in cmd_low or lang == "java":
-        if "mvn" in cmd_low and "java" in _VENDORED_TEST_RUNTIMES:
-            return str(_VENDORED_TEST_RUNTIMES["java"]["image"])
-        return str(_LANGUAGE_RUNTIMES.get("java", {}).get("base_image") or "eclipse-temurin:21-jdk")
+        return _resolve_vendored_or_base("java", cmd_low, "mvn", "eclipse-temurin:21-jdk")
     if re.search(r"\bdotnet\b", cmd_low) or lang in {"csharp", "c#"}:
         return str(_VENDORED_TEST_RUNTIMES["csharp"]["image"])
     if re.search(r"\bcargo\b", cmd_low) or lang == "rust":
@@ -204,6 +212,80 @@ def parse_junit_xml(junit_xml: str) -> dict[str, list[str]]:
     return {"passed": passed, "failed": failed, "skipped": skipped}
 
 
+def _record_unique(target: list[str], value: str) -> None:
+    if value and value not in target:
+        target.append(value)
+
+
+def _parse_pytest_cases(combined: str, passed: list[str], failed: list[str], skipped: list[str]) -> None:
+    for match in _PYTEST_CASE_RE.finditer(combined):
+        tid, outcome = match.group(1), match.group(2)
+        if outcome in {"PASSED", "XFAIL"}:
+            _record_unique(passed, tid)
+        elif outcome in {"FAILED", "ERROR", "XPASS"}:
+            _record_unique(failed, tid)
+        elif outcome == "SKIPPED":
+            _record_unique(skipped, tid)
+
+
+def _parse_go_cases(combined: str, passed: list[str], failed: list[str], skipped: list[str]) -> None:
+    for match in _GO_CASE_RE.finditer(combined):
+        outcome, tid = match.group(1), match.group(2)
+        if outcome == "PASS":
+            _record_unique(passed, tid)
+        elif outcome == "FAIL":
+            _record_unique(failed, tid)
+        elif outcome == "SKIP":
+            _record_unique(skipped, tid)
+
+
+def _parse_tap_cases(combined: str, passed: list[str], failed: list[str], skipped: list[str]) -> None:
+    for match in _TAP_CASE_RE.finditer(combined):
+        status, raw_name = match.group(1), match.group(2).strip()
+        if "# SKIP" in raw_name.upper():
+            _record_unique(skipped, raw_name)
+        elif status == "ok":
+            _record_unique(passed, raw_name)
+        elif status == "not ok":
+            _record_unique(failed, raw_name)
+
+
+def _parse_node_and_phpunit_cases(combined: str, passed: list[str], failed: list[str], _skipped: list[str]) -> None:
+    for match in _NODE_CHECK_RE.finditer(combined):
+        mark, name = match.group(1), match.group(2).strip()
+        if mark in {"✔", "✓"}:
+            _record_unique(passed, name)
+        elif mark in {"✖", "×", "x"}:
+            _record_unique(failed, name)
+    if passed or failed:
+        return
+    for match in _PHPUNIT_FAIL_RE.finditer(combined):
+        _record_unique(failed, match.group(1).strip())
+
+
+def _parse_regex_cases(
+    combined: str,
+    passed: list[str],
+    failed: list[str],
+    skipped: list[str],
+) -> None:
+    for parser in (_parse_pytest_cases, _parse_go_cases, _parse_tap_cases, _parse_node_and_phpunit_cases):
+        parser(combined, passed, failed, skipped)
+        if passed or failed:
+            return
+
+
+def _append_pytest_summary_failures(combined: str, passed: list[str], failed: list[str]) -> None:
+    for line in combined.splitlines():
+        clean = line.strip()
+        if clean.startswith("FAILED "):
+            tid = clean[7:].split(" - ", 1)[0].strip()
+            if tid and tid not in failed:
+                failed.append(tid)
+                if tid in passed:
+                    passed.remove(tid)
+
+
 def parse_test_results(
     *,
     command: str,
@@ -223,73 +305,15 @@ def parse_test_results(
     failed: list[str] = []
     skipped: list[str] = []
 
-    for match in _PYTEST_CASE_RE.finditer(combined):
-        tid, outcome = match.group(1), match.group(2)
-        if outcome in {"PASSED", "XFAIL"} and tid not in passed:
-            passed.append(tid)
-        elif outcome in {"FAILED", "ERROR", "XPASS"} and tid not in failed:
-            failed.append(tid)
-        elif outcome == "SKIPPED" and tid not in skipped:
-            skipped.append(tid)
+    _parse_regex_cases(combined, passed, failed, skipped)
+    _append_pytest_summary_failures(combined, passed, failed)
 
+    suite_id = f"suite:{command.strip()}" if command.strip() else "suite:default"
     if not passed and not failed:
-        for match in _GO_CASE_RE.finditer(combined):
-            outcome, tid = match.group(1), match.group(2)
-            if outcome == "PASS" and tid not in passed:
-                passed.append(tid)
-            elif outcome == "FAIL" and tid not in failed:
-                failed.append(tid)
-            elif outcome == "SKIP" and tid not in skipped:
-                skipped.append(tid)
-
-    if not passed and not failed:
-        for match in _TAP_CASE_RE.finditer(combined):
-            status, raw_name = match.group(1), match.group(2).strip()
-            if "# SKIP" in raw_name.upper():
-                if raw_name not in skipped:
-                    skipped.append(raw_name)
-            elif status == "ok" and raw_name not in passed:
-                passed.append(raw_name)
-            elif status == "not ok" and raw_name not in failed:
-                failed.append(raw_name)
-
-    if not passed and not failed:
-        for match in _NODE_CHECK_RE.finditer(combined):
-            mark, name = match.group(1), match.group(2).strip()
-            if mark in {"✔", "✓"} and name not in passed:
-                passed.append(name)
-            elif mark in {"✖", "×", "x"} and name not in failed:
-                failed.append(name)
-
-    if not passed and not failed:
-        for match in _PHPUNIT_FAIL_RE.finditer(combined):
-            tid = match.group(1).strip()
-            if tid and tid not in failed:
-                failed.append(tid)
-
-    # Pytest FAILED summary lines ("FAILED tests/test_a.py::test_x - AssertionError")
-    for line in combined.splitlines():
-        clean = line.strip()
-        if clean.startswith("FAILED "):
-            tid = clean[7:].split(" - ", 1)[0].strip()
-            if tid and tid not in failed:
-                failed.append(tid)
-                if tid in passed:
-                    passed.remove(tid)
-
-    if not passed and not failed:
-        suite_id = f"suite:{command.strip()}" if command.strip() else "suite:default"
         junit_match = _JUNIT_SUMMARY_RE.search(combined)
-        if junit_match and (int(junit_match.group(2)) > 0 or int(junit_match.group(3)) > 0):
-            failed.append(suite_id)
-        elif exit_code == 0:
-            passed.append(suite_id)
-        else:
-            failed.append(suite_id)
-
-    # Non-zero exit with zero explicit failures implies an untracked collection/build error.
-    if exit_code != 0 and not failed:
-        suite_id = f"suite:{command.strip()}" if command.strip() else "suite:default"
+        has_junit_fail = bool(junit_match and (int(junit_match.group(2)) > 0 or int(junit_match.group(3)) > 0))
+        (passed if exit_code == 0 and not has_junit_fail else failed).append(suite_id)
+    elif exit_code != 0 and not failed:
         failed.append(suite_id)
 
     return {"passed": passed, "failed": failed, "skipped": skipped}
@@ -354,7 +378,7 @@ async def capture_workspace_baseline(
     base_commit = ws.base_commit or ws.current_head()
 
     if not resolved_cmd:
-        baseline = {
+        baseline: dict[str, Any] = {
             "schema_version": BASELINE_SCHEMA_VERSION,
             "workspace_id": ws.workspace_id,
             "commit": base_commit,
@@ -540,6 +564,40 @@ def generate_characterisation_suite_files(
     return {}
 
 
+def _characterisation_command(
+    inferred_lang: str,
+    char_paths: list[str],
+    baseline: dict[str, Any],
+) -> str:
+    if inferred_lang == "python":
+        return " ".join(
+            ["python -m pytest -v -o cache_dir=/tmp/.pytest_cache", *[f"/workspace/{p}" for p in char_paths]]
+        )
+    if inferred_lang in {"javascript", "typescript"}:
+        return " ".join(["node --test", *[f"/workspace/{p}" for p in char_paths]])
+    return str(baseline.get("command") or "").strip()
+
+
+def _prune_failing_char_tests(generated: dict[str, str], failing_ids: set[str]) -> dict[str, str]:
+    if not failing_ids:
+        return {rel: str(body) for rel, body in generated.items()}
+    failing_short = {tid.split("::")[-1] for tid in failing_ids}
+    kept_files: dict[str, str] = {}
+    for rel, body in generated.items():
+        pruned_lines: list[str] = []
+        skipping = False
+        for line in str(body).splitlines():
+            def_match = re.match(r"^def\s+(test_[A-Za-z0-9_]+)\s*\(", line)
+            if def_match:
+                skipping = def_match.group(1) in failing_short
+            if not skipping:
+                pruned_lines.append(line)
+        cleaned_body = "\n".join(pruned_lines).strip()
+        if "def test_" in cleaned_body or "test(" in cleaned_body:
+            kept_files[rel] = cleaned_body + "\n"
+    return kept_files
+
+
 async def generate_characterisation_tests(
     ws: MissionWorkspace,
     *,
@@ -569,16 +627,7 @@ async def generate_characterisation_tests(
     if not generated:
         return baseline
 
-    char_paths = sorted(generated.keys())
-    if inferred_lang == "python":
-        cmd = " ".join(
-            ["python -m pytest -v -o cache_dir=/tmp/.pytest_cache", *[f"/workspace/{p}" for p in char_paths]]
-        )
-    elif inferred_lang in {"javascript", "typescript"}:
-        cmd = " ".join(["node --test", *[f"/workspace/{p}" for p in char_paths]])
-    else:
-        cmd = str(baseline.get("command") or "").strip()
-
+    cmd = _characterisation_command(inferred_lang, sorted(generated.keys()), baseline)
     if not cmd:
         return baseline
 
@@ -618,26 +667,7 @@ async def generate_characterisation_tests(
     )
     passing_ids = list(parsed["passed"])
     failing_ids = set(parsed["failed"])
-
-    # Keep only characterisation assertions that passed on baseline.
-    kept_files: dict[str, str] = {}
-    for rel, body in generated.items():
-        if failing_ids:
-            # Prune Python def test_* blocks whose full node ID failed on baseline.
-            failing_short = {tid.split("::")[-1] for tid in failing_ids}
-            pruned_lines: list[str] = []
-            skipping = False
-            for line in str(body).splitlines():
-                def_match = re.match(r"^def\s+(test_[A-Za-z0-9_]+)\s*\(", line)
-                if def_match:
-                    skipping = def_match.group(1) in failing_short
-                if not skipping:
-                    pruned_lines.append(line)
-            cleaned_body = "\n".join(pruned_lines).strip()
-            if "def test_" in cleaned_body or "test(" in cleaned_body:
-                kept_files[rel] = cleaned_body + "\n"
-        else:
-            kept_files[rel] = str(body)
+    kept_files = _prune_failing_char_tests(generated, failing_ids)
 
     if not passing_ids or not kept_files:
         updated = {
@@ -649,7 +679,7 @@ async def generate_characterisation_tests(
         return updated
 
     commit_sha = ws.write_files(
-        kept_files,
+        dict(kept_files),
         message="thefactory/baseline-tests: commit baseline characterisation suite",
     )
     # Record a branch ref at the characterisation commit for downstream provenance.
@@ -668,6 +698,63 @@ async def generate_characterisation_tests(
     }
     save_workspace_baseline(ws, updated)
     return updated
+
+
+def _find_regressed_tests(
+    baseline_passed: list[str],
+    pre_existing: list[str],
+    allowed_set: set[str],
+    parsed: dict[str, list[str]],
+    exit_code: int,
+) -> list[str]:
+    now_passed = set(parsed["passed"])
+    now_failed = set(parsed["failed"])
+    regressed: list[str] = []
+    for test_id in baseline_passed:
+        short_id = test_id.split("::")[-1]
+        if test_id in allowed_set or short_id in allowed_set:
+            continue
+        if (
+            test_id in now_failed
+            or short_id in now_failed
+            or (exit_code != 0 and test_id not in now_passed)
+        ):
+            regressed.append(test_id)
+    pre_existing_set = set(pre_existing)
+    if not regressed and exit_code != 0:
+        for fid in parsed["failed"]:
+            short_fid = fid.split("::")[-1]
+            if fid not in pre_existing_set and fid not in allowed_set and short_fid not in allowed_set:
+                regressed.append(fid)
+    return regressed
+
+
+def _unverifiable_preservation_result(
+    reason: str,
+    *,
+    enforcement_enabled: bool,
+    pre_existing: list[str],
+    allowed_changes: list[str],
+    exit_code: int | None,
+    stdout_preview: str = "",
+    stderr_preview: str = "",
+) -> dict[str, Any]:
+    return {
+        "schema_version": PRESERVATION_SCHEMA_VERSION,
+        "verdict": "UNVERIFIABLE",
+        "blocking": bool(enforcement_enabled),
+        "regressed_tests": [],
+        "pre_existing_failures": pre_existing,
+        "allowed_changes": allowed_changes,
+        "passed": [],
+        "failed": [],
+        "skipped": [],
+        "exit_code": exit_code,
+        "stdout_preview": stdout_preview,
+        "stderr_preview": stderr_preview,
+        "reason": reason,
+        "evaluated_at": datetime.now(UTC).isoformat(),
+    }
 
 
 async def evaluate_preservation_gate(
@@ -689,49 +776,26 @@ async def evaluate_preservation_gate(
     baseline_status = str(baseline.get("status") or "")
     test_command = str(baseline.get("command") or "").strip()
     language = str(baseline.get("language") or "python").strip().lower()
-    char_files = [
-        str(p)
-        for p in (baseline.get("characterisation_files") or [])
-        if str(p).strip()
-    ]
+    char_files = [str(p) for p in (baseline.get("characterisation_files") or []) if str(p).strip()]
     baseline_passed = [str(t) for t in (baseline.get("passed") or []) if str(t).strip()]
     pre_existing = [str(t) for t in (baseline.get("pre_existing_failures") or []) if str(t).strip()]
 
     if baseline_status == "unverifiable":
-        return {
-            "schema_version": PRESERVATION_SCHEMA_VERSION,
-            "verdict": "UNVERIFIABLE",
-            "blocking": bool(enforcement_enabled),
-            "regressed_tests": [],
-            "pre_existing_failures": pre_existing,
-            "allowed_changes": allowed_changes,
-            "passed": [],
-            "failed": [],
-            "skipped": [],
-            "exit_code": baseline.get("exit_code"),
-            "stdout_preview": "",
-            "stderr_preview": "",
-            "reason": str(baseline.get("reason") or "baseline suite could not be verified"),
-            "evaluated_at": datetime.now(UTC).isoformat(),
-        }
-
+        return _unverifiable_preservation_result(
+            str(baseline.get("reason") or "baseline suite could not be verified"),
+            enforcement_enabled=enforcement_enabled,
+            pre_existing=pre_existing,
+            allowed_changes=allowed_changes,
+            exit_code=baseline.get("exit_code"),
+        )
     if not test_command and not char_files:
-        return {
-            "schema_version": PRESERVATION_SCHEMA_VERSION,
-            "verdict": "UNVERIFIABLE",
-            "blocking": bool(enforcement_enabled),
-            "regressed_tests": [],
-            "pre_existing_failures": pre_existing,
-            "allowed_changes": allowed_changes,
-            "passed": [],
-            "failed": [],
-            "skipped": [],
-            "exit_code": None,
-            "stdout_preview": "",
-            "stderr_preview": "",
-            "reason": "no baseline test command or characterisation suite available",
-            "evaluated_at": datetime.now(UTC).isoformat(),
-        }
+        return _unverifiable_preservation_result(
+            "no baseline test command or characterisation suite available",
+            enforcement_enabled=enforcement_enabled,
+            pre_existing=pre_existing,
+            allowed_changes=allowed_changes,
+            exit_code=None,
+        )
 
     effective_cmd = test_command or f"python -m pytest -v /workspace/{' /workspace/'.join(char_files)}"
     wrapped_cmd = _wrap_workspace_test_command(
@@ -763,22 +827,15 @@ async def evaluate_preservation_gate(
             if result.infrastructure_error
             else f"preservation test run timed out after {result.timeout_seconds}s"
         )
-        return {
-            "schema_version": PRESERVATION_SCHEMA_VERSION,
-            "verdict": "UNVERIFIABLE",
-            "blocking": bool(enforcement_enabled),
-            "regressed_tests": [],
-            "pre_existing_failures": pre_existing,
-            "allowed_changes": allowed_changes,
-            "passed": [],
-            "failed": [],
-            "skipped": [],
-            "exit_code": result.exit_code,
-            "stdout_preview": result.stdout[:4000],
-            "stderr_preview": result.stderr[:4000],
-            "reason": reason,
-            "evaluated_at": datetime.now(UTC).isoformat(),
-        }
+        return _unverifiable_preservation_result(
+            reason,
+            enforcement_enabled=enforcement_enabled,
+            pre_existing=pre_existing,
+            allowed_changes=allowed_changes,
+            exit_code=result.exit_code,
+            stdout_preview=result.stdout[:4000],
+            stderr_preview=result.stderr[:4000],
+        )
 
     parsed = parse_test_results(
         command=effective_cmd,
@@ -786,30 +843,9 @@ async def evaluate_preservation_gate(
         stdout=result.stdout,
         stderr=result.stderr,
     )
-    now_passed = set(parsed["passed"])
-    now_failed = set(parsed["failed"])
-
-    regressed: list[str] = []
-    for test_id in baseline_passed:
-        if test_id in allowed_set:
-            continue
-        short_id = test_id.split("::")[-1]
-        if short_id in allowed_set:
-            continue
-        if (
-            test_id in now_failed
-            or short_id in now_failed
-            or (result.exit_code != 0 and test_id not in now_passed)
-        ):
-            regressed.append(test_id)
-
-    # Also treat brand-new failures unrelated to pre_existing baseline failures when baseline had tests.
-    pre_existing_set = set(pre_existing)
-    if not regressed and result.exit_code != 0:
-        for fid in parsed["failed"]:
-            short_fid = fid.split("::")[-1]
-            if fid not in pre_existing_set and fid not in allowed_set and short_fid not in allowed_set:
-                regressed.append(fid)
+    regressed = _find_regressed_tests(
+        baseline_passed, pre_existing, allowed_set, parsed, result.exit_code
+    )
 
     verdict = "REGRESSED" if regressed else "PRESERVED"
     blocking = bool(enforcement_enabled and verdict == "REGRESSED")

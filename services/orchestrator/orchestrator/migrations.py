@@ -8,8 +8,11 @@ from typing import Any, Callable
 
 from .settings import Settings
 
+psycopg: Any
 try:
-    import psycopg
+    import psycopg as _psycopg
+
+    psycopg = _psycopg
 except ModuleNotFoundError:
     psycopg = None
 

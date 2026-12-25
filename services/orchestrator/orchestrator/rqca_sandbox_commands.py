@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import re
 import shlex
@@ -27,7 +26,9 @@ _NODE_CHECK_LANGUAGES = {"javascript", "typescript"}
 
 def _rqca() -> Any:
     """Resolve the live ``rqca_agent`` facade module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.rqca_agent")
+    from . import rqca_agent  # noqa: PLC0415
+
+    return rqca_agent
 
 
 #: Tokens that introduce a program rather than being an argument to it.
@@ -494,14 +495,8 @@ def _safe_service_name(value: Any, fallback: str) -> str:
     return name[:63]
 
 
-def _build_rqca_compose_yml(
-    mission_id: str,
-    filename: str,
-    code_tmpdir: str,
-    testdata_manifest: dict[str, Any],
-) -> str:
-    """Build a minimal, hardened docker-compose YAML for multi-container RQCA."""
-    services = testdata_manifest.get("services") or []
+def _clamp_sandbox_limits(testdata_manifest: dict[str, Any]) -> tuple[int, int, float]:
+    """Parse and clamp timeout, memory MB, and CPU limits from a manifest."""
     try:
         timeout = int(testdata_manifest.get("timeout_seconds") or 30)
     except (TypeError, ValueError):
@@ -514,64 +509,85 @@ def _build_rqca_compose_yml(
         cpus = float(testdata_manifest.get("cpus") or 1.0)
     except (TypeError, ValueError):
         cpus = 1.0
-    timeout = max(1, min(timeout, _MAX_TIMEOUT_SECONDS))
-    memory_mb = max(64, min(memory_mb, _MAX_MEMORY_MB))
-    cpus = max(0.25, min(cpus, 2.0))
+    return (
+        max(1, min(timeout, _MAX_TIMEOUT_SECONDS)),
+        max(64, min(memory_mb, _MAX_MEMORY_MB)),
+        max(0.25, min(cpus, 2.0)),
+    )
 
+
+def _format_compose_service_lines(
+    index: int,
+    svc: dict[str, Any],
+    services: list[Any],
+    code_tmpdir: str,
+    memory_mb: int,
+    cpus: float,
+) -> list[str]:
+    """Render a single hardened docker-compose service block."""
     def _q(value: Any) -> str:
-        # Emit any scalar as a JSON string, which is valid YAML and prevents the
-        # value from being interpreted as YAML structure or shell tokens.
         return json.dumps(str(value))
 
+    name = _safe_service_name(svc.get("name"), f"svc{index}")
+    image = str(svc.get("image") or "python:3.11-slim")
+    command = svc.get("command", "")
+    env = svc.get("environment") or {}
+    lines = [
+        f"  {name}:",
+        f"    image: {_q(image)}",
+        '    user: "65534:65534"',
+        f"    mem_limit: {memory_mb}m",
+        f"    memswap_limit: {memory_mb}m",
+        f"    cpus: {cpus}",
+        "    pids_limit: 64",
+        "    read_only: true",
+        "    tmpfs:",
+        "      - /tmp:size=64m,mode=1777",
+        "    cap_drop:",
+        "      - ALL",
+        "    security_opt:",
+        "      - no-new-privileges:true",
+        "    networks:",
+        "      - rqca_internal",
+    ]
+    if index == 0:
+        lines.extend([
+            "    working_dir: /workspace",
+            "    volumes:",
+            f"      - {_q(code_tmpdir + ':/workspace:ro')}",
+        ])
+    if command:
+        lines.append(f"    command: {_q(command)}")
+    if isinstance(env, dict) and env:
+        lines.append("    environment:")
+        for k, v in env.items():
+            lines.append(f"      {_q(str(k))}: {_q(v)}")
+    if index == 0 and len(services) > 1:
+        dep_names = [
+            _safe_service_name(s.get("name"), f"svc{j}")
+            for j, s in enumerate(services[1:], start=1)
+        ]
+        lines.append("    depends_on:")
+        for dep in dep_names:
+            lines.append(f"      {dep}:")
+            lines.append("        condition: service_started")
+    return lines
+
+
+def _build_rqca_compose_yml(
+    mission_id: str,
+    filename: str,
+    code_tmpdir: str,
+    testdata_manifest: dict[str, Any],
+) -> str:
+    """Build a minimal, hardened docker-compose YAML for multi-container RQCA."""
+    services = testdata_manifest.get("services") or []
+    _timeout, memory_mb, cpus = _clamp_sandbox_limits(testdata_manifest)
     lines: list[str] = ["services:"]
     for i, svc in enumerate(services):
-        if not isinstance(svc, dict):
-            continue
-        name = _safe_service_name(svc.get("name"), f"svc{i}")
-        image = str(svc.get("image") or "python:3.11-slim")
-        command = svc.get("command", "")
-        env = svc.get("environment") or {}
-
-        lines.append(f"  {name}:")
-        lines.append(f"    image: {_q(image)}")
-        lines.append('    user: "65534:65534"')
-        lines.append(f"    mem_limit: {memory_mb}m")
-        lines.append(f"    memswap_limit: {memory_mb}m")
-        lines.append(f"    cpus: {cpus}")
-        lines.append("    pids_limit: 64")
-        lines.append("    read_only: true")
-        lines.append("    tmpfs:")
-        lines.append("      - /tmp:size=64m,mode=1777")
-        lines.append("    cap_drop:")
-        lines.append("      - ALL")
-        lines.append("    security_opt:")
-        lines.append("      - no-new-privileges:true")
-        lines.append("    networks:")
-        lines.append("      - rqca_internal")
-        if i == 0:
-            # test-runner mounts the workspace read-only and is the exit-code source
-            lines.append("    working_dir: /workspace")
-            lines.append("    volumes:")
-            lines.append(f"      - {_q(code_tmpdir + ':/workspace:ro')}")
-        if command:
-            lines.append(f"    command: {_q(command)}")
-        if isinstance(env, dict) and env:
-            lines.append("    environment:")
-            for k, v in env.items():
-                lines.append(f"      {_q(str(k))}: {_q(v)}")
-        if i == 0 and len(services) > 1:
-            # test-runner waits for supporting services
-            dep_names = [
-                _safe_service_name(s.get("name"), f"svc{j}")
-                for j, s in enumerate(services[1:], start=1)
-            ]
-            lines.append("    depends_on:")
-            for dep in dep_names:
-                lines.append(f"      {dep}:")
-                lines.append("        condition: service_started")
-    lines.append("networks:")
-    lines.append("  rqca_internal:")
-    lines.append("    internal: true")
+        if isinstance(svc, dict):
+            lines.extend(_format_compose_service_lines(i, svc, services, code_tmpdir, memory_mb, cpus))
+    lines.extend(["networks:", "  rqca_internal:", "    internal: true"])
     return "\n".join(lines) + "\n"
 
 

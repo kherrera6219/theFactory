@@ -61,53 +61,66 @@ def _has_browser_page(files: dict[str, str]) -> bool:
     return any(p.lower().endswith(_HTML_EXTS) for p in files)
 
 
+def _detect_python_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
+    for cand in _PY_ENTRYPOINTS:
+        if cand in norm_to_orig:
+            entry = norm_to_orig[cand]
+            quoted = shlex.quote(entry)
+            cmd = (
+                f"python3 -m py_compile {quoted} && "
+                f"(if grep -qE 'argparse|click|typer|__main__' {quoted}; then "
+                f"timeout 10 python3 {quoted} --help >/dev/null 2>&1 || "
+                f"python3 -c \"import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())\" {quoted}; "
+                f"fi)"
+            )
+            return entry, cmd
+    return None
+
+
+def _detect_node_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
+    for cand in _NODE_ENTRYPOINTS:
+        if cand in norm_to_orig:
+            entry = norm_to_orig[cand]
+            return entry, f"node --check {shlex.quote(entry)}"
+    return None
+
+
+def _detect_go_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
+    if "main.go" in norm_to_orig:
+        return norm_to_orig["main.go"], "go vet ./..."
+    for lower_path, orig_path in sorted(norm_to_orig.items()):
+        if lower_path.startswith("cmd/") and lower_path.endswith("/main.go"):
+            return orig_path, "go vet ./..."
+    return None
+
+
+def _detect_rust_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
+    if "src/main.rs" in norm_to_orig:
+        entry = norm_to_orig["src/main.rs"]
+        return entry, f"rustc --crate-type bin --emit=metadata -o /tmp/check.rmeta {shlex.quote(entry)}"
+    return None
+
+
 def detect_non_ui_entrypoint(files: dict[str, str], language: str) -> tuple[str, str] | None:
     """Return ``(relative_entrypoint, sandbox_command)`` for non-UI projects, or None."""
     if not files or _has_browser_page(files):
         return None
     lang = str(language or "").strip().lower()
     norm_to_orig = {p.lower(): p for p in files}
-
-    if lang in {"python", "py"}:
-        for cand in _PY_ENTRYPOINTS:
-            if cand in norm_to_orig:
-                entry = norm_to_orig[cand]
-                quoted = shlex.quote(entry)
-                cmd = (
-                    f"python3 -m py_compile {quoted} && "
-                    f"(if grep -qE 'argparse|click|typer|__main__' {quoted}; then "
-                    f"timeout 10 python3 {quoted} --help >/dev/null 2>&1 || "
-                    f"python3 -c \"import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())\" {quoted}; "
-                    f"fi)"
-                )
-                return entry, cmd
-        return None
-
-    if lang in {"javascript", "js", "typescript", "ts"}:
-        for cand in _NODE_ENTRYPOINTS:
-            if cand in norm_to_orig:
-                entry = norm_to_orig[cand]
-                quoted = shlex.quote(entry)
-                cmd = f"node --check {quoted}"
-                return entry, cmd
-        return None
-
-    if lang in {"go", "golang"}:
-        if "main.go" in norm_to_orig:
-            return norm_to_orig["main.go"], "go vet ./..."
-        for lower_path, orig_path in sorted(norm_to_orig.items()):
-            if lower_path.startswith("cmd/") and lower_path.endswith("/main.go"):
-                return orig_path, "go vet ./..."
-        return None
-
-    if lang in {"rust", "rs"}:
-        if "src/main.rs" in norm_to_orig:
-            entry = norm_to_orig["src/main.rs"]
-            quoted = shlex.quote(entry)
-            return entry, f"rustc --crate-type bin --emit=metadata -o /tmp/check.rmeta {quoted}"
-        return None
-
-    return None
+    detectors = {
+        "python": _detect_python_entrypoint,
+        "py": _detect_python_entrypoint,
+        "javascript": _detect_node_entrypoint,
+        "js": _detect_node_entrypoint,
+        "typescript": _detect_node_entrypoint,
+        "ts": _detect_node_entrypoint,
+        "go": _detect_go_entrypoint,
+        "golang": _detect_go_entrypoint,
+        "rust": _detect_rust_entrypoint,
+        "rs": _detect_rust_entrypoint,
+    }
+    detector = detectors.get(lang)
+    return detector(norm_to_orig) if detector is not None else None
 
 
 def _resolve_sandbox_image(language: str, settings: Any) -> str:

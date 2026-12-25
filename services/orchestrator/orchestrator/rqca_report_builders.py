@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import tempfile
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -33,7 +32,9 @@ RQCA_HARNESS_VERSION = 3
 
 def _rqca() -> Any:
     """Resolve the live ``rqca_agent`` facade module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.rqca_agent")
+    from . import rqca_agent  # noqa: PLC0415
+
+    return rqca_agent
 
 
 class _HtmlArtifactParser(HTMLParser):

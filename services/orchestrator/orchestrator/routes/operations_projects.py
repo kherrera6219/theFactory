@@ -1,0 +1,314 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from .. import storage
+from ..auth import AuthContext
+from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+
+LOGGER = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+class ProjectDecisionCreate(BaseModel):
+    decision_key: str = Field(min_length=1, max_length=160)
+    title: str = Field(min_length=1, max_length=300)
+    value: str = Field(min_length=1, max_length=2000)
+    rationale: str | None = Field(default=None, max_length=2000)
+    source: str = Field(default="owner", max_length=64)
+    owner: str = Field(default="operator", max_length=160)
+    effective_revision: str | None = Field(default=None, max_length=160)
+    status: str = Field(default="approved", max_length=64)
+    supersede_active: bool = False
+
+
+class ProjectDecisionPatch(BaseModel):
+    status: str = Field(min_length=1, max_length=64)
+    value: str | None = Field(default=None, max_length=2000)
+    title: str | None = Field(default=None, max_length=300)
+    rationale: str | None = Field(default=None, max_length=2000)
+    effective_revision: str | None = Field(default=None, max_length=160)
+
+
+class ProjectVersionRestoreRequest(BaseModel):
+    new_workspace_id: str | None = Field(default=None, max_length=120)
+    tested_recovery_migrations: list[str] = Field(default_factory=list)
+
+
+_SAFE_ROUTE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def _validate_route_id(raw: str, label: str) -> str:
+    cleaned = str(raw or "").strip()
+    if not _SAFE_ROUTE_ID_RE.fullmatch(cleaned) or ".." in cleaned:
+        raise HTTPException(status_code=400, detail=f"invalid {label}")
+    return cleaned
+
+
+@router.get("/internal/operations/projects")
+async def get_operations_projects(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> list[dict[str, Any]]:
+    import orchestrator.main as _main
+
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(storage.summarize_projects, app.state.settings, limit)
+
+
+@router.get("/internal/operations/projects/{project_id}/audit-events")
+async def get_project_audit_events(
+    request: Request,
+    project_id: str,
+    limit: int = Query(default=200, ge=1, le=1000),
+    mission_id: str | None = Query(default=None, min_length=1),
+    agent_id: str | None = Query(default=None, min_length=1),
+    tool_name: str | None = Query(default=None, min_length=1),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> list[dict[str, Any]]:
+    import orchestrator.main as _main
+
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(
+        storage.list_project_agent_action_events,
+        app.state.settings,
+        project_id,
+        limit,
+        mission_id=mission_id,
+        agent_id=agent_id,
+        tool_name=tool_name,
+    )
+
+
+@router.get("/internal/operations/projects/{project_id}/decisions")
+async def get_project_decisions(
+    request: Request,
+    project_id: str,
+    include_suggested: bool = Query(default=True),
+    include_superseded: bool = Query(default=False),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    active = await asyncio.to_thread(
+        storage.list_project_decisions,
+        app.state.settings,
+        safe_pid,
+        include_superseded=include_superseded,
+    )
+    suggested = (
+        await asyncio.to_thread(
+            storage.list_project_decisions,
+            app.state.settings,
+            safe_pid,
+            status="suggested",
+        )
+        if include_suggested
+        else []
+    )
+    return {
+        "project_id": safe_pid,
+        "active_decisions": active,
+        "pending_suggestions": suggested,
+    }
+
+
+@router.post("/internal/operations/projects/{project_id}/decisions")
+async def create_project_decision(
+    request: Request,
+    project_id: str,
+    payload: ProjectDecisionCreate,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(
+        storage.upsert_project_decision,
+        app.state.settings,
+        project_id=safe_pid,
+        decision_key=payload.decision_key,
+        title=payload.title,
+        value=payload.value,
+        rationale=payload.rationale,
+        source=payload.source,
+        owner=payload.owner,
+        effective_revision=payload.effective_revision,
+        status=payload.status,
+        supersede_active=payload.supersede_active,
+    )
+
+
+@router.patch("/internal/operations/projects/{project_id}/decisions/{decision_id}")
+async def patch_project_decision(
+    request: Request,
+    project_id: str,
+    decision_id: str,
+    payload: ProjectDecisionPatch,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    safe_did = _validate_route_id(decision_id, "decision_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    try:
+        updated = await asyncio.to_thread(
+            storage.update_project_decision_status,
+            app.state.settings,
+            safe_pid,
+            safe_did,
+            status=payload.status,
+            value=payload.value,
+            title=payload.title,
+            rationale=payload.rationale,
+            effective_revision=payload.effective_revision,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="decision not found")
+    return updated
+
+
+@router.get("/internal/operations/projects/{project_id}/decisions/export")
+async def export_project_decisions_endpoint(
+    request: Request,
+    project_id: str,
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(storage.export_project_decisions, app.state.settings, safe_pid)
+
+
+@router.get("/internal/operations/projects/{project_id}/versions")
+async def get_project_versions(
+    request: Request,
+    project_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> list[dict[str, Any]]:
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(
+        storage.list_accepted_versions, app.state.settings, safe_pid, limit=limit
+    )
+
+
+@router.post("/internal/operations/projects/{project_id}/versions/{version_id}/restore")
+async def restore_project_version(
+    request: Request,
+    project_id: str,
+    version_id: str,
+    payload: ProjectVersionRestoreRequest,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    import orchestrator.main as _main
+
+    from ..workspace import MissionWorkspace, WorkspaceError, build_version_restore_plan
+
+    safe_pid = _validate_route_id(project_id, "project_id")
+    safe_vid = _validate_route_id(version_id, "version_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    ver = await asyncio.to_thread(
+        storage.get_accepted_version, app.state.settings, safe_pid, safe_vid
+    )
+    if ver is None:
+        raise HTTPException(status_code=404, detail="accepted version not found")
+
+    restored_workspace: dict[str, Any] | None = None
+    ws_id = str(ver.get("workspace_id") or "").strip()
+    git_commit = str(ver.get("git_commit") or "").strip()
+    if ws_id and git_commit:
+        try:
+            source_ws = await asyncio.to_thread(
+                MissionWorkspace.open, ws_id, settings=app.state.settings
+            )
+            new_ws = await asyncio.to_thread(
+                MissionWorkspace.restore_version_to_new_workspace,
+                source_ws,
+                target_commit=git_commit,
+                new_workspace_id=payload.new_workspace_id,
+                settings=app.state.settings,
+            )
+            restored_workspace = {
+                "workspace_id": new_ws.workspace_id,
+                "base_commit": new_ws.base_commit,
+            }
+        except WorkspaceError as exc:
+            LOGGER.warning(
+                "workspace restore failed for project=%s version=%s: %s",
+                safe_pid,
+                safe_vid,
+                exc,
+            )
+            restored_workspace = {"error": "Workspace restore failed"}
+
+    plans = build_version_restore_plan(
+        version_record=ver,
+        migration_files=(ver.get("data_plan") or {}).get("migration_files"),
+        tested_recovery_migrations=payload.tested_recovery_migrations or None,
+        external_effects=(ver.get("external_effects") or {}).get("effects"),
+    )
+    return {
+        "project_id": safe_pid,
+        "version_id": safe_vid,
+        "preserves_current_pointer": True,
+        "restored_workspace": restored_workspace,
+        **plans,
+    }
+
+
+@router.post("/v1/maintenance/prune-audit")
+async def prune_audit(
+    request: Request,
+    retention_days: int | None = Query(default=None, ge=1, le=3650),
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Delete audit rows older than the retention window.
+
+    Invokes the SECURITY DEFINER ``prune_audit_tables()`` SQL function so it keeps
+    working after DELETE is revoked from the application role (immutable audit).
+    ``retention_days`` overrides the configured AUDIT_RETENTION_DAYS for this run.
+    """
+    import orchestrator.main as _main
+
+    app = request.app
+    await _main._ensure_db_ready(app)
+    effective_days = retention_days or app.state.settings.audit_retention_days
+    results = await asyncio.to_thread(
+        storage.prune_audit_tables,
+        app.state.settings,
+        effective_days,
+    )
+    return {
+        "generated_at": datetime.now(UTC).isoformat(),
+        "retention_days": effective_days,
+        "total_rows_deleted": sum(int(item["rows_deleted"]) for item in results),
+        "tables": results,
+    }

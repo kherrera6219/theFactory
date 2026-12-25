@@ -365,7 +365,7 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
                     """,
                     (mission_id,),
                 )
-                return cur.fetchall()
+                return list(cur.fetchall())
             except Exception:  # noqa: BLE001
                 conn.rollback()
                 try:
@@ -388,7 +388,7 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
                         """,
                         (mission_id,),
                     )
-                    return cur.fetchall()
+                    return list(cur.fetchall())
                 except Exception:  # noqa: BLE001
                     conn.rollback()
                     cur.execute(
@@ -408,7 +408,7 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
                         """,
                         (mission_id,),
                     )
-                    return cur.fetchall()
+                    return list(cur.fetchall())
 
 
 def _fetch_routing_sources_sync(settings: Any, mission_id: str) -> list[str]:
@@ -476,6 +476,67 @@ def _fetch_activation_rows_sync(settings: Any, mission_id: str) -> list[dict[str
             return activations
 
 
+def _unpack_usage_row(row: Any) -> tuple[Any, ...]:
+    if len(row) >= 14:
+        return tuple(row[:14])
+    if len(row) >= 11:
+        return (*row[:11], 0, 0, row[6])
+    return (*row[:9], 0, 0, 0, 0, row[6])
+
+
+def _accumulate_usage_row(
+    row: Any, by_agent: list[dict[str, Any]], by_provider: dict[str, dict[str, Any]], totals: dict[str, Any]
+) -> None:
+    (
+        agent_id, provider, model, inp, out, tot, cost, pricing_known,
+        calls, think_tok, dur_ms, cached_inp, cache_wr, uncached_c,
+    ) = _unpack_usage_row(row)
+    agent_cost = float(cost) if cost is not None else None
+    agent_uncached = float(uncached_c) if uncached_c is not None else agent_cost
+    agent_savings = (
+        round(max(0.0, agent_uncached - agent_cost), 6)
+        if agent_cost is not None and agent_uncached is not None
+        else 0.0
+    )
+    by_agent.append({
+        "agent_id": agent_id, "provider": provider, "model": model,
+        "input_tokens": inp or 0, "output_tokens": out or 0,
+        "thinking_tokens": think_tok or 0, "cached_input_tokens": cached_inp or 0,
+        "cache_write_tokens": cache_wr or 0, "cache_savings_usd": agent_savings,
+        "duration_ms": dur_ms or 0, "call_count": calls or 0, "cost_usd": agent_cost,
+    })
+    for k, v in (
+        ("input", inp), ("output", out), ("tokens", tot), ("thinking", think_tok),
+        ("duration_ms", dur_ms), ("cached_input", cached_inp),
+        ("cache_write", cache_wr), ("calls", calls),
+    ):
+        totals[k] += v or 0
+    if not pricing_known:
+        totals["unknown_pricing"] += 1
+        totals["cost"] = totals["uncached_cost"] = None
+    elif totals["cost"] is not None and cost is not None:
+        totals["cost"] += float(cost)
+        if totals["uncached_cost"] is not None and agent_uncached is not None:
+            totals["uncached_cost"] += agent_uncached
+    entry = by_provider.setdefault(f"{provider}::{model}", {
+        "provider": provider, "model": model, "input_tokens": 0, "output_tokens": 0,
+        "thinking_tokens": 0, "cached_input_tokens": 0, "cache_write_tokens": 0,
+        "call_count": 0, "duration_ms": 0, "estimated_cost_usd": 0.0,
+    })
+    entry["input_tokens"] += inp or 0
+    entry["output_tokens"] += out or 0
+    entry["thinking_tokens"] += think_tok or 0
+    entry["cached_input_tokens"] += cached_inp or 0
+    entry["cache_write_tokens"] += cache_wr or 0
+    entry["call_count"] += calls or 0
+    entry["duration_ms"] += dur_ms or 0
+    entry["estimated_cost_usd"] = (
+        entry["estimated_cost_usd"] + float(cost)
+        if cost is not None and entry["estimated_cost_usd"] is not None
+        else None
+    )
+
+
 async def get_mission_token_usage(
     *, settings: Any, mission_id: str, raise_on_error: bool = False
 ) -> dict[str, Any]:
@@ -487,133 +548,48 @@ async def get_mission_token_usage(
             raise
         rows = []
     try:
-        routing_sources = await asyncio.to_thread(
-            _fetch_routing_sources_sync, settings, mission_id
-        )
+        routing_sources = await asyncio.to_thread(_fetch_routing_sources_sync, settings, mission_id)
     except Exception:  # noqa: BLE001
         routing_sources = []
     try:
-        activations = await asyncio.to_thread(
-            _fetch_activation_rows_sync, settings, mission_id
-        )
+        activations = await asyncio.to_thread(_fetch_activation_rows_sync, settings, mission_id)
     except Exception:  # noqa: BLE001
         activations = []
 
     by_agent: list[dict[str, Any]] = []
     by_provider: dict[str, dict[str, Any]] = {}
-    total_input = total_output = total_tokens = total_thinking = total_duration_ms = 0
-    total_cached_input = total_cache_write = 0
-    total_cost: float | None = 0.0
-    total_uncached_cost: float | None = 0.0
-    unknown_pricing = 0
-    call_count = 0
-
+    totals: dict[str, Any] = {
+        "input": 0, "output": 0, "tokens": 0, "thinking": 0, "duration_ms": 0,
+        "cached_input": 0, "cache_write": 0, "calls": 0, "unknown_pricing": 0,
+        "cost": 0.0, "uncached_cost": 0.0,
+    }
     for row in rows:
-        if len(row) >= 14:
-            (
-                agent_id, provider, model, inp, out, tot, cost, pricing_known,
-                calls, think_tok, dur_ms, cached_inp, cache_wr, uncached_c,
-            ) = row[:14]
-        elif len(row) >= 11:
-            agent_id, provider, model, inp, out, tot, cost, pricing_known, calls, think_tok, dur_ms = row[:11]
-            cached_inp = 0
-            cache_wr = 0
-            uncached_c = cost
-        else:
-            agent_id, provider, model, inp, out, tot, cost, pricing_known, calls = row[:9]
-            think_tok = 0
-            dur_ms = 0
-            cached_inp = 0
-            cache_wr = 0
-            uncached_c = cost
-        agent_cost = float(cost) if cost is not None else None
-        agent_uncached = float(uncached_c) if uncached_c is not None else agent_cost
-        agent_savings = (
-            round(max(0.0, agent_uncached - agent_cost), 6)
-            if agent_cost is not None and agent_uncached is not None
-            else 0.0
-        )
-        by_agent.append({
-            "agent_id": agent_id,
-            "provider": provider,
-            "model": model,
-            "input_tokens": inp or 0,
-            "output_tokens": out or 0,
-            "thinking_tokens": think_tok or 0,
-            "cached_input_tokens": cached_inp or 0,
-            "cache_write_tokens": cache_wr or 0,
-            "cache_savings_usd": agent_savings,
-            "duration_ms": dur_ms or 0,
-            "call_count": calls or 0,
-            "cost_usd": agent_cost,
-        })
-        total_input += inp or 0
-        total_output += out or 0
-        total_tokens += tot or 0
-        total_thinking += think_tok or 0
-        total_duration_ms += dur_ms or 0
-        total_cached_input += cached_inp or 0
-        total_cache_write += cache_wr or 0
-        call_count += calls or 0
-        if not pricing_known:
-            unknown_pricing += 1
-            total_cost = None
-            total_uncached_cost = None
-        elif total_cost is not None and cost is not None:
-            total_cost += float(cost)
-            if total_uncached_cost is not None and agent_uncached is not None:
-                total_uncached_cost += agent_uncached
+        _accumulate_usage_row(row, by_agent, by_provider, totals)
 
-        pkey = f"{provider}::{model}"
-        if pkey not in by_provider:
-            by_provider[pkey] = {
-                "provider": provider, "model": model,
-                "input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0,
-                "cached_input_tokens": 0, "cache_write_tokens": 0,
-                "call_count": 0, "duration_ms": 0,
-                "estimated_cost_usd": 0.0,
-            }
-        by_provider[pkey]["input_tokens"] += inp or 0
-        by_provider[pkey]["output_tokens"] += out or 0
-        by_provider[pkey]["thinking_tokens"] += think_tok or 0
-        by_provider[pkey]["cached_input_tokens"] += cached_inp or 0
-        by_provider[pkey]["cache_write_tokens"] += cache_wr or 0
-        by_provider[pkey]["call_count"] += calls or 0
-        by_provider[pkey]["duration_ms"] += dur_ms or 0
-        if cost is not None and by_provider[pkey]["estimated_cost_usd"] is not None:
-            by_provider[pkey]["estimated_cost_usd"] += float(cost)
-        else:
-            by_provider[pkey]["estimated_cost_usd"] = None
-
-    cache_denom = total_input + total_cached_input if any(
-        str(r.get("provider") or "").lower() == "anthropic" for r in by_agent
-    ) else total_input
-    cache_hit_pct = (
-        round((total_cached_input / cache_denom) * 100.0, 2)
-        if cache_denom > 0
-        else 0.0
-    )
+    has_anthropic = any(str(r.get("provider") or "").lower() == "anthropic" for r in by_agent)
+    cache_denom = totals["input"] + totals["cached_input"] if has_anthropic else totals["input"]
+    cache_hit_pct = round((totals["cached_input"] / cache_denom) * 100.0, 2) if cache_denom > 0 else 0.0
+    total_cost, total_uncached_cost = totals["cost"], totals["uncached_cost"]
     cache_savings_usd = (
         round(max(0.0, total_uncached_cost - total_cost), 6)
         if total_cost is not None and total_uncached_cost is not None
         else 0.0
     )
-
     return {
         "mission_id": mission_id,
-        "total_input_tokens": total_input,
-        "total_output_tokens": total_output,
-        "total_thinking_tokens": total_thinking,
-        "total_cached_input_tokens": total_cached_input,
-        "total_cache_write_tokens": total_cache_write,
+        "total_input_tokens": totals["input"],
+        "total_output_tokens": totals["output"],
+        "total_thinking_tokens": totals["thinking"],
+        "total_cached_input_tokens": totals["cached_input"],
+        "total_cache_write_tokens": totals["cache_write"],
         "cache_hit_pct": cache_hit_pct,
-        "total_duration_ms": total_duration_ms,
-        "total_tokens": total_tokens,
+        "total_duration_ms": totals["duration_ms"],
+        "total_tokens": totals["tokens"],
         "estimated_cost_usd": round(total_cost, 6) if total_cost is not None else None,
         "estimated_uncached_cost_usd": round(total_uncached_cost, 6) if total_uncached_cost is not None else None,
         "estimated_cache_savings_usd": cache_savings_usd,
-        "unknown_pricing_count": unknown_pricing,
-        "call_count": call_count,
+        "unknown_pricing_count": totals["unknown_pricing"],
+        "call_count": totals["calls"],
         "by_provider": list(by_provider.values()),
         "by_agent": by_agent,
         "routing_sources": routing_sources,

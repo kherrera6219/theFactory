@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import importlib
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,10 +23,20 @@ from .runtime_qc_helpers import (
 
 LOGGER = logging.getLogger(__name__)
 
+_REPAIR_STABLE_KEYS: tuple[str, ...] = (
+    "standards_dossier",
+    "security_architecture_spec",
+    "visual_design_brief",
+    "audio_design_brief",
+    "specialty_briefs",
+)
+
 
 def _rt() -> Any:
     """Resolve the live ``phases_runtime`` module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.phases_runtime")
+    from . import phases_runtime as mod
+
+    return mod
 
 
 async def _retry_with_corrected_tests(
@@ -77,13 +87,12 @@ async def _retry_with_corrected_tests(
     fault = str(triage.get("fault") or "").strip().lower()
     if fault not in {"test", "both"}:
         return execution
+    raw_contract = metadata.get("mission_contract")
     corrected = await rt.generate_integration_tests(
         mission_id=mission.mission_id,
         mission_context=rt._mission_context(mission, metadata),
         generated_output=generated_output,
-        mission_contract=metadata.get("mission_contract")
-        if isinstance(metadata.get("mission_contract"), dict)
-        else {},
+        mission_contract=raw_contract if isinstance(raw_contract, dict) else {},
         previous_attempt={
             "test_code": tests.get("test_code"),
             "failure": failure,
@@ -107,7 +116,7 @@ async def _retry_with_corrected_tests(
             "when": f"after_triage_blamed_{fault}",
         },
     )
-    return await rt.run_runtime_qc(
+    res = await rt.run_runtime_qc(
         mission_id=mission.mission_id,
         generated_output=generated_output,
         testdata_manifest=manifest,
@@ -115,6 +124,7 @@ async def _retry_with_corrected_tests(
         language=target_language,
         settings=settings,
     )
+    return dict(res) if isinstance(res, dict) else {}
 
 
 async def _attach_repair_playbooks(
@@ -172,6 +182,437 @@ async def _attach_repair_playbooks(
         metadata["knowledge_repair_playbooks"] = sorted(set(prev + repair_ids))
 
 
+@dataclass
+class _RepairLoopState:
+    rt: Any
+    app: Any
+    settings: Any
+    mission: Any
+    metadata: dict[str, Any]
+    generated_output: dict[str, Any]
+    manifest: dict[str, Any]
+    execution: dict[str, Any]
+    preservation_report: dict[str, Any] | None
+    target_language: str
+    enforcement_enabled: bool
+    specialist_agent_id: str
+    max_attempts: int
+    operator_decisions: list[Any]
+    has_fresh_decision: bool
+    original_generated_output: dict[str, Any]
+    original_execution: dict[str, Any]
+    initial_error_count: int
+    initial_file_count: int
+    seen_signatures: list[str]
+    persisted_sigs: list[str]
+    previous_errors: list[str]
+    best_error_count: int
+    best_generated_output: dict[str, Any] | None = None
+    best_execution: dict[str, Any] | None = None
+    repair_attempts_run: int = 0
+    repair_stop_reason: str = ""
+    latest_research: dict[str, Any] | None = None
+
+
+async def _research_qc_attempt(state: _RepairLoopState, attempt: int) -> bool:
+    """Run blocker research for *attempt*; return False to stop loop for user input."""
+    from ..llm_delegation.config import current_phase_category
+    from ..rqca_repair import build_qc_research_dossier
+
+    raw_triage = state.metadata.get("runtime_qc_triage")
+    dossier = build_qc_research_dossier(
+        execution=state.execution,
+        generated_code=str(state.generated_output.get("generated_code") or ""),
+        triage=raw_triage if isinstance(raw_triage, dict) else None,
+        preservation_report=(
+            state.preservation_report if isinstance(state.preservation_report, dict) else None
+        ),
+        previous_errors=state.previous_errors,
+        operator_decisions=state.operator_decisions,
+    )
+    research_fn = getattr(state.rt._pkg(), "research_qc_blocker", None) or state.rt.research_qc_blocker
+    raw_fc = state.metadata.get("feature_contract")
+    raw_mc = state.metadata.get("mission_contract")
+    try:
+        diag_tok = current_phase_category.set("qc_diagnose")
+        try:
+            state.latest_research = await research_fn(
+                mission_id=state.mission.mission_id,
+                language=state.target_language,
+                dossier=dossier,
+                feature_contract=raw_fc if isinstance(raw_fc, dict) else None,
+                mission_contract=raw_mc if isinstance(raw_mc, dict) else None,
+                attempt=attempt,
+                max_attempts=state.max_attempts,
+                operator_decisions=state.operator_decisions,
+            )
+        finally:
+            current_phase_category.reset(diag_tok)
+    except Exception as exc:
+        LOGGER.warning(
+            "runtime QC blocker research failed for %s: %s",
+            state.mission.mission_id,
+            exc,
+            exc_info=True,
+        )
+        state.latest_research = None
+    if not isinstance(state.latest_research, dict):
+        return True
+    state.metadata["runtime_qc_research"] = state.latest_research
+    append_chain_event(
+        state.metadata,
+        event_type="MISSION_QC_BLOCKER_RESEARCHED",
+        agent_id="AGENT-41-RQCA",
+        details={
+            "attempt": attempt,
+            "needs_user_input": bool(state.latest_research.get("needs_user_input")),
+            "blocker_category": state.latest_research.get("blocker_category"),
+            "root_causes": (state.latest_research.get("root_causes") or [])[:4],
+        },
+    )
+    if state.latest_research.get("needs_user_input") is True and not state.has_fresh_decision:
+        state.repair_stop_reason = "needs_user_input"
+        return False
+    return True
+
+
+async def _invoke_repair_codegen(
+    state: _RepairLoopState, attempt: int, repair_context: dict[str, Any]
+) -> dict[str, Any] | None:
+    from ..llm_delegation.config import current_phase_category
+
+    repair_ctx_payload: dict[str, Any] = {
+        **state.rt._mission_context(state.mission, state.metadata),
+        "feature_contract": state.metadata.get("feature_contract"),
+        "specialist_plan": state.metadata.get("specialist_plan"),
+        "runtime_qc_repair_context": repair_context,
+    }
+    for stable_key in _REPAIR_STABLE_KEYS:
+        if isinstance(state.metadata.get(stable_key), dict):
+            repair_ctx_payload[stable_key] = state.metadata[stable_key]
+    await state.rt._attach_repair_playbooks(
+        repair_ctx_payload,
+        metadata=state.metadata,
+        target_lang=state.target_language,
+        error_text=str(state.execution.get("stderr_preview") or repair_context or ""),
+        specialist_agent_id=state.specialist_agent_id,
+    )
+    raw_mc = state.metadata.get("mission_contract")
+    try:
+        rep_tok = current_phase_category.set("qc_repair")
+        try:
+            repaired_output = await state.rt._pkg().generate_code_from_contract(
+                mission_context=repair_ctx_payload,
+                specialist_agent_id=state.specialist_agent_id,
+                mission_contract=raw_mc if isinstance(raw_mc, dict) else {},
+                logicnodes=[],
+                target_language=state.target_language,
+            )
+        finally:
+            current_phase_category.reset(rep_tok)
+    except Exception as exc:
+        LOGGER.warning(
+            "runtime QC self-repair attempt %d failed for %s: %s",
+            attempt,
+            state.mission.mission_id,
+            exc,
+            exc_info=True,
+        )
+        return None
+    if not (
+        isinstance(repaired_output, dict)
+        and str(repaired_output.get("generated_code") or "").strip()
+        and repaired_output.get("source") == "llm"
+    ):
+        return None
+    return repaired_output
+
+
+def _pick_preserved_filename(
+    original_output: dict[str, Any], parsed_tree: list[dict[str, Any]]
+) -> str:
+    preserved = str(original_output.get("filename") or "").strip()
+    if preserved:
+        return preserved
+    for item in parsed_tree:
+        candidate = str(item.get("path") or "").strip()
+        if candidate and not candidate.lower().endswith((".html", ".htm")):
+            return candidate
+    return ""
+
+
+def _merge_repair_reply(
+    original_output: dict[str, Any],
+    current_code: str,
+    repair_reply: dict[str, Any],
+    repair_context: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from ..file_tree import parse_file_tree
+    from ..rqca_repair import merge_repaired_files
+
+    failing_files = repair_context.get("failing_files") or []
+    fallback_target = (
+        str(failing_files[0]).strip()
+        if len(failing_files) == 1
+        else (str(repair_reply.get("filename") or "").strip() or None)
+    )
+    orig_files = original_output.get("files")
+    merged_code = merge_repaired_files(
+        current_code,
+        str(repair_reply.get("generated_code") or ""),
+        original_files=orig_files if isinstance(orig_files, list) else None,
+        fallback_target_path=fallback_target,
+    )
+    parsed_tree = parse_file_tree(merged_code)
+    merged_output = dict(original_output)
+    for field in ("source", "model_provider", "model", "llm_route", "generated_at", "encoding_trace"):
+        if repair_reply.get(field) is not None:
+            merged_output[field] = repair_reply[field]
+    for field in ("dependencies", "usage_example", "provisioning_manifest"):
+        if repair_reply.get(field):
+            merged_output[field] = repair_reply[field]
+    filename = _pick_preserved_filename(original_output, parsed_tree) or str(
+        repair_reply.get("filename") or ""
+    )
+    if filename:
+        merged_output["filename"] = filename
+    merged_output["generated_code"] = merged_code
+    merged_output["code"] = merged_code
+    merged_output["code_length_chars"] = len(merged_code)
+    if parsed_tree:
+        merged_output["files"] = [
+            {"path": item["path"], "content": item["content"]} for item in parsed_tree
+        ]
+        merged_output["file_count"] = len(parsed_tree)
+    return merged_output, parsed_tree
+
+
+async def _sync_and_reexport_repaired_artifact(
+    state: _RepairLoopState, commit_message: str, error_label: str
+) -> None:
+    from ..workspace import sync_generated_output_to_workspace
+
+    await asyncio.to_thread(
+        sync_generated_output_to_workspace,
+        state.mission.mission_id,
+        state.metadata,
+        state.generated_output,
+        commit_message=commit_message,
+        settings=state.settings,
+    )
+    if not callable(getattr(state.rt._pkg().storage, "upsert_build_artifact", None)):
+        return
+    try:
+        mission_for_export = await asyncio.to_thread(
+            state.rt._pkg().storage.update_mission_metadata,
+            state.settings,
+            state.mission.mission_id,
+            state.metadata,
+        ) or state.mission
+        mission_for_export.metadata = state.metadata
+        refreshed_mission = await state.rt._ensure_verified_build_artifact(
+            app=state.app, settings=state.settings, mission=mission_for_export
+        )
+        if isinstance(getattr(refreshed_mission, "metadata", None), dict):
+            state.metadata = with_chain_defaults(
+                refreshed_mission.metadata, state.mission.requested_target_language
+            )
+    except Exception as exc:
+        LOGGER.warning("%s for %s: %s", error_label, state.mission.mission_id, exc)
+
+
+async def _evaluate_repair_attempt(
+    state: _RepairLoopState, attempt: int, parsed_tree: list[dict[str, Any]]
+) -> bool:
+    """Run QC + preservation check on the repaired output; return False to break loop."""
+    from ..rqca_repair import execution_error_count, is_duplicate_error_signature
+
+    await state.rt._ensure_workspace_dependencies_provisioned(
+        metadata=state.metadata,
+        generated_output=state.generated_output,
+        manifest=state.manifest,
+        mission_id=state.mission.mission_id,
+        target_language=state.target_language,
+        settings=state.settings,
+    )
+    raw_tests = state.metadata.get("integration_tests")
+    execution = await state.rt.run_runtime_qc(
+        mission_id=state.mission.mission_id,
+        generated_output=state.generated_output,
+        testdata_manifest=state.manifest,
+        integration_tests=raw_tests if isinstance(raw_tests, dict) else None,
+        language=state.target_language,
+        settings=state.settings,
+    )
+    if (
+        execution.get("verdict") == "FAIL"
+        and execution.get("verified_scope_detail") == "tests"
+        and not state.metadata.get("runtime_qc_triage")
+    ):
+        execution = await state.rt._retry_with_corrected_tests(
+            mission=state.mission,
+            metadata=state.metadata,
+            generated_output=state.generated_output,
+            manifest=state.manifest,
+            execution=execution,
+            target_language=state.target_language,
+            settings=state.settings,
+        )
+    if (
+        execution.get("verdict") == "PASS"
+        and isinstance(state.preservation_report, dict)
+        and state.preservation_report.get("verdict") == "REGRESSED"
+    ):
+        from ..workspace import sync_generated_output_to_workspace
+
+        await asyncio.to_thread(
+            sync_generated_output_to_workspace,
+            state.mission.mission_id,
+            state.metadata,
+            state.generated_output,
+            commit_message=f"mission {state.mission.mission_id}: rqca repair attempt {attempt}",
+            settings=state.settings,
+        )
+        state.preservation_report = await state.rt._evaluate_workspace_preservation(
+            metadata=state.metadata,
+            settings=state.settings,
+            enforcement_enabled=state.enforcement_enabled,
+        )
+        if (
+            isinstance(state.preservation_report, dict)
+            and state.preservation_report.get("verdict") == "REGRESSED"
+        ):
+            execution = {
+                **execution,
+                "verdict": "FAIL",
+                "exit_code": state.preservation_report.get("exit_code") or 1,
+                "stderr_preview": (
+                    f"Baseline regression in: {', '.join(state.preservation_report.get('regressed_tests') or [])}\n"
+                    + str(
+                        state.preservation_report.get("stderr_preview")
+                        or state.preservation_report.get("stdout_preview")
+                        or ""
+                    )
+                )[:4000],
+            }
+    state.execution = execution
+    if execution.get("verdict") == "PASS":
+        state.repair_stop_reason = "passed"
+        return False
+    if execution.get("verdict") != "FAIL":
+        state.repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
+        return False
+
+    attempt_error_count = execution_error_count(execution)
+    if (
+        parsed_tree
+        and len(parsed_tree) >= state.initial_file_count
+        and attempt_error_count < state.best_error_count
+    ):
+        state.best_error_count = attempt_error_count
+        state.best_generated_output = copy.deepcopy(state.generated_output)
+        state.best_execution = copy.deepcopy(execution)
+
+    is_dup, next_sig = is_duplicate_error_signature(
+        str(execution.get("stderr_preview") or ""),
+        str(execution.get("stdout_preview") or ""),
+        state.seen_signatures,
+        exit_code=execution.get("exit_code"),
+    )
+    state.seen_signatures.append(next_sig)
+    if is_dup:
+        state.repair_stop_reason = "duplicate_error_signature"
+        return False
+    return True
+
+
+async def _finalize_repair_outcome(state: _RepairLoopState) -> None:
+    repair_rolled_back = False
+    repair_partial_progress = False
+    repair_error_count_after = state.initial_error_count
+    if state.execution.get("verdict") != "PASS":
+        if state.best_generated_output is not None and state.best_error_count < state.initial_error_count:
+            state.generated_output = state.best_generated_output
+            state.metadata["generated_output"] = state.generated_output
+            state.execution = state.best_execution or state.execution
+            repair_partial_progress = True
+            repair_error_count_after = state.best_error_count
+            state.metadata.pop("equivalence_report", None)
+            state.metadata.pop("security_compliance_report", None)
+            await _sync_and_reexport_repaired_artifact(
+                state,
+                f"mission {state.mission.mission_id}: rqca partial repair "
+                f"({state.initial_error_count}->{state.best_error_count} errors)",
+                "failed to re-export partially repaired artifact",
+            )
+        else:
+            state.generated_output = copy.deepcopy(state.original_generated_output)
+            state.metadata["generated_output"] = state.generated_output
+            state.execution = copy.deepcopy(state.original_execution)
+            repair_rolled_back = state.repair_attempts_run > 0
+    elif state.repair_attempts_run > 0:
+        repair_error_count_after = 0
+        _mark_operator_decisions_consumed(state.metadata)
+        state.metadata.pop("runtime_qc_max_attempts_override", None)
+        existing_resolution = state.metadata.get("qc_blocker_resolution")
+        if isinstance(existing_resolution, dict):
+            state.metadata["qc_blocker_resolution"] = {
+                **existing_resolution,
+                "status": "resolved",
+                "awaiting_user_decision": False,
+                "resolved_at": datetime.now(UTC).isoformat(),
+            }
+        state.metadata.pop("equivalence_report", None)
+        state.metadata.pop("security_compliance_report", None)
+        await _sync_and_reexport_repaired_artifact(
+            state,
+            f"mission {state.mission.mission_id}: rqca surgical repair",
+            "failed to re-export repaired artifact",
+        )
+        state.preservation_report = await state.rt._evaluate_workspace_preservation(
+            metadata=state.metadata,
+            settings=state.settings,
+            enforcement_enabled=state.enforcement_enabled,
+        )
+
+    state.metadata["runtime_qc_seen_signatures"] = list(
+        dict.fromkeys([*state.persisted_sigs, *state.seen_signatures])
+    )[-20:]
+    state.metadata["runtime_qc_repair_attempts"] = state.repair_attempts_run
+    if state.repair_attempts_run > 0:
+        state.execution = {
+            **state.execution,
+            "repair_attempted": True,
+            "repair_attempts": state.repair_attempts_run,
+            "repair_succeeded": state.execution.get("verdict") == "PASS",
+            "repair_rolled_back": repair_rolled_back,
+            "repair_partial_progress": repair_partial_progress,
+            "repair_error_count_before": state.initial_error_count,
+            "repair_error_count_after": repair_error_count_after,
+            "repair_stop_reason": state.repair_stop_reason or "max_attempts_reached",
+        }
+        append_chain_event(
+            state.metadata,
+            event_type="MISSION_RUNTIME_QC_REPAIRED",
+            agent_id=state.specialist_agent_id,
+            details={
+                "repair_succeeded": state.execution.get("verdict") == "PASS",
+                "repair_rolled_back": repair_rolled_back,
+                "repair_attempts": state.repair_attempts_run,
+                "repair_stop_reason": state.execution.get("repair_stop_reason"),
+                "execution_verdict": state.execution.get("verdict"),
+            },
+        )
+    else:
+        state.execution = {
+            **state.execution,
+            "repair_attempted": True,
+            "repair_attempts": 0,
+            "repair_succeeded": False,
+            "repair_stop_reason": state.repair_stop_reason or "llm_unavailable",
+        }
+
+
 async def _run_runtime_qc_repair_loop(
     *,
     app: Any,
@@ -187,40 +628,19 @@ async def _run_runtime_qc_repair_loop(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any] | None]:
     """Run bounded multi-turn surgical repair with blocker research and monotonic retention."""
     from ..file_tree import parse_file_tree
-    from ..llm_delegation.config import current_phase_category
     from ..rqca_repair import (
-        build_qc_research_dossier,
         build_surgical_repair_context,
         execution_error_count,
         is_duplicate_error_signature,
-        merge_repaired_files,
     )
 
-    rt = _rt()
     metadata["runtime_qc_repair_attempted"] = True
-    specialist_agent_id = _validate_agent_id(
-        metadata.get("assigned_specialist_agent_id"),
-        fallback=resolve_specialist_agent_id(target_language),
-    )
-    max_attempts_raw = metadata.get("runtime_qc_max_attempts_override") or getattr(
-        settings, "runtime_qc_max_repair_attempts", 4
-    )
-    max_attempts = max(1, int(max_attempts_raw or 4))
-    previous_errors: list[str] = []
-    repair_attempts_run = 0
-    repair_stop_reason = ""
-    latest_research: dict[str, Any] | None = None
-    operator_decisions = (
-        metadata.get("qc_operator_decisions")
-        if isinstance(metadata.get("qc_operator_decisions"), list)
-        else []
-    )
+    raw_decisions = metadata.get("qc_operator_decisions")
     has_fresh_decision = _has_unconsumed_operator_decision(metadata)
     persisted_sigs = [
         str(s) for s in (metadata.get("runtime_qc_seen_signatures") or []) if str(s).strip()
     ]
     seen_signatures: list[str] = [] if has_fresh_decision else list(persisted_sigs)
-
     _, initial_sig = is_duplicate_error_signature(
         str(execution.get("stderr_preview") or ""),
         str(execution.get("stdout_preview") or ""),
@@ -228,440 +648,71 @@ async def _run_runtime_qc_repair_loop(
         exit_code=execution.get("exit_code"),
     )
     seen_signatures.append(initial_sig)
-    original_generated_output = copy.deepcopy(generated_output)
+    original_output = copy.deepcopy(generated_output)
     original_execution = copy.deepcopy(execution)
-    initial_error_count = execution_error_count(original_execution)
-    initial_file_count = len(
-        parse_file_tree(str(original_generated_output.get("generated_code") or ""))
+    initial_errors = execution_error_count(original_execution)
+    state = _RepairLoopState(
+        rt=_rt(),
+        app=app,
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        generated_output=generated_output,
+        manifest=manifest,
+        execution=execution,
+        preservation_report=preservation_report,
+        target_language=target_language,
+        enforcement_enabled=enforcement_enabled,
+        specialist_agent_id=_validate_agent_id(
+            metadata.get("assigned_specialist_agent_id"),
+            fallback=resolve_specialist_agent_id(target_language),
+        ),
+        max_attempts=max(
+            1,
+            int(
+                metadata.get("runtime_qc_max_attempts_override")
+                or getattr(settings, "runtime_qc_max_repair_attempts", 4)
+                or 4
+            ),
+        ),
+        operator_decisions=raw_decisions if isinstance(raw_decisions, list) else [],
+        has_fresh_decision=has_fresh_decision,
+        original_generated_output=original_output,
+        original_execution=original_execution,
+        initial_error_count=initial_errors,
+        initial_file_count=len(parse_file_tree(str(original_output.get("generated_code") or ""))),
+        seen_signatures=seen_signatures,
+        persisted_sigs=persisted_sigs,
+        previous_errors=[],
+        best_error_count=initial_errors,
     )
-    best_error_count = initial_error_count
-    best_generated_output: dict[str, Any] | None = None
-    best_execution: dict[str, Any] | None = None
-    research_fn = getattr(rt._pkg(), "research_qc_blocker", None) or rt.research_qc_blocker
 
-    for attempt in range(1, max_attempts + 1):
-        current_code = str(generated_output.get("generated_code") or "")
-        dossier = build_qc_research_dossier(
-            execution=execution,
-            generated_code=current_code,
-            triage=metadata.get("runtime_qc_triage")
-            if isinstance(metadata.get("runtime_qc_triage"), dict)
-            else None,
-            preservation_report=preservation_report
-            if isinstance(preservation_report, dict)
-            else None,
-            previous_errors=previous_errors,
-            operator_decisions=operator_decisions,
-        )
-        try:
-            diag_tok = current_phase_category.set("qc_diagnose")
-            try:
-                latest_research = await research_fn(
-                    mission_id=mission.mission_id,
-                    language=target_language,
-                    dossier=dossier,
-                    feature_contract=metadata.get("feature_contract")
-                    if isinstance(metadata.get("feature_contract"), dict)
-                    else None,
-                    mission_contract=metadata.get("mission_contract")
-                    if isinstance(metadata.get("mission_contract"), dict)
-                    else None,
-                    attempt=attempt,
-                    max_attempts=max_attempts,
-                    operator_decisions=operator_decisions,
-                )
-            finally:
-                current_phase_category.reset(diag_tok)
-        except Exception as exc:
-            LOGGER.warning(
-                "runtime QC blocker research failed for %s: %s",
-                mission.mission_id,
-                exc,
-                exc_info=True,
-            )
-            latest_research = None
-        if isinstance(latest_research, dict):
-            metadata["runtime_qc_research"] = latest_research
-            append_chain_event(
-                metadata,
-                event_type="MISSION_QC_BLOCKER_RESEARCHED",
-                agent_id="AGENT-41-RQCA",
-                details={
-                    "attempt": attempt,
-                    "needs_user_input": bool(latest_research.get("needs_user_input")),
-                    "blocker_category": latest_research.get("blocker_category"),
-                    "root_causes": (latest_research.get("root_causes") or [])[:4],
-                },
-            )
-            if latest_research.get("needs_user_input") is True and not has_fresh_decision:
-                repair_stop_reason = "needs_user_input"
-                break
-
+    for attempt in range(1, state.max_attempts + 1):
+        if not await _research_qc_attempt(state, attempt):
+            break
+        current_code = str(state.generated_output.get("generated_code") or "")
         repair_context = build_surgical_repair_context(
-            execution=execution,
+            execution=state.execution,
             generated_code=current_code,
             attempt=attempt,
-            max_attempts=max_attempts,
-            previous_errors=previous_errors,
-            research_diagnosis=latest_research,
-            operator_decisions=operator_decisions,
+            max_attempts=state.max_attempts,
+            previous_errors=state.previous_errors,
+            research_diagnosis=state.latest_research,
+            operator_decisions=state.operator_decisions,
         )
-        previous_errors.append(str(execution.get("stderr_preview") or "")[:300])
-        try:
-            repair_ctx_payload: dict[str, Any] = {
-                **rt._mission_context(mission, metadata),
-                "feature_contract": metadata.get("feature_contract"),
-                "specialist_plan": metadata.get("specialist_plan"),
-                "runtime_qc_repair_context": repair_context,
-            }
-            for stable_key in (
-                "standards_dossier",
-                "security_architecture_spec",
-                "visual_design_brief",
-                "audio_design_brief",
-                "specialty_briefs",
-            ):
-                if isinstance(metadata.get(stable_key), dict):
-                    repair_ctx_payload[stable_key] = metadata[stable_key]
-            await rt._attach_repair_playbooks(
-                repair_ctx_payload,
-                metadata=metadata,
-                target_lang=target_language,
-                error_text=str(execution.get("stderr_preview") or repair_context or ""),
-                specialist_agent_id=specialist_agent_id,
-            )
-            rep_tok = current_phase_category.set("qc_repair")
-            try:
-                repaired_output = await rt._pkg().generate_code_from_contract(
-                    mission_context=repair_ctx_payload,
-                    specialist_agent_id=specialist_agent_id,
-                    mission_contract=metadata.get("mission_contract")
-                    if isinstance(metadata.get("mission_contract"), dict)
-                    else {},
-                    logicnodes=[],
-                    target_language=target_language,
-                )
-            finally:
-                current_phase_category.reset(rep_tok)
-        except Exception as exc:
-            LOGGER.warning(
-                "runtime QC self-repair attempt %d failed for %s: %s",
-                attempt,
-                mission.mission_id,
-                exc,
-                exc_info=True,
-            )
-            repaired_output = None
-
-        if not (
-            isinstance(repaired_output, dict)
-            and str(repaired_output.get("generated_code") or "").strip()
-            and repaired_output.get("source") == "llm"
-        ):
-            repair_stop_reason = "llm_unavailable"
+        state.previous_errors.append(str(state.execution.get("stderr_preview") or "")[:300])
+        repair_reply = await _invoke_repair_codegen(state, attempt, repair_context)
+        if repair_reply is None:
+            state.repair_stop_reason = "llm_unavailable"
+            break
+        state.repair_attempts_run = attempt
+        merged_output, parsed_tree = _merge_repair_reply(
+            state.original_generated_output, current_code, repair_reply, repair_context
+        )
+        state.generated_output = merged_output
+        state.metadata["generated_output"] = merged_output
+        if not await _evaluate_repair_attempt(state, attempt, parsed_tree):
             break
 
-        repair_attempts_run = attempt
-        failing_files = repair_context.get("failing_files") or []
-        fallback_target = (
-            str(failing_files[0]).strip()
-            if len(failing_files) == 1
-            else (str(repaired_output.get("filename") or "").strip() or None)
-        )
-        merged_code = merge_repaired_files(
-            current_code,
-            str(repaired_output.get("generated_code") or ""),
-            original_files=(
-                original_generated_output.get("files")
-                if isinstance(original_generated_output.get("files"), list)
-                else None
-            ),
-            fallback_target_path=fallback_target,
-        )
-        parsed_tree = parse_file_tree(merged_code)
-        preserved_filename = str(
-            original_generated_output.get("filename") or ""
-        ).strip()
-        if not preserved_filename:
-            for item in parsed_tree:
-                candidate = str(item.get("path") or "").strip()
-                if candidate and not candidate.lower().endswith((".html", ".htm")):
-                    preserved_filename = candidate
-                    break
-        repair_reply = dict(repaired_output)
-        repaired_output = dict(original_generated_output)
-        for field in (
-            "source",
-            "model_provider",
-            "model",
-            "llm_route",
-            "generated_at",
-            "encoding_trace",
-        ):
-            if repair_reply.get(field) is not None:
-                repaired_output[field] = repair_reply[field]
-        for field in ("dependencies", "usage_example", "provisioning_manifest"):
-            if repair_reply.get(field):
-                repaired_output[field] = repair_reply[field]
-        if preserved_filename:
-            repaired_output["filename"] = preserved_filename
-        elif repair_reply.get("filename"):
-            repaired_output["filename"] = repair_reply["filename"]
-        repaired_output["generated_code"] = merged_code
-        repaired_output["code"] = merged_code
-        repaired_output["code_length_chars"] = len(merged_code)
-        if parsed_tree:
-            repaired_output["files"] = [
-                {"path": item["path"], "content": item["content"]}
-                for item in parsed_tree
-            ]
-            repaired_output["file_count"] = len(parsed_tree)
-        generated_output = repaired_output
-        metadata["generated_output"] = repaired_output
-
-        await rt._ensure_workspace_dependencies_provisioned(
-            metadata=metadata,
-            generated_output=generated_output,
-            manifest=manifest,
-            mission_id=mission.mission_id,
-            target_language=target_language,
-            settings=settings,
-        )
-
-        execution = await rt.run_runtime_qc(
-            mission_id=mission.mission_id,
-            generated_output=generated_output,
-            testdata_manifest=manifest,
-            integration_tests=metadata.get("integration_tests")
-            if isinstance(metadata.get("integration_tests"), dict)
-            else None,
-            language=target_language,
-            settings=settings,
-        )
-        if (
-            execution.get("verdict") == "FAIL"
-            and execution.get("verified_scope_detail") == "tests"
-            and not metadata.get("runtime_qc_triage")
-        ):
-            execution = await rt._retry_with_corrected_tests(
-                mission=mission,
-                metadata=metadata,
-                generated_output=generated_output,
-                manifest=manifest,
-                execution=execution,
-                target_language=target_language,
-                settings=settings,
-            )
-        if (
-            execution.get("verdict") == "PASS"
-            and isinstance(preservation_report, dict)
-            and preservation_report.get("verdict") == "REGRESSED"
-        ):
-            from ..workspace import sync_generated_output_to_workspace
-
-            await asyncio.to_thread(
-                sync_generated_output_to_workspace,
-                mission.mission_id,
-                metadata,
-                generated_output,
-                commit_message=f"mission {mission.mission_id}: rqca repair attempt {attempt}",
-                settings=settings,
-            )
-            preservation_report = await rt._evaluate_workspace_preservation(
-                metadata=metadata,
-                settings=settings,
-                enforcement_enabled=enforcement_enabled,
-            )
-            if (
-                isinstance(preservation_report, dict)
-                and preservation_report.get("verdict") == "REGRESSED"
-            ):
-                execution = {
-                    **execution,
-                    "verdict": "FAIL",
-                    "exit_code": preservation_report.get("exit_code") or 1,
-                    "stderr_preview": (
-                        f"Baseline regression in: {', '.join(preservation_report.get('regressed_tests') or [])}\n"
-                        + str(
-                            preservation_report.get("stderr_preview")
-                            or preservation_report.get("stdout_preview")
-                            or ""
-                        )
-                    )[:4000],
-                }
-        if execution.get("verdict") == "PASS":
-            repair_stop_reason = "passed"
-            break
-        if execution.get("verdict") != "FAIL":
-            repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
-            break
-
-        attempt_error_count = execution_error_count(execution)
-        if (
-            parsed_tree
-            and len(parsed_tree) >= initial_file_count
-            and attempt_error_count < best_error_count
-        ):
-            best_error_count = attempt_error_count
-            best_generated_output = copy.deepcopy(generated_output)
-            best_execution = copy.deepcopy(execution)
-
-        is_dup, next_sig = is_duplicate_error_signature(
-            str(execution.get("stderr_preview") or ""),
-            str(execution.get("stdout_preview") or ""),
-            seen_signatures,
-            exit_code=execution.get("exit_code"),
-        )
-        seen_signatures.append(next_sig)
-        if is_dup:
-            repair_stop_reason = "duplicate_error_signature"
-            break
-
-    repair_rolled_back = False
-    repair_partial_progress = False
-    repair_error_count_after = initial_error_count
-    if execution.get("verdict") != "PASS":
-        if best_generated_output is not None and best_error_count < initial_error_count:
-            generated_output = best_generated_output
-            metadata["generated_output"] = generated_output
-            execution = best_execution or execution
-            repair_rolled_back = False
-            repair_partial_progress = True
-            repair_error_count_after = best_error_count
-            metadata.pop("equivalence_report", None)
-            metadata.pop("security_compliance_report", None)
-            from ..workspace import sync_generated_output_to_workspace
-
-            await asyncio.to_thread(
-                sync_generated_output_to_workspace,
-                mission.mission_id,
-                metadata,
-                generated_output,
-                commit_message=(
-                    f"mission {mission.mission_id}: rqca partial repair "
-                    f"({initial_error_count}->{best_error_count} errors)"
-                ),
-                settings=settings,
-            )
-            if callable(getattr(rt._pkg().storage, "upsert_build_artifact", None)):
-                try:
-                    mission_for_export = await asyncio.to_thread(
-                        rt._pkg().storage.update_mission_metadata,
-                        settings,
-                        mission.mission_id,
-                        metadata,
-                    ) or mission
-                    mission_for_export.metadata = metadata
-                    refreshed_mission = await rt._ensure_verified_build_artifact(
-                        app=app,
-                        settings=settings,
-                        mission=mission_for_export,
-                    )
-                    if isinstance(getattr(refreshed_mission, "metadata", None), dict):
-                        metadata = with_chain_defaults(
-                            refreshed_mission.metadata, mission.requested_target_language
-                        )
-                except Exception as exc:
-                    LOGGER.warning(
-                        "failed to re-export partially repaired artifact for %s: %s",
-                        mission.mission_id,
-                        exc,
-                    )
-        else:
-            generated_output = copy.deepcopy(original_generated_output)
-            metadata["generated_output"] = generated_output
-            execution = copy.deepcopy(original_execution)
-            repair_rolled_back = repair_attempts_run > 0
-    elif repair_attempts_run > 0:
-        repair_error_count_after = 0
-        _mark_operator_decisions_consumed(metadata)
-        metadata.pop("runtime_qc_max_attempts_override", None)
-        existing_resolution = metadata.get("qc_blocker_resolution")
-        if isinstance(existing_resolution, dict):
-            metadata["qc_blocker_resolution"] = {
-                **existing_resolution,
-                "status": "resolved",
-                "awaiting_user_decision": False,
-                "resolved_at": datetime.now(UTC).isoformat(),
-            }
-        metadata.pop("equivalence_report", None)
-        metadata.pop("security_compliance_report", None)
-
-        from ..workspace import sync_generated_output_to_workspace
-
-        await asyncio.to_thread(
-            sync_generated_output_to_workspace,
-            mission.mission_id,
-            metadata,
-            generated_output,
-            commit_message=f"mission {mission.mission_id}: rqca surgical repair",
-            settings=settings,
-        )
-        if callable(getattr(rt._pkg().storage, "upsert_build_artifact", None)):
-            try:
-                mission_for_export = await asyncio.to_thread(
-                    rt._pkg().storage.update_mission_metadata,
-                    settings,
-                    mission.mission_id,
-                    metadata,
-                ) or mission
-                mission_for_export.metadata = metadata
-                refreshed_mission = await rt._ensure_verified_build_artifact(
-                    app=app,
-                    settings=settings,
-                    mission=mission_for_export,
-                )
-                if isinstance(getattr(refreshed_mission, "metadata", None), dict):
-                    metadata = with_chain_defaults(
-                        refreshed_mission.metadata, mission.requested_target_language
-                    )
-            except Exception as exc:
-                LOGGER.warning(
-                    "failed to re-export repaired artifact for %s: %s",
-                    mission.mission_id,
-                    exc,
-                )
-        preservation_report = await rt._evaluate_workspace_preservation(
-            metadata=metadata,
-            settings=settings,
-            enforcement_enabled=enforcement_enabled,
-        )
-
-    metadata["runtime_qc_seen_signatures"] = list(
-        dict.fromkeys([*persisted_sigs, *seen_signatures])
-    )[-20:]
-    metadata["runtime_qc_repair_attempts"] = repair_attempts_run
-    if repair_attempts_run > 0:
-        execution = {
-            **execution,
-            "repair_attempted": True,
-            "repair_attempts": repair_attempts_run,
-            "repair_succeeded": execution.get("verdict") == "PASS",
-            "repair_rolled_back": repair_rolled_back,
-            "repair_partial_progress": repair_partial_progress,
-            "repair_error_count_before": initial_error_count,
-            "repair_error_count_after": repair_error_count_after,
-            "repair_stop_reason": repair_stop_reason or "max_attempts_reached",
-        }
-        append_chain_event(
-            metadata,
-            event_type="MISSION_RUNTIME_QC_REPAIRED",
-            agent_id=specialist_agent_id,
-            details={
-                "repair_succeeded": execution.get("verdict") == "PASS",
-                "repair_rolled_back": repair_rolled_back,
-                "repair_attempts": repair_attempts_run,
-                "repair_stop_reason": execution.get("repair_stop_reason"),
-                "execution_verdict": execution.get("verdict"),
-            },
-        )
-    else:
-        execution = {
-            **execution,
-            "repair_attempted": True,
-            "repair_attempts": 0,
-            "repair_succeeded": False,
-            "repair_stop_reason": repair_stop_reason or "llm_unavailable",
-        }
-    return metadata, generated_output, execution, preservation_report
-
+    await _finalize_repair_outcome(state)
+    return state.metadata, state.generated_output, state.execution, state.preservation_report

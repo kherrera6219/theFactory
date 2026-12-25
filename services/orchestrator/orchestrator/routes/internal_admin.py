@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import logging
 from typing import Any
 
@@ -19,7 +18,9 @@ router = APIRouter()
 
 def _internal() -> Any:
     """Resolve the public ``routes.internal`` façade so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.internal")
+    from . import internal as mod
+
+    return mod
 
 
 @router.post("/internal/agents/heartbeat")

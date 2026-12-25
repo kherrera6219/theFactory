@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import logging
 import time
@@ -71,8 +70,8 @@ def _s3_client(settings: Settings):
         )
 
     try:
-        boto3 = importlib.import_module("boto3")
-        botocore_config = importlib.import_module("botocore.config")
+        import boto3  # noqa: PLC0415
+        from botocore import config as botocore_config  # noqa: PLC0415
     except Exception as exc:
         raise RuntimeError("boto3/botocore is required for object-storage support") from exc
 

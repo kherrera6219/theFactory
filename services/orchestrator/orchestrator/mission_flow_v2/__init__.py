@@ -46,7 +46,7 @@ Module map
 The dependency injection points that tests patch on the package namespace
 (``storage``, ``record_audit_event``, ``generate_aim`` and the LLM
 ``generate_*`` helpers) are imported here as module attributes and resolved at
-call time through ``importlib.import_module(__package__)`` in the submodules so
+call time through lazy relative imports (``from .. import mission_flow_v2``) in the submodules so
 that ``unittest.mock.patch('orchestrator.mission_flow_v2.<name>')`` keeps
 reaching the live call sites after the split (issue #186).
 """
@@ -54,7 +54,7 @@ from __future__ import annotations
 
 # Patch-through dependency injection points.  Imported here so that tests which
 # ``unittest.mock.patch('orchestrator.mission_flow_v2.<name>')`` affect the live
-# call sites (resolved through ``importlib.import_module(__package__)``).
+# call sites (resolved through lazy relative imports).
 from .. import storage  # noqa: F401
 from ..aim_generator import generate_aim  # noqa: F401
 from ..audit_events import record_audit_event  # noqa: F401

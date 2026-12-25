@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import os
 import re
 import uuid
@@ -32,7 +31,9 @@ _MIGRATION_PATH_RE = re.compile(
 
 def _ws() -> Any:
     """Resolve the public ``orchestrator.workspace`` module so monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.workspace")
+    from . import workspace as mod
+
+    return mod
 
 
 def fork_workspace_from_head(
@@ -182,7 +183,78 @@ def resolve_prior_mission_workspace_id(
         except WorkspaceError:
             continue
         if len(ws.list_files()) > 0:
-            return ws.workspace_id
+            return str(ws.workspace_id)
+    return None
+
+
+def _should_fork_existing_workspace(
+    ws: Any,
+    default_ws_id: str | None,
+    mission_id: str,
+    metadata: dict[str, Any],
+) -> bool:
+    if not default_ws_id or ws.workspace_id == default_ws_id:
+        return False
+    different_mission = ws.metadata.get("mission_id") not in {None, "", mission_id}
+    continued_dirty = (
+        bool(str(metadata.get("continued_from_mission_id") or "").strip())
+        and ws.current_head() != ws.base_commit
+    )
+    return (different_mission or continued_dirty) and len(ws.list_files()) > 0
+
+
+def _try_open_or_recover_workspace(
+    ws_mod: Any,
+    mission_id: str,
+    default_ws_id: str | None,
+    metadata: dict[str, Any],
+    settings: Any,
+) -> Any | None:
+    ws_cls = ws_mod.MissionWorkspace
+    if default_ws_id:
+        try:
+            return ws_cls.open(default_ws_id, settings=settings)
+        except WorkspaceError:
+            pass
+    prior_mission_id = str(metadata.get("continued_from_mission_id") or "").strip()
+    if prior_mission_id:
+        prior_ws_id = ws_mod.resolve_prior_mission_workspace_id(
+            prior_mission_id,
+            settings=settings,
+        )
+        if prior_ws_id:
+            ws = ws_cls.fork_from_head(
+                prior_ws_id,
+                workspace_id=default_ws_id,
+                display_name=str(metadata.get("project_name") or mission_id),
+                settings=settings,
+            )
+            metadata["recovered_prior_workspace"] = {
+                "source_workspace_id": prior_ws_id,
+                "workspace_id": ws.workspace_id,
+                "file_count": len(ws.list_files()),
+            }
+            return ws
+    raw_source = metadata.get("source_code")
+    if isinstance(raw_source, str) and raw_source.strip():
+        from .file_tree import parse_file_tree
+
+        parsed = parse_file_tree(raw_source, max_files=MAX_WORKSPACE_ENTRIES)
+        if parsed:
+            files_map: dict[str, str | bytes] = {}
+            for entry in parsed:
+                try:
+                    clean = validate_workspace_rel_path(entry.get("path", ""))
+                except WorkspaceSecurityError:
+                    continue
+                files_map[clean] = entry.get("content", "")
+            if files_map:
+                return ws_cls.create_from_files(
+                    files_map,
+                    workspace_id=default_ws_id,
+                    display_name=str(metadata.get("project_name") or mission_id),
+                    settings=settings,
+                )
     return None
 
 
@@ -203,19 +275,7 @@ def bind_mission_workspace(
     ).strip("-")
     default_ws_id = f"ws-{safe_mission}"[:120] if safe_mission else None
     ws = ws_mod.workspace_from_mission_metadata(metadata, settings=settings)
-    if (
-        ws is not None
-        and default_ws_id
-        and ws.workspace_id != default_ws_id
-        and (
-            ws.metadata.get("mission_id") not in {None, "", mission_id}
-            or (
-                bool(str(metadata.get("continued_from_mission_id") or "").strip())
-                and ws.current_head() != ws.base_commit
-            )
-        )
-        and len(ws.list_files()) > 0
-    ):
+    if ws is not None and _should_fork_existing_workspace(ws, default_ws_id, mission_id, metadata):
         source_ws_id = ws.workspace_id
         ws = ws_cls.fork_from_head(
             source_ws_id,
@@ -234,54 +294,7 @@ def bind_mission_workspace(
         }
 
     if ws is None:
-        if default_ws_id:
-            try:
-                ws = ws_cls.open(default_ws_id, settings=settings)
-            except WorkspaceError:
-                ws = None
-
-        if ws is None:
-            prior_mission_id = str(metadata.get("continued_from_mission_id") or "").strip()
-            if prior_mission_id:
-                prior_ws_id = ws_mod.resolve_prior_mission_workspace_id(
-                    prior_mission_id,
-                    settings=settings,
-                )
-                if prior_ws_id:
-                    ws = ws_cls.fork_from_head(
-                        prior_ws_id,
-                        workspace_id=default_ws_id,
-                        display_name=str(metadata.get("project_name") or mission_id),
-                        settings=settings,
-                    )
-                    metadata["recovered_prior_workspace"] = {
-                        "source_workspace_id": prior_ws_id,
-                        "workspace_id": ws.workspace_id,
-                        "file_count": len(ws.list_files()),
-                    }
-
-        if ws is None:
-            raw_source = metadata.get("source_code")
-            if isinstance(raw_source, str) and raw_source.strip():
-                from .file_tree import parse_file_tree
-
-                parsed = parse_file_tree(raw_source, max_files=MAX_WORKSPACE_ENTRIES)
-                if parsed:
-                    files_map: dict[str, str | bytes] = {}
-                    for entry in parsed:
-                        rel_path = entry.get("path", "")
-                        try:
-                            clean = validate_workspace_rel_path(rel_path)
-                        except WorkspaceSecurityError:
-                            continue
-                        files_map[clean] = entry.get("content", "")
-                    if files_map:
-                        ws = ws_cls.create_from_files(
-                            files_map,
-                            workspace_id=default_ws_id,
-                            display_name=str(metadata.get("project_name") or mission_id),
-                            settings=settings,
-                        )
+        ws = _try_open_or_recover_workspace(ws_mod, mission_id, default_ws_id, metadata, settings)
 
     if ws is None:
         return None
@@ -358,6 +371,140 @@ def _baseline_file_set(ws: Any) -> set[str]:
     }
 
 
+def _maybe_create_workspace_for_output(
+    ws_mod: Any,
+    mission_id: str,
+    metadata: dict[str, Any],
+    generated_output: dict[str, Any],
+    settings: Any,
+) -> Any | None:
+    if not _has_configured_workspace_root(settings):
+        return None
+    from .file_tree import parse_file_tree
+
+    raw_code = str(
+        generated_output.get("generated_code") or generated_output.get("code") or ""
+    )
+    raw_files = generated_output.get("files")
+    if not isinstance(raw_files, list) and not parse_file_tree(
+        raw_code, max_files=MAX_WORKSPACE_ENTRIES
+    ):
+        return None
+    safe_mission = re.sub(
+        r"[^A-Za-z0-9._-]+", "-", str(mission_id or "").strip()
+    ).strip("-")
+    ws_id = f"ws-{safe_mission}"[:120] if safe_mission else None
+    ws = ws_mod.MissionWorkspace.create_from_files(
+        {},
+        workspace_id=ws_id,
+        display_name=str(metadata.get("project_name") or mission_id),
+        settings=settings,
+    )
+    ws.branch(mission_id)
+    return ws
+
+
+def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
+    files_to_write: dict[str, str | bytes] = {}
+    if not isinstance(raw_files, list):
+        return files_to_write
+    for item in raw_files[:MAX_WORKSPACE_ENTRIES]:
+        if not isinstance(item, dict):
+            continue
+        raw_path = str(item.get("path") or item.get("filename") or "").strip()
+        raw_content = item.get("content") or item.get("code") or item.get("generated_code")
+        if not raw_path or raw_content is None:
+            continue
+        try:
+            clean = validate_workspace_rel_path(raw_path)
+        except WorkspaceSecurityError:
+            continue
+        files_to_write[clean] = str(raw_content)
+    return files_to_write
+
+
+def _extract_bundle_code_files(
+    generated_output: dict[str, Any],
+    raw_code: str,
+    baseline_files: set[str],
+    tracked_placeholders: set[str],
+) -> dict[str, str | bytes]:
+    from .file_tree import parse_file_tree
+
+    files_to_write: dict[str, str | bytes] = {}
+    parsed = parse_file_tree(raw_code, max_files=MAX_WORKSPACE_ENTRIES)
+    if parsed:
+        for item in parsed:
+            try:
+                clean = validate_workspace_rel_path(item.get("path", ""))
+            except WorkspaceSecurityError:
+                continue
+            files_to_write[clean] = str(item.get("content") or "")
+        return files_to_write
+    fallback_name = str(generated_output.get("filename") or "").strip()
+    if fallback_name:
+        try:
+            clean = validate_workspace_rel_path(fallback_name)
+            files_to_write[clean] = raw_code
+            if _is_synthetic_generated_placeholder(clean) and clean not in baseline_files:
+                tracked_placeholders.add(clean)
+        except WorkspaceSecurityError:
+            pass
+    return files_to_write
+
+
+def _collect_output_files_to_write(
+    generated_output: dict[str, Any],
+    baseline_files: set[str],
+    tracked_placeholders: set[str],
+) -> dict[str, str | bytes]:
+    files_to_write = _extract_structured_output_files(generated_output.get("files"))
+    raw_code = str(generated_output.get("generated_code") or generated_output.get("code") or "")
+    if not files_to_write and raw_code.strip():
+        files_to_write = _extract_bundle_code_files(
+            generated_output, raw_code, baseline_files, tracked_placeholders
+        )
+    if len(files_to_write) > 1 and any(
+        not _is_synthetic_generated_placeholder(p) for p in files_to_write
+    ):
+        files_to_write = {
+            p: c
+            for p, c in files_to_write.items()
+            if p in baseline_files or not _is_synthetic_generated_placeholder(p)
+        }
+    return files_to_write
+
+
+def _purge_stale_placeholders(
+    ws_mod: Any,
+    ws: Any,
+    baseline_files: set[str],
+    tracked_placeholders: set[str],
+) -> None:
+    stale_placeholders: list[str] = []
+    try:
+        for entry in os.listdir(ws.workspace_dir):
+            if entry in baseline_files:
+                continue
+            if (
+                _is_synthetic_generated_placeholder(entry)
+                or entry in tracked_placeholders
+            ):
+                candidate = ws.workspace_dir / entry
+                if candidate.is_file():
+                    candidate.unlink()
+                    stale_placeholders.append(entry)
+                    tracked_placeholders.discard(entry)
+    except OSError:
+        stale_placeholders = []
+    if stale_placeholders:
+        ws_mod._run_git(
+            ws.workspace_dir,
+            ["rm", "-f", "--ignore-unmatch", "--", *stale_placeholders],
+            check=False,
+        )
+
+
 def sync_generated_output_to_workspace(
     mission_id: str,
     metadata: dict[str, Any],
@@ -372,33 +519,11 @@ def sync_generated_output_to_workspace(
     ws_mod = _ws()
     ws = ws_mod.bind_mission_workspace(mission_id, metadata, settings=settings)
     if ws is None:
-        # Also allow creating a workspace directly from generated output when a
-        # greenfield mission configures a workspace root and emits a multi-file tree.
-        if not _has_configured_workspace_root(settings):
-            return None
-        from .file_tree import parse_file_tree
-
-        raw_code = str(
-            generated_output.get("generated_code") or generated_output.get("code") or ""
+        ws = _maybe_create_workspace_for_output(
+            ws_mod, mission_id, metadata, generated_output, settings
         )
-        raw_files = generated_output.get("files")
-        if not isinstance(raw_files, list) and not parse_file_tree(
-            raw_code, max_files=MAX_WORKSPACE_ENTRIES
-        ):
+        if ws is None:
             return None
-        safe_mission = re.sub(
-            r"[^A-Za-z0-9._-]+", "-", str(mission_id or "").strip()
-        ).strip("-")
-        ws_id = f"ws-{safe_mission}"[:120] if safe_mission else None
-        ws = ws_mod.MissionWorkspace.create_from_files(
-            {},
-            workspace_id=ws_id,
-            display_name=str(metadata.get("project_name") or mission_id),
-            settings=settings,
-        )
-        ws.branch(mission_id)
-
-    from .file_tree import parse_file_tree
 
     baseline_files = _baseline_file_set(ws)
     tracked_placeholders = {
@@ -406,85 +531,16 @@ def sync_generated_output_to_workspace(
         for p in (metadata.get("synthetic_placeholder_files") or [])
         if str(p).strip()
     }
-    files_to_write: dict[str, str | bytes] = {}
-    raw_files = generated_output.get("files")
-    if isinstance(raw_files, list):
-        for item in raw_files[:MAX_WORKSPACE_ENTRIES]:
-            if not isinstance(item, dict):
-                continue
-            raw_path = str(item.get("path") or item.get("filename") or "").strip()
-            raw_content = item.get("content") or item.get("code") or item.get("generated_code")
-            if not raw_path or raw_content is None:
-                continue
-            try:
-                clean = validate_workspace_rel_path(raw_path)
-            except WorkspaceSecurityError:
-                continue
-            files_to_write[clean] = str(raw_content)
-
-    raw_code = str(
-        generated_output.get("generated_code") or generated_output.get("code") or ""
+    files_to_write = _collect_output_files_to_write(
+        generated_output, baseline_files, tracked_placeholders
     )
-    if not files_to_write and raw_code.strip():
-        parsed = parse_file_tree(raw_code, max_files=MAX_WORKSPACE_ENTRIES)
-        if parsed:
-            for item in parsed:
-                try:
-                    clean = validate_workspace_rel_path(item.get("path", ""))
-                except WorkspaceSecurityError:
-                    continue
-                files_to_write[clean] = str(item.get("content") or "")
-        else:
-            fallback_name = str(generated_output.get("filename") or "").strip()
-            if fallback_name:
-                try:
-                    clean = validate_workspace_rel_path(fallback_name)
-                    files_to_write[clean] = raw_code
-                    if (
-                        _is_synthetic_generated_placeholder(clean)
-                        and clean not in baseline_files
-                    ):
-                        tracked_placeholders.add(clean)
-                except WorkspaceSecurityError:
-                    pass
-
-    if len(files_to_write) > 1 and any(
-        not _is_synthetic_generated_placeholder(p) for p in files_to_write
-    ):
-        files_to_write = {
-            p: c
-            for p, c in files_to_write.items()
-            if p in baseline_files or not _is_synthetic_generated_placeholder(p)
-        }
-
     if not files_to_write:
         return ws
 
     # Purge ONLY non-baseline root-level synthetic placeholders (e.g. ``generated.typescript``)
     # that were created by theFactory — NEVER delete imported customer baseline files.
     if any(not _is_synthetic_generated_placeholder(p) for p in files_to_write):
-        stale_placeholders: list[str] = []
-        try:
-            for entry in os.listdir(ws.workspace_dir):
-                if entry in baseline_files:
-                    continue
-                if (
-                    _is_synthetic_generated_placeholder(entry)
-                    or entry in tracked_placeholders
-                ):
-                    candidate = ws.workspace_dir / entry
-                    if candidate.is_file():
-                        candidate.unlink()
-                        stale_placeholders.append(entry)
-                        tracked_placeholders.discard(entry)
-        except OSError:
-            stale_placeholders = []
-        if stale_placeholders:
-            ws_mod._run_git(
-                ws.workspace_dir,
-                ["rm", "-f", "--ignore-unmatch", "--", *stale_placeholders],
-                check=False,
-            )
+        _purge_stale_placeholders(ws_mod, ws, baseline_files, tracked_placeholders)
 
     if tracked_placeholders:
         metadata["synthetic_placeholder_files"] = sorted(tracked_placeholders)

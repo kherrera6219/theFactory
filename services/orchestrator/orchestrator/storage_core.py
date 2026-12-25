@@ -146,7 +146,7 @@ def ensure_db_schema(settings: Settings) -> None:
                 mission_id=m_id,
                 prompt='System knowledge lake bootstrap mission.',
                 state=MissionState.complete,
-                created_at=datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
                 metadata={'source': 'system', 'name': m_name},
             )
             upsert_mission(settings, system_mission, source_stream_id=None)
@@ -160,9 +160,17 @@ def _to_iso(value: Any) -> str:
     return str(value)
 
 
+def _to_datetime(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def _json_to_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
-        return json.loads(value or "{}")
+        parsed = json.loads(value or "{}")
+        return parsed if isinstance(parsed, dict) else {}
     if isinstance(value, dict):
         return value
     return {}
@@ -219,8 +227,7 @@ _DIAGNOSTIC_TABLES: tuple[str, ...] = (
 _EXACT_COUNT_THRESHOLD = 200_000
 
 
-def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
-    """Return non-sensitive PostgreSQL schema, pool, and table row-count diagnostics."""
+def _read_pool_info(settings: Settings) -> dict[str, Any]:
     pool_info: dict[str, Any] = {
         "initialized": _pool is not None,
         "min_size": int(getattr(settings, "db_pool_min_size", 2)),
@@ -235,18 +242,24 @@ def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
                 pool_info["requests_waiting"] = int(stats.get("requests_waiting", 0))
         except Exception as exc:
             logger.debug("failed to read db pool stats: %s", exc)
+    return pool_info
 
-    table_counts: dict[str, int] = {name: 0 for name in _DIAGNOSTIC_TABLES}
-    latest_migration_version = "011"
-    migration_count = 11
+
+def _load_default_migration_meta() -> tuple[str, int]:
     try:
         scripts = migrations._load_migrations(migrations._migration_dir())
         if scripts:
-            latest_migration_version = scripts[-1].version
-            migration_count = len(scripts)
+            return scripts[-1].version, len(scripts)
     except Exception as exc:
         logger.debug("failed to load migration scripts for diagnostics: %s", exc)
+    return "011", 11
 
+
+def _query_table_diagnostics(
+    latest_migration_version: str,
+    migration_count: int,
+) -> tuple[str, int, dict[str, int]]:
+    table_counts: dict[str, int] = {name: 0 for name in _DIAGNOSTIC_TABLES}
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
@@ -271,14 +284,11 @@ def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
                     """,
                     (list(_DIAGNOSTIC_TABLES),),
                 )
-                estimates: dict[str, int] = {}
-                for row in cur.fetchall() or []:
-                    if row and len(row) >= 2:
-                        estimates[str(row[0])] = int(row[1])
-                # reltuples is only refreshed by ANALYZE/autovacuum, so a young
-                # install reported 0 artifacts and 0 knowledge rows while holding
-                # dozens. Count exactly unless a table is genuinely large; -1
-                # means "never analyzed", which is treated as small.
+                estimates: dict[str, int] = {
+                    str(row[0]): int(row[1])
+                    for row in (cur.fetchall() or [])
+                    if row and len(row) >= 2
+                }
                 for name in _DIAGNOSTIC_TABLES:
                     if name not in estimates:
                         continue
@@ -292,7 +302,16 @@ def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
                         table_counts[name] = estimate
     except Exception as exc:
         logger.debug("failed to query table row counts for diagnostics: %s", exc)
+    return latest_migration_version, migration_count, table_counts
 
+
+def get_database_diagnostics(settings: Settings) -> dict[str, Any]:
+    """Return non-sensitive PostgreSQL schema, pool, and table row-count diagnostics."""
+    pool_info = _read_pool_info(settings)
+    latest_migration_version, migration_count = _load_default_migration_meta()
+    latest_migration_version, migration_count, table_counts = _query_table_diagnostics(
+        latest_migration_version, migration_count
+    )
     return {
         "pool": pool_info,
         "latest_migration_version": latest_migration_version,

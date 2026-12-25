@@ -246,25 +246,14 @@ def _normalize_pm_feature_contract(
     acceptance_criteria = _string_list(raw.get("acceptance_criteria"), limit=12, max_length=1000)
     if not acceptance_criteria:
         acceptance_criteria = ["Mission completes without error."]
-    risk_assessment = {
+    complexity_scores = {"very_high": 0.9, "high": 0.7, "medium": 0.4}
+    risk_assessment: dict[str, Any] = {
         "complexity": complexity,
-        "risk_score": 0.0,
+        "risk_score": complexity_scores.get(complexity, 0.2),
         "risk_factors": _string_list(raw.get("risk_notes"), limit=8, max_length=1000),
     }
-    if complexity == "very_high":
-        risk_assessment["risk_score"] = 0.9
-    elif complexity == "high":
-        risk_assessment["risk_score"] = 0.7
-    elif complexity == "medium":
-        risk_assessment["risk_score"] = 0.4
-    else:
-        risk_assessment["risk_score"] = 0.2
 
-    clarifying_questions = _string_list(
-        raw.get("clarifying_questions"),
-        limit=5,
-        max_length=1000,
-    )
+    clarifying_questions = _string_list(raw.get("clarifying_questions"), limit=5, max_length=1000)
     raw_conversational_reply = _clean_text(
         raw.get("conversational_reply", ""), max_length=2000, preserve_newlines=True
     )
@@ -281,27 +270,20 @@ def _normalize_pm_feature_contract(
         deliverables=deliverables,
         acceptance_criteria=acceptance_criteria,
     )
-    baseline_policy = _normalize_baseline_policy(
-        raw.get("baseline_policy"),
-        mission_type=resolved_engagement or mission_type,
-    )
-    target_versions = _normalize_target_versions(raw.get("target_versions"))
     recommended_target = _normalize_recommended_target_language(
         raw.get("recommended_target_language"),
         mission_type=resolved_engagement or mission_type,
         requested_target_language=requested_target_language,
         workspace_aim=workspace_aim,
     )
-    contract = {
+    contract: dict[str, Any] = {
         "schema_version": "feature_contract.v1",
         "title": _clean_text(raw.get("title", "Mission"), max_length=120) or "Mission",
         "summary": _clean_text(raw.get("summary", prompt), max_length=4000, preserve_newlines=True),
         "conversational_reply": raw_conversational_reply,
         "_raw_conversational_reply": raw_conversational_reply,
         "functional_requirements": functional_requirements,
-        "non_functional_requirements": _string_list(
-            raw.get("non_functional_requirements"), limit=12, max_length=1000
-        ),
+        "non_functional_requirements": _string_list(raw.get("non_functional_requirements"), limit=12, max_length=1000),
         "acceptance_criteria": acceptance_criteria,
         "target_languages": target_languages,
         "estimated_complexity": complexity,
@@ -310,17 +292,18 @@ def _normalize_pm_feature_contract(
         "risk_notes": _string_list(raw.get("risk_notes"), limit=8, max_length=1000),
         "clarifying_questions": clarifying_questions,
         "clarifying_questions_structured": _build_structured_clarifying_questions(
-            raw.get("clarifying_questions_structured"),
-            clarifying_questions,
+            raw.get("clarifying_questions_structured"), clarifying_questions
         ),
         "assumptions": _string_list(raw.get("assumptions"), limit=10, max_length=1000),
         "out_of_scope": _string_list(raw.get("out_of_scope"), limit=10, max_length=1000)
         or ["Anything not explicitly specified in the approved Statement of Work."],
         "deliverables": deliverables,
         "engagement_type": resolved_engagement,
-        "baseline_policy": baseline_policy,
+        "baseline_policy": _normalize_baseline_policy(
+            raw.get("baseline_policy"), mission_type=resolved_engagement or mission_type
+        ),
         "slices": slices,
-        "target_versions": target_versions,
+        "target_versions": _normalize_target_versions(raw.get("target_versions")),
         **({"recommended_target_language": recommended_target} if recommended_target else {}),
         "intake_status": intake_status,
         "source": "llm",
@@ -345,6 +328,26 @@ def _normalize_pm_feature_contract(
     return result
 
 
+def _normalize_logicnode_requirements(raw_requirements: Any) -> list[dict[str, Any]]:
+    valid_priorities = {"HIGH", "MEDIUM", "LOW"}
+    requirements: list[dict[str, Any]] = []
+    if isinstance(raw_requirements, list):
+        for item in raw_requirements[:12]:
+            if not isinstance(item, dict):
+                continue
+            priority = _clean_text(item.get("priority", "MEDIUM"), max_length=16).upper()
+            requirements.append({
+                "domain": _clean_text(item.get("domain", "generic"), max_length=64) or "generic",
+                "concept": _clean_text(item.get("concept", "primary_operation"), max_length=64) or "primary_operation",
+                "intent": _clean_text(item.get("intent", "Implement requested behavior"), max_length=500),
+                "priority": priority if priority in valid_priorities else "MEDIUM",
+            })
+    return requirements or [{
+        "domain": "generic", "concept": "primary_operation",
+        "intent": "Implement the requested mission behavior", "priority": "HIGH",
+    }]
+
+
 def _normalize_mission_contract(
     raw: dict[str, Any],
     *,
@@ -357,46 +360,11 @@ def _normalize_mission_contract(
     feature_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     fc = feature_contract if isinstance(feature_contract, dict) else {}
-    valid_priorities = {"HIGH", "MEDIUM", "LOW"}
     valid_output_formats = {"standalone_script", "library", "service", "analysis_report", "patch"}
-    normalized_output_format = _clean_text(
-        raw.get("output_format", "standalone_script"), max_length=48
-    ).lower()
+    normalized_output_format = _clean_text(raw.get("output_format", "standalone_script"), max_length=48).lower()
     if normalized_output_format not in valid_output_formats:
         normalized_output_format = "standalone_script"
-
-    requirements: list[dict[str, Any]] = []
-    raw_requirements = raw.get("logicnode_requirements")
-    if isinstance(raw_requirements, list):
-        for item in raw_requirements[:12]:
-            if not isinstance(item, dict):
-                continue
-            priority = _clean_text(item.get("priority", "MEDIUM"), max_length=16).upper()
-            if priority not in valid_priorities:
-                priority = "MEDIUM"
-            requirements.append(
-                {
-                    "domain": _clean_text(item.get("domain", "generic"), max_length=64)
-                    or "generic",
-                    "concept": _clean_text(
-                        item.get("concept", "primary_operation"), max_length=64
-                    )
-                    or "primary_operation",
-                    "intent": _clean_text(
-                        item.get("intent", "Implement requested behavior"), max_length=500
-                    ),
-                    "priority": priority,
-                }
-            )
-    if not requirements:
-        requirements = [
-            {
-                "domain": "generic",
-                "concept": "primary_operation",
-                "intent": "Implement the requested mission behavior",
-                "priority": "HIGH",
-            }
-        ]
+    requirements = _normalize_logicnode_requirements(raw.get("logicnode_requirements"))
 
     target_languages = _string_list(raw.get("target_languages"), limit=4, max_length=32)
     if not target_languages and requested_target_language:

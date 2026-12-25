@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -41,12 +40,15 @@ LOGGER = logging.getLogger(__name__)
 
 def _pb() -> Any:
     """Resolve the live ``phases_build`` module so test monkeypatches apply."""
-    return importlib.import_module(f"{__package__}.phases_build")
+    from . import phases_build as mod
+
+    return mod
 
 
 def _language_pod_manager_agent_id(requested_target_language: Any) -> str | None:
     """Return the registry pod manager for a *known* language, else ``None``."""
-    return POD_MANAGER_BY_LANGUAGE.get(normalize_language(requested_target_language))
+    val = POD_MANAGER_BY_LANGUAGE.get(normalize_language(requested_target_language))
+    return str(val) if val is not None else None
 
 
 async def _persist_pod_assignment_record(
@@ -106,7 +108,7 @@ async def _persist_pod_assignment_record(
         payload_summary=dict(details),
         content_hash_source=details,
     )
-    return record
+    return record if isinstance(record, dict) else None
 
 
 async def _prepare_pod_assignment(
@@ -123,8 +125,9 @@ async def _prepare_pod_assignment(
         return False
 
     metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
-    ceo_delegation = (
-        metadata.get("ceo_delegation") if isinstance(metadata.get("ceo_delegation"), dict) else {}
+    raw_ceo_delegation = metadata.get("ceo_delegation")
+    ceo_delegation: dict[str, Any] = (
+        raw_ceo_delegation if isinstance(raw_ceo_delegation, dict) else {}
     )
     pod_manager_agent_id = _validate_agent_id(
         ceo_delegation.get("pod_manager_agent_id"),
@@ -169,6 +172,7 @@ async def _prepare_pod_assignment(
         if isinstance(clusters_raw, dict)
         else 0
     )
+    pod_manager_delegation: dict[str, Any]
     if (
         build_tier == "prototype_mvp"
         and bool(metadata.get("build_tier_explicit"))
@@ -200,7 +204,7 @@ async def _prepare_pod_assignment(
         pod_manager_delegation.get("specialist_agent_id"),
         fallback=default_specialist_agent_id,
     )
-    normalized = dict(pod_manager_delegation)
+    normalized: dict[str, Any] = dict(pod_manager_delegation)
     normalized["pod_manager_agent_id"] = pod_manager_agent_id
     normalized["specialist_agent_id"] = specialist_agent_id
     planned_slices = (
@@ -503,6 +507,23 @@ async def _maybe_compute_specialist_scaling(
     )
 
 
+def _collect_aim_source_paths(metadata: dict[str, Any], add_fn: Any, has_paths: bool) -> None:
+    aim = metadata.get("application_intelligence_map")
+    if not isinstance(aim, dict):
+        return
+    aim_files = aim.get("files")
+    if not isinstance(aim_files, list):
+        return
+    for entry in aim_files:
+        if not isinstance(entry, dict):
+            continue
+        p = str(entry.get("path") or "").strip()
+        if p == "inline_source.txt" and has_paths:
+            continue
+        if p:
+            add_fn(p)
+
+
 def _extract_expanded_source_inputs(metadata: dict[str, Any]) -> tuple[str, list[str]]:
     """Collect inline/imported source code and real file paths for Pod E discovery."""
     source_text = str(metadata.get("imported_source_code") or metadata.get("source_code") or "")
@@ -526,13 +547,5 @@ def _extract_expanded_source_inputs(metadata: dict[str, Any]) -> tuple[str, list
         val = metadata.get(key)
         if isinstance(val, str) and val.strip():
             _add(val)
-    aim = metadata.get("application_intelligence_map")
-    if isinstance(aim, dict) and isinstance(aim.get("files"), list):
-        for entry in aim["files"]:
-            if isinstance(entry, dict):
-                p = str(entry.get("path") or "").strip()
-                if p == "inline_source.txt" and paths:
-                    continue
-                if p:
-                    _add(p)
+    _collect_aim_source_paths(metadata, _add, bool(paths))
     return source_text, paths

@@ -371,7 +371,7 @@ class MissionWorkspace:
         settings: Any = None,
     ) -> MissionWorkspace:
         """Fork a prior workspace's current HEAD files into a fresh baseline workspace."""
-        return fork_workspace_from_head(
+        ws = fork_workspace_from_head(
             cls,
             source_workspace_id,
             workspace_id=workspace_id,
@@ -379,6 +379,8 @@ class MissionWorkspace:
             display_name=display_name,
             settings=settings,
         )
+        assert isinstance(ws, MissionWorkspace)
+        return ws
 
     @classmethod
     def restore_version_to_new_workspace(
@@ -392,7 +394,7 @@ class MissionWorkspace:
         settings: Any = None,
     ) -> MissionWorkspace:
         """Restore *target_commit* from *source_ws* into a brand-new disposable workspace."""
-        return restore_version_to_new_workspace(
+        ws = restore_version_to_new_workspace(
             cls,
             source_ws,
             target_commit=target_commit,
@@ -401,6 +403,8 @@ class MissionWorkspace:
             display_name=display_name,
             settings=settings,
         )
+        assert isinstance(ws, MissionWorkspace)
+        return ws
 
     @classmethod
     def _init_baseline_repo(
@@ -456,7 +460,7 @@ class MissionWorkspace:
 
     def current_head(self) -> str:
         """Return the current HEAD commit SHA."""
-        return _run_git(self.workspace_dir, ["rev-parse", "HEAD"]).stdout.strip()
+        return str(_run_git(self.workspace_dir, ["rev-parse", "HEAD"]).stdout).strip()
 
     def branch(self, mission_id: str) -> str:
         """Create/checkout ``thefactory/mission-<mission_id>`` from ``baseline``."""

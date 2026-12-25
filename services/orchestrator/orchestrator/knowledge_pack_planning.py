@@ -137,6 +137,80 @@ def compute_knowledge_token_budget(
     return max(0, min(ceiling, available))
 
 
+def _resolve_planning_snapshot(
+    svc: KnowledgePackService,
+    *,
+    snapshot_id: str | None,
+    mission_id: str | None,
+    project_id: str | None,
+    scope: str,
+    owner: str,
+) -> tuple[str | None, dict[str, str]]:
+    if snapshot_id is None and mission_id:
+        try:
+            snap = svc.create_snapshot(
+                mission_id=mission_id,
+                project_id=project_id,
+                scope=scope,
+                owner=owner,
+            )
+            return str(snap["snapshot_id"]), dict(snap.get("pack_revisions_json") or {})
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("knowledge_pack_planning snapshot creation skipped: %s", exc)
+            return None, {}
+    if snapshot_id:
+        try:
+            existing_snap = svc.store.get_snapshot(snapshot_id)
+            if existing_snap:
+                return snapshot_id, dict(existing_snap.get("pack_revisions_json") or {})
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("knowledge_pack_planning snapshot lookup skipped: %s", exc)
+    return snapshot_id, {}
+
+
+def _pack_hits_into_budget(
+    hits: list[dict[str, Any]],
+    *,
+    header: str,
+    budget_tokens: int,
+    pack_revisions: dict[str, str],
+) -> tuple[list[dict[str, Any]], list[str], str, int]:
+    header_tokens = estimate_tokens(header)
+    if header_tokens > budget_tokens:
+        return [], [str(h.get("id") or "") for h in hits if h.get("id")], "", 0
+
+    selected: list[dict[str, Any]] = []
+    omitted_ids: list[str] = []
+    blocks: list[str] = []
+    used_tokens = header_tokens
+    for hit in hits:
+        doc_id = str(hit.get("id") or "")
+        rev_id = str(hit.get("revision_id") or "")
+        pack_key = str(hit.get("pack_key") or "")
+        if pack_key and rev_id and pack_key not in pack_revisions:
+            pack_revisions[pack_key] = rev_id
+        full_block = _format_full_playbook(hit)
+        full_tokens = estimate_tokens(full_block)
+        if (hit.get("full_text") or "").strip() and used_tokens + full_tokens <= budget_tokens:
+            blocks.append(full_block)
+            used_tokens += full_tokens
+            selected.append({"id": doc_id, "revision_id": rev_id, "pack_key": pack_key, "mode": "full", "tokens": full_tokens})
+            continue
+        summary_block = _format_summary_playbook(hit)
+        summary_tokens = estimate_tokens(summary_block)
+        if (hit.get("summary") or "").strip() and used_tokens + summary_tokens <= budget_tokens:
+            blocks.append(summary_block)
+            used_tokens += summary_tokens
+            selected.append({"id": doc_id, "revision_id": rev_id, "pack_key": pack_key, "mode": "summary", "tokens": summary_tokens})
+            continue
+        if doc_id:
+            omitted_ids.append(doc_id)
+
+    if not blocks:
+        return selected, omitted_ids, "", 0
+    return selected, omitted_ids, header + "\n".join(blocks) + "\n", used_tokens
+
+
 def assemble_planning_knowledge_context(
     *,
     query: str,
@@ -183,28 +257,14 @@ def assemble_planning_knowledge_context(
     if svc is None:
         return empty
 
-    active_snapshot_id = snapshot_id
-    pack_revisions: dict[str, str] = {}
-    if active_snapshot_id is None and mission_id:
-        try:
-            snap = svc.create_snapshot(
-                mission_id=mission_id,
-                project_id=project_id,
-                scope=scope,
-                owner=owner,
-            )
-            active_snapshot_id = snap["snapshot_id"]
-            pack_revisions = dict(snap.get("pack_revisions_json") or {})
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("knowledge_pack_planning snapshot creation skipped: %s", exc)
-    elif active_snapshot_id:
-        try:
-            snap = svc.store.get_snapshot(active_snapshot_id)
-            if snap:
-                pack_revisions = dict(snap.get("pack_revisions_json") or {})
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("knowledge_pack_planning snapshot lookup skipped: %s", exc)
-
+    active_snapshot_id, pack_revisions = _resolve_planning_snapshot(
+        svc,
+        snapshot_id=snapshot_id,
+        mission_id=mission_id,
+        project_id=project_id,
+        scope=scope,
+        owner=owner,
+    )
     try:
         resp = svc.query(
             query,
@@ -229,68 +289,12 @@ def assemble_planning_knowledge_context(
     )
     if active_snapshot_id:
         header += f"Snapshot: {active_snapshot_id}\n"
-    header_tokens = estimate_tokens(header)
-    if header_tokens > budget_tokens:
-        return {
-            **empty,
-            "snapshot_id": active_snapshot_id,
-            "pack_revisions": pack_revisions,
-            "omitted_ids": [str(h.get("id") or "") for h in hits if h.get("id")],
-        }
-
-    selected: list[dict[str, Any]] = []
-    omitted_ids: list[str] = []
-    blocks: list[str] = []
-    used_tokens = header_tokens
-
-    for hit in hits:
-        doc_id = str(hit.get("id") or "")
-        rev_id = str(hit.get("revision_id") or "")
-        pack_key = str(hit.get("pack_key") or "")
-        if pack_key and rev_id and pack_key not in pack_revisions:
-            pack_revisions[pack_key] = rev_id
-
-        full_block = _format_full_playbook(hit)
-        full_tokens = estimate_tokens(full_block)
-        if (hit.get("full_text") or "").strip() and used_tokens + full_tokens <= budget_tokens:
-            blocks.append(full_block)
-            used_tokens += full_tokens
-            selected.append(
-                {
-                    "id": doc_id,
-                    "revision_id": rev_id,
-                    "pack_key": pack_key,
-                    "mode": "full",
-                    "tokens": full_tokens,
-                }
-            )
-            continue
-
-        summary_block = _format_summary_playbook(hit)
-        summary_tokens = estimate_tokens(summary_block)
-        if (hit.get("summary") or "").strip() and used_tokens + summary_tokens <= budget_tokens:
-            blocks.append(summary_block)
-            used_tokens += summary_tokens
-            selected.append(
-                {
-                    "id": doc_id,
-                    "revision_id": rev_id,
-                    "pack_key": pack_key,
-                    "mode": "summary",
-                    "tokens": summary_tokens,
-                }
-            )
-            continue
-
-        if doc_id:
-            omitted_ids.append(doc_id)
-
-    prompt_block = ""
-    if blocks:
-        prompt_block = header + "\n".join(blocks) + "\n"
-    else:
-        used_tokens = 0
-
+    selected, omitted_ids, prompt_block, used_tokens = _pack_hits_into_budget(
+        hits,
+        header=header,
+        budget_tokens=budget_tokens,
+        pack_revisions=pack_revisions,
+    )
     return {
         "snapshot_id": active_snapshot_id,
         "pack_revisions": pack_revisions,

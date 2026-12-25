@@ -257,6 +257,58 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
     return bool(last_response and last_response.status_code < 400)
 
 
+async def _dispatch_audit_event(
+    redis_client: Any,
+    event_type: str,
+    mission_id: str,
+) -> None:
+    if event_type == "MISSION_VERIFIED":
+        summary = "Automated audit checks passed."
+        report = {
+            "auditor": "audit-worker",
+            "checks": ["contract", "flow"],
+            "result": "PASS",
+        }
+        if await _post_audit(mission_id, "PASS", summary, report):
+            await _publish_event(
+                redis_client,
+                "artifact.rir.verified",
+                mission_id,
+                {
+                    "mission_id": mission_id,
+                    "event_type": "AUDIT_PASS",
+                    "status": "PASS",
+                },
+            )
+    elif event_type == "MISSION_FAILED":
+        summary = "Mission failed during orchestration checks."
+        report = {"auditor": "audit-worker", "result": "FAIL"}
+        if await _post_audit(mission_id, "FAIL", summary, report):
+            await _publish_event(
+                redis_client,
+                "artifact.rir.rejected",
+                mission_id,
+                {
+                    "mission_id": mission_id,
+                    "event_type": "AUDIT_FAIL",
+                    "status": "FAIL",
+                },
+            )
+
+
+async def _ack_entry(redis_client: Any, entry_id: str) -> None:
+    try:
+        await redis_client.xack(STATE_STREAM, CONSUMER_GROUP, entry_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        LOGGER.exception(
+            "audit-worker xack failed for stream=%s entry=%s",
+            STATE_STREAM,
+            entry_id,
+        )
+
+
 async def _process_state_entry(
     redis_client: Any,
     app: FastAPI,
@@ -287,38 +339,7 @@ async def _process_state_entry(
             raise ValueError("missing mission id")
 
         with mission_log_context(mission_id):
-            if event_type == "MISSION_VERIFIED":
-                summary = "Automated audit checks passed."
-                report = {
-                    "auditor": "audit-worker",
-                    "checks": ["contract", "flow"],
-                    "result": "PASS",
-                }
-                if await _post_audit(mission_id, "PASS", summary, report):
-                    await _publish_event(
-                        redis_client,
-                        "artifact.rir.verified",
-                        mission_id,
-                        {
-                            "mission_id": mission_id,
-                            "event_type": "AUDIT_PASS",
-                            "status": "PASS",
-                        },
-                    )
-            elif event_type == "MISSION_FAILED":
-                summary = "Mission failed during orchestration checks."
-                report = {"auditor": "audit-worker", "result": "FAIL"}
-                if await _post_audit(mission_id, "FAIL", summary, report):
-                    await _publish_event(
-                        redis_client,
-                        "artifact.rir.rejected",
-                        mission_id,
-                        {
-                            "mission_id": mission_id,
-                            "event_type": "AUDIT_FAIL",
-                            "status": "FAIL",
-                        },
-                    )
+            await _dispatch_audit_event(redis_client, event_type, mission_id)
 
         app.state.processed += 1
         TASKS_PROCESSED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
@@ -347,16 +368,7 @@ async def _process_state_entry(
             event_type=event_type,
         ).observe(time.perf_counter() - started)
         if acknowledge:
-            try:
-                await redis_client.xack(STATE_STREAM, CONSUMER_GROUP, entry_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                LOGGER.exception(
-                    "audit-worker xack failed for stream=%s entry=%s",
-                    STATE_STREAM,
-                    entry_id,
-                )
+            await _ack_entry(redis_client, entry_id)
     return acknowledge
 
 
@@ -385,6 +397,104 @@ async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
         await _process_state_entry(redis_client, app, str(raw_entry_id), raw_fields)
 
 
+async def _handle_stream_response_error(
+    redis_client: redis.Redis,
+    exc: ResponseError,
+) -> None:
+    if "NOGROUP" in str(exc):
+        LOGGER.warning(
+            "state stream group %s missing for %s; recreating",
+            CONSUMER_GROUP,
+            STATE_STREAM,
+        )
+        try:
+            await _ensure_group(redis_client)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("audit-worker failed to recreate consumer group")
+            await asyncio.sleep(1.0)
+        return
+    LOGGER.exception("audit-worker xreadgroup response error; backing off")
+    await asyncio.sleep(1.0)
+
+
+async def _read_stream_batch(
+    redis_client: redis.Redis,
+    *,
+    pending_drained: bool,
+) -> tuple[Any, bool, bool, bool]:
+    drained_pass = False
+    try:
+        records = None
+        if not pending_drained:
+            records = await redis_client.xreadgroup(
+                groupname=CONSUMER_GROUP,
+                consumername=CONSUMER_NAME,
+                streams={STATE_STREAM: "0"},
+                count=20,
+            )
+            pending_drained = True
+            if any(
+                item[1]
+                for item in (records or ())
+                if isinstance(item, (list, tuple)) and len(item) == 2
+            ):
+                drained_pass = True
+            else:
+                records = None
+        if records is None:
+            records = await redis_client.xreadgroup(
+                groupname=CONSUMER_GROUP,
+                consumername=CONSUMER_NAME,
+                streams={STATE_STREAM: ">"},
+                count=20,
+                block=5000,
+            )
+        return records, pending_drained, drained_pass, False
+    except asyncio.CancelledError:
+        raise
+    except RedisTimeoutError:
+        return None, pending_drained, False, True
+    except ResponseError as exc:
+        await _handle_stream_response_error(redis_client, exc)
+        return None, False, False, True
+    except (ConnectionError, TimeoutError, OSError, Exception):
+        LOGGER.exception("audit-worker xreadgroup failed; backing off")
+        await asyncio.sleep(1.0)
+        return None, False, False, True
+
+
+def _iter_stream_entries(records: Any):
+    for stream_record in records:
+        if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
+            continue
+        _, entries = stream_record
+        if not isinstance(entries, (list, tuple)):
+            continue
+        for entry in entries:
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                continue
+            raw_entry_id, raw_fields = entry
+            if isinstance(raw_fields, dict):
+                yield str(raw_entry_id), raw_fields
+
+
+async def _process_stream_records(
+    redis_client: redis.Redis,
+    app: FastAPI,
+    records: Any,
+    *,
+    drained_pass: bool,
+) -> bool:
+    had_pending_failure = False
+    for entry_id, fields in _iter_stream_entries(records):
+        processed_ok = await _process_state_entry(redis_client, app, entry_id, fields)
+        if drained_pass and processed_ok is False:
+            had_pending_failure = True
+    return had_pending_failure
+
+
 async def _consumer_loop(app: FastAPI) -> None:
     redis_client: redis.Redis = app.state.redis
     pending_drained = False
@@ -394,82 +504,18 @@ async def _consumer_loop(app: FastAPI) -> None:
         if (now - last_reclaim_at) >= 30.0:
             last_reclaim_at = now
             await _reclaim_pending_entries(redis_client, app)
-        drained_pass = False
-        try:
-            records = None
-            if not pending_drained:
-                records = await redis_client.xreadgroup(
-                    groupname=CONSUMER_GROUP,
-                    consumername=CONSUMER_NAME,
-                    streams={STATE_STREAM: "0"},
-                    count=20,
-                )
-                pending_drained = True
-                if any(
-                    item[1]
-                    for item in (records or ())
-                    if isinstance(item, (list, tuple)) and len(item) == 2
-                ):
-                    drained_pass = True
-                else:
-                    records = None
-            if records is None:
-                records = await redis_client.xreadgroup(
-                    groupname=CONSUMER_GROUP,
-                    consumername=CONSUMER_NAME,
-                    streams={STATE_STREAM: ">"},
-                    count=20,
-                    block=5000,
-                )
-        except asyncio.CancelledError:
-            raise
-        except RedisTimeoutError:
+        records, pending_drained, drained_pass, should_continue = await _read_stream_batch(
+            redis_client,
+            pending_drained=pending_drained,
+        )
+        if should_continue or not isinstance(records, (list, tuple)):
             continue
-        except ResponseError as exc:
-            pending_drained = False
-            if "NOGROUP" in str(exc):
-                LOGGER.warning(
-                    "state stream group %s missing for %s; recreating",
-                    CONSUMER_GROUP,
-                    STATE_STREAM,
-                )
-                try:
-                    await _ensure_group(redis_client)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    LOGGER.exception("audit-worker failed to recreate consumer group")
-                    await asyncio.sleep(1.0)
-                continue
-            LOGGER.exception("audit-worker xreadgroup response error; backing off")
-            await asyncio.sleep(1.0)
-            continue
-        except (ConnectionError, TimeoutError, OSError, Exception):
-            pending_drained = False
-            LOGGER.exception("audit-worker xreadgroup failed; backing off")
-            await asyncio.sleep(1.0)
-            continue
-        if not isinstance(records, (list, tuple)):
-            continue
-
-        had_pending_failure = False
-        for stream_record in records:
-            if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
-                continue
-            _, entries = stream_record
-            if not isinstance(entries, (list, tuple)):
-                continue
-            for entry in entries:
-                if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-                    continue
-                raw_entry_id, raw_fields = entry
-                if not isinstance(raw_fields, dict):
-                    continue
-                processed_ok = await _process_state_entry(
-                    redis_client, app, str(raw_entry_id), raw_fields
-                )
-                if drained_pass and processed_ok is False:
-                    had_pending_failure = True
+        had_pending_failure = await _process_stream_records(
+            redis_client,
+            app,
+            records,
+            drained_pass=drained_pass,
+        )
         if drained_pass and had_pending_failure:
             await asyncio.sleep(1.0)
 

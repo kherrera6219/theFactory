@@ -371,7 +371,8 @@ def query_agent_context(
     for item in hits:
         if not isinstance(item, dict):
             continue
-        content = item.get("content") if isinstance(item.get("content"), dict) else {}
+        raw_content = item.get("content")
+        content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
         if allowed_cats is not None:
             cat = str(content.get("category") or content.get("kind") or "").strip().lower()
             if cat and cat not in allowed_cats and content.get("kind") != "documentation":
@@ -386,6 +387,47 @@ def query_agent_context(
     if len(merged) > max_chars:
         merged = merged[:max_chars] + "..."
     return merged
+
+
+def _collect_bootstrap_parts(records: list[Any], knowledge_id: str) -> list[str]:
+    parts: list[str] = []
+    for record in records:
+        if not isinstance(record, dict) or record.get("knowledge_id") != knowledge_id:
+            continue
+        content = record.get("content")
+        if not isinstance(content, dict):
+            continue
+        text = str(content.get("combined_text") or "").strip()
+        if text:
+            parts.append(text)
+    return parts
+
+
+def _append_extra_hybrid_parts(
+    parts: list[str],
+    *,
+    settings: Any,
+    language_key: str,
+    knowledge_id: str,
+    query: str,
+) -> None:
+    try:
+        extra_docs = search_hybrid(
+            settings=settings,
+            language=language_key,
+            concept=query.strip(),
+            top_k=3,
+        )
+        for item in extra_docs:
+            if item.get("knowledge_id") == knowledge_id:
+                continue
+            item_content = item.get("content") or {}
+            if isinstance(item_content, dict):
+                extra_text = str(item_content.get("combined_text") or "").strip()
+                if extra_text and extra_text not in parts:
+                    parts.append(extra_text)
+    except Exception as exc:
+        LOGGER.debug("knowledge_lake.get_language_context extra docs lookup error: %s", exc)
 
 
 def get_language_context(
@@ -411,37 +453,15 @@ def get_language_context(
         LOGGER.warning("knowledge_lake.get_language_context list error: %s", exc)
         return None
 
-    parts: list[str] = []
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        if record.get("knowledge_id") != knowledge_id:
-            continue
-        content = record.get("content")
-        if not isinstance(content, dict):
-            continue
-        text = str(content.get("combined_text") or "").strip()
-        if text:
-            parts.append(text)
-
+    parts = _collect_bootstrap_parts(records, knowledge_id)
     if query and query.strip():
-        try:
-            extra_docs = search_hybrid(
-                settings=settings,
-                language=language_key,
-                concept=query.strip(),
-                top_k=3,
-            )
-            for item in extra_docs:
-                if item.get("knowledge_id") == knowledge_id:
-                    continue
-                item_content = item.get("content") or {}
-                if isinstance(item_content, dict):
-                    extra_text = str(item_content.get("combined_text") or "").strip()
-                    if extra_text and extra_text not in parts:
-                        parts.append(extra_text)
-        except Exception as exc:
-            LOGGER.debug("knowledge_lake.get_language_context extra docs lookup error: %s", exc)
+        _append_extra_hybrid_parts(
+            parts,
+            settings=settings,
+            language_key=language_key,
+            knowledge_id=knowledge_id,
+            query=query,
+        )
 
     if not parts:
         return None
@@ -735,7 +755,8 @@ def _milvus_vector_search(
         )
         filtered: list[dict[str, Any]] = []
         for item in rows:
-            content = item.get("content") if isinstance(item.get("content"), dict) else {}
+            raw_content = item.get("content")
+            content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
             item_lang = str(content.get("language") or "").strip().lower()
             if language_key and item_lang and item_lang != language_key:
                 continue

@@ -203,27 +203,66 @@ def _extract_calls_from_text(
     return sorted(found)
 
 
-def _extract_python_structural_units(
+def _build_unit_chunks(
+    *,
     rel_path: str,
-    content: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str], str] | None:
-    """Use stdlib ``ast`` to extract chunks, symbols, imports, and calls for Python."""
-    try:
-        tree = ast.parse(content, filename=rel_path)
-    except SyntaxError:
-        return None
+    language: str,
+    kind: str,
+    symbol_name: str,
+    start_line: int,
+    end_line: int,
+    unit_lines: list[str],
+    signature: str,
+    projection_method: str,
+) -> list[dict[str, Any]]:
+    unit_text = "\n".join(unit_lines)
+    if len(unit_text) <= DEFAULT_CHUNK_CHARS:
+        return [
+            _make_chunk(
+                rel_path=rel_path,
+                language=language,
+                chunk_type=kind,
+                symbol_name=symbol_name,
+                start_line=start_line,
+                end_line=end_line,
+                text=unit_text,
+                signature=signature,
+                projection_method=projection_method,
+            )
+        ]
+    return [
+        _make_chunk(
+            rel_path=rel_path,
+            language=language,
+            chunk_type=f"{kind}_window",
+            symbol_name=f"{symbol_name}#part{sub_idx + 1}",
+            start_line=start_line + w_start - 1,
+            end_line=start_line + w_end - 1,
+            text=w_text,
+            signature=signature,
+            projection_method=projection_method,
+        )
+        for sub_idx, (w_start, w_end, w_text) in enumerate(_sliding_window_spans(unit_lines))
+    ]
 
-    lines = content.splitlines()
+
+def _collect_py_node_calls(node: ast.AST) -> list[str]:
+    found: set[str] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            if isinstance(sub.func, ast.Name):
+                found.add(sub.func.id)
+            elif isinstance(sub.func, ast.Attribute):
+                found.add(sub.func.attr)
+    return sorted(found - _CALL_STOPWORDS)
+
+
+def _collect_py_imports_and_calls(tree: ast.AST) -> tuple[list[str], set[str]]:
     imports: list[str] = []
     calls: set[str] = set()
-    symbols: list[dict[str, Any]] = []
-    chunks: list[dict[str, Any]] = []
-
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name:
-                    imports.append(alias.name)
+            imports.extend(alias.name for alias in node.names if alias.name)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imports.append(node.module)
         elif isinstance(node, ast.Call):
@@ -231,102 +270,50 @@ def _extract_python_structural_units(
                 calls.add(node.func.id)
             elif isinstance(node.func, ast.Attribute):
                 calls.add(node.func.attr)
+    return imports, calls
 
-    def _node_calls(node: ast.AST) -> list[str]:
-        found: set[str] = set()
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Call):
-                if isinstance(sub.func, ast.Name):
-                    found.add(sub.func.id)
-                elif isinstance(sub.func, ast.Attribute):
-                    found.add(sub.func.attr)
-        return sorted(found - _CALL_STOPWORDS)
 
-    top_ranges: list[tuple[int, int]] = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            start = int(getattr(node, "lineno", 1))
-            end = int(getattr(node, "end_lineno", start) or start)
-            top_ranges.append((start, end))
-            kind = "class" if isinstance(node, ast.ClassDef) else "function"
-            if isinstance(node, ast.ClassDef):
-                bases = (
-                    [ast.unparse(b) for b in node.bases] if hasattr(ast, "unparse") else []
-                )
-                sig = (
-                    f"class {node.name}({', '.join(bases)})"
-                    if bases
-                    else f"class {node.name}"
-                )
-            else:
-                args = ast.unparse(node.args) if hasattr(ast, "unparse") else "..."
-                prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
-                sig = f"{prefix} {node.name}({args})"
-            node_calls = _node_calls(node)
-            symbols.append(
+def _python_node_signature(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> tuple[str, str]:
+    if isinstance(node, ast.ClassDef):
+        bases = [ast.unparse(b) for b in node.bases] if hasattr(ast, "unparse") else []
+        sig = f"class {node.name}({', '.join(bases)})" if bases else f"class {node.name}"
+        return "class", sig
+    args = ast.unparse(node.args) if hasattr(ast, "unparse") else "..."
+    prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+    return "function", f"{prefix} {node.name}({args})"
+
+
+def _extract_py_class_methods(
+    node: ast.ClassDef, rel_path: str, class_start: int
+) -> list[dict[str, Any]]:
+    methods: list[dict[str, Any]] = []
+    for item in node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            m_start = int(getattr(item, "lineno", class_start))
+            m_end = int(getattr(item, "end_lineno", m_start) or m_start)
+            methods.append(
                 {
-                    "name": node.name,
-                    "kind": kind,
+                    "name": f"{node.name}.{item.name}",
+                    "kind": "method",
                     "path": rel_path,
-                    "line": start,
-                    "end_line": end,
-                    "signature": sig[:240],
-                    "calls": node_calls,
+                    "line": m_start,
+                    "end_line": m_end,
+                    "signature": f"def {item.name}(...)"[:240],
+                    "calls": _collect_py_node_calls(item),
                     "projection_method": "ast",
                 }
             )
-            if isinstance(node, ast.ClassDef):
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        m_start = int(getattr(item, "lineno", start))
-                        m_end = int(getattr(item, "end_lineno", m_start) or m_start)
-                        symbols.append(
-                            {
-                                "name": f"{node.name}.{item.name}",
-                                "kind": "method",
-                                "path": rel_path,
-                                "line": m_start,
-                                "end_line": m_end,
-                                "signature": f"def {item.name}(...)"[:240],
-                                "calls": _node_calls(item),
-                                "projection_method": "ast",
-                            }
-                        )
-            unit_lines = lines[max(0, start - 1) : end]
-            unit_text = "\n".join(unit_lines)
-            if len(unit_text) <= DEFAULT_CHUNK_CHARS:
-                chunks.append(
-                    _make_chunk(
-                        rel_path=rel_path,
-                        language="python",
-                        chunk_type=kind,
-                        symbol_name=node.name,
-                        start_line=start,
-                        end_line=end,
-                        text=unit_text,
-                        signature=sig[:240],
-                        projection_method="ast",
-                    )
-                )
-            else:
-                for sub_idx, (w_start, w_end, w_text) in enumerate(
-                    _sliding_window_spans(unit_lines)
-                ):
-                    chunks.append(
-                        _make_chunk(
-                            rel_path=rel_path,
-                            language="python",
-                            chunk_type=f"{kind}_window",
-                            symbol_name=f"{node.name}#part{sub_idx + 1}",
-                            start_line=start + w_start - 1,
-                            end_line=start + w_end - 1,
-                            text=w_text,
-                            signature=sig[:240],
-                            projection_method="ast",
-                        )
-                    )
+    return methods
 
-    # Capture module header / top-level statements before or between definitions.
+
+def _finalize_py_chunks(
+    chunks: list[dict[str, Any]],
+    top_ranges: list[tuple[int, int]],
+    lines: list[str],
+    rel_path: str,
+) -> None:
     if not chunks:
         for idx_w, (w_start, w_end, w_text) in enumerate(_sliding_window_spans(lines)):
             chunks.append(
@@ -361,141 +348,214 @@ def _extract_python_structural_units(
                 ),
             )
 
+
+def _extract_python_structural_units(
+    rel_path: str,
+    content: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str], str] | None:
+    """Use stdlib ``ast`` to extract chunks, symbols, imports, and calls for Python."""
+    try:
+        tree = ast.parse(content, filename=rel_path)
+    except SyntaxError:
+        return None
+
+    lines = content.splitlines()
+    imports, calls = _collect_py_imports_and_calls(tree)
+    symbols: list[dict[str, Any]] = []
+    chunks: list[dict[str, Any]] = []
+    top_ranges: list[tuple[int, int]] = []
+
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        start = int(getattr(node, "lineno", 1))
+        end = int(getattr(node, "end_lineno", start) or start)
+        top_ranges.append((start, end))
+        kind, sig = _python_node_signature(node)
+        symbols.append(
+            {
+                "name": node.name,
+                "kind": kind,
+                "path": rel_path,
+                "line": start,
+                "end_line": end,
+                "signature": sig[:240],
+                "calls": _collect_py_node_calls(node),
+                "projection_method": "ast",
+            }
+        )
+        if isinstance(node, ast.ClassDef):
+            symbols.extend(_extract_py_class_methods(node, rel_path, start))
+        chunks.extend(
+            _build_unit_chunks(
+                rel_path=rel_path,
+                language="python",
+                kind=kind,
+                symbol_name=node.name,
+                start_line=start,
+                end_line=end,
+                unit_lines=lines[max(0, start - 1) : end],
+                signature=sig[:240],
+                projection_method="ast",
+            )
+        )
+
+    _finalize_py_chunks(chunks, top_ranges, lines, rel_path)
     unique_imports = sorted({imp for imp in imports if imp})
     return chunks, symbols, unique_imports, sorted(calls - _CALL_STOPWORDS), "ast"
 
 
-def _extract_generic_code_units(
+def _make_symbol_entry(
+    *,
+    name: str,
+    kind: str,
+    rel_path: str,
+    line: Any,
+    signature: str,
+    projection_method: str,
+) -> dict[str, Any]:
+    ln = int(line or 1)
+    return {
+        "name": name,
+        "kind": kind,
+        "path": rel_path,
+        "line": ln,
+        "end_line": ln,
+        "signature": signature[:240],
+        "calls": [],
+        "projection_method": projection_method,
+    }
+
+
+def _extract_via_treesitter(
+    content: str,
+    language: str,
+    rel_path: str,
+    symbols: list[dict[str, Any]],
+    imports: list[str],
+) -> str:
+    try:
+        from pod_worker.treesitter_extractor import (
+            TREESITTER_SUPPORTED_LANGUAGES,
+            extract_treesitter_ast,
+        )
+
+        if language not in TREESITTER_SUPPORTED_LANGUAGES:
+            return "regex"
+        ts_res = extract_treesitter_ast(content, language)
+        if not getattr(ts_res, "success", False):
+            return "regex"
+        proj = (
+            "tree-sitter"
+            if getattr(ts_res, "backend", "") == "tree_sitter"
+            else "structural_ast"
+        )
+        imports.extend(str(imp) for imp in getattr(ts_res, "imports", []) if imp)
+        for cls in getattr(ts_res, "classes", []):
+            symbols.append(
+                _make_symbol_entry(
+                    name=str(cls.name),
+                    kind="class",
+                    rel_path=rel_path,
+                    line=getattr(cls, "line", 1),
+                    signature=f"class {cls.name}",
+                    projection_method=proj,
+                )
+            )
+        for fn in getattr(ts_res, "functions", []):
+            sig_val = str(getattr(fn, "signature", fn.name) or fn.name)
+            symbols.append(
+                _make_symbol_entry(
+                    name=str(fn.name),
+                    kind="function",
+                    rel_path=rel_path,
+                    line=getattr(fn, "line", 1),
+                    signature=sig_val,
+                    projection_method=proj,
+                )
+            )
+        return proj
+    except Exception as exc:
+        LOGGER.debug("treesitter extraction skipped for %s: %s", rel_path, exc)
+        return "regex"
+
+
+def _extract_via_regex_backend(
+    content: str,
+    language: str,
+    rel_path: str,
+    projection_method: str,
+    symbols: list[dict[str, Any]],
+    imports: list[str],
+) -> None:
+    try:
+        from pod_worker.language_extractor import get_extractor
+
+        res = get_extractor(language).extract(content)
+        for imp in getattr(res, "imports", []) or []:
+            if imp and str(imp) not in imports:
+                imports.append(str(imp))
+        existing_names = {s["name"] for s in symbols}
+        fallback_proj = (
+            projection_method
+            if projection_method in {"tree-sitter", "structural_ast"}
+            else "regex"
+        )
+        for kind, attr in (("class", "classes"), ("function", "functions")):
+            for item in getattr(res, attr, []) or []:
+                name = str(getattr(item, "name", "") or "")
+                if not name or name in existing_names:
+                    continue
+                sig_val = (
+                    f"class {name}"
+                    if kind == "class"
+                    else str(getattr(item, "signature", name) or name)
+                )
+                symbols.append(
+                    _make_symbol_entry(
+                        name=name,
+                        kind=kind,
+                        rel_path=rel_path,
+                        line=getattr(item, "line", 1),
+                        signature=sig_val,
+                        projection_method=fallback_proj,
+                    )
+                )
+                existing_names.add(name)
+    except Exception as exc:
+        LOGGER.debug("regex language extractor failed for %s: %s", rel_path, exc)
+
+
+_SUPPLEMENTAL_IMPORT_PATTERNS: dict[str, tuple[tuple[str, int], ...]] = {
+    "javascript": (
+        (r"""require\(\s*['"]([^'"]+)['"]\s*\)""", 0),
+        (r"""from\s+['"]([^'"]+)['"]""", 0),
+    ),
+    "c": ((r'#include\s+[<"]([^>"]+)[>"]', 0),),
+    "php": ((r"(?:require|require_once|include|use)\s+['\"]?([^'\";\s]+)", 0),),
+    "csharp": ((r"^\s*using\s+([A-Za-z0-9_.]+)\s*;", re.MULTILINE),),
+    "go": ((r'"([^"]+)"', 0),),
+}
+
+
+def _supplement_generic_imports(
+    content: str, language: str, imports: list[str]
+) -> None:
+    if imports:
+        return
+    for pattern, flags in _SUPPLEMENTAL_IMPORT_PATTERNS.get(language, ()):
+        imports.extend(re.findall(pattern, content, flags))
+
+
+def _build_generic_chunks(
+    lines: list[str],
     rel_path: str,
     language: str,
-    content: str,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str], str]:
-    """Use ``pod_worker`` tree-sitter / language extractors with sliding-window chunking."""
-    symbols: list[dict[str, Any]] = []
-    imports: list[str] = []
-    projection_method = "regex"
-
-    if _ensure_pod_worker_on_path():
-        try:
-            from pod_worker.treesitter_extractor import (
-                TREESITTER_SUPPORTED_LANGUAGES,
-                extract_treesitter_ast,
-            )
-
-            if language in TREESITTER_SUPPORTED_LANGUAGES:
-                ts_res = extract_treesitter_ast(content, language)
-                if getattr(ts_res, "success", False):
-                    projection_method = (
-                        "tree-sitter"
-                        if getattr(ts_res, "backend", "") == "tree_sitter"
-                        else "structural_ast"
-                    )
-                    imports.extend(
-                        str(imp) for imp in getattr(ts_res, "imports", []) if imp
-                    )
-                    for cls in getattr(ts_res, "classes", []):
-                        symbols.append(
-                            {
-                                "name": str(cls.name),
-                                "kind": "class",
-                                "path": rel_path,
-                                "line": int(getattr(cls, "line", 1) or 1),
-                                "end_line": int(getattr(cls, "line", 1) or 1),
-                                "signature": f"class {cls.name}",
-                                "calls": [],
-                                "projection_method": projection_method,
-                            }
-                        )
-                    for fn in getattr(ts_res, "functions", []):
-                        sig_val = str(getattr(fn, "signature", fn.name) or fn.name)
-                        symbols.append(
-                            {
-                                "name": str(fn.name),
-                                "kind": "function",
-                                "path": rel_path,
-                                "line": int(getattr(fn, "line", 1) or 1),
-                                "end_line": int(getattr(fn, "line", 1) or 1),
-                                "signature": sig_val[:240],
-                                "calls": [],
-                                "projection_method": projection_method,
-                            }
-                        )
-        except Exception as exc:
-            LOGGER.debug("treesitter extraction skipped for %s: %s", rel_path, exc)
-
-        if not imports or not symbols:
-            try:
-                from pod_worker.language_extractor import get_extractor
-
-                res = get_extractor(language).extract(content)
-                for imp in getattr(res, "imports", []) or []:
-                    if imp and str(imp) not in imports:
-                        imports.append(str(imp))
-                existing_names = {s["name"] for s in symbols}
-                fallback_proj = (
-                    projection_method
-                    if projection_method in {"tree-sitter", "structural_ast"}
-                    else "regex"
-                )
-                for cls in getattr(res, "classes", []) or []:
-                    name = str(getattr(cls, "name", "") or "")
-                    if name and name not in existing_names:
-                        symbols.append(
-                            {
-                                "name": name,
-                                "kind": "class",
-                                "path": rel_path,
-                                "line": int(getattr(cls, "line", 1) or 1),
-                                "end_line": int(getattr(cls, "line", 1) or 1),
-                                "signature": f"class {name}",
-                                "calls": [],
-                                "projection_method": fallback_proj,
-                            }
-                        )
-                        existing_names.add(name)
-                for fn in getattr(res, "functions", []) or []:
-                    name = str(getattr(fn, "name", "") or "")
-                    if name and name not in existing_names:
-                        sig_val = str(getattr(fn, "signature", name) or name)
-                        symbols.append(
-                            {
-                                "name": name,
-                                "kind": "function",
-                                "path": rel_path,
-                                "line": int(getattr(fn, "line", 1) or 1),
-                                "end_line": int(getattr(fn, "line", 1) or 1),
-                                "signature": sig_val[:240],
-                                "calls": [],
-                                "projection_method": fallback_proj,
-                            }
-                        )
-                        existing_names.add(name)
-            except Exception as exc:
-                LOGGER.debug("regex language extractor failed for %s: %s", rel_path, exc)
-
-    # Supplement imports/calls accurately for CommonJS / PHP / Go / C# / C where regex misses.
-    if language == "javascript" and not imports:
-        imports.extend(re.findall(r"""require\(\s*['"]([^'"]+)['"]\s*\)""", content))
-        imports.extend(re.findall(r"""from\s+['"]([^'"]+)['"]""", content))
-    elif language == "c" and not imports:
-        imports.extend(re.findall(r'#include\s+[<"]([^>"]+)[>"]', content))
-    elif language == "php" and not imports:
-        imports.extend(
-            re.findall(
-                r"(?:require|require_once|include|use)\s+['\"]?([^'\";\s]+)", content
-            )
-        )
-    elif language == "csharp" and not imports:
-        imports.extend(
-            re.findall(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;", content, re.MULTILINE)
-        )
-    elif language == "go" and not imports:
-        imports.extend(re.findall(r'"([^"]+)"', content))
-
-    lines = content.splitlines()
-    calls = _extract_calls_from_text(content)
+    symbols: list[dict[str, Any]],
+    projection_method: str,
+) -> list[dict[str, Any]]:
     chunks: list[dict[str, Any]] = []
-    if symbols and len(lines) > 0:
+    if symbols and lines:
         sorted_syms = sorted(symbols, key=lambda s: int(s.get("line") or 1))
         first_line = max(1, int(sorted_syms[0].get("line") or 1))
         if first_line > 1:
@@ -525,60 +585,61 @@ def _extract_generic_code_units(
             sym["end_line"] = end_ln
             unit_lines = lines[start_ln - 1 : end_ln]
             sym["calls"] = _extract_calls_from_text("\n".join(unit_lines), {sym["name"]})
-            unit_text = "\n".join(unit_lines)
-            if len(unit_text) <= DEFAULT_CHUNK_CHARS:
-                chunks.append(
-                    _make_chunk(
-                        rel_path=rel_path,
-                        language=language,
-                        chunk_type=str(sym.get("kind") or "symbol"),
-                        symbol_name=str(sym["name"]),
-                        start_line=start_ln,
-                        end_line=end_ln,
-                        text=unit_text,
-                        signature=str(sym.get("signature") or sym["name"]),
-                        projection_method=projection_method,
-                    )
-                )
-            else:
-                for sub_i, (ws_l, we_l, w_text) in enumerate(
-                    _sliding_window_spans(unit_lines)
-                ):
-                    chunks.append(
-                        _make_chunk(
-                            rel_path=rel_path,
-                            language=language,
-                            chunk_type=f"{sym.get('kind', 'symbol')}_window",
-                            symbol_name=f"{sym['name']}#part{sub_i + 1}",
-                            start_line=start_ln + ws_l - 1,
-                            end_line=start_ln + we_l - 1,
-                            text=w_text,
-                            signature=str(sym.get("signature") or sym["name"]),
-                            projection_method=projection_method,
-                        )
-                    )
-
-    if not chunks:
-        proj = (
-            projection_method
-            if language in _SOURCE_CODE_LANGUAGES
-            else "sliding_window"
-        )
-        for idx_w, (w_start, w_end, w_text) in enumerate(_sliding_window_spans(lines)):
-            chunks.append(
-                _make_chunk(
+            chunks.extend(
+                _build_unit_chunks(
                     rel_path=rel_path,
                     language=language,
-                    chunk_type="file_window",
-                    symbol_name=f"{Path(rel_path).name}#part{idx_w + 1}",
-                    start_line=w_start,
-                    end_line=w_end,
-                    text=w_text,
-                    signature=f"file {rel_path}",
-                    projection_method=proj,
+                    kind=str(sym.get("kind") or "symbol"),
+                    symbol_name=str(sym["name"]),
+                    start_line=start_ln,
+                    end_line=end_ln,
+                    unit_lines=unit_lines,
+                    signature=str(sym.get("signature") or sym["name"]),
+                    projection_method=projection_method,
                 )
             )
+    if chunks:
+        return chunks
+    proj = projection_method if language in _SOURCE_CODE_LANGUAGES else "sliding_window"
+    return [
+        _make_chunk(
+            rel_path=rel_path,
+            language=language,
+            chunk_type="file_window",
+            symbol_name=f"{Path(rel_path).name}#part{idx_w + 1}",
+            start_line=w_start,
+            end_line=w_end,
+            text=w_text,
+            signature=f"file {rel_path}",
+            projection_method=proj,
+        )
+        for idx_w, (w_start, w_end, w_text) in enumerate(_sliding_window_spans(lines))
+    ]
 
+
+def _extract_generic_code_units(
+    rel_path: str,
+    language: str,
+    content: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str], str]:
+    """Use ``pod_worker`` tree-sitter / language extractors with sliding-window chunking."""
+    symbols: list[dict[str, Any]] = []
+    imports: list[str] = []
+    projection_method = "regex"
+
+    if _ensure_pod_worker_on_path():
+        projection_method = _extract_via_treesitter(
+            content, language, rel_path, symbols, imports
+        )
+        if not imports or not symbols:
+            _extract_via_regex_backend(
+                content, language, rel_path, projection_method, symbols, imports
+            )
+
+    _supplement_generic_imports(content, language, imports)
+    lines = content.splitlines()
+    calls = _extract_calls_from_text(content)
+    chunks = _build_generic_chunks(lines, rel_path, language, symbols, projection_method)
     return chunks, symbols, sorted(set(imports)), calls, projection_method
 
 

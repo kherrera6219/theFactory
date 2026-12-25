@@ -96,6 +96,36 @@ def build_offline_builder_preview(
     return response
 
 
+def _extract_openai_output_items_text(output_items: Any) -> str | None:
+    if not isinstance(output_items, list):
+        return None
+    collected_parts: list[str] = []
+    for item in output_items:
+        content = item.get("content") if isinstance(item, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            # Responses API content blocks carry text under "text" for
+            # output_text blocks, but under "refusal" when the model declines.
+            text_value = block.get("text") or block.get("refusal")
+            if isinstance(text_value, str) and text_value.strip():
+                collected_parts.append(text_value.strip())
+    return "\n".join(collected_parts) if collected_parts else None
+
+
+def _extract_openai_choice_text(choices: Any) -> str | None:
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    message = first.get("message") if isinstance(first, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    return None
+
+
 def extract_openai_text(payload: dict[str, Any]) -> str | None:
     output_text = payload.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
@@ -104,39 +134,9 @@ def extract_openai_text(payload: dict[str, Any]) -> str | None:
         collected = [item.strip() for item in output_text if isinstance(item, str) and item.strip()]
         if collected:
             return "\n".join(collected)
-
-    output_items = payload.get("output")
-    if isinstance(output_items, list):
-        collected_parts: list[str] = []
-        for item in output_items:
-            if not isinstance(item, dict):
-                continue
-            content = item.get("content")
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                # Responses API content blocks carry text under "text" for
-                # output_text blocks, but under "refusal" when the model
-                # declines to answer -- without this, a refusal-only
-                # response silently returns None with no diagnostic detail.
-                text_value = block.get("text") or block.get("refusal")
-                if isinstance(text_value, str) and text_value.strip():
-                    collected_parts.append(text_value.strip())
-        if collected_parts:
-            return "\n".join(collected_parts)
-
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0]
-        if isinstance(first, dict):
-            message = first.get("message")
-            if isinstance(message, dict):
-                content = message.get("content")
-                if isinstance(content, str) and content.strip():
-                    return content.strip()
-    return None
+    return _extract_openai_output_items_text(payload.get("output")) or _extract_openai_choice_text(
+        payload.get("choices")
+    )
 
 
 def build_builder_prompt(payload: BuilderPreviewRequest) -> str:

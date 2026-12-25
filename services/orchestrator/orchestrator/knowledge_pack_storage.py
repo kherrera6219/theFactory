@@ -259,6 +259,35 @@ class InMemoryKnowledgePackStore:
             imp["updated_at"] = now
             return {**dict(imp), "approval_actor": approver_id, "approved_at": now}
 
+    def _check_label_conflict(self, rev: dict[str, Any]) -> None:
+        for other in self.revisions.values():
+            if (
+                other["pack_key"] == rev["pack_key"]
+                and other["revision_id"] != rev["revision_id"]
+                and other["release_label"] == rev["release_label"]
+                and other["state"] in {"published", "superseded", "revoked"}
+                and other["candidate_digest"] != rev["candidate_digest"]
+            ):
+                raise LabelConflictError(
+                    f"Release label '{rev['release_label']}' already published with different content"
+                )
+
+    def _replay_published_import(self, import_id: str, imp: dict[str, Any], policy: str) -> dict[str, Any]:
+        rev_id = imp["revision_id"]
+        jobs = [dict(j) for j in self.jobs.values() if j["revision_id"] == rev_id]
+        pack = self.packs[imp["pack_key"]]
+        return {
+            "import_id": import_id,
+            "pack_key": imp["pack_key"],
+            "revision_id": rev_id,
+            "generation": pack["generation"],
+            "candidate_digest": imp["candidate_digest"],
+            "policy": policy,
+            "store_status": _store_status_summary(jobs),
+            "jobs_enqueued": len(jobs),
+            "idempotent_replay": True,
+        }
+
     def publish_import(
         self,
         *,
@@ -276,20 +305,7 @@ class InMemoryKnowledgePackStore:
             if imp["candidate_digest"] != expected_digest:
                 raise DigestMismatchError("Publish digest does not match staged candidate digest")
             if imp["state"] == "published":
-                rev_id = imp["revision_id"]
-                jobs = [dict(j) for j in self.jobs.values() if j["revision_id"] == rev_id]
-                pack = self.packs[imp["pack_key"]]
-                return {
-                    "import_id": import_id,
-                    "pack_key": imp["pack_key"],
-                    "revision_id": rev_id,
-                    "generation": pack["generation"],
-                    "candidate_digest": imp["candidate_digest"],
-                    "policy": policy,
-                    "store_status": _store_status_summary(jobs),
-                    "jobs_enqueued": len(jobs),
-                    "idempotent_replay": True,
-                }
+                return self._replay_published_import(import_id, imp, policy)
             if imp["state"] != "approved":
                 raise InvalidStateError(
                     f"Import must be explicitly approved before publishing (state='{imp['state']}')"
@@ -300,33 +316,21 @@ class InMemoryKnowledgePackStore:
                     f"Stale generation: expected {expected_generation}, active is {pack['generation']}"
                 )
             rev = self.revisions[imp["revision_id"]]
-            # KL-04: reject changed bytes reusing an already-published release label.
-            for other in self.revisions.values():
-                if (
-                    other["pack_key"] == rev["pack_key"]
-                    and other["revision_id"] != rev["revision_id"]
-                    and other["release_label"] == rev["release_label"]
-                    and other["state"] in {"published", "superseded", "revoked"}
-                    and other["candidate_digest"] != rev["candidate_digest"]
-                ):
-                    raise LabelConflictError(
-                        f"Release label '{rev['release_label']}' already published with different content"
-                    )
+            self._check_label_conflict(rev)
 
             now = _now_iso()
             prior_rev_id = pack.get("active_revision_id")
-            if prior_rev_id and prior_rev_id in self.revisions and prior_rev_id != rev["revision_id"]:
-                if self.revisions[prior_rev_id]["state"] == "published":
-                    self.revisions[prior_rev_id]["state"] = "superseded"
+            if (
+                prior_rev_id
+                and prior_rev_id in self.revisions
+                and prior_rev_id != rev["revision_id"]
+                and self.revisions[prior_rev_id]["state"] == "published"
+            ):
+                self.revisions[prior_rev_id]["state"] = "superseded"
 
-            rev["state"] = "published"
-            rev["published_by"] = publisher_id
-            rev["published_at"] = now
-            pack["active_revision_id"] = rev["revision_id"]
-            pack["generation"] = int(pack["generation"]) + 1
-            pack["updated_at"] = now
-            imp["state"] = "published"
-            imp["updated_at"] = now
+            rev.update({"state": "published", "published_by": publisher_id, "published_at": now})
+            pack.update({"active_revision_id": rev["revision_id"], "generation": int(pack["generation"]) + 1, "updated_at": now})
+            imp.update({"state": "published", "updated_at": now})
 
             doc_vids = [m["doc_version_id"] for m in self.memberships.get(rev["revision_id"], [])]
             job_rows = _build_job_plan(
@@ -390,6 +394,51 @@ class InMemoryKnowledgePackStore:
                 "reason": reason,
             }
 
+    def _mark_doc_revoked(self, doc_version_id: str, pack_key: str, now: str, reason: str, revoked_doc_ids: set[str]) -> None:
+        doc = self.documents.get(doc_version_id)
+        if not doc or doc["pack_key"] != pack_key:
+            raise NotFoundError(f"Document version '{doc_version_id}' not found")
+        doc.update({"revoked": True, "revoked_at": now, "revoke_reason": reason})
+        revoked_doc_ids.add(doc_version_id)
+
+    def _mark_revision_revoked(
+        self,
+        revision_id: str,
+        pack_key: str,
+        operator_id: str,
+        now: str,
+        reason: str,
+        revoked_doc_ids: set[str],
+    ) -> None:
+        rev = self.revisions.get(revision_id)
+        if not rev or rev["pack_key"] != pack_key:
+            raise NotFoundError(f"Revision '{revision_id}' not found")
+        rev.update({"state": "revoked", "revoked_by": operator_id, "revoked_at": now, "revoke_reason": reason})
+        for mem in self.memberships.get(revision_id, []):
+            d = self.documents.get(mem["doc_version_id"])
+            if d:
+                d.update({"revoked": True, "revoked_at": now, "revoke_reason": reason})
+                revoked_doc_ids.add(mem["doc_version_id"])
+
+    def _flag_affected_snapshots(
+        self,
+        pack_key: str,
+        revision_id: str | None,
+        revoked_doc_ids: set[str],
+        now: str,
+        reason: str,
+    ) -> int:
+        affected = 0
+        for snap in self.snapshots.values():
+            pinned_rev = (snap.get("pack_revisions_json") or {}).get(pack_key)
+            if not pinned_rev:
+                continue
+            snap_doc_ids = {m["doc_version_id"] for m in self.memberships.get(pinned_rev, [])}
+            if (revision_id and pinned_rev == revision_id) or (snap_doc_ids & revoked_doc_ids):
+                snap.update({"flagged_for_review": True, "flag_reason": f"revoked:{reason}", "updated_at": now})
+                affected += 1
+        return affected
+
     def revoke(
         self,
         *,
@@ -408,43 +457,12 @@ class InMemoryKnowledgePackStore:
             now = _now_iso()
             revoked_doc_ids: set[str] = set()
             if doc_version_id:
-                doc = self.documents.get(doc_version_id)
-                if not doc or doc["pack_key"] != pack_key:
-                    raise NotFoundError(f"Document version '{doc_version_id}' not found")
-                doc["revoked"] = True
-                doc["revoked_at"] = now
-                doc["revoke_reason"] = reason
-                revoked_doc_ids.add(doc_version_id)
+                self._mark_doc_revoked(doc_version_id, pack_key, now, reason, revoked_doc_ids)
             if revision_id:
-                rev = self.revisions.get(revision_id)
-                if not rev or rev["pack_key"] != pack_key:
-                    raise NotFoundError(f"Revision '{revision_id}' not found")
-                rev["state"] = "revoked"
-                rev["revoked_by"] = operator_id
-                rev["revoked_at"] = now
-                rev["revoke_reason"] = reason
-                for mem in self.memberships.get(revision_id, []):
-                    d = self.documents.get(mem["doc_version_id"])
-                    if d:
-                        d["revoked"] = True
-                        d["revoked_at"] = now
-                        d["revoke_reason"] = reason
-                        revoked_doc_ids.add(mem["doc_version_id"])
+                self._mark_revision_revoked(revision_id, pack_key, operator_id, now, reason, revoked_doc_ids)
             pack["auth_epoch"] = int(pack["auth_epoch"]) + 1
             pack["updated_at"] = now
-
-            affected = 0
-            for snap in self.snapshots.values():
-                pinned_rev = (snap.get("pack_revisions_json") or {}).get(pack_key)
-                if not pinned_rev:
-                    continue
-                snap_doc_ids = {m["doc_version_id"] for m in self.memberships.get(pinned_rev, [])}
-                if (revision_id and pinned_rev == revision_id) or (snap_doc_ids & revoked_doc_ids):
-                    snap["flagged_for_review"] = True
-                    snap["flag_reason"] = f"revoked:{reason}"
-                    snap["updated_at"] = now
-                    affected += 1
-
+            affected = self._flag_affected_snapshots(pack_key, revision_id, revoked_doc_ids, now, reason)
             return {
                 "pack_key": pack_key,
                 "revoked_doc_version_ids": sorted(revoked_doc_ids),
@@ -463,7 +481,7 @@ class InMemoryKnowledgePackStore:
                     pinned[pkey] = pack["active_revision_id"]
             now = _now_iso()
             snap_id = f"ksnap_{uuid.uuid4().hex[:16]}"
-            snap = {
+            snap: dict[str, Any] = {
                 "snapshot_id": snap_id,
                 "mission_id": mission_id,
                 "project_id": project_id,
@@ -485,6 +503,14 @@ class InMemoryKnowledgePackStore:
             snap = self.snapshots.get(snapshot_id)
             return dict(snap) if snap else None
 
+    def _active_docs_for_revision(self, rev_id: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for m in self.memberships.get(rev_id, []):
+            d = self.documents.get(m["doc_version_id"])
+            if d and not d.get("revoked"):
+                out.append({**dict(d), "revision_id": rev_id})
+        return out
+
     def list_eligible_documents(
         self,
         *,
@@ -498,28 +524,17 @@ class InMemoryKnowledgePackStore:
                 imp = self.imports.get(review_import_id)
                 if not imp or imp["scope"] != scope or imp["owner"] != owner:
                     return []
-                rev_id = imp["revision_id"]
-                return [
-                    {**dict(self.documents[m["doc_version_id"]]), "revision_id": rev_id}
-                    for m in self.memberships.get(rev_id, [])
-                    if m["doc_version_id"] in self.documents
-                    and not self.documents[m["doc_version_id"]].get("revoked")
-                ]
+                return self._active_docs_for_revision(imp["revision_id"])
 
             if snapshot_id:
                 snap = self.snapshots.get(snapshot_id)
                 if not snap or snap["scope"] != scope or snap["owner"] != owner:
                     return []
-                pinned = snap.get("pack_revisions_json") or {}
                 docs: list[dict[str, Any]] = []
-                for pkey, rev_id in pinned.items():
+                for pkey, rev_id in (snap.get("pack_revisions_json") or {}).items():
                     pack = self.packs.get(pkey)
-                    if not pack or pack["scope"] != scope or pack["owner"] != owner:
-                        continue
-                    for m in self.memberships.get(rev_id, []):
-                        d = self.documents.get(m["doc_version_id"])
-                        if d and not d.get("revoked"):
-                            docs.append({**dict(d), "revision_id": rev_id})
+                    if pack and pack["scope"] == scope and pack["owner"] == owner:
+                        docs.extend(self._active_docs_for_revision(rev_id))
                 return docs
 
             docs = []
@@ -527,15 +542,9 @@ class InMemoryKnowledgePackStore:
                 if pack["scope"] != scope or pack["owner"] != owner:
                     continue
                 rev_id = pack.get("active_revision_id")
-                if not rev_id:
-                    continue
-                rev = self.revisions.get(rev_id)
-                if not rev or rev["state"] != "published":
-                    continue
-                for m in self.memberships.get(rev_id, []):
-                    d = self.documents.get(m["doc_version_id"])
-                    if d and not d.get("revoked"):
-                        docs.append({**dict(d), "revision_id": rev_id})
+                rev = self.revisions.get(rev_id) if rev_id else None
+                if rev_id and rev and rev["state"] == "published":
+                    docs.extend(self._active_docs_for_revision(rev_id))
             return docs
 
     def resume_pending_jobs(self, *, revision_id: str | None = None) -> list[dict[str, Any]]:
@@ -547,6 +556,26 @@ class InMemoryKnowledgePackStore:
                 if job["state"] == "queued":
                     out.append(dict(job))
             return out
+
+    @staticmethod
+    def _is_job_claimable(job: dict[str, Any], now_dt: datetime, max_retries: int) -> bool:
+        state = str(job.get("state") or "")
+        if state == "queued":
+            return True
+        if state == "failed" and int(job.get("retry_count") or 0) < max_retries:
+            raw_ts = job.get("next_attempt_at")
+        elif state == "leased":
+            raw_ts = job.get("lease_expires_at")
+            if not raw_ts:
+                return False
+        else:
+            return False
+        if not raw_ts:
+            return True
+        try:
+            return datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")) <= now_dt
+        except ValueError:
+            return True
 
     def claim_pending_jobs(
         self,
@@ -567,35 +596,9 @@ class InMemoryKnowledgePackStore:
                     break
                 if revision_id and job["revision_id"] != revision_id:
                     continue
-                state = str(job.get("state") or "")
-                retries = int(job.get("retry_count") or 0)
-                eligible = False
-                if state == "queued":
-                    eligible = True
-                elif state == "failed" and retries < max_retries:
-                    next_at_raw = job.get("next_attempt_at")
-                    if not next_at_raw:
-                        eligible = True
-                    else:
-                        try:
-                            next_dt = datetime.fromisoformat(str(next_at_raw).replace("Z", "+00:00"))
-                            eligible = next_dt <= now_dt
-                        except ValueError:
-                            eligible = True
-                elif state == "leased":
-                    lease_raw = job.get("lease_expires_at")
-                    if lease_raw:
-                        try:
-                            lease_dt = datetime.fromisoformat(str(lease_raw).replace("Z", "+00:00"))
-                            eligible = lease_dt <= now_dt
-                        except ValueError:
-                            eligible = True
-                if not eligible:
+                if not self._is_job_claimable(job, now_dt, max_retries):
                     continue
-                job["state"] = "leased"
-                job["lease_owner"] = str(worker_id or "orchestrator-worker")
-                job["lease_expires_at"] = expires_iso
-                job["updated_at"] = now_iso
+                job.update({"state": "leased", "lease_owner": str(worker_id or "orchestrator-worker"), "lease_expires_at": expires_iso, "updated_at": now_iso})
                 claimed.append(dict(job))
         return claimed
 

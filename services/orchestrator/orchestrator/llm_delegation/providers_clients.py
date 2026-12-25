@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import logging
 import re
 from typing import Any
@@ -27,7 +26,37 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _providers_mod() -> Any:
-    return importlib.import_module(f"{__package__}.providers")
+    from . import providers as mod
+
+    return mod
+
+
+def _build_openai_input_messages(
+    prompt: str, system_prompt: str | None
+) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = (
+        [{"role": "system", "content": system_prompt}] if system_prompt else []
+    )
+    pattern = re.compile(r"data:((?:image|application)/[a-zA-Z0-9.+-]+);base64,([a-zA-Z0-9+/=\s]+)")
+    last_idx = 0
+    openai_parts: list[dict[str, Any]] = []
+    has_media = False
+    for match in pattern.finditer(prompt):
+        start, end = match.span()
+        if text_before := prompt[last_idx:start].strip():
+            openai_parts.append({"type": "text", "text": text_before})
+        mime_type = match.group(1)
+        if mime_type.startswith("image/"):
+            b64 = re.sub(r"\s+", "", match.group(2))
+            openai_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}})
+            has_media = True
+        else:
+            openai_parts.append({"type": "text", "text": f"\n[Attached file: {mime_type}]\n"})
+        last_idx = end
+    if text_after := prompt[last_idx:].strip():
+        openai_parts.append({"type": "text", "text": text_after})
+    messages.append({"role": "user", "content": openai_parts if has_media else prompt})
+    return messages
 
 
 async def _call_openai(
@@ -37,11 +66,6 @@ async def _call_openai(
     call_context: str,
     system_prompt: str | None = None,
 ) -> dict[str, Any] | None:
-    # Per-mission vault keys set by runtime.py from the Mission Control vault take
-    # precedence over the process-level .env keys. This is what lets operators
-    # manage provider keys entirely from the Settings page (required for the
-    # packaged Windows app, where editing .env is not an option). Read the
-    # ContextVar directly from .config so it works regardless of package exports.
     from .config import current_vault_secrets
 
     prov = _providers_mod()
@@ -50,53 +74,9 @@ async def _call_openai(
     openai_api_key = vault_map.get("openai_api_key") or pkg.OPENAI_API_KEY
     if not openai_api_key:
         return None
-    messages: list[dict[str, Any]] = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-
-    # Regex to find: data:<mime>;base64,<data>
-    pattern = re.compile(
-        r"data:((?:image|application)/[a-zA-Z0-9.+-]+);base64,([a-zA-Z0-9+/=\s]+)"
-    )
-    last_idx = 0
-    openai_parts = []
-    has_media = False
-
-    for match in pattern.finditer(prompt):
-        start, end = match.span()
-        text_before = prompt[last_idx:start].strip()
-        if text_before:
-            openai_parts.append({"type": "text", "text": text_before})
-
-        mime_type = match.group(1)
-        base64_data = re.sub(r"\s+", "", match.group(2))
-
-        if mime_type.startswith("image/"):
-            openai_parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime_type};base64,{base64_data}"},
-                }
-            )
-            has_media = True
-        else:
-            openai_parts.append(
-                {"type": "text", "text": f"\n[Attached file: {mime_type}]\n"}
-            )
-        last_idx = end
-
-    text_after = prompt[last_idx:].strip()
-    if text_after:
-        openai_parts.append({"type": "text", "text": text_after})
-
-    if has_media:
-        messages.append({"role": "user", "content": openai_parts})
-    else:
-        messages.append({"role": "user", "content": prompt})
-
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
-        "input": messages,
+        "input": _build_openai_input_messages(prompt, system_prompt),
         "reasoning": {"effort": "high"},
     }
     headers = {"Authorization": f"Bearer {openai_api_key}"}

@@ -125,55 +125,48 @@ _JS_TS_ARROW_RE = re.compile(
 )
 
 
+def _parse_js_ts_params(raw_params: str) -> list[dict[str, Any]] | None:
+    """Parse simple JS/TS parameter lists; return None for unsupported syntax."""
+    if not raw_params:
+        return []
+    params: list[dict[str, Any]] = []
+    for part in raw_params.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if token.startswith("...") or "=" in token or "{" in token or "[" in token:
+            return None
+        if ":" in token:
+            p_name, p_type = token.split(":", 1)
+            p_name = p_name.strip().rstrip("?")
+            p_type_clean: str | None = p_type.strip() or None
+        else:
+            p_name = token.rstrip("?")
+            p_type_clean = None
+        if not re.match(r"^[A-Za-z_$][\w$]*$", p_name):
+            return None
+        params.append({"name": p_name, "annotation": p_type_clean})
+    return params
+
+
 def _js_ts_functions(code: str) -> list[dict[str, Any]]:
     """Extract top-level JS/TS function signatures without exposing function bodies."""
     if not isinstance(code, str) or not code.strip():
         return []
     functions: list[dict[str, Any]] = []
     seen_names: set[str] = set()
-
     for pattern in (_JS_TS_FUNC_RE, _JS_TS_ARROW_RE):
         for match in pattern.finditer(code):
-            prefix_slice = code[max(0, match.start() - 32) : match.end()]
-            if re.search(r"\basync\b", prefix_slice):
+            if re.search(r"\basync\b", code[max(0, match.start() - 32) : match.end()]):
                 continue
             name = match.group(1).strip()
             if not name or name.startswith("_") or name == "main" or name in seen_names:
                 continue
-            raw_params = match.group(2).strip()
-            raw_returns = (match.group(3) or "").strip() or None
-            params: list[dict[str, Any]] = []
-            unsupported = False
-            if raw_params:
-                for part in raw_params.split(","):
-                    token = part.strip()
-                    if not token:
-                        continue
-                    if token.startswith("...") or "=" in token or "{" in token or "[" in token:
-                        unsupported = True
-                        break
-                    if ":" in token:
-                        p_name, p_type = token.split(":", 1)
-                        p_name = p_name.strip().rstrip("?")
-                        p_type_clean = p_type.strip() or None
-                    else:
-                        p_name = token.rstrip("?")
-                        p_type_clean = None
-                    if not re.match(r"^[A-Za-z_$][\w$]*$", p_name):
-                        unsupported = True
-                        break
-                    params.append({"name": p_name, "annotation": p_type_clean})
-            if unsupported:
+            params = _parse_js_ts_params(match.group(2).strip())
+            if params is None:
                 continue
             seen_names.add(name)
-            functions.append(
-                {
-                    "name": name,
-                    "params": params,
-                    "returns": raw_returns,
-                    "summary": "",
-                }
-            )
+            functions.append({"name": name, "params": params, "returns": (match.group(3) or "").strip() or None, "summary": ""})
             if len(functions) >= 20:
                 return functions
     return functions
@@ -214,6 +207,65 @@ def _json_size_ok(value: Any) -> bool:
         return False
 
 
+def _validate_call_vector(
+    raw: dict[str, Any], label: str, base: dict[str, Any], functions: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any] | None, str | None]:
+    fn_name = str(raw.get("function") or "")
+    fn = functions.get(fn_name)
+    if fn is None:
+        return None, f"{label}: function {fn_name!r} is not in the interface"
+    args = raw.get("args")
+    if not isinstance(args, list) or len(args) != len(fn["params"]):
+        return None, f"{label}: {fn_name} takes {len(fn['params'])} argument(s)"
+    if "expected" not in raw or not _json_size_ok(args) or not _json_size_ok(raw.get("expected")):
+        return None, f"{label}: missing or oversized expected value"
+    return {**base, "function": fn_name, "args": args, "expected": raw["expected"]}, None
+
+
+def _validate_cli_vector(
+    raw: dict[str, Any], label: str, base: dict[str, Any], interface: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str | None]:
+    if not interface.get("supports_cli_vectors"):
+        return None, f"{label}: artifact is not a command-line program"
+    argv = raw.get("argv", [])
+    stdin = raw.get("stdin", "")
+    if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+        return None, f"{label}: argv must be a list of strings"
+    if len(argv) > 16 or any(len(a) > 200 for a in argv) or not isinstance(stdin, str):
+        return None, f"{label}: argv/stdin out of bounds"
+    if len(stdin) > _MAX_JSON_BYTES:
+        return None, f"{label}: stdin too large"
+    expected_exit = raw.get("expected_exit_code", 0)
+    if not isinstance(expected_exit, int) or isinstance(expected_exit, bool):
+        return None, f"{label}: expected_exit_code must be an integer"
+    stdout = raw.get("expected_stdout")
+    match = str(raw.get("stdout_match") or "exact").strip().lower()
+    if stdout is not None and (not isinstance(stdout, str) or len(stdout) > _MAX_STDOUT_EXPECTATION):
+        return None, f"{label}: expected_stdout must be a short string"
+    if match not in STDOUT_MATCH_MODES:
+        return None, f"{label}: unknown stdout_match {match!r}"
+    if stdout is None and expected_exit == 0:
+        return None, f"{label}: states no observable expectation"
+    return {
+        **base,
+        "argv": argv,
+        "stdin": stdin,
+        "expected_exit_code": expected_exit,
+        "expected_stdout": stdout,
+        "stdout_match": match,
+    }, None
+
+
+def _parse_criterion_index(raw: dict[str, Any]) -> int:
+    raw_ci = raw.get("criterion_index")
+    if raw_ci is None:
+        return -1
+    try:
+        return int(raw_ci)
+    except (TypeError, ValueError):
+        return -1
+
+
 def validate_vectors(
     raw_vectors: Any, *, interface: dict[str, Any], criteria: list[str]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -230,17 +282,13 @@ def validate_vectors(
     rejections: list[str] = []
     if not isinstance(raw_vectors, list):
         return vectors, ["reply carried no vector list"]
-
     for index, raw in enumerate(raw_vectors[: MAX_CONTRACT_VECTORS * 2]):
         label = f"vector {index}"
         if not isinstance(raw, dict):
             rejections.append(f"{label}: not an object")
             continue
         kind = str(raw.get("kind") or "").strip().lower()
-        try:
-            criterion_index = int(raw.get("criterion_index"))
-        except (TypeError, ValueError):
-            criterion_index = -1
+        criterion_index = _parse_criterion_index(raw)
         if not 0 <= criterion_index < len(criteria):
             rejections.append(f"{label}: does not cite an acceptance criterion")
             continue
@@ -251,72 +299,17 @@ def validate_vectors(
             "criterion": criteria[criterion_index][:300],
             "rationale": str(raw.get("rationale") or "")[:300],
         }
-
         if kind == "call":
-            fn_name = str(raw.get("function") or "")
-            fn = functions.get(fn_name)
-            if fn is None:
-                rejections.append(f"{label}: function {fn_name!r} is not in the interface")
-                continue
-            args = raw.get("args")
-            if not isinstance(args, list) or len(args) != len(fn["params"]):
-                rejections.append(
-                    f"{label}: {fn_name} takes {len(fn['params'])} argument(s)"
-                )
-                continue
-            if "expected" not in raw or not _json_size_ok(args) or not _json_size_ok(
-                raw.get("expected")
-            ):
-                rejections.append(f"{label}: missing or oversized expected value")
-                continue
-            vectors.append({**base, "function": fn_name, "args": args, "expected": raw["expected"]})
+            vec, err = _validate_call_vector(raw, label, base, functions)
         elif kind == "cli":
-            if not interface.get("supports_cli_vectors"):
-                rejections.append(f"{label}: artifact is not a command-line program")
-                continue
-            argv = raw.get("argv", [])
-            stdin = raw.get("stdin", "")
-            if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
-                rejections.append(f"{label}: argv must be a list of strings")
-                continue
-            if len(argv) > 16 or any(len(a) > 200 for a in argv) or not isinstance(stdin, str):
-                rejections.append(f"{label}: argv/stdin out of bounds")
-                continue
-            if len(stdin) > _MAX_JSON_BYTES:
-                rejections.append(f"{label}: stdin too large")
-                continue
-            expected_exit = raw.get("expected_exit_code", 0)
-            if not isinstance(expected_exit, int) or isinstance(expected_exit, bool):
-                rejections.append(f"{label}: expected_exit_code must be an integer")
-                continue
-            stdout = raw.get("expected_stdout")
-            match = str(raw.get("stdout_match") or "exact").strip().lower()
-            if stdout is not None and (
-                not isinstance(stdout, str) or len(stdout) > _MAX_STDOUT_EXPECTATION
-            ):
-                rejections.append(f"{label}: expected_stdout must be a short string")
-                continue
-            if match not in STDOUT_MATCH_MODES:
-                rejections.append(f"{label}: unknown stdout_match {match!r}")
-                continue
-            if stdout is None and expected_exit == 0:
-                # "It exited 0" is a smoke test. The whole point is an
-                # expectation that can fail for a wrong answer.
-                rejections.append(f"{label}: states no observable expectation")
-                continue
-            vectors.append(
-                {
-                    **base,
-                    "argv": argv,
-                    "stdin": stdin,
-                    "expected_exit_code": expected_exit,
-                    "expected_stdout": stdout,
-                    "stdout_match": match,
-                }
-            )
+            vec, err = _validate_cli_vector(raw, label, base, interface)
         else:
-            rejections.append(f"{label}: unknown kind {kind!r}")
+            vec, err = None, f"{label}: unknown kind {kind!r}"
+        if err is not None:
+            rejections.append(err)
             continue
+        if vec is not None:
+            vectors.append(vec)
         if len(vectors) >= MAX_CONTRACT_VECTORS:
             break
     return vectors, rejections
@@ -346,7 +339,7 @@ def values_equal(expected: Any, actual: Any) -> bool:
         return expected.keys() == actual.keys() and all(
             values_equal(expected[k], actual[k]) for k in expected
         )
-    return expected == actual
+    return bool(expected == actual)
 
 
 _TRAILING_WS = re.compile(r"[ \t]+$", re.MULTILINE)

@@ -398,6 +398,31 @@ def _validate_remote_git_host(hostname: str, port: int | None = None) -> None:
             _check_ip_is_global(clean_host, sockaddr[0])
 
 
+def _validate_parsed_git_scheme(
+    raw: str,
+    parsed: Any,
+    *,
+    allow_file_uri: bool,
+) -> tuple[str, bool]:
+    if parsed.scheme.lower() not in _SAFE_GIT_SCHEMES:
+        raise WorkspaceSecurityError(f"Unsupported git scheme: {parsed.scheme!r}")
+    if parsed.scheme.lower() == "file":
+        if not allow_file_uri:
+            raise WorkspaceSecurityError(
+                "file:// scheme is not allowed for git_url; use local_path instead."
+            )
+        if parsed.netloc and parsed.netloc.lower() not in {"", "localhost"}:
+            raise WorkspaceSecurityError(
+                f"Remote file:// authority is forbidden: {parsed.netloc!r}"
+            )
+        file_path = Path(url_to_path_compat(parsed.path))
+        if not file_path.is_dir():
+            raise WorkspaceError(f"Local file:// repository not found: {raw!r}")
+        return str(_enforce_local_import_root(file_path.resolve())), True
+    _validate_remote_git_host(parsed.hostname or "", parsed.port)
+    return raw, False
+
+
 def _validate_git_source(
     url_or_path: str,
     *,
@@ -412,37 +437,18 @@ def _validate_git_source(
         raise WorkspaceSecurityError("Git source URL or local path cannot be empty.")
     if raw.startswith("-"):
         raise WorkspaceSecurityError(f"Unsafe git source starting with '-': {raw!r}")
-    lower = raw.lower()
-    if lower.startswith("ext::"):
+    if raw.lower().startswith("ext::"):
         raise WorkspaceSecurityError("Git ext:: transport is forbidden.")
 
     local_candidate = Path(raw)
     if local_candidate.exists():
         if not local_candidate.is_dir():
             raise WorkspaceError(f"Local workspace source is not a directory: {raw!r}")
-        enforced = _enforce_local_import_root(local_candidate.resolve())
-        return str(enforced), True
+        return str(_enforce_local_import_root(local_candidate.resolve())), True
 
     parsed = urlparse(raw)
     if parsed.scheme:
-        if parsed.scheme.lower() not in _SAFE_GIT_SCHEMES:
-            raise WorkspaceSecurityError(f"Unsupported git scheme: {parsed.scheme!r}")
-        if parsed.scheme.lower() == "file":
-            if not allow_file_uri:
-                raise WorkspaceSecurityError(
-                    "file:// scheme is not allowed for git_url; use local_path instead."
-                )
-            if parsed.netloc and parsed.netloc.lower() not in {"", "localhost"}:
-                raise WorkspaceSecurityError(
-                    f"Remote file:// authority is forbidden: {parsed.netloc!r}"
-                )
-            file_path = Path(url_to_path_compat(parsed.path))
-            if not file_path.is_dir():
-                raise WorkspaceError(f"Local file:// repository not found: {raw!r}")
-            enforced = _enforce_local_import_root(file_path.resolve())
-            return str(enforced), True
-        _validate_remote_git_host(parsed.hostname or "", parsed.port)
-        return raw, False
+        return _validate_parsed_git_scheme(raw, parsed, allow_file_uri=allow_file_uri)
 
     # scp-style SSH remote e.g. git@github.com:org/repo.git
     if ":" in raw and "@" in raw.split(":", 1)[0] and not _DRIVE_PREFIX_RE.match(raw):

@@ -99,6 +99,93 @@ def _content_excerpt(text: str) -> str:
     return joined
 
 
+def _create_git_workspace(
+    git_url: str,
+    *,
+    explicit_id: str | None,
+    display_name: str | None,
+    source_ref: str | None,
+    subdirectory: str,
+    settings: Any,
+) -> tuple[MissionWorkspace, str, str, str, str | None]:
+    if not git_url:
+        raise HTTPException(status_code=400, detail="git_url is required for git import")
+    git_url_lower = git_url.lower()
+    if git_url_lower.startswith("file:") or git_url_lower.startswith("ext::"):
+        raise HTTPException(
+            status_code=400,
+            detail="file:// and ext:: schemes are not allowed for git_url; use local_path for local directories.",
+        )
+    if git_url.startswith("-"):
+        raise HTTPException(status_code=400, detail="git_url cannot start with '-'.")
+    if Path(git_url).exists():
+        raise HTTPException(
+            status_code=400,
+            detail="Local filesystem paths are not allowed in git_url; use local_path instead.",
+        )
+    ws = MissionWorkspace.create_from_git(
+        git_url,
+        ref=source_ref,
+        workspace_id=explicit_id,
+        display_name=display_name,
+        subdirectory=subdirectory,
+        settings=settings,
+    )
+    return ws, "git", f"ws-{ws.workspace_id}", hashlib.sha256(ws.base_commit.encode("utf-8")).hexdigest(), git_url
+
+
+def _create_workspace_for_import(
+    *,
+    archive_b64: str,
+    local_path: str,
+    git_url: str,
+    source_type: str,
+    explicit_id: str | None,
+    display_name: str | None,
+    source_ref: str | None,
+    subdirectory: str,
+    settings: Any,
+) -> tuple[MissionWorkspace, str, str, str, str | None]:
+    if archive_b64 or source_type == "zip":
+        if not archive_b64:
+            raise HTTPException(status_code=400, detail="archive_base64 is required for zip import")
+        try:
+            raw_bytes = base64.b64decode(archive_b64, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 ZIP payload") from exc
+        archive_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        ws = MissionWorkspace.create_from_zip(
+            raw_bytes,
+            workspace_id=explicit_id,
+            display_name=display_name,
+            source_ref=source_ref or "main",
+            subdirectory=subdirectory,
+            settings=settings,
+        )
+        return ws, "zip", f"repozip-{archive_sha256[:12]}", archive_sha256, None
+    if local_path or source_type == "local":
+        if not local_path:
+            raise HTTPException(status_code=400, detail="local_path is required for local import")
+        ws = MissionWorkspace.create_from_local(
+            local_path,
+            workspace_id=explicit_id,
+            display_name=display_name,
+            source_ref=source_ref or "",
+            subdirectory=subdirectory,
+            settings=settings,
+        )
+        return ws, "local", f"ws-{ws.workspace_id}", hashlib.sha256(ws.base_commit.encode("utf-8")).hexdigest(), None
+    if git_url or source_type == "git":
+        return _create_git_workspace(
+            git_url, explicit_id=explicit_id, display_name=display_name,
+            source_ref=source_ref, subdirectory=subdirectory, settings=settings,
+        )
+    raise HTTPException(
+        status_code=422,
+        detail="One of archive_base64, local_path, or git_url must be supplied.",
+    )
+
+
 def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> dict[str, Any]:
     """Create a Git-backed baseline workspace from ZIP base64, local path, or Git URL."""
     archive_b64 = str(payload.get("archive_base64") or "").strip()
@@ -112,73 +199,17 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
     source_ref = str(payload.get("ref") or payload.get("source_ref") or "").strip() or None
 
     try:
-        if archive_b64 or source_type == "zip":
-            if not archive_b64:
-                raise HTTPException(status_code=400, detail="archive_base64 is required for zip import")
-            try:
-                raw_bytes = base64.b64decode(archive_b64, validate=True)
-            except Exception as exc:
-                raise HTTPException(status_code=400, detail="Invalid base64 ZIP payload") from exc
-            archive_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-            ws = MissionWorkspace.create_from_zip(
-                raw_bytes,
-                workspace_id=explicit_id,
-                display_name=display_name,
-                source_ref=source_ref or "main",
-                subdirectory=subdirectory,
-                settings=settings,
-            )
-            source_kind = "zip"
-            archive_id = f"repozip-{archive_sha256[:12]}"
-            html_url = None
-        elif local_path or source_type == "local":
-            if not local_path:
-                raise HTTPException(status_code=400, detail="local_path is required for local import")
-            ws = MissionWorkspace.create_from_local(
-                local_path,
-                workspace_id=explicit_id,
-                display_name=display_name,
-                source_ref=source_ref or "",
-                subdirectory=subdirectory,
-                settings=settings,
-            )
-            source_kind = "local"
-            archive_sha256 = hashlib.sha256(ws.base_commit.encode("utf-8")).hexdigest()
-            archive_id = f"ws-{ws.workspace_id}"
-            html_url = None
-        elif git_url or source_type == "git":
-            if not git_url:
-                raise HTTPException(status_code=400, detail="git_url is required for git import")
-            git_url_lower = git_url.lower()
-            if git_url_lower.startswith("file:") or git_url_lower.startswith("ext::"):
-                raise HTTPException(
-                    status_code=400,
-                    detail="file:// and ext:: schemes are not allowed for git_url; use local_path for local directories.",
-                )
-            if git_url.startswith("-"):
-                raise HTTPException(status_code=400, detail="git_url cannot start with '-'.")
-            if Path(git_url).exists():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Local filesystem paths are not allowed in git_url; use local_path instead.",
-                )
-            ws = MissionWorkspace.create_from_git(
-                git_url,
-                ref=source_ref,
-                workspace_id=explicit_id,
-                display_name=display_name,
-                subdirectory=subdirectory,
-                settings=settings,
-            )
-            source_kind = "git"
-            archive_sha256 = hashlib.sha256(ws.base_commit.encode("utf-8")).hexdigest()
-            archive_id = f"ws-{ws.workspace_id}"
-            html_url = git_url
-        else:
-            raise HTTPException(
-                status_code=422,
-                detail="One of archive_base64, local_path, or git_url must be supplied.",
-            )
+        ws, source_kind, archive_id, archive_sha256, html_url = _create_workspace_for_import(
+            archive_b64=archive_b64,
+            local_path=local_path,
+            git_url=git_url,
+            source_type=source_type,
+            explicit_id=explicit_id,
+            display_name=display_name,
+            source_ref=source_ref,
+            subdirectory=subdirectory,
+            settings=settings,
+        )
     except HTTPException:
         raise
     except (WorkspaceSecurityError, WorkspaceError) as exc:
@@ -255,45 +286,24 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
     }
 
 
-def review_workspace_from_payload(
-    workspace_id: str,
-    payload: dict[str, Any],
-    *,
-    settings: Any,
-) -> dict[str, Any]:
-    """Build a RepoReviewResponse directly from an existing Git workspace."""
-    fork_from_head = bool(payload.get("fork_from_head"))
+def _open_workspace_for_review(workspace_id: str, payload: dict[str, Any], settings: Any) -> MissionWorkspace:
     try:
-        if fork_from_head:
-            ws = MissionWorkspace.fork_from_head(
+        if bool(payload.get("fork_from_head")):
+            return MissionWorkspace.fork_from_head(
                 workspace_id,
                 display_name=str(payload.get("display_name") or "").strip() or None,
                 settings=settings,
             )
-        else:
-            ws = MissionWorkspace.open(workspace_id, settings=settings)
+        return MissionWorkspace.open(workspace_id, settings=settings)
     except WorkspaceError as exc:
         status_code = 400 if "no files to resume" in str(exc).lower() else 404
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
-    subdirectory = _normalize_subdirectory(
-        payload.get("subdirectory") or ws.metadata.get("selected_subdirectory") or "/"
-    )
-    mission_type = str(payload.get("mission_type") or "analyze").strip().lower()
-    if mission_type not in {"analyze", "update", "add_feature", "refactor", "port"}:
-        raise HTTPException(
-            status_code=400,
-            detail="mission_type must be one of analyze, update, add_feature, refactor, or port.",
-        )
-    description = str(payload.get("description") or "").strip()[:2000]
-    if mission_type in {"update", "add_feature"} and len(description) < 3:
-        raise HTTPException(
-            status_code=400,
-            detail="description must be provided for update and add_feature reviews.",
-        )
 
-    ws_files_by_path = {entry["path"]: entry for entry in ws.list_files(subdirectory=subdirectory)}
-    raw_selected = payload.get("selected_files")
+def _resolve_selected_review_specs(
+    raw_selected: Any,
+    ws_files_by_path: dict[str, dict[str, Any]],
+) -> list[tuple[str, str]]:
     if isinstance(raw_selected, list) and raw_selected:
         selected_specs: list[tuple[str, str]] = []
         for item in raw_selected[:_MAX_REVIEW_FILES]:
@@ -301,19 +311,23 @@ def review_workspace_from_payload(
                 continue
             rel = str(item.get("path") or "").strip()
             action = str(item.get("overlay_action") or "include").strip().lower()
-            if action not in {"include", "reference"}:
-                continue
-            if rel in ws_files_by_path:
+            if action in {"include", "reference"} and rel in ws_files_by_path:
                 selected_specs.append((rel, action))
     else:
         selected_specs = [(p, "include") for p in sorted(ws_files_by_path)[:_MAX_REVIEW_FILES]]
-
     if not selected_specs:
         raise HTTPException(
             status_code=400,
             detail="selected_files must include 1-120 valid files from the workspace.",
         )
+    return selected_specs
 
+
+def _bundle_selected_review_files(
+    ws: MissionWorkspace,
+    selected_specs: list[tuple[str, str]],
+    ws_files_by_path: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str], set[str], set[str], set[str], Counter[str]]:
     fetched_files: list[dict[str, Any]] = []
     bundled_parts: list[str] = []
     used_chars = 0
@@ -367,6 +381,39 @@ def review_workspace_from_payload(
                 "sha": sha,
             }
         )
+    return fetched_files, bundled_parts, bundled_paths, truncated_paths, unavailable_paths, lang_counts
+
+
+def review_workspace_from_payload(
+    workspace_id: str,
+    payload: dict[str, Any],
+    *,
+    settings: Any,
+) -> dict[str, Any]:
+    """Build a RepoReviewResponse directly from an existing Git workspace."""
+    ws = _open_workspace_for_review(workspace_id, payload, settings)
+
+    subdirectory = _normalize_subdirectory(
+        payload.get("subdirectory") or ws.metadata.get("selected_subdirectory") or "/"
+    )
+    mission_type = str(payload.get("mission_type") or "analyze").strip().lower()
+    if mission_type not in {"analyze", "update", "add_feature", "refactor", "port"}:
+        raise HTTPException(
+            status_code=400,
+            detail="mission_type must be one of analyze, update, add_feature, refactor, or port.",
+        )
+    description = str(payload.get("description") or "").strip()[:2000]
+    if mission_type in {"update", "add_feature"} and len(description) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="description must be provided for update and add_feature reviews.",
+        )
+
+    ws_files_by_path = {entry["path"]: entry for entry in ws.list_files(subdirectory=subdirectory)}
+    selected_specs = _resolve_selected_review_specs(payload.get("selected_files"), ws_files_by_path)
+    fetched_files, bundled_parts, bundled_paths, truncated_paths, unavailable_paths, lang_counts = (
+        _bundle_selected_review_files(ws, selected_specs, ws_files_by_path)
+    )
 
     if not lang_counts:
         for f in fetched_files:

@@ -167,6 +167,97 @@ def list_registered_packs(
     return [by_id[k] for k in sorted(by_id)]
 
 
+def _extract_pack_zip(archive_bytes: bytes, stage_root: Path) -> None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_PACK_ARCHIVE_FILES:
+                raise PackValidationError(
+                    f"Pack archive exceeds maximum file count ({MAX_PACK_ARCHIVE_FILES})"
+                )
+            total_uncompressed = 0
+            for info in infos:
+                total_uncompressed = _extract_pack_zip_entry(
+                    zf, info, stage_root, total_uncompressed
+                )
+    except zipfile.BadZipFile as exc:
+        raise PackValidationError("Invalid ZIP archive") from exc
+
+
+def _extract_pack_zip_entry(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    stage_root: Path,
+    total_uncompressed: int,
+) -> int:
+    raw_name = info.filename.replace("\\", "/")
+    if (
+        not raw_name
+        or raw_name.startswith("/")
+        or ":" in raw_name.split("/", 1)[0]
+        or ".." in raw_name.split("/")
+    ):
+        raise PackValidationError(f"Unsafe path in pack archive: {info.filename}")
+    mode = (info.external_attr >> 16) & 0o170000
+    if mode == stat.S_IFLNK:
+        raise PackValidationError(
+            f"Symlinks are forbidden in pack archives: {info.filename}"
+        )
+    if info.is_dir():
+        return total_uncompressed
+    next_total = total_uncompressed + int(info.file_size or 0)
+    if next_total > MAX_PACK_EXTRACTED_BYTES:
+        raise PackValidationError(
+            f"Pack archive exceeds maximum uncompressed size of {MAX_PACK_EXTRACTED_BYTES} bytes"
+        )
+    out_path = (stage_root / raw_name).resolve()
+    if not out_path.is_relative_to(stage_root.resolve()):
+        raise PackValidationError(
+            f"Archive path escapes staging directory: {info.filename}"
+        )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with zf.open(info, "r") as src, out_path.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return next_total
+
+
+def _resolve_candidate_pack_dir(stage_root: Path) -> Path:
+    if (stage_root / "manifest.json").is_file():
+        return stage_root
+    subdirs = [p for p in stage_root.iterdir() if p.is_dir()]
+    if len(subdirs) == 1 and (subdirs[0] / "manifest.json").is_file():
+        return subdirs[0]
+    raise PackValidationError(
+        "Pack archive must contain manifest.json at root or top-level folder"
+    )
+
+
+def _install_validated_pack(candidate_dir: Path, dest_root: Path, chosen_name: str) -> None:
+    if (
+        not chosen_name
+        or "/" in chosen_name
+        or "\\" in chosen_name
+        or ".." in chosen_name
+        or chosen_name.startswith(".")
+    ):
+        raise PackValidationError(f"Invalid pack ID '{chosen_name}'")
+    final_dir = (dest_root / chosen_name).resolve()
+    if not final_dir.is_relative_to(dest_root) or final_dir == dest_root:
+        raise PackValidationError(f"Pack destination escapes catalog: '{chosen_name}'")
+    backup_dir: Path | None = None
+    if final_dir.exists():
+        backup_dir = dest_root / f".bak_{chosen_name}_{uuid.uuid4().hex[:8]}"
+        shutil.move(str(final_dir), str(backup_dir))
+    try:
+        shutil.move(str(candidate_dir), str(final_dir))
+    except Exception:
+        if backup_dir and backup_dir.exists():
+            shutil.move(str(backup_dir), str(final_dir))
+        raise
+    if backup_dir and backup_dir.exists():
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+
 def upload_pack_archive(
     archive_bytes: bytes,
     target_dir: str | Path,
@@ -185,57 +276,8 @@ def upload_pack_archive(
 
     with tempfile.TemporaryDirectory(prefix="kpack_upload_", dir=str(dest_root)) as tmp:
         stage_root = Path(tmp)
-        try:
-            with zipfile.ZipFile(io.BytesIO(archive_bytes), "r") as zf:
-                infos = zf.infolist()
-                if len(infos) > MAX_PACK_ARCHIVE_FILES:
-                    raise PackValidationError(
-                        f"Pack archive exceeds maximum file count ({MAX_PACK_ARCHIVE_FILES})"
-                    )
-                total_uncompressed = 0
-                for info in infos:
-                    raw_name = info.filename.replace("\\", "/")
-                    if (
-                        not raw_name
-                        or raw_name.startswith("/")
-                        or ":" in raw_name.split("/", 1)[0]
-                        or ".." in raw_name.split("/")
-                    ):
-                        raise PackValidationError(f"Unsafe path in pack archive: {info.filename}")
-                    mode = (info.external_attr >> 16) & 0o170000
-                    if mode == stat.S_IFLNK:
-                        raise PackValidationError(
-                            f"Symlinks are forbidden in pack archives: {info.filename}"
-                        )
-                    if info.is_dir():
-                        continue
-                    total_uncompressed += int(info.file_size or 0)
-                    if total_uncompressed > MAX_PACK_EXTRACTED_BYTES:
-                        raise PackValidationError(
-                            f"Pack archive exceeds maximum uncompressed size of {MAX_PACK_EXTRACTED_BYTES} bytes"
-                        )
-                    out_path = (stage_root / raw_name).resolve()
-                    if not out_path.is_relative_to(stage_root.resolve()):
-                        raise PackValidationError(
-                            f"Archive path escapes staging directory: {info.filename}"
-                        )
-                    out_path.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(info, "r") as src, out_path.open("wb") as dst:
-                        shutil.copyfileobj(src, dst)
-        except zipfile.BadZipFile as exc:
-            raise PackValidationError("Invalid ZIP archive") from exc
-
-        # Unwrap a single top-level folder if manifest.json lives inside it.
-        candidate_dir = stage_root
-        if not (candidate_dir / "manifest.json").is_file():
-            subdirs = [p for p in stage_root.iterdir() if p.is_dir()]
-            if len(subdirs) == 1 and (subdirs[0] / "manifest.json").is_file():
-                candidate_dir = subdirs[0]
-            else:
-                raise PackValidationError(
-                    "Pack archive must contain manifest.json at root or top-level folder"
-                )
-
+        _extract_pack_zip(archive_bytes, stage_root)
+        candidate_dir = _resolve_candidate_pack_dir(stage_root)
         report = preview_pack(candidate_dir)
         if not report.get("valid"):
             raise PackValidationError(
@@ -243,29 +285,7 @@ def upload_pack_archive(
                 errors=report.get("validation_errors") or [],
             )
         chosen_name = str(pack_name or report.get("pack_id") or "").strip()
-        if (
-            not chosen_name
-            or "/" in chosen_name
-            or "\\" in chosen_name
-            or ".." in chosen_name
-            or chosen_name.startswith(".")
-        ):
-            raise PackValidationError(f"Invalid pack ID '{chosen_name}'")
-        final_dir = (dest_root / chosen_name).resolve()
-        if not final_dir.is_relative_to(dest_root) or final_dir == dest_root:
-            raise PackValidationError(f"Pack destination escapes catalog: '{chosen_name}'")
-        backup_dir: Path | None = None
-        if final_dir.exists():
-            backup_dir = dest_root / f".bak_{chosen_name}_{uuid.uuid4().hex[:8]}"
-            shutil.move(str(final_dir), str(backup_dir))
-        try:
-            shutil.move(str(candidate_dir), str(final_dir))
-        except Exception:
-            if backup_dir and backup_dir.exists():
-                shutil.move(str(backup_dir), str(final_dir))
-            raise
-        if backup_dir and backup_dir.exists():
-            shutil.rmtree(backup_dir, ignore_errors=True)
+        _install_validated_pack(candidate_dir, dest_root, chosen_name)
 
     slim = strip_document_bodies(report)
     slim["pack_id"] = chosen_name
