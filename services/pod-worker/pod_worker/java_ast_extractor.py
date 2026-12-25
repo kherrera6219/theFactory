@@ -210,7 +210,9 @@ def _analyse_java_method(
             ops.append(("CALL", full_call))
             if qualifier.startswith(("System.out", "System.err")):
                 effects.append("io.stdout")
-            elif qualifier.startswith(("Files", "File", "Paths", "FileInputStream", "FileOutputStream")):
+            elif qualifier.startswith(
+                ("Files", "File", "Paths", "FileInputStream", "FileOutputStream")
+            ):
                 effects.append("io.filesystem")
             elif qualifier.startswith(("HttpClient", "URL", "Socket", "HttpURLConnection")):
                 effects.append("io.network")

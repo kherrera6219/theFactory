@@ -254,7 +254,10 @@ def _analyse_js_body(
         ntype = _node_type(sub)
         if not ntype:
             return
-        if ntype in {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"} and sub is not fn_node:
+        if (
+            ntype in {"FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"}
+            and sub is not fn_node
+        ):
             return
 
         if ntype == "ReturnStatement":

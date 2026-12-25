@@ -147,8 +147,8 @@ def _equivalence_vectors_for(
         # No recovered signature: keep the descriptive vector, but it is
         # explicitly marked so Phase 5 can skip what it cannot execute.
         return [
-            RefinedIREquivalenceVector(
-                **{
+            RefinedIREquivalenceVector.model_validate(
+                {
                     "in": {"node_id": node_id, "source_language": source_language},
                     "out": {"concept": concept, "domain": domain, "executable": False},
                 }
@@ -163,8 +163,8 @@ def _equivalence_vectors_for(
         if any(value is _NO_SAMPLE for value in args.values()):
             continue
         vectors.append(
-            RefinedIREquivalenceVector(
-                **{
+            RefinedIREquivalenceVector.model_validate(
+                {
                     "in": {"case": case, "args": args},
                     "out": {
                         "expected": None,
@@ -176,8 +176,8 @@ def _equivalence_vectors_for(
         )
     if not vectors:
         return [
-            RefinedIREquivalenceVector(
-                **{
+            RefinedIREquivalenceVector.model_validate(
+                {
                     "in": {"node_id": node_id, "source_language": source_language},
                     "out": {"concept": concept, "domain": domain, "executable": False},
                 }
@@ -303,7 +303,16 @@ def _sample_value_for_type(type_name: str, case: str) -> Any:
         normalized = "list"
     else:
         # Strip Optional/Maybe/Option/Promise/Task wrappers, then collapse generic containers.
-        for prefix in ("optional[", "optional<", "option<", "promise<", "task<", "future<", "maybe ", "io "):
+        for prefix in (
+            "optional[",
+            "optional<",
+            "option<",
+            "promise<",
+            "task<",
+            "future<",
+            "maybe ",
+            "io ",
+        ):
             if normalized.startswith(prefix):
                 normalized = normalized[len(prefix) :].rstrip("]>").strip()
                 break

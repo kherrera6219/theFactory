@@ -115,7 +115,12 @@ def test_handoff_is_called_from_every_rir_build_site() -> None:
     If one forgets the handoff, missions on that path silently lose behavioural
     verification — the exact class of gap this test exists to prevent.
     """
-    source = Path(pod_worker_main.__file__).read_text(encoding="utf-8")
+    pkg_dir = Path(pod_worker_main.__file__).parent
+    source = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(pkg_dir.glob("*.py"))
+        if path.name != "refined_ir.py"
+    )
     build_sites = source.count("refined_ir_module = build_refined_ir_module(")
     handoffs = source.count("await _handoff_refined_ir(")
     assert build_sites >= 2, "expected both RIR build sites"

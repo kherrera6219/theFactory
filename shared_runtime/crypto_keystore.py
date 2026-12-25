@@ -33,6 +33,8 @@ def _dpapi_available() -> bool:
 
 
 def _dpapi_protect(data: bytes) -> bytes:
+    if sys.platform != "win32":
+        raise RuntimeError("DPAPI is only available on Windows")
     import ctypes
     from ctypes import wintypes
 
@@ -57,6 +59,8 @@ def _dpapi_protect(data: bytes) -> bytes:
 
 
 def _dpapi_unprotect(blob: bytes) -> bytes:
+    if sys.platform != "win32":
+        raise RuntimeError("DPAPI is only available on Windows")
     import ctypes
     from ctypes import wintypes
 

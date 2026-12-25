@@ -33,10 +33,13 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
+from shared_runtime.structured_logging import configure_structured_logging
 
 from .tracing import configure_tracing
 
 configure_logging("audit-worker")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("audit-worker")
 LOGGER = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
@@ -196,7 +199,7 @@ async def _write_dlq(
             approximate=True,
         )
     except Exception as dlq_exc:
-        LOGGER.error("audit-worker failed to write entry %s to DLQ: %s", entry_id, dlq_exc)
+        LOGGER.exception("audit-worker failed to write entry %s to DLQ: %s", entry_id, dlq_exc)
 
 
 async def _post_audit(mission_id: str, status: str, summary: str, report: dict[str, Any]) -> bool:
@@ -272,11 +275,23 @@ async def _consumer_loop(app: FastAPI) -> None:
                 await _ensure_group(redis_client)
                 continue
             raise
-        if not records:
+        if not isinstance(records, (list, tuple)):
             continue
 
-        for _, entries in records:
-            for entry_id, fields in entries:
+        for stream_record in records:
+            if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
+                continue
+            _, entries = stream_record
+            if not isinstance(entries, (list, tuple)):
+                continue
+            for entry in entries:
+                if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                    continue
+                raw_entry_id, raw_fields = entry
+                if not isinstance(raw_fields, dict):
+                    continue
+                entry_id = str(raw_entry_id)
+                fields: dict[str, Any] = raw_fields
                 acknowledge = False
                 started = time.perf_counter()
                 event_type = "UNKNOWN"

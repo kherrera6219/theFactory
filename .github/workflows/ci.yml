@@ -113,18 +113,11 @@ jobs:
       - name: Type Check (mypy)
         run: |
           mypy --config-file pyproject.toml --follow-imports=silent \
-            shared_runtime/agent_auth.py \
-            shared_runtime/agent_keys.py \
-            shared_runtime/crypto_signing.py \
-            shared_runtime/errors.py \
-            shared_runtime/http_errors.py \
-            shared_runtime/logging_config.py \
-            shared_runtime/mission_types.py \
-            shared_runtime/mission_vault.py \
-            shared_runtime/prompt_guard.py \
-            shared_runtime/structured_logging.py \
-            shared_runtime/thefactory_common/taxonomy.py \
-            shared_runtime/thefactory_common/tracing.py \
+            shared_runtime \
+            services/protocol-bus-mcp \
+            services/audit-worker \
+            services/agent-runtime \
+            services/pod-worker/pod_worker \
             services/orchestrator/orchestrator/llm_safety.py \
             services/orchestrator/orchestrator/gap_analysis.py \
             services/orchestrator/orchestrator/entrypoint_sweep.py

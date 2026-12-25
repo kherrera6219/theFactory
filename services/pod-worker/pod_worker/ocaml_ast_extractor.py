@@ -65,7 +65,9 @@ def _parse_ocaml_params(params: str) -> tuple[tuple[str, ...], str | None]:
     return arg_types, return_type
 
 
-def _analyse_ocaml_body(body_snippet: str) -> tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]:
+def _analyse_ocaml_body(
+    body_snippet: str,
+) -> tuple[tuple[str, ...], str, tuple[tuple[str, str], ...]]:
     effects: list[str] = []
     ops: list[tuple[str, str]] = []
     if re.search(r"\b(Printf\.printf|print_endline|print_string|print_int)\b", body_snippet):

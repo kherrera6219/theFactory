@@ -144,7 +144,7 @@ def load_agent_service_key_file(
     except (OSError, ValueError) as exc:
         raise RuntimeError(f"failed to load agent service key file: {key_path}") from exc
     if not isinstance(payload, dict):
-        raise RuntimeError("agent service key file must contain a JSON object")
+        raise RuntimeError("agent service key file must contain a JSON object")  # noqa: TRY004
 
     mapping: dict[str, str] = {}
     for raw_agent_id, raw_key in payload.items():

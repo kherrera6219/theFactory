@@ -193,7 +193,9 @@ def extract_treesitter_ast(source: str, language: str) -> TreeSitterAstResult:
     """Extract structural AST symbols using tree-sitter or comment-stripped fallback."""
     normalized = str(language or "").strip().lower()
     if not isinstance(source, str) or not source.strip():
-        return TreeSitterAstResult(language=normalized, success=True, functions=[], classes=[], imports=[])
+        return TreeSitterAstResult(
+            language=normalized, success=True, functions=[], classes=[], imports=[]
+        )
 
     if normalized not in TREESITTER_SUPPORTED_LANGUAGES:
         return TreeSitterAstResult(

@@ -190,7 +190,8 @@ def safe_context_json_redact(context: dict[str, Any]) -> dict[str, Any]:
     1. Strip fields that should never reach the LLM (prompt, source_code, chain_trace)
     2. Redact any PII remaining in allowed fields
     """
-    return _redact_context_value(context, depth=0, seen=set())
+    redacted = _redact_context_value(context, depth=0, seen=set())
+    return redacted if isinstance(redacted, dict) else {}
 
 
 def _redact_context_value(value: Any, *, depth: int, seen: set[int]) -> Any:

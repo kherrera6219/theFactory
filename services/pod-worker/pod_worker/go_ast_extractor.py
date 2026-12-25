@@ -158,7 +158,9 @@ def _analyse_go_body(body: str) -> tuple[tuple[str, ...], str, tuple[tuple[str, 
                 effects.append("io.filesystem")
             elif callee.startswith(("http.", "net.")):
                 effects.append("io.network")
-            elif callee.startswith(("math.", "strings.", "strconv.", "errors.", "fmt.Sprintf", "fmt.Errorf")):
+            elif callee.startswith(
+                ("math.", "strings.", "strconv.", "errors.", "fmt.Sprintf", "fmt.Errorf")
+            ):
                 pass
             else:
                 has_unknown_call = True

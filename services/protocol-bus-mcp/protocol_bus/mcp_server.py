@@ -22,13 +22,24 @@ from shared_runtime import protocol as protocol_guard
 from shared_runtime.agent_auth import verify_agent_message
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.structured_logging import configure_structured_logging
 
 from .tracing import configure_tracing
 
-configure_logging("protocol-bus-mcp")
 
+def _configure_service_logging() -> None:
+    configure_logging("protocol-bus-mcp")
+    if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+        configure_structured_logging("protocol-bus-mcp")
+
+
+_configure_service_logging()
+
+redis: Any
 try:
-    import redis.asyncio as redis
+    import redis.asyncio as _redis_asyncio
+
+    redis = _redis_asyncio
 except ModuleNotFoundError:
     redis = None
 
@@ -674,7 +685,7 @@ async def send_message(
     except Exception as exc:
         # A Redis failure during replay detection must fail closed (503) —
         # silently skipping the guard would let replays through unnoticed.
-        LOGGER.error("protocol-bus-mcp: replay check failed: %s", exc)
+        LOGGER.exception("protocol-bus-mcp: replay check failed: %s", exc)
         raise HTTPException(
             status_code=503, detail="Replay detection service unavailable"
         ) from exc
@@ -688,7 +699,7 @@ async def send_message(
             dedup_key, "1", nx=True, ex=MESSAGE_DEDUP_TTL_SECONDS
         )
     except Exception as exc:
-        LOGGER.error("protocol-bus-mcp: dedup check failed: %s", exc)
+        LOGGER.exception("protocol-bus-mcp: dedup check failed: %s", exc)
         raise HTTPException(status_code=503, detail="Dedup service unavailable") from exc
     if already_seen:
         MESSAGES_DEDUPLICATED.labels(protocol=payload.protocol).inc()
@@ -726,7 +737,7 @@ async def send_message(
                 channel: await redis_client.xlen(channel) for channel in channels
             }
     except Exception as exc:
-        LOGGER.error("protocol-bus-mcp: backpressure check failed: %s", exc)
+        LOGGER.exception("protocol-bus-mcp: backpressure check failed: %s", exc)
         raise HTTPException(
             status_code=503, detail="Backpressure service unavailable"
         ) from exc

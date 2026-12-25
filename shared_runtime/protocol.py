@@ -109,7 +109,10 @@ def parse_date_time(value: str) -> datetime:
 @lru_cache(maxsize=16)
 def _read_event_schema_cached(resolved_path: str, mtime_ns: int, size: int) -> dict[str, Any]:
     _ = (mtime_ns, size)
-    return json.loads(Path(resolved_path).read_text(encoding="utf-8"))
+    loaded = json.loads(Path(resolved_path).read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ProtocolValidationError(f"event schema must be a JSON object: {resolved_path}")
+    return loaded
 
 
 def load_event_schema(path: Path) -> dict[str, Any]:

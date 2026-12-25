@@ -23,6 +23,7 @@ from redis.exceptions import ResponseError
 
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.payload_summary import summarize_mapping, summarize_value
 from shared_runtime.protocol import (
     ProtocolValidationError,
     load_event_schema,
@@ -30,6 +31,7 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
+from shared_runtime.structured_logging import configure_structured_logging
 
 from .tracing import configure_tracing
 
@@ -44,6 +46,8 @@ except ModuleNotFoundError:
     from orchestrator.agent_registry import normalize_language
 
 configure_logging("agent-runtime")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("agent-runtime")
 LOGGER = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
@@ -343,28 +347,8 @@ def _safe_to_dict(candidate: Any) -> dict[str, Any]:
     return {}
 
 
-def _summarize_value(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        compact = " ".join(value.split())
-        return compact if len(compact) <= 240 else f"{compact[:240]}..."
-    if isinstance(value, dict):
-        items = list(value.items())[:8]
-        summary = {str(key): _summarize_value(item) for key, item in items}
-        if len(value) > 8:
-            summary["_truncated_keys"] = len(value) - 8
-        return summary
-    if isinstance(value, list):
-        summary = [_summarize_value(item) for item in value[:8]]
-        if len(value) > 8:
-            summary.append({"_truncated_items": len(value) - 8})
-        return summary
-    return str(value)
-
-
-def _summarize_mapping(value: Any) -> dict[str, Any]:
-    return _summarize_value(value) if isinstance(value, dict) else {}
+_summarize_value = summarize_value
+_summarize_mapping = summarize_mapping
 
 
 def _mission_id_for_request(
@@ -414,7 +398,7 @@ def _pod_name_matches(agent: Any, pod_assignment: dict[str, Any] | None) -> bool
     if not isinstance(pod_assignment, dict):
         return False
     pod_name = str(pod_assignment.get("pod_name", "")).strip().lower()
-    expected = agent.pod.strip().lower().replace(" ", "")
+    expected = str(agent.pod).strip().lower().replace(" ", "")
     return pod_name == expected
 
 
@@ -641,11 +625,23 @@ async def _consumer_loop(app: FastAPI) -> None:
                 await _ensure_group(redis_client)
                 continue
             raise
-        if not records:
+        if not isinstance(records, (list, tuple)):
             continue
 
-        for _, entries in records:
-            for entry_id, fields in entries:
+        for stream_record in records:
+            if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
+                continue
+            _, entries = stream_record
+            if not isinstance(entries, (list, tuple)):
+                continue
+            for entry in entries:
+                if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                    continue
+                raw_entry_id, raw_fields = entry
+                if not isinstance(raw_fields, dict):
+                    continue
+                entry_id = str(raw_entry_id)
+                fields: dict[str, Any] = raw_fields
                 acknowledge = False
                 started = time.perf_counter()
                 try:

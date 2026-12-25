@@ -64,9 +64,9 @@ def private_key_from_pem(pem: bytes) -> ec.EllipticCurvePrivateKey:
     """Load a private key from PEM."""
     key = serialization.load_pem_private_key(pem, password=None)
     if not isinstance(key, ec.EllipticCurvePrivateKey):
-        raise ValueError("not an EC private key")
+        raise TypeError("not an EC private key")
     if not isinstance(key.curve, ec.SECP256R1):
-        raise ValueError("EC private key must use P-256")
+        raise TypeError("EC private key must use P-256")
     return key
 
 

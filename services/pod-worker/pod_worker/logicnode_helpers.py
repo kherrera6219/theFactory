@@ -7,6 +7,8 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from shared_runtime.payload_summary import summarize_value as summarize_value
+
 
 def build_schema_node(
     *,
@@ -211,13 +213,15 @@ def enclosing_function_for_line(
     best_line = -1
     for function in functions:
         candidate_line = getattr(function, "line", None)
+        if candidate_line is None:
+            continue
         try:
-            candidate_line = int(candidate_line)
+            candidate_line_num = int(candidate_line)
         except (TypeError, ValueError):
             continue
-        if best_line < candidate_line <= line:
+        if best_line < candidate_line_num <= line:
             best = function
-            best_line = candidate_line
+            best_line = candidate_line_num
     return best
 
 
@@ -343,23 +347,3 @@ def safe_to_dict(candidate: Any) -> dict[str, Any]:
         if isinstance(payload, dict):
             return payload
     return {}
-
-
-def summarize_value(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        compact = " ".join(value.split())
-        return compact if len(compact) <= 240 else f"{compact[:240]}..."
-    if isinstance(value, dict):
-        items = list(value.items())[:8]
-        summary = {str(key): summarize_value(item) for key, item in items}
-        if len(value) > 8:
-            summary["_truncated_keys"] = len(value) - 8
-        return summary
-    if isinstance(value, list):
-        summary = [summarize_value(item) for item in value[:8]]
-        if len(value) > 8:
-            summary.append({"_truncated_items": len(value) - 8})
-        return summary
-    return str(value)

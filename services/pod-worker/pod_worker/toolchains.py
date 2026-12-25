@@ -1,6 +1,7 @@
 """toolchains.py — Compiler/linter pre-flight check wrappers for Pod Workers.
 
-Provides language-specific toolchain checks (Pod A/B/C/D) before submitting LogicNodes to verification streams.
+Provides language-specific toolchain checks (Pod A/B/C/D) before submitting
+LogicNodes to verification streams.
 Falls back gracefully when local compilers are not present on PATH.
 """
 from __future__ import annotations
@@ -60,7 +61,11 @@ def _run_toolchain_command(argv: list[str], language: str) -> ToolchainCheckResu
             timeout=TOOLCHAIN_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        LOGGER.warning("toolchain check timed out after %ss for language=%s", TOOLCHAIN_TIMEOUT_SECONDS, language)
+        LOGGER.warning(
+            "toolchain check timed out after %ss for language=%s",
+            TOOLCHAIN_TIMEOUT_SECONDS,
+            language,
+        )
         return ToolchainCheckResult(
             language=language,
             passed=False,
@@ -75,14 +80,21 @@ def _run_toolchain_command(argv: list[str], language: str) -> ToolchainCheckResu
     )
 
 
-def run_toolchain_check(language: str, source_code: str, filename: str | None = None) -> ToolchainCheckResult:
+def run_toolchain_check(
+    language: str, source_code: str, filename: str | None = None
+) -> ToolchainCheckResult:
     """Run pre-flight syntax/compiler check for *language* using available local toolchains.
 
     Returns ToolchainCheckResult with compiler_found=False if toolchain binary is absent.
     """
     lang = language.strip().lower()
     if not TOOLCHAINS_ENABLED or not source_code or not source_code.strip():
-        return ToolchainCheckResult(language=lang, passed=True, compiler_found=False, output="Toolchain disabled or empty source")
+        return ToolchainCheckResult(
+            language=lang,
+            passed=True,
+            compiler_found=False,
+            output="Toolchain disabled or empty source",
+        )
 
     ext_map = {
         "python": ".py",
@@ -138,7 +150,14 @@ def run_toolchain_check(language: str, source_code: str, filename: str | None = 
         elif lang == "rust":
             if shutil.which("rustc"):
                 return _run_toolchain_command(
-                    ["rustc", "--crate-type=lib", "--emit=metadata", "--out-dir", tmpdir, file_path],
+                    [
+                        "rustc",
+                        "--crate-type=lib",
+                        "--emit=metadata",
+                        "--out-dir",
+                        tmpdir,
+                        file_path,
+                    ],
                     lang,
                 )
 
@@ -159,4 +178,9 @@ def run_toolchain_check(language: str, source_code: str, filename: str | None = 
             if shutil.which("ocamlc"):
                 return _run_toolchain_command(["ocamlc", "-c", file_path], lang)
 
-    return ToolchainCheckResult(language=lang, passed=True, compiler_found=False, output="Compiler not installed on local host")
+    return ToolchainCheckResult(
+        language=lang,
+        passed=True,
+        compiler_found=False,
+        output="Compiler not installed on local host",
+    )
