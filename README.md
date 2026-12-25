@@ -4,7 +4,7 @@
 
 **Build, change and port software from a reviewed statement of work.**
 
-Start with a request or import an existing repository. Agree on the scope, choose a provider and inspect the proposed changes and test evidence before accepting delivery.
+Start with a request or import an existing repository. Agree on the scope, choose a provider and inspect the proposed changes, live verification evidence and delivery receipts before accepting delivery.
 
 [![Release](https://img.shields.io/badge/release-v2.7.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
@@ -17,30 +17,38 @@ Start with a request or import an existing repository. Agree on the scope, choos
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-**[Download Windows Installer (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
+**[Download Windows Installer (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Architecture atlas](docs/atlas/index.html)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
 
-**[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70 roles](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
+**[Quick Start](#quick-start)** · **[What's New](#whats-new-in-v270)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70 roles](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Security](#enterprise-security-resilience--topologies)** · **[Docs](#documentation-index)**
 
 <br/>
 
 <img src="docs/screenshots/16-mission-detail.png" alt="theFactory Mission Control showing a delivered C brownfield repair mission with live token ticker, expanded role activation, and honest verification status" width="920">
 
-<sub>Mission Control displays the mission state, checks and delivery evidence. Screenshots show v2.4.0.</sub>
+<sub>Mission Control displays mission state, checks, and delivery evidence. Screenshots were captured on v2.4.0; see <a href="#mission-control-operator-console">Mission Control</a> for v2.5.0–v2.7.0 additions.</sub>
 
 </div>
 
 ## Why theFactory
 
-Use theFactory when a reviewer needs to see what changed, which checks ran and what still needs a decision.
+Use theFactory when a reviewer needs to see what changed, which checks ran, and what still needs a decision.
 
 | Goal | Start here | Review before accepting |
 |---|---|---|
 | Build a new application | Open **Chat**, specify the target language and choose Prototype / MVP, Full Working v1 or Enterprise-Grade. | Review the statement of work (SOW), acceptance criteria, spend estimate and cap. Build tiers select workflows. They carry no compliance certification. |
 | Repair or extend an existing application | Open **Repository Intake**, select the source and review the proposed file scope. | Compare the patch with the Git baseline. Identify which baseline tests passed and whether those tests still pass. |
 | Port software | Identify the source language, target and representative inputs. | Check whether both implementations actually ran. A test against expected answers and a direct comparison of two programs answer different questions. |
-| Resolve a blocked mission | Inspect the last gate and any attempted repairs in Mission Detail. | Look for missing dependencies, an unresolved requirement, a failed check or a budget decision before resuming. |
+| Resolve a blocked mission | Inspect the last gate, gap report and attempted repairs in Mission Detail. | Look for missing dependencies, an unresolved requirement, a failed check or a budget decision before resuming. |
 
 The Windows desktop app manages a local Docker stack. Selected source, attachments and prompts can leave the machine when using remote services. Model calls and embeddings can incur charges, including during planning. Review the [data flows](docs/engineering-drafts/DATA_FLOWS.md) before importing sensitive code.
+
+## What's New in v2.7.0
+
+- **Desktop, Web & OWASP LLM Security:** Strict `URL` origin/scheme navigation allowlist and OS `safeStorage` (DPAPI / Keychain / Secret Service) protection with automatic migration for `MISSION_CONTROL_ADMIN_KEY` ([`electron/security.ts`](apps/mission-control/electron/security.ts)); full baseline Next.js `Content-Security-Policy` ([`next.config.mjs`](apps/mission-control/next.config.mjs)); expanded outbound secret detection ([`llm_safety.py`](services/orchestrator/orchestrator/llm_safety.py), [`pii_guard.py`](shared_runtime/pii_guard.py)), universal `<untrusted_external_content>` wrapping across all `workspace.read`/`workspace.search` outputs with case/whitespace-tolerant delimiter neutralization, and an adversarial LLM regression suite ([`test_llm_adversarial_safety.py`](tests/eval/test_llm_adversarial_safety.py)).
+- **Post-Build Gap Analysis, Live Error Sweep & Styled App Preview:** Cross-slice gap analysis ([`gap_analysis.py`](services/orchestrator/orchestrator/gap_analysis.py)), multi-control Chromium click/error sweeps (`visual-qc` with compact metadata framing ahead of screenshot payloads) and non-UI entrypoint sweeps ([`entrypoint_sweep.py`](services/orchestrator/orchestrator/entrypoint_sweep.py)), plus opt-in token-gated **Live App Preview** with on-the-fly `esbuild` TS/TSX/JSX bundling, `<style>` CSS import injection with `serveRoot` containment, CORS headers, and a live runtime console drawer.
+- **Supply Chain, Sandbox & Observability Hardening:** Every third-party Compose image is pinned by `@sha256:` digest with explicit `mem_limit` and Neo4j/Jaeger caps across all 6 always-on databases ([`test_compose_hardening.py`](tests/services/test_compose_hardening.py)); optional 25-syscall [`sandbox-seccomp.json`](deploy/sandbox-seccomp.json) denylist and allowlisted `SANDBOX_RUNTIME` inside the single `sandbox_exec.py` path; SHA-pinned SLSA build provenance (`actions/attest-build-provenance` v4.2.2) in [`release.yml`](.github/workflows/release.yml); and structured JSON logging with `mission_id` and OpenTelemetry `trace_id`/`span_id` correlation ([`structured_logging.py`](shared_runtime/structured_logging.py)) wired across all 6 services.
+- **CI Quality Gates, Error Hygiene & Slim Installer:** CI `mypy` gate expanded to **53 source files** across 5 services; Ruff error-handling rules (`S110`, `S112`, `TRY400`, `PERF102`) enforced across `services/**`, `shared_runtime/**`, and `tests/**`; WCAG 2.1 AA `@axe-core/playwright` E2E gate across 7 primary routes; opt-in read-only release update checker ([`updater.ts`](apps/mission-control/electron/updater.ts)); bounded upstream API timeouts returning sanitized `504`/`502` responses across 6 Mission Control routes ([`upstream-fetch.ts`](apps/mission-control/app/lib/server/upstream-fetch.ts)); git subprocess timeouts ([`workspace_git.py`](services/orchestrator/orchestrator/workspace_git.py)); named `pod-worker` route handlers; eliminated silent catches and traceback drops; and a slim **`~191 MB`** Windows installer (`outputFileTracingExcludes` removing traced `dist/` artifacts).
+- **Large-Scale Modularization:** Decomposed 16 oversized backend and frontend modules (`api-gateway/main.py`, `phases_build.py`, `phases_runtime.py`, `knowledge_pack_service.py`, `rqca_agent.py`, `pod-worker/main.py`, `generators_artifacts.py`, `providers.py`, `adapters.py`, `agent_tools.py`, `workspace.py`, `workspace_indexer.py`, `routes/internal.py`, `phases_delivery.py`, `chat/page.tsx`, and `missions/detail/page.tsx`) by **57%–92%** behind dynamic façades with byte-for-byte OpenAPI parity.
 
 ## Benchmarks and verification
 
@@ -49,6 +57,7 @@ The Windows desktop app manages a local Docker stack. Selected source, attachmen
 | [Specialist runs and reruns](docs/IMPLEMENTATION_STATUS.md#current-proof-points) | All 20 target languages eventually passed the integer-sum contract oracle. Of those, 11 also recorded runtime test `PASS`. Nine recorded `DRY_RUN` with `started_only` scope on the oracle-passing run. |
 | [Brownfield scorecard, 2026-12-21](docs/evidence/brownfield_benchmark_2026-12-21.json) | The live evaluator counted 7/7 fixture passes. Six missions were `COMPLETE` and one was `VERIFIED` at capture. |
 | [Complex multi-file regression](tests/fixtures/sovereigns_61de505c/README.md) | A blocked 58-file TypeScript/Phaser mission supplies a regression fixture. Successful fixture checks alone cannot establish playability. |
+| [Automated CI & security suite (`v2.7.0`)](docs/TESTING_QUALITY_GATES.md) | **3,067** backend pytest tests passed (**87.2%** line / **74.2%** branch coverage, **29/29** module floors), **342** Vitest tests, **32** Playwright E2E tests (including **7/7** WCAG 2.1 AA `@axe-core/playwright` routes with `0` serious/critical violations), **53**-file `mypy`, Ruff (`E, F, I, B, S110, S112, TRY400, PERF102`), Bandit (`0` medium/high), CodeQL, Trivy, gitleaks, and SPDX/CycloneDX SBOMs. |
 | [Quality gates](docs/TESTING_QUALITY_GATES.md) | Coverage thresholds and test procedures define what to check. Review results tied to the commit you intend to deploy. |
 
 Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`. A successful check applies to the named files, inputs and environment.
@@ -57,18 +66,19 @@ Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`
 
 ### Option A — Windows Desktop App (Recommended)
 
-1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.7.0.exe` (and `SHA256SUMS.txt` to verify integrity) from [GitHub Releases (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
-2. Run `theFactory-MissionControl-Setup-2.7.0.exe` and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
-3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
-4. **Uninstalling:** Use the **Uninstall theFactory Mission Control** shortcut on your Desktop, run `Uninstall theFactory Mission Control.exe` in the install folder, or open Windows **Settings → Apps → Installed apps** (with an option to keep or remove your local app data and vault).
+1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.7.0.exe` (`~191 MB` slim standalone bundle) and `SHA256SUMS.txt` from [GitHub Releases (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
+2. Run `theFactory-MissionControl-Setup-2.7.0.exe` (defaults to a per-user install under `%LOCALAPPDATA%\Programs\theFactory Mission Control`) and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed by a public CA, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
+3. On launch, the desktop app encrypts `MISSION_CONTROL_ADMIN_KEY` via OS `safeStorage` (Windows DPAPI) alongside your AES-256-GCM `vault.json` and exposes an **opt-in, read-only release update check** (GitHub Releases only; zero background auto-downloads or auto-installs).
+4. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
+5. **Uninstalling:** Use the **Uninstall theFactory Mission Control** shortcut on your Desktop, run `Uninstall theFactory Mission Control.exe` in the install folder, or open Windows **Settings → Apps → Installed apps** (with an option to keep or remove your local app data and vault).
 
 > [!TIP]
 > See [`docs/ELECTRON_INSTALLER.md`](docs/ELECTRON_INSTALLER.md) for installer options, certificate preservation, and upgrade behavior.
 
-### Option B - Docker Compose Stack (From Source)
+### Option B — Docker Compose Stack (From Source)
 
 1. Follow [prerequisites and clone](docs/setup/01-prerequisites-and-clone.md), [environment and secrets](docs/setup/02-environment-and-secrets.md) and [TLS and sandbox image setup](docs/setup/03-tls-certificates-and-sandbox-images.md).
-2. Choose **one** topology. The base Compose file and desktop use shared workers. With the repository Makefile, `make up-condensed` selects those shared workers, while `make up` and `make up-full-dedicated` select the dedicated overlay. These Make targets call PowerShell for TLS setup.
+2. Choose **one** topology. The base Compose file (all third-party images `@sha256:` digest-pinned with explicit `mem_limit` ceilings) and desktop app use shared workers. With the repository Makefile, `make up-condensed` selects those shared workers, while `make up` and `make up-full-dedicated` select the dedicated overlay. These Make targets call PowerShell for TLS setup.
 3. [Verify the stack](docs/setup/04-launch-and-verify-stack.md) before opening [Mission Control](http://localhost:3100). A successful console response alone cannot establish backend readiness.
 
 ## Governed Knowledge Lake & 500-Playbook Library
@@ -82,7 +92,7 @@ The [repository inventory](docs/knowledge/README.md) contains **500 playbooks ac
 | **V3 · Enterprise Engineering** | `phase-19`–`phase-33` | Architecture patterns, frameworks/SDKs, DB optimization, enterprise apps (ERP/CRM/multitenancy), cybersecurity, NIST/FedRAMP/STIGs, COBOL/Fortran modernization, cloud/networking, UI/UX, game dev, mobile, performance, AI orchestration, PM/BA, enterprise docs | `250` |
 | **Total catalog** | **33 draft packs** | Source material for review | **500** |
 
-Preview a pack locally with `python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-01`. Staging, approval, publication and mirror jobs are separate operations. Use the [pack API](services/orchestrator/orchestrator/routes/knowledge_packs.py) or inspect `python scripts/manage_knowledge_packs.py --help` for operator actions.
+The `V015` Knowledge Lake enforces an explicit governance lifecycle (`stage` → `approve` exact digest → `publish` with generation locking → `rollback` / `revoke`) and serves hybrid retrieval across Qdrant → Milvus → PostgreSQL (RRF). Preview a pack locally with `python scripts/preview_knowledge_pack.py --pack knowledge/packs/phase-01`, manage packs via the [pack API](services/orchestrator/orchestrator/routes/knowledge_packs.py), or inspect `python scripts/manage_knowledge_packs.py --help`.
 
 [Planning retrieval](services/orchestrator/orchestrator/knowledge_pack_planning.py) uses a snapshot and a context budget. A playbook may be included, summarized or omitted. A failed optional lookup can return no context. Online research requires its own configuration.
 
@@ -90,46 +100,58 @@ Preview a pack locally with `python scripts/preview_knowledge_pack.py --pack kno
 
 ```mermaid
 flowchart LR
-    UI["Mission Control"] --> API["API gateway"]
+    UI["Mission Control (+ Live Preview)"] --> API["API Gateway"]
     API --> ORCH["Orchestrator"]
-    ORCH --> ROUTE["Selected specialist"]
-    ORCH --> QC["Sandbox runner"]
-    ORCH --> DATA["Mission records and artifacts"]
+    ORCH --> ROUTE["Selected Specialist / Expanded Roles"]
+    ORCH --> QC["Sandbox Runner (Seccomp + Visual/Entrypoint Sweep)"]
+    ORCH --> DATA["6-Store Data Plane & Artifacts"]
 ```
 
 ### The 7-Phase Smelt Cycle
 
-The Smelt Cycle is a product overview. Its seven labels (intake, fetch, smelt, gating, fusion, squeeze and delivery) summarize work that can overlap or repeat. For progress, recovery and integration, use the [Mission Flow v2 reference](docs/MISSION_FLOW_V2.md) and [state transitions](services/orchestrator/orchestrator/mission_flow_v2/transitions.py).
+The Smelt Cycle is a product overview. Its seven labels (intake, fetch, smelt, gating, fusion, squeeze and delivery) summarize work that can overlap or repeat. For progress, recovery, post-build gap analysis and bounded repair loops, use the [Mission Flow v2 reference](docs/MISSION_FLOW_V2.md) and [state transitions](services/orchestrator/orchestrator/mission_flow_v2/transitions.py).
 
 ### The Six Redis Protocol Lanes
 
-The Protocol Bus carries Alpha, Beta, Delta, Sigma, Omega and Rho messages. Mission intake and persisted state changes have their own streams. Follow [protocol envelopes](docs/PROTOCOL_ENVELOPES.md) for the producers, consumers, message identifiers and routing rules.
+The Protocol Bus carries Alpha, Beta, Delta, Sigma, Omega and Rho messages with optional per-agent `X-Agent-Signature` HMAC signing (`AGENT_HMAC_SECRET_<NORM>`). Mission intake and persisted state changes have their own streams. Follow [protocol envelopes](docs/PROTOCOL_ENVELOPES.md) for producers, consumers, message identifiers and routing rules.
 
-### 6-Store Data Plane
+### 6-Store Data Plane & Observability
 
-The [base stack](deploy/docker-compose.yaml) includes PostgreSQL for durable records, Redis for streams, Qdrant and Milvus for vector retrieval, Neo4j for graph data and SeaweedFS for object storage. Check the [architecture guide](docs/ARCHITECTURE.md) and effective configuration before relying on a particular store or mirror.
+The [base stack](deploy/docker-compose.yaml) runs all **6 databases always-on** with explicit `mem_limit` ceilings and engine caps: **PostgreSQL** (`4g` + PgBouncer `256m`) for durable records, **Redis** (`3g`, TLS) for streams, **Qdrant** (`1g`) and **Milvus** (`1536m`) for vector retrieval, **Neo4j** (`1g`, bounded heap/pagecache) for graph data, and **SeaweedFS** (`512m`) for S3-compatible object storage. **Jaeger** (`512m`, `--memory.max-traces=5000`) collects OpenTelemetry traces, and [`shared_runtime/structured_logging.py`](shared_runtime/structured_logging.py) provides opt-in single-line JSON logging (`STRUCTURED_JSON_LOGS=true`) correlated with `mission_id`, `trace_id`, and `span_id` across all 6 services. Check the [architecture guide](docs/ARCHITECTURE.md) and [offline architecture atlas](docs/atlas/index.html) for full topology details.
 
 ## The 70-Agent Fleet & 4-Tier Model Routing
 
-The [registry](services/orchestrator/orchestrator/agent_registry.py) defines **70 roles**. A mission selects one target-language specialist. Independent slices may run concurrently under that assignment. Roles can share workers and the orchestrator can synthesize heartbeats. Use mission events and model-call records to identify actual work and spend.
+The [registry](services/orchestrator/orchestrator/agent_registry.py) defines **70 roles**. A mission selects one target-language specialist; independent slices can execute concurrently under that assignment, while deterministic zero-idle activation ([`expanded_roles.py`](services/orchestrator/orchestrator/expanded_roles.py)) invokes specialty roles only when mission scope requires them. Roles can share workers and the orchestrator can synthesize heartbeats. Use mission events and model-call records to identify actual work and spend.
 
 | Responsibility | Roles | Scope |
 |---|---:|---|
 | Executive and interface | 2 | Intake and planning |
 | Pod managers and auditors A–D | 8 | Assignment and review |
 | Language specialists A–D | 19 | 20 target languages, with JavaScript and TypeScript sharing one specialist |
-| Support and expanded specialties | 31 | Testing, design, security, migration and other work selected by mission scope |
+| Support and expanded specialties | 31 | Testing, design, audio, security, compliance, migration and other scope-selected roles |
 | Pod E | 10 | Read-only legacy discovery, including a manager, auditor and eight analysts |
 
-The four model tiers are routing presets. Provider availability and per-slot overrides determine the effective selection. See the [role directory](docs/engineering-drafts/ROLES.md) and [routing guide](docs/engineering-drafts/ROUTING.md) for details.
+Four model tiers (`T1`–`T4`) act as routing presets across Gemini 4, OpenAI and Anthropic, with cache-aware token and cost accounting (`V014`). Provider availability and per-slot overrides determine the effective selection. See the [role directory](docs/engineering-drafts/ROLES.md) and [routing guide](docs/engineering-drafts/ROUTING.md) for details.
 
 ## 20 Languages & Sandbox Security
 
-Consult the [language maturity matrix](docs/LANGUAGE_MATURITY.md) for per-language extraction, dependency caches, test runners and comparison methods. The [sandbox execution policy](services/orchestrator/orchestrator/sandbox_exec.py) restricts generated-code runs, including a non-root user, disabled container networking and a read-only root filesystem. Dependency provisioning and provider calls are separate operations. Verify the actual runner, verdict and scope in the mission record.
+Consult the [language maturity matrix](docs/LANGUAGE_MATURITY.md) for per-language extraction, dependency caches, test runners and comparison methods. All untrusted generated-code execution routes through one hardened path ([`sandbox_exec.py`](services/orchestrator/orchestrator/sandbox_exec.py) → [`sandbox_runner.py`](services/orchestrator/orchestrator/sandbox_runner.py) → `docker-socket-proxy`):
+
+- **Container isolation:** non-root UID `65534:65534`, `--network=none`, `--read-only` root filesystem with read-only `/workspace:ro`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=256`, `--memory-swap=0`, `--cpus=1`, and bounded `/tmp` tmpfs.
+- **Additional kernel-surface controls:** optional 25-syscall denylist ([`deploy/sandbox-seccomp.json`](deploy/sandbox-seccomp.json), `SANDBOX_SECCOMP_ENABLED=true` or `SANDBOX_SECCOMP_PROFILE`) and allowlisted `SANDBOX_RUNTIME` (`runc`, `runsc`, `kata-runtime`, `kata`) inside the same execution path.
+- **Digest-pinned runners & verification:** vendored per-language sandbox images are pinned by base digest and download checksum. Offline `dependency-provisioner` populates `/deps:ro`; web bundles run through multi-control Chromium `visual-qc` (with Web Audio, canvas, and WCAG contrast checks) and non-UI bundles run through [`entrypoint_sweep.py`](services/orchestrator/orchestrator/entrypoint_sweep.py). Post-repair equivalence and security-compliance gates fail closed before `COMPLETE`.
+
+Dependency provisioning and provider calls are separate operations. Verify the actual runner, verdict and scope in the mission record.
 
 ## Mission Control Operator Console
 
-Available as both the Windows desktop app and the Compose web console at `http://localhost:3100`. Screenshots below reflect the core Mission Control UI views (captured on `v2.4.0`; `v2.5.0` added the Knowledge Lake Packs console on `/databases`; `v2.6.0` added the **Gap & Live Error Sweep** scorecard, opt-in **Live App Preview** with runtime console drawer alongside **Open Folder** on `/missions/output`, and automatic prior-workspace resume in **Chat**; `v2.7.0` adds Electron OS `safeStorage`/DPAPI vault-key protection & strict URL/scheme containment, full baseline CSP, OWASP LLM/agentic adversarial safety, `@sha256:` digest-pinned Compose with explicit memory caps across all 6 always-on databases + sandbox seccomp/runtime + SLSA provenance, 53-file CI `mypy` + expanded Ruff error-handling rules + WCAG 2.1 AA `@axe-core/playwright` E2E + opt-in release update checker, bounded Mission Control upstream API timeouts, styled CSS live preview, slim ~191 MB Windows installer, and 14 decomposed backend/frontend monoliths behind dynamic façades).
+Available as both the Windows desktop app and the Compose web console at `http://localhost:3100`. Recent releases added:
+
+- **`v2.5.0`:** **Knowledge Lake Packs** management console on `/databases` (stage, preview diff, approve, publish, rollback).
+- **`v2.6.0`:** **Gap & Live Error Sweep** scorecard on `/missions/output`, opt-in token-gated **Live App Preview** (sandboxed iframe without `allow-same-origin`, live runtime console drawer, **Open Folder** action), and automatic prior-workspace resume in **Chat**.
+- **`v2.7.0`:** On-the-fly `esbuild` TS/TSX/JSX bundling with `<style>` CSS import injection & `serveRoot` containment inside Live App Preview; bounded upstream API timeouts with sanitized `504`/`502` responses across 6 API routes; modularized `/chat` & `/missions/detail` pages with unmount cancellation; full baseline CSP; and automated **WCAG 2.1 AA** `@axe-core/playwright` E2E verification across 7 primary routes (`0` serious/critical violations).
+
+Screenshots below were captured on `v2.4.0`.
 
 <table>
   <tr>
@@ -139,7 +161,7 @@ Available as both the Windows desktop app and the Compose web console at `http:/
     </td>
     <td width="50%">
       <img src="docs/screenshots/17-mission-output.png" alt="Mission Output Code Tree and Requirement Receipts">
-      <p align="center"><sub><b>Mission Output</b> (<code>/missions/output</code>) — Multi-file tree, diffs, ZIP/patch/SBOM &amp; Requirement Receipts</sub></p>
+      <p align="center"><sub><b>Mission Output</b> (<code>/missions/output</code>) — Multi-file tree, diffs, ZIP/patch/SBOM, Gap Sweep &amp; Live Preview</sub></p>
     </td>
   </tr>
   <tr>
@@ -174,7 +196,7 @@ Available as both the Windows desktop app and the Compose web console at `http:/
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/11-performance.png" alt="Performance"><p align="center"><sub><b>Performance</b> (<code>/performance</code>) — Delivery rate, latency &amp; spend</sub></p></td>
-    <td width="50%"><img src="docs/screenshots/12-databases.png" alt="Databases"><p align="center"><sub><b>Databases</b> (<code>/databases</code>) — 6-store health &amp; row counts</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/12-databases.png" alt="Databases"><p align="center"><sub><b>Databases</b> (<code>/databases</code>) — 6-store health, row counts &amp; Knowledge Lake Packs</sub></p></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/13-repo-import.png" alt="Repo Import"><p align="center"><sub><b>Repo Import</b> (<code>/repo</code>) — ZIP/folder/Git baseline import</sub></p></td>
@@ -188,9 +210,10 @@ Available as both the Windows desktop app and the Compose web console at `http:/
 
 ## Enterprise Security, Resilience & Topologies
 
-- **Identity and network access.** The base Compose defaults include API-key gateway authentication and a local operator session bypass. Review [Mission Control origin checks](apps/mission-control/proxy.ts) and disable the bypass before configuring shared access. Validate identity, transport and tenant controls in your deployment.
-- **Artifact verification.** Inspect the [exporter](services/orchestrator/orchestrator/deploy_exporter.py) and the exported software bill of materials (SBOM). Signing failures can produce an unsigned export. Require and verify the signature against your trusted key if your policy calls for signed artifacts. CI signing of release files is a separate process.
-- **Deployment readiness.** Check the [operations runbook](docs/OPERATIONS_RUNBOOK.md), [recovery playbook](docs/DEPLOYMENT_DR_PLAYBOOK.md) and [release gate](docs/RELEASE_TRUST_PROMOTION_GATE.md). Retain evidence from your environment and the precise revision evaluated.
+- **Identity, desktop and network access.** Base Compose defaults include API-key gateway authentication and a local operator session bypass protected by loopback `Host` pinning and `Sec-Fetch-Site` DNS-rebinding/CSRF guards ([`proxy.ts`](apps/mission-control/proxy.ts)). Disable the bypass before configuring shared access. Mission Control enforces a full baseline CSP ([`next.config.mjs`](apps/mission-control/next.config.mjs)), strict Electron URL/scheme allowlists, and OS `safeStorage` (DPAPI) vault-key wrapping ([`electron/security.ts`](apps/mission-control/electron/security.ts)).
+- **LLM and agentic AI guardrails.** Outbound prompt scanning ([`llm_safety.py`](services/orchestrator/orchestrator/llm_safety.py)) and API-boundary PII/secret detection ([`shared_runtime/pii_guard.py`](shared_runtime/pii_guard.py)) block/redact modern cloud, repository, and private-key secrets; all `workspace.read`, `workspace.search`, and `research.fetch` outputs are wrapped in `<untrusted_external_content>` with case/whitespace-tolerant delimiter neutralization; and `research.fetch` enforces DNS-pinned SSRF protection.
+- **Supply chain and artifact verification.** All third-party Compose images are `@sha256:` digest-pinned ([`deploy/docker-compose.yaml`](deploy/docker-compose.yaml), enforced by [`test_compose_hardening.py`](tests/services/test_compose_hardening.py)). GitHub Actions workflows pin third-party actions by 40-char SHA, run `pip-audit`, Bandit, Trivy, full-history gitleaks, CodeQL, copyleft license blocking, dual SPDX/CycloneDX SBOMs, and SLSA build provenance (`actions/attest-build-provenance` v4.2.2 in [`release.yml`](.github/workflows/release.yml)). Inspect exported SBOMs from [`deploy_exporter.py`](services/orchestrator/orchestrator/deploy_exporter.py) and verify signatures against your trusted key when required.
+- **Observability and deployment readiness.** Structured JSON logging with `mission_id` and OpenTelemetry `trace_id`/`span_id` correlation ([`structured_logging.py`](shared_runtime/structured_logging.py)) is wired across all 6 services. Check the [operations runbook](docs/OPERATIONS_RUNBOOK.md), [recovery playbook](docs/DEPLOYMENT_DR_PLAYBOOK.md) and [release gate](docs/RELEASE_TRUST_PROMOTION_GATE.md). Retain evidence from your environment and exact revision evaluated.
 
 <details>
 <summary>Source checkout commands</summary>
@@ -205,6 +228,10 @@ Run the following from the repository root after completing setup. Check the [Ma
 | `make sandbox-images` | Build the vendored test runners and browser image. |
 | `python scripts/export_openapi.py --check` | Identify differences between the gateway and orchestrator APIs and their checked-in specifications. |
 | `python scripts/validate_documentation.py` | Check documentation metadata, links and diagram sets. |
+| `python scripts/validate_documentation_facts.py` | Verify docs match release version, 70 roles, protocols, transitions, environment variables and playbooks. |
+| `python scripts/architecture_atlas.py --check` | Confirm the offline architecture atlas is up to date. |
+| `ruff check services shared_runtime tests scripts` | Run Python lint including error-handling rules (`S110`, `S112`, `TRY400`, `PERF102`). |
+| `npm --prefix apps/mission-control run test:e2e` | Run Playwright E2E and WCAG 2.1 AA `@axe-core/playwright` checks. |
 | `python scripts/run_brownfield_benchmark.py --mode offline` | Check fixture integrity without submitting live missions. |
 | `make audit` | Run the repository production review checks. |
 
@@ -218,6 +245,7 @@ Start with the **[numbered master index](docs/MASTER_INDEX.md)** for document id
 
 | Task | Reference |
 |---|---|
+| Browse architecture visually | [Offline architecture atlas](docs/atlas/index.html) |
 | Run a mission | [Operator guide](docs/user/OPERATOR_GUIDE.md) |
 | Contribute or verify changes | [Development guide](docs/engineering-drafts/DEVELOP.md) and [quality gates](docs/TESTING_QUALITY_GATES.md) |
 | Understand a design decision | [Design reconciliation](docs/ADR_DESIGN_RECONCILIATION_2026-08-01.md) |

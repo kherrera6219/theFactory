@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.25.1
+Document version: 2026.12.25.2
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.7.0** · Documentation **2026.12.25.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.7.0** · Documentation **2026.12.25.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -89,7 +89,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.1.4 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.1.5 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02

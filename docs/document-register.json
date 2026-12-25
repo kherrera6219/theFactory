@@ -555,6 +555,14 @@
         "TF-25-002": "1.1.4",
         "TF-25-003": "1.1.3"
       }
+    },
+    {
+      "release": "2026.12.25.2",
+      "application": "2.7.0",
+      "summary": "Refresh all sections of GitHub README for v2.7.0",
+      "changes": {
+        "TF-01-005": "1.1.5"
+      }
     }
   ],
   "documents": {
@@ -655,12 +663,12 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6848f3705a0da15b1083e3ac262b0ee5efbc419e56b2c6b5fbb91d86915392e3",
+      "sha256": "b1ab9134cbc63598b665f1a1d78e3359a34405422e8c9b9f95ed96c91c4b00fe",
       "modified": "2026-12-25"
     },
     "TF-02-001": {

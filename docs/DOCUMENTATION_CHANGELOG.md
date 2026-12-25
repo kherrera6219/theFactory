@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.25.1
+Document version: 2026.12.25.2
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.7.0** · Documentation **2026.12.25.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.7.0** · Documentation **2026.12.25.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.2 · Application 2.7.0
+
+Refresh all sections of GitHub README for v2.7.0
+
+- TF-01-005 · 1.1.5 · theFactory
 
 ## 2026.12.25.1 · Application 2.7.0
 
