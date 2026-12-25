@@ -112,6 +112,7 @@ def test_create_from_git_surfaces_timeout_as_workspace_error(
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=float(kwargs["timeout"]))
 
     monkeypatch.setattr(subprocess, "run", _timeout_run)
+    monkeypatch.setenv("WORKSPACE_GIT_ALLOW_PRIVATE_HOSTS", "true")
 
     with pytest.raises(workspace.WorkspaceError, match="clone.*timed out"):
         workspace.MissionWorkspace.create_from_git(

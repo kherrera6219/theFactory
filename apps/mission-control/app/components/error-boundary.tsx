@@ -2,6 +2,8 @@
 
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 
+import { sanitizeErrorForDisplay } from '../lib/security';
+
 interface Props {
   children?: ReactNode;
   fallback?: ReactNode;
@@ -31,13 +33,18 @@ export class ErrorBoundary extends Component<Props, State> {
       if (this.props.fallback) {
         return this.props.fallback;
       }
+      const safeDetail = sanitizeErrorForDisplay(
+        this.state.error?.message,
+        'Unknown error',
+      );
       return (
         <div className="p-6 bg-slate-900/50 border border-red-900/30 rounded-xl">
           <h3 className="text-sm font-semibold text-red-400">Panel Error</h3>
           <p className="mt-1 text-xs text-slate-400">
-            An error occurred while loading this panel. Detail: {this.state.error?.message || 'Unknown error'}
+            An error occurred while loading this panel. Detail: {safeDetail}
           </p>
           <button
+            type="button"
             onClick={() => this.setState({ hasError: false, error: null })}
             className="mt-3 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 active:bg-slate-900 rounded-lg border border-slate-700/50 transition-colors duration-150"
           >

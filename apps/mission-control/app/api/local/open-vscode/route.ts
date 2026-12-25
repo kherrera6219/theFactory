@@ -10,7 +10,10 @@ import {
   canOpenLocalWindowsShell,
   canOpenVsCode,
   folderExists,
+  OutputFolderValidationError,
   resolveMissionOutputFolder,
+  resolveRealOutputDirectory,
+  type MissionOutputFolder,
 } from "../_lib/output-folders";
 
 export const runtime = "nodejs";
@@ -51,15 +54,17 @@ export async function POST(request: NextRequest) {
   }
   const missionId = readTrimmedString(payload, "missionId");
 
-  let targetPath = "";
+  let folder: MissionOutputFolder;
   try {
-    targetPath = resolveMissionOutputFolder(missionId).targetPath;
+    folder = resolveMissionOutputFolder(missionId);
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Invalid mission id." },
-      { status: 400 },
-    );
+    if (error instanceof OutputFolderValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Failed to resolve mission output folder:", error);
+    return NextResponse.json({ error: "Unable to resolve output folder." }, { status: 500 });
   }
+  const targetPath = folder.targetPath;
 
   if (!folderExists(targetPath)) {
     return NextResponse.json(
@@ -88,37 +93,53 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (/[\r\n\0"&|<>^%!$`]/.test(targetPath)) {
+  const realTargetPath = resolveRealOutputDirectory(folder);
+  if (!realTargetPath) {
     return NextResponse.json(
-      { error: "Unsafe characters in target output folder path.", path: targetPath },
+      { error: "Output folder is not a valid directory.", path: targetPath },
       { status: 400 },
     );
   }
 
-  try {
-    const codeExe = resolveVsCodeExe();
-    const child = codeExe
-      ? spawn(/*turbopackIgnore: true*/ codeExe, [targetPath], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-          shell: false,
-        })
-      : spawn("cmd.exe", ["/d", "/s", "/c", "code", targetPath], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-        });
-    child.unref();
-  } catch (error) {
+  if (/[\r\n\0"&|<>^%!$`()]/.test(realTargetPath)) {
+    return NextResponse.json(
+      { error: "Unsafe characters in target output folder path.", path: realTargetPath },
+      { status: 400 },
+    );
+  }
+
+  const codeExe = resolveVsCodeExe();
+  if (!codeExe) {
     return NextResponse.json(
       {
-        error: error instanceof Error ? error.message : "Unable to open VS Code.",
-        path: targetPath,
+        error: "VS Code executable 'Code.exe' could not be located.",
+        path: realTargetPath,
+      },
+      { status: 409 },
+    );
+  }
+
+  try {
+    const child = spawn(/*turbopackIgnore: true*/ codeExe, [realTargetPath], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      shell: false,
+    });
+    child.on("error", (err) => {
+      console.error("Failed to open VS Code:", err);
+    });
+    child.unref();
+  } catch (error) {
+    console.error("Failed to spawn VS Code:", error);
+    return NextResponse.json(
+      {
+        error: "Unable to open VS Code.",
+        path: realTargetPath,
       },
       { status: 500 },
     );
   }
 
-  return NextResponse.json({ opened: true, path: targetPath });
+  return NextResponse.json({ opened: true, path: realTargetPath });
 }

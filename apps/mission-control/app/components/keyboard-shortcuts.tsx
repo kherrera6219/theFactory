@@ -172,16 +172,20 @@ export function KeyboardShortcuts() {
   return (
     <div
       className="shortcut-sheet-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={dialogTitleId}
+      role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           setOpen(false);
         }
       }}
     >
-      <div ref={dialogRef} className="shortcut-sheet">
+      <div
+        ref={dialogRef}
+        className="shortcut-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={dialogTitleId}
+      >
         <div className="panel-title-row">
           <h2 id={dialogTitleId}>Keyboard Shortcuts</h2>
           <button

@@ -205,8 +205,10 @@ async def _exit_code(case: Case, *, broken: bool) -> tuple[int, str]:
         code = code.replace(*case.bug)
     test_name, test_code = case.tests
     with tempfile.TemporaryDirectory(prefix="hgr-imgcheck-", dir=workspace_root()) as tmp:
-        Path(tmp, name).write_text(code, encoding="utf-8", newline="\n")
-        Path(tmp, test_name).write_text(test_code, encoding="utf-8", newline="\n")
+        await asyncio.to_thread(Path(tmp, name).write_text, code, encoding="utf-8", newline="\n")
+        await asyncio.to_thread(
+            Path(tmp, test_name).write_text, test_code, encoding="utf-8", newline="\n"
+        )
         result = await run_in_sandbox(
             docker_bin="docker",
             workspace_dir=tmp,

@@ -136,4 +136,17 @@ describe("pm feature-contract route", () => {
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("returns 504 on timeout and sanitized 502 on upstream failure", async () => {
+    fetchMock.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+    const timeoutRes = await POST(request({ prompt: "build a snake game" }));
+    expect(timeoutRes.status).toBe(504);
+
+    fetchMock.mockRejectedValueOnce(new Error("connect ECONNREFUSED 10.0.0.9:8100"));
+    const failRes = await POST(request({ prompt: "build a snake game" }));
+    expect(failRes.status).toBe(502);
+    const body = (await failRes.json()) as { detail?: string };
+    expect(body.detail).toBe("PM feature-contract request failed.");
+    expect(body.detail).not.toContain("10.0.0.9");
+  });
 });

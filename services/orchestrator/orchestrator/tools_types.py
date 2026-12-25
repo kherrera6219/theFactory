@@ -180,6 +180,7 @@ def resolve_allowed_native_tools(
     classification = str(data_classification or "TIER_1_INTERNAL").strip().upper()
     allow_hosted_code = classification in _LOW_RISK_CLASSIFICATIONS
     allow_hosted_network = classification not in {
+        "TIER_3_REGULATED",
         "TIER_3_RESTRICTED",
         "RESTRICTED",
         "SECRET",

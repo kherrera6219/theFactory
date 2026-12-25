@@ -6,7 +6,7 @@ import re
 import sys
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 
@@ -463,22 +463,28 @@ async def dispatch_llm_preview(
     if provider == "openai":
         if not gw.OPENAI_API_KEY:
             return None
-        return await gw._openai_builder_preview(
-            payload,
-            model=selected_model or gw.OPENAI_MODEL,
-            reasoning_effort=payload.reasoning_effort or gw.OPENAI_REASONING_EFFORT,
+        return cast(
+            dict[str, Any] | None,
+            await gw._openai_builder_preview(
+                payload,
+                model=selected_model or gw.OPENAI_MODEL,
+                reasoning_effort=payload.reasoning_effort or gw.OPENAI_REASONING_EFFORT,
+            ),
         )
     if provider == "anthropic":
         if not gw.ANTHROPIC_API_KEY:
             return None
-        return await gw._anthropic_builder_preview(
-            payload,
-            model=selected_model or gw.ANTHROPIC_MODEL,
-            thinking_mode=gw.ANTHROPIC_THINKING_MODE,
-            thinking_budget=(
-                payload.thinking_budget
-                if payload.thinking_budget is not None
-                else gw.ANTHROPIC_THINKING_BUDGET_TOKENS
+        return cast(
+            dict[str, Any] | None,
+            await gw._anthropic_builder_preview(
+                payload,
+                model=selected_model or gw.ANTHROPIC_MODEL,
+                thinking_mode=gw.ANTHROPIC_THINKING_MODE,
+                thinking_budget=(
+                    payload.thinking_budget
+                    if payload.thinking_budget is not None
+                    else gw.ANTHROPIC_THINKING_BUDGET_TOKENS
+                ),
             ),
         )
     if provider == "gemini":
@@ -487,14 +493,17 @@ async def dispatch_llm_preview(
         resolved_gemini_model = str(selected_model or gw.GEMINI_MODEL or "").strip()
         if resolved_gemini_model.lower() in {"", "auto", "tiered", "gemini-4-tiered"}:
             resolved_gemini_model = "gemini-4-neon"
-        return await gw._gemini_builder_preview(
-            payload,
-            model=resolved_gemini_model,
-            thinking_budget=(
-                payload.thinking_budget
-                if payload.thinking_budget is not None
-                else gw.GEMINI_THINKING_BUDGET
+        return cast(
+            dict[str, Any] | None,
+            await gw._gemini_builder_preview(
+                payload,
+                model=resolved_gemini_model,
+                thinking_budget=(
+                    payload.thinking_budget
+                    if payload.thinking_budget is not None
+                    else gw.GEMINI_THINKING_BUDGET
+                ),
+                thinking_level=payload.reasoning_effort or gw.GEMINI_THINKING_LEVEL,
             ),
-            thinking_level=payload.reasoning_effort or gw.GEMINI_THINKING_LEVEL,
         )
     return None

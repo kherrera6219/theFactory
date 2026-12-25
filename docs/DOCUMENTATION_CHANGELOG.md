@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.25.2
+Document version: 2026.12.25.3
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.7.0** · Documentation **2026.12.25.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.7.0** · Documentation **2026.12.25.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.3 · Application 2.7.0
+
+Document MILVUS_AUTH_ENABLED, SANDBOX_ALLOW_IMAGE_PULL, and SANDBOX_SECCOMP_ENABLED in ENVIRONMENT.md
+
+- TF-23-003 · 1.0.2 · Environment variable index
 
 ## 2026.12.25.2 · Application 2.7.0
 

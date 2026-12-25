@@ -473,8 +473,16 @@ def test_dependency_status_covers_http_and_redis_failure_paths(monkeypatch) -> N
 
 
 def test_client_identifier_prefers_api_key_then_forwarded_for_then_unknown(monkeypatch) -> None:
+    monkeypatch.setattr(
+        api_gateway_main,
+        "_match_gateway_api_key",
+        lambda key: {"read"} if key == "secret" else None,
+    )
     with_api_key = api_gateway_main._client_identifier(_request({"x-api-key": "secret"}))
     assert with_api_key.startswith("api-key:")
+
+    unrecognized = api_gateway_main._client_identifier(_request({"x-api-key": "bogus"}))
+    assert unrecognized == "ip:127.0.0.1"
 
     monkeypatch.setattr(api_gateway_main, "GATEWAY_TRUST_PROXY_HEADERS", True)
     forwarded = api_gateway_main._client_identifier(
@@ -934,7 +942,7 @@ def test_proxy_helpers_cover_success_and_error_paths(monkeypatch) -> None:
         "AsyncClient",
         lambda *args, **kwargs: _Client(_FakeResponse(500, {"detail": "bad write"})),
     )
-    with pytest.raises(HTTPException, match="bad write"):
+    with pytest.raises(HTTPException, match="orchestrator internal write failed"):
         asyncio.run(api_gateway_main._proxy_post_internal("/missions", json_body={"a": 1}))
 
     monkeypatch.setattr(

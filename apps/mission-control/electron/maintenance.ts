@@ -58,7 +58,12 @@ export function parseArgs(argv: string[]): MaintenanceArgs {
 export type Runner = (args: string[]) => { status: number | null; output: string };
 
 const dockerRunner: Runner = (args) => {
-  const result = spawnSync("docker", args, { encoding: "utf-8", windowsHide: true });
+  const timeout = args[0] === "version" ? 10_000 : 60_000;
+  const result = spawnSync("docker", args, {
+    encoding: "utf-8",
+    windowsHide: true,
+    timeout,
+  });
   return {
     status: result.error ? null : result.status,
     output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(),

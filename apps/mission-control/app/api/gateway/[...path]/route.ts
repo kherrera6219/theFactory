@@ -1,4 +1,5 @@
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { isUpstreamTimeoutError } from "../../../lib/server/upstream-fetch";
 import { getMissionVaultContext, getVaultSecret } from "../../../lib/server/vault";
 
 const DEFAULT_GATEWAY_BASE = "http://127.0.0.1:8100";
@@ -43,6 +44,8 @@ function forwardedHeaders(request: Request): Headers {
   headers.delete("host");
   headers.delete("connection");
   headers.delete("content-length");
+  headers.delete("cookie");
+  headers.delete("x-desktop-auth");
   return headers;
 }
 
@@ -197,12 +200,11 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       headers: responseHeaders,
     });
   } catch (err) {
+    if (request.signal?.aborted) {
+      return new Response(null, { status: 499 });
+    }
     console.error("Gateway proxy request failed:", err);
-    const errName =
-      err && typeof err === "object" && "name" in err ? String((err as { name?: unknown }).name ?? "") : "";
-    const isTimeout =
-      errName === "TimeoutError" || (errName === "AbortError" && !request.signal?.aborted);
-    if (isTimeout) {
+    if (isUpstreamTimeoutError(err)) {
       return Response.json(
         {
           detail: {

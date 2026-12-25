@@ -54,7 +54,7 @@ export function ComparisonReplayPane({ mission }: ComparisonReplayPaneProps) {
             <li
               key={`${cmp.viewport}-${index}`}
               style={{
-                border: "1px solid var(--color-border)",
+                border: "1px solid var(--border)",
                 borderRadius: "var(--radius-sm)",
                 padding: "0.5rem",
                 fontSize: "0.85rem",

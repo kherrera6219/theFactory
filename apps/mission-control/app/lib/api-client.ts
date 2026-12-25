@@ -1,15 +1,12 @@
 import type {
   BuilderPreviewResponse,
   PmFeatureContractResponse,
-  DataClassification,
-  DepthMode,
   GatewayHealth,
   MissionBuildArtifactRecord,
   MissionChainTrace,
   LiveStateStreamEvent,
   MissionEvent,
   MissionRecord,
-  MissionType,
   OperationsAgentIntegrationsSnapshot,
   OperationsAgentsSnapshot,
   OperationsAlertRecord,
@@ -18,7 +15,6 @@ import type {
   OperationsLogicNodeRecord,
   OperationsProjectRecord,
   OperationsSummary,
-  OutputMode,
   PodAssignmentRecord,
   RepoImportResponse,
   RepoReviewResponse,
@@ -127,6 +123,23 @@ function withTimeout(timeoutMs: number): { signal: AbortSignal; cleanup: () => v
     signal: controller.signal,
     cleanup: () => clearTimeout(timeoutId),
   };
+}
+
+async function fetchWithTimeout(
+  input: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<Response> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...requestInit } = init ?? {};
+  const { signal, cleanup } = withTimeout(timeoutMs);
+  try {
+    return await fetch(input, {
+      ...requestInit,
+      cache: requestInit.cache ?? "no-store",
+      signal: requestInit.signal ?? signal,
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 function _extractFactoryUserPayload(detail: unknown): ParsedError | null {
@@ -262,14 +275,48 @@ function isNetworkFetchError(error: unknown): boolean {
   );
 }
 
+function combineAbortSignals(
+  timeoutSignal: AbortSignal,
+  callerSignal?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+  if (!callerSignal) {
+    return { signal: timeoutSignal, cleanup: () => {} };
+  }
+  if (typeof AbortSignal.any === "function") {
+    return {
+      signal: AbortSignal.any([timeoutSignal, callerSignal]),
+      cleanup: () => {},
+    };
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (timeoutSignal.aborted || callerSignal.aborted) {
+    controller.abort();
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  timeoutSignal.addEventListener("abort", onAbort, { once: true });
+  callerSignal.addEventListener("abort", onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      timeoutSignal.removeEventListener("abort", onAbort);
+      callerSignal.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 export async function fetchJson<T>(input: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, ...requestInit } = init ?? {};
-  const { signal, cleanup } = withTimeout(timeoutMs);
+  const { signal: timeoutSignal, cleanup } = withTimeout(timeoutMs);
+  const { signal, cleanup: cleanupCombined } = combineAbortSignals(
+    timeoutSignal,
+    requestInit.signal ?? undefined,
+  );
   try {
     const response = await fetch(input, {
       ...requestInit,
       cache: "no-store",
-      signal: requestInit.signal ?? signal,
+      signal,
       headers: {
         "Content-Type": "application/json",
         ...(requestInit.headers ?? {}),
@@ -303,6 +350,7 @@ export async function fetchJson<T>(input: string, init?: RequestInit & { timeout
     }
     throw error;
   } finally {
+    cleanupCombined();
     cleanup();
   }
 }
@@ -437,15 +485,40 @@ export async function listMissions(limit: number): Promise<MissionRecord[]> {
   return fetchJson<MissionRecord[]>(missionApiUrl(`/v1/missions?limit=${limit}`));
 }
 
-export async function getMission(missionId: string, maxRetries = 3): Promise<MissionRecord> {
+export async function getMission(
+  missionId: string,
+  maxRetries = 3,
+  signal?: AbortSignal,
+): Promise<MissionRecord> {
   let attempt = 0;
   while (true) {
     try {
-      return await fetchJson<MissionRecord>(missionApiUrl(`/v1/missions/${missionId}`));
+      return await fetchJson<MissionRecord>(
+        missionApiUrl(`/v1/missions/${missionId}`),
+        signal ? { signal } : undefined,
+      );
     } catch (error) {
-      if (error instanceof ApiError && error.statusCode === 404 && attempt < maxRetries) {
+      if (
+        !signal?.aborted &&
+        error instanceof ApiError &&
+        error.statusCode === 404 &&
+        attempt < maxRetries
+      ) {
         attempt++;
-        await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }, 500 * attempt);
+          const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        if (signal?.aborted) {
+          throw error;
+        }
         continue;
       }
       throw error;
@@ -453,12 +526,25 @@ export async function getMission(missionId: string, maxRetries = 3): Promise<Mis
   }
 }
 
-export async function getMissionEvents(missionId: string, limit: number): Promise<MissionEvent[]> {
-  return fetchJson<MissionEvent[]>(missionApiUrl(`/v1/missions/${missionId}/events?limit=${limit}`));
+export async function getMissionEvents(
+  missionId: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<MissionEvent[]> {
+  return fetchJson<MissionEvent[]>(
+    missionApiUrl(`/v1/missions/${missionId}/events?limit=${limit}`),
+    signal ? { signal } : undefined,
+  );
 }
 
-export async function getMissionChainTrace(missionId: string): Promise<MissionChainTrace> {
-  return fetchJson<MissionChainTrace>(missionApiUrl(`/v1/missions/${missionId}/chain-trace`), { method: "GET" });
+export async function getMissionChainTrace(
+  missionId: string,
+  signal?: AbortSignal,
+): Promise<MissionChainTrace> {
+  return fetchJson<MissionChainTrace>(
+    missionApiUrl(`/v1/missions/${missionId}/chain-trace`),
+    { method: "GET", ...(signal ? { signal } : {}) },
+  );
 }
 
 export async function getMissionBuildArtifact(
@@ -503,7 +589,7 @@ export async function getMissionOutputFolderStatus(
   missionId: string,
 ): Promise<MissionOutputFolderStatus> {
   const query = new URLSearchParams({ missionId });
-  const response = await fetch(`/api/local/output-folder-status?${query.toString()}`, {
+  const response = await fetchWithTimeout(`/api/local/output-folder-status?${query.toString()}`, {
     method: "GET",
   });
   const payload = (await response.json().catch(() => ({}))) as MissionOutputFolderStatus & {
@@ -518,7 +604,7 @@ export async function getMissionOutputFolderStatus(
 export async function openMissionOutputFolder(
   missionId: string,
 ): Promise<{ opened?: boolean; path?: string; error?: string }> {
-  const response = await fetch("/api/local/open-output-folder", {
+  const response = await fetchWithTimeout("/api/local/open-output-folder", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ missionId }),
@@ -537,7 +623,7 @@ export async function openMissionOutputFolder(
 export async function openMissionOutputInVsCode(
   missionId: string,
 ): Promise<{ opened?: boolean; path?: string; error?: string }> {
-  const response = await fetch("/api/local/open-vscode", {
+  const response = await fetchWithTimeout("/api/local/open-vscode", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ missionId }),
@@ -639,13 +725,19 @@ export async function getOperationsSummary(): Promise<OperationsSummary> {
   return fetchJson<OperationsSummary>(missionApiUrl("/v1/operations/summary"));
 }
 
-export async function getOperationsAgents(params?: OperationsAgentsQuery): Promise<OperationsAgentsSnapshot> {
+export async function getOperationsAgents(
+  params?: OperationsAgentsQuery,
+  signal?: AbortSignal,
+): Promise<OperationsAgentsSnapshot> {
   const searchParams = new URLSearchParams({
     mission_limit: String(params?.missionLimit ?? 1000),
     assignment_limit: String(params?.assignmentLimit ?? 1000),
     event_limit: String(params?.eventLimit ?? 300),
   });
-  return fetchJson<OperationsAgentsSnapshot>(missionApiUrl(`/v1/operations/agents?${searchParams.toString()}`));
+  return fetchJson<OperationsAgentsSnapshot>(
+    missionApiUrl(`/v1/operations/agents?${searchParams.toString()}`),
+    signal ? { signal } : undefined,
+  );
 }
 
 export async function getOperationsAgentIntegrations(): Promise<OperationsAgentIntegrationsSnapshot> {
@@ -656,10 +748,16 @@ export async function listOperationsEvents(limit: number): Promise<MissionEvent[
   return fetchJson<MissionEvent[]>(missionApiUrl(`/v1/operations/events?limit=${limit}`));
 }
 
-export async function listOperationsLogicNodes(params: OperationsLogicNodesQuery): Promise<OperationsLogicNodeRecord[]> {
+export async function listOperationsLogicNodes(
+  params: OperationsLogicNodesQuery,
+  signal?: AbortSignal,
+): Promise<OperationsLogicNodeRecord[]> {
   const searchParams = new URLSearchParams({ limit: String(params.limit) });
   if (params.missionId) searchParams.set("mission_id", params.missionId);
-  return fetchJson<OperationsLogicNodeRecord[]>(missionApiUrl(`/v1/operations/logicnodes?${searchParams.toString()}`));
+  return fetchJson<OperationsLogicNodeRecord[]>(
+    missionApiUrl(`/v1/operations/logicnodes?${searchParams.toString()}`),
+    signal ? { signal } : undefined,
+  );
 }
 
 export async function listOperationsPodAssignments(limit: number): Promise<PodAssignmentRecord[]> {
@@ -707,8 +805,15 @@ export async function pruneAuditTables(retentionDays?: number): Promise<PruneAud
   });
 }
 
-export async function listMissionAuditReports(missionId: string, limit = 50): Promise<OperationsAuditReportRecord[]> {
-  return fetchJson<OperationsAuditReportRecord[]>(missionApiUrl(`/v1/missions/${missionId}/audit-reports?limit=${limit}`));
+export async function listMissionAuditReports(
+  missionId: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<OperationsAuditReportRecord[]> {
+  return fetchJson<OperationsAuditReportRecord[]>(
+    missionApiUrl(`/v1/missions/${missionId}/audit-reports?limit=${limit}`),
+    signal ? { signal } : undefined,
+  );
 }
 
 export async function listMissionAuditEvents(missionId: string, limit = 100): Promise<OperationsAuditEventRecord[]> {
@@ -739,7 +844,10 @@ export async function createBuilderPreview(payload: BuilderPreviewRequest): Prom
   });
 }
 
-export async function createPmFeatureContract(payload: PmFeatureContractRequest): Promise<PmFeatureContractResponse> {
+export async function createPmFeatureContract(
+  payload: PmFeatureContractRequest,
+  signal?: AbortSignal,
+): Promise<PmFeatureContractResponse> {
   const { requestedTargetLanguage, ...rest } = payload as PmFeatureContractRequest & {
     requestedTargetLanguage?: unknown;
   };
@@ -757,6 +865,7 @@ export async function createPmFeatureContract(payload: PmFeatureContractRequest)
   return fetchJson<PmFeatureContractResponse>("/api/pm/feature-contract", {
     method: "POST",
     timeoutMs: 240_000,
+    ...(signal ? { signal } : {}),
     body: JSON.stringify(normalizedPayload),
   });
 }
@@ -881,9 +990,15 @@ export async function verifyReviewApproval(payload: {
   });
 }
 
-export async function getMissionTokenUsage(missionId: string): Promise<LlmUsageSummary | null> {
+export async function getMissionTokenUsage(
+  missionId: string,
+  signal?: AbortSignal,
+): Promise<LlmUsageSummary | null> {
   try {
-    return await fetchJson<LlmUsageSummary>(missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/token-usage`));
+    return await fetchJson<LlmUsageSummary>(
+      missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/token-usage`),
+      signal ? { signal } : undefined,
+    );
   } catch {
     return null;
   }
@@ -1131,7 +1246,7 @@ export type MissionPreviewSession = {
 };
 
 export async function startMissionPreview(missionId: string): Promise<MissionPreviewSession> {
-  const response = await fetch("/api/local/preview", {
+  const response = await fetchWithTimeout("/api/local/preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ missionId }),
@@ -1147,5 +1262,11 @@ export async function startMissionPreview(missionId: string): Promise<MissionPre
 
 export async function stopMissionPreview(missionId: string): Promise<void> {
   const query = new URLSearchParams({ missionId });
-  await fetch(`/api/local/preview?${query.toString()}`, { method: "DELETE" });
+  const response = await fetchWithTimeout(`/api/local/preview?${query.toString()}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error ?? "Unable to stop live app preview.");
+  }
 }

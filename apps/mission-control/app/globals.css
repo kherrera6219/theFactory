@@ -38,6 +38,11 @@
   --space-page-y: 22px;
   --radius-panel: 12px;
   --radius-control: 8px;
+  --radius-full: 9999px;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.8125rem;
+  --text-xl: 1.25rem;
+  --text-3xl: 1.875rem;
 }
 
 * {
@@ -1215,7 +1220,7 @@ dd {
   border-radius: var(--radius-panel);
   padding: 28px;
   background: var(--bg-surface);
-  box-shadow: var(--shadow-panel);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.28);
 }
 
 .standalone-state-panel h1 {
@@ -2053,7 +2058,7 @@ dd {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--bg-subtle);
+  background: var(--bg-elevated);
 }
 
 .mission-progress-meter span {
@@ -2076,7 +2081,7 @@ dd {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 10px;
-  background: var(--surface);
+  background: var(--bg-surface);
 }
 
 .mission-progress-facts dt {
@@ -2136,7 +2141,7 @@ dd {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
-  background: var(--surface);
+  background: var(--bg-surface);
 }
 
 .clarification-card p {
@@ -2211,7 +2216,7 @@ dd {
   padding: 16px;
   border: 1px solid var(--success);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-surface));
 }
 
 .delivery-banner h2 {
@@ -2875,7 +2880,7 @@ dd {
   background: var(--bg-elevated);
   color: var(--ink);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   padding: 8px 12px;
   font-size: 0.78rem;
   line-height: 1.45;
@@ -3002,7 +3007,7 @@ dd {
   padding: 0 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   color: var(--ink-muted);
   font-size: 0.83rem;
   cursor: pointer;
@@ -3407,7 +3412,7 @@ dd {
 }
 
 .contract-edit-modal {
-  background: var(--surface);
+  background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
@@ -3497,7 +3502,7 @@ dd {
   font-weight: 400;
   text-transform: none;
   letter-spacing: 0;
-  color: var(--ink-subtle, var(--ink-muted));
+  color: var(--ink-muted);
 }
 
 .contract-edit-input {
@@ -3774,8 +3779,11 @@ dl.signal-grid {
 }
 
 /* Inline field validation. */
+input.input-invalid,
+textarea.input-invalid,
+select.input-invalid,
 .input-invalid {
-  border-color: var(--danger) !important;
+  border-color: var(--danger);
   box-shadow: 0 0 0 2px var(--danger-bg);
 }
 

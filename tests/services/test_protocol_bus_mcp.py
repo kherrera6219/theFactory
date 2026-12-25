@@ -577,7 +577,7 @@ def test_lifespan_handles_redis_absent_and_close_paths(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -633,7 +633,7 @@ def test_lifespan_handles_sync_close(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -664,7 +664,7 @@ def test_lifespan_handles_aclose(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -816,7 +816,7 @@ def test_protocol_bus_module_import_accepts_explicit_api_key_without_warning(mon
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client

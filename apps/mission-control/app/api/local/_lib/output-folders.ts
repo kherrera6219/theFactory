@@ -1,9 +1,16 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 export const MISSION_ID_PATTERN = /^mission-[a-zA-Z0-9-]+$/;
+
+export class OutputFolderValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OutputFolderValidationError";
+  }
+}
 
 export type OutputFolderFile = {
   path: string;
@@ -35,14 +42,14 @@ export function missionOutputRoot(): string {
 export function resolveMissionOutputFolder(missionId: string): MissionOutputFolder {
   const normalizedMissionId = missionId.trim();
   if (!MISSION_ID_PATTERN.test(normalizedMissionId)) {
-    throw new Error("Invalid mission id.");
+    throw new OutputFolderValidationError("Invalid mission id.");
   }
 
   const outputRoot = missionOutputRoot();
   const targetPath = path.resolve(outputRoot, normalizedMissionId);
   const relative = path.relative(outputRoot, targetPath);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new Error("Output folder is outside the allowed root.");
+    throw new OutputFolderValidationError("Output folder is outside the allowed root.");
   }
 
   return {
@@ -50,6 +57,27 @@ export function resolveMissionOutputFolder(missionId: string): MissionOutputFold
     outputRoot,
     targetPath,
   };
+}
+
+/**
+ * Resolves the canonical realpath of a mission output directory and confirms
+ * it is a directory contained within the realpath'd output root.
+ */
+export function resolveRealOutputDirectory(folder: MissionOutputFolder): string | null {
+  try {
+    const realRoot = realpathSync(folder.outputRoot);
+    const realTarget = realpathSync(folder.targetPath);
+    const relative = path.relative(realRoot, realTarget);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+      return null;
+    }
+    if (!statSync(realTarget).isDirectory()) {
+      return null;
+    }
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 export function folderExists(targetPath: string): boolean {

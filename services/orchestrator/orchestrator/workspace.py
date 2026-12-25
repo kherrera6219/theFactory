@@ -228,7 +228,7 @@ class MissionWorkspace:
         settings: Any = None,
     ) -> MissionWorkspace:
         """Clone a Git repo (hooks disabled) or snapshot a plain local dir onto ``baseline``."""
-        source_str, is_local = _validate_git_source(url_or_path)
+        source_str, is_local = _validate_git_source(url_or_path, allow_file_uri=False)
         if ref and str(ref).strip().startswith("-"):
             raise WorkspaceSecurityError(f"Unsafe git ref starting with '-': {ref!r}")
 

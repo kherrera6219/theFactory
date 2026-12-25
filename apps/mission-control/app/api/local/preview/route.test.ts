@@ -70,18 +70,44 @@ describe("local preview session API & asset serving", () => {
     const statusBody = (await statusRes.json()) as { active: { sessionId: string } | null };
     expect(statusBody.active?.sessionId).toBe(session.sessionId);
 
-    // Asset route serves rewritten index.html with console bridge and CSP
-    const htmlRes = await GET_ASSET(new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`), {
-      params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
-    });
+    // Asset route serves rewritten index.html with console bridge and sandboxed CSP for iframe requests
+    const htmlRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`, {
+        headers: { "sec-fetch-dest": "iframe" },
+      }),
+      {
+        params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
+      },
+    );
     expect(htmlRes.status).toBe(200);
     expect(htmlRes.headers.get("content-type")).toContain("text/html");
-    expect(htmlRes.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    const csp = htmlRes.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("sandbox allow-scripts allow-forms allow-pointer-lock allow-modals;");
+    expect(csp).toContain("frame-ancestors 'self'");
     expect(htmlRes.headers.get("x-frame-options")).toBe("SAMEORIGIN");
     expect(htmlRes.headers.get("access-control-allow-origin")).toBe("*");
     const htmlText = await htmlRes.text();
     expect(htmlText).toContain(`/api/local/preview/${token}/${missionId}/assets/app.js`);
     expect(htmlText).toContain("thefactory-preview");
+
+    // Rejects HTML preview responses when Sec-Fetch-Dest is document or missing
+    const docHtmlRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`, {
+        headers: { "sec-fetch-dest": "document" },
+      }),
+      {
+        params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
+      },
+    );
+    expect(docHtmlRes.status).toBe(403);
+
+    const missingDestHtmlRes = await GET_ASSET(
+      new NextRequest(`http://127.0.0.1:3100${session.entryUrl}`),
+      {
+        params: Promise.resolve({ token, missionId, asset: ["index.html"] }),
+      },
+    );
+    expect(missingDestHtmlRes.status).toBe(403);
 
     // Transpiles & bundles TypeScript modules and CSS imports on the fly via esbuild
     const tsSrcDir = path.join(tempRoot, missionId, "dist", "src");

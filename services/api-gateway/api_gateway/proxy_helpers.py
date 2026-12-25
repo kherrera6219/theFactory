@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import os
 import sys
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -61,7 +61,7 @@ async def dependency_status() -> dict[str, bool]:
 def client_identifier(request: Request) -> str:
     gw = _gw()
     api_key = request.headers.get("x-api-key")
-    if api_key:
+    if api_key and gw._match_gateway_api_key(api_key) is not None:
         # HMAC-SHA256 is intentional here: this is a rate-limit bucket key, not password storage.
         # Fast, deterministic, keyed hashing is required — bcrypt/argon2 would break rate limiting
         # (non-deterministic salts) and add unacceptable per-request latency.
@@ -129,8 +129,8 @@ def create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
             client_key=gw.INTERNAL_MTLS_CLIENT_KEY,
         )
         if ctx:
-            return gw.httpx.AsyncClient(timeout=timeout, verify=ctx)
-    return gw.httpx.AsyncClient(timeout=timeout)
+            return cast(httpx.AsyncClient, gw.httpx.AsyncClient(timeout=timeout, verify=ctx))
+    return cast(httpx.AsyncClient, gw.httpx.AsyncClient(timeout=timeout))
 
 
 def is_internal_object_store_url(location: str) -> bool:
@@ -178,6 +178,15 @@ def extract_upstream_detail(
     return fallback
 
 
+def _safe_response_json(response: Any, *, path: str) -> Any:
+    gw = _gw()
+    try:
+        return response.json()
+    except (ValueError, TypeError) as exc:
+        gw.LOGGER.warning("orchestrator returned invalid JSON for %s: %s", path, exc)
+        raise HTTPException(status_code=502, detail="orchestrator returned invalid JSON") from exc
+
+
 async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
     gw = _gw()
     internal_key = gw._require_internal_service_api_key()
@@ -189,6 +198,9 @@ async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None)
                 params=params,
                 headers={"x-api-key": internal_key},
             )
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("orchestrator internal query timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
@@ -220,6 +232,9 @@ async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None)
             try:
                 async with gw._create_internal_client(timeout=proxy_timeout) as client:
                     obj_resp = await client.get(location, follow_redirects=False)
+            except gw.httpx.TimeoutException as exc:
+                gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
+                raise HTTPException(status_code=504, detail="object store timed out") from exc
             except gw.httpx.RequestError as exc:
                 gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
                 raise HTTPException(status_code=502, detail="object store unavailable") from exc
@@ -248,7 +263,7 @@ async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None)
         )
     if hasattr(response, "content") and not response.content:
         return Response(status_code=response.status_code)
-    return response.json()
+    return _safe_response_json(response, path=path)
 
 
 async def proxy_post_internal(
@@ -274,6 +289,9 @@ async def proxy_post_internal(
                 params=params,
                 headers=headers,
             )
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("orchestrator internal mutation timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator internal mutation failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
@@ -284,12 +302,16 @@ async def proxy_post_internal(
             status_code=response.status_code,
             detail=gw._extract_upstream_detail(response, "orchestrator rejected request"),
         )
-    if response.status_code >= 400:
+    if response.status_code >= 500:
         raise HTTPException(
             status_code=502,
-            detail=gw._extract_upstream_detail(response, "orchestrator internal write failed"),
+            detail=gw._extract_upstream_detail(
+                response,
+                "orchestrator internal write failed",
+                structured_only=True,
+            ),
         )
-    return response.json()
+    return _safe_response_json(response, path=path)
 
 
 async def proxy_patch_internal(
@@ -309,6 +331,9 @@ async def proxy_patch_internal(
                 params=params,
                 headers={"x-api-key": internal_key},
             )
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("orchestrator internal patch timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator internal patch failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
@@ -319,9 +344,13 @@ async def proxy_patch_internal(
             status_code=response.status_code,
             detail=gw._extract_upstream_detail(response, "orchestrator rejected request"),
         )
-    if response.status_code >= 400:
+    if response.status_code >= 500:
         raise HTTPException(
             status_code=502,
-            detail=gw._extract_upstream_detail(response, "orchestrator internal write failed"),
+            detail=gw._extract_upstream_detail(
+                response,
+                "orchestrator internal write failed",
+                structured_only=True,
+            ),
         )
-    return response.json()
+    return _safe_response_json(response, path=path)

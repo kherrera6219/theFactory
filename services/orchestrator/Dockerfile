@@ -40,11 +40,10 @@ COPY services/pod-worker/pod_worker /app/pod_worker
 # an unreachable branch alive is a bad trade; the path now reports honestly that
 # compose is unavailable. Track the CLI's own major rather than pinning old --
 # 27-cli was two majors behind the daemon it talks to.
-# docker:29-cli 29.7.2 is still built with Go 1.26.5. Official CLI images
-# have not published a 1.26.6 rebuild yet (fixed versions: 1.25.13 / 1.26.6).
-# Track the floating 29-cli tag so the next upstream rebuild is picked up
-# automatically; do not vendor a second docker binary.
-COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+# Pinned by multi-arch index digest (docker:29-cli 29.10.2-cli). Update this
+# digest intentionally when upgrading to a newer Go/CLI rebuild; do not vendor
+# a second docker binary.
+COPY --from=docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 /usr/local/bin/docker /usr/local/bin/docker
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates liblzma5 nodejs npm \
     && apt-get upgrade -y --no-install-recommends ca-certificates liblzma5 \

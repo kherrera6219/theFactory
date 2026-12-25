@@ -5,6 +5,7 @@ import {
   canOpenLocalWindowsShell,
   canOpenVsCode,
   folderExists,
+  OutputFolderValidationError,
   resolveMissionOutputFolder,
   summarizeFolderFiles,
 } from "../_lib/output-folders";
@@ -36,9 +37,10 @@ export async function GET(request: NextRequest) {
       canOpenVsCode: exists && canOpenVsCode(),
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unable to read output folder status." },
-      { status: 400 },
-    );
+    if (error instanceof OutputFolderValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Failed to read output folder status:", error);
+    return NextResponse.json({ error: "Unable to read output folder status." }, { status: 500 });
   }
 }

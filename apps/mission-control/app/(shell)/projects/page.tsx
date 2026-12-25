@@ -227,7 +227,8 @@ export default function ProjectsPage() {
             {error} Project signals are derived from mission metadata and will populate when the runtime is live.
           </SystemMessage>
         )}
-        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project portfolio table">
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable). */}
+        <div className="table-wrap" role="region" tabIndex={0} aria-label="Scrollable project portfolio table">
           <table className="data-table">
             <caption className="sr-only">
               Project catalog with source, status, mission counts, and last update timestamp.
@@ -293,7 +294,8 @@ export default function ProjectsPage() {
             Showing the latest {auditEvents.length} recorded agent actions for <strong>{selectedProject.project_id}</strong>.
           </p>
         )}
-        <div className="table-wrap" tabIndex={0} aria-label="Scrollable project audit table">
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable). */}
+        <div className="table-wrap" role="region" tabIndex={0} aria-label="Scrollable project audit table">
           <table className="data-table">
             <caption className="sr-only">
               Project audit log with event type, mission, agent, service, tool, and timing details.
@@ -473,7 +475,7 @@ export default function ProjectsPage() {
                           <div><strong>Code plan:</strong> {summary.codeLabel}</div>
                           <div>
                             <strong>Data plan:</strong>{" "}
-                            <span style={!summary.dataReversible ? { color: "var(--critical, #f87171)" } : undefined}>
+                            <span style={!summary.dataReversible ? { color: "var(--danger)" } : undefined}>
                               {summary.dataLabel}
                             </span>
                           </div>

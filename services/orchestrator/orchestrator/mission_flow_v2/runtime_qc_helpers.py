@@ -497,7 +497,12 @@ async def _run_post_qc_sweeps_and_gap_analysis(
             if isinstance(entry_sweep, dict) and str(entry_sweep.get("verdict") or "").upper() != "SKIPPED":
                 metadata["entrypoint_sweep_report"] = entry_sweep
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("non-UI entrypoint sweep failed for %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "non-UI entrypoint sweep failed for %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
 
     try:
         from ..file_tree import parse_file_tree
@@ -573,7 +578,12 @@ async def _run_post_qc_sweeps_and_gap_analysis(
                     target_language=target_language,
                 )
             except Exception as exc:  # noqa: BLE001
-                LOGGER.warning("gap/sweep repair failed for %s: %s", mission.mission_id, exc)
+                LOGGER.warning(
+                    "gap/sweep repair failed for %s: %s",
+                    mission.mission_id,
+                    exc,
+                    exc_info=True,
+                )
                 gap_repaired = None
             finally:
                 current_phase_category.reset(gap_tok)
@@ -672,6 +682,26 @@ async def _run_post_qc_sweeps_and_gap_analysis(
             },
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("post-build gap analysis failed for %s: %s", mission.mission_id, exc)
+        LOGGER.warning(
+            "post-build gap analysis failed for %s: %s",
+            mission.mission_id,
+            exc,
+            exc_info=True,
+        )
+        metadata["gap_analysis_report"] = {
+            "schema_version": "gap_analysis_report.v1",
+            "mission_id": mission.mission_id,
+            "verdict": "ERROR",
+            "passed": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "counts": {
+                "blocking": 0,
+                "warnings": 0,
+                "truncation": 0,
+                "cross_slice_wiring": 0,
+            },
+            "blocking_gaps": [],
+            "repair_target_files": [],
+        }
 
     return generated_output, execution

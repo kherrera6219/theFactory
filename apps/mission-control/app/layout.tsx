@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+
+import { DialogProvider } from "./components/dialog-provider";
 
 const displayFont = Inter({
   subsets: ["latin"],
@@ -26,33 +29,15 @@ type RootLayoutProps = {
   children: ReactNode;
 };
 
-import { DialogProvider } from "./components/dialog-provider";
-
-export default function RootLayout({ children }: RootLayoutProps) {
-  const isProd = process.env.NODE_ENV === "production";
-  const scriptSrc = isProd ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
-  const cspContent = [
-    "default-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
-    scriptSrc,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*",
-    "object-src 'none'",
-    "base-uri 'self'",
-    // frame-ancestors is ignored (and logged as an error on every page) in a
-    // <meta> CSP; next.config.mjs sends it as a real header instead.
-  ].join("; ") + ";";
+export default async function RootLayout({ children }: RootLayoutProps) {
+  // Reading the per-request nonce header opts HTML responses into dynamic SSR
+  // so Next.js stamps internal hydration scripts with the matching CSP nonce
+  // emitted by proxy.ts (both web and Electron standalone deployments).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html lang="en">
-      <head>
-        {/* CSP for standalone/Electron builds. */}
-        <meta
-          httpEquiv="Content-Security-Policy"
-          content={cspContent}
-        />
-
-      </head>
+    <html lang="en" data-csp-nonce={nonce ? "active" : undefined}>
+      <head />
       <body className={`${displayFont.variable} ${monoFont.variable}`}>
         <a className="skip-link" href="#main-content">
           Skip to main content

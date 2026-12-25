@@ -170,10 +170,17 @@ async def _tool_knowledge_search(
             top_k=top_k,
             hybrid=True,
         )
+    payload_json = json.dumps(
+        {"language": language, "query": query, "results": hits}, indent=2
+    )
     return ToolResult(
         call_id,
         "knowledge.search",
-        json.dumps({"language": language, "query": query, "results": hits}, indent=2),
+        wrap_untrusted_content(
+            payload_json,
+            source=f"knowledge.search:{language}:{query[:40]}",
+            kind="knowledge_lake",
+        ),
         output_data={"results": hits},
     )
 
@@ -268,12 +275,29 @@ async def _tool_research_fetch(
                 trust_env=False,
                 transport=transport,
             ) as client:
-                resp = await client.get(
-                    url, headers={"User-Agent": "theFactory-AgentHarness/1.0"}
-                )
-            status = int(resp.status_code)
-            ctype = str(resp.headers.get("content-type") or "text/plain")
-            text = resp.text[:_MAX_FETCH_BYTES]
+                async with client.stream(
+                    "GET",
+                    url,
+                    headers={"User-Agent": "theFactory-AgentHarness/1.0"},
+                ) as resp:
+                    status = int(resp.status_code)
+                    ctype = str(resp.headers.get("content-type") or "text/plain")
+                    if status < 400:
+                        chunks: list[bytes] = []
+                        total = 0
+                        async for chunk in resp.aiter_bytes():
+                            remaining = _MAX_FETCH_BYTES - total
+                            if remaining <= 0:
+                                break
+                            chunks.append(chunk[:remaining])
+                            total += min(len(chunk), remaining)
+                            if total >= _MAX_FETCH_BYTES:
+                                break
+                        text = b"".join(chunks).decode(
+                            resp.encoding or "utf-8", errors="replace"
+                        )
+                    else:
+                        text = ""
         except Exception as exc:
             return ToolResult(
                 call_id, "research.fetch", f"Fetch failed for {url}: {exc}", is_error=True

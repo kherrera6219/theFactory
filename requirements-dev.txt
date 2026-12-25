@@ -9,3 +9,4 @@ jsonschema==4.26.0
 ruff==0.17.8
 bandit==1.9.4
 defusedxml==0.7.1
+mypy==2.4.0

@@ -254,7 +254,10 @@ export function CommandPalette() {
     return [...pageResults, ...missionResults, ...agentResults, ...nodeResults];
   }, [debouncedQuery, missions, agents, logicNodes, navItems]);
 
-  const allItems: PaletteItem[] = isSearching ? searchItems : [...navItems, ...actionItems];
+  const allItems: PaletteItem[] = useMemo(
+    () => (isSearching ? searchItems : [...navItems, ...actionItems]),
+    [isSearching, searchItems, navItems, actionItems],
+  );
 
   // Group items for rendering.
   const grouped: [string, PaletteItem[]][] = useMemo(() => {
@@ -298,26 +301,26 @@ export function CommandPalette() {
   return (
     <div
       className="cmd-palette-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command palette"
+      role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="cmd-palette">
+      <div className="cmd-palette" role="dialog" aria-modal="true" aria-label="Command palette">
         {/* Search input */}
         <div className="cmd-palette-input-wrap">
           <span className="cmd-palette-icon" aria-hidden="true">⌕</span>
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
             className="cmd-palette-input"
             placeholder={isSearching ? "Search missions, agents, logic nodes…" : "Type to search, or pick a page below…"}
             value={query}
             autoComplete="off"
             spellCheck={false}
             aria-label="Command palette search"
+            aria-autocomplete="list"
             aria-expanded="true"
             aria-controls="cmd-palette-list"
             aria-activedescendant={allItems[activeIndex] ? `cmd-item-${allItems[activeIndex].id}` : undefined}

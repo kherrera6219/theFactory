@@ -211,7 +211,7 @@ def resolve_mutation_forward_headers(
 
 def require_internal_service_api_key() -> str:
     gw = _gw()
-    configured_key = gw.INTERNAL_SERVICE_API_KEY.strip()
+    configured_key = str(gw.INTERNAL_SERVICE_API_KEY).strip()
     if configured_key:
         return configured_key
 

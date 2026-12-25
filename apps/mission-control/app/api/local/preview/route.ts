@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { OutputFolderValidationError } from "../_lib/output-folders";
 import {
   getActivePreviewSessionForMission,
   inspectMissionPreviewTarget,
@@ -44,10 +45,11 @@ export async function GET(request: NextRequest) {
       active: active ? serializeSession(active) : null,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Invalid mission id." },
-      { status: 400 },
-    );
+    if (error instanceof OutputFolderValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Failed to inspect preview target:", error);
+    return NextResponse.json({ error: "Unable to inspect preview target." }, { status: 500 });
   }
 }
 
@@ -77,10 +79,11 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json(serializeSession(session));
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unable to start preview." },
-      { status: 400 },
-    );
+    if (error instanceof OutputFolderValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Failed to start preview session:", error);
+    return NextResponse.json({ error: "Unable to start preview." }, { status: 500 });
   }
 }
 

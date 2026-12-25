@@ -796,9 +796,11 @@ async def evaluate_preservation_gate(
         short_id = test_id.split("::")[-1]
         if short_id in allowed_set:
             continue
-        if test_id in now_failed or short_id in now_failed:
-            regressed.append(test_id)
-        elif result.exit_code != 0 and test_id not in now_passed:
+        if (
+            test_id in now_failed
+            or short_id in now_failed
+            or (result.exit_code != 0 and test_id not in now_passed)
+        ):
             regressed.append(test_id)
 
     # Also treat brand-new failures unrelated to pre_existing baseline failures when baseline had tests.

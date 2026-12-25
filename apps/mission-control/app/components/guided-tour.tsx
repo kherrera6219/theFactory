@@ -188,7 +188,24 @@ export function GuidedTour() {
     }
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        localStorage.setItem(TOUR_KEY, "1");
+        setVisible(false);
+      } else if (e.key === "ArrowRight" || (e.key === "Enter" && e.target === cardRef.current)) {
+        setStepIndex((i) => {
+          if (i < STEPS.length - 1) return i + 1;
+          localStorage.setItem(TOUR_KEY, "1");
+          setVisible(false);
+          return i;
+        });
+      } else if (e.key === "ArrowLeft") {
+        setStepIndex((i) => (i > 0 ? i - 1 : i));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       previouslyFocused?.focus();
     };
   }, [visible]);
@@ -210,17 +227,10 @@ export function GuidedTour() {
     if (stepIndex > 0) setStepIndex((i) => i - 1);
   }
 
-  function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Escape") dismiss();
-    if (e.key === "ArrowRight" || e.key === "Enter") next();
-    if (e.key === "ArrowLeft") prev();
-  }
-
   if (!visible || !cardPos) return null;
 
   const step = STEPS[stepIndex];
   const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 900;
 
   // Spotlight: four strips surrounding the target (or full-screen if no target).
   const r = targetRect ?? { top: 0, left: 0, right: vw, bottom: 0, width: vw, height: 0 };
@@ -242,7 +252,6 @@ export function GuidedTour() {
         aria-modal="false"
         aria-label={`Guided tour step ${stepIndex + 1} of ${STEPS.length}`}
         style={{ top: cardPos.top, left: cardPos.left }}
-        onKeyDown={handleKeyDown}
         tabIndex={-1}
       >
         <p className="tour-card-step">

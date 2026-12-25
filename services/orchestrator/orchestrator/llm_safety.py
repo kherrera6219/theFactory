@@ -24,6 +24,14 @@ _OUTBOUND_BLOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("jwt_token",        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
     ("github_token_ghp", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
     ("github_pat",       re.compile(r"github_pat_[A-Za-z0-9_]{20,}", re.IGNORECASE)),
+    ("secret_kv_pair",   re.compile(
+        r"(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*[\"']?[^\s\"']{12,}",
+        re.IGNORECASE,
+    )),
+    ("hex_secret_64",    re.compile(
+        r"(?:secret|private[_-]?key|admin[_-]?key|master[_-]?key)\s*[:=]\s*[\"']?[0-9a-f]{64}\b",
+        re.IGNORECASE,
+    )),
     ("ssn_pattern",      re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("visa_card",        re.compile(r"\b4[0-9]{12}(?:[0-9]{3})?\b")),
     ("mastercard",       re.compile(r"\b5[1-5][0-9]{14}\b")),

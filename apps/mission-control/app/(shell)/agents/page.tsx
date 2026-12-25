@@ -206,7 +206,7 @@ export default function AgentsPage() {
     setAgentLogScrollTop(0);
   }, [selectedAgent?.agent_id, logLevel]);
 
-  const agents = snapshot?.agents ?? [];
+  const agents = useMemo(() => snapshot?.agents ?? [], [snapshot?.agents]);
 
   const tiers = useMemo(() => {
     const discovered = new Set<string>();

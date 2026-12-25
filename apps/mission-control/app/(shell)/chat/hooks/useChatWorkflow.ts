@@ -76,19 +76,25 @@ export function useChatWorkflow({
 }: UseChatWorkflowParams) {
   const router = useRouter();
   const mountedRef = useRef(true);
+  const thinkingRef = useRef(false);
+  const pmAbortRef = useRef<AbortController | null>(null);
   const [thinking, setThinking] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      thinkingRef.current = false;
+      pmAbortRef.current?.abort();
+      pmAbortRef.current = null;
     };
   }, []);
 
   const submitQcBlockerDecision = useCallback(
     async (operatorDecision: string, selectedOptions: Record<string, string> = {}) => {
-      if (!qcBlockerContext) return;
+      if (!qcBlockerContext || thinkingRef.current) return;
       const targetMissionId = qcBlockerContext.missionId;
+      thinkingRef.current = true;
       setError(null);
       setThinking(true);
       const timestamp = new Date().toISOString();
@@ -124,6 +130,7 @@ export function useChatWorkflow({
         );
         setError(msg);
       } finally {
+        thinkingRef.current = false;
         if (mountedRef.current) {
           setThinking(false);
         }
@@ -142,6 +149,7 @@ export function useChatWorkflow({
 
   const sendMessage = useCallback(
     async (messageOverride?: string) => {
+      if (thinkingRef.current) return;
       const normalized = sanitizeUserText(messageOverride ?? input);
       if (normalized.length < 3) {
         setError("Enter at least 3 characters to continue.");
@@ -152,6 +160,10 @@ export function useChatWorkflow({
         return;
       }
 
+      thinkingRef.current = true;
+      pmAbortRef.current?.abort();
+      const abortController = new AbortController();
+      pmAbortRef.current = abortController;
       setError(null);
       setClarificationPrompt(null);
       setThinking(true);
@@ -174,7 +186,7 @@ export function useChatWorkflow({
       try {
         const sourceCode =
           repoImportRef.current?.source_code || (await readFilesAsText(files));
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || abortController.signal.aborted) return;
         const detected = detectLanguages(files);
         const conversationContext = buildPmConversationContext({
           messages,
@@ -191,23 +203,26 @@ export function useChatWorkflow({
         let pendingStructuredQuestions: NonNullable<ClarificationPrompt["structured"]> = [];
         let pmPreviewError: unknown = null;
         try {
-          const pmPreview = await createPmFeatureContract({
-            prompt: normalized,
-            mission_type:
-              preferredOfficialType ??
-              (repoImportRef.current
-                ? officialMissionTypeFromIntent(normalized)
-                : undefined),
-            workspace_id: repoImportRef.current?.repository.workspace_id ?? undefined,
-            conversation_context: conversationContext,
-            user_intent: conversationContext.user_intent,
-            source_code: sourceCode || undefined,
-            requestedTargetLanguage: inferRequestedTargetLanguage({
-              prompt: launchPrompt,
-              filePaths: files.map((file) => file.name),
-            }),
-          });
-          if (!mountedRef.current) return;
+          const pmPreview = await createPmFeatureContract(
+            {
+              prompt: normalized,
+              mission_type:
+                preferredOfficialType ??
+                (repoImportRef.current
+                  ? officialMissionTypeFromIntent(normalized)
+                  : undefined),
+              workspace_id: repoImportRef.current?.repository.workspace_id ?? undefined,
+              conversation_context: conversationContext,
+              user_intent: conversationContext.user_intent,
+              source_code: sourceCode || undefined,
+              requestedTargetLanguage: inferRequestedTargetLanguage({
+                prompt: launchPrompt,
+                filePaths: files.map((file) => file.name),
+              }),
+            },
+            abortController.signal,
+          );
+          if (!mountedRef.current || abortController.signal.aborted) return;
           const featureContract = pmPreview.feature_contract;
           const clarifyingQuestions = featureContract.clarifying_questions ?? [];
           pendingClarifyingQuestions = clarifyingQuestions;
@@ -303,6 +318,9 @@ export function useChatWorkflow({
             userIntent: conversationContext.user_intent,
           };
         } catch (contractError) {
+          if (abortController.signal.aborted) {
+            return;
+          }
           // Do not substitute a Builder preview dressed up as a contract: it is a
           // different system, has no SOW, and hid the real failure (usually a
           // timeout). Say what happened; the message stays in the box to retry.
@@ -313,7 +331,7 @@ export function useChatWorkflow({
           );
         }
 
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || abortController.signal.aborted) return;
         setMessages((current) => [
           ...current,
           {
@@ -335,7 +353,7 @@ export function useChatWorkflow({
         setContract(generatedContract);
         setInput("");
       } catch (requestError) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || abortController.signal.aborted) return;
         const rawMessage =
           requestError instanceof Error
             ? requestError.message
@@ -352,6 +370,10 @@ export function useChatWorkflow({
         ]);
         setError(message);
       } finally {
+        if (pmAbortRef.current === abortController) {
+          pmAbortRef.current = null;
+          thinkingRef.current = false;
+        }
         if (mountedRef.current) {
           setThinking(false);
         }

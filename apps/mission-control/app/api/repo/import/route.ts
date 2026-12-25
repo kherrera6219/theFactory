@@ -94,6 +94,45 @@ function optionalNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+const ALLOWED_GIT_SCHEMES = new Set(["https:", "http:", "ssh:", "git:"]);
+
+function validateWorkspaceSource(localPath: string, gitUrl: string): string | null {
+  if (gitUrl) {
+    if (/[\r\n\0]/.test(gitUrl) || gitUrl.startsWith("-")) {
+      return "git_url contains unsupported characters.";
+    }
+    if (/^file:/i.test(gitUrl) || /^ext:/i.test(gitUrl)) {
+      return "file:// and ext:: git URLs are not allowed.";
+    }
+    if (gitUrl.includes("://")) {
+      let parsed: URL;
+      try {
+        parsed = new URL(gitUrl);
+      } catch {
+        return "git_url is not a valid URL.";
+      }
+      if (!ALLOWED_GIT_SCHEMES.has(parsed.protocol.toLowerCase())) {
+        return `Unsupported git_url protocol: ${parsed.protocol}`;
+      }
+    }
+  }
+  if (localPath) {
+    if (
+      /[\r\n\0]/.test(localPath) ||
+      localPath.startsWith("-") ||
+      localPath.startsWith("\\\\") ||
+      localPath.startsWith("//")
+    ) {
+      return "local_path is not allowed.";
+    }
+    const segments = localPath.split(/[/\\]+/);
+    if (segments.some((seg) => seg === "..")) {
+      return "local_path must not contain parent directory traversal.";
+    }
+  }
+  return null;
+}
+
 async function createBackendWorkspace(
   payload: Record<string, unknown>,
 ): Promise<{ status: number; data: Record<string, unknown> }> {
@@ -148,6 +187,10 @@ export async function POST(request: Request) {
     if (!localPath && !gitUrl) {
       return badRequest("local_path or git_url is required for JSON workspace import.");
     }
+    const sourceError = validateWorkspaceSource(localPath, gitUrl);
+    if (sourceError) {
+      return badRequest(sourceError);
+    }
     const normalizedSubdirectory = normalizeSubdirectory(optionalString(body.subdirectory) || "/");
     if (normalizedSubdirectory.length > 250) {
       return badRequest("subdirectory path is too long.");
@@ -189,6 +232,10 @@ export async function POST(request: Request) {
   const gitUrl = formString(formData, "git_url");
   if (!isUploadedArchive(archive)) {
     if (localPath || gitUrl) {
+      const sourceError = validateWorkspaceSource(localPath, gitUrl);
+      if (sourceError) {
+        return badRequest(sourceError);
+      }
       const normalizedSubdirectory = normalizeSubdirectory(formString(formData, "subdirectory") || "/");
       if (normalizedSubdirectory.length > 250) {
         return badRequest("subdirectory path is too long.");

@@ -1196,7 +1196,7 @@ def test_ensure_runtime_ready_success(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True) -> FakeRedis:
+        def from_url(url: str, decode_responses: bool = True, **_kwargs) -> FakeRedis:
             return redis_client
 
     monkeypatch.setattr(runtime, "redis", RedisModule)

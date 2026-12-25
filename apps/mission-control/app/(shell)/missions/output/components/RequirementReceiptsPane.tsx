@@ -22,14 +22,14 @@ const TONE_COLOR: Record<GateTone, string> = {
   healthy: '#22c55e',
   warning: '#eab308',
   critical: '#ef4444',
-  neutral: 'var(--color-text-muted)',
+  neutral: 'var(--ink-muted)',
 };
 
 const STATUS_BADGE: Record<ReceiptStatus, { label: string; color: string }> = {
   verified: { label: 'Verified', color: '#22c55e' },
   failed: { label: 'Failed', color: '#ef4444' },
   blocked: { label: 'Blocked', color: '#eab308' },
-  unverified: { label: 'Unverified', color: 'var(--color-text-muted)' },
+  unverified: { label: 'Unverified', color: 'var(--ink-muted)' },
 };
 
 interface VisualAudioSummary {
@@ -104,7 +104,7 @@ function verdictColor(verdict: string | null): string {
     case 'MISSING':
       return '#ef4444';
     default:
-      return 'var(--color-text-muted)';
+      return 'var(--ink-muted)';
   }
 }
 
@@ -166,8 +166,8 @@ export function RequirementReceiptsPane({
         aria-label="Requirement receipts"
         data-testid="requirement-receipts-pane"
         style={{
-          background: 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
           borderRadius: 'var(--radius-md)',
           overflow: 'hidden',
         }}
@@ -175,18 +175,18 @@ export function RequirementReceiptsPane({
         <div
           style={{
             padding: '0.5rem 0.75rem',
-            borderBottom: '1px solid var(--color-border)',
-            background: 'var(--color-surface-offset)',
+            borderBottom: '1px solid var(--border)',
+            background: 'var(--bg-elevated)',
             fontSize: 'var(--text-xs)',
             fontWeight: 600,
             textTransform: 'uppercase',
             letterSpacing: '0.05em',
-            color: 'var(--color-text-muted)',
+            color: 'var(--ink-muted)',
           }}
         >
           Requirement Receipts
         </div>
-        <p style={{ padding: '0.75rem', margin: 0, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+        <p style={{ padding: '0.75rem', margin: 0, fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
           Loading requirement receipts...
         </p>
       </section>
@@ -198,8 +198,8 @@ export function RequirementReceiptsPane({
       aria-label="Requirement receipts"
       data-testid="requirement-receipts-pane"
       style={{
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
       }}
@@ -207,13 +207,13 @@ export function RequirementReceiptsPane({
       <div
         style={{
           padding: '0.5rem 0.75rem',
-          borderBottom: '1px solid var(--color-border)',
-          background: 'var(--color-surface-offset)',
+          borderBottom: '1px solid var(--border)',
+          background: 'var(--bg-elevated)',
           fontSize: 'var(--text-xs)',
           fontWeight: 600,
           textTransform: 'uppercase',
           letterSpacing: '0.05em',
-          color: 'var(--color-text-muted)',
+          color: 'var(--ink-muted)',
         }}
       >
         Requirement Receipts
@@ -222,7 +222,7 @@ export function RequirementReceiptsPane({
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.75rem' }}>
           <span
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: '999px',
               padding: '0.15rem 0.5rem',
               color: TONE_COLOR[receipts.gates.runtimeQc.tone],
@@ -232,7 +232,7 @@ export function RequirementReceiptsPane({
           </span>
           <span
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: '999px',
               padding: '0.15rem 0.5rem',
               color: TONE_COLOR[receipts.gates.preservation.tone],
@@ -242,7 +242,7 @@ export function RequirementReceiptsPane({
           </span>
           <span
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: '999px',
               padding: '0.15rem 0.5rem',
               color: TONE_COLOR[receipts.gates.behavioural.tone],
@@ -253,7 +253,7 @@ export function RequirementReceiptsPane({
         </div>
 
         {receipts.items.length === 0 ? (
-          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
             No formal SOW requirements attached to this mission.
           </p>
         ) : (
@@ -273,7 +273,7 @@ export function RequirementReceiptsPane({
                 <li
                   key={item.id}
                   style={{
-                    border: '1px solid var(--color-border)',
+                    border: '1px solid var(--border)',
                     borderRadius: 'var(--radius-sm)',
                     padding: '0.45rem 0.55rem',
                     fontSize: '0.78rem',
@@ -296,7 +296,7 @@ export function RequirementReceiptsPane({
                       {badge.label}
                     </span>
                   </div>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', overflowWrap: 'anywhere' }}>
+                  <span style={{ fontSize: '0.72rem', color: 'var(--ink-muted)', overflowWrap: 'anywhere' }}>
                     {item.evidence}
                   </span>
                 </li>
@@ -309,10 +309,10 @@ export function RequirementReceiptsPane({
           <div
             data-testid="visual-audio-qc-card"
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: 'var(--radius-sm)',
               padding: '0.55rem 0.65rem',
-              background: 'var(--color-surface-offset)',
+              background: 'var(--bg-elevated)',
               display: 'flex',
               flexDirection: 'column',
               gap: '0.4rem',
@@ -329,29 +329,29 @@ export function RequirementReceiptsPane({
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
               {experience.visualScore !== null && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
                   Visual: {experience.visualScore}/100
                 </span>
               )}
               {experience.uxJourneyScore !== null && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
                   UX Journey: {experience.uxJourneyScore}/100
                 </span>
               )}
               {experience.modernityGrade && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
                   Grade: {experience.modernityGrade.replace(/_/g, ' ')}
                 </span>
               )}
               {experience.captureMode && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
                   Capture: {experience.captureMode.replace(/_/g, ' ')}
                 </span>
               )}
               {experience.audioVerdict && experience.audioVerdict !== 'NOT_APPLICABLE' && (
                 <span
                   style={{
-                    border: '1px solid var(--color-border)',
+                    border: '1px solid var(--border)',
                     borderRadius: '999px',
                     padding: '0.1rem 0.45rem',
                     color: verdictColor(experience.audioVerdict),
@@ -361,24 +361,24 @@ export function RequirementReceiptsPane({
                 </span>
               )}
               {experience.hasAudioAgent && experience.muteControlDetected !== null && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
                   Mute Control: {experience.muteControlDetected ? 'Yes' : 'Missing'}
                 </span>
               )}
               {(experience.userStoryCount > 0 || experience.userJourneyCount > 0) && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
                   {experience.userStoryCount} stories · {experience.userJourneyCount} journeys
                 </span>
               )}
             </div>
             {experience.findings.length > 0 && (
-              <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+              <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', color: 'var(--ink-muted)', fontSize: '0.72rem' }}>
                 {experience.findings.map((finding, idx) => (
                   <li key={`${idx}-${finding.slice(0, 24)}`}>{finding}</li>
                 ))}
               </ul>
             )}
-            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
               Reviewed by AGENT-42-DESIGNER{experience.hasAudioAgent ? ' · Audio by AGENT-43-AUDIO' : ''}
             </div>
           </div>
@@ -388,10 +388,10 @@ export function RequirementReceiptsPane({
           <div
             data-testid="standards-security-docs-card"
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: 'var(--radius-sm)',
               padding: '0.55rem 0.65rem',
-              background: 'var(--color-surface-offset)',
+              background: 'var(--bg-elevated)',
               display: 'flex',
               flexDirection: 'column',
               gap: '0.4rem',
@@ -403,21 +403,21 @@ export function RequirementReceiptsPane({
                 Standards, Security &amp; Documentation
               </span>
               {governance.buildTierLabel && (
-                <span style={{ fontWeight: 600, fontSize: '0.72rem', color: 'var(--color-accent, #38bdf8)' }}>
+                <span style={{ fontWeight: 600, fontSize: '0.72rem', color: 'var(--info)' }}>
                   {governance.buildTierLabel}
                 </span>
               )}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', fontSize: '0.73rem' }}>
               {governance.hasStandards && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem' }}>
                   Standards: {governance.standardsCount}
                 </span>
               )}
               {governance.securityVerdict && (
                 <span
                   style={{
-                    border: '1px solid var(--color-border)',
+                    border: '1px solid var(--border)',
                     borderRadius: '999px',
                     padding: '0.1rem 0.45rem',
                     color: verdictColor(governance.securityVerdict),
@@ -428,18 +428,18 @@ export function RequirementReceiptsPane({
                 </span>
               )}
               {governance.hasDocs && (
-                <span style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--color-text-muted)' }}>
+                <span style={{ border: '1px solid var(--border)', borderRadius: '999px', padding: '0.1rem 0.45rem', color: 'var(--ink-muted)' }}>
                   Docs: {governance.docsPaths.length}
                 </span>
               )}
             </div>
             {governance.docsPaths.length > 0 && (
-              <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+              <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
                 Bundled: {governance.docsPaths.slice(0, 6).join(', ')}
                 {governance.docsPaths.length > 6 ? ` (+${governance.docsPaths.length - 6} more)` : ''}
               </div>
             )}
-            <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
               {[
                 governance.hasStandards ? 'Standards by AGENT-06-IS' : null,
                 governance.hasSecurity ? 'Security by AGENT-05-SECURITY' : null,
@@ -477,7 +477,7 @@ export function RequirementReceiptsPane({
             <div
               data-testid="expanded-roster-validation-card"
               style={{
-                border: '1px solid var(--color-border)',
+                border: '1px solid var(--border)',
                 borderRadius: '6px',
                 padding: '0.55rem 0.65rem',
                 background: 'rgba(148, 163, 184, 0.04)',
@@ -496,13 +496,13 @@ export function RequirementReceiptsPane({
                 )}
               </div>
               {rolePlan && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
                   Activated: {selectedRoles.length > 0 ? selectedRoles.join(', ') : 'None (zero idle spend)'}
                   {skippedCount > 0 ? ` · ${skippedCount} idle (0 tokens)` : ''}
                 </div>
               )}
               {podE && podEDialects.length > 0 && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
                   Pod E Legacy ({podEDialects.join(', ')}; read-only, original_executed=false)
                   {podEUnsup.length > 0 ? ` · ${podEUnsup.length} flagged construct(s)` : ''}
                 </div>
@@ -513,7 +513,7 @@ export function RequirementReceiptsPane({
                 </div>
               )}
               {valUnverified.length > 0 && (
-                <div style={{ fontSize: '0.71rem', color: 'var(--color-text-muted)' }}>
+                <div style={{ fontSize: '0.71rem', color: 'var(--ink-muted)' }}>
                   Unverified mandatory: {valUnverified.slice(0, 3).join('; ')}
                   {valUnverified.length > 3 ? ` (+${valUnverified.length - 3} more)` : ''}
                 </div>
@@ -531,7 +531,7 @@ export function RequirementReceiptsPane({
                       <span
                         key={aid}
                         style={{
-                          border: '1px solid var(--color-border)',
+                          border: '1px solid var(--border)',
                           borderRadius: '999px',
                           padding: '0.1rem 0.45rem',
                           color: verdictColor(st),
@@ -544,7 +544,7 @@ export function RequirementReceiptsPane({
                 </div>
               )}
               {deltaEntries.length > 0 && (
-                <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)' }}>
+                <div style={{ fontSize: '0.68rem', color: 'var(--ink-muted)' }}>
                   Isolated Delta verdicts:{' '}
                   {deltaEntries
                     .map(([k, v]) => {
@@ -578,7 +578,7 @@ export function RequirementReceiptsPane({
             <div
               data-testid="wave-gates-and-evidence-card"
               style={{
-                border: '1px solid var(--color-border)',
+                border: '1px solid var(--border)',
                 borderRadius: 'var(--radius-sm)',
                 padding: '0.55rem 0.65rem',
                 background: 'rgba(148, 163, 184, 0.04)',
@@ -617,7 +617,7 @@ export function RequirementReceiptsPane({
                       <span
                         key={`wave-${wIdx}-${idx}`}
                         style={{
-                          border: '1px solid var(--color-border)',
+                          border: '1px solid var(--border)',
                           borderRadius: '999px',
                           padding: '0.1rem 0.45rem',
                           color: verdictColor(status),
@@ -638,7 +638,7 @@ export function RequirementReceiptsPane({
           <div
             data-testid="gap-and-error-sweep-card"
             style={{
-              border: '1px solid var(--color-border)',
+              border: '1px solid var(--border)',
               borderRadius: '6px',
               padding: '0.55rem 0.65rem',
               background: 'rgba(148, 163, 184, 0.04)',
@@ -653,7 +653,7 @@ export function RequirementReceiptsPane({
                 {gapSweep.gapVerdict && (
                   <span
                     style={{
-                      border: '1px solid var(--color-border)',
+                      border: '1px solid var(--border)',
                       borderRadius: '999px',
                       padding: '0.08rem 0.45rem',
                       fontWeight: 600,
@@ -666,7 +666,7 @@ export function RequirementReceiptsPane({
                 {gapSweep.sweepVerdict && (
                   <span
                     style={{
-                      border: '1px solid var(--color-border)',
+                      border: '1px solid var(--border)',
                       borderRadius: '999px',
                       padding: '0.08rem 0.45rem',
                       fontWeight: 600,
@@ -679,19 +679,19 @@ export function RequirementReceiptsPane({
               </div>
             </div>
             {gapSweep.gapVerdict && (
-              <div style={{ color: 'var(--color-text-muted)' }}>
+              <div style={{ color: 'var(--ink-muted)' }}>
                 {gapSweep.filesScanned} file(s) · {gapSweep.blockingCount} blocking · {gapSweep.warningCount} warning(s)
                 {gapSweep.truncationCount > 0 ? ` · ${gapSweep.truncationCount} truncated` : ''}
                 {gapSweep.crossSliceCount > 0 ? ` · ${gapSweep.crossSliceCount} seam gap(s)` : ''}
               </div>
             )}
             {gapSweep.sweepMode === 'web' && (
-              <div style={{ color: 'var(--color-text-muted)' }}>
+              <div style={{ color: 'var(--ink-muted)' }}>
                 {gapSweep.controlsSwept} control(s) swept · {gapSweep.pageErrorCount} page error(s) · {gapSweep.consoleErrorCount} console error(s) · {gapSweep.deadClickCount} dead click(s)
               </div>
             )}
             {gapSweep.sweepMode === 'non_ui' && gapSweep.entrypoint && (
-              <div style={{ color: 'var(--color-text-muted)' }}>
+              <div style={{ color: 'var(--ink-muted)' }}>
                 Entrypoint <code>{gapSweep.entrypoint}</code>
                 {gapSweep.entrypointExitCode !== null ? ` · exit ${gapSweep.entrypointExitCode}` : ''}
               </div>

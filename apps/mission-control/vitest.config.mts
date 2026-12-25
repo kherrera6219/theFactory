@@ -12,13 +12,18 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["app/**/*.test.ts", "electron/**/*.test.ts"],
+    include: ["app/**/*.test.{ts,tsx}", "electron/**/*.test.ts"],
     clearMocks: true,
     coverage: {
       provider: "v8",
-      include: ["app/lib/**/*.{ts,tsx}"],
+      include: [
+        "app/lib/**/*.{ts,tsx}",
+        "app/api/**/*.{ts,tsx}",
+        "app/**/hooks/**/*.{ts,tsx}",
+        "electron/{security,env-generator,factory-stack,tls-certs,tray,updater}.ts",
+      ],
       exclude: [
-        "**/*.test.ts",
+        "**/*.test.{ts,tsx}",
         "app/lib/types.ts",
         "app/lib/types/**",
         "app/lib/mock-data.ts",

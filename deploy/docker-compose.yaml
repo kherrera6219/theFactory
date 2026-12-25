@@ -107,14 +107,24 @@ services:
   redis:
     <<: [*common-service, *data-service-hardening]
     image: redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-CHANGE_ME_local_dev_redis_password_32chars}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-CHANGE_ME_local_dev_redis_password_32chars}
     entrypoint:
       - /bin/sh
-      - /usr/local/bin/docker-entrypoint-init-tls.sh
-    command:
-      - redis-server
-      - /usr/local/etc/redis/redis.conf
-      - --requirepass
-      - ${REDIS_PASSWORD:-CHANGE_ME_local_dev_redis_password_32chars}
+      - -c
+      - |
+        set -eu
+        umask 077
+        cfg="/run/redis-runtime/redis.conf"
+        cp /usr/local/etc/redis/redis.conf "$$cfg"
+        printf '\nrequirepass %s\n' "$$REDIS_PASSWORD" >> "$$cfg"
+        chown redis:redis /run/redis-runtime "$$cfg"
+        chmod 700 /run/redis-runtime
+        chmod 600 "$$cfg"
+        exec /bin/sh /usr/local/bin/docker-entrypoint-init-tls.sh redis-server "$$cfg"
+    tmpfs:
+      - /run/redis-runtime:mode=0700
     ports:
       - "${REDIS_HOST_BIND:-127.0.0.1}:${REDIS_HOST_PORT:-6380}:6380"
     volumes:
@@ -127,7 +137,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "redis-cli --tls --cacert /usr/local/etc/redis/certs/ca.crt -p 6380 -a ${REDIS_PASSWORD:-CHANGE_ME_local_dev_redis_password_32chars} ping | grep PONG",
+          "redis-cli --tls --cacert /usr/local/etc/redis/certs/ca.crt -p 6380 ping | grep PONG",
         ]
       interval: 10s
       timeout: 3s
@@ -137,6 +147,10 @@ services:
   qdrant:
     <<: [*common-service, *data-service-hardening]
     image: qdrant/qdrant:v1.12.1@sha256:d774e7bb65744454984c6021637a0da89271f30df15e48601a9fafc926d26b1f
+    environment:
+      # Empty string explicitly disables auth in Qdrant v1.12 for unauthenticated
+      # local dev volumes. Production overlay requires a non-empty key.
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
     ports:
       - "${QDRANT_HOST_BIND:-127.0.0.1}:${QDRANT_HOST_PORT:-6334}:6333"
     volumes:
@@ -286,6 +300,9 @@ services:
       ETCD_USE_EMBED: "true"
       ETCD_DATA_DIR: "/var/lib/milvus/etcd"
       COMMON_STORAGETYPE: "local"
+      # Local dev keeps auth off by default for existing volumes. Production
+      # overlay enables authorization unconditionally (rotate root:Milvus!).
+      COMMON_SECURITY_AUTHORIZATIONENABLED: ${MILVUS_AUTH_ENABLED:-false}
     ports:
       - "${MILVUS_HOST_BIND:-127.0.0.1}:${MILVUS_HOST_PORT:-19530}:19530"
       - "${MILVUS_METRICS_HOST_BIND:-127.0.0.1}:${MILVUS_METRICS_HOST_PORT:-9091}:9091"
@@ -414,6 +431,12 @@ services:
     restart: unless-stopped
     networks:
       - internal-net
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
     security_opt:
       - no-new-privileges:true
     mem_limit: 256m
@@ -434,6 +457,8 @@ services:
       ]
     environment:
       SANDBOX_RUNNER_MODE: "true"
+      SANDBOX_SECCOMP_ENABLED: "${SANDBOX_SECCOMP_ENABLED:-true}"
+      SANDBOX_ALLOW_IMAGE_PULL: "${SANDBOX_ALLOW_IMAGE_PULL:-false}"
       SANDBOX_WORKSPACE_ROOT: /sandbox-workspace
       SANDBOX_WORKSPACE_HOST_ROOT: ${SANDBOX_WORKSPACE_HOST_ROOT:-${COMPOSE_PROJECT_DIR:-..}/.sandbox-workspace}
       SANDBOX_DEPS_ROOT: /dep-cache
@@ -451,6 +476,7 @@ services:
       # Communicates with Docker via docker-proxy to prevent host breakout.
       # Scoped to this service only. Every container it launches carries
       # SANDBOX_SECURITY_FLAGS. Do not extend this pattern to other services.
+      - ./sandbox-seccomp.json:/app/deploy/sandbox-seccomp.json:ro
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace
       - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache:ro
     healthcheck:
@@ -489,7 +515,9 @@ services:
       DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL: ${DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL:-}
       INTERNAL_SERVICE_API_KEY: ${INTERNAL_SERVICE_API_KEY:-CHANGE_ME_local_dev_internal_service_key_32chars}
     networks:
-      - hgr-network
+      # Isolated from hgr-network so untrusted package-manager traffic cannot
+      # reach data-plane services while retaining external registry egress.
+      - provisioner-net
     volumes:
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace:ro
       - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache
@@ -686,6 +714,9 @@ services:
       - ${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}:/sandbox-workspace
       - ${SANDBOX_DEPS_HOST_ROOT:-${SANDBOX_WORKSPACE_HOST_ROOT:-../.sandbox-workspace}/dep-cache}:/dep-cache:ro
       - knowledge-packs-data:/data/knowledge-packs
+    networks:
+      - hgr-network
+      - provisioner-net
     ports:
       - "${ORCHESTRATOR_HOST_BIND:-127.0.0.1}:${ORCHESTRATOR_HOST_PORT:-8101}:8001"
     depends_on:
@@ -764,7 +795,7 @@ services:
       OIDC_REQUIRED_ROLE: ${OIDC_REQUIRED_ROLE:-mutate}
       OIDC_ROLE_CLAIMS: ${OIDC_ROLE_CLAIMS:-roles,role,permissions}
       OIDC_SCOPE_CLAIMS: ${OIDC_SCOPE_CLAIMS:-scope,scp}
-      OIDC_ALLOWED_ALGORITHMS: ${OIDC_ALLOWED_ALGORITHMS:-RS256,HS256}
+      OIDC_ALLOWED_ALGORITHMS: ${OIDC_ALLOWED_ALGORITHMS:-RS256}
       OIDC_LEEWAY_SECONDS: ${OIDC_LEEWAY_SECONDS:-60}
       # Browsers treat http://localhost:PORT and http://127.0.0.1:PORT as
       # DIFFERENT origins, so allowing only one silently breaks the other with a
@@ -922,6 +953,10 @@ services:
       MISSION_OUTPUT_ROOT: /app/output
     ports:
       - "${MISSION_CONTROL_HOST_BIND:-127.0.0.1}:${MISSION_CONTROL_HOST_PORT:-3100}:3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
     volumes:
       - mission-control-vault:/home/node/.thefactory
       - ${MISSION_OUTPUT_HOST_ROOT:-../output}:/app/output:ro
@@ -1392,6 +1427,8 @@ networks:
     name: hgr-network
     driver: bridge
   internal-net:
+    driver: bridge
+  provisioner-net:
     driver: bridge
 
 

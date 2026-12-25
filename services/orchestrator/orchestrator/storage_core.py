@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Iterator
@@ -29,6 +30,16 @@ from .settings import Settings
 logger = logging.getLogger(__name__)
 
 _pool: ConnectionPool | None = None
+
+
+def postgres_statement_timeout_ms() -> int:
+    """Return configured Postgres statement_timeout in milliseconds (min 1000)."""
+    raw = os.getenv("POSTGRES_STATEMENT_TIMEOUT_MS", "30000").strip()
+    try:
+        return max(1000, int(raw))
+    except ValueError:
+        logger.warning("invalid POSTGRES_STATEMENT_TIMEOUT_MS=%r; defaulting to 30000", raw)
+        return 30000
 
 
 class PodAssignmentConflictError(Exception):
@@ -52,7 +63,11 @@ def db_connect(settings: Settings) -> Any:
     # prepare_threshold=None disables psycopg's automatic server-side prepared
     # statements, kept for parity with the pooled path.
     return psycopg.connect(
-        settings.migration_postgres_url, autocommit=True, prepare_threshold=None
+        settings.migration_postgres_url,
+        autocommit=True,
+        prepare_threshold=None,
+        connect_timeout=10,
+        options=f"-c statement_timeout={postgres_statement_timeout_ms()}",
     )
 
 
@@ -81,6 +96,7 @@ def init_connection_pool(settings: Settings) -> ConnectionPool:
         max_size=settings.db_pool_max_size,
         max_waiting=20,
         timeout=30,
+        kwargs={"connect_timeout": 10},
         configure=_configure,
         open=True,
     )

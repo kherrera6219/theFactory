@@ -1,13 +1,27 @@
 """Knowledge-lake embedding configuration and vector generation."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+LOGGER = logging.getLogger(__name__)
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _on_background_task_done(task: asyncio.Task[Any]) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        LOGGER.debug("embedding cost ledger background task failed: %s", exc)
 
 DEFAULT_EMBEDDING_PROVIDER = "deterministic"
 DEFAULT_EMBEDDING_MODEL = "deterministic-hash-v1"
@@ -42,15 +56,13 @@ def _record_embedding_usage(
     succeeded: bool,
 ) -> None:
     try:
-        import asyncio
-
         from .llm_cost_ledger import record_llm_usage
 
         tokens = max(1, len(text) // 4)
         try:
             loop = asyncio.get_running_loop()
             if loop.is_running():
-                loop.create_task(
+                task = loop.create_task(
                     record_llm_usage(
                         settings=settings,
                         mission_id=mission_id,
@@ -63,11 +75,12 @@ def _record_embedding_usage(
                         routing_source="knowledge-lake-embedding",
                     )
                 )
+                _BACKGROUND_TASKS.add(task)
+                task.add_done_callback(_on_background_task_done)
         except RuntimeError:
             pass  # no running event loop — cost ledger skipped
     except Exception as exc:
-        import logging as _logging
-        _logging.getLogger(__name__).debug("embedding cost ledger skipped: %s", exc)
+        LOGGER.debug("embedding cost ledger skipped: %s", exc)
 
 
 def vector_for_content(

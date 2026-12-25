@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -12,6 +13,7 @@ from ..auth import AuthContext
 from ..models import AgentHeartbeatUpsert
 from ._deps import INTERNAL_AUTH_DEP
 
+LOGGER = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -92,5 +94,6 @@ async def trigger_backup(
     manager = get_maintenance_manager(request.app)
     path = await manager.run_full_backup()
     if path.startswith("ERROR"):
-        raise HTTPException(status_code=500, detail=path)
+        LOGGER.error("maintenance backup failed: %s", path)
+        raise HTTPException(status_code=500, detail="backup failed")
     return {"ok": True, "backup_path": path}

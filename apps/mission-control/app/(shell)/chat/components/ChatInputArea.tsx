@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OperatorAuthErrorAction } from "../../../components/operator-auth-error-action";
 import { Panel } from "../../../components/panel";
 import { SystemMessage } from "../../../components/status";
@@ -101,6 +101,11 @@ export function ChatInputArea({
 }: ChatInputAreaProps) {
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceValue, setSourceValue] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, []);
 
   async function submitWorkspaceLocation() {
     if (!importRepoSourceLocation) return;
@@ -216,6 +221,7 @@ export function ChatInputArea({
       )}
       <label htmlFor="chat-input" className="chat-input-label">Message</label>
       <textarea
+        ref={textareaRef}
         id="chat-input"
         value={input}
         rows={4}
@@ -227,7 +233,6 @@ export function ChatInputArea({
           }
         }}
         placeholder="Describe what to build, or what to change in the attached project…"
-        autoFocus
       />
       <div className="chat-send-row">
         <button type="button" onClick={() => void sendMessage()} disabled={thinking || launching}>

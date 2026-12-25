@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { NextResponse } from "next/server";
 
+import { sanitizeUserText } from "../../../lib/security";
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import {
   fetchUpstreamWithTimeout,
@@ -183,9 +184,7 @@ function parseSelectedFilesField(value: FormDataEntryValue | null): RepoReviewRe
 }
 
 function sanitizeText(value: string | undefined): string {
-  return String(value ?? "")
-    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
-    .trim();
+  return sanitizeUserText(String(value ?? ""));
 }
 
 function sanitizeSelectedFiles(

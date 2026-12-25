@@ -25,12 +25,85 @@ export function classifyNavigationUrl(rawUrl: string, allowedOrigin: string): Na
   }
 
   if (parsed.origin === allowed.origin && parsed.origin !== "null") {
+    const normalizedPath = parsed.pathname.replace(/\/+/g, "/");
+    if (normalizedPath.startsWith("/api/local/preview/")) {
+      return "deny";
+    }
     return "allow-internal";
   }
   if (parsed.protocol === "https:" || parsed.protocol === "http:") {
     return "open-external";
   }
   return "deny";
+}
+
+function isPathWithinRoot(targetPath: string, rootPath: string): boolean {
+  const rel = path.relative(rootPath, targetPath);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Validates that a shell-open target path is a non-UNC absolute path inside
+ * one of the allowed artifact roots, checking string containment before
+ * touching the filesystem and re-validating realpath containment after.
+ */
+export function resolveAllowedArtifactDir(
+  dirPath: string,
+  allowedRoots: readonly string[],
+): string | null {
+  if (!dirPath || typeof dirPath !== "string") {
+    return null;
+  }
+  const trimmed = dirPath.trim();
+  if (
+    !trimmed ||
+    trimmed.includes("\0") ||
+    trimmed.startsWith("\\\\") ||
+    trimmed.startsWith("//") ||
+    !path.isAbsolute(trimmed)
+  ) {
+    return null;
+  }
+
+  const candidate = path.resolve(trimmed);
+  const resolvedRoots = allowedRoots
+    .filter((root) => typeof root === "string" && root.trim().length > 0)
+    .map((root) => path.resolve(root));
+
+  if (!resolvedRoots.some((root) => isPathWithinRoot(candidate, root))) {
+    return null;
+  }
+
+  let targetDir = candidate;
+  try {
+    const stat = fs.statSync(candidate);
+    if (stat.isFile()) {
+      targetDir = path.dirname(candidate);
+    } else if (!stat.isDirectory()) {
+      return null;
+    }
+    if (!fs.statSync(targetDir).isDirectory()) {
+      return null;
+    }
+    const realTarget = fs.realpathSync(targetDir);
+    if (!fs.statSync(realTarget).isDirectory()) {
+      return null;
+    }
+    const realRoots: string[] = [];
+    for (const root of resolvedRoots) {
+      try {
+        realRoots.push(fs.realpathSync(root));
+      } catch {
+        // Ignore non-existent allowed roots.
+      }
+    }
+    if (!realRoots.some((root) => isPathWithinRoot(realTarget, root))) {
+      return null;
+    }
+    return realTarget;
+  } catch {
+    return null;
+  }
 }
 
 function isValidHexKey(value: string): boolean {

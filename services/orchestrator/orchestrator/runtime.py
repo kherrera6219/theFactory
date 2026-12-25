@@ -847,13 +847,19 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
         db_ready = bool(getattr(app.state, "db_ready", False))
 
         if redis is not None and redis_client is None:
-            redis_client = redis.from_url(settings.redis_url, decode_responses=True)
+            redis_client = redis.from_url(
+                settings.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=5.0,
+                socket_timeout=15.0,
+            )
             app.state.redis = redis_client
 
         if redis_client is not None and not redis_ready:
             try:
                 redis_ready = bool(await redis_client.ping())
-            except Exception:
+            except Exception as exc:
+                LOGGER.warning("ensure_runtime_ready redis ping failed: %s", exc)
                 redis_ready = False
             app.state.redis_ready = redis_ready
 
@@ -861,7 +867,8 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
             try:
                 await asyncio.to_thread(storage.ensure_db_schema, settings)
                 db_ready = True
-            except Exception:
+            except Exception as exc:
+                LOGGER.warning("ensure_runtime_ready db schema check failed: %s", exc)
                 db_ready = False
             app.state.db_ready = db_ready
 
@@ -887,6 +894,7 @@ async def ensure_runtime_ready(app: FastAPI) -> tuple[bool, bool]:
                     LOGGER.exception("legacy mission vault migration failed")
                 app.state.consumer_task = asyncio.create_task(consume_intake_stream(app))
             except Exception:
+                LOGGER.exception("ensure_runtime_ready failed to start intake consumer")
                 app.state.consumer_task = None
 
         return redis_ready, db_ready

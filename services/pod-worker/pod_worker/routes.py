@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+LOGGER = logging.getLogger("pod_worker.routes")
 
 
 def _worker_main() -> Any:
@@ -28,9 +31,13 @@ async def health() -> dict[str, Any]:
             ready = bool(await redis_client.ping())
         except Exception:
             ready = False
+    consumer_task = getattr(worker_main.app.state, "consumer_task", None)
+    consumer_started = bool(getattr(worker_main.app.state, "consumer_started", False))
+    consumer_running = consumer_task is not None and not consumer_task.done()
     return {
-        "ok": ready,
+        "ok": ready and (consumer_running or not consumer_started),
         "service": "pod-worker",
+        "consumer_running": consumer_running,
         "pod_name": worker_main.POD_NAME,
         "supported_languages": sorted(worker_main.SUPPORTED_LANGUAGES),
         "state_stream": worker_main.STATE_STREAM,
@@ -56,9 +63,15 @@ async def readyz() -> dict[str, Any]:
     try:
         ready = bool(await redis_client.ping())
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
+        LOGGER.warning("pod-worker readyz redis ping failed: %s", exc)
+        raise HTTPException(status_code=503, detail="redis unavailable") from exc
     if not ready:
         raise HTTPException(status_code=503, detail="redis unavailable")
+    consumer_task = getattr(worker_main.app.state, "consumer_task", None)
+    consumer_started = bool(getattr(worker_main.app.state, "consumer_started", False))
+    consumer_running = consumer_task is not None and not consumer_task.done()
+    if consumer_started and not consumer_running:
+        raise HTTPException(status_code=503, detail="consumer not running")
     return {"ready": True, "service": "pod-worker", "pod_name": worker_main.POD_NAME}
 
 

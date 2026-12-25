@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Panel } from "../../../components/panel";
 import { EmptyState, SystemMessage } from "../../../components/status";
 import { inferRequestedTargetLanguage, languageMaturityTier } from "../../../lib/language";
@@ -33,6 +33,19 @@ export function ChatSowSection({
   setContract,
 }: ChatSowSectionProps) {
   const [editingContract, setEditingContract] = useState(false);
+  const editTitleInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!editingContract) return;
+    editTitleInputRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setEditingContract(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editingContract]);
   const [editTitle, setEditTitle] = useState("");
   const [editLanguages, setEditLanguages] = useState("");
   const [editScope, setEditScope] = useState("");
@@ -441,18 +454,17 @@ export function ChatSowSection({
       {editingContract && (
         <div
           className="contract-edit-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="contract-edit-title"
+          role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingContract(false);
           }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setEditingContract(false);
-          }}
-          tabIndex={-1}
         >
-          <div className="contract-edit-modal">
+          <div
+            className="contract-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="contract-edit-title"
+          >
             <div className="contract-edit-modal-header">
               <h2 id="contract-edit-title" style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700 }}>
                 ✏️ Edit Feature Contract
@@ -522,13 +534,13 @@ export function ChatSowSection({
                   Mission Title
                 </label>
                 <input
+                  ref={editTitleInputRef}
                   id="modal-contract-title"
                   type="text"
                   className="contract-edit-input"
                   value={editTitle}
                   onChange={(e) => setEditTitle(e.target.value)}
                   placeholder="Enter a descriptive mission title…"
-                  autoFocus
                 />
               </div>
               <div className="contract-edit-field">

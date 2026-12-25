@@ -277,6 +277,7 @@ async def _run_runtime_qc_repair_loop(
                 "runtime QC blocker research failed for %s: %s",
                 mission.mission_id,
                 exc,
+                exc_info=True,
             )
             latest_research = None
         if isinstance(latest_research, dict):
@@ -348,6 +349,7 @@ async def _run_runtime_qc_repair_loop(
                 attempt,
                 mission.mission_id,
                 exc,
+                exc_info=True,
             )
             repaired_output = None
 

@@ -160,6 +160,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `KNOWLEDGE_REFRESH_ENABLED` | E C O | `true` |
 | `KNOWLEDGE_REFRESH_INTERVAL_SECONDS` | E O | `3600` |
 | `MIGRATION_POSTGRES_URL` | E O | Withheld |
+| `MILVUS_AUTH_ENABLED` | E C | `false` |
 | `MILVUS_COLLECTION` | E C O | See source |
 | `MILVUS_ENABLED` | E C O | `true` |
 | `MILVUS_HOST_BIND` | E C | `127.0.0.1` |
@@ -247,10 +248,12 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `RQCA_AGENT_ENABLED` | E C O | `true` |
 | `RQCA_ENFORCEMENT_ENABLED` | E C O | `true` |
 | `RQCA_TEST_COMMAND_TEMPLATE` | E O | Blank |
+| `SANDBOX_ALLOW_IMAGE_PULL` | C | `false` |
 | `SANDBOX_BROWSER_IMAGE` | E C O | See source |
 | `SANDBOX_DEPS_HOST_ROOT` | C | — |
 | `SANDBOX_DEPS_ROOT` | O | — |
 | `SANDBOX_EXECUTOR_URL` | C | — |
+| `SANDBOX_SECCOMP_ENABLED` | C | `true` |
 | `SANDBOX_VENDORED_TEST_IMAGES_ENABLED` | E C O | `true` |
 | `SANDBOX_WORKSPACE_HOST_ROOT` | C | — |
 | `SECURITY_ENGINEERING_ENABLED` | E C O | Withheld |

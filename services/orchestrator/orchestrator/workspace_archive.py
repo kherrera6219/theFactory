@@ -127,11 +127,13 @@ def extract_zip_into_workspace(
 
 def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
     """Copy a local non-Git directory tree into *dst_dir* with strict containment checks."""
-    src_resolved = src_dir.resolve()
-    dst_resolved = dst_dir.resolve()
+    src_real = os.path.realpath(str(src_dir))
+    dst_real = os.path.realpath(str(dst_dir))
+    src_norm = os.path.normcase(src_real)
+    dst_norm = os.path.normcase(dst_real)
     entry_count = 0
     total_bytes = 0
-    for root_str, dirs, files in os.walk(src_resolved, followlinks=False):
+    for root_str, dirs, files in os.walk(src_real, followlinks=False):
         dirs[:] = sorted(
             d
             for d in dirs
@@ -139,7 +141,7 @@ def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
             and d != WORKSPACE_INTERNAL_DIR
             and not (Path(root_str) / d).is_symlink()
         )
-        rel_dir = Path(root_str).relative_to(src_resolved)
+        rel_dir = Path(root_str).relative_to(Path(src_real))
         for filename in sorted(files):
             if filename == WORKSPACE_META_FILENAME:
                 continue
@@ -148,6 +150,26 @@ def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
                 raise WorkspaceSecurityError(
                     f"Symlink file forbidden in local directory import: {src_file}"
                 )
+            src_file_real = os.path.realpath(str(src_file))
+            try:
+                if os.path.commonpath([src_norm, os.path.normcase(src_file_real)]) != src_norm:
+                    raise WorkspaceSecurityError(
+                        f"Source file escapes import root: {src_file}"
+                    )
+            except ValueError as exc:
+                raise WorkspaceSecurityError(
+                    f"Source file escapes import root: {src_file}"
+                ) from exc
+            file_stat = src_file.lstat()
+            if stat.S_ISLNK(file_stat.st_mode) or not stat.S_ISREG(file_stat.st_mode):
+                raise WorkspaceSecurityError(
+                    f"Non-regular file forbidden in local directory import: {src_file}"
+                )
+            if (
+                file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
+                or total_bytes + file_stat.st_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES
+            ):
+                raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
             entry_count += 1
             if entry_count > MAX_WORKSPACE_ENTRIES:
                 raise WorkspaceSecurityError("Local directory exceeds workspace entry limit.")
@@ -157,10 +179,16 @@ def copy_plain_directory(src_dir: Path, dst_dir: Path) -> None:
                 raise WorkspaceSecurityError("Local directory exceeds workspace byte limit.")
             rel_posix = (rel_dir / filename).as_posix()
             validate_workspace_rel_path(rel_posix)
-            target = dst_dir.joinpath(*rel_posix.split("/"))
-            target_resolved = target.resolve()
-            if dst_resolved not in target_resolved.parents:
-                raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}")
+            target = Path(dst_real).joinpath(*rel_posix.split("/"))
+            target_real = os.path.realpath(str(target))
+            try:
+                if (
+                    os.path.commonpath([dst_norm, os.path.normcase(target_real)]) != dst_norm
+                    or os.path.normcase(target_real) == dst_norm
+                ):
+                    raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}")
+            except ValueError as exc:
+                raise WorkspaceSecurityError(f"Escaping path rejected: {rel_posix!r}") from exc
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
 

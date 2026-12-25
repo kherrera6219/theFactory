@@ -13,6 +13,18 @@ import redis.asyncio as redis
 from fastapi import FastAPI
 
 from shared_runtime.protocol import ProtocolValidationError
+from shared_runtime.structured_logging import mission_log_context
+
+try:
+    from redis.exceptions import ResponseError as RedisResponseError
+    from redis.exceptions import TimeoutError as RedisTimeoutError
+except ModuleNotFoundError:  # pragma: no cover
+
+    class RedisTimeoutError(Exception):  # type: ignore[no-redef]
+        pass
+
+    class RedisResponseError(Exception):  # type: ignore[no-redef]
+        pass
 
 LOGGER = logging.getLogger("pod_worker.main")
 
@@ -31,7 +43,7 @@ async def process_state_entry(
     app: FastAPI,
     entry_id: str,
     fields: dict[str, Any],
-) -> None:
+) -> bool:
     """Validate, dispatch, and acknowledge or dead-letter a single state-stream entry."""
     wm = _worker_main()
     acknowledge = False
@@ -47,19 +59,21 @@ async def process_state_entry(
         wm._validate_envelope(envelope)
         payload = json.loads(payload_raw)
         agent_id = wm._agent_id_from_payload(payload) or "UNKNOWN"
+        mission_id = payload.get("mission_id") if isinstance(payload, dict) else None
         event_type = str(payload.get("event_type", ""))
-        if event_type == "MISSION_POD_MANAGER_ASSIGNED":
-            await wm._handle_pod_manager_assignment(redis_client, payload)
-            app.state.processed += 1
-            wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
-        elif event_type == "MISSION_RUNNING":
-            await wm._handle_running_mission(redis_client, payload)
-            app.state.processed += 1
-            wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
-        elif event_type == "MISSION_PARTITION_READY":
-            await wm._handle_partition_ready(redis_client, payload)
-            app.state.processed += 1
-            wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+        with mission_log_context(str(mission_id) if mission_id else None):
+            if event_type == "MISSION_POD_MANAGER_ASSIGNED":
+                await wm._handle_pod_manager_assignment(redis_client, payload)
+                app.state.processed += 1
+                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+            elif event_type == "MISSION_RUNNING":
+                await wm._handle_running_mission(redis_client, payload)
+                app.state.processed += 1
+                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+            elif event_type == "MISSION_PARTITION_READY":
+                await wm._handle_partition_ready(redis_client, payload)
+                app.state.processed += 1
+                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
         acknowledge = True
     except (ProtocolValidationError, json.JSONDecodeError, KeyError, TypeError) as exc:
         app.state.errors += 1
@@ -77,7 +91,17 @@ async def process_state_entry(
             agent_id=agent_id,
         ).observe(time.perf_counter() - started)
         if acknowledge:
-            await redis_client.xack(wm.STATE_STREAM, wm.CONSUMER_GROUP, entry_id)
+            try:
+                await redis_client.xack(wm.STATE_STREAM, wm.CONSUMER_GROUP, entry_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception(
+                    "pod-worker xack failed for stream=%s entry=%s",
+                    wm.STATE_STREAM,
+                    entry_id,
+                )
+    return acknowledge
 
 
 async def reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
@@ -111,35 +135,72 @@ async def consumer_loop(app: FastAPI) -> None:
     """Continuously read and process mission state-stream events for this pod worker."""
     wm = _worker_main()
     redis_client: redis.Redis = app.state.redis
+    pending_drained = False
     last_reclaim_at = 0.0
     while True:
         now = time.monotonic()
         if (now - last_reclaim_at) >= 30.0:
             last_reclaim_at = now
             await wm._reclaim_pending_entries(redis_client, app)
+        drained_pass = False
         try:
-            records = await redis_client.xreadgroup(
-                groupname=wm.CONSUMER_GROUP,
-                consumername=wm.CONSUMER_NAME,
-                streams={wm.STATE_STREAM: ">"},
-                count=20,
-                block=5000,
-            )
+            records = None
+            if not pending_drained:
+                records = await redis_client.xreadgroup(
+                    groupname=wm.CONSUMER_GROUP,
+                    consumername=wm.CONSUMER_NAME,
+                    streams={wm.STATE_STREAM: "0"},
+                    count=20,
+                )
+                pending_drained = True
+                if any(
+                    item[1]
+                    for item in (records or ())
+                    if isinstance(item, (list, tuple)) and len(item) == 2
+                ):
+                    drained_pass = True
+                else:
+                    records = None
+            if records is None:
+                records = await redis_client.xreadgroup(
+                    groupname=wm.CONSUMER_GROUP,
+                    consumername=wm.CONSUMER_NAME,
+                    streams={wm.STATE_STREAM: ">"},
+                    count=20,
+                    block=5000,
+                )
         except asyncio.CancelledError:
             raise
-        except wm.ResponseError as exc:
+        except RedisTimeoutError:
+            continue
+        except (wm.ResponseError, RedisResponseError) as exc:
+            pending_drained = False
             if "NOGROUP" in str(exc):
                 LOGGER.warning(
                     "state stream group %s missing for %s; recreating",
                     wm.CONSUMER_GROUP,
                     wm.STATE_STREAM,
                 )
-                await wm._ensure_group(redis_client)
+                try:
+                    await wm._ensure_group(redis_client)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOGGER.exception("pod-worker failed to recreate consumer group")
+                    await asyncio.sleep(1.0)
                 continue
-            raise
+            LOGGER.exception("pod-worker xreadgroup response error; backing off")
+            await asyncio.sleep(1.0)
+            continue
+        except (ConnectionError, TimeoutError, OSError, Exception):
+            pending_drained = False
+            LOGGER.exception("pod-worker xreadgroup failed; backing off")
+            await asyncio.sleep(1.0)
+            continue
         if not isinstance(records, (list, tuple)):
             continue
 
+        had_pending_failure = False
         for stream_record in records:
             if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
                 continue
@@ -152,7 +213,13 @@ async def consumer_loop(app: FastAPI) -> None:
                 raw_entry_id, raw_fields = entry
                 if not isinstance(raw_fields, dict):
                     continue
-                await wm._process_state_entry(redis_client, app, str(raw_entry_id), raw_fields)
+                processed_ok = await wm._process_state_entry(
+                    redis_client, app, str(raw_entry_id), raw_fields
+                )
+                if drained_pass and processed_ok is False:
+                    had_pending_failure = True
+        if drained_pass and had_pending_failure:
+            await asyncio.sleep(1.0)
 
 
 async def agent_heartbeat_loop(app: FastAPI) -> None:

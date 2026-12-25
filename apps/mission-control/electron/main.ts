@@ -3,8 +3,13 @@ import { randomBytes } from "crypto";
 import fs from "fs";
 import { createServer } from "net";
 import path from "path";
+import { pathToFileURL } from "url";
 import { app, BrowserWindow, dialog, ipcMain, Notification, safeStorage, session, shell } from "electron";
-import { classifyNavigationUrl, resolveProtectedAdminKey } from "./security";
+import {
+  classifyNavigationUrl,
+  resolveAllowedArtifactDir,
+  resolveProtectedAdminKey,
+} from "./security";
 import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater";  // version IPC only — auto-update disabled
 import { installCrashHandlers, generateDiagnostics, recordProcessIncident } from "./diagnostics";
@@ -76,6 +81,71 @@ let tray: TrayController | null = null;
 let isQuitting = false;
 let trayHintShown = false;
 let lastStatus: StatusUpdate = {};
+let activeAppUrl: string | null = null;
+
+const ALLOWED_OPEN_DIALOG_PROPERTIES = new Set<
+  "openFile" | "openDirectory" | "multiSelections"
+>(["openFile", "openDirectory", "multiSelections"]);
+
+const allowedBundledFileUrls = new Set<string>([
+  pathToFileURL(path.join(__dirname, "starting.html")).href,
+  pathToFileURL(path.join(__dirname, "setup-wizard.html")).href,
+]);
+
+function matchesBundledFileUrl(rawUrl: string, expected: string | ReadonlySet<string>): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.search = "";
+    parsed.hash = "";
+    return typeof expected === "string" ? parsed.href === expected : expected.has(parsed.href);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDialogTitle(value: unknown, fallback?: string): string | undefined {
+  if (typeof value !== "string") return fallback;
+  const cleaned = value.replace(/\0/g, "").trim().slice(0, 120);
+  return cleaned || fallback;
+}
+
+function sanitizeDialogFilters(
+  value: unknown,
+): Array<{ name: string; extensions: string[] }> | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: Array<{ name: string; extensions: string[] }> = [];
+  for (const item of value.slice(0, 20)) {
+    if (!item || typeof item !== "object") continue;
+    const candidate = item as { name?: unknown; extensions?: unknown };
+    const name =
+      typeof candidate.name === "string"
+        ? candidate.name.replace(/\0/g, "").trim().slice(0, 80)
+        : "";
+    if (!name || !Array.isArray(candidate.extensions)) continue;
+    const extensions = candidate.extensions
+      .slice(0, 20)
+      .filter((ext): ext is string => typeof ext === "string" && /^[a-zA-Z0-9]{1,16}$/.test(ext));
+    if (extensions.length > 0) {
+      out.push({ name, extensions });
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeDialogDefaultPath(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 260 ||
+    trimmed.includes("\0") ||
+    trimmed.startsWith("\\\\") ||
+    trimmed.startsWith("//")
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
 
 // Second launch (desktop shortcut while already in the tray): surface the
 // running instance instead of starting a second copy of everything.
@@ -179,7 +249,7 @@ async function waitForServerReady(url: string, timeoutMs = 20_000): Promise<bool
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
       if (response.status < 500) {
         return true;
       }
@@ -205,6 +275,18 @@ async function startEmbeddedServer(): Promise<string> {
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: [`${url}/*`] },
     (details, callback) => {
+      let isPreviewRequest = false;
+      try {
+        const parsed = new URL(details.url);
+        const normalizedPath = parsed.pathname.replace(/\/+/g, "/");
+        isPreviewRequest = normalizedPath.startsWith("/api/local/preview/");
+      } catch {
+        isPreviewRequest = true;
+      }
+      if (isPreviewRequest || details.resourceType === "subFrame") {
+        callback({ requestHeaders: details.requestHeaders });
+        return;
+      }
       callback({
         requestHeaders: {
           ...details.requestHeaders,
@@ -323,7 +405,9 @@ function showStatusWindow(): void {
       sandbox: true,
     },
   });
-  void statusWindow.loadFile(path.join(__dirname, "starting.html"));
+  const statusHtmlPath = path.join(__dirname, "starting.html");
+  const statusHtmlUrl = pathToFileURL(statusHtmlPath).href;
+  void statusWindow.loadFile(statusHtmlPath);
   statusWindow.webContents.setWindowOpenHandler(({ url }) => {
     const decision = classifyNavigationUrl(url, "file://invalid");
     if (decision === "open-external" && !isE2E) {
@@ -332,7 +416,7 @@ function showStatusWindow(): void {
     return { action: "deny" };
   });
   statusWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith("file://")) {
+    if (!matchesBundledFileUrl(url, statusHtmlUrl)) {
       event.preventDefault();
       if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
         void shell.openExternal(url);
@@ -481,7 +565,9 @@ async function runFirstRunWizard(): Promise<LlmProviderKeys> {
         sandbox: true,
       },
     });
-    void wizardWindow.loadFile(path.join(__dirname, "setup-wizard.html"));
+    const wizardHtmlPath = path.join(__dirname, "setup-wizard.html");
+    const wizardHtmlUrl = pathToFileURL(wizardHtmlPath).href;
+    void wizardWindow.loadFile(wizardHtmlPath);
     wizardWindow.webContents.setWindowOpenHandler(({ url }) => {
       if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
         void shell.openExternal(url);
@@ -489,7 +575,7 @@ async function runFirstRunWizard(): Promise<LlmProviderKeys> {
       return { action: "deny" };
     });
     wizardWindow.webContents.on("will-navigate", (event, url) => {
-      if (!url.startsWith("file://")) {
+      if (!matchesBundledFileUrl(url, wizardHtmlUrl)) {
         event.preventDefault();
         if (classifyNavigationUrl(url, "file://invalid") === "open-external" && !isE2E) {
           void shell.openExternal(url);
@@ -671,7 +757,7 @@ function gatewayReadyzUrl(): string {
 
 async function isBackendReady(): Promise<boolean> {
   try {
-    const response = await fetch(gatewayReadyzUrl());
+    const response = await fetch(gatewayReadyzUrl(), { signal: AbortSignal.timeout(3_000) });
     return response.ok;
   } catch {
     return false;
@@ -810,6 +896,7 @@ async function createWindow(): Promise<void> {
   let appUrl: string;
   try {
     appUrl = isDev ? `http://localhost:${NEXT_DEV_PORT}` : await startEmbeddedServer();
+    activeAppUrl = appUrl;
   } catch (error) {
     console.error("Failed to start embedded Next.js server:", error);
     dialog.showErrorBox(
@@ -1043,10 +1130,20 @@ app.whenReady().then(async () => {
     filters?: Array<{ name: string; extensions: string[] }>;
   } = {}) => {
     if (!mainWindow) return null;
+    const rawOptions = options && typeof options === "object" ? options : {};
+    const properties = Array.isArray(rawOptions.properties)
+      ? rawOptions.properties.filter(
+          (prop): prop is "openFile" | "openDirectory" | "multiSelections" =>
+            typeof prop === "string" &&
+            ALLOWED_OPEN_DIALOG_PROPERTIES.has(
+              prop as "openFile" | "openDirectory" | "multiSelections",
+            ),
+        )
+      : [];
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: options.title ?? "Select repository root",
-      properties: options.properties ?? ["openDirectory"],
-      filters: options.filters,
+      title: sanitizeDialogTitle(rawOptions.title, "Select repository root"),
+      properties: properties.length > 0 ? properties : ["openDirectory"],
+      filters: sanitizeDialogFilters(rawOptions.filters),
     });
     return result.canceled ? null : result.filePaths;
   });
@@ -1057,20 +1154,19 @@ app.whenReady().then(async () => {
     filters?: Array<{ name: string; extensions: string[] }>;
   } = {}) => {
     if (!mainWindow) return null;
-    const result = await dialog.showSaveDialog(mainWindow, options);
+    const rawOptions = options && typeof options === "object" ? options : {};
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: sanitizeDialogTitle(rawOptions.title),
+      defaultPath: sanitizeDialogDefaultPath(rawOptions.defaultPath),
+      filters: sanitizeDialogFilters(rawOptions.filters),
+    });
     return result.canceled ? null : result.filePath;
   });
 
   // ── IPC: 7F Shell artifact directory ────────────────────────────────────
   ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_ARTIFACT_DIR, async (_, dirPath: string) => {
-    if (!dirPath || typeof dirPath !== "string") return;
-    const trimmed = dirPath.trim();
-    if (!trimmed || trimmed.includes("\0") || trimmed.startsWith("\\\\") || !path.isAbsolute(trimmed)) {
-      return;
-    }
-    const candidate = path.resolve(trimmed);
     const allowedRoots = [
-      app.getPath("userData"),
+      path.join(app.getPath("userData"), "output"),
       app.getPath("downloads"),
       app.getPath("documents"),
       process.env.MISSION_OUTPUT_ROOT || "",
@@ -1078,30 +1174,9 @@ app.whenReady().then(async () => {
       path.resolve(app.getAppPath(), "..", "..", "workspaces"),
       path.resolve(process.cwd(), "output"),
       path.resolve(process.cwd(), "workspaces"),
-    ]
-      .filter(Boolean)
-      .map((root) => path.resolve(root));
-
-    let targetDir = candidate;
-    try {
-      const stat = fs.statSync(candidate);
-      if (stat.isFile()) {
-        targetDir = path.dirname(candidate);
-      } else if (!stat.isDirectory()) {
-        return;
-      }
-      if (!fs.statSync(targetDir).isDirectory()) {
-        return;
-      }
-    } catch {
-      return;
-    }
-
-    const isAllowed = allowedRoots.some((root) => {
-      const rel = path.relative(root, targetDir);
-      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-    });
-    if (!isAllowed) {
+    ];
+    const targetDir = resolveAllowedArtifactDir(dirPath, allowedRoots);
+    if (!targetDir) {
       return;
     }
     await shell.openPath(targetDir);
@@ -1112,6 +1187,21 @@ app.whenReady().then(async () => {
 
   // ── IPC: A9 Offline diagnostics bundle ──────────────────────────────────
   ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_GENERATE, () => generateDiagnostics());
+});
+
+// Enforce deny-by-default navigation and popup handling on every WebContents,
+// including child windows and popups created dynamically.
+app.on("web-contents-created", (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (event, url) => {
+    if (matchesBundledFileUrl(url, allowedBundledFileUrls)) {
+      return;
+    }
+    if (activeAppUrl && classifyNavigationUrl(url, activeAppUrl) === "allow-internal") {
+      return;
+    }
+    event.preventDefault();
+  });
 });
 
 // macOS: re-open window when dock icon is clicked and no windows are open.

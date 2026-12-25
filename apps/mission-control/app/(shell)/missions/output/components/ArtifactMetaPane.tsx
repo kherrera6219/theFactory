@@ -47,8 +47,8 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
       {/* Artifact identity */}
       <section
         style={{
-          background: 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
           borderRadius: 'var(--radius-md)',
           overflow: 'hidden',
         }}
@@ -56,13 +56,13 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
         <div
           style={{
             padding: '0.5rem 0.75rem',
-            borderBottom: '1px solid var(--color-border)',
-            background: 'var(--color-surface-offset)',
+            borderBottom: '1px solid var(--border)',
+            background: 'var(--bg-elevated)',
             fontSize: 'var(--text-xs)',
             fontWeight: 600,
             textTransform: 'uppercase',
             letterSpacing: '0.05em',
-            color: 'var(--color-text-muted)',
+            color: 'var(--ink-muted)',
           }}
         >
           Artifact
@@ -77,7 +77,7 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
             <MetaRow label="Size">
               {formatBytes(artifact.size_bytes)}
               {lineCount !== null && (
-                <span style={{ marginLeft: '0.4rem', color: 'var(--color-text-muted)' }}>
+                <span style={{ marginLeft: '0.4rem', color: 'var(--ink-muted)' }}>
                   &mdash; {lineCount.toLocaleString()} lines
                 </span>
               )}
@@ -91,7 +91,7 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
                   style={{
                     fontSize: '0.72em',
                     wordBreak: 'break-all',
-                    color: 'var(--color-text-muted)',
+                    color: 'var(--ink-muted)',
                   }}
                 >
                   {artifact.digest_sha256}
@@ -107,7 +107,7 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
             )}
           </dl>
         ) : (
-          <p style={{ padding: '0.75rem', color: 'var(--color-text-muted)', fontSize: '0.85em' }}>
+          <p style={{ padding: '0.75rem', color: 'var(--ink-muted)', fontSize: '0.85em' }}>
             {loading ? 'Loading artifact metadata...' : 'No artifact data.'}
           </p>
         )}
@@ -117,8 +117,8 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
       {deliverySummary && (
         <section
           style={{
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
             borderRadius: 'var(--radius-md)',
             overflow: 'hidden',
           }}
@@ -126,13 +126,13 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
           <div
             style={{
               padding: '0.5rem 0.75rem',
-              borderBottom: '1px solid var(--color-border)',
-              background: 'var(--color-surface-offset)',
+              borderBottom: '1px solid var(--border)',
+              background: 'var(--bg-elevated)',
               fontSize: 'var(--text-xs)',
               fontWeight: 600,
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
-              color: 'var(--color-text-muted)',
+              color: 'var(--ink-muted)',
             }}
           >
             Delivery
@@ -144,14 +144,14 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
                   fontWeight: 600,
                   fontSize: '0.9em',
                   margin: 0,
-                  color: 'var(--color-text)',
+                  color: 'var(--ink)',
                 }}
               >
                 {deliverySummary.delivery_title}
               </p>
             )}
             {deliverySummary.delivery_summary && (
-              <p style={{ fontSize: '0.85em', margin: 0, color: 'var(--color-text-muted)' }}>
+              <p style={{ fontSize: '0.85em', margin: 0, color: 'var(--ink-muted)' }}>
                 {deliverySummary.delivery_summary}
               </p>
             )}
@@ -160,7 +160,7 @@ export function ArtifactMetaPane({ artifact, chainTrace, loading = false }: Arti
                 style={{
                   fontSize: '0.8em',
                   margin: 0,
-                  color: 'var(--color-text-faint)',
+                  color: 'var(--ink-dim)',
                   fontStyle: 'italic',
                 }}
               >
@@ -190,14 +190,14 @@ function MetaRow({
         gridTemplateColumns: '5rem 1fr',
         gap: '0.25rem',
         padding: '0.3rem 0',
-        borderBottom: '1px solid var(--color-divider)',
+        borderBottom: '1px solid var(--border)',
         alignItems: 'start',
       }}
     >
       <dt
         style={{
           fontSize: '0.78em',
-          color: 'var(--color-text-muted)',
+          color: 'var(--ink-muted)',
           fontWeight: 500,
           paddingTop: '0.1rem',
         }}

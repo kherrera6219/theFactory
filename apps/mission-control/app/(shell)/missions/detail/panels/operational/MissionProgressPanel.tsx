@@ -6,7 +6,6 @@ import {
   ETA_BY_STATE,
   PROGRESS_BY_STATE,
   formatTime,
-  humanizeState,
   isTerminalState,
   normalizeState,
 } from '../../../../../lib/format';
@@ -333,7 +332,7 @@ export function MissionProgressPanel({
               {waveActiveLabel && (
                 <p
                   data-testid="slice-wave-progress-pill"
-                  style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: "var(--color-accent, #38bdf8)" }}
+                  style={{ margin: "0.25rem 0 0", fontSize: "0.78rem", fontWeight: 600, color: "var(--info)" }}
                 >
                   {waveActiveLabel}
                 </p>

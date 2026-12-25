@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -13,6 +14,16 @@ from ..mission_flow import POD_MANAGER_BY_LANGUAGE, SPECIALIST_BY_LANGUAGE
 from ..settings import resolve_research_mode
 
 LOGGER = logging.getLogger(__name__)
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _on_background_task_done(task: asyncio.Task[Any]) -> None:
+    _BACKGROUND_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        LOGGER.debug("llm cost-ledger background task failed: %s", exc)
 
 _TERMINAL_MISSION_LOCK = threading.Lock()
 _TERMINAL_MISSION_IDS: set[str] = set()
@@ -181,8 +192,6 @@ def _record_usage_event(  # noqa: PLR0913
     if not mission_id:
         return
     try:
-        import asyncio as _asyncio  # noqa: PLC0415
-
         from ..llm_cost_ledger import record_llm_usage as _record  # noqa: PLC0415
         coro = _record(
             settings=settings, mission_id=mission_id, agent_id=agent_id,
@@ -197,8 +206,10 @@ def _record_usage_event(  # noqa: PLR0913
             cache_write_tokens=int(cache_write_tokens or 0),
         )
         try:
-            loop = _asyncio.get_running_loop()
-            loop.create_task(coro)
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(coro)
+            _BACKGROUND_TASKS.add(task)
+            task.add_done_callback(_on_background_task_done)
         except RuntimeError:
             # No running loop: close the coroutine so it is not left un-awaited.
             coro.close()

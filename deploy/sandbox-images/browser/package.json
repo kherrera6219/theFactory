@@ -1,0 +1,9 @@
+{
+  "name": "thefactory-sandbox-browser",
+  "private": true,
+  "description": "Headless Chromium visual, user-journey, and Web Audio QC runner dependencies",
+  "dependencies": {
+    "esbuild": "0.25.0",
+    "playwright-core": "1.52.0"
+  }
+}

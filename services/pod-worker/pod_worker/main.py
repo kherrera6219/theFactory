@@ -38,7 +38,10 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
-from shared_runtime.structured_logging import configure_structured_logging
+from shared_runtime.structured_logging import (
+    configure_structured_logging,
+    install_mission_log_context_middleware,
+)
 
 from .consumer import (
     agent_heartbeat_loop as _agent_heartbeat_loop,
@@ -509,11 +512,25 @@ def _validate_envelope(envelope: dict[str, Any]) -> None:
     )
 
 
+def _log_consumer_task_exit(task: asyncio.Task[Any]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        LOGGER.error("pod-worker consumer task crashed", exc_info=exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global INTERNAL_AUTH_FAILURES, LAST_INTERNAL_AUTH_STATUS
-    app.state.redis = redis.from_url(REDIS_URL, decode_responses=True)
+    app.state.redis = redis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=5.0,
+        socket_timeout=15.0,
+    )
     app.state.consumer_task = None
+    app.state.consumer_started = False
     app.state.heartbeat_task = None
     app.state.processed = 0
     app.state.errors = 0
@@ -546,7 +563,11 @@ async def lifespan(app: FastAPI):
 
     await app.state.redis.ping()
     await _ensure_group(app.state.redis)
-    app.state.consumer_task = asyncio.create_task(_consumer_loop(app))
+    consumer_task = asyncio.create_task(_consumer_loop(app))
+    if hasattr(consumer_task, "add_done_callback"):
+        consumer_task.add_done_callback(_log_consumer_task_exit)
+    app.state.consumer_task = consumer_task
+    app.state.consumer_started = True
     app.state.heartbeat_task = asyncio.create_task(_agent_heartbeat_loop(app))
     yield
 
@@ -574,6 +595,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=f"HolyGrail Pod Worker ({POD_NAME})", version="0.1.0", lifespan=lifespan)
 configure_tracing(app, service_name="pod-worker")
 install_standard_error_handlers(app, component="pod-worker", logger=LOGGER)
+install_mission_log_context_middleware(app)
 
 router = build_pod_worker_router()
 app.include_router(router)

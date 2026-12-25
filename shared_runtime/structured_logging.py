@@ -15,12 +15,21 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
-from typing import TextIO
+from typing import Any, TextIO
+
+from shared_runtime.logging_config import (
+    PiiRedactingFormatter,
+    _redact_log_value,
+    _redact_text,
+)
+
+_MISSION_PATH_RE = re.compile(r"/missions/([^/]+)")
 
 _TRUTHY_ENV_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
@@ -128,22 +137,23 @@ class JsonLogFormatter(logging.Formatter):
             "level": record.levelname,
             "service": self.service_name,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": _redact_text(record.getMessage()),
             "mission_id": mission_id,
             "trace_id": trace_id,
             "span_id": span_id,
         }
         if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
+            payload["exception"] = _redact_text(self.formatException(record.exc_info))
 
         for key, value in record.__dict__.items():
             if key in _STANDARD_RECORD_ATTRS or key in payload or key.startswith("_"):
                 continue
+            redacted = _redact_log_value(value, field_name=key)
             try:
-                json.dumps(value)
-                payload[key] = value
+                json.dumps(redacted)
+                payload[key] = redacted
             except (TypeError, ValueError):
-                payload[key] = repr(value)
+                payload[key] = _redact_text(repr(redacted))
 
         return json.dumps(payload, ensure_ascii=False)
 
@@ -167,19 +177,22 @@ def configure_structured_logging(
     """Configure the root logger for structured JSON or plain-text output.
 
     When *json_enabled* is ``None``, JSON mode is controlled by
-    ``STRUCTURED_JSON_LOGS`` (truthy values: ``1``, ``true``, ``yes``, ``on``).
+    ``STRUCTURED_JSON_LOGS`` (truthy values: ``1``, ``true``, ``yes``, ``on``)
+    or ``LOG_FORMAT=json``.
     """
-    use_json = (
-        os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in _TRUTHY_ENV_VALUES
-        if json_enabled is None
-        else bool(json_enabled)
-    )
+    if json_enabled is None:
+        use_json = (
+            os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in _TRUTHY_ENV_VALUES
+            or os.getenv("LOG_FORMAT", "").strip().lower() == "json"
+        )
+    else:
+        use_json = bool(json_enabled)
     handler: logging.StreamHandler[TextIO] = logging.StreamHandler(stream or sys.stdout)
     if use_json:
         handler.setFormatter(JsonLogFormatter(service_name=service_name))
     else:
         handler.setFormatter(
-            logging.Formatter(
+            PiiRedactingFormatter(
                 fmt="%(asctime)s %(levelname)s %(name)s: %(message)s",
                 datefmt="%Y-%m-%dT%H:%M:%S%z",
             )
@@ -191,3 +204,31 @@ def configure_structured_logging(
     root.addHandler(handler)
     root.setLevel(_resolve_log_level(level))
     return root
+
+
+def install_mission_log_context_middleware(app: Any) -> None:
+    """Install HTTP middleware binding ``mission_log_context`` per request.
+
+    Extracts ``mission_id`` from ``/missions/{mission_id}`` in the request path
+    or from the ``X-Mission-Id`` request header.
+    """
+
+    @app.middleware("http")
+    async def _mission_log_context_middleware(
+        request: Any,
+        call_next: Callable[[Any], Awaitable[Any]],
+    ) -> Any:
+        mission_id: str | None = None
+        url = getattr(request, "url", None)
+        path = getattr(url, "path", "") if url is not None else ""
+        if isinstance(path, str):
+            match = _MISSION_PATH_RE.search(path)
+            if match:
+                mission_id = match.group(1)
+        if not mission_id:
+            headers = getattr(request, "headers", None) or {}
+            header_val = headers.get("x-mission-id")
+            if isinstance(header_val, str) and header_val.strip():
+                mission_id = header_val.strip()[:128]
+        with mission_log_context(mission_id):
+            return await call_next(request)

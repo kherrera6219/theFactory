@@ -18,9 +18,24 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import time
 
 logger = logging.getLogger(__name__)
+
+
+def agent_hmac_secret(agent_id: str) -> str | None:
+    """Resolve optional per-agent HMAC signing secret from environment variables.
+
+    ``AGENT-31-PYTHON`` maps to ``AGENT_HMAC_SECRET_31_PYTHON``. Returns
+    ``None`` when unset or blank.
+    """
+    short_code = agent_id.strip().upper()
+    if short_code.startswith("AGENT-"):
+        short_code = short_code[len("AGENT-"):]
+    env_name = f"AGENT_HMAC_SECRET_{short_code.replace('-', '_')}"
+    secret = os.getenv(env_name, "").strip()
+    return secret or None
 
 
 def sign_agent_message(agent_id: str, agent_secret: str, payload: dict) -> str:

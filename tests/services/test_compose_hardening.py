@@ -10,10 +10,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BASE_COMPOSE = ROOT / "deploy" / "docker-compose.yaml"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+RESTORE_README_WORKFLOW = ROOT / ".github" / "workflows" / "restore-full-readme.yml"
 
 DIGEST_PIN_RE = re.compile(r"^[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$")
 MEM_LIMIT_RE = re.compile(r"^\d+(?:\.\d+)?[bkmgtBKMGT]?$")
 ATTEST_SHA_RE = re.compile(r"^actions/attest-build-provenance@[0-9a-f]{40}$")
+CHECKOUT_SHA_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 ALWAYS_ON_DATABASES = ("postgres", "redis", "qdrant", "milvus", "neo4j", "object-store")
 
 
@@ -127,3 +129,88 @@ def test_release_workflow_attests_build_provenance_with_scoped_permissions() -> 
             )
 
     assert set(attested_jobs) == {"publish-images", "release"}
+
+
+def test_provisioner_net_isolates_dependency_provisioner_from_data_plane() -> None:
+    """dependency-provisioner must only join provisioner-net, shared only with orchestrator."""
+    data = yaml.safe_load(BASE_COMPOSE.read_text(encoding="utf-8"))
+    services = data["services"]
+    networks = data.get("networks") or {}
+    assert "provisioner-net" in networks
+
+    prov_nets = services["dependency-provisioner"].get("networks") or []
+    assert list(prov_nets) == ["provisioner-net"]
+    assert "hgr-network" not in prov_nets
+
+    members = sorted(
+        name
+        for name, spec in services.items()
+        if "provisioner-net" in (spec.get("networks") or {})
+        or "provisioner-net" in (spec.get("networks") or [])
+    )
+    assert members == ["dependency-provisioner", "orchestrator"]
+
+
+def test_sandbox_runner_defaults_seccomp_enabled_and_mounts_profile() -> None:
+    """sandbox-runner must default seccomp on, disable image pulls, and mount the profile."""
+    services = _load_compose_services()
+    runner = services["sandbox-runner"]
+    env = runner.get("environment") or {}
+    assert env.get("SANDBOX_SECCOMP_ENABLED") == "${SANDBOX_SECCOMP_ENABLED:-true}"
+    assert env.get("SANDBOX_ALLOW_IMAGE_PULL") == "${SANDBOX_ALLOW_IMAGE_PULL:-false}"
+    volumes = runner.get("volumes") or []
+    assert "./sandbox-seccomp.json:/app/deploy/sandbox-seccomp.json:ro" in volumes
+
+
+def test_base_compose_excludes_hs256_from_oidc_algorithms() -> None:
+    """Base compose must not default OIDC_ALLOWED_ALGORITHMS to HS256."""
+    services = _load_compose_services()
+    api_env = services["api-gateway"].get("environment") or {}
+    alg_default = str(api_env.get("OIDC_ALLOWED_ALGORITHMS", ""))
+    assert alg_default == "${OIDC_ALLOWED_ALGORITHMS:-RS256}"
+    assert "HS256" not in alg_default
+
+
+def test_redis_does_not_pass_password_on_command_line() -> None:
+    """Redis startup and healthcheck must not expose password flags in process args."""
+    services = _load_compose_services()
+    redis = services["redis"]
+    assert not redis.get("command"), "redis must not pass --requirepass via command args"
+    env = redis.get("environment") or {}
+    assert "REDISCLI_AUTH" in env
+    assert "REDIS_PASSWORD" in env
+    health_cmd = " ".join(str(part) for part in (redis.get("healthcheck") or {}).get("test") or [])
+    assert " -a " not in health_cmd
+    assert "--pass" not in health_cmd
+
+
+def test_docker_proxy_and_mission_control_runtime_hardening() -> None:
+    """docker-proxy and mission-control must enforce read_only, tmpfs, and cap_drop."""
+    services = _load_compose_services()
+
+    proxy = services["docker-proxy"]
+    assert proxy.get("cap_drop") == ["ALL"]
+    assert proxy.get("read_only") is True
+    assert set(proxy.get("tmpfs") or []) >= {"/tmp", "/run"}
+
+    mc = services["mission-control"]
+    assert mc.get("read_only") is True
+    assert set(mc.get("tmpfs") or []) >= {"/tmp", "/app/.next/cache"}
+
+
+def test_restore_full_readme_workflow_pins_checkout_by_sha() -> None:
+    """restore-full-readme.yml must pin actions/checkout to a 40-char commit SHA."""
+    workflow = yaml.safe_load(RESTORE_README_WORKFLOW.read_text(encoding="utf-8"))
+    assert (workflow.get("env") or {}).get("FORCE_JAVASCRIPT_ACTIONS_TO_NODE24") == "true"
+    steps = workflow["jobs"]["restore"]["steps"]
+    checkout_steps = [
+        step
+        for step in steps
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/checkout@")
+    ]
+    assert checkout_steps, "Expected actions/checkout step in restore-full-readme.yml"
+    for step in checkout_steps:
+        assert CHECKOUT_SHA_RE.match(step["uses"]), (
+            f"actions/checkout must be pinned to a 40-char SHA: {step['uses']}"
+        )
+        assert (step.get("with") or {}).get("persist-credentials") is False

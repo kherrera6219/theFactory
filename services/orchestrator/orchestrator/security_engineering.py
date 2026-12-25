@@ -448,6 +448,8 @@ async def run_security_qc_audit(
     )
     llm_analysis: dict[str, Any] | None = None
     source = "static"
+    llm_review_status = "SKIPPED"
+    llm_review_error: str | None = None
     if isinstance(security_spec, dict) or static_res["high_critical_count"] > 0:
         try:
             from .llm_delegation import generate_security_analysis
@@ -464,8 +466,21 @@ async def run_security_qc_audit(
             )
             if isinstance(llm_analysis, dict) and llm_analysis.get("source") == "llm":
                 source = "static+llm"
+                llm_review_status = "OK"
+            else:
+                llm_review_status = "ERROR"
+                llm_review_error = (
+                    str((llm_analysis or {}).get("error") or "llm_review_unavailable")
+                )
         except Exception as exc:
-            LOGGER.warning("AGENT-05-SECURITY review fallback for %s: %s", mission_id, exc)
+            LOGGER.warning(
+                "AGENT-05-SECURITY review fallback for %s: %s",
+                mission_id,
+                exc,
+                exc_info=True,
+            )
+            llm_review_status = "ERROR"
+            llm_review_error = f"{type(exc).__name__}: {exc}"
 
     findings = list(static_res["findings"])
     remediation_actions: list[str] = [
@@ -473,7 +488,7 @@ async def run_security_qc_audit(
     ]
     llm_unsafe = False
     if isinstance(llm_analysis, dict):
-        llm_risk = str(llm_analysis.get("risk_level") or "LOW").upper()
+        llm_risk = str(llm_analysis.get("risk_level") or "UNKNOWN").upper()
         if llm_analysis.get("deployment_safe") is False and llm_risk in {"HIGH", "CRITICAL"}:
             llm_unsafe = True
         for threat in (llm_analysis.get("threats") or [])[:6]:
@@ -499,10 +514,17 @@ async def run_security_qc_audit(
     has_medium = any(str(f.get("severity")).upper() == "MEDIUM" for f in findings)
     if high_critical > 0 or llm_unsafe:
         verdict = "FAIL"
-    elif has_medium:
+    elif has_medium or llm_review_status == "ERROR":
         verdict = "WARN"
     else:
         verdict = "PASS"
+
+    if llm_review_status == "OK":
+        resolved_llm_risk = str((llm_analysis or {}).get("risk_level") or "LOW").upper()
+    elif llm_review_status == "SKIPPED":
+        resolved_llm_risk = "NOT_RUN"
+    else:
+        resolved_llm_risk = str((llm_analysis or {}).get("risk_level") or "UNKNOWN").upper()
 
     return {
         "schema_version": SECURITY_QC_SCHEMA_VERSION,
@@ -516,7 +538,9 @@ async def run_security_qc_audit(
         "findings": findings[:25],
         "remediation_actions": remediation_actions[:10],
         "static_summary": static_res["summary"],
-        "llm_risk_level": str((llm_analysis or {}).get("risk_level") or "LOW").upper(),
+        "llm_review_status": llm_review_status,
+        "llm_review_error": llm_review_error,
+        "llm_risk_level": resolved_llm_risk,
         "evaluated_at": datetime.now(UTC).isoformat(),
     }
 

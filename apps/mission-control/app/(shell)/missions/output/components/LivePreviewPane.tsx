@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import type { MissionPreviewSession } from '../../../../lib/api-client';
 import { extractGapAndSweepSummary } from '../../../../lib/requirement-receipts';
@@ -27,6 +27,7 @@ export function LivePreviewPane({
   onStop,
   onOpenFolder,
 }: LivePreviewPaneProps) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [consoleEntries, setConsoleEntries] = useState<PreviewConsoleEntry[]>([]);
   const [showConsole, setShowConsole] = useState(false);
@@ -37,6 +38,9 @@ export function LivePreviewPane({
 
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
+      if (!iframeRef.current?.contentWindow || event.source !== iframeRef.current.contentWindow) {
+        return;
+      }
       const data = event.data as {
         source?: unknown;
         level?: unknown;
@@ -65,8 +69,8 @@ export function LivePreviewPane({
       data-testid="live-preview-pane"
       style={{
         marginBottom: 'var(--space-4)',
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
       }}
@@ -79,8 +83,8 @@ export function LivePreviewPane({
           gap: '0.75rem',
           flexWrap: 'wrap',
           padding: '0.55rem 0.85rem',
-          background: 'var(--color-surface-offset)',
-          borderBottom: '1px solid var(--color-border)',
+          background: 'var(--bg-elevated)',
+          borderBottom: '1px solid var(--border)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -92,8 +96,8 @@ export function LivePreviewPane({
                 fontSize: '0.74rem',
                 padding: '0.1rem 0.45rem',
                 borderRadius: '999px',
-                border: '1px solid var(--color-border)',
-                color: 'var(--color-text-muted)',
+                border: '1px solid var(--border)',
+                color: 'var(--ink-muted)',
               }}
             >
               {session.hasDistBuild ? `dist/${session.entryFile}` : session.entryFile}
@@ -108,7 +112,7 @@ export function LivePreviewPane({
                 fontWeight: 600,
                 padding: '0.12rem 0.5rem',
                 borderRadius: '999px',
-                border: '1px solid var(--color-border)',
+                border: '1px solid var(--border)',
                 background: 'transparent',
                 color: errorCount > 0 ? '#ef4444' : '#22c55e',
                 cursor: 'pointer',
@@ -157,7 +161,7 @@ export function LivePreviewPane({
             fontSize: '0.78rem',
             color: '#eab308',
             background: 'rgba(234, 179, 8, 0.08)',
-            borderBottom: '1px solid var(--color-border)',
+            borderBottom: '1px solid var(--border)',
           }}
         >
           This folder contains unbuilt TypeScript/Vite source files (no <code>dist/index.html</code> yet). Open the folder in your IDE to run <code>npm install &amp;&amp; npm run dev</code> if the raw preview cannot load modules directly.
@@ -166,6 +170,7 @@ export function LivePreviewPane({
 
       {session.mode === 'web' && session.entryUrl ? (
         <iframe
+          ref={iframeRef}
           key={`${session.sessionId}-${reloadKey}`}
           src={session.entryUrl}
           title={`Live preview of ${missionId}`}
@@ -180,7 +185,7 @@ export function LivePreviewPane({
         />
       ) : (
         <div style={{ padding: '1rem', fontSize: '0.84rem', display: 'grid', gap: '0.45rem' }}>
-          <p style={{ margin: 0, color: 'var(--color-text-muted)' }}>
+          <p style={{ margin: 0, color: 'var(--ink-muted)' }}>
             This mission produced a non-browser project (no HTML entrypoint found). Inspect its entrypoint sweep result below or open the output folder in your IDE to run it locally.
           </p>
           {gapSweep?.sweepMode === 'non_ui' && (
@@ -188,8 +193,8 @@ export function LivePreviewPane({
               style={{
                 padding: '0.6rem 0.75rem',
                 borderRadius: 'var(--radius-sm)',
-                border: '1px solid var(--color-border)',
-                background: 'var(--color-surface-offset)',
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
                 fontSize: '0.78rem',
               }}
             >
@@ -220,7 +225,7 @@ export function LivePreviewPane({
             maxHeight: '180px',
             overflowY: 'auto',
             padding: '0.55rem 0.85rem',
-            borderTop: '1px solid var(--color-border)',
+            borderTop: '1px solid var(--border)',
             background: '#090c14',
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
             fontSize: '0.74rem',

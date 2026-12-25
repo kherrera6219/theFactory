@@ -255,6 +255,9 @@ export function useChatBootstrap({
     void loadContinuingMission();
     return () => {
       cancelled = true;
+      if (continueMissionRef.current === continueMissionId) {
+        continueMissionRef.current = null;
+      }
     };
   }, [
     continueMissionRef,
@@ -362,6 +365,9 @@ export function useChatBootstrap({
     void loadBlockedMission();
     return () => {
       cancelled = true;
+      if (resolveBlockedRef.current === blockedId) {
+        resolveBlockedRef.current = null;
+      }
     };
   }, [
     resolveBlockedRef,
@@ -381,7 +387,12 @@ export function useChatBootstrap({
     if (params.get("fromRepo") !== "1") {
       return;
     }
-    const raw = window.sessionStorage.getItem(REPO_HANDOFF_STORAGE_KEY);
+    let raw: string | null = null;
+    try {
+      raw = window.sessionStorage.getItem(REPO_HANDOFF_STORAGE_KEY);
+    } catch {
+      return;
+    }
     const parsed = parseRepoPmHandoff(raw);
     if (!parsed) {
       return;
@@ -410,7 +421,19 @@ export function useChatBootstrap({
       },
     ]);
     setInput(description);
-    void sendMessageRef.current(description);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) {
+        void sendMessageRef.current(description);
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (repoHandoffRef.current === handoffKey) {
+        repoHandoffRef.current = null;
+      }
+    };
   }, [
     repoImportRef,
     sendMessageRef,

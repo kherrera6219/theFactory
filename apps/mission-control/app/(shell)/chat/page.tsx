@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { PageHeader } from "../../components/page-header";
 import { initialWelcomeMessage } from "./chat-helpers";
@@ -96,7 +96,9 @@ export default function ChatPage() {
   });
 
   const sendMessageRef = useRef(sendMessage);
-  sendMessageRef.current = sendMessage;
+  useLayoutEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
 
   useChatBootstrap({
     continueMissionRef,

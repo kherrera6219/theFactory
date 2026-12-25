@@ -3,7 +3,8 @@
 // ever uploaded, and environment values / document contents are never written.
 
 import { app, dialog } from "electron";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "fs";
+import { execSync } from "child_process";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from "fs";
 import path from "path";
 
 // %LOCALAPPDATA%\theFactory\Diagnostics on Windows (app.getPath("userData")
@@ -43,8 +44,7 @@ function atomicWriteJson(filePath: string, obj: unknown): void {
   const tmp = `${filePath}.tmp`;
   writeFileSync(tmp, JSON.stringify(obj, null, 2) + "\n", { encoding: "utf-8" });
   // fs.renameSync is atomic on the same volume (POSIX + NTFS).
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  require("fs").renameSync(tmp, filePath);
+  renameSync(tmp, filePath);
 }
 
 /**
@@ -174,7 +174,6 @@ export type DockerPreflightResult = {
 };
 
 export function checkDockerPrerequisites(): DockerPreflightResult {
-  const { execSync } = require("child_process");
   try {
     const versionOutput = execSync("docker --version", { encoding: "utf-8", stdio: ["pipe", "pipe", "ignore"] });
     const dockerAvailable = String(versionOutput).includes("Docker version");

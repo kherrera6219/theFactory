@@ -78,10 +78,15 @@ async def _tool_workspace_list(
     limit = max(1, min(500, int(args.get("limit") or 200)))
     entries = await asyncio.to_thread(ctx.workspace.list_files, subdirectory=subdir)
     compact = entries[:limit]
+    payload_json = json.dumps({"total": len(entries), "files": compact}, indent=2)
     return ToolResult(
         call_id,
         "workspace.list",
-        json.dumps({"total": len(entries), "files": compact}, indent=2),
+        wrap_untrusted_content(
+            payload_json,
+            source=f"workspace.list:{subdir[:60]}",
+            kind="workspace_listing",
+        ),
         output_data={"total": len(entries), "files": compact},
     )
 
@@ -257,10 +262,15 @@ async def _tool_workspace_symbols(
             )
             continue
         symbols.extend(_extract_symbols_from_text(rel_path, text))
+    payload_json = json.dumps({"symbols": symbols[:200]}, indent=2)
     return ToolResult(
         call_id,
         "workspace.symbols",
-        json.dumps({"symbols": symbols[:200]}, indent=2),
+        wrap_untrusted_content(
+            payload_json,
+            source=f"workspace.symbols:{(target_path or 'workspace')[:60]}",
+            kind="workspace_symbols",
+        ),
         output_data={"symbols": symbols[:200]},
     )
 
@@ -360,7 +370,8 @@ async def _tool_sandbox_run_tests(
         ctx.workspace, ctx.target_language, ctx.settings
     )
     command = str(args.get("command") or default_cmd).strip() or default_cmd
-    base_image = str(args.get("base_image") or default_image).strip() or default_image
+    # Always ignore any caller-supplied base_image; use the runtime-resolved image.
+    base_image = default_image
     timeout_s = int(args.get("timeout_seconds") or 30)
     docker_bin = str(getattr(ctx.settings, "docker_bin", "docker") or "docker")
 
@@ -385,7 +396,11 @@ async def _tool_sandbox_run_tests(
     return ToolResult(
         call_id,
         "sandbox.run_tests",
-        json.dumps(payload, indent=2),
+        wrap_untrusted_content(
+            json.dumps(payload, indent=2),
+            source="sandbox.run_tests",
+            kind="sandbox_output",
+        ),
         output_data=payload,
         is_error=bool(result.infrastructure_error),
         is_sandbox=True,
@@ -405,7 +420,8 @@ async def _tool_sandbox_run(
     default_image, _ = _resolve_sandbox_runtime(
         ctx.workspace, ctx.target_language, ctx.settings
     )
-    base_image = str(args.get("base_image") or default_image).strip() or default_image
+    # Always ignore any caller-supplied base_image; use the runtime-resolved image.
+    base_image = default_image
     timeout_s = int(args.get("timeout_seconds") or 30)
     docker_bin = str(getattr(ctx.settings, "docker_bin", "docker") or "docker")
 
@@ -428,7 +444,11 @@ async def _tool_sandbox_run(
     return ToolResult(
         call_id,
         "sandbox.run",
-        json.dumps(payload, indent=2),
+        wrap_untrusted_content(
+            json.dumps(payload, indent=2),
+            source="sandbox.run",
+            kind="sandbox_output",
+        ),
         output_data=payload,
         is_error=bool(result.infrastructure_error),
         is_sandbox=True,

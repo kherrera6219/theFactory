@@ -418,7 +418,12 @@ def main() -> int:
     dot_env = {}
     if os.path.exists('.env'):
         try:
-            dot_env = dict(line.strip().split('=', 1) for line in open('.env') if '=' in line and not line.strip().startswith('#'))
+            with open(".env", encoding="utf-8") as env_file:
+                dot_env = dict(
+                    line.strip().split("=", 1)
+                    for line in env_file
+                    if "=" in line and not line.strip().startswith("#")
+                )
         except Exception:
             pass
 

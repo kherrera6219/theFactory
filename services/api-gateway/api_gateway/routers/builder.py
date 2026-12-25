@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import sys
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Header, HTTPException
 
-from ..schemas import BuilderPreviewRequest
+from ..schemas import BuilderPreviewRequest, MissionCreate
 
 
 def _gw() -> Any:
@@ -27,6 +27,17 @@ async def create_builder_preview(
     normalized_request = gw._normalize_builder_text(payload.request)
     if len(normalized_request) < 3:
         raise HTTPException(status_code=400, detail="request must be at least 3 characters")
+
+    scan_payload = MissionCreate(prompt=normalized_request)
+    prompt_scan = gw._build_prompt_input_scan(scan_payload)
+    if gw._should_block_prompt_input_scan(prompt_scan):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "builder prompt failed prompt-injection validation "
+                f"({prompt_scan['max_risk_level']} risk)"
+            ),
+        )
 
     provider, selected_model = gw._resolve_preview_model_route(
         (payload.provider or gw.LLM_PROVIDER).strip().lower(),
@@ -49,30 +60,39 @@ async def create_builder_preview(
             "gemini": gw.GEMINI_API_KEY,
         }
         if not key_map.get(provider):
-            return gw._build_offline_builder_preview(
-                normalized_payload,
-                source="offline",
-                notice="provider not configured — returned deterministic preview.",
+            return cast(
+                dict[str, Any],
+                gw._build_offline_builder_preview(
+                    normalized_payload,
+                    source="offline",
+                    notice="provider not configured — returned deterministic preview.",
+                ),
             )
         generated = await gw._dispatch_llm_preview(normalized_payload, provider, selected_model)
         if generated:
-            return generated
+            return cast(dict[str, Any], generated)
         # Key was present but the live request failed — return provider-labelled fallback.
         source_map = {
             "openai": "openai-fallback",
             "anthropic": "anthropic-fallback",
             "gemini": "gemini-fallback",
         }
-        return gw._build_offline_builder_preview(
-            normalized_payload,
-            source=source_map.get(provider, "offline"),
-            notice="Live LLM request failed. Returned deterministic preview.",
+        return cast(
+            dict[str, Any],
+            gw._build_offline_builder_preview(
+                normalized_payload,
+                source=source_map.get(provider, "offline"),
+                notice="Live LLM request failed. Returned deterministic preview.",
+            ),
         )
 
-    return gw._build_offline_builder_preview(
-        normalized_payload,
-        source="offline",
-        notice="Deterministic preview requested.",
+    return cast(
+        dict[str, Any],
+        gw._build_offline_builder_preview(
+            normalized_payload,
+            source="offline",
+            notice="Deterministic preview requested.",
+        ),
     )
 
 

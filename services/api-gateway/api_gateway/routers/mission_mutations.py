@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -43,7 +43,8 @@ async def stream_state_events(
         gw.app.state.redis_ready = bool(await redis_client.ping())
     except (ConnectionError, TimeoutError, OSError, gw._RedisConnectionError) as exc:
         gw.app.state.redis_ready = False
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
+        gw.LOGGER.warning("stream_state_events redis ping failed: %s", exc)
+        raise HTTPException(status_code=503, detail="redis unavailable") from exc
 
     gw.LIVE_STREAM_CONNECTIONS.inc()
     headers = {
@@ -74,7 +75,8 @@ async def create_mission(
     try:
         gw.app.state.redis_ready = bool(await redis_client.ping())
     except (ConnectionError, TimeoutError, OSError, gw._RedisConnectionError) as exc:
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
+        gw.LOGGER.warning("create_mission redis ping failed: %s", exc)
+        raise HTTPException(status_code=503, detail="redis unavailable") from exc
 
     provisional_id = f"mission-{uuid.uuid4()}"
     normalized_metadata = gw._normalize_mission_metadata(
@@ -133,7 +135,7 @@ async def create_mission(
         if existing:
             if vault_secrets and not await load_vault(redis_client, existing.mission_id):
                 await store_vault(redis_client, existing.mission_id, vault_secrets)
-            return existing
+            return cast(MissionRecord, existing)
         idempotency_redis_key = gw._idempotency_redis_key(idempotency_key.strip())
         req_hash = gw._request_hash(payload)
 
@@ -253,7 +255,11 @@ async def update_mission_state(
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
 
     if response.status_code in {401, 403}:
-        raise HTTPException(status_code=response.status_code, detail=response.json().get("detail"))
+        try:
+            detail = response.json().get("detail")
+        except (ValueError, TypeError, AttributeError):
+            detail = "unauthorized"
+        raise HTTPException(status_code=response.status_code, detail=detail)
     if response.status_code == 404:
         raise HTTPException(status_code=404, detail="mission not found")
     if 400 <= response.status_code < 500:
@@ -263,7 +269,15 @@ async def update_mission_state(
         )
     if response.status_code >= 400:
         raise HTTPException(status_code=502, detail="orchestrator mutation failed")
-    return response.json()
+    try:
+        return cast(dict[str, Any], response.json())
+    except (ValueError, TypeError) as exc:
+        gw.LOGGER.warning(
+            "orchestrator returned invalid JSON for mission %s state update: %s",
+            safe_mission_id,
+            exc,
+        )
+        raise HTTPException(status_code=502, detail="orchestrator returned invalid JSON") from exc
 
 
 def build_mission_mutations_router() -> APIRouter:

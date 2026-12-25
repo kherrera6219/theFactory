@@ -43,8 +43,8 @@ export function FileTreePane({
     <nav
       aria-label="Artifact file tree"
       style={{
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
       }}
@@ -52,18 +52,18 @@ export function FileTreePane({
       <div
         style={{
           padding: '0.5rem 0.75rem',
-          borderBottom: '1px solid var(--color-border)',
-          background: 'var(--color-surface-offset)',
+          borderBottom: '1px solid var(--border)',
+          background: 'var(--bg-elevated)',
           fontSize: 'var(--text-xs)',
           fontWeight: 600,
           textTransform: 'uppercase',
           letterSpacing: '0.05em',
-          color: 'var(--color-text-muted)',
+          color: 'var(--ink-muted)',
         }}
       >
         Files ({useVirtualTree ? virtualFiles.length : artifacts.length})
       </div>
-      <ul role="list" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
+      <ul style={{ margin: 0, padding: 0, listStyle: 'none' }}>
         {useVirtualTree
           ? virtualFiles.map((file) => {
               const isSelected = file.path === selectedFilePath;
@@ -80,14 +80,14 @@ export function FileTreePane({
                       flexDirection: 'column',
                       gap: '0.15rem',
                       padding: '0.5rem 0.75rem',
-                      background: isSelected ? 'var(--color-primary-highlight)' : 'transparent',
-                      color: isSelected ? 'var(--color-primary)' : 'var(--color-text)',
+                      background: isSelected ? 'var(--accent-glow)' : 'transparent',
+                      color: isSelected ? 'var(--accent-contrast)' : 'var(--ink)',
                       textAlign: 'left',
                       border: 'none',
-                      borderBottom: '1px solid var(--color-divider)',
+                      borderBottom: '1px solid var(--border)',
                       cursor: 'pointer',
                       fontSize: 'var(--text-sm)',
-                      transition: 'background var(--transition-interactive)',
+                      transition: 'background 150ms ease',
                     }}
                   >
                     <span
@@ -102,7 +102,7 @@ export function FileTreePane({
                     >
                       {file.path}
                     </span>
-                    <span style={{ fontSize: '0.75em', color: 'var(--color-text-muted)' }}>
+                    <span style={{ fontSize: '0.75em', color: 'var(--ink-muted)' }}>
                       {file.lineCount} lines · {formatBytes(file.sizeBytes)}
                       {isModified ? ' · modified' : ''}
                     </span>
@@ -128,14 +128,14 @@ export function FileTreePane({
                       flexDirection: 'column',
                       gap: '0.15rem',
                       padding: '0.5rem 0.75rem',
-                      background: isSelected ? 'var(--color-primary-highlight)' : 'transparent',
-                      color: isSelected ? 'var(--color-primary)' : 'var(--color-text)',
+                      background: isSelected ? 'var(--accent-glow)' : 'transparent',
+                      color: isSelected ? 'var(--accent-contrast)' : 'var(--ink)',
                       textAlign: 'left',
                       border: 'none',
-                      borderBottom: '1px solid var(--color-divider)',
+                      borderBottom: '1px solid var(--border)',
                       cursor: 'pointer',
                       fontSize: 'var(--text-sm)',
-                      transition: 'background var(--transition-interactive)',
+                      transition: 'background 150ms ease',
                     }}
                   >
                     <span
@@ -150,7 +150,7 @@ export function FileTreePane({
                     >
                       {filename}
                     </span>
-                    <span style={{ fontSize: '0.75em', color: 'var(--color-text-muted)' }}>
+                    <span style={{ fontSize: '0.75em', color: 'var(--ink-muted)' }}>
                       {formatBytes(artifact.size_bytes)}
                     </span>
                   </button>

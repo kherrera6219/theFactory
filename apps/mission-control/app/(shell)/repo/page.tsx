@@ -780,9 +780,9 @@ export default function RepoImportPage() {
               style={{
                 marginTop: "0.65rem",
                 padding: "0.75rem",
-                border: "1px solid var(--color-border)",
+                border: "1px solid var(--border)",
                 borderRadius: "var(--radius-sm)",
-                background: "var(--color-surface-offset)",
+                background: "var(--bg-elevated)",
               }}
             >
               <p style={{ margin: "0 0 0.35rem", fontWeight: 600, fontSize: "0.85rem" }}>

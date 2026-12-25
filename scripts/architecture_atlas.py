@@ -84,7 +84,7 @@ def catalog():
         "Security & policy": [5, 8, 56],
         "Operate & deliver": [3, 4, 6, 7, 11, 54, 55, 59],
     }
-    assert sorted(sum(tasks.values(), [])) == sorted(people)
+    assert sorted(v for ids in tasks.values() for v in ids) == sorted(people)
     packs = {}
     titles = dict(
         re.findall(r"^## Phase (\d+)\s+.\s+(.+)$", read(ROOT / "docs/knowledge/README.md"), re.M)
@@ -183,7 +183,7 @@ def expand(g, catalogs, graphs):
                 for key in node["note"].split()
             ]
     n = len(g["nodes"])
-    assert set(sum(([a, b] for a, b in g["edges"]), [])) == set(range(n)), g["id"]
+    assert {v for edge in g["edges"] for v in edge} == set(range(n)), g["id"]
     g["group"] = 5 if g["id"][0] == "M" else (int(g["id"][1:]) - 1) // 8
 
 

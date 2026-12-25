@@ -10,10 +10,16 @@ from pydantic import BaseModel
 
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.structured_logging import (
+    configure_structured_logging,
+    install_mission_log_context_middleware,
+)
 
 from .tracing import configure_tracing
 
 configure_logging("dashboard")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("dashboard")
 LOGGER = logging.getLogger(__name__)
 
 API_GATEWAY_URL = os.getenv("API_GATEWAY_URL", "http://api-gateway:8000")
@@ -46,6 +52,7 @@ class SnapshotResponse(BaseModel):
 app = FastAPI(title="HolyGrail Dashboard", version="0.1.0")
 configure_tracing(app, service_name="dashboard")
 install_standard_error_handlers(app, component="dashboard", logger=LOGGER)
+install_mission_log_context_middleware(app)
 
 
 @app.get("/health", response_model=HealthResponse, status_code=200)

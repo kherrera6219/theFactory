@@ -24,10 +24,20 @@ export function isAllowedLocalApiBase(urlText: string): boolean {
   }
 }
 
+export function stripControlChars(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if ((code >= 0x00 && code <= 0x08) || (code >= 0x0b && code <= 0x1f) || code === 0x7f) {
+      continue;
+    }
+    out += raw[i];
+  }
+  return out;
+}
+
 export function sanitizeUserText(raw: string): string {
-  return raw
-    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
-    .trim();
+  return stripControlChars(raw).trim();
 }
 
 export function sanitizeErrorForDisplay(raw: string | undefined, fallback: string): string {

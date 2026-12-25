@@ -5,11 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sys
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 
@@ -22,6 +21,12 @@ from shared_runtime.mission_types import (
     normalize_output_mode,
 )
 from shared_runtime.mission_vault import strip_vault
+from shared_runtime.project_identity import (
+    normalize_project_id as _shared_normalize_project_id,
+)
+from shared_runtime.project_identity import (
+    resolve_project_id as _shared_resolve_project_id,
+)
 from shared_runtime.protocol import (
     ProtocolValidationError,
     load_event_schema,
@@ -51,10 +56,10 @@ def env_bool(name: str, default: bool) -> bool:
 def active_lifecycle_engine_name() -> str:
     gw = _gw()
     if env_bool("MISSION_FLOW_V2_ENABLED", True):
-        return gw.LIFECYCLE_ENGINE_MISSION_FLOW_V2
+        return str(gw.LIFECYCLE_ENGINE_MISSION_FLOW_V2)
     if env_bool("LANGGRAPH_ENABLED", False):
-        return gw.LIFECYCLE_ENGINE_LANGGRAPH
-    return gw.LIFECYCLE_ENGINE_LEGACY_V1
+        return str(gw.LIFECYCLE_ENGINE_LANGGRAPH)
+    return str(gw.LIFECYCLE_ENGINE_LEGACY_V1)
 
 
 def parse_date_time_value(value: str) -> datetime:
@@ -126,27 +131,20 @@ def normalize_language(value: str | None) -> str:
     return value.strip().lower() if isinstance(value, str) else ""
 
 
-def normalize_project_id(value: Any, *, fallback: str) -> str:
-    candidate = re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip("-.")
-    if not candidate:
-        return fallback
-    return candidate if candidate.startswith("project-") else f"project-{candidate}"
+def normalize_project_id(value: Any, *, fallback: str = "project-unknown") -> str:
+    return _shared_normalize_project_id(value, fallback=fallback)
 
 
 def resolve_project_id(metadata: dict[str, Any], *, mission_id: str) -> str:
-    explicit = metadata.get("project_id")
-    if isinstance(explicit, str) and explicit.strip():
-        return normalize_project_id(explicit, fallback="project-unknown")
-    source = metadata.get("source")
-    if isinstance(source, str) and source.strip():
-        return normalize_project_id(source, fallback="project-unknown")
-    return normalize_project_id(mission_id, fallback="project-unknown")
+    return _shared_resolve_project_id(metadata, mission_id=mission_id)
 
 
 def resolve_pod_manager_agent(requested_target_language: str | None) -> str:
     gw = _gw()
     normalized_language = normalize_language(requested_target_language)
-    return gw.POD_MANAGER_BY_LANGUAGE.get(normalized_language, gw.DEFAULT_POD_MANAGER_AGENT_ID)
+    return str(
+        gw.POD_MANAGER_BY_LANGUAGE.get(normalized_language, gw.DEFAULT_POD_MANAGER_AGENT_ID)
+    )
 
 
 def normalize_mission_metadata(
@@ -368,7 +366,8 @@ def prepare_initial_mission_payload(
         "created_at": created_at,
         "state": "INTAKE",
     }
-    chain_trace = mission_payload["metadata"].get("chain_trace")
+    metadata_dict = cast(dict[str, Any], mission_payload["metadata"])
+    chain_trace = metadata_dict.get("chain_trace")
     if isinstance(chain_trace, list):
         for entry in chain_trace:
             if (
@@ -377,7 +376,7 @@ def prepare_initial_mission_payload(
                 and not entry.get("ts")
             ):
                 entry["ts"] = created_at
-    mission_payload["metadata"]["last_chain_event_at"] = created_at
+    metadata_dict["last_chain_event_at"] = created_at
     return mission_payload
 
 

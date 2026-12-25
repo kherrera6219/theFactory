@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { CopyId } from "../../components/copy-id";
@@ -185,9 +185,9 @@ export default function MissionsPage() {
     }
   }
 
-  function upsertRecentMission(candidate: MissionRecord) {
+  const upsertRecentMission = useCallback((candidate: MissionRecord) => {
     setRecentMissions((existing) => upsertMission(existing, candidate));
-  }
+  }, []);
 
   async function loadRecentMissions() {
     setMissionListLoading(true);
@@ -204,7 +204,7 @@ export default function MissionsPage() {
     }
   }
 
-  async function loadMissionDetails(missionId: string) {
+  const loadMissionDetails = useCallback(async (missionId: string) => {
     const requestId = ++missionDetailsRequestIdRef.current;
     try {
       const [missionData, eventData] = await Promise.all([
@@ -238,7 +238,7 @@ export default function MissionsPage() {
         return next;
       });
     }
-  }
+  }, [upsertRecentMission]);
 
   async function submitMission(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -306,7 +306,7 @@ export default function MissionsPage() {
     if (rememberedMissionId) {
       void loadMissionDetails(rememberedMissionId);
     }
-  }, []);
+  }, [loadMissionDetails]);
 
   useEffect(() => {
     if (!selectedMissionId || !canPoll) {
@@ -325,7 +325,7 @@ export default function MissionsPage() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [selectedMissionId, canPoll]);
+  }, [selectedMissionId, canPoll, loadMissionDetails]);
 
   const liveAnnouncement = mission
     ? `Mission ${mission.mission_id} is ${humanizeState(mission.state)} with progress ${progress} percent.`

@@ -6,40 +6,14 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from shared_runtime.payload_summary import summarize_mapping, summarize_value
+
 from . import storage
 from .models import AgentActionEventUpsert, MissionRecord
 from .project_identity import resolve_project_id
 from .tracing import current_span_id, current_trace_id
 
 LOGGER = logging.getLogger(__name__)
-_SUMMARY_LIST_LIMIT = 8
-_SUMMARY_STRING_LIMIT = 240
-
-
-def summarize_value(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        compact = " ".join(value.split())
-        if len(compact) <= _SUMMARY_STRING_LIMIT:
-            return compact
-        return f"{compact[:_SUMMARY_STRING_LIMIT]}..."
-    if isinstance(value, dict):
-        items = list(value.items())[:_SUMMARY_LIST_LIMIT]
-        summarized = {str(key): summarize_value(item) for key, item in items}
-        if len(value) > _SUMMARY_LIST_LIMIT:
-            summarized["_truncated_keys"] = len(value) - _SUMMARY_LIST_LIMIT
-        return summarized
-    if isinstance(value, list):
-        summarized = [summarize_value(item) for item in value[:_SUMMARY_LIST_LIMIT]]
-        if len(value) > _SUMMARY_LIST_LIMIT:
-            summarized.append({"_truncated_items": len(value) - _SUMMARY_LIST_LIMIT})
-        return summarized
-    return str(value)
-
-
-def summarize_mapping(value: Any) -> dict[str, Any]:
-    return summarize_value(value) if isinstance(value, dict) else {}
 
 
 def content_sha256(value: Any) -> str | None:

@@ -1,6 +1,15 @@
 "use client";
 
-import { createContext, useContext, useId, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 
 interface ConfirmOptions {
@@ -16,33 +25,48 @@ interface DialogContextType {
   confirm: (options: ConfirmOptions) => Promise<boolean>;
 }
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
 const DialogContext = createContext<DialogContextType | undefined>(undefined);
 
 export function DialogProvider({ children }: { children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
-  // useState stores functions via the updater-function protocol, so we wrap in
-  // an arrow function: setResolveRef(() => resolve) stores the resolve fn as a value.
-  const [resolveRef, setResolveRef] = useState<((value: boolean) => void) | null>(null);
+  const resolveRef = useRef<((value: boolean) => void) | null>(null);
 
   const dialogTitleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  const confirm = (opts: ConfirmOptions): Promise<boolean> => {
+  const confirm = useCallback((opts: ConfirmOptions): Promise<boolean> => {
+    if (resolveRef.current) {
+      const priorResolve = resolveRef.current;
+      resolveRef.current = null;
+      priorResolve(false);
+    }
     setOptions(opts);
     setIsOpen(true);
     return new Promise<boolean>((resolve) => {
-      setResolveRef(() => resolve);
+      resolveRef.current = resolve;
     });
-  };
+  }, []);
 
-  const handleClose = (value: boolean) => {
+  const handleClose = useCallback((value: boolean) => {
     setIsOpen(false);
-    resolveRef?.(value);
-  };
+    const pending = resolveRef.current;
+    resolveRef.current = null;
+    pending?.(value);
+  }, []);
 
-  // Focus management: trap focus in dialog while open, restore on close.
+  // Focus management: trap focus inside dialog while open, restore on close.
   useEffect(() => {
     if (!isOpen) return undefined;
 
@@ -54,19 +78,57 @@ export function DialogProvider({ children }: { children: ReactNode }) {
       if (event.key === "Escape") {
         event.preventDefault();
         handleClose(false);
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const container = dialogRef.current;
+      if (!container) {
+        return;
+      }
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !container.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
       }
     }
+
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       previousFocusRef.current?.focus();
     };
-    // handleClose is stable across renders; isOpen is the dependency that matters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [handleClose, isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (resolveRef.current) {
+        const pending = resolveRef.current;
+        resolveRef.current = null;
+        pending(false);
+      }
+    };
+  }, []);
+
+  const contextValue = useMemo<DialogContextType>(() => ({ confirm }), [confirm]);
 
   return (
-    <DialogContext.Provider value={{ confirm }}>
+    <DialogContext.Provider value={contextValue}>
       {children}
       {isOpen && options && (
         <div
@@ -77,6 +139,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
           }}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={dialogTitleId}

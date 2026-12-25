@@ -67,6 +67,13 @@ export type LlmProviderKeys = {
   anthropic?: string;
 };
 
+function assertSafeEnvValue(name: string, value: string): string {
+  if (/[\r\n\0]/.test(value)) {
+    throw new Error(`refusing to write env entry ${name}: contains disallowed control character`);
+  }
+  return value;
+}
+
 /** Reads the bundled .env.example, substitutes every CHANGE_ME_* placeholder
  * with a generated (or, for LLM keys, operator-supplied) value, and writes
  * the result to outputEnvPath. Desktop startup adds private TLS
@@ -76,6 +83,15 @@ export function generateEnvFile(options: {
   outputEnvPath: string;
   llmKeys: LlmProviderKeys;
 }): void {
+  for (const [field, value] of [
+    ["GEMINI_API_KEY", options.llmKeys.gemini],
+    ["OPENAI_API_KEY", options.llmKeys.openai],
+    ["ANTHROPIC_API_KEY", options.llmKeys.anthropic],
+  ] as const) {
+    if (value !== undefined) {
+      assertSafeEnvValue(field, value);
+    }
+  }
   const template = fs.readFileSync(options.templatePath, "utf-8");
   const secretValues = new Map<string, string>();
 
@@ -110,13 +126,13 @@ export function generateEnvFile(options: {
     }
 
     if (key === "GEMINI_API_KEY" && options.llmKeys.gemini) {
-      return `GEMINI_API_KEY=${options.llmKeys.gemini}`;
+      return `GEMINI_API_KEY=${assertSafeEnvValue("GEMINI_API_KEY", options.llmKeys.gemini)}`;
     }
     if (key === "OPENAI_API_KEY" && options.llmKeys.openai) {
-      return `OPENAI_API_KEY=${options.llmKeys.openai}`;
+      return `OPENAI_API_KEY=${assertSafeEnvValue("OPENAI_API_KEY", options.llmKeys.openai)}`;
     }
     if (key === "ANTHROPIC_API_KEY" && options.llmKeys.anthropic) {
-      return `ANTHROPIC_API_KEY=${options.llmKeys.anthropic}`;
+      return `ANTHROPIC_API_KEY=${assertSafeEnvValue("ANTHROPIC_API_KEY", options.llmKeys.anthropic)}`;
     }
     if (key === "LLM_PROVIDER") {
       const provider = options.llmKeys.gemini
@@ -147,7 +163,7 @@ export function generateEnvFile(options: {
  */
 export function upsertEnvValues(envPath: string, values: Record<string, string>): void {
   for (const [key, value] of Object.entries(values)) {
-    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || /[\r\n]/.test(value)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || /[\r\n\0]/.test(value)) {
       throw new Error(`refusing to write env entry ${key}`);
     }
   }

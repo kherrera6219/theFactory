@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Any
+import sys
+from typing import Any, cast
 
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel
+
+
+def _gw() -> Any:
+    mod = sys.modules.get("api_gateway.main")
+    if mod is None:
+        import api_gateway.main as mod
+    return mod
 
 
 class AlertStateUpdate(BaseModel):
@@ -38,10 +46,6 @@ class ProjectVersionRestoreBody(BaseModel):
 
 
 def build_operations_router() -> APIRouter:
-    import sys
-
-    gateway_main = sys.modules["api_gateway.main"]
-
     router = APIRouter(tags=["operations"])
 
     @router.get("/v1/operations/summary")
@@ -49,8 +53,9 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/summary")
+        return cast(dict[str, Any], await gateway_main._proxy_get_internal("/internal/operations/summary"))
 
     @router.get("/v1/operations/agents")
     async def get_operations_agents(
@@ -60,14 +65,18 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal(
-            "/internal/operations/agents",
-            params={
-                "mission_limit": mission_limit,
-                "assignment_limit": assignment_limit,
-                "event_limit": event_limit,
-            },
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/agents",
+                params={
+                    "mission_limit": mission_limit,
+                    "assignment_limit": assignment_limit,
+                    "event_limit": event_limit,
+                },
+            ),
         )
 
     @router.get("/v1/operations/events")
@@ -76,8 +85,14 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/events", params={"limit": limit})
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/events", params={"limit": limit}
+            ),
+        )
 
     @router.get("/v1/operations/agent-events")
     async def get_operations_agent_events(
@@ -85,16 +100,26 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/agent-events", params={"limit": limit})
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/agent-events", params={"limit": limit}
+            ),
+        )
 
     @router.get("/v1/operations/agent-integrations")
     async def get_operations_agent_integrations(
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/agent-integrations")
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_get_internal("/internal/operations/agent-integrations"),
+        )
 
     @router.get("/v1/operations/logicnodes")
     async def get_operations_logicnodes(
@@ -103,11 +128,15 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
         params: dict[str, Any] = {"limit": limit}
         if mission_id:
             params["mission_id"] = mission_id
-        return await gateway_main._proxy_get_internal("/internal/operations/logicnodes", params=params)
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal("/internal/operations/logicnodes", params=params),
+        )
 
     @router.get("/v1/operations/pod-assignments")
     async def get_operations_pod_assignments(
@@ -115,10 +144,14 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal(
-            "/internal/operations/pod-assignments",
-            params={"limit": limit},
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/pod-assignments",
+                params={"limit": limit},
+            ),
         )
 
     @router.get("/v1/operations/projects")
@@ -127,8 +160,14 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/projects", params={"limit": limit})
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/projects", params={"limit": limit}
+            ),
+        )
 
     @router.get("/v1/operations/projects/{project_id}/audit-events")
     async def get_project_audit_events(
@@ -140,6 +179,7 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
         params: dict[str, Any] = {"limit": limit}
@@ -149,9 +189,12 @@ def build_operations_router() -> APIRouter:
             params["agent_id"] = agent_id
         if tool_name:
             params["tool_name"] = tool_name
-        return await gateway_main._proxy_get_internal(
-            f"/internal/operations/projects/{safe_project_id}/audit-events",
-            params=params,
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                f"/internal/operations/projects/{safe_project_id}/audit-events",
+                params=params,
+            ),
         )
 
     @router.get("/v1/operations/projects/{project_id}/decisions")
@@ -162,14 +205,18 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
-        return await gateway_main._proxy_get_internal(
-            f"/internal/operations/projects/{safe_project_id}/decisions",
-            params={
-                "include_suggested": include_suggested,
-                "include_superseded": include_superseded,
-            },
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_get_internal(
+                f"/internal/operations/projects/{safe_project_id}/decisions",
+                params={
+                    "include_suggested": include_suggested,
+                    "include_superseded": include_superseded,
+                },
+            ),
         )
 
     @router.post("/v1/operations/projects/{project_id}/decisions")
@@ -179,11 +226,15 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
-        return await gateway_main._proxy_post_internal(
-            f"/internal/operations/projects/{safe_project_id}/decisions",
-            json_body=payload.model_dump(),
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_post_internal(
+                f"/internal/operations/projects/{safe_project_id}/decisions",
+                json_body=payload.model_dump(),
+            ),
         )
 
     @router.patch("/v1/operations/projects/{project_id}/decisions/{decision_id}")
@@ -194,12 +245,16 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
         safe_decision_id = gateway_main._validate_path_identifier(decision_id, "decision_id")
-        return await gateway_main._proxy_patch_internal(
-            f"/internal/operations/projects/{safe_project_id}/decisions/{safe_decision_id}",
-            json_body=payload.model_dump(),
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_patch_internal(
+                f"/internal/operations/projects/{safe_project_id}/decisions/{safe_decision_id}",
+                json_body=payload.model_dump(),
+            ),
         )
 
     @router.get("/v1/operations/projects/{project_id}/decisions/export")
@@ -208,10 +263,14 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
-        return await gateway_main._proxy_get_internal(
-            f"/internal/operations/projects/{safe_project_id}/decisions/export",
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_get_internal(
+                f"/internal/operations/projects/{safe_project_id}/decisions/export",
+            ),
         )
 
     @router.get("/v1/operations/projects/{project_id}/versions")
@@ -221,11 +280,15 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
-        return await gateway_main._proxy_get_internal(
-            f"/internal/operations/projects/{safe_project_id}/versions",
-            params={"limit": limit},
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                f"/internal/operations/projects/{safe_project_id}/versions",
+                params={"limit": limit},
+            ),
         )
 
     @router.post("/v1/operations/projects/{project_id}/versions/{version_id}/restore")
@@ -236,12 +299,16 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
         safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
         safe_version_id = gateway_main._validate_path_identifier(version_id, "version_id")
-        return await gateway_main._proxy_post_internal(
-            f"/internal/operations/projects/{safe_project_id}/versions/{safe_version_id}/restore",
-            json_body=payload.model_dump(),
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_post_internal(
+                f"/internal/operations/projects/{safe_project_id}/versions/{safe_version_id}/restore",
+                json_body=payload.model_dump(),
+            ),
         )
 
     @router.get("/v1/operations/alerts")
@@ -250,8 +317,14 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> list[dict[str, Any]]:
+        gateway_main = _gw()
         gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-        return await gateway_main._proxy_get_internal("/internal/operations/alerts", params={"limit": limit})
+        return cast(
+            list[dict[str, Any]],
+            await gateway_main._proxy_get_internal(
+                "/internal/operations/alerts", params={"limit": limit}
+            ),
+        )
 
     @router.post("/v1/operations/alerts/{alert_id}/state")
     async def update_operations_alert_state(
@@ -260,11 +333,15 @@ def build_operations_router() -> APIRouter:
         x_api_key: str | None = Header(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
+        gateway_main = _gw()
         gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
         safe_alert_id = gateway_main._validate_path_identifier(alert_id, "alert_id")
-        return await gateway_main._proxy_post_internal(
-            f"/internal/operations/alerts/{safe_alert_id}/state",
-            json_body=payload.model_dump(),
+        return cast(
+            dict[str, Any],
+            await gateway_main._proxy_post_internal(
+                f"/internal/operations/alerts/{safe_alert_id}/state",
+                json_body=payload.model_dump(),
+            ),
         )
 
     return router

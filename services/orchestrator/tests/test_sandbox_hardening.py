@@ -56,18 +56,19 @@ def test_deploy_seccomp_profile_is_valid_docker_profile_with_denylist() -> None:
     assert SECCOMP_PROFILE_PATH.is_file(), f"Missing {SECCOMP_PROFILE_PATH}"
     data = json.loads(SECCOMP_PROFILE_PATH.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
-    assert data["defaultAction"] == "SCMP_ACT_ALLOW"
-    assert "archMap" not in data
-    assert "SCMP_ARCH_X86_64" in data["architectures"]
-    assert "SCMP_ARCH_AARCH64" in data["architectures"]
+    assert data["defaultAction"] == "SCMP_ACT_ERRNO"
+    assert isinstance(data.get("archMap"), list) and data["archMap"]
+    arches = {entry.get("architecture") for entry in data["archMap"]}
+    assert "SCMP_ARCH_X86_64" in arches
+    assert "SCMP_ARCH_AARCH64" in arches
 
-    denied: set[str] = set()
+    allowed: set[str] = set()
     for rule in data["syscalls"]:
-        if rule.get("action") == "SCMP_ACT_ERRNO":
-            denied.update(rule.get("names", []))
+        if rule.get("action") == "SCMP_ACT_ALLOW":
+            allowed.update(rule.get("names", []))
 
-    missing = REQUIRED_BLOCKED_SYSCALLS - denied
-    assert not missing, f"Missing required blocked syscalls: {sorted(missing)}"
+    leaked = REQUIRED_BLOCKED_SYSCALLS & allowed
+    assert not leaked, f"Required blocked syscalls must not be allowed: {sorted(leaked)}"
 
 
 def test_sandbox_security_flags_remain_unmodified_and_complete() -> None:

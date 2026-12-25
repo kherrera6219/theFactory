@@ -343,23 +343,23 @@ export function GeneratedOutputPanel({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 padding: '0.3rem 0.6rem',
-                background: 'var(--color-surface-offset)',
-                border: '1px solid var(--color-border)',
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
                 borderRadius: 'var(--radius-sm) var(--radius-sm) 0 0',
                 marginTop: '0.2rem',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <span className="mono-id" style={{ fontSize: '0.8em', color: 'var(--color-text-muted)' }}>
+                <span className="mono-id" style={{ fontSize: '0.8em', color: 'var(--ink-muted)' }}>
                   {filename}
                 </span>
                 {lineCount !== null && (
                   <span
                     style={{
                       fontSize: '0.7em',
-                      color: 'var(--color-text-faint)',
-                      background: 'var(--color-surface-offset-2)',
-                      border: '1px solid var(--color-border)',
+                      color: 'var(--ink-dim)',
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border)',
                       borderRadius: 'var(--radius-full)',
                       padding: '0.1rem 0.45rem',
                     }}
@@ -371,7 +371,7 @@ export function GeneratedOutputPanel({
               <span
                 style={{
                   fontSize: '0.7em',
-                  color: 'var(--color-text-faint)',
+                  color: 'var(--ink-dim)',
                   textTransform: 'uppercase',
                   letterSpacing: '0.06em',
                 }}
@@ -407,7 +407,7 @@ export function GeneratedOutputPanel({
               <p
                 style={{
                   padding: '1rem',
-                  color: 'var(--color-text-muted)',
+                  color: 'var(--ink-muted)',
                   fontStyle: 'italic',
                   background: '#1e1e1e',
                   margin: 0,

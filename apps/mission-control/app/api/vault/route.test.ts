@@ -5,11 +5,20 @@ const upsertVaultSlot = vi.fn();
 const updateVaultSlotMetadata = vi.fn();
 const deleteVaultSlot = vi.fn();
 
+class MockVaultValidationError extends Error {}
+class MockVaultCorruptError extends Error {}
+class MockVaultUnavailableError extends Error {}
+class MockVaultTimeoutError extends Error {}
+
 vi.mock("../../lib/server/vault", () => ({
   listVaultSlots,
   upsertVaultSlot,
   updateVaultSlotMetadata,
   deleteVaultSlot,
+  VaultValidationError: MockVaultValidationError,
+  VaultCorruptError: MockVaultCorruptError,
+  VaultUnavailableError: MockVaultUnavailableError,
+  VaultTimeoutError: MockVaultTimeoutError,
 }));
 
 const ORIGINAL_BYPASS = process.env.MISSION_CONTROL_BYPASS_AUTH;
@@ -157,5 +166,27 @@ describe("vault route", () => {
     const deleteResponse = await DELETE(request("DELETE", { slot_id: "AGENT-01-PM-API-KEY" }));
     expect(deleteResponse.status).toBe(401);
     expect(deleteVaultSlot).not.toHaveBeenCalled();
+  });
+
+  it("maps typed vault errors on GET to sanitized HTTP status codes", async () => {
+    const { GET } = await import("./route");
+
+    listVaultSlots.mockRejectedValueOnce(new MockVaultValidationError("Invalid vault slot_id."));
+    expect((await GET(request("GET"))).status).toBe(400);
+
+    listVaultSlots.mockRejectedValueOnce(new MockVaultTimeoutError("secret upstream timeout"));
+    const timeoutRes = await GET(request("GET"));
+    expect(timeoutRes.status).toBe(504);
+    expect(await timeoutRes.json()).toEqual({ detail: "Vault service timed out." });
+
+    listVaultSlots.mockRejectedValueOnce(new MockVaultUnavailableError("http://internal:8200 down"));
+    const unavailableRes = await GET(request("GET"));
+    expect(unavailableRes.status).toBe(502);
+    expect(await unavailableRes.json()).toEqual({ detail: "Vault service is unavailable." });
+
+    listVaultSlots.mockRejectedValueOnce(new MockVaultCorruptError("JSON parse stack trace"));
+    const corruptRes = await GET(request("GET"));
+    expect(corruptRes.status).toBe(500);
+    expect(await corruptRes.json()).toEqual({ detail: "Local vault storage is unreadable." });
   });
 });

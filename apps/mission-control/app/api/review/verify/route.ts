@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { sanitizeUserText } from "../../../lib/security";
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import { isApprovalHmacValid } from "../../../lib/server/review-approvals";
@@ -27,10 +28,7 @@ type ReviewApprovalRecord = {
 };
 
 function sanitizeText(value: string | undefined, maxLength: number): string {
-  return String(value ?? "")
-    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
-    .trim()
-    .slice(0, maxLength);
+  return sanitizeUserText(String(value ?? "")).slice(0, maxLength);
 }
 
 export async function POST(request: Request) {

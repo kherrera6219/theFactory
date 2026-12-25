@@ -3,13 +3,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   restore:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Rebuild long-form README from ce9e042 plus status patches
         run: python3 scripts/restore_full_readme.py
       - name: Commit and push if README changed

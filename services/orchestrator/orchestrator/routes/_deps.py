@@ -1,16 +1,34 @@
+"""Shared FastAPI auth dependencies for orchestrator route modules.
+
+Defined here (not in ``orchestrator.main``) so route modules can be imported
+cold without triggering a circular import back to ``orchestrator.main``.
+``orchestrator.main`` re-exports these exact objects so ``dependency_overrides``
+keyed by ``orchestrator.main.INTERNAL_AUTH`` / ``MUTATION_AUTH`` / ``READ_AUTH``
+retain identical object identity.
+"""
+
 from __future__ import annotations
 
-# Auth dependency callables are imported from the parent main module.
-# They are defined there before the routers are loaded, so the circular
-# import resolves correctly.  Tests patch orchestrator.main.INTERNAL_AUTH /
-# orchestrator.main.MUTATION_AUTH and FastAPI's dependency_overrides uses
-# the callable object as the key, so both must refer to the same objects.
 from fastapi import Depends
 
-# Lazy re-export so other modules can do: from .routes._deps import INTERNAL_AUTH_DEP
-# The actual callables come from ..main to ensure object identity with test overrides.
-from ..main import INTERNAL_AUTH, MUTATION_AUTH, READ_AUTH  # noqa: F401 (re-exported)
+from ..auth import require_roles
+from ..settings import load_settings
+
+SETTINGS = load_settings()
+MUTATION_AUTH = require_roles(SETTINGS, {"mutate", "admin", "worker"})
+INTERNAL_AUTH = require_roles(SETTINGS, {"internal", "admin", "worker"})
+READ_AUTH = require_roles(SETTINGS, {"read", "mutate", "admin", "worker", "internal"})
 
 MUTATION_AUTH_DEP = Depends(MUTATION_AUTH)
 INTERNAL_AUTH_DEP = Depends(INTERNAL_AUTH)
 READ_AUTH_DEP = Depends(READ_AUTH)
+
+__all__ = [
+    "SETTINGS",
+    "MUTATION_AUTH",
+    "INTERNAL_AUTH",
+    "READ_AUTH",
+    "MUTATION_AUTH_DEP",
+    "INTERNAL_AUTH_DEP",
+    "READ_AUTH_DEP",
+]

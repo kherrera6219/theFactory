@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Header, Query
 
@@ -22,8 +22,11 @@ async def create_gateway_diagnostics(
 ) -> dict[str, Any]:
     gw = _gw()
     gw._require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await gw._proxy_post_internal(
-        "/internal/maintenance/diagnostics", params={"mission_id": mission_id}
+    return cast(
+        dict[str, Any],
+        await gw._proxy_post_internal(
+            "/internal/maintenance/diagnostics", params={"mission_id": mission_id}
+        ),
     )
 
 
@@ -33,7 +36,7 @@ async def trigger_gateway_backup(
 ) -> dict[str, Any]:
     gw = _gw()
     gw._require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await gw._proxy_post_internal("/internal/maintenance/backup")
+    return cast(dict[str, Any], await gw._proxy_post_internal("/internal/maintenance/backup"))
 
 
 async def list_knowledge_packs_proxy(
@@ -54,8 +57,9 @@ async def get_knowledge_pack_revisions_proxy(
 ) -> Any:
     gw = _gw()
     gw._require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    safe_pack_name = gw._validate_path_identifier(pack_name, "pack_name")
     return await gw._proxy_get_internal(
-        f"/internal/knowledge-packs/{pack_name}/revisions",
+        f"/internal/knowledge-packs/{safe_pack_name}/revisions",
         params={"scope": scope, "owner": owner},
     )
 

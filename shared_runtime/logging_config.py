@@ -129,11 +129,19 @@ class JsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         """Serialize one log record as redacted JSON."""
+        raw_mission_id = getattr(record, "mission_id", None)
+        if isinstance(raw_mission_id, str) and raw_mission_id.strip():
+            mission_id: str | None = raw_mission_id.strip()
+        else:
+            from shared_runtime.structured_logging import get_current_mission_id
+
+            mission_id = get_current_mission_id()
         payload: dict[str, object] = {
             "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "service": self._service_name,
+            "mission_id": mission_id,
             "trace_id": getattr(record, "trace_id", "0" * 32),
             "span_id": getattr(record, "span_id", "0" * 16),
             "message": _redact_text(record.getMessage()),

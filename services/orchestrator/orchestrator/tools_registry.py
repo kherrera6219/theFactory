@@ -8,6 +8,7 @@ import importlib
 import json
 import logging
 import os
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -43,6 +44,7 @@ from .tools_workspace import (
 )
 
 LOGGER = logging.getLogger(__name__)
+_MCP_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def _agent_tools() -> Any:
@@ -157,7 +159,6 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                     "type": "object",
                     "properties": {
                         "command": {"type": "string"},
-                        "base_image": {"type": "string"},
                         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
                     },
                 },
@@ -174,7 +175,6 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                     "required": ["command"],
                     "properties": {
                         "command": {"type": "string"},
-                        "base_image": {"type": "string"},
                         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
                     },
                 },
@@ -475,6 +475,10 @@ def register_mcp_tools(
             raw_tool_name = str(tool_meta.get("name") or "").strip()
             if not raw_tool_name:
                 continue
+            if not _MCP_TOOL_NAME_RE.fullmatch(raw_tool_name) or ".." in raw_tool_name:
+                raise ValueError(
+                    f"Invalid MCP tool name {raw_tool_name!r} on server {server.server_id!r}"
+                )
             full_name = f"mcp.{server.server_id}.{raw_tool_name}"
             params = tool_meta.get("parameters")
             schema = (
@@ -493,21 +497,42 @@ def register_mcp_tools(
                 _headers: dict[str, str] = headers,
             ) -> ToolResult:
                 call_id = str(args.pop("_call_id", "") or "")
+                if not _MCP_TOOL_NAME_RE.fullmatch(_tool_name) or ".." in _tool_name:
+                    return ToolResult(
+                        call_id,
+                        _full_name,
+                        f"MCP tool {_full_name} error: invalid tool name",
+                        is_error=True,
+                    )
                 try:
                     if transport_fn is not None:
                         raw_text = await transport_fn(_server, _tool_name, args, _headers)
                     else:
                         facade = _agent_tools()
                         async with facade.httpx.AsyncClient(
-                            timeout=_server.timeout_seconds
+                            timeout=_server.timeout_seconds,
+                            trust_env=False,
                         ) as client:
-                            resp = await client.post(
+                            async with client.stream(
+                                "POST",
                                 f"{_server.endpoint.rstrip('/')}/tools/{_tool_name}",
                                 json={"arguments": args},
                                 headers=_headers,
-                            )
-                            resp.raise_for_status()
-                            raw_text = resp.text[:_MAX_FETCH_BYTES]
+                            ) as resp:
+                                resp.raise_for_status()
+                                chunks: list[bytes] = []
+                                total = 0
+                                async for chunk in resp.aiter_bytes():
+                                    remaining = _MAX_FETCH_BYTES - total
+                                    if remaining <= 0:
+                                        break
+                                    chunks.append(chunk[:remaining])
+                                    total += min(len(chunk), remaining)
+                                    if total >= _MAX_FETCH_BYTES:
+                                        break
+                                raw_text = b"".join(chunks).decode(
+                                    resp.encoding or "utf-8", errors="replace"
+                                )
                 except Exception as exc:
                     return ToolResult(
                         call_id,

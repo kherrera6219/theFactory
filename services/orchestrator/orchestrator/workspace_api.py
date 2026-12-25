@@ -149,6 +149,19 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
         elif git_url or source_type == "git":
             if not git_url:
                 raise HTTPException(status_code=400, detail="git_url is required for git import")
+            git_url_lower = git_url.lower()
+            if git_url_lower.startswith("file:") or git_url_lower.startswith("ext::"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="file:// and ext:: schemes are not allowed for git_url; use local_path for local directories.",
+                )
+            if git_url.startswith("-"):
+                raise HTTPException(status_code=400, detail="git_url cannot start with '-'.")
+            if Path(git_url).exists():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Local filesystem paths are not allowed in git_url; use local_path instead.",
+                )
             ws = MissionWorkspace.create_from_git(
                 git_url,
                 ref=source_ref,

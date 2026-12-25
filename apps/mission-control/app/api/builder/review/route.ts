@@ -5,6 +5,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 
 import { inferRequestedTargetLanguage } from "../../../lib/language";
+import { sanitizeUserText } from "../../../lib/security";
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import type { BuilderDiffLine, BuilderPreviewFile, BuilderPreviewResponse } from "../../../lib/types";
 
@@ -46,9 +47,7 @@ const ALLOWED_EXTENSIONS = new Set([
 ]);
 
 function normalizeText(value: string | undefined): string {
-  return String(value ?? "")
-    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
-    .trim();
+  return sanitizeUserText(String(value ?? ""));
 }
 
 function workspaceRoot(): string {

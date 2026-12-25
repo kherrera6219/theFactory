@@ -55,6 +55,7 @@ import asyncio
 import json
 import logging
 import os
+import posixpath
 import re
 import urllib.error
 import urllib.request
@@ -62,6 +63,9 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
+
+import yaml
 
 from .sandbox_paths import make_workspace_readable
 
@@ -97,28 +101,82 @@ def workspace_root() -> str | None:
     return _WORKSPACE_ROOT or None
 
 
+def _normalize_and_contain(
+    raw_path: str | Path,
+    root_path: str | Path,
+    *,
+    label: str = "path",
+) -> PurePosixPath:
+    """Validate *raw_path* stays strictly within *root_path* without traversal.
+
+    Rejects control characters, ``..`` segments, paths outside *root_path*
+    after ``posixpath.normpath``, and symlink escapes when both paths exist on
+    the local filesystem. Returns the normalized path relative to *root_path*.
+    """
+    raw = str(raw_path)
+    root_raw = str(root_path)
+    if any(ch in raw for ch in ("\x00", "\r", "\n")):
+        raise ValueError(f"Disallowed control character in {label}: {raw!r}")
+    if any(ch in root_raw for ch in ("\x00", "\r", "\n")):
+        raise ValueError(f"Disallowed control character in {label} root: {root_raw!r}")
+    raw_posix = raw.replace("\\", "/").strip()
+    root_posix = root_raw.replace("\\", "/").strip()
+    if not raw_posix or not root_posix:
+        raise ValueError(f"{label} and root must not be empty")
+    if ".." in raw_posix.split("/"):
+        raise ValueError(f"{label} contains disallowed '..' traversal: {raw!r}")
+    norm_root = posixpath.normpath(root_posix)
+    norm_path = posixpath.normpath(raw_posix)
+    root_p = PurePosixPath(norm_root)
+    path_p = PurePosixPath(norm_path)
+    try:
+        relative = path_p.relative_to(root_p)
+    except ValueError as exc:
+        raise ValueError(f"{label} {raw!r} is outside allowed root {root_raw!r}") from exc
+    if os.path.exists(root_raw):
+        real_root = os.path.realpath(root_raw)
+        if os.path.lexists(raw):
+            real_path = os.path.realpath(raw)
+            if real_path != real_root and not real_path.startswith(real_root + os.sep):
+                raise ValueError(
+                    f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
+                )
+        else:
+            # Walk up to the nearest existing ancestor to catch non-existent
+            # children beneath a symlinked parent directory.
+            ancestor = Path(raw)
+            while True:
+                if os.path.lexists(ancestor):
+                    real_ancestor = os.path.realpath(str(ancestor))
+                    if real_ancestor != real_root and not real_ancestor.startswith(
+                        real_root + os.sep
+                    ):
+                        raise ValueError(
+                            f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
+                        )
+                    break
+                parent = ancestor.parent
+                if parent == ancestor:
+                    break
+                ancestor = parent
+    return relative
+
+
 def daemon_workspace_path(workspace_dir: str | Path) -> str:
     """Translate a path in this container to the path the Docker daemon sees.
 
-    A no-op unless both roots are configured, or when ``workspace_dir`` lies
-    outside the shared root -- in that case there is no correct translation, so
-    the original path is returned rather than a fabricated one.
+    Fails closed (raises :class:`ValueError`) when ``SANDBOX_WORKSPACE_ROOT`` is
+    configured and ``workspace_dir`` escapes it or contains ``..`` traversal.
     """
     raw = str(workspace_dir)
-    if not _WORKSPACE_ROOT or not _WORKSPACE_HOST_ROOT:
+    ws_root = _WORKSPACE_ROOT or os.getenv("SANDBOX_WORKSPACE_ROOT", "").strip()
+    ws_host_root = _WORKSPACE_HOST_ROOT or os.getenv("SANDBOX_WORKSPACE_HOST_ROOT", "").strip()
+    if not ws_root:
         return raw
-    try:
-        relative = PurePosixPath(raw.replace("\\", "/")).relative_to(
-            PurePosixPath(_WORKSPACE_ROOT.replace("\\", "/"))
-        )
-    except ValueError:
-        LOGGER.warning(
-            "sandbox workspace %s is outside SANDBOX_WORKSPACE_ROOT; "
-            "the daemon may not be able to resolve it",
-            raw,
-        )
+    relative = _normalize_and_contain(raw, ws_root, label="sandbox workspace")
+    if not ws_host_root:
         return raw
-    host_root = _WORKSPACE_HOST_ROOT.replace("\\", "/").rstrip("/")
+    host_root = ws_host_root.replace("\\", "/").rstrip("/")
     return f"{host_root}/{relative.as_posix()}" if relative.parts else host_root
 
 
@@ -126,17 +184,18 @@ _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def daemon_deps_path(deps_dir: str | Path) -> str:
-    """Translate a provisioned dependency cache path for the host Docker daemon."""
+    """Translate a provisioned dependency cache path for the host Docker daemon.
+
+    Fails closed (raises :class:`ValueError`) when ``SANDBOX_DEPS_ROOT`` is
+    configured and ``deps_dir`` escapes it or contains ``..`` traversal.
+    """
     raw = str(deps_dir)
     deps_root = os.getenv("SANDBOX_DEPS_ROOT", "").strip()
     deps_host_root = os.getenv("SANDBOX_DEPS_HOST_ROOT", "").strip()
-    if not deps_root or not deps_host_root:
+    if not deps_root:
         return raw
-    try:
-        relative = PurePosixPath(raw.replace("\\", "/")).relative_to(
-            PurePosixPath(deps_root.replace("\\", "/"))
-        )
-    except ValueError:
+    relative = _normalize_and_contain(raw, deps_root, label="sandbox deps")
+    if not deps_host_root:
         return raw
     host_root = deps_host_root.replace("\\", "/").rstrip("/")
     return f"{host_root}/{relative.as_posix()}" if relative.parts else host_root
@@ -240,6 +299,63 @@ def clamp_memory_mb(value: int | None, default: int = 256) -> int:
     return max(MIN_MEMORY_MB, min(candidate, MAX_MEMORY_MB))
 
 
+_SANDBOX_IMAGE_REF_RE = re.compile(
+    r"^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?(?:@sha256:[0-9a-f]{64})?$"
+)
+
+DEFAULT_ALLOWED_IMAGE_PREFIXES: tuple[str, ...] = (
+    "thefactory/sandbox-",
+    "thefactory/",
+    "python:",
+    "node:",
+    "golang:",
+    "rust:",
+    "gcc:",
+    "php:",
+    "ruby:",
+    "eclipse-temurin:",
+    "mcr.microsoft.com/dotnet/",
+    "haskell:",
+    "ocaml/",
+    "elixir:",
+    "swift:",
+    "julia:",
+    "rocker/",
+    "denoland/",
+    "r-base:",
+    "gnuoctave/",
+    "sbtscala/",
+)
+
+
+def _allowed_sandbox_image_prefixes() -> tuple[str, ...]:
+    extra_raw = os.getenv("SANDBOX_ALLOWED_IMAGE_PREFIXES", "").strip()
+    if not extra_raw:
+        return DEFAULT_ALLOWED_IMAGE_PREFIXES
+    extras = tuple(p.strip() for p in extra_raw.split(",") if p.strip())
+    return DEFAULT_ALLOWED_IMAGE_PREFIXES + extras
+
+
+def validate_sandbox_base_image(image: str) -> str:
+    """Validate a sandbox container image reference against syntax and prefix allowlists."""
+    raw = str(image)
+    if any(ch in raw for ch in ("\x00", "\n", "\r", " ", "\t")):
+        raise ValueError(f"Disallowed whitespace or control character in sandbox image: {image!r}")
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError("Sandbox base image must not be empty")
+    if cleaned.startswith("-"):
+        raise ValueError(f"Sandbox base image must not start with '-': {image!r}")
+    if ".." in cleaned or "//" in cleaned:
+        raise ValueError(f"Disallowed path sequence in sandbox base image: {image!r}")
+    if not _SANDBOX_IMAGE_REF_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid sandbox base image reference: {image!r}")
+    allowed_prefixes = _allowed_sandbox_image_prefixes()
+    if not any(cleaned.startswith(prefix) for prefix in allowed_prefixes):
+        raise ValueError(f"Disallowed sandbox base image prefix: {image!r}")
+    return cleaned
+
+
 def validate_docker_bin(docker_bin: str) -> str:
     """Restrict container runtime executable to an allow-listed binary name."""
     bin_key = Path(str(docker_bin)).name.lower()
@@ -339,6 +455,7 @@ def build_sandbox_args(
     someone reading the diff.
     """
     safe_bin = validate_docker_bin(docker_bin)
+    safe_image = validate_sandbox_base_image(base_image)
     safe_runtime = (
         configured_sandbox_runtime()
         if runtime is None
@@ -387,7 +504,7 @@ def build_sandbox_args(
             # and sbtscala launches sbt. Normalising here means one language config
             # cannot behave differently from another because of an image's default.
             "--entrypoint=sh",
-            str(base_image),
+            safe_image,
             "-c",
             command,
         ]
@@ -478,6 +595,7 @@ async def run_in_sandbox_remote(
     """POST a sandbox job to the privileged runner. No local docker.sock."""
     timeout = clamp_timeout(timeout_seconds)
     memory = clamp_memory_mb(memory_mb)
+    safe_image = validate_sandbox_base_image(base_image)
     safe_runtime = (
         configured_sandbox_runtime()
         if runtime is None
@@ -485,7 +603,7 @@ async def run_in_sandbox_remote(
     )
     payload_dict: dict[str, object] = {
         "workspace_dir": str(workspace_dir),
-        "base_image": str(base_image),
+        "base_image": safe_image,
         "command": str(command),
         "timeout_seconds": timeout,
         "memory_mb": memory,
@@ -583,6 +701,14 @@ async def _docker_quiet(docker_bin: str, *args: str, timeout: float) -> tuple[in
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError:
         proc.kill()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5.0)
+        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+            LOGGER.debug(
+                "docker %s process reap failed after timeout: %s",
+                args[0] if args else "cmd",
+                exc,
+            )
         return -1, f"docker {args[0]} timed out after {int(timeout)}s"
     return int(proc.returncode or 0), stderr.decode("utf-8", errors="replace")
 
@@ -596,23 +722,79 @@ async def ensure_sandbox_image(docker_bin: str, image: str) -> str | None:
     record as a FAIL of the generated code -- a Docker Hub rate limit, or a
     factory image that was never built, blamed on the artifact.
     """
-    if image in _PRESENT_IMAGES:
+    try:
+        safe_image = validate_sandbox_base_image(image)
+    except ValueError as exc:
+        return f"sandbox image rejected: {exc}"
+    if safe_image in _PRESENT_IMAGES:
         return None
     try:
-        code, _ = await _docker_quiet(docker_bin, "image", "inspect", image, timeout=30.0)
+        code, _ = await _docker_quiet(docker_bin, "image", "inspect", safe_image, timeout=30.0)
         if code == 0:
-            _PRESENT_IMAGES.add(image)
+            _PRESENT_IMAGES.add(safe_image)
             return None
+        allow_pull_raw = os.getenv("SANDBOX_ALLOW_IMAGE_PULL", "true").strip().lower()
+        if allow_pull_raw in _FALSY_ENV_VALUES:
+            return (
+                f"sandbox image {safe_image} is not preloaded locally and "
+                "SANDBOX_ALLOW_IMAGE_PULL is disabled"
+            )
         code, stderr = await _docker_quiet(
-            docker_bin, "pull", "--quiet", image, timeout=_IMAGE_PULL_TIMEOUT_SECONDS
+            docker_bin, "pull", "--quiet", safe_image, timeout=_IMAGE_PULL_TIMEOUT_SECONDS
         )
     except (OSError, ValueError) as exc:
         return f"sandbox image check failed: {type(exc).__name__}"
     if code == 0:
-        _PRESENT_IMAGES.add(image)
+        _PRESENT_IMAGES.add(safe_image)
         return None
     detail = " ".join(stderr.split())[-240:]
-    return f"sandbox image {image} is unavailable: {detail or f'docker pull exit {code}'}"
+    return f"sandbox image {safe_image} is unavailable: {detail or f'docker pull exit {code}'}"
+
+
+async def _cleanup_sandbox_process_and_container(
+    docker_bin: str,
+    proc: asyncio.subprocess.Process,
+    container_name: str,
+    *,
+    reason: str,
+) -> None:
+    """Kill and reap the local docker CLI process plus its detached sibling container."""
+    try:
+        proc.kill()
+    except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+        LOGGER.debug(
+            "sandbox process kill failed after %s (container=%s): %s",
+            reason,
+            container_name,
+            exc,
+        )
+    try:
+        await asyncio.wait_for(proc.communicate(), timeout=5.0)
+    except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+        LOGGER.debug(
+            "sandbox process reap failed after %s (container=%s): %s",
+            reason,
+            container_name,
+            exc,
+        )
+    try:
+        await _docker_quiet(docker_bin, "kill", container_name, timeout=5.0)
+    except Exception as exc:  # noqa: BLE001 - container may already have exited
+        LOGGER.debug(
+            "sandbox container kill cleanup failed after %s (container=%s): %s",
+            reason,
+            container_name,
+            exc,
+        )
+    try:
+        await _docker_quiet(docker_bin, "rm", "-f", container_name, timeout=5.0)
+    except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+        LOGGER.debug(
+            "sandbox container rm cleanup failed after %s (container=%s): %s",
+            reason,
+            container_name,
+            exc,
+        )
 
 
 async def run_in_sandbox_local(
@@ -688,35 +870,15 @@ async def run_in_sandbox_local(
         stdout_bytes, stderr_bytes = await asyncio.wait_for(
             proc.communicate(), timeout=float(timeout) + _PROCESS_GRACE_SECONDS
         )
+    except asyncio.CancelledError:
+        await _cleanup_sandbox_process_and_container(
+            docker_bin, proc, container_name, reason="cancellation"
+        )
+        raise
     except TimeoutError:
-        proc.kill()
-        # Reap the killed process so it does not linger as a zombie.
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
-            LOGGER.debug(
-                "sandbox process reap failed after timeout (container=%s): %s",
-                container_name,
-                exc,
-            )
-        # Killing the local docker CLI client leaves the detached sibling container
-        # running in Docker Desktop / daemon until killed explicitly by name.
-        try:
-            await _docker_quiet(docker_bin, "kill", container_name, timeout=5.0)
-        except Exception as exc:  # noqa: BLE001 - container may already have exited
-            LOGGER.debug(
-                "sandbox container kill cleanup failed (container=%s): %s",
-                container_name,
-                exc,
-            )
-        try:
-            await _docker_quiet(docker_bin, "rm", "-f", container_name, timeout=5.0)
-        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
-            LOGGER.debug(
-                "sandbox container rm cleanup failed (container=%s): %s",
-                container_name,
-                exc,
-            )
+        await _cleanup_sandbox_process_and_container(
+            docker_bin, proc, container_name, reason="timeout"
+        )
         LOGGER.warning("sandbox execution timed out after %ss (container=%s)", timeout, container_name)
         return SandboxResult(
             exit_code=-1,
@@ -796,6 +958,167 @@ async def run_in_sandbox(
     )
 
 
+_COMPOSE_MEM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([bkmg]?)\s*$", re.IGNORECASE)
+_FORBIDDEN_HOST_MOUNT_PREFIXES: tuple[str, ...] = (
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/var/run",
+    "/run",
+    "/root",
+    "/boot",
+    "/usr",
+    "/lib",
+    "/bin",
+    "/sbin",
+)
+
+
+def _parse_mem_limit_mb(value: Any) -> float | None:
+    match = _COMPOSE_MEM_RE.fullmatch(str(value or ""))
+    if not match:
+        return None
+    amount = float(match.group(1))
+    unit = match.group(2).lower()
+    if unit == "g":
+        return amount * 1024.0
+    if unit == "m":
+        return amount
+    if unit == "k":
+        return amount / 1024.0
+    return amount / (1024.0 * 1024.0)
+
+
+def _validate_rqca_compose_file(compose_path: str | Path) -> None:
+    """Enforce single-container hardening parity on RQCA compose manifests."""
+    raw_text = Path(compose_path).read_text(encoding="utf-8")
+    parsed = yaml.safe_load(raw_text)
+    if not isinstance(parsed, dict):
+        raise ValueError("compose manifest must be a YAML mapping")
+    top_networks = parsed.get("networks")
+    if top_networks is not None:
+        if not isinstance(top_networks, dict):
+            raise ValueError("compose networks must be a YAML mapping")
+        for net_name, net_cfg in top_networks.items():
+            if isinstance(net_cfg, dict) and net_cfg.get("external"):
+                raise ValueError(
+                    f"compose network {net_name!r} forbids external networks"
+                )
+    services = parsed.get("services")
+    if not isinstance(services, dict) or not services:
+        raise ValueError("compose manifest must define at least one service")
+    for svc_name, svc in services.items():
+        if not isinstance(svc, dict):
+            raise ValueError(f"compose service {svc_name!r} must be a mapping")
+        validate_sandbox_base_image(str(svc.get("image") or ""))
+        if svc.get("privileged") is True:
+            raise ValueError(f"compose service {svc_name!r} forbids privileged: true")
+        for ns_key in ("pid", "ipc", "uts", "userns_mode"):
+            if str(svc.get(ns_key) or "").strip().lower() == "host":
+                raise ValueError(
+                    f"compose service {svc_name!r} forbids {ns_key}: host"
+                )
+        if svc.get("cap_add"):
+            raise ValueError(f"compose service {svc_name!r} forbids cap_add")
+        if svc.get("devices"):
+            raise ValueError(f"compose service {svc_name!r} forbids devices")
+        net_mode = str(svc.get("network_mode") or "").strip().lower()
+        if net_mode == "host":
+            raise ValueError(f"compose service {svc_name!r} forbids network_mode: host")
+        if net_mode:
+            raise ValueError(
+                f"compose service {svc_name!r} forbids custom network_mode {net_mode!r}"
+            )
+        if svc.get("read_only") is not True:
+            raise ValueError(f"compose service {svc_name!r} must set read_only: true")
+        if str(svc.get("user") or "").strip() != "65534:65534":
+            raise ValueError(
+                f"compose service {svc_name!r} must set user: '65534:65534'"
+            )
+        cap_drop = svc.get("cap_drop")
+        if not isinstance(cap_drop, list) or not any(
+            str(item).strip().upper() == "ALL" for item in cap_drop
+        ):
+            raise ValueError(f"compose service {svc_name!r} must set cap_drop: ['ALL']")
+        sec_opts = svc.get("security_opt")
+        if not isinstance(sec_opts, list) or not any(
+            str(item).strip().lower() == "no-new-privileges:true" for item in sec_opts
+        ):
+            raise ValueError(
+                f"compose service {svc_name!r} must set security_opt: ['no-new-privileges:true']"
+            )
+        pids_raw = svc.get("pids_limit")
+        if isinstance(pids_raw, bool) or not isinstance(pids_raw, int) or not (1 <= pids_raw <= 256):
+            raise ValueError(
+                f"compose service {svc_name!r} must set pids_limit between 1 and 256"
+            )
+        mem_mb = _parse_mem_limit_mb(svc.get("mem_limit"))
+        if mem_mb is None or mem_mb <= 0 or mem_mb > float(MAX_MEMORY_MB):
+            raise ValueError(
+                f"compose service {svc_name!r} must set mem_limit <= {MAX_MEMORY_MB}m"
+            )
+        try:
+            cpus_val = float(svc.get("cpus"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"compose service {svc_name!r} must set numeric cpus limit"
+            ) from exc
+        if not (0.0 < cpus_val <= 2.0):
+            raise ValueError(
+                f"compose service {svc_name!r} must set cpus between 0 and 2.0"
+            )
+        tmpfs = svc.get("tmpfs")
+        if not isinstance(tmpfs, list):
+            raise ValueError(f"compose service {svc_name!r} must set tmpfs for /tmp")
+        valid_tmpfs = False
+        for entry in tmpfs:
+            entry_str = str(entry).strip().lower()
+            if not entry_str.startswith("/tmp:"):  # nosec B108 -- validating container tmpfs spec, not host temp path
+                continue
+            opts = {part.strip() for part in entry_str[5:].split(",") if part.strip()}
+            allowed_opts = {"size=64m", "mode=1777"}
+            if allowed_opts.issubset(opts) and opts.issubset(allowed_opts | {"exec", "noexec"}):
+                valid_tmpfs = True
+                break
+        if not valid_tmpfs:
+            raise ValueError(
+                f"compose service {svc_name!r} must mount /tmp:size=64m,mode=1777[,exec]"
+            )
+        volumes = svc.get("volumes") or []
+        if not isinstance(volumes, list):
+            raise ValueError(f"compose service {svc_name!r} volumes must be a list")
+        for vol in volumes:
+            if isinstance(vol, dict):
+                source = str(vol.get("source") or "").strip()
+                target = str(vol.get("target") or "").strip()
+                read_only = bool(vol.get("read_only"))
+                if target != "/workspace" or not read_only:
+                    raise ValueError(
+                        f"compose service {svc_name!r} forbids non-workspace or rw mount {vol!r}"
+                    )
+            else:
+                vol_str = str(vol).strip()
+                if vol_str.endswith(":/workspace:ro"):
+                    source = vol_str[: -len(":/workspace:ro")]
+                else:
+                    raise ValueError(
+                        f"compose service {svc_name!r} forbids non-workspace or rw mount {vol_str!r}"
+                    )
+            norm_src = posixpath.normpath(source.replace("\\", "/"))
+            if not source or ".." in source.replace("\\", "/").split("/"):
+                raise ValueError(
+                    f"compose service {svc_name!r} volume source contains invalid traversal: {source!r}"
+                )
+            if norm_src == "/" or any(
+                norm_src == prefix or norm_src.startswith(prefix + "/")
+                for prefix in _FORBIDDEN_HOST_MOUNT_PREFIXES
+            ):
+                raise ValueError(
+                    f"compose service {svc_name!r} forbids host bind mount from {source!r}"
+                )
+
+
 async def run_compose_in_sandbox(
     *,
     docker_bin: str,
@@ -827,6 +1150,7 @@ async def run_compose_in_sandbox(
         )
     safe_bin = validate_docker_bin(docker_bin)
     compose_path = await asyncio.to_thread(lambda: str(Path(compose_file).resolve()))
+    await asyncio.to_thread(_validate_rqca_compose_file, compose_path)
     docker_args = [
         safe_bin,
         "compose",
@@ -839,6 +1163,7 @@ async def run_compose_in_sandbox(
         str(timeout),
     ]
     t0 = asyncio.get_event_loop().time()
+    proc: asyncio.subprocess.Process | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *docker_args,
@@ -849,6 +1174,24 @@ async def run_compose_in_sandbox(
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
                 proc.communicate(), timeout=float(timeout) + _PROCESS_GRACE_SECONDS
             )
+        except asyncio.CancelledError:
+            try:
+                proc.kill()
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug(
+                    "sandbox compose process kill failed on cancellation (%s): %s",
+                    compose_path,
+                    exc,
+                )
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug(
+                    "sandbox compose process reap failed on cancellation (%s): %s",
+                    compose_path,
+                    exc,
+                )
+            raise
         except TimeoutError:
             proc.kill()
             try:
@@ -869,24 +1212,25 @@ async def run_compose_in_sandbox(
                 base_image="compose",
             )
     finally:
-        teardown = await asyncio.create_subprocess_exec(
-            safe_bin,
-            "compose",
-            "-f",
-            compose_path,
-            "down",
-            "--remove-orphans",
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            await asyncio.wait_for(teardown.wait(), timeout=30.0)
-        except Exception as exc:  # noqa: BLE001 - best effort cleanup only
-            LOGGER.debug(
-                "sandbox compose teardown wait failed (%s): %s",
+        if proc is not None:
+            teardown = await asyncio.create_subprocess_exec(
+                safe_bin,
+                "compose",
+                "-f",
                 compose_path,
-                exc,
+                "down",
+                "--remove-orphans",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
             )
+            try:
+                await asyncio.wait_for(teardown.wait(), timeout=30.0)
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug(
+                    "sandbox compose teardown wait failed (%s): %s",
+                    compose_path,
+                    exc,
+                )
     dt_ms = round((asyncio.get_event_loop().time() - t0) * 1000, 2)
     return SandboxResult(
         exit_code=int(proc.returncode or 0),
@@ -922,6 +1266,7 @@ async def check_docker_available(docker_bin: str = "docker") -> bool:
                 return False
 
         return await asyncio.to_thread(_probe)
+    proc: asyncio.subprocess.Process | None = None
     try:
         safe_bin = validate_docker_bin(docker_bin)
         proc = await asyncio.create_subprocess_exec(
@@ -934,5 +1279,16 @@ async def check_docker_available(docker_bin: str = "docker") -> bool:
         )
         await asyncio.wait_for(proc.communicate(), timeout=10.0)
         return proc.returncode == 0
+    except TimeoutError:
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug("docker version kill failed after timeout: %s", exc)
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except Exception as exc:  # noqa: BLE001 - best effort cleanup only
+                LOGGER.debug("docker version wait failed after timeout: %s", exc)
+        return False
     except Exception:  # noqa: BLE001 - any failure means "not available"
         return False

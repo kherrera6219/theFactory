@@ -13,6 +13,7 @@ File promotion states:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from datetime import UTC, datetime
@@ -20,6 +21,8 @@ from typing import Any
 
 from .cross_file_check import check_browser_bundle
 from .file_tree import detect_truncated_source, sanitize_rel_path, serialize_file_tree
+
+LOGGER = logging.getLogger(__name__)
 
 # Files exempt from strict modularity line-count caps (declarative data, specs, docs, configs).
 _MODULARITY_EXEMPT_EXTS = (".json", ".md", ".txt", ".html", ".css", ".svg", ".yaml", ".yml", ".toml", ".sql")
@@ -100,6 +103,7 @@ def validate_slice_files(
     # Static cross-file import/export verification against accumulated workspace files.
     merged = {**(accumulated_files or {}), **gen_norm}
     cross_findings: list[dict[str, Any]] = []
+    cross_file_check_error: str | None = None
     try:
         bundle = serialize_file_tree(
             [{"path": p, "content": c} for p, c in sorted(merged.items())]
@@ -111,7 +115,9 @@ def validate_slice_files(
             for f in all_cross
             if isinstance(f, dict) and sanitize_rel_path(f.get("file") or "") in slice_paths
         ]
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("cross-file check failed for slice %s: %s", slice_id, exc, exc_info=True)
+        cross_file_check_error = f"{type(exc).__name__}: {exc}"
         cross_findings = []
 
     files_with_cross_errors = {
@@ -120,9 +126,10 @@ def validate_slice_files(
         if isinstance(f, dict)
         and f.get("kind") in {"missing_import_module", "missing_named_export", "missing_default_export"}
     }
-    for path, st in list(file_states.items()):
-        if st == "validated" and path not in files_with_cross_errors:
-            file_states[path] = "integrated"
+    if cross_file_check_error is None:
+        for path, st in list(file_states.items()):
+            if st == "validated" and path not in files_with_cross_errors:
+                file_states[path] = "integrated"
 
     severe_modularity = [
         m for m in modularity_findings if m["level"] == "decomposition_required"
@@ -139,6 +146,7 @@ def validate_slice_files(
         "modularity_findings": modularity_findings,
         "severe_modularity_files": [m["file"] for m in severe_modularity],
         "cross_file_findings": cross_findings[:30],
+        "cross_file_check_error": cross_file_check_error,
         "file_states": file_states,
         "checked_at": _utc_now(),
     }

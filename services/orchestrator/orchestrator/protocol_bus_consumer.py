@@ -57,7 +57,7 @@ class ProtocolBusConsumer:
     to read pending entries for the stable consumer first, then new entries.
     """
 
-    PROTOCOLS = ["alpha", "beta", "delta", "sigma", "omega", "rho"]
+    PROTOCOLS: tuple[str, ...] = ("alpha", "beta", "delta", "sigma", "omega", "rho")
 
     def __init__(
         self,
@@ -171,9 +171,8 @@ class ProtocolBusConsumer:
                     consumername=self.consumer_name,
                     streams=pending_streams,
                     count=self.count,
-                    block=1,
                 )
-                if not records:
+                if not any(entries for _, entries in (records or [])):
                     records = await self.redis.xreadgroup(
                         groupname=self.consumer_group,
                         consumername=self.consumer_name,
@@ -189,6 +188,32 @@ class ProtocolBusConsumer:
                     protocol,
                     exc,
                 )
+                continue
+            except RedisResponseError as exc:
+                if "NOGROUP" in str(exc).upper():
+                    LOGGER.warning(
+                        "ProtocolBusConsumer group %s missing on lane %s; recreating",
+                        self.consumer_group,
+                        protocol,
+                    )
+                    try:
+                        await self._ensure_consumer_groups(channels)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as ensure_exc:
+                        LOGGER.warning(
+                            "ProtocolBusConsumer failed to recreate group on lane %s: %s",
+                            protocol,
+                            ensure_exc,
+                        )
+                        await asyncio.sleep(1.0)
+                    continue
+                LOGGER.warning(
+                    "ProtocolBusConsumer xreadgroup response error on lane %s: %s",
+                    protocol,
+                    exc,
+                )
+                await asyncio.sleep(1.0)
                 continue
             except Exception as exc:
                 LOGGER.warning(

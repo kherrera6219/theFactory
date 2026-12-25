@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -265,7 +267,13 @@ def _run_git(
         "-c",
         "core.autocrlf=false",
         "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
         "protocol.file.allow=user",
+        "-c",
+        "http.followRedirects=false",
         "-c",
         "commit.gpgsign=false",
         *args,
@@ -295,7 +303,106 @@ def url_to_path_compat(raw_path: str) -> str:
     return decoded
 
 
-def _validate_git_source(url_or_path: str) -> tuple[str, bool]:
+def _is_contained_in_roots(candidate_real: str, roots: list[str]) -> bool:
+    cand_norm = os.path.normcase(candidate_real)
+    for raw_root in roots:
+        root_real = os.path.realpath(raw_root)
+        root_norm = os.path.normcase(root_real)
+        try:
+            if os.path.commonpath([root_norm, cand_norm]) == root_norm:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _enforce_local_import_root(resolved_path: Path) -> Path:
+    """Enforce allowed root containment for local directory/repository imports."""
+    candidate_real = os.path.realpath(str(resolved_path))
+    configured_raw = os.getenv("WORKSPACE_LOCAL_IMPORT_ALLOWED_ROOTS", "").strip()
+    if configured_raw:
+        allowed_roots = [
+            entry.strip() for entry in configured_raw.split(os.pathsep) if entry.strip()
+        ]
+        if not allowed_roots or not _is_contained_in_roots(candidate_real, allowed_roots):
+            raise WorkspaceSecurityError(
+                f"Local import path is outside WORKSPACE_LOCAL_IMPORT_ALLOWED_ROOTS: {resolved_path}"
+            )
+        return Path(candidate_real)
+
+    in_container = (
+        Path("/.dockerenv").exists()
+        or os.getenv("FACTORY_ENV", "").strip().lower() == "production"
+    )
+    if in_container:
+        default_roots = [
+            val
+            for val in (
+                os.getenv("WORKSPACE_ROOT", "").strip(),
+                os.getenv("SANDBOX_WORKSPACE_ROOT", "").strip(),
+            )
+            if val
+        ]
+        if not default_roots or not _is_contained_in_roots(candidate_real, default_roots):
+            raise WorkspaceSecurityError(
+                f"Local import path is denied outside configured workspace roots: {resolved_path}"
+            )
+    return Path(candidate_real)
+
+
+def _allow_private_git_hosts() -> bool:
+    return os.getenv("WORKSPACE_GIT_ALLOW_PRIVATE_HOSTS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _check_ip_is_global(hostname: str, ip_str: str) -> None:
+    clean_ip = ip_str.split("%", 1)[0]
+    addr = ipaddress.ip_address(clean_ip)
+    mapped = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) else None
+    if not addr.is_global or (mapped is not None and not mapped.is_global):
+        raise WorkspaceSecurityError(
+            f"Git remote host {hostname!r} resolves to non-global IP {ip_str!r} (SSRF protection)."
+        )
+
+
+def _validate_remote_git_host(hostname: str, port: int | None = None) -> None:
+    """Resolve remote git host IPs and reject private/loopback/link-local addresses."""
+    if _allow_private_git_hosts():
+        return
+    clean_host = str(hostname or "").strip().strip("[]")
+    if not clean_host:
+        raise WorkspaceSecurityError("Git remote URL must include a valid hostname.")
+    try:
+        ipaddress.ip_address(clean_host.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        _check_ip_is_global(clean_host, clean_host)
+        return
+    try:
+        infos = socket.getaddrinfo(clean_host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise WorkspaceSecurityError(
+            f"Failed to resolve git remote host {clean_host!r}: {exc}"
+        ) from exc
+    if not infos:
+        raise WorkspaceSecurityError(
+            f"Git remote host {clean_host!r} resolved to no addresses."
+        )
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr and isinstance(sockaddr[0], str):
+            _check_ip_is_global(clean_host, sockaddr[0])
+
+
+def _validate_git_source(
+    url_or_path: str,
+    *,
+    allow_file_uri: bool = True,
+) -> tuple[str, bool]:
     """Validate a git source (local directory or remote URL).
 
     Returns ``(source, is_local_dir)``.
@@ -313,13 +420,18 @@ def _validate_git_source(url_or_path: str) -> tuple[str, bool]:
     if local_candidate.exists():
         if not local_candidate.is_dir():
             raise WorkspaceError(f"Local workspace source is not a directory: {raw!r}")
-        return str(local_candidate.resolve()), True
+        enforced = _enforce_local_import_root(local_candidate.resolve())
+        return str(enforced), True
 
     parsed = urlparse(raw)
     if parsed.scheme:
         if parsed.scheme.lower() not in _SAFE_GIT_SCHEMES:
             raise WorkspaceSecurityError(f"Unsupported git scheme: {parsed.scheme!r}")
         if parsed.scheme.lower() == "file":
+            if not allow_file_uri:
+                raise WorkspaceSecurityError(
+                    "file:// scheme is not allowed for git_url; use local_path instead."
+                )
             if parsed.netloc and parsed.netloc.lower() not in {"", "localhost"}:
                 raise WorkspaceSecurityError(
                     f"Remote file:// authority is forbidden: {parsed.netloc!r}"
@@ -327,11 +439,15 @@ def _validate_git_source(url_or_path: str) -> tuple[str, bool]:
             file_path = Path(url_to_path_compat(parsed.path))
             if not file_path.is_dir():
                 raise WorkspaceError(f"Local file:// repository not found: {raw!r}")
-            return str(file_path.resolve()), True
+            enforced = _enforce_local_import_root(file_path.resolve())
+            return str(enforced), True
+        _validate_remote_git_host(parsed.hostname or "", parsed.port)
         return raw, False
 
     # scp-style SSH remote e.g. git@github.com:org/repo.git
     if ":" in raw and "@" in raw.split(":", 1)[0] and not _DRIVE_PREFIX_RE.match(raw):
+        scp_host = raw.split(":", 1)[0].split("@", 1)[1].strip()
+        _validate_remote_git_host(scp_host, None)
         return raw, False
 
     raise WorkspaceError(f"Workspace source path or URL does not exist: {raw!r}")

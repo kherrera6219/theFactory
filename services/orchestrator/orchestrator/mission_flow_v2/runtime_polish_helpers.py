@@ -141,7 +141,7 @@ async def _maybe_run_security_qc_and_repair(
                 target_language=target_language,
             )
         except Exception as exc:
-            LOGGER.warning("security bug repair failed for %s: %s", mission.mission_id, exc)
+            LOGGER.warning("security bug repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
             repaired = None
         finally:
             current_phase_category.reset(sec_repair_tok)
@@ -390,7 +390,7 @@ async def _maybe_run_visual_audio_qc_and_polish(
             output_dir=delivery_root,
         )
     except Exception as exc:
-        LOGGER.warning("visual/audio QC skipped for %s: %s", mission.mission_id, exc)
+        LOGGER.warning("visual/audio QC skipped for %s: %s", mission.mission_id, exc, exc_info=True)
         return mission, False
     finally:
         current_phase_category.reset(vis_phase_tok)
@@ -424,13 +424,15 @@ async def _maybe_run_visual_audio_qc_and_polish(
                 str(f.get("path")).strip()
                 for f in (generated_output.get("files") or [])
                 if isinstance(f, dict)
-                and any(
-                    str(f.get("path") or "").lower().endswith(ext)
-                    for ext in (".css", ".scss", ".html")
-                )
-                or any(
-                    tok in str((f.get("path") if isinstance(f, dict) else "") or "").lower()
-                    for tok in ("ui/", "view", "audio", "style")
+                and (
+                    any(
+                        str(f.get("path") or "").lower().endswith(ext)
+                        for ext in (".css", ".scss", ".html")
+                    )
+                    or any(
+                        tok in str(f.get("path") or "").lower()
+                        for tok in ("ui/", "view", "audio", "style")
+                    )
                 )
             }
         )
@@ -466,7 +468,7 @@ async def _maybe_run_visual_audio_qc_and_polish(
                 target_language=target_language,
             )
         except Exception as exc:
-            LOGGER.warning("visual polish repair failed for %s: %s", mission.mission_id, exc)
+            LOGGER.warning("visual polish repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
             repaired = None
         finally:
             current_phase_category.reset(vis_repair_tok)

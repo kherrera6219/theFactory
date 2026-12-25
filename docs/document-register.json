@@ -563,6 +563,14 @@
       "changes": {
         "TF-01-005": "1.1.5"
       }
+    },
+    {
+      "release": "2026.12.25.3",
+      "application": "2.7.0",
+      "summary": "Document MILVUS_AUTH_ENABLED, SANDBOX_ALLOW_IMAGE_PULL, and SANDBOX_SECCOMP_ENABLED in ENVIRONMENT.md",
+      "changes": {
+        "TF-23-003": "1.0.2"
+      }
     }
   ],
   "documents": {
@@ -2243,13 +2251,13 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "3f56faf2eb7502d10ff204deb59ab0950a63990ba0567d523ba2a71c288ffb11",
-      "modified": "2026-12-24"
+      "sha256": "ca99d4d1a955e69bd19c6303e54c8333ba2cafb9c21dfdf5728c1087090d4213",
+      "modified": "2026-12-25"
     },
     "TF-24-001": {
       "path": "docs/DESIGN_TRACEABILITY.md",

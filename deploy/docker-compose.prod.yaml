@@ -42,6 +42,16 @@ services:
       - ./.local/postgres-certs:/run/postgres-certs:ro
       - postgres-data:/var/lib/postgresql/data
 
+  qdrant:
+    environment:
+      # No default fallback in production — Qdrant disables auth when empty.
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY must be set explicitly in production}
+
+  milvus:
+    environment:
+      # Enable RBAC/auth in production (rotate default root:Milvus password on first boot).
+      COMMON_SECURITY_AUTHORIZATIONENABLED: "true"
+
   object-store:
     environment:
       # No default fallback in production — the base compose file's local-dev
@@ -69,6 +79,7 @@ services:
       # --- observability ---
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
       AUDIT_LOG_ENABLED: "true"
       # Sample 10% of traces in prod to bound Jaeger volume / storage.
       OTEL_SAMPLING_RATIO: "0.1"
@@ -98,12 +109,16 @@ services:
       OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?OBJECT_STORAGE_ACCESS_KEY must be set explicitly in production}
       OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?OBJECT_STORAGE_SECRET_KEY must be set explicitly in production}
       NEO4J_ENABLED: "true"
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY must be set explicitly in production}
+      MILVUS_TOKEN: ${MILVUS_TOKEN:?MILVUS_TOKEN must be set explicitly in production}
       # --- Phase 2 security features ---
       PROMPT_GUARD_MODE: block
       PII_GUARD_MODE: redact
+      LLM_SAFETY_BLOCK_ENABLED: "${LLM_SAFETY_BLOCK_ENABLED:-true}"
       # --- observability ---
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
       OTEL_SAMPLING_RATIO: "0.1"
     volumes:
       - ${ARTIFACT_SIGNING_KEY_FILE:-./.local/secrets/artifact-signing-key.pem}:/run/factory-secrets/artifact-signing-key.pem:ro
@@ -119,6 +134,7 @@ services:
       MCP_DEDUP_TTL_SECONDS: "600"
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
       ENVIRONMENT: production
 
   pod-a-worker:
@@ -126,24 +142,28 @@ services:
       AGENT_SERVICE_KEY_MODE: strict
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-b-worker:
     environment:
       AGENT_SERVICE_KEY_MODE: strict
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-c-worker:
     environment:
       AGENT_SERVICE_KEY_MODE: strict
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-d-worker:
     environment:
       AGENT_SERVICE_KEY_MODE: strict
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-a-dedicated-mgr-worker:
     environment:
@@ -153,6 +173,7 @@ services:
       CIRCUIT_RECOVERY_SECONDS: "60"
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-b-dedicated-mgr-worker:
     environment:
@@ -161,6 +182,7 @@ services:
       CIRCUIT_RECOVERY_SECONDS: "60"
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-c-dedicated-mgr-worker:
     environment:
@@ -169,6 +191,7 @@ services:
       CIRCUIT_RECOVERY_SECONDS: "60"
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   pod-d-dedicated-mgr-worker:
     environment:
@@ -177,6 +200,7 @@ services:
       CIRCUIT_RECOVERY_SECONDS: "60"
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   audit-worker:
     environment:
@@ -186,6 +210,7 @@ services:
       ARTIFACT_SIGNING_KEY_PATH: /run/factory-secrets/artifact-signing-key.pem
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
     volumes:
       - ${ARTIFACT_SIGNING_KEY_FILE:-./.local/secrets/artifact-signing-key.pem}:/run/factory-secrets/artifact-signing-key.pem:ro
 
@@ -196,6 +221,7 @@ services:
       HGR_RUNTIME_ENV: production
       LOG_LEVEL: WARNING
       LOG_FORMAT: json
+      STRUCTURED_JSON_LOGS: "true"
 
   mission-control:
     environment:

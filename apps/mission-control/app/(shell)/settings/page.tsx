@@ -583,6 +583,8 @@ export default function SettingsPage() {
         {/* FIX #1: table-wrap enables horizontal scroll; column widths prevent mid-word wrapping */}
         <div
           className="table-wrap"
+          role="region"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable).
           tabIndex={0}
           aria-label="Scrollable API key vault slots table"
           style={{ overflowX: "auto", width: "100%" }}
@@ -610,7 +612,7 @@ export default function SettingsPage() {
               {filteredRows.map((row) => (
                 <tr
                   key={row.slotId}
-                  style={row.slotId === selectedSlotId ? { background: "var(--color-background-secondary)" } : undefined}
+                  style={row.slotId === selectedSlotId ? { background: "var(--bg-elevated)" } : undefined}
                 >
                   {/* FIX #1: overflow-hidden + text-overflow on ID cell */}
                   <td className="mono-id" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

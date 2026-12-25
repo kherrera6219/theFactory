@@ -5,6 +5,39 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { fetchUpstreamWithTimeout, isUpstreamTimeoutError } from "./upstream-fetch";
+
+export class VaultValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultValidationError";
+  }
+}
+
+export class VaultCorruptError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultCorruptError";
+  }
+}
+
+export class VaultUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultUnavailableError";
+  }
+}
+
+export class VaultTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultTimeoutError";
+  }
+}
+
+const SLOT_ID_PATTERN = /^[A-Z0-9][A-Z0-9_-]{0,127}$/;
+const VAULT_REQUEST_TIMEOUT_MS = 10_000;
+
 type VaultProvider = "openai" | "anthropic" | "gemini" | "github" | "operator";
 type VaultModel =
   | "gpt-6.3-astra"
@@ -190,7 +223,11 @@ function normalizeModel(value: string | undefined, provider: VaultProvider): Vau
 }
 
 function normalizeSlotId(slotId: string): string {
-  return slotId.trim().toUpperCase();
+  const normalized = slotId.trim().toUpperCase();
+  if (!SLOT_ID_PATTERN.test(normalized)) {
+    throw new VaultValidationError("Invalid vault slot_id.");
+  }
+  return normalized;
 }
 
 function maskSecret(secret: string): string {
@@ -297,30 +334,67 @@ function decryptSecret(blob: EncryptedBlob, keyHex: string): string {
 
 // ─── Local encrypted file backend ─────────────────────────────────────────────
 
-function readLocalVaultFile(): Map<string, VaultEntry> {
-  const map = new Map<string, VaultEntry>();
+type LocalVaultSnapshot = {
+  entries: Map<string, VaultEntry>;
+  preserved: Record<string, VaultFileEntry>;
+};
+
+function readLocalVaultSnapshot(): LocalVaultSnapshot {
+  const entries = new Map<string, VaultEntry>();
+  const preserved: Record<string, VaultFileEntry> = {};
+  let raw: string;
   try {
-    if (!existsSync(/* turbopackIgnore: true */ VAULT_DATA_FILE)) return map;
-    const raw = readFileSync(/* turbopackIgnore: true */ VAULT_DATA_FILE, "utf8");
-    const data = JSON.parse(raw) as VaultFileData;
-    for (const [slotId, entry] of Object.entries(data.entries ?? {})) {
-      try {
-        const secret = decryptSecret(entry.secret, VAULT_ENCRYPTION_KEY);
-        const provider = normalizeProvider(String(entry.provider ?? "operator"));
-        const model = normalizeModel(entry.model, provider);
-        map.set(slotId, { ...entry, provider, model, secret });
-      } catch {
-        // Entry encrypted with a different key — skip silently
-      }
+    raw = readFileSync(/* turbopackIgnore: true */ VAULT_DATA_FILE, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return { entries, preserved };
     }
-  } catch {
-    // File missing or malformed — start with an empty vault
+    console.error("Failed to read local vault file:", error);
+    throw new VaultCorruptError("Local vault file could not be read.");
   }
-  return map;
+
+  let data: VaultFileData;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      typeof (parsed as { entries?: unknown }).entries !== "object" ||
+      (parsed as { entries?: unknown }).entries === null ||
+      Array.isArray((parsed as { entries?: unknown }).entries)
+    ) {
+      throw new Error("Invalid vault JSON structure.");
+    }
+    data = parsed as VaultFileData;
+  } catch (error) {
+    console.error("Failed to parse local vault file:", error);
+    throw new VaultCorruptError("Local vault file is corrupt or malformed.");
+  }
+
+  for (const [slotId, entry] of Object.entries(data.entries ?? {})) {
+    try {
+      const secret = decryptSecret(entry.secret, VAULT_ENCRYPTION_KEY);
+      const provider = normalizeProvider(String(entry.provider ?? "operator"));
+      const model = normalizeModel(entry.model, provider);
+      entries.set(slotId, { ...entry, provider, model, secret });
+    } catch {
+      console.warn(`Preserving unreadable encrypted vault entry for slot ${slotId}.`);
+      preserved[slotId] = entry;
+    }
+  }
+  return { entries, preserved };
 }
 
-function writeLocalVaultFile(memory: Map<string, VaultEntry>): void {
-  const entries: Record<string, VaultFileEntry> = {};
+function readLocalVaultFile(): Map<string, VaultEntry> {
+  return readLocalVaultSnapshot().entries;
+}
+
+function writeLocalVaultFile(
+  memory: Map<string, VaultEntry>,
+  preserved: Record<string, VaultFileEntry> = {},
+): void {
+  const entries: Record<string, VaultFileEntry> = { ...preserved };
   for (const [slotId, entry] of memory) {
     entries[slotId] = { ...entry, secret: encryptSecret(entry.secret, VAULT_ENCRYPTION_KEY) };
   }
@@ -361,11 +435,11 @@ function localUpsertVaultSlot(
   const normalizedSlot = normalizeSlotId(slotId);
   const normalizedSecret = secret.trim();
   if (!normalizedSlot || !normalizedSecret) {
-    throw new Error("slot_id and secret are required");
+    throw new VaultValidationError("slot_id and secret are required");
   }
   const updatedAt = new Date().toISOString();
   const ttlSeconds = DEFAULT_SLOT_TTL_SECONDS;
-  const memory = readLocalVaultFile();
+  const { entries: memory, preserved } = readLocalVaultSnapshot();
   const existing = memory.get(normalizedSlot);
   const normalizedProvider = normalizeProvider(provider);
   const entry: VaultEntry = {
@@ -379,7 +453,8 @@ function localUpsertVaultSlot(
     ttlSeconds,
   };
   memory.set(normalizedSlot, entry);
-  writeLocalVaultFile(memory);
+  delete preserved[normalizedSlot];
+  writeLocalVaultFile(memory, preserved);
   return toSlotRecord(entry, "local-encrypted");
 }
 
@@ -389,10 +464,10 @@ function localUpdateVaultSlotMetadata(
   model?: string,
 ): VaultSlotRecord {
   const normalizedSlot = normalizeSlotId(slotId);
-  const memory = readLocalVaultFile();
+  const { entries: memory, preserved } = readLocalVaultSnapshot();
   const existing = memory.get(normalizedSlot);
   if (!existing || isExpired(existing)) {
-    throw new Error("Vault slot does not exist.");
+    throw new VaultValidationError("Vault slot does not exist.");
   }
   const normalizedProvider = normalizeProvider(provider);
   const entry: VaultEntry = {
@@ -402,15 +477,19 @@ function localUpdateVaultSlotMetadata(
     updatedAt: new Date().toISOString(),
   };
   memory.set(normalizedSlot, entry);
-  writeLocalVaultFile(memory);
+  writeLocalVaultFile(memory, preserved);
   return toSlotRecord(entry, "local-encrypted");
 }
 
 function localDeleteVaultSlot(slotId: string): boolean {
   const normalizedSlot = normalizeSlotId(slotId);
-  const memory = readLocalVaultFile();
-  const removed = memory.delete(normalizedSlot);
-  if (removed) writeLocalVaultFile(memory);
+  const { entries: memory, preserved } = readLocalVaultSnapshot();
+  let removed = memory.delete(normalizedSlot);
+  if (Object.prototype.hasOwnProperty.call(preserved, normalizedSlot)) {
+    delete preserved[normalizedSlot];
+    removed = true;
+  }
+  if (removed) writeLocalVaultFile(memory, preserved);
   return removed;
 }
 
@@ -522,12 +601,24 @@ function vaultListMetadataPath(): string {
 }
 
 async function vaultFetchJson<T>(path: string, init: RequestInit): Promise<T | null> {
-  const response = await fetch(vaultApiUrl(path), {
-    ...init,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetchUpstreamWithTimeout(vaultApiUrl(path), {
+      ...init,
+      cache: "no-store",
+      timeoutMs: VAULT_REQUEST_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (isUpstreamTimeoutError(error)) {
+      throw new VaultTimeoutError("HashiCorp Vault request timed out.");
+    }
+    throw new VaultUnavailableError("Unable to reach HashiCorp Vault.");
+  }
   if (response.status === 404) {
     return null;
+  }
+  if (response.status >= 500) {
+    throw new VaultUnavailableError(`HashiCorp Vault returned HTTP ${response.status}.`);
   }
   if (!response.ok) {
     const detail = await response.text();
@@ -725,14 +816,27 @@ async function vaultUpdateVaultSlotMetadata(
 }
 
 async function vaultDeleteVaultSlot(slotId: string): Promise<boolean> {
+  const normalizedSlot = normalizeSlotId(slotId);
   const token = await resolveVaultToken();
-  const response = await fetch(vaultApiUrl(vaultEntryMetadataPath(normalizeSlotId(slotId))), {
-    method: "DELETE",
-    headers: vaultHeaders(token),
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetchUpstreamWithTimeout(vaultApiUrl(vaultEntryMetadataPath(normalizedSlot)), {
+      method: "DELETE",
+      headers: vaultHeaders(token),
+      cache: "no-store",
+      timeoutMs: VAULT_REQUEST_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (isUpstreamTimeoutError(error)) {
+      throw new VaultTimeoutError("HashiCorp Vault delete request timed out.");
+    }
+    throw new VaultUnavailableError("Unable to reach HashiCorp Vault.");
+  }
   if (response.status === 404) {
     return false;
+  }
+  if (response.status >= 500) {
+    throw new VaultUnavailableError(`HashiCorp Vault returned HTTP ${response.status}.`);
   }
   if (!response.ok) {
     const detail = await response.text();

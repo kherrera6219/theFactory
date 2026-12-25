@@ -68,8 +68,8 @@ export function CodeViewerPane({
     return (
       <div
         style={{
-          background: 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
           borderRadius: 'var(--radius-md)',
           overflow: 'hidden',
         }}
@@ -77,8 +77,8 @@ export function CodeViewerPane({
         <div
           style={{
             height: '2.25rem',
-            background: 'var(--color-surface-offset)',
-            borderBottom: '1px solid var(--color-border)',
+            background: 'var(--bg-elevated)',
+            borderBottom: '1px solid var(--border)',
           }}
         />
         <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -98,16 +98,16 @@ export function CodeViewerPane({
     return (
       <div
         style={{
-          background: 'var(--color-surface)',
-          border: '1px solid var(--color-border)',
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
           borderRadius: 'var(--radius-md)',
           padding: '3rem',
           textAlign: 'center',
-          color: 'var(--color-text-muted)',
+          color: 'var(--ink-muted)',
           minWidth: 0,
         }}
       >
-        <p style={{ margin: '0 0 0.4rem', fontWeight: 600, color: 'var(--color-text)' }}>
+        <p style={{ margin: '0 0 0.4rem', fontWeight: 600, color: 'var(--ink)' }}>
           No generated-code artifact recorded
         </p>
         <p style={{ margin: 0, fontSize: '0.85em' }}>
@@ -120,8 +120,8 @@ export function CodeViewerPane({
   return (
     <div
       style={{
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
         borderRadius: 'var(--radius-md)',
         overflow: 'hidden',
         minWidth: 0,
@@ -134,8 +134,8 @@ export function CodeViewerPane({
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0.35rem 0.75rem',
-          borderBottom: '1px solid var(--color-border)',
-          background: 'var(--color-surface-offset)',
+          borderBottom: '1px solid var(--border)',
+          background: 'var(--bg-elevated)',
           gap: '0.75rem',
           flexWrap: 'wrap',
         }}
@@ -143,7 +143,7 @@ export function CodeViewerPane({
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <span
             className="mono-id"
-            style={{ fontSize: '0.82em', color: 'var(--color-text-muted)' }}
+            style={{ fontSize: '0.82em', color: 'var(--ink-muted)' }}
           >
             {filename}
           </span>
@@ -151,9 +151,9 @@ export function CodeViewerPane({
             <span
               style={{
                 fontSize: '0.72em',
-                color: 'var(--color-text-faint)',
-                background: 'var(--color-surface-offset-2)',
-                border: '1px solid var(--color-border)',
+                color: 'var(--ink-dim)',
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
                 borderRadius: 'var(--radius-full)',
                 padding: '0.1rem 0.5rem',
               }}
@@ -198,7 +198,7 @@ export function CodeViewerPane({
           <span
             style={{
               fontSize: '0.72em',
-              color: 'var(--color-text-faint)',
+              color: 'var(--ink-dim)',
               textTransform: 'uppercase',
               letterSpacing: '0.06em',
             }}
@@ -292,7 +292,7 @@ export function CodeViewerPane({
         <div
           style={{
             padding: '2rem',
-            color: 'var(--color-text-muted)',
+            color: 'var(--ink-muted)',
             fontStyle: 'italic',
             textAlign: 'center',
           }}

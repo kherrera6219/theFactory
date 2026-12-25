@@ -568,7 +568,7 @@ def test_lifespan_shutdown_paths(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -614,7 +614,7 @@ def test_lifespan_close_awaitable(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -649,7 +649,7 @@ def test_lifespan_shutdown_with_no_task_and_no_close(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client
@@ -689,7 +689,7 @@ def test_lifespan_shutdown_with_sync_close(monkeypatch) -> None:
 
     class RedisModule:
         @staticmethod
-        def from_url(url: str, decode_responses: bool = True):
+        def from_url(url: str, decode_responses: bool = True, **_kwargs):
             _ = url
             _ = decode_responses
             return redis_client

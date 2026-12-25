@@ -250,12 +250,12 @@ export function KnowledgePacksPanel() {
       description="Preview, stage, review, approve, publish, roll back, and mirror curated playbook packs."
     >
       {errorMessage && (
-        <div role="alert" style={{ color: "var(--color-danger, #f87171)", marginBottom: "0.75rem" }}>
+        <div role="alert" style={{ color: "var(--danger)", marginBottom: "0.75rem" }}>
           {errorMessage}
         </div>
       )}
       {statusMessage && (
-        <div role="status" style={{ color: "var(--color-text-primary, #f8fafc)", marginBottom: "0.75rem" }}>
+        <div role="status" style={{ color: "var(--ink)", marginBottom: "0.75rem" }}>
           {statusMessage}
         </div>
       )}
@@ -368,7 +368,7 @@ export function KnowledgePacksPanel() {
       )}
 
       {stagedInfo && (
-        <div style={{ marginTop: "1rem", padding: "0.75rem", border: "1px solid var(--color-border)", borderRadius: "6px" }}>
+        <div style={{ marginTop: "1rem", padding: "0.75rem", border: "1px solid var(--border)", borderRadius: "6px" }}>
           <strong>Staged import:</strong> <code>{stagedInfo.importId}</code> · digest{" "}
           <code>{stagedInfo.digest.slice(0, 12)}…</code>
           <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>

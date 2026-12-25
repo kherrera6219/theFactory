@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -7,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   classifyNavigationUrl,
+  resolveAllowedArtifactDir,
   resolveProtectedAdminKey,
   type SafeStorageLike,
 } from "./security";
@@ -31,6 +40,21 @@ describe("classifyNavigationUrl", () => {
       "allow-internal",
     );
     expect(classifyNavigationUrl("http://localhost:47631/", appOrigin)).toBe("allow-internal");
+  });
+
+  it("denies same-origin navigation into /api/local/preview/ routes", () => {
+    expect(
+      classifyNavigationUrl(
+        "http://localhost:47631/api/local/preview/abc/mission-1/index.html",
+        appOrigin,
+      ),
+    ).toBe("deny");
+    expect(
+      classifyNavigationUrl(
+        "http://localhost:47631//api//local///preview/abc/mission-1/index.html",
+        appOrigin,
+      ),
+    ).toBe("deny");
   });
 
   it("blocks localhost prefix spoofing and different ports from internal navigation", () => {
@@ -101,5 +125,63 @@ describe("resolveProtectedAdminKey", () => {
 
     expect(result).toEqual({ adminKey: sampleKey, migrated: false, protectedAtRest: false });
     expect(readFileSync(envPath, "utf-8")).toContain(sampleKey);
+  });
+});
+
+describe("resolveAllowedArtifactDir", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows directories and parent dirs of files inside allowed roots", () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "tf-artifact-"));
+    tempDirs.push(base);
+    const outputRoot = path.join(base, "output");
+    const missionDir = path.join(outputRoot, "mission-1");
+    const filePath = path.join(missionDir, "index.html");
+    mkdirSync(missionDir, { recursive: true });
+    writeFileSync(filePath, "<h1>ok</h1>", "utf-8");
+
+    expect(resolveAllowedArtifactDir(missionDir, [outputRoot])).toBe(realpathSync(missionDir));
+    expect(resolveAllowedArtifactDir(filePath, [outputRoot])).toBe(realpathSync(missionDir));
+  });
+
+  it("rejects UNC paths, traversal, and sensitive userData siblings outside output/", () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "tf-artifact-"));
+    tempDirs.push(base);
+    const outputRoot = path.join(base, "output");
+    const vaultDir = path.join(base, "vault");
+    mkdirSync(outputRoot, { recursive: true });
+    mkdirSync(vaultDir, { recursive: true });
+    writeFileSync(path.join(base, "backend.env"), "SECRET=1", "utf-8");
+
+    expect(resolveAllowedArtifactDir("\\\\server\\share\\folder", [outputRoot])).toBeNull();
+    expect(resolveAllowedArtifactDir("//server/share/folder", [outputRoot])).toBeNull();
+    expect(resolveAllowedArtifactDir(path.join(outputRoot, "..", "vault"), [outputRoot])).toBeNull();
+    expect(resolveAllowedArtifactDir(vaultDir, [outputRoot])).toBeNull();
+    expect(resolveAllowedArtifactDir(path.join(base, "backend.env"), [outputRoot])).toBeNull();
+    expect(resolveAllowedArtifactDir(`${outputRoot}\0bad`, [outputRoot])).toBeNull();
+  });
+
+  it("rejects symlinks/junctions escaping the allowed root", () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "tf-artifact-"));
+    tempDirs.push(base);
+    const outputRoot = path.join(base, "output");
+    const outsideDir = path.join(base, "outside");
+    mkdirSync(outputRoot, { recursive: true });
+    mkdirSync(outsideDir, { recursive: true });
+    const linkPath = path.join(outputRoot, "escape");
+    try {
+      symlinkSync(outsideDir, linkPath, process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      return;
+    }
+
+    expect(resolveAllowedArtifactDir(linkPath, [outputRoot])).toBeNull();
   });
 });

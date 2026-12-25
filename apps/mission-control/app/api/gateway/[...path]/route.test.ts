@@ -301,5 +301,45 @@ describe("gateway proxy route", () => {
       const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(init.signal).toBe(req.signal);
     });
+
+    it("strips cookie and x-desktop-auth headers before forwarding upstream", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+
+      await GET(
+        new Request("http://localhost/api/gateway/health", {
+          headers: {
+            cookie: "mc_session=secret",
+            "x-desktop-auth": "desktop-token",
+            "x-custom": "keep",
+          },
+        }),
+        context(["health"]),
+      );
+
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      const sentHeaders = new Headers(init.headers);
+      expect(sentHeaders.get("cookie")).toBeNull();
+      expect(sentHeaders.get("x-desktop-auth")).toBeNull();
+      expect(sentHeaders.get("x-custom")).toBe("keep");
+    });
+
+    it("returns quietly without console.error when the client aborts the request", async () => {
+      const controller = new AbortController();
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      fetchMock.mockImplementationOnce(async () => {
+        controller.abort();
+        throw new DOMException("The operation was aborted.", "AbortError");
+      });
+
+      const response = await GET(
+        new Request("http://localhost/api/gateway/v1/missions", { signal: controller.signal }),
+        context(["v1", "missions"]),
+      );
+
+      expect(response.status).toBe(499);
+      expect(errSpy).not.toHaveBeenCalled();
+    });
   });
 });

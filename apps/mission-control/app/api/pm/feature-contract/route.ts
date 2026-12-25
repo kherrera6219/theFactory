@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
+import {
+  fetchUpstreamWithTimeout,
+  isUpstreamTimeoutError,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
 import { getMissionVaultContext, getVaultSecret } from "../../../lib/server/vault";
 
 export const runtime = "nodejs";
@@ -49,7 +54,7 @@ export async function POST(request: Request) {
       vault: vaultContext,
     };
 
-    const upstream = await fetch(`${API_BASE_URL}/v1/pm/feature-contract`, {
+    const upstream = await fetchUpstreamWithTimeout(`${API_BASE_URL}/v1/pm/feature-contract`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -58,7 +63,8 @@ export async function POST(request: Request) {
       body: JSON.stringify(modifiedPayload),
       cache: "no-store",
       // Above the gateway's 220 s upstream timeout, below the browser's 240 s.
-      signal: AbortSignal.timeout(230_000),
+      timeoutMs: 230_000,
+      signal: request.signal,
     });
 
     const text = await upstream.text();
@@ -74,16 +80,15 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(parsed);
   } catch (error) {
-    const marker = error instanceof Error ? `${error.name} ${error.message}`.toLowerCase() : "";
-    if (marker.includes("abort") || marker.includes("timeout") || marker.includes("timed out")) {
+    if (isUpstreamTimeoutError(error)) {
       return NextResponse.json(
-        { detail: "The PM Agent did not finish drafting the Statement of Work in time. Your message is kept; send it again to retry." },
+        {
+          detail:
+            "The PM Agent did not finish drafting the Statement of Work in time. Your message is kept; send it again to retry.",
+        },
         { status: 504 },
       );
     }
-    return NextResponse.json(
-      { detail: error instanceof Error ? error.message : "PM feature-contract request failed." },
-      { status: 500 },
-    );
+    return upstreamErrorResponse(error, "PM feature-contract request failed.");
   }
 }

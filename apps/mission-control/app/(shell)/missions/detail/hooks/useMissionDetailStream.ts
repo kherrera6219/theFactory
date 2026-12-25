@@ -34,6 +34,8 @@ import {
 
 const POLL_INTERVAL_MS = 2500;
 const STREAM_REFRESH_DEBOUNCE_MS = 500;
+const SSE_RETRY_DELAY_MS = 15_000;
+const SSE_MAX_RETRIES = 3;
 
 export function useMissionDetailStream(missionId: string) {
   const [mission, setMission] = useState<MissionRecord | null>(null);
@@ -55,17 +57,21 @@ export function useMissionDetailStream(missionId: string) {
 
   const mountedRef = useRef(true);
   const lastStreamRefreshRef = useRef(0);
-  // Monotonic request id — loadDetails also runs on a polling interval, so
-  // multiple requests can be in flight at once. A response for a superseded
-  // missionId (or a stale poll tick after navigating away) must never
-  // overwrite state for the mission actually being viewed.
+  // Monotonic request id + AbortController + in-flight dedup guard —
+  // loadDetails also runs on a polling interval, so stale or duplicate
+  // requests must never overwrite state for the active mission.
   const detailsRequestIdRef = useRef(0);
+  const detailsAbortRef = useRef<AbortController | null>(null);
+  const inFlightMissionRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       detailsRequestIdRef.current += 1;
+      detailsAbortRef.current?.abort();
+      detailsAbortRef.current = null;
+      inFlightMissionRef.current = null;
     };
   }, []);
 
@@ -74,9 +80,16 @@ export function useMissionDetailStream(missionId: string) {
       if (!missionId) {
         return;
       }
+      if (!opts?.manual && inFlightMissionRef.current === missionId) {
+        return;
+      }
       if (opts?.manual && mountedRef.current) {
         setRefreshing(true);
       }
+      detailsAbortRef.current?.abort();
+      const abortController = new AbortController();
+      detailsAbortRef.current = abortController;
+      inFlightMissionRef.current = missionId;
       const requestId = ++detailsRequestIdRef.current;
       try {
         const [
@@ -88,21 +101,28 @@ export function useMissionDetailStream(missionId: string) {
           reports,
           tokenUsageData,
         ] = await Promise.all([
-          getMission(missionId),
-          getMissionEvents(missionId, 60),
-          getMissionChainTrace(missionId),
-          listOperationsLogicNodes({ limit: 400, missionId }),
-          getOperationsAgents({
-            missionLimit: 300,
-            assignmentLimit: 300,
-            eventLimit: 200,
-          }),
-          listMissionAuditReports(missionId, 50).catch(
+          getMission(missionId, 3, abortController.signal),
+          getMissionEvents(missionId, 60, abortController.signal),
+          getMissionChainTrace(missionId, abortController.signal),
+          listOperationsLogicNodes({ limit: 400, missionId }, abortController.signal),
+          getOperationsAgents(
+            {
+              missionLimit: 300,
+              assignmentLimit: 300,
+              eventLimit: 200,
+            },
+            abortController.signal,
+          ),
+          listMissionAuditReports(missionId, 50, abortController.signal).catch(
             () => [] as OperationsAuditReportRecord[],
           ),
-          getMissionTokenUsage(missionId).catch(() => null),
+          getMissionTokenUsage(missionId, abortController.signal).catch(() => null),
         ]);
-        if (!mountedRef.current || detailsRequestIdRef.current !== requestId) {
+        if (
+          !mountedRef.current ||
+          abortController.signal.aborted ||
+          detailsRequestIdRef.current !== requestId
+        ) {
           return;
         }
         setMission(missionData);
@@ -119,7 +139,11 @@ export function useMissionDetailStream(missionId: string) {
         setError(null);
         setLastUpdatedAt(new Date().toISOString());
       } catch (loadError) {
-        if (!mountedRef.current || detailsRequestIdRef.current !== requestId) {
+        if (
+          !mountedRef.current ||
+          abortController.signal.aborted ||
+          detailsRequestIdRef.current !== requestId
+        ) {
           return;
         }
         setError(
@@ -130,6 +154,10 @@ export function useMissionDetailStream(missionId: string) {
           ),
         );
       } finally {
+        if (detailsAbortRef.current === abortController) {
+          detailsAbortRef.current = null;
+          inFlightMissionRef.current = null;
+        }
         if (mountedRef.current && detailsRequestIdRef.current === requestId) {
           setLoading(false);
           setRefreshing(false);
@@ -144,6 +172,9 @@ export function useMissionDetailStream(missionId: string) {
     void loadDetails();
     return () => {
       detailsRequestIdRef.current += 1;
+      detailsAbortRef.current?.abort();
+      detailsAbortRef.current = null;
+      inFlightMissionRef.current = null;
     };
   }, [missionId, loadDetails]);
 
@@ -184,54 +215,72 @@ export function useMissionDetailStream(missionId: string) {
       missionId,
       includeAgentEvents: true,
     });
-    const eventSource = new EventSource(streamUrl);
+    let activeEventSource: EventSource | null = null;
     let closeFallback: (() => void) | null = null;
-    let streamOpen = false;
+    let retryTimeoutId: number | null = null;
+    let retryCount = 0;
 
-    eventSource.onopen = () => {
-      if (cancelled) return;
-      streamOpen = true;
-      setTransportMode("stream");
-      setError(null);
-      if (closeFallback) {
-        closeFallback();
-        closeFallback = null;
+    const clearRetryTimer = () => {
+      if (retryTimeoutId !== null) {
+        window.clearTimeout(retryTimeoutId);
+        retryTimeoutId = null;
       }
     };
 
-    eventSource.onerror = () => {
+    const connectStream = () => {
       if (cancelled) return;
-      setStreamErrors((count) => count + 1);
-      if (!streamOpen) {
+      const eventSource = new EventSource(streamUrl);
+      activeEventSource = eventSource;
+
+      eventSource.onopen = () => {
+        if (cancelled || activeEventSource !== eventSource) return;
+        retryCount = 0;
+        clearRetryTimer();
+        setTransportMode("stream");
+        setError(null);
+        if (closeFallback) {
+          closeFallback();
+          closeFallback = null;
+        }
+      };
+
+      eventSource.onerror = () => {
+        if (cancelled || activeEventSource !== eventSource) return;
+        setStreamErrors((count) => count + 1);
+        eventSource.close();
+        activeEventSource = null;
         if (!closeFallback) {
           closeFallback = startPollingFallback();
         }
-        return;
-      }
-      streamOpen = false;
-      eventSource.close();
-      if (!closeFallback) {
-        closeFallback = startPollingFallback();
-      }
+        if (retryCount < SSE_MAX_RETRIES && retryTimeoutId === null) {
+          retryCount += 1;
+          retryTimeoutId = window.setTimeout(() => {
+            retryTimeoutId = null;
+            connectStream();
+          }, SSE_RETRY_DELAY_MS);
+        }
+      };
+
+      eventSource.addEventListener("state_event", (streamEvent: MessageEvent<string>) => {
+        if (cancelled || activeEventSource !== eventSource) return;
+        const parsed = parseLiveStateStreamMessage(streamEvent.data);
+        if (!parsed) {
+          return;
+        }
+        if (parsed.mission_id !== missionId) {
+          return;
+        }
+        setStreamEventsSeen((count) => count + 1);
+        const now = Date.now();
+        if (now - lastStreamRefreshRef.current < STREAM_REFRESH_DEBOUNCE_MS) {
+          return;
+        }
+        lastStreamRefreshRef.current = now;
+        void loadDetails();
+      });
     };
 
-    eventSource.addEventListener("state_event", (streamEvent: MessageEvent<string>) => {
-      if (cancelled) return;
-      const parsed = parseLiveStateStreamMessage(streamEvent.data);
-      if (!parsed) {
-        return;
-      }
-      if (parsed.mission_id !== missionId) {
-        return;
-      }
-      setStreamEventsSeen((count) => count + 1);
-      const now = Date.now();
-      if (now - lastStreamRefreshRef.current < STREAM_REFRESH_DEBOUNCE_MS) {
-        return;
-      }
-      lastStreamRefreshRef.current = now;
-      void loadDetails();
-    });
+    connectStream();
 
     // Keep a periodic heartbeat poll running even when SSE is connected so token
     // spend, active_workers, and live_execution per-file progress never freeze
@@ -251,10 +300,12 @@ export function useMissionDetailStream(missionId: string) {
 
     return () => {
       cancelled = true;
+      clearRetryTimer();
       window.clearInterval(heartbeatId);
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
-      eventSource.close();
+      activeEventSource?.close();
+      activeEventSource = null;
       if (closeFallback) {
         closeFallback();
       }

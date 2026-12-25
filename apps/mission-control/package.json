@@ -15,7 +15,7 @@
     "dev": "npm run tokens:sync && cross-env NEXT_BUILD_TARGET=docker next dev -p 3100",
     "build": "npm run tokens:sync && cross-env NEXT_BUILD_TARGET=docker next build",
     "start": "cross-env NEXT_BUILD_TARGET=docker next start",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit && eslint app electron",
     "gen:api": "openapi-typescript ../../docs/openapi/api-gateway.v1.json -o app/lib/types/api.gen.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -111,6 +111,9 @@
     "js-yaml": "4.3.2",
     "lodash": "4.18.1",
     "lodash-es": "4.18.1",
+    "eslint-plugin-jsx-a11y": {
+      "minimatch": "3.1.5"
+    },
     "minimatch": "^11.0.8",
     "postcss": "8.5.23",
     "proxy-addr": "2.0.8",
@@ -143,6 +146,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.39.5",
     "@lhci/cli": "^0.18.0",
     "@playwright/test": "^1.66.1",
     "@types/node": "26.0.1",
@@ -155,11 +159,16 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.15.3",
     "esbuild": "0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "jsdom": "31.3.0",
     "openapi-typescript": "^7.13.0",
     "patch-package": "^8.0.1",
     "ts-node": "^10.9.2",
     "typescript": "6.0.2",
+    "typescript-eslint": "^8.77.0",
     "vite": "8.4.4",
     "vitest": "5.1.2"
   }

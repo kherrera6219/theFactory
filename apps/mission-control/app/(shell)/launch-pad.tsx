@@ -380,11 +380,11 @@ export default function LaunchPad() {
                     key={entry.language}
                     title={`${entry.extraction} · tests: ${entry.test_runner} · equiv: ${entry.behavioural_equivalence}`}
                     style={{
-                      border: "1px solid var(--color-border)",
+                      border: "1px solid var(--border)",
                       borderRadius: "var(--radius-sm)",
                       padding: "0.2rem 0.5rem",
                       fontSize: "0.78rem",
-                      background: "var(--color-surface-offset)",
+                      background: "var(--bg-elevated)",
                     }}
                   >
                     <strong>{entry.language}</strong>{" "}

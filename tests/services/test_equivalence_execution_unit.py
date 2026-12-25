@@ -144,7 +144,7 @@ def test_memory_limit_is_applied_from_the_clamped_value() -> None:
     args = sandbox_exec.build_sandbox_args(
         docker_bin="docker",
         workspace_dir="/tmp/ws",
-        base_image="img",
+        base_image="python:3.12-slim",
         command="true",
         timeout_seconds=10,
         memory_mb=99_999,
@@ -502,10 +502,11 @@ def test_workspace_path_passes_through_when_unconfigured(monkeypatch) -> None:
 
 
 def test_workspace_outside_the_shared_root_is_not_rewritten(monkeypatch) -> None:
-    """There is no correct translation, so don't fabricate one."""
+    """Paths outside the shared sandbox root fail closed instead of passing raw host paths."""
     monkeypatch.setattr(sandbox_exec, "_WORKSPACE_ROOT", "/sandbox-workspace")
     monkeypatch.setattr(sandbox_exec, "_WORKSPACE_HOST_ROOT", "/host/shared")
-    assert sandbox_exec.daemon_workspace_path("/tmp/elsewhere") == "/tmp/elsewhere"
+    with pytest.raises(ValueError, match="outside allowed root"):
+        sandbox_exec.daemon_workspace_path("/tmp/elsewhere")
 
 
 # --- Contract-oracle equivalence edge cases (Kotlin/Scala/TypeScript) -------

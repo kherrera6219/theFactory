@@ -65,8 +65,23 @@ function apiProxyBase(): string {
   return "/api/gateway";
 }
 
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+async function fetchWithTimeout(input: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(`${apiProxyBase()}${path}`, {
+  const resp = await fetchWithTimeout(`${apiProxyBase()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",

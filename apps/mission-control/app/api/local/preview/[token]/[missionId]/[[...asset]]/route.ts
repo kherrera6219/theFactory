@@ -14,6 +14,7 @@ import {
 export const runtime = "nodejs";
 
 const PREVIEW_CSP =
+  "sandbox allow-scripts allow-forms allow-pointer-lock allow-modals; " +
   "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; " +
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; " +
   "style-src 'self' 'unsafe-inline'; " +
@@ -110,7 +111,7 @@ async function bundleTsModuleForPreview(
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ token: string; missionId: string; asset?: string[] }> },
 ) {
   const { token, missionId, asset } = await context.params;
@@ -143,6 +144,13 @@ export async function GET(
     };
 
     if (ext === ".html" || ext === ".htm") {
+      const fetchDest = request.headers.get("sec-fetch-dest")?.toLowerCase();
+      if (fetchDest !== "iframe") {
+        return NextResponse.json(
+          { error: "Preview HTML must be loaded inside a sandboxed iframe." },
+          { status: 403 },
+        );
+      }
       const html = await readFile(resolved.filePath, "utf8");
       const basePrefix = `/api/local/preview/${session.token}/${encodeURIComponent(session.missionId)}`;
       const rewritten = rewritePreviewHtml(html, basePrefix);

@@ -1864,7 +1864,23 @@ def test_sandbox_exec_run_compose_in_sandbox_success_and_timeout(monkeypatch, tm
     monkeypatch.delenv("SANDBOX_EXECUTOR_URL", raising=False)
     monkeypatch.setenv("SANDBOX_RUNNER_MODE", "false")
     compose_path = tmp_path / "docker-compose.rqca.yml"
-    compose_path.write_text("services:\n  svc0:\n    image: alpine:latest\n", encoding="utf-8")
+    compose_path.write_text(
+        "services:\n"
+        "  svc0:\n"
+        "    image: python:3.11-slim\n"
+        '    user: "65534:65534"\n'
+        "    mem_limit: 256m\n"
+        "    cpus: 1.0\n"
+        "    pids_limit: 64\n"
+        "    read_only: true\n"
+        "    tmpfs:\n"
+        "      - /tmp:size=64m,mode=1777\n"
+        "    cap_drop:\n"
+        "      - ALL\n"
+        "    security_opt:\n"
+        "      - no-new-privileges:true\n",
+        encoding="utf-8",
+    )
 
     commands: list[tuple[str, ...]] = []
 

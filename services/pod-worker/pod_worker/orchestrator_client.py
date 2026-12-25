@@ -348,14 +348,24 @@ async def fetch_doc_context(mission_id: str, language: str) -> str | None:
             f"/internal/missions/{mission_id}/knowledge",
             params={"limit": 100},
         )
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning(
+            "pod-worker fetch_doc_context request failed for mission=%s: %s",
+            mission_id,
+            exc,
+        )
         return None
     if response.status_code >= 400:
         return None
 
     try:
         records = response.json()
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning(
+            "pod-worker fetch_doc_context invalid JSON for mission=%s: %s",
+            mission_id,
+            exc,
+        )
         return None
     if not isinstance(records, list):
         return None

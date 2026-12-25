@@ -19,6 +19,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ def _configured_key_source() -> str:
 
 def load_or_create_signing_key(
     keystore_path: str | os.PathLike[str], *, allow_plaintext_fallback: bool | None = None
-):
+) -> Any:
     """Load the protected ECDSA signing key, generating + persisting it on first use.
 
     Returns an ``ec.EllipticCurvePrivateKey``.

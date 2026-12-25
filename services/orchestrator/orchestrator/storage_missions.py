@@ -666,10 +666,21 @@ def _locked_mission_metadata_update(
 
     # prepare_threshold=None keeps this connection PgBouncer-safe (transaction
     # pooling mode does not support server-side prepared statements).
-    conn = psycopg.connect(settings.postgres_url, autocommit=False, prepare_threshold=None)
+    conn = psycopg.connect(
+        settings.postgres_url,
+        autocommit=False,
+        prepare_threshold=None,
+        connect_timeout=10,
+    )
     try:
         with conn:
             with conn.cursor() as cur:
+                from .storage_core import postgres_statement_timeout_ms
+
+                cur.execute(
+                    "SET LOCAL statement_timeout = %s",
+                    (str(postgres_statement_timeout_ms()),),
+                )
                 cur.execute(LOCKED_FETCH_MISSION_SQL, (mission_id,))
                 row = cur.fetchone()
                 if row is None:

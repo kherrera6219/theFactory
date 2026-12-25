@@ -286,7 +286,7 @@ def test_workspace_security_containment_and_hooks_disabled(
     origin_hook.chmod(0o755)
 
     cloned_ws = MissionWorkspace.create_from_git(
-        git_origin.as_uri(),
+        str(git_origin),
         workspace_id="ws-git-hook-test",
         root=tmp_path / "sec",
     )

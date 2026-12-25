@@ -124,6 +124,7 @@ class AssistantTurn:
     raw_blocks: list[dict[str, Any]] = field(default_factory=list)
     thinking_blocks: list[dict[str, Any]] = field(default_factory=list)
     raw_response: dict[str, Any] = field(default_factory=dict)
+    safety_flags: list[str] = field(default_factory=list)
 
     @property
     def has_tool_calls(self) -> bool:
@@ -354,6 +355,25 @@ class ProviderAdapter:
 
         elapsed = max(0.0, time.monotonic() - t0)
         if turn is not None:
+            from ..llm_safety import check_inbound_response  # noqa: PLC0415
+
+            scan_parts = [turn.text] if turn.text else []
+            for tc in turn.tool_calls:
+                if tc.raw_arguments:
+                    scan_parts.append(tc.raw_arguments)
+                elif tc.arguments:
+                    scan_parts.append(json.dumps(tc.arguments, ensure_ascii=False))
+            if scan_parts:
+                inbound_flags = check_inbound_response(
+                    "\n".join(scan_parts), call_context
+                )
+                if inbound_flags:
+                    LOGGER.warning(
+                        "LLM safety inbound flags [%s]: %s",
+                        call_context,
+                        inbound_flags,
+                    )
+                    turn.safety_flags = inbound_flags
             rec_success(self.provider)
         else:
             rec_failure(self.provider)

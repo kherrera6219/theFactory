@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -33,8 +34,17 @@ def _default_connect(settings: Settings) -> Any:
     # through PgBouncer: the session-level advisory lock taken in apply_migrations
     # would not survive transaction-pool backend reassignment. prepare_threshold=None
     # keeps parity with the pooled connection settings.
+    raw_timeout = os.getenv("POSTGRES_STATEMENT_TIMEOUT_MS", "30000").strip()
+    try:
+        statement_timeout_ms = max(1000, int(raw_timeout))
+    except ValueError:
+        statement_timeout_ms = 30000
     return psycopg.connect(
-        settings.migration_postgres_url, autocommit=True, prepare_threshold=None
+        settings.migration_postgres_url,
+        autocommit=True,
+        prepare_threshold=None,
+        connect_timeout=10,
+        options=f"-c statement_timeout={statement_timeout_ms}",
     )
 
 

@@ -33,19 +33,19 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
           }}
         >
           <div className="card" style={{ padding: '16px', background: 'rgba(15, 23, 42, 0.4)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '8px' }}>
-            <p className="help-text" style={{ margin: 0, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', color: 'var(--text-muted)' }}>
+            <p className="help-text" style={{ margin: 0, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', color: 'var(--ink-muted)' }}>
               Quoted (SOW)
             </p>
-            <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--color-text-primary, #f8fafc)' }}>
+            <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--ink)' }}>
               {comparison.quotedLikely != null ? `$${comparison.quotedLikely.toFixed(4)}` : 'n/a'}
             </h3>
-            <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
               High {comparison.quotedHigh != null ? `$${comparison.quotedHigh.toFixed(4)}` : 'n/a'} · Cap{' '}
               {comparison.quotedCap != null ? `$${comparison.quotedCap.toFixed(4)}` : 'n/a'}
             </p>
           </div>
           <div className="card" style={{ padding: '16px', background: comparison.overCap ? 'rgba(239, 68, 68, 0.12)' : 'rgba(15, 23, 42, 0.4)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '8px' }}>
-            <p className="help-text" style={{ margin: 0, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', color: comparison.overCap ? '#f87171' : 'var(--text-muted)' }}>
+            <p className="help-text" style={{ margin: 0, textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.05em', color: comparison.overCap ? '#f87171' : 'var(--ink-muted)' }}>
               vs Cap
             </p>
             <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: comparison.overCap ? '#f87171' : '#10b981' }}>
@@ -55,7 +55,7 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
                   ? `Over by $${Math.abs(comparison.remainingToCap).toFixed(4)}`
                   : `$${comparison.remainingToCap.toFixed(4)} left`}
             </h3>
-            <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
               This is model spend for this run, not a human project quote.
             </p>
           </div>
@@ -97,7 +97,7 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
               ? `$${tokenUsage.estimated_cost_usd.toFixed(4)}`
               : 'n/a'}
           </h3>
-          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
             {tokenUsage.unknown_pricing_count > 0
               ? `(${tokenUsage.unknown_pricing_count} calls unpriced)`
               : comparison.varianceVsLikely != null
@@ -122,15 +122,15 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
               textTransform: 'uppercase',
               fontSize: '0.75rem',
               letterSpacing: '0.05em',
-              color: 'var(--text-muted)',
+              color: 'var(--ink-muted)',
             }}
           >
             Total Token Volume
           </p>
-          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--color-text-primary, #f8fafc)' }}>
+          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--ink)' }}>
             {tokenUsage.total_tokens.toLocaleString()}
           </h3>
-          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
             {tokenUsage.total_input_tokens.toLocaleString()} in /{' '}
             {tokenUsage.total_output_tokens.toLocaleString()} out
             {(tokenUsage.total_thinking_tokens ?? 0) > 0
@@ -155,15 +155,15 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
               textTransform: 'uppercase',
               fontSize: '0.75rem',
               letterSpacing: '0.05em',
-              color: 'var(--text-muted)',
+              color: 'var(--ink-muted)',
             }}
           >
             LLM Delegations
           </p>
-          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--color-text-primary, #f8fafc)' }}>
+          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: 'var(--ink)' }}>
             {tokenUsage.call_count}
           </h3>
-          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
             Active agent calls
           </p>
         </div>
@@ -184,15 +184,15 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
               textTransform: 'uppercase',
               fontSize: '0.75rem',
               letterSpacing: '0.05em',
-              color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#34d399' : 'var(--text-muted)',
+              color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#34d399' : 'var(--ink-muted)',
             }}
           >
             Prompt Cache Savings
           </p>
-          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#10b981' : 'var(--color-text-primary, #f8fafc)' }}>
+          <h3 style={{ fontSize: '1.75rem', fontWeight: 'bold', margin: '8px 0 0 0', color: (tokenUsage.estimated_cache_savings_usd ?? 0) > 0 ? '#10b981' : 'var(--ink)' }}>
             {`$${(tokenUsage.estimated_cache_savings_usd ?? 0).toFixed(4)}`}
           </h3>
-          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          <p className="help-text" style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
             {(tokenUsage.total_cached_input_tokens ?? 0) > 0
               ? `${(tokenUsage.cache_hit_pct ?? 0).toFixed(1)}% hit · ${(tokenUsage.total_cached_input_tokens ?? 0).toLocaleString()} cached`
               : '0% hit · auto-prefix active'}
@@ -202,7 +202,7 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
         <div>
-          <h4 style={{ fontSize: '1rem', fontWeight: '600', marginBottom: '12px', color: 'var(--color-text-primary, #f8fafc)' }}>
+          <h4 style={{ fontSize: '1rem', fontWeight: '600', marginBottom: '12px', color: 'var(--ink)' }}>
             Usage by Provider & Model
           </h4>
           <div className="table-wrap" style={{ margin: 0 }}>
@@ -264,7 +264,7 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
         </div>
 
         <div>
-          <h4 style={{ fontSize: '1rem', fontWeight: '600', marginBottom: '12px', color: 'var(--color-text-primary, #f8fafc)' }}>
+          <h4 style={{ fontSize: '1rem', fontWeight: '600', marginBottom: '12px', color: 'var(--ink)' }}>
             Usage by Assigned Agent
           </h4>
           <div className="table-wrap" style={{ margin: 0 }}>

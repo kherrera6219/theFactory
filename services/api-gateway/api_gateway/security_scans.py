@@ -43,12 +43,12 @@ def build_sensitive_input_scan(payload: MissionCreate) -> dict[str, Any]:
         key = (f"metadata.{field_path}", pii_type)
         field_counts[key] = field_counts.get(key, 0) + 1
 
-    fields = [
+    fields: list[dict[str, Any]] = [
         {"field": field, "pii_type": pii_type, "match_count": count}
         for (field, pii_type), count in sorted(field_counts.items())
     ]
-    pii_types = sorted({field["pii_type"] for field in fields})
-    total_matches = sum(field["match_count"] for field in fields)
+    pii_types = sorted({str(field["pii_type"]) for field in fields})
+    total_matches = sum(int(field["match_count"]) for field in fields)
     return {
         "schema_version": "sensitive_input_scan.v1",
         "scanner": "shared_runtime.pii_guard",

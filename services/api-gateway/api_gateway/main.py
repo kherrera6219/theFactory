@@ -7,7 +7,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, cast
 
 import httpx  # noqa: F401
 from fastapi import FastAPI, HTTPException, Request
@@ -46,7 +46,10 @@ from api_gateway.routers.system import build_system_router
 from shared_runtime.http_errors import install_standard_error_handlers, redact_error_value
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
-from shared_runtime.structured_logging import configure_structured_logging
+from shared_runtime.structured_logging import (
+    configure_structured_logging,
+    install_mission_log_context_middleware,
+)
 
 from .auth_helpers import (  # noqa: F401
     claim_includes_required_role as _claim_includes_required_role,
@@ -187,16 +190,30 @@ from .stream_helpers import sse_event_block as _sse_event_block  # noqa: F401
 from .stream_helpers import state_stream_sse_generator as _state_stream_sse_generator_impl
 from .tracing import configure_tracing, current_trace_id
 
+redis: Any
+_RedisConnectionError: type[BaseException]
 try:
-    import redis.asyncio as redis
-    from redis.exceptions import ConnectionError as _RedisConnectionError
+    import redis.asyncio as _redis_mod
+    from redis.exceptions import ConnectionError as _RedisConnErr
+
+    redis = _redis_mod
+    _RedisConnectionError = _RedisConnErr
 except ModuleNotFoundError:
     redis = None
-    _RedisConnectionError = type(None)  # never matched; keeps except clauses uniform
 
+    class _UnavailableRedisError(Exception):
+        pass
+
+    _RedisConnectionError = _UnavailableRedisError
+
+jwt: Any
+PyJWKClient: Any
 try:
-    import jwt
-    from jwt import PyJWKClient
+    import jwt as _jwt_mod
+    from jwt import PyJWKClient as _PyJWKClient
+
+    jwt = _jwt_mod
+    PyJWKClient = _PyJWKClient
 except ModuleNotFoundError:
     jwt = None
     PyJWKClient = None
@@ -471,7 +488,7 @@ async def _persist_mission_upstream(
     }
     for attempt in range(1, MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS + 1):
         try:
-            return await _proxy_post_internal("/missions", json_body=json_body)
+            return cast(dict[str, Any], await _proxy_post_internal("/missions", json_body=json_body))
         except HTTPException as exc:
             retryable = (
                 exc.status_code == 502
@@ -498,7 +515,12 @@ async def lifespan(app: FastAPI):
     app.state.redis_ready = False
 
     if redis is not None:
-        app.state.redis = redis.from_url(REDIS_URL, decode_responses=True)
+        app.state.redis = redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=5.0,
+            socket_timeout=5.0,
+        )
         try:
             await app.state.redis.ping()
             app.state.redis_ready = True
@@ -529,6 +551,7 @@ app = FastAPI(
 )
 configure_tracing(app, service_name="api-gateway")
 install_standard_error_handlers(app, component="api-gateway", logger=LOGGER)
+install_mission_log_context_middleware(app)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_configured_cors_origins(),
@@ -543,7 +566,7 @@ def _custom_openapi() -> dict[str, Any]:
     return build_custom_openapi(app)
 
 
-app.openapi = _custom_openapi
+app.openapi = _custom_openapi  # type: ignore[method-assign]
 
 
 def _request_correlation_id(request: Request) -> str:

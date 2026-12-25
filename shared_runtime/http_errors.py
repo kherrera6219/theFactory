@@ -155,7 +155,12 @@ def install_standard_error_handlers(
             operation=f"{request.method} {request.url.path}",
             correlation_id=correlation_id,
         )
-        log.error("Unhandled exception %s: %s", wrapped.error_code, wrapped.to_dict())
+        log.error(
+            "Unhandled exception %s: %s",
+            wrapped.error_code,
+            wrapped.to_dict(),
+            exc_info=exc,
+        )
         return JSONResponse(
             status_code=500,
             content={"detail": wrapped.to_user_payload()},

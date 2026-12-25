@@ -299,6 +299,46 @@ async def _call_provider(
             LOGGER.warning("failed to record llm request metric", exc_info=True)
 
 
+def _extract_response_text(value: Any, *, max_chars: int = 200_000) -> str:
+    """Collect text leaves from a parsed provider payload for inbound safety scanning."""
+    parts: list[str] = []
+    remaining = max_chars
+
+    def _walk(item: Any) -> None:
+        nonlocal remaining
+        if remaining <= 0:
+            return
+        if isinstance(item, str):
+            snippet = item[:remaining]
+            parts.append(snippet)
+            remaining -= len(snippet)
+        elif isinstance(item, dict):
+            for key, val in item.items():
+                if str(key).startswith("__"):
+                    continue
+                _walk(val)
+        elif isinstance(item, list):
+            for elem in item:
+                _walk(elem)
+
+    _walk(value)
+    return "\n".join(parts)
+
+
+def _scan_inbound_safety(parsed: dict[str, Any], call_context: str) -> list[str]:
+    """Scan model response text for injection indicators and attach metadata."""
+    from ..llm_safety import check_inbound_response  # noqa: PLC0415
+
+    text = _extract_response_text(parsed)
+    if not text:
+        return []
+    flags = check_inbound_response(text, call_context)
+    if flags:
+        LOGGER.warning("LLM safety inbound flags [%s]: %s", call_context, flags)
+        parsed["__inbound_safety_flags__"] = flags
+    return flags
+
+
 def _record_parsed_usage(
     recommendation: dict[str, Any],
     parsed: dict[str, Any],
@@ -423,6 +463,7 @@ async def _call_with_recommendation(
             record_failure(provider)
 
     if isinstance(parsed, dict):
+        _scan_inbound_safety(parsed, call_context)
         _record_parsed_usage(
             recommendation, parsed, provider=provider, model=model, route="primary"
         )
@@ -464,6 +505,7 @@ async def _call_with_recommendation(
     )
     if isinstance(fallback, dict):
         record_success(fallback_provider)
+        _scan_inbound_safety(fallback, f"{call_context} (fallback)")
         _record_parsed_usage(
             recommendation,
             fallback,

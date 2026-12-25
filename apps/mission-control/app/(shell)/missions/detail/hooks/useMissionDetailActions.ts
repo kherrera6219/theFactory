@@ -88,11 +88,21 @@ export function useMissionDetailActions({
     }
     if (typeof window !== "undefined") {
       const markerKey = `qc-chat-redirect:${mission.mission_id}:${qcResolution.generatedAt ?? qcResolution.diagnosisSummary.slice(0, 48)}`;
-      if (window.sessionStorage.getItem(markerKey)) {
+      let alreadyRedirected = false;
+      try {
+        alreadyRedirected = Boolean(window.sessionStorage.getItem(markerKey));
+      } catch {
+        alreadyRedirected = false;
+      }
+      if (alreadyRedirected) {
         return;
       }
       if (prevBlocked === false || mission.metadata?.qc_blocker_resolution) {
-        window.sessionStorage.setItem(markerKey, "1");
+        try {
+          window.sessionStorage.setItem(markerKey, "1");
+        } catch {
+          // Storage unavailable (private mode/quota); still navigate to chat.
+        }
         router.push(
           `/chat?resolveBlockedMissionId=${encodeURIComponent(mission.mission_id)}`,
         );
@@ -226,10 +236,14 @@ export function useMissionDetailActions({
       });
       if (!mountedRef.current) return;
       setMission(updated);
-    } catch {
+    } catch (saveErr) {
       if (!mountedRef.current) return;
       setActionError(
-        "Could not save mission name \u2014 the backend may not support PATCH yet.",
+        operatorRecoveryMessage(
+          saveErr instanceof Error
+            ? saveErr.message
+            : "Could not save mission name.",
+        ),
       );
     } finally {
       if (mountedRef.current) {

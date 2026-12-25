@@ -251,6 +251,40 @@ describe("repo ZIP import route", () => {
     expect(headers.get("x-api-key")).toBe("internal-test-key");
     expect(headers.get("x-internal-api-key")).toBeNull();
   });
+
+  it("rejects file:// git URLs and unsafe local_path traversal or UNC paths", async () => {
+    process.env.INTERNAL_SERVICE_API_KEY = "internal-test-key";
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const fileUrlRes = await POST(
+      new Request("http://localhost/api/repo/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ git_url: "file:///etc/passwd" }),
+      }),
+    );
+    expect(fileUrlRes.status).toBe(400);
+
+    const uncPathRes = await POST(
+      new Request("http://localhost/api/repo/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local_path: "\\\\server\\share\\repo" }),
+      }),
+    );
+    expect(uncPathRes.status).toBe(400);
+
+    const traversalRes = await POST(
+      new Request("http://localhost/api/repo/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local_path: "C:/projects/../../etc" }),
+      }),
+    );
+    expect(traversalRes.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 function restoreEnv(key: string, value: string | undefined): void {

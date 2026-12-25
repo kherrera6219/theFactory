@@ -526,6 +526,8 @@ export default function ProtocolBusPage() {
         </p>
         <div
           className="table-wrap virtualized-table-wrap"
+          role="region"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable).
           tabIndex={0}
           aria-label="Scrollable protocol bus event table"
           style={{ maxHeight: `${EVENT_TABLE_HEIGHT_PX}px` }}

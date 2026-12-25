@@ -255,7 +255,7 @@ function OutputPageContent() {
     <div
       style={{
         padding: 'var(--space-6)',
-        maxWidth: 'var(--content-wide)',
+        maxWidth: '1240px',
         margin: '0 auto',
       }}
     >
@@ -311,11 +311,11 @@ function OutputPageContent() {
         style={{
           width: '100%',
           padding: '0.5rem 1rem',
-          background: 'var(--color-surface-offset)',
-          border: '1px solid var(--color-border)',
+          background: 'var(--bg-elevated)',
+          border: '1px solid var(--border)',
           borderRadius: 'var(--radius-sm)',
           fontSize: 'var(--text-sm, 0.875rem)',
-          color: 'var(--color-text-muted)',
+          color: 'var(--ink-muted)',
           marginBottom: 'var(--space-4)',
           cursor: 'pointer',
           transition: 'background 120ms, border-color 120ms',
@@ -326,19 +326,19 @@ function OutputPageContent() {
           fontFamily: 'inherit',
         }}
         onMouseEnter={(e) => {
-          e.currentTarget.style.background = 'var(--color-surface-offset-2, #2d3748)';
+          e.currentTarget.style.background = 'var(--bg-elevated)';
           e.currentTarget.style.borderColor = '#4a5568';
         }}
         onMouseLeave={(e) => {
-          e.currentTarget.style.background = 'var(--color-surface-offset)';
-          e.currentTarget.style.borderColor = 'var(--color-border)';
+          e.currentTarget.style.background = 'var(--bg-elevated)';
+          e.currentTarget.style.borderColor = 'var(--border)';
         }}
       >
         <span>
-          📁 Delivered to: <code className="mono-id" style={{ color: 'var(--color-primary-light, #38bdf8)' }}>{folderStatus.path}</code>
+          📁 Delivered to: <code className="mono-id" style={{ color: 'var(--info)' }}>{folderStatus.path}</code>
           {' '}({folderStatus.fileCount} file{folderStatus.fileCount === 1 ? '' : 's'})
         </span>
-        <span style={{ fontSize: '0.85em', color: 'var(--color-primary-light, #38bdf8)' }}>
+        <span style={{ fontSize: '0.85em', color: 'var(--info)' }}>
           {copiedPath ? '✓ Copied path' : 'Copy local path'}
         </span>
       </button>

@@ -10,21 +10,24 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from shared_runtime.errors import FactoryError
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
-from shared_runtime.structured_logging import configure_structured_logging
+from shared_runtime.structured_logging import (
+    configure_structured_logging,
+    install_mission_log_context_middleware,
+)
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
 from .agent_registry import (  # noqa: F401  (used by callers via _main)
     AGENT_REGISTRY,
     normalize_language,
 )
-from .auth import require_roles
+from .auth import require_roles  # noqa: F401  (re-exported for callers)
 from .data_plane_metrics import observe_optional_adapter_mirror_write
 
 # Heartbeat synthesis lives in heartbeat_service. main.py kept its own stale
@@ -57,6 +60,15 @@ from .review_policy import (
     _review_approval_record_path,  # noqa: F401
     _sanitize_review_text,  # noqa: F401
 )
+from .routes._deps import (
+    INTERNAL_AUTH,
+    INTERNAL_AUTH_DEP,
+    MUTATION_AUTH,
+    MUTATION_AUTH_DEP,
+    READ_AUTH,
+    READ_AUTH_DEP,
+    SETTINGS,
+)
 from .runtime import (
     emit_state_event as _emit_state_event,
 )
@@ -66,7 +78,7 @@ from .runtime import (
     stale_consumer_reap_loop,
     start_lifecycle_task,  # noqa: F401  (re-exported for route modules)
 )
-from .settings import load_settings
+from .settings import load_settings  # noqa: F401  (re-exported for callers)
 from .tracing import configure_tracing, current_trace_id
 
 configure_logging("orchestrator")
@@ -74,13 +86,15 @@ if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes",
     configure_structured_logging("orchestrator")
 LOGGER = logging.getLogger(__name__)
 
-SETTINGS = load_settings()
-MUTATION_AUTH = require_roles(SETTINGS, {"mutate", "admin", "worker"})
-INTERNAL_AUTH = require_roles(SETTINGS, {"internal", "admin", "worker"})
-READ_AUTH = require_roles(SETTINGS, {"read", "mutate", "admin", "worker", "internal"})
-MUTATION_AUTH_DEP = Depends(MUTATION_AUTH)
-INTERNAL_AUTH_DEP = Depends(INTERNAL_AUTH)
-READ_AUTH_DEP = Depends(READ_AUTH)
+__all__ = [
+    "SETTINGS",
+    "MUTATION_AUTH",
+    "INTERNAL_AUTH",
+    "READ_AUTH",
+    "MUTATION_AUTH_DEP",
+    "INTERNAL_AUTH_DEP",
+    "READ_AUTH_DEP",
+]
 
 
 LIFECYCLE_RECOVERY_RETRY_SECONDS = max(
@@ -819,6 +833,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="HolyGrail Orchestrator", version="0.3.0", lifespan=lifespan)
 configure_tracing(app, service_name="orchestrator")
 install_standard_error_handlers(app, component="orchestrator", logger=LOGGER)
+install_mission_log_context_middleware(app)
 _factory_error_handler = app.exception_handlers[FactoryError]
 _initialize_app_state(app)
 

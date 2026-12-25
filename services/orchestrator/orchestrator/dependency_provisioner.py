@@ -319,6 +319,14 @@ def _parse_requirements_txt(path: Path) -> list[dict[str, Any]]:
         line = raw_line.split("#", 1)[0].strip()
         if not line or line.startswith("-"):
             continue
+        lower = line.lower()
+        if (
+            "@" in line
+            or "://" in lower
+            or any(prefix in lower for prefix in ("git+", "hg+", "svn+", "bzr+", "file:"))
+            or _looks_like_local_path(line)
+        ):
+            continue
         match = re.match(r"([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*([<>=!~]{1,2}\s*[^\s;]+)?", line)
         if not match:
             continue
@@ -703,6 +711,274 @@ def _safe_cache_key(mission_id: str) -> str:
     return cleaned[:96] or "mission"
 
 
+_ALLOWED_PM_ENV_EXACT: frozenset[str] = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "GOPATH",
+        "GOMODCACHE",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "DOTNET_CLI_HOME",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "PATHEXT",
+    }
+)
+_ALLOWED_PM_ENV_EXACT_UPPER: frozenset[str] = frozenset(k.upper() for k in _ALLOWED_PM_ENV_EXACT)
+_ALLOWED_PM_ENV_PREFIXES: tuple[str, ...] = ("PIP_", "NPM_CONFIG_")
+_MAX_WHEEL_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_WHEEL_TOTAL_BYTES = 256 * 1024 * 1024
+_WHEEL_CHUNK_BYTES = 65536
+_FORBIDDEN_NPM_SPEC_PREFIXES: tuple[str, ...] = (
+    "git+",
+    "git://",
+    "ssh://",
+    "github:",
+    "gitlab:",
+    "bitbucket:",
+    "gist:",
+    "file:",
+    "link:",
+    "portal:",
+    "patch:",
+)
+_FORBIDDEN_PIP_VCS_PREFIXES: tuple[str, ...] = (
+    "git+",
+    "hg+",
+    "svn+",
+    "bzr+",
+    "file://",
+    "file:",
+)
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[/\\]")
+
+
+def _sanitized_pm_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build a minimal allow-listed environment for package-manager subprocesses."""
+    env: dict[str, str] = {}
+    for key, value in os.environ.items():
+        upper = key.upper()
+        if (
+            key in _ALLOWED_PM_ENV_EXACT
+            or upper in _ALLOWED_PM_ENV_EXACT_UPPER
+            or upper.startswith(_ALLOWED_PM_ENV_PREFIXES)
+        ):
+            env[key] = value
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _looks_like_local_path(spec: str) -> bool:
+    s = spec.strip()
+    if not s:
+        return False
+    if s.startswith((".", "/", "\\", "~")) or _WINDOWS_DRIVE_RE.match(s):
+        return True
+    if ".." in Path(s.replace("\\", "/")).parts:
+        return True
+    low = s.lower()
+    return ("://" not in low) and low.endswith((".whl", ".tar.gz", ".tgz", ".zip"))
+
+
+def _validate_requirement_line(
+    raw_line: str,
+    *,
+    internal_mirror_url: str = "",
+    regulated: bool = False,
+) -> tuple[str | None, str | None]:
+    """Return ``(safe_line, None)`` or ``(None, rejection_reason)`` for a requirements.txt entry."""
+    line = raw_line.split("#", 1)[0].strip()
+    if not line:
+        return None, None
+    if line.startswith("-"):
+        return None, f"rejected pip option flag: {line[:80]!r}"
+    lower = line.lower()
+    if any(lower.startswith(p) or f" {p}" in lower or f"@{p}" in lower for p in _FORBIDDEN_PIP_VCS_PREFIXES):
+        return None, f"rejected VCS/file requirement: {line[:80]!r}"
+    allowed_hosts: Iterable[str] = () if regulated else ALLOWED_REGISTRIES
+    if "@" in line:
+        _pkg_part, url_part = line.split("@", 1)
+        url = url_part.strip().split(";", 1)[0].strip()
+        ok, reason = validate_registry_url(
+            url,
+            allowed_hosts=allowed_hosts,
+            internal_mirror_url=internal_mirror_url,
+        )
+        if not ok:
+            return None, f"rejected direct URL requirement ({reason}): {line[:80]!r}"
+        return line, None
+    if lower.startswith(("http://", "https://")) or "://" in lower:
+        url = line.split(";", 1)[0].strip()
+        ok, reason = validate_registry_url(
+            url,
+            allowed_hosts=allowed_hosts,
+            internal_mirror_url=internal_mirror_url,
+        )
+        if not ok:
+            return None, f"rejected URL requirement ({reason}): {line[:80]!r}"
+        return line, None
+    if _looks_like_local_path(line):
+        return None, f"rejected local path requirement: {line[:80]!r}"
+    return line, None
+
+
+def _sanitize_requirements_file(
+    req_path: Path,
+    stage_dir: Path,
+    *,
+    internal_mirror_url: str = "",
+    regulated: bool = False,
+    warnings: list[str] | None = None,
+) -> tuple[Path | None, list[str]]:
+    """Validate requirements.txt and write a policy-clean staging file under *stage_dir*."""
+    safe_lines: list[str] = []
+    rejections: list[str] = []
+    text = req_path.read_text(encoding="utf-8", errors="replace")
+    # Rejoin escaped line continuations before validating so split flags cannot sneak past.
+    raw_lines: list[str] = []
+    buf = ""
+    for chunk in text.splitlines():
+        if chunk.rstrip().endswith("\\"):
+            buf += chunk.rstrip()[:-1] + " "
+        else:
+            raw_lines.append(buf + chunk)
+            buf = ""
+    if buf:
+        raw_lines.append(buf)
+    for raw in raw_lines:
+        safe, reason = _validate_requirement_line(
+            raw,
+            internal_mirror_url=internal_mirror_url,
+            regulated=regulated,
+        )
+        if reason:
+            rejections.append(reason)
+            if warnings is not None:
+                warnings.append(reason)
+        elif safe:
+            safe_lines.append(safe)
+    if not safe_lines:
+        return None, rejections
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    staged_path = stage_dir / "requirements.txt"
+    staged_path.write_text("\n".join(safe_lines) + "\n", encoding="utf-8")
+    return staged_path, rejections
+
+
+def _validate_npm_spec_value(
+    name: str,
+    val: Any,
+    *,
+    internal_mirror_url: str = "",
+    regulated: bool = False,
+    depth: int = 0,
+) -> list[str]:
+    if depth > 4:
+        return []
+    if isinstance(val, dict):
+        errors: list[str] = []
+        for sub_name, sub_val in val.items():
+            errors.extend(
+                _validate_npm_spec_value(
+                    f"{name}>{sub_name}",
+                    sub_val,
+                    internal_mirror_url=internal_mirror_url,
+                    regulated=regulated,
+                    depth=depth + 1,
+                )
+            )
+        return errors
+    if not isinstance(val, str):
+        return []
+    spec = val.strip()
+    lower = spec.lower()
+    if any(lower.startswith(p) for p in _FORBIDDEN_NPM_SPEC_PREFIXES):
+        return [f"rejected npm dependency {name!r} with disallowed specifier: {spec[:80]!r}"]
+    if lower.startswith("npm:"):
+        alias_target = spec[4:].strip()
+        alias_lower = alias_target.lower()
+        if any(tok in alias_lower for tok in ("://", *_FORBIDDEN_NPM_SPEC_PREFIXES)) or (
+            "/" in alias_target and not alias_target.startswith("@")
+        ):
+            return [f"rejected npm alias {name!r} referencing disallowed URL/path: {spec[:80]!r}"]
+        return []
+    if lower.startswith(("http://", "https://")):
+        ok, reason = validate_registry_url(
+            spec,
+            allowed_hosts=() if regulated else ALLOWED_REGISTRIES,
+            internal_mirror_url=internal_mirror_url,
+        )
+        if not ok:
+            return [f"rejected npm URL dependency {name!r} ({reason}): {spec[:80]!r}"]
+        return []
+    if "://" in lower:
+        return [f"rejected npm dependency {name!r} with disallowed URL scheme: {spec[:80]!r}"]
+    if not lower.startswith("workspace:") and "/" in spec:
+        return [f"rejected npm dependency {name!r} with disallowed VCS/path shorthand: {spec[:80]!r}"]
+    return []
+
+
+def _validate_package_json_deps(
+    pkg_json_path: Path,
+    *,
+    internal_mirror_url: str = "",
+    regulated: bool = False,
+) -> list[str]:
+    """Validate package.json dependency values and bundleDependencies before npm runs."""
+    try:
+        data = json.loads(pkg_json_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"invalid package.json: {exc}"]
+    if not isinstance(data, dict):
+        return ["invalid package.json: root must be an object"]
+    errors: list[str] = []
+    for section in (
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "overrides",
+        "resolutions",
+    ):
+        mapping = data.get(section)
+        if isinstance(mapping, dict):
+            for name, val in mapping.items():
+                errors.extend(
+                    _validate_npm_spec_value(
+                        str(name),
+                        val,
+                        internal_mirror_url=internal_mirror_url,
+                        regulated=regulated,
+                    )
+                )
+    for bundle_key in ("bundleDependencies", "bundledDependencies"):
+        bundle_val = data.get(bundle_key)
+        if isinstance(bundle_val, list):
+            for entry in bundle_val:
+                if isinstance(entry, str):
+                    low = entry.strip().lower()
+                    if low.startswith(("http://", "https://", *_FORBIDDEN_NPM_SPEC_PREFIXES)):
+                        errors.append(
+                            f"rejected {bundle_key} URL/path entry: {entry[:80]!r}"
+                        )
+    return errors
+
+
 def _unpack_python_wheels(mission_cache_dir: Path) -> int:
     """Safely extract binary Python ``.whl`` archives into ``site-packages`` without executing code."""
     pip_dir = mission_cache_dir / "pip"
@@ -712,6 +988,7 @@ def _unpack_python_wheels(mission_cache_dir: Path) -> int:
     site_packages.mkdir(parents=True, exist_ok=True)
     target_abs = os.path.realpath(str(site_packages))
     extracted = 0
+    total_bytes = 0
     for wheel in sorted(pip_dir.glob("*.whl")):
         if not zipfile.is_zipfile(wheel):
             continue
@@ -719,6 +996,13 @@ def _unpack_python_wheels(mission_cache_dir: Path) -> int:
             for member in zf.infolist():
                 if member.is_dir():
                     continue
+                unix_mode = (member.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    continue
+                if member.file_size > _MAX_WHEEL_MEMBER_BYTES:
+                    raise ValueError(
+                        f"wheel member exceeds {_MAX_WHEEL_MEMBER_BYTES} byte limit: {member.filename}"
+                    )
                 rel_posix = member.filename.replace("\\", "/").lstrip("/")
                 if not rel_posix or ".." in Path(rel_posix).parts:
                     continue
@@ -726,13 +1010,42 @@ def _unpack_python_wheels(mission_cache_dir: Path) -> int:
                 if not dest_path.startswith(target_abs + os.sep):
                     continue
                 Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member, "r") as src, open(dest_path, "wb") as dst:
-                    dst.write(src.read())
+                member_bytes = 0
+                try:
+                    with zf.open(member, "r") as src, open(dest_path, "wb") as dst:
+                        while True:
+                            chunk = src.read(_WHEEL_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            member_bytes += len(chunk)
+                            total_bytes += len(chunk)
+                            if member_bytes > _MAX_WHEEL_MEMBER_BYTES:
+                                raise ValueError(
+                                    f"wheel member exceeded {_MAX_WHEEL_MEMBER_BYTES} bytes during extraction: {member.filename}"
+                                )
+                            if total_bytes > _MAX_WHEEL_TOTAL_BYTES:
+                                raise ValueError(
+                                    f"total unpacked wheel size exceeded {_MAX_WHEEL_TOTAL_BYTES} bytes"
+                                )
+                            dst.write(chunk)
+                except ValueError:
+                    try:
+                        Path(dest_path).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
         extracted += 1
     return extracted
 
 
-def _unpack_npm_packages(mission_cache_dir: Path, ws: Path, warnings: list[str]) -> int:
+def _unpack_npm_packages(
+    mission_cache_dir: Path,
+    ws: Path,
+    warnings: list[str],
+    *,
+    internal_mirror_url: str = "",
+    regulated: bool = False,
+) -> int:
     """Install ``package.json`` deps into ``mission_cache_dir/node_modules`` with zero lifecycle scripts."""
     npm_dir = mission_cache_dir / "npm"
     npm_dir.mkdir(parents=True, exist_ok=True)
@@ -744,18 +1057,32 @@ def _unpack_npm_packages(mission_cache_dir: Path, ws: Path, warnings: list[str])
         src = ws / fname
         if src.is_file():
             (stage_dir / fname).write_bytes(src.read_bytes())
-    if not (stage_dir / "package.json").is_file():
+    staged_pkg = stage_dir / "package.json"
+    if not staged_pkg.is_file():
+        return 0
+    dep_errors = _validate_package_json_deps(
+        staged_pkg,
+        internal_mirror_url=internal_mirror_url,
+        regulated=regulated,
+    )
+    if dep_errors:
+        warnings.extend(dep_errors)
         return 0
     cmd = (
         ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", str(npm_dir)]
         if (stage_dir / "package-lock.json").is_file()
         else ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--cache", str(npm_dir)]
     )
-    clean_env = {
-        **os.environ,
-        "HOME": str(mission_cache_dir),
-        "NPM_CONFIG_IGNORE_SCRIPTS": "true",
-    }
+    clean_env = _sanitized_pm_env(
+        {
+            "HOME": str(mission_cache_dir),
+            "NPM_CONFIG_IGNORE_SCRIPTS": "true",
+            "NPM_CONFIG_USERCONFIG": os.devnull,
+            "NPM_CONFIG_GLOBALCONFIG": os.devnull,
+        }
+    )
+    if internal_mirror_url:
+        clean_env["NPM_CONFIG_REGISTRY"] = internal_mirror_url
     rc, _stdout, stderr = _run_no_exec_command(cmd, cwd=stage_dir, env=clean_env, timeout_s=120.0)
     staged_nm = stage_dir / "node_modules"
     target_nm = mission_cache_dir / "node_modules"
@@ -997,18 +1324,70 @@ def provision_workspace_dependencies(
         for d in deps
     )
 
+    regulated = is_regulated_classification(data_classification)
     if execute_fetch and policy_ok and deps and not all_cached_or_vendored:
+        manifest_arg = manifests[0] if manifests else ""
+        fetch_packages = [d["name"] for d in deps]
+        skip_fetch = False
+        if inferred_lang == "python" and manifest_arg.endswith(".txt"):
+            req_candidate = (ws / manifest_arg).resolve()
+            ws_real = Path(os.path.realpath(str(ws)))
+            if ws_real in req_candidate.parents and req_candidate.is_file():
+                staged_req, _rejections = _sanitize_requirements_file(
+                    req_candidate,
+                    mission_cache_dir / "_pip_stage",
+                    internal_mirror_url=mirror,
+                    regulated=regulated,
+                    warnings=warnings,
+                )
+                if staged_req is None:
+                    warnings.append("no valid requirements remained after policy sanitization; skipping pip fetch")
+                    skip_fetch = True
+                else:
+                    manifest_arg = str(staged_req)
+            else:
+                warnings.append(f"requirements manifest escapes workspace or missing: {manifest_arg!r}")
+                skip_fetch = True
+        elif inferred_lang == "python":
+            safe_pkgs: list[str] = []
+            for pkg in fetch_packages:
+                safe_line, rej = _validate_requirement_line(
+                    str(pkg),
+                    internal_mirror_url=mirror,
+                    regulated=regulated,
+                )
+                if rej:
+                    warnings.append(rej)
+                elif safe_line:
+                    safe_pkgs.append(safe_line)
+            fetch_packages = safe_pkgs
+            if not fetch_packages:
+                skip_fetch = True
+        elif inferred_lang in {"javascript", "typescript"} and (ws / "package.json").is_file():
+            pkg_errors = _validate_package_json_deps(
+                ws / "package.json",
+                internal_mirror_url=mirror,
+                regulated=regulated,
+            )
+            if pkg_errors:
+                warnings.extend(pkg_errors)
+                skip_fetch = True
+
         run_fetch = fetcher or (lambda cmd, cwd, env: _run_no_exec_command(cmd, cwd=cwd, env=env))
-        fetch_cmd = build_provision_command(
-            inferred_lang,
-            cache_dir=mission_cache_dir,
-            manifest_file=manifests[0] if manifests else "",
-            packages=[d["name"] for d in deps],
-            only_binary=True,
+        fetch_cmd = (
+            []
+            if skip_fetch
+            else build_provision_command(
+                inferred_lang,
+                cache_dir=mission_cache_dir,
+                manifest_file=manifest_arg,
+                packages=fetch_packages,
+                only_binary=True,
+            )
         )
         if fetch_cmd:
-            clean_env = {
-                **os.environ,
+            fetch_cwd = ws
+            extra_env: dict[str, str] = {
                 "HOME": os.environ.get("HOME") or tempfile.gettempdir(),
                 "PIP_CACHE_DIR": os.environ.get("PIP_CACHE_DIR")
                 or str(Path(tempfile.gettempdir()) / "pip-cache"),
@@ -1016,11 +1395,22 @@ def provision_workspace_dependencies(
                 "PIP_ONLY_BINARY": ":all:",
                 "PIP_NO_BUILD_ISOLATION": "1",
             }
+            if inferred_lang in {"javascript", "typescript"}:
+                stage_dir = mission_cache_dir / "_npm_stage"
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                for fname in ("package.json", "package-lock.json"):
+                    src = ws / fname
+                    if src.is_file():
+                        (stage_dir / fname).write_bytes(src.read_bytes())
+                fetch_cwd = stage_dir
+                extra_env["NPM_CONFIG_USERCONFIG"] = os.devnull
+                extra_env["NPM_CONFIG_GLOBALCONFIG"] = os.devnull
+            clean_env = _sanitized_pm_env(extra_env)
             if mirror and inferred_lang == "python":
                 clean_env["PIP_INDEX_URL"] = mirror
             elif mirror and inferred_lang in {"javascript", "typescript"}:
                 clean_env["NPM_CONFIG_REGISTRY"] = mirror
-            rc, _stdout, stderr = run_fetch(fetch_cmd, ws, clean_env)
+            rc, _stdout, stderr = run_fetch(fetch_cmd, fetch_cwd, clean_env)
             if rc != 0:
                 lower_err = stderr.lower()
                 if "no matching distribution" in lower_err or "only-binary" in lower_err or "sdist" in lower_err:
@@ -1031,8 +1421,8 @@ def provision_workspace_dependencies(
     if inferred_lang == "python" and mission_cache_dir.exists():
         try:
             _unpack_python_wheels(mission_cache_dir)
-        except OSError as exc:
-            warnings.append(f"python wheel unpack skipped on read-only cache ({exc})")
+        except (OSError, ValueError) as exc:
+            warnings.append(f"python wheel unpack skipped ({exc})")
     if (
         inferred_lang in {"javascript", "typescript"}
         and execute_fetch
@@ -1042,7 +1432,13 @@ def provision_workspace_dependencies(
         and not (mission_cache_dir / "node_modules").is_dir()
     ):
         try:
-            _unpack_npm_packages(mission_cache_dir, ws, warnings)
+            _unpack_npm_packages(
+                mission_cache_dir,
+                ws,
+                warnings,
+                internal_mirror_url=mirror,
+                regulated=regulated,
+            )
         except OSError as exc:
             warnings.append(f"npm offline unpack skipped ({exc})")
     if mission_cache_dir.exists():
@@ -1297,22 +1693,19 @@ async def livez() -> dict[str, bool]:
 
 
 def _sanitize_provision_workspace_dir(raw_dir: str) -> Path:
-    base_tmp = os.path.abspath(tempfile.gettempdir())
+    base_tmp = os.path.realpath(tempfile.gettempdir())
     configured_root = os.getenv("WORKSPACE_ROOT", "").strip()
-    base_ws = os.path.abspath(configured_root) if configured_root else base_tmp
-    candidate = os.path.normpath(os.path.abspath(str(raw_dir)))
-    if candidate.startswith(base_ws + os.sep):
-        rel = os.path.relpath(candidate, base_ws)
-        rebuilt = os.path.normpath(os.path.join(base_ws, rel))
-        if not rebuilt.startswith(base_ws + os.sep):
-            raise HTTPException(status_code=403, detail="workspace_dir escapes WORKSPACE_ROOT")
-        return Path(rebuilt)
-    if candidate.startswith(base_tmp + os.sep):
-        rel = os.path.relpath(candidate, base_tmp)
-        rebuilt = os.path.normpath(os.path.join(base_tmp, rel))
-        if not rebuilt.startswith(base_tmp + os.sep):
-            raise HTTPException(status_code=403, detail="workspace_dir escapes tempdir")
-        return Path(rebuilt)
+    base_ws = os.path.realpath(configured_root) if configured_root else base_tmp
+    candidate = os.path.realpath(str(raw_dir))
+    cand_norm = os.path.normcase(candidate)
+    for root_real in (base_ws, base_tmp):
+        root_norm = os.path.normcase(root_real)
+        try:
+            common = os.path.commonpath([root_norm, cand_norm])
+        except ValueError:
+            continue
+        if common == root_norm and cand_norm != root_norm:
+            return Path(candidate)
     raise HTTPException(
         status_code=403,
         detail="workspace_dir must reside under WORKSPACE_ROOT or tempdir",

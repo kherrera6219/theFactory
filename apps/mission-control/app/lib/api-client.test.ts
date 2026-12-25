@@ -12,6 +12,7 @@ import {
   missionApiUrl,
   parseLiveStateStreamMessage,
   toDisplayError,
+  stopMissionPreview,
   updateAlertState,
   pruneAuditTables,
   verifyReviewApproval,
@@ -623,5 +624,13 @@ describe("api-client", () => {
         correlationId: "corr-502",
       }),
     );
+  });
+
+  it("throws when stopMissionPreview receives a non-ok response", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "Unable to stop preview." }), { status: 500 }),
+    );
+
+    await expect(stopMissionPreview("mission-1")).rejects.toThrow("Unable to stop preview.");
   });
 });

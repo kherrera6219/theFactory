@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from redis.exceptions import ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from shared_runtime.agent_keys import (
     configured_agent_service_key_map,
@@ -33,7 +34,11 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
-from shared_runtime.structured_logging import configure_structured_logging
+from shared_runtime.structured_logging import (
+    configure_structured_logging,
+    install_mission_log_context_middleware,
+    mission_log_context,
+)
 
 from .tracing import configure_tracing
 
@@ -252,32 +257,202 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
     return bool(last_response and last_response.status_code < 400)
 
 
+async def _process_state_entry(
+    redis_client: Any,
+    app: FastAPI,
+    entry_id: str,
+    fields: dict[str, Any],
+) -> bool:
+    acknowledge = False
+    started = time.perf_counter()
+    event_type = "UNKNOWN"
+    try:
+        envelope_raw = fields.get("envelope")
+        payload_raw = fields.get("payload")
+        if not envelope_raw or not payload_raw:
+            raise ProtocolValidationError("missing envelope/payload")
+
+        envelope = json.loads(envelope_raw)
+        _validate_envelope(envelope)
+        payload = json.loads(payload_raw)
+        event_type = str(payload.get("event_type", ""))
+        if (
+            envelope.get("schema") == "agents.telemetry.v1"
+            or event_type in {"AGENT_HEARTBEAT", "AGENT_STATE_CHANGED"}
+        ):
+            acknowledge = True
+            return True
+        mission_id = str(payload.get("mission_id", ""))
+        if not mission_id:
+            raise ValueError("missing mission id")
+
+        with mission_log_context(mission_id):
+            if event_type == "MISSION_VERIFIED":
+                summary = "Automated audit checks passed."
+                report = {
+                    "auditor": "audit-worker",
+                    "checks": ["contract", "flow"],
+                    "result": "PASS",
+                }
+                if await _post_audit(mission_id, "PASS", summary, report):
+                    await _publish_event(
+                        redis_client,
+                        "artifact.rir.verified",
+                        mission_id,
+                        {
+                            "mission_id": mission_id,
+                            "event_type": "AUDIT_PASS",
+                            "status": "PASS",
+                        },
+                    )
+            elif event_type == "MISSION_FAILED":
+                summary = "Mission failed during orchestration checks."
+                report = {"auditor": "audit-worker", "result": "FAIL"}
+                if await _post_audit(mission_id, "FAIL", summary, report):
+                    await _publish_event(
+                        redis_client,
+                        "artifact.rir.rejected",
+                        mission_id,
+                        {
+                            "mission_id": mission_id,
+                            "event_type": "AUDIT_FAIL",
+                            "status": "FAIL",
+                        },
+                    )
+
+        app.state.processed += 1
+        TASKS_PROCESSED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
+        acknowledge = True
+    except (
+        ProtocolValidationError,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        # Permanent/malformed failure — route to DLQ and discard
+        app.state.errors += 1
+        TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
+        LOGGER.warning("discarding invalid audit event %s: %s", entry_id, exc)
+        await _write_dlq(redis_client, entry_id, fields, str(exc))
+        acknowledge = True
+    except Exception as exc:
+        # Transient failure — do not ack, allow broker to redeliver
+        app.state.errors += 1
+        TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
+        LOGGER.warning("failed to process audit event %s: %s", entry_id, exc)
+    finally:
+        TASK_LATENCY_SECONDS.labels(
+            agent_id=WORKER_AGENT_ID,
+            event_type=event_type,
+        ).observe(time.perf_counter() - started)
+        if acknowledge:
+            try:
+                await redis_client.xack(STATE_STREAM, CONSUMER_GROUP, entry_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception(
+                    "audit-worker xack failed for stream=%s entry=%s",
+                    STATE_STREAM,
+                    entry_id,
+                )
+    return acknowledge
+
+
+async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
+    if not callable(getattr(redis_client, "xautoclaim", None)):
+        return
+    try:
+        reclaimed = await redis_client.xautoclaim(
+            name=STATE_STREAM,
+            groupname=CONSUMER_GROUP,
+            consumername=CONSUMER_NAME,
+            min_idle_time=max(1000, int(os.getenv("AUDIT_WORKER_PEL_IDLE_MS", "300000"))),
+            start_id="0-0",
+            count=10,
+        )
+    except Exception as exc:
+        LOGGER.debug("audit-worker xautoclaim skipped: %s", exc)
+        return
+    entries = reclaimed[1] if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2 else []
+    for entry in entries or []:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            continue
+        raw_entry_id, raw_fields = entry
+        if not isinstance(raw_fields, dict):
+            continue
+        await _process_state_entry(redis_client, app, str(raw_entry_id), raw_fields)
+
+
 async def _consumer_loop(app: FastAPI) -> None:
     redis_client: redis.Redis = app.state.redis
+    pending_drained = False
+    last_reclaim_at = 0.0
     while True:
+        now = time.monotonic()
+        if (now - last_reclaim_at) >= 30.0:
+            last_reclaim_at = now
+            await _reclaim_pending_entries(redis_client, app)
+        drained_pass = False
         try:
-            records = await redis_client.xreadgroup(
-                groupname=CONSUMER_GROUP,
-                consumername=CONSUMER_NAME,
-                streams={STATE_STREAM: ">"},
-                count=20,
-                block=5000,
-            )
+            records = None
+            if not pending_drained:
+                records = await redis_client.xreadgroup(
+                    groupname=CONSUMER_GROUP,
+                    consumername=CONSUMER_NAME,
+                    streams={STATE_STREAM: "0"},
+                    count=20,
+                )
+                pending_drained = True
+                if any(
+                    item[1]
+                    for item in (records or ())
+                    if isinstance(item, (list, tuple)) and len(item) == 2
+                ):
+                    drained_pass = True
+                else:
+                    records = None
+            if records is None:
+                records = await redis_client.xreadgroup(
+                    groupname=CONSUMER_GROUP,
+                    consumername=CONSUMER_NAME,
+                    streams={STATE_STREAM: ">"},
+                    count=20,
+                    block=5000,
+                )
         except asyncio.CancelledError:
             raise
+        except RedisTimeoutError:
+            continue
         except ResponseError as exc:
+            pending_drained = False
             if "NOGROUP" in str(exc):
                 LOGGER.warning(
                     "state stream group %s missing for %s; recreating",
                     CONSUMER_GROUP,
                     STATE_STREAM,
                 )
-                await _ensure_group(redis_client)
+                try:
+                    await _ensure_group(redis_client)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOGGER.exception("audit-worker failed to recreate consumer group")
+                    await asyncio.sleep(1.0)
                 continue
-            raise
+            LOGGER.exception("audit-worker xreadgroup response error; backing off")
+            await asyncio.sleep(1.0)
+            continue
+        except (ConnectionError, TimeoutError, OSError, Exception):
+            pending_drained = False
+            LOGGER.exception("audit-worker xreadgroup failed; backing off")
+            await asyncio.sleep(1.0)
+            continue
         if not isinstance(records, (list, tuple)):
             continue
 
+        had_pending_failure = False
         for stream_record in records:
             if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
                 continue
@@ -290,92 +465,21 @@ async def _consumer_loop(app: FastAPI) -> None:
                 raw_entry_id, raw_fields = entry
                 if not isinstance(raw_fields, dict):
                     continue
-                entry_id = str(raw_entry_id)
-                fields: dict[str, Any] = raw_fields
-                acknowledge = False
-                started = time.perf_counter()
-                event_type = "UNKNOWN"
-                try:
-                    envelope_raw = fields.get("envelope")
-                    payload_raw = fields.get("payload")
-                    if not envelope_raw or not payload_raw:
-                        raise ProtocolValidationError("missing envelope/payload")
+                processed_ok = await _process_state_entry(
+                    redis_client, app, str(raw_entry_id), raw_fields
+                )
+                if drained_pass and processed_ok is False:
+                    had_pending_failure = True
+        if drained_pass and had_pending_failure:
+            await asyncio.sleep(1.0)
 
-                    envelope = json.loads(envelope_raw)
-                    _validate_envelope(envelope)
-                    payload = json.loads(payload_raw)
-                    event_type = str(payload.get("event_type", ""))
-                    if (
-                        envelope.get("schema") == "agents.telemetry.v1"
-                        or event_type in {"AGENT_HEARTBEAT", "AGENT_STATE_CHANGED"}
-                    ):
-                        acknowledge = True
-                        continue
-                    mission_id = str(payload.get("mission_id", ""))
-                    if not mission_id:
-                        raise ValueError("missing mission id")
 
-                    if event_type == "MISSION_VERIFIED":
-                        summary = "Automated audit checks passed."
-                        report = {
-                            "auditor": "audit-worker",
-                            "checks": ["contract", "flow"],
-                            "result": "PASS",
-                        }
-                        if await _post_audit(mission_id, "PASS", summary, report):
-                            await _publish_event(
-                                redis_client,
-                                "artifact.rir.verified",
-                                mission_id,
-                                {
-                                    "mission_id": mission_id,
-                                    "event_type": "AUDIT_PASS",
-                                    "status": "PASS",
-                                },
-                            )
-                    elif event_type == "MISSION_FAILED":
-                        summary = "Mission failed during orchestration checks."
-                        report = {"auditor": "audit-worker", "result": "FAIL"}
-                        if await _post_audit(mission_id, "FAIL", summary, report):
-                            await _publish_event(
-                                redis_client,
-                                "artifact.rir.rejected",
-                                mission_id,
-                                {
-                                    "mission_id": mission_id,
-                                    "event_type": "AUDIT_FAIL",
-                                    "status": "FAIL",
-                                },
-                            )
-
-                    app.state.processed += 1
-                    TASKS_PROCESSED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
-                    acknowledge = True
-                except (
-                    ProtocolValidationError,
-                    json.JSONDecodeError,
-                    KeyError,
-                    TypeError,
-                    ValueError,
-                ) as exc:
-                    # Permanent/malformed failure — route to DLQ and discard
-                    app.state.errors += 1
-                    TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
-                    LOGGER.warning("discarding invalid audit event %s: %s", entry_id, exc)
-                    await _write_dlq(redis_client, entry_id, fields, str(exc))
-                    acknowledge = True
-                except Exception as exc:
-                    # Transient failure — do not ack, allow broker to redeliver
-                    app.state.errors += 1
-                    TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
-                    LOGGER.warning("failed to process audit event %s: %s", entry_id, exc)
-                finally:
-                    TASK_LATENCY_SECONDS.labels(
-                        agent_id=WORKER_AGENT_ID,
-                        event_type=event_type,
-                    ).observe(time.perf_counter() - started)
-                    if acknowledge:
-                        await redis_client.xack(STATE_STREAM, CONSUMER_GROUP, entry_id)
+def _log_consumer_task_exit(task: asyncio.Task[Any]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        LOGGER.error("audit-worker consumer task crashed", exc_info=exc)
 
 
 @asynccontextmanager
@@ -393,13 +497,23 @@ async def lifespan(app: FastAPI):
             "AGENT_SERVICE_KEY_MODE is 'shared'; all agents without a dedicated key will use "
             "the shared SERVICE_API_KEY. Set AGENT_SERVICE_KEY_MODE=strict in production."
         )
-    app.state.redis = redis.from_url(REDIS_URL, decode_responses=True)
+    app.state.redis = redis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=5.0,
+        socket_timeout=15.0,
+    )
     app.state.consumer_task = None
+    app.state.consumer_started = False
     app.state.processed = 0
     app.state.errors = 0
     await app.state.redis.ping()
     await _ensure_group(app.state.redis)
-    app.state.consumer_task = asyncio.create_task(_consumer_loop(app))
+    consumer_task = asyncio.create_task(_consumer_loop(app))
+    if hasattr(consumer_task, "add_done_callback"):
+        consumer_task.add_done_callback(_log_consumer_task_exit)
+    app.state.consumer_task = consumer_task
+    app.state.consumer_started = True
     yield
     task = app.state.consumer_task
     if task is not None:
@@ -420,6 +534,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="HolyGrail Audit Worker", version="0.1.0", lifespan=lifespan)
 configure_tracing(app, service_name="audit-worker")
 install_standard_error_handlers(app, component="audit-worker", logger=LOGGER)
+install_mission_log_context_middleware(app)
 
 
 @app.get("/health")
@@ -431,9 +546,13 @@ async def health() -> dict[str, Any]:
             ready = bool(await redis_client.ping())
         except Exception:
             ready = False
+    consumer_task = getattr(app.state, "consumer_task", None)
+    consumer_started = bool(getattr(app.state, "consumer_started", False))
+    consumer_running = consumer_task is not None and not consumer_task.done()
     return {
-        "ok": ready,
+        "ok": ready and (consumer_running or not consumer_started),
         "service": "audit-worker",
+        "consumer_running": consumer_running,
         "worker_agent_id": WORKER_AGENT_ID,
         "agent_service_key_mode": AGENT_SERVICE_KEY_MODE,
         "configured_agent_service_keys": len(_configured_agent_service_key_map()),
@@ -453,9 +572,15 @@ async def readyz() -> dict[str, Any]:
     try:
         ready = bool(await redis_client.ping())
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
+        LOGGER.warning("audit-worker readyz redis ping failed: %s", exc)
+        raise HTTPException(status_code=503, detail="redis unavailable") from exc
     if not ready:
         raise HTTPException(status_code=503, detail="redis unavailable")
+    consumer_task = getattr(app.state, "consumer_task", None)
+    consumer_started = bool(getattr(app.state, "consumer_started", False))
+    consumer_running = consumer_task is not None and not consumer_task.done()
+    if consumer_started and not consumer_running:
+        raise HTTPException(status_code=503, detail="consumer not running")
     return {"ready": True, "service": "audit-worker"}
 
 

@@ -24,11 +24,13 @@ from shared_runtime.http_errors import install_standard_error_handlers
 
 from .sandbox_exec import (
     SandboxResult,
+    _normalize_and_contain,
     clamp_memory_mb,
     clamp_timeout,
     configured_sandbox_runtime,
     configured_seccomp_profile,
     run_in_sandbox_local,
+    validate_sandbox_base_image,
     validate_sandbox_runtime,
 )
 
@@ -151,6 +153,39 @@ async def sandbox_warm_pool(authorization: str | None = Header(default=None)) ->
     return get_warm_pool_status()
 
 
+def _is_runner_mode() -> bool:
+    return os.getenv("SANDBOX_RUNNER_MODE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _validate_runner_paths(
+    workspace_dir: str,
+    deps_dir: str | None,
+) -> None:
+    """Enforce workspace and deps path containment for sandbox runner requests."""
+    runner_mode = _is_runner_mode()
+    ws_root = os.getenv("SANDBOX_WORKSPACE_ROOT", "").strip()
+    if not ws_root and runner_mode:
+        ws_root = "/sandbox-workspace"
+    if ws_root:
+        _normalize_and_contain(workspace_dir, ws_root, label="workspace_dir")
+    elif ".." in str(workspace_dir).replace("\\", "/").split("/"):
+        raise ValueError("workspace_dir contains disallowed '..' traversal")
+
+    if deps_dir is not None and str(deps_dir).strip():
+        deps_root = os.getenv("SANDBOX_DEPS_ROOT", "").strip()
+        if not deps_root and runner_mode:
+            deps_root = "/dep-cache"
+        if deps_root:
+            _normalize_and_contain(deps_dir, deps_root, label="deps_dir")
+        elif ".." in str(deps_dir).replace("\\", "/").split("/"):
+            raise ValueError("deps_dir contains disallowed '..' traversal")
+
+
 @app.post("/internal/sandbox/execute")
 async def sandbox_execute(
     payload: SandboxExecuteRequest,
@@ -158,6 +193,8 @@ async def sandbox_execute(
 ) -> dict[str, Any]:
     _authorize(authorization)
     try:
+        safe_image = validate_sandbox_base_image(payload.base_image)
+        _validate_runner_paths(payload.workspace_dir, payload.deps_dir)
         effective_runtime, seccomp_profile = _resolve_runner_hardening(payload.runtime)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -169,7 +206,7 @@ async def sandbox_execute(
         docker_bin = "docker"
     LOGGER.info(
         "sandbox-runner execute image=%s timeout=%s memory=%s runtime=%s seccomp=%s",
-        payload.base_image,
+        safe_image,
         timeout,
         memory,
         effective_runtime or "default",
@@ -178,7 +215,7 @@ async def sandbox_execute(
     result = await run_in_sandbox_local(
         docker_bin=docker_bin,
         workspace_dir=payload.workspace_dir,
-        base_image=payload.base_image,
+        base_image=safe_image,
         command=payload.command,
         timeout_seconds=timeout,
         memory_mb=memory,
@@ -187,5 +224,5 @@ async def sandbox_execute(
         runtime=effective_runtime,
         seccomp_profile=seccomp_profile or "",
     )
-    record_warm_image(payload.base_image)
+    record_warm_image(safe_image)
     return result_to_payload(result)

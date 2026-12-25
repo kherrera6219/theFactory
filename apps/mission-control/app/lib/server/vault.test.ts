@@ -372,4 +372,93 @@ describe("vault backend", () => {
     });
     expect(parsed).not.toHaveProperty("AGENT-01-PM");
   });
+
+  it("rejects invalid slot IDs with traversal or forbidden characters", async () => {
+    const vault = await importVaultModule();
+    await expect(vault.getVaultSecret("../secret")).rejects.toBeInstanceOf(
+      vault.VaultValidationError,
+    );
+    await expect(vault.upsertVaultSlot("BAD/SLOT", "openai", "sk-test-123456")).rejects.toBeInstanceOf(
+      vault.VaultValidationError,
+    );
+    await expect(vault.deleteVaultSlot("..")).rejects.toBeInstanceOf(vault.VaultValidationError);
+  });
+
+  it("throws VaultCorruptError without overwriting a malformed vault.json", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const tempFile = join(tmpdir(), `vault-corrupt-${Date.now()}.json`);
+    process.env.MISSION_CONTROL_ADMIN_KEY = "d".repeat(64);
+    process.env.VAULT_DATA_PATH = tempFile;
+    writeFileSync(tempFile, "{not valid json", "utf8");
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      const vault = await importVaultModule();
+      await expect(vault.listVaultSlots()).rejects.toBeInstanceOf(vault.VaultCorruptError);
+      await expect(
+        vault.upsertVaultSlot("OPENAI-API-KEY", "openai", "sk-test-123456"),
+      ).rejects.toBeInstanceOf(vault.VaultCorruptError);
+      expect(readFileSync(tempFile, "utf8")).toBe("{not valid json");
+      expect(errSpy).toHaveBeenCalled();
+    } finally {
+      if (existsSync(tempFile)) rmSync(tempFile);
+    }
+  });
+
+  it("preserves raw encrypted entries that cannot be decrypted with the current key", async () => {
+    const tempFile = join(tmpdir(), `vault-preserve-${Date.now()}.json`);
+    const otherKey = "e".repeat(64);
+    const currentKey = "f".repeat(64);
+    process.env.VAULT_DATA_PATH = tempFile;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    try {
+      process.env.MISSION_CONTROL_ADMIN_KEY = otherKey;
+      const writerA = await importVaultModule();
+      await writerA.upsertVaultSlot("LEGACY-KEY", "openai", "sk-legacy-123456");
+      const originalRaw = JSON.parse(readFileSync(tempFile, "utf8")) as {
+        entries: Record<string, unknown>;
+      };
+      const originalLegacy = originalRaw.entries["LEGACY-KEY"];
+
+      process.env.MISSION_CONTROL_ADMIN_KEY = currentKey;
+      const writerB = await importVaultModule();
+      await writerB.upsertVaultSlot("NEW-KEY", "gemini", "AIza-new-123456");
+
+      const updatedRaw = JSON.parse(readFileSync(tempFile, "utf8")) as {
+        entries: Record<string, unknown>;
+      };
+      expect(updatedRaw.entries["LEGACY-KEY"]).toEqual(originalLegacy);
+      expect(updatedRaw.entries["NEW-KEY"]).toBeDefined();
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      if (existsSync(tempFile)) rmSync(tempFile);
+    }
+  });
+
+  it("maps HashiCorp Vault timeouts and outages to typed errors", async () => {
+    process.env.VAULT_ADDR = "http://vault:8200";
+    process.env.VAULT_TOKEN = "root-token";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockRejectedValueOnce(new DOMException("timed out", "TimeoutError")),
+    );
+    const vault = await importVaultModule();
+    await expect(vault.listVaultSlots()).rejects.toBeInstanceOf(vault.VaultTimeoutError);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockRejectedValueOnce(new Error("ECONNREFUSED")),
+    );
+    await expect(vault.listVaultSlots()).rejects.toBeInstanceOf(vault.VaultUnavailableError);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("boom", { status: 503 })),
+    );
+    await expect(vault.deleteVaultSlot("GITHUB-TOKEN")).rejects.toBeInstanceOf(
+      vault.VaultUnavailableError,
+    );
+  });
 });

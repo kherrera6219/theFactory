@@ -364,7 +364,31 @@ def build_project_decisions_context(settings: Settings, project_id: str) -> dict
             settings, project_id, status="suggested", limit=50
         )
         versions = sp.list_accepted_versions(settings, project_id, limit=20)
-    except Exception:  # noqa: BLE001 — safe fallback when DB pool is uninitialized in unit tests
+    except RuntimeError as exc:
+        if "not initialized" in str(exc).lower() or "init_connection_pool" in str(exc).lower():
+            return {
+                "active_decisions": [],
+                "pending_suggestions": [],
+                "current_accepted_version": None,
+            }
+        LOGGER.warning(
+            "project_bus failed to load decisions context for %s: %s",
+            project_id,
+            exc,
+            exc_info=True,
+        )
+        return {
+            "active_decisions": [],
+            "pending_suggestions": [],
+            "current_accepted_version": None,
+        }
+    except Exception as exc:  # noqa: BLE001 — log real DB failures while keeping mission flow resilient
+        LOGGER.warning(
+            "project_bus failed to load decisions context for %s: %s",
+            project_id,
+            exc,
+            exc_info=True,
+        )
         return {
             "active_decisions": [],
             "pending_suggestions": [],

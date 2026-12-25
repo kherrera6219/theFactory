@@ -30,9 +30,11 @@ describe("upsertEnvValues", () => {
     expect(fs.readFileSync(file, "utf-8")).toBe("A=1\r\nB=3\r\n");
   });
 
-  it("refuses values that could inject extra lines", () => {
+  it("refuses values that could inject extra lines or NUL bytes", () => {
     const file = tempEnv("A=1\n");
     expect(() => upsertEnvValues(file, { A: "x\nEVIL=1" })).toThrow(/refusing/);
+    expect(() => upsertEnvValues(file, { A: "x\rEVIL=1" })).toThrow(/refusing/);
+    expect(() => upsertEnvValues(file, { A: "x\0EVIL=1" })).toThrow(/refusing/);
     expect(() => upsertEnvValues(file, { "bad key": "x" })).toThrow(/refusing/);
     expect(fs.readFileSync(file, "utf-8")).toBe("A=1\n");
   });
@@ -55,6 +57,23 @@ describe("generateEnvFile", () => {
     // very key Mission Control calls it with.
     expect(env.ORCHESTRATOR_API_KEYS.split("=")[0]).toBe(env.INTERNAL_SERVICE_API_KEY);
     expect(Object.values(env).some((v) => v.includes("CHANGE_ME"))).toBe(false);
+  });
+
+  it("rejects CR, LF, and NUL characters in supplied LLM keys", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hgr-gen-ctrl-"));
+    dirs.push(dir);
+    const out = path.join(dir, "backend.env");
+    const templatePath = path.join(__dirname, "..", "..", "..", ".env.example");
+    expect(() =>
+      generateEnvFile({ templatePath, outputEnvPath: out, llmKeys: { gemini: "AIza\nEVIL=1" } }),
+    ).toThrow(/GEMINI_API_KEY/);
+    expect(() =>
+      generateEnvFile({ templatePath, outputEnvPath: out, llmKeys: { openai: "sk\rEVIL=1" } }),
+    ).toThrow(/OPENAI_API_KEY/);
+    expect(() =>
+      generateEnvFile({ templatePath, outputEnvPath: out, llmKeys: { anthropic: "ant\0tail" } }),
+    ).toThrow(/ANTHROPIC_API_KEY/);
+    expect(fs.existsSync(out)).toBe(false);
   });
 });
 

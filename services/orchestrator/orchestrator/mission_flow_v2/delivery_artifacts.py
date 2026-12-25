@@ -467,6 +467,7 @@ async def _run_behavioural_equivalence(
             "behavioural equivalence unavailable for %s: %s",
             getattr(mission, "mission_id", "?"),
             type(exc).__name__,
+            exc_info=True,
         )
         return None
 
@@ -543,5 +544,6 @@ async def _run_contract_equivalence(
             "contract equivalence unavailable for %s: %s",
             getattr(mission, "mission_id", "?"),
             type(exc).__name__,
+            exc_info=True,
         )
         return None
