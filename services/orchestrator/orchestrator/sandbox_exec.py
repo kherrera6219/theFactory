@@ -167,6 +167,16 @@ SANDBOX_SECURITY_FLAGS: tuple[str, ...] = (
     "--cap-drop=ALL",
 )
 
+#: Strict allowlist of OCI runtimes accepted by ``SANDBOX_RUNTIME``.
+#: Empty string selects the Docker daemon's default runtime.
+ALLOWED_SANDBOX_RUNTIMES: frozenset[str] = frozenset(
+    {"", "runc", "runsc", "kata-runtime", "kata"}
+)
+
+_TRUTHY_ENV_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV_VALUES: frozenset[str] = frozenset({"0", "false", "no", "off"})
+DEFAULT_SECCOMP_PROFILE_RELPATH = Path("deploy") / "sandbox-seccomp.json"
+
 #: The one writable, executable location inside the sandbox. Compiled languages
 #: must place build output here: ``/workspace`` is mounted read-only on purpose.
 #:
@@ -240,6 +250,73 @@ def validate_docker_bin(docker_bin: str) -> str:
     return safe_bin
 
 
+def default_seccomp_profile_path() -> Path:
+    """Return the default repository path for ``deploy/sandbox-seccomp.json``."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / DEFAULT_SECCOMP_PROFILE_RELPATH
+        if candidate.is_file():
+            return candidate
+    return Path.cwd() / DEFAULT_SECCOMP_PROFILE_RELPATH
+
+
+def validate_sandbox_runtime(runtime: str | None) -> str:
+    """Validate an OCI runtime name against :data:`ALLOWED_SANDBOX_RUNTIMES`."""
+    if runtime is None:
+        return ""
+    raw = str(runtime)
+    if any(ch in raw for ch in ("\x00", "\n", "\r")):
+        raise ValueError(f"Disallowed control character in sandbox runtime: {runtime!r}")
+    cleaned = raw.strip()
+    if cleaned not in ALLOWED_SANDBOX_RUNTIMES:
+        raise ValueError(f"Disallowed sandbox runtime: {runtime!r}")
+    return cleaned
+
+
+def configured_sandbox_runtime() -> str:
+    """Return the validated runtime configured via ``SANDBOX_RUNTIME``."""
+    return validate_sandbox_runtime(os.getenv("SANDBOX_RUNTIME", ""))
+
+
+def validate_seccomp_profile(profile_path: str | Path) -> str:
+    """Validate that *profile_path* resolves to an existing ``.json`` file."""
+    raw = str(profile_path)
+    if any(ch in raw for ch in ("\x00", "\n", "\r")):
+        raise ValueError(
+            f"Disallowed control character in seccomp profile path: {profile_path!r}"
+        )
+    cleaned = raw.strip()
+    if not cleaned:
+        raise ValueError("Seccomp profile path must not be empty")
+    if cleaned.lower() == "unconfined":
+        raise ValueError("Disallowed seccomp profile: 'unconfined' is forbidden")
+    resolved = Path(cleaned).expanduser().resolve()
+    if resolved.suffix.lower() != ".json":
+        raise ValueError(f"Seccomp profile must be a .json file: {profile_path!r}")
+    if not resolved.is_file():
+        raise ValueError(f"Seccomp profile file does not exist: {profile_path!r}")
+    return str(resolved)
+
+
+def configured_seccomp_profile() -> str | None:
+    """Return the validated seccomp profile path when opted in via env vars.
+
+    Honors ``SANDBOX_SECCOMP_ENABLED`` and ``SANDBOX_SECCOMP_PROFILE``:
+    - Explicit falsy ``SANDBOX_SECCOMP_ENABLED`` disables custom seccomp.
+    - Non-empty ``SANDBOX_SECCOMP_PROFILE`` validates and enables that file.
+    - Truthy ``SANDBOX_SECCOMP_ENABLED`` without a custom path defaults to
+      ``deploy/sandbox-seccomp.json``.
+    """
+    enabled_raw = os.getenv("SANDBOX_SECCOMP_ENABLED", "").strip().lower()
+    if enabled_raw in _FALSY_ENV_VALUES:
+        return None
+    profile_raw = os.getenv("SANDBOX_SECCOMP_PROFILE", "").strip()
+    if profile_raw:
+        return validate_seccomp_profile(profile_raw)
+    if enabled_raw in _TRUTHY_ENV_VALUES:
+        return validate_seccomp_profile(default_seccomp_profile_path())
+    return None
+
+
 def build_sandbox_args(
     *,
     docker_bin: str,
@@ -251,6 +328,8 @@ def build_sandbox_args(
     container_name: str | None = None,
     deps_dir: str | Path | None = None,
     env_vars: Mapping[str, str] | None = None,
+    runtime: str | None = None,
+    seccomp_profile: str | Path | None = None,
 ) -> list[str]:
     """Return the full ``docker run`` argv for a hardened sandbox execution.
 
@@ -260,12 +339,27 @@ def build_sandbox_args(
     someone reading the diff.
     """
     safe_bin = validate_docker_bin(docker_bin)
+    safe_runtime = (
+        configured_sandbox_runtime()
+        if runtime is None
+        else validate_sandbox_runtime(runtime)
+    )
+    if seccomp_profile is None:
+        safe_seccomp = configured_seccomp_profile()
+    elif str(seccomp_profile).strip():
+        safe_seccomp = validate_seccomp_profile(seccomp_profile)
+    else:
+        safe_seccomp = None
     args = [
         safe_bin,
         "run",
         "--rm",
         *SANDBOX_SECURITY_FLAGS,
     ]
+    if safe_runtime:
+        args.append(f"--runtime={safe_runtime}")
+    if safe_seccomp:
+        args.append(f"--security-opt=seccomp={safe_seccomp}")
     if container_name:
         args.append(f"--name={container_name}")
     args.extend(
@@ -379,10 +473,16 @@ async def run_in_sandbox_remote(
     docker_bin: str = "docker",
     deps_dir: str | Path | None = None,
     env_vars: Mapping[str, str] | None = None,
+    runtime: str | None = None,
 ) -> SandboxResult:
     """POST a sandbox job to the privileged runner. No local docker.sock."""
     timeout = clamp_timeout(timeout_seconds)
     memory = clamp_memory_mb(memory_mb)
+    safe_runtime = (
+        configured_sandbox_runtime()
+        if runtime is None
+        else validate_sandbox_runtime(runtime)
+    )
     payload_dict: dict[str, object] = {
         "workspace_dir": str(workspace_dir),
         "base_image": str(base_image),
@@ -395,6 +495,8 @@ async def run_in_sandbox_remote(
         payload_dict["deps_dir"] = str(deps_dir)
     if env_vars:
         payload_dict["env_vars"] = {str(k): str(v) for k, v in env_vars.items()}
+    if safe_runtime:
+        payload_dict["runtime"] = safe_runtime
     body = json.dumps(payload_dict).encode("utf-8")
     request = urllib.request.Request(
         f"{executor_url.rstrip('/')}/internal/sandbox/execute",
@@ -523,6 +625,8 @@ async def run_in_sandbox_local(
     memory_mb: int = 256,
     deps_dir: str | Path | None = None,
     env_vars: Mapping[str, str] | None = None,
+    runtime: str | None = None,
+    seccomp_profile: str | Path | None = None,
 ) -> SandboxResult:
     """Execute *command* against *workspace_dir* with a local ``docker run``.
 
@@ -531,6 +635,17 @@ async def run_in_sandbox_local(
     """
     timeout = clamp_timeout(timeout_seconds)
     memory = clamp_memory_mb(memory_mb)
+    safe_runtime = (
+        configured_sandbox_runtime()
+        if runtime is None
+        else validate_sandbox_runtime(runtime)
+    )
+    if seccomp_profile is None:
+        safe_seccomp = configured_seccomp_profile()
+    elif str(seccomp_profile).strip():
+        safe_seccomp = validate_seccomp_profile(seccomp_profile)
+    else:
+        safe_seccomp = None
     t0 = asyncio.get_event_loop().time()
     was_cached = str(base_image) in _PRESENT_IMAGES
     image_problem = await ensure_sandbox_image(docker_bin, str(base_image))
@@ -560,6 +675,8 @@ async def run_in_sandbox_local(
         container_name=container_name,
         deps_dir=deps_dir,
         env_vars=env_vars,
+        runtime=safe_runtime,
+        seccomp_profile=safe_seccomp or "",
     )
 
     proc = await asyncio.create_subprocess_exec(
@@ -623,6 +740,8 @@ async def run_in_sandbox(
     memory_mb: int = 256,
     deps_dir: str | Path | None = None,
     env_vars: Mapping[str, str] | None = None,
+    runtime: str | None = None,
+    seccomp_profile: str | Path | None = None,
 ) -> SandboxResult:
     """Execute *command* against *workspace_dir* inside the hardened sandbox.
 
@@ -649,6 +768,7 @@ async def run_in_sandbox(
             docker_bin=docker_bin,
             deps_dir=deps_dir,
             env_vars=env_vars,
+            runtime=runtime,
         )
     return await run_in_sandbox_local(
         docker_bin=docker_bin,
@@ -659,6 +779,8 @@ async def run_in_sandbox(
         memory_mb=memory_mb,
         deps_dir=deps_dir,
         env_vars=env_vars,
+        runtime=runtime,
+        seccomp_profile=seccomp_profile,
     )
 
 

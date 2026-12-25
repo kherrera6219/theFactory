@@ -106,7 +106,7 @@ x-pod-d-agent-service-keys: &pod-d-agent-service-keys
 services:
   redis:
     <<: [*common-service, *data-service-hardening]
-    image: redis:7.2-alpine
+    image: redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
     entrypoint:
       - /bin/sh
       - /usr/local/bin/docker-entrypoint-init-tls.sh
@@ -136,22 +136,27 @@ services:
 
   qdrant:
     <<: [*common-service, *data-service-hardening]
-    image: qdrant/qdrant:v1.12.1
+    image: qdrant/qdrant:v1.12.1@sha256:d774e7bb65744454984c6021637a0da89271f30df15e48601a9fafc926d26b1f
     ports:
       - "${QDRANT_HOST_BIND:-127.0.0.1}:${QDRANT_HOST_PORT:-6334}:6333"
     volumes:
       - qdrant-data:/qdrant/storage
+    mem_limit: 1g
 
   neo4j:
     <<: [*common-service, *data-service-hardening]
-    image: neo4j:5.26
+    image: neo4j:5.26@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c419d0c10296fe6ecf3fd5
     environment:
       NEO4J_AUTH: ${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-CHANGE_ME_local_dev_neo4j_password}
+      NEO4J_server_memory_heap_initial__size: "256m"
+      NEO4J_server_memory_heap_max__size: "512m"
+      NEO4J_server_memory_pagecache_size: "256m"
     ports:
       - "${NEO4J_HTTP_HOST_BIND:-127.0.0.1}:${NEO4J_HTTP_HOST_PORT:-7474}:7474"
       - "${NEO4J_BOLT_HOST_BIND:-127.0.0.1}:${NEO4J_BOLT_HOST_PORT:-7687}:7687"
     volumes:
       - neo4j-data:/data
+    mem_limit: 1g
     healthcheck:
       test:
         [
@@ -165,7 +170,7 @@ services:
 
   postgres:
     <<: [*common-service, *data-service-hardening]
-    image: postgres:16
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     entrypoint:
       - /bin/bash
       - /docker-entrypoint-init-tls.sh
@@ -195,7 +200,7 @@ services:
 
   pgbouncer:
     <<: [*common-service, *data-service-hardening]
-    image: edoburu/pgbouncer:v1.24.1-p1
+    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
     environment:
       DB_HOST: postgres
       DB_PORT: 5432
@@ -271,10 +276,11 @@ services:
       timeout: 3s
       retries: 5
       start_period: 30s
+    mem_limit: 512m
 
   milvus:
     <<: [*common-service, *data-service-hardening]
-    image: milvusdb/milvus:v2.4.13
+    image: milvusdb/milvus:v2.4.13@sha256:c02f0793c765bbb8d29f072581379a4ad85899e464996e6ccd563e03ac1d207a
     command: ["milvus", "run", "standalone"]
     environment:
       ETCD_USE_EMBED: "true"
@@ -285,19 +291,22 @@ services:
       - "${MILVUS_METRICS_HOST_BIND:-127.0.0.1}:${MILVUS_METRICS_HOST_PORT:-9091}:9091"
     volumes:
       - milvus-data:/var/lib/milvus
+    mem_limit: 1536m
 
   jaeger:
     <<: [*common-service, *data-service-hardening]
-    image: jaegertracing/all-in-one:1.59
+    image: jaegertracing/all-in-one:1.59@sha256:e369bd9a8e4a212bfed67aaff59b77ce0676df32828aaccca468a866efcb732b
     command:
       - "--collector.otlp.http.host-port=0.0.0.0:4318"
       - "--collector.otlp.grpc.host-port=0.0.0.0:4317"
+      - "--memory.max-traces=5000"
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
       - "${JAEGER_UI_HOST_BIND:-127.0.0.1}:${JAEGER_UI_HOST_PORT:-16686}:16686"
       - "${OTLP_GRPC_HOST_BIND:-127.0.0.1}:${OTLP_GRPC_HOST_PORT:-4317}:4317"
       - "${OTLP_HTTP_HOST_BIND:-127.0.0.1}:${OTLP_HTTP_HOST_PORT:-4318}:4318"
+    mem_limit: 512m
 
   # Vendored test-runner images for runtime QC (deploy/sandbox-images). Never
   # started -- the sandbox-runner launches them per test run with
@@ -387,7 +396,7 @@ services:
     entrypoint: ["true"]
 
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.1.1
+    image: tecnativa/docker-socket-proxy:0.1.1@sha256:6c22b9545adc95258af9deffdde6c0ce0a0a70716771e5a4e02d24d1b6e0dda1
     environment:
       CONTAINERS: "1"
       POST: "1"
@@ -407,6 +416,7 @@ services:
       - internal-net
     security_opt:
       - no-new-privileges:true
+    mem_limit: 256m
 
   sandbox-runner:
     <<: [*common-service, *runtime-service-hardening, *readonly-service-hardening]
@@ -455,6 +465,7 @@ services:
       timeout: 5s
       retries: 8
       start_period: 10s
+    mem_limit: 512m
 
   dependency-provisioner:
     <<: [*common-service, *runtime-service-hardening, *readonly-service-hardening]
@@ -494,6 +505,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    mem_limit: 1g
 
   orchestrator:
     <<: [*common-service, *runtime-service-hardening, *readonly-service-hardening]
@@ -928,6 +940,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 45s
+    mem_limit: 768m
 
   pod-a-worker:
     <<: [*common-service, *runtime-service-hardening, *readonly-service-hardening]

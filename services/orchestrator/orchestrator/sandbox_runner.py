@@ -26,7 +26,10 @@ from .sandbox_exec import (
     SandboxResult,
     clamp_memory_mb,
     clamp_timeout,
+    configured_sandbox_runtime,
+    configured_seccomp_profile,
     run_in_sandbox_local,
+    validate_sandbox_runtime,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -44,6 +47,27 @@ class SandboxExecuteRequest(BaseModel):
     docker_bin: str = Field(default="docker", max_length=128)
     deps_dir: str | None = Field(default=None, max_length=1024)
     env_vars: dict[str, str] = Field(default_factory=dict)
+    runtime: str | None = Field(default=None, max_length=64)
+
+
+def _resolve_runner_hardening(requested_runtime: str | None = None) -> tuple[str, str | None]:
+    """Validate and resolve the runner's runtime and seccomp hardening policy.
+
+    A caller may opt into an allowlisted runtime when the runner does not pin
+    ``SANDBOX_RUNTIME``, but may never downgrade or override a runner-pinned
+    runtime or disable the runner's seccomp profile.
+    """
+    server_runtime = configured_sandbox_runtime()
+    seccomp_profile = configured_seccomp_profile()
+    if requested_runtime is None:
+        return server_runtime, seccomp_profile
+    validated_req = validate_sandbox_runtime(requested_runtime)
+    if server_runtime and validated_req and validated_req != server_runtime:
+        raise ValueError(
+            f"Requested runtime {validated_req!r} conflicts with runner "
+            f"SANDBOX_RUNTIME={server_runtime!r}"
+        )
+    return server_runtime or validated_req, seccomp_profile
 
 
 def _expected_key() -> str:
@@ -109,7 +133,16 @@ async def livez() -> dict[str, bool]:
 @app.get("/internal/sandbox/health")
 async def sandbox_health(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _authorize(authorization)
-    return {"ok": True, "runner": "sandbox-runner"}
+    try:
+        runtime, seccomp_profile = _resolve_runner_hardening()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "runner": "sandbox-runner",
+        "runtime": runtime or "default",
+        "seccomp_enabled": seccomp_profile is not None,
+    }
 
 
 @app.get("/internal/sandbox/warm-pool")
@@ -124,6 +157,10 @@ async def sandbox_execute(
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _authorize(authorization)
+    try:
+        effective_runtime, seccomp_profile = _resolve_runner_hardening(payload.runtime)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     timeout = clamp_timeout(payload.timeout_seconds)
     memory = clamp_memory_mb(payload.memory_mb)
     docker_bin = payload.docker_bin.strip() or "docker"
@@ -131,10 +168,12 @@ async def sandbox_execute(
         # Refuse path-like or spaced binaries; runner uses the image default.
         docker_bin = "docker"
     LOGGER.info(
-        "sandbox-runner execute image=%s timeout=%s memory=%s",
+        "sandbox-runner execute image=%s timeout=%s memory=%s runtime=%s seccomp=%s",
         payload.base_image,
         timeout,
         memory,
+        effective_runtime or "default",
+        seccomp_profile is not None,
     )
     result = await run_in_sandbox_local(
         docker_bin=docker_bin,
@@ -145,6 +184,8 @@ async def sandbox_execute(
         memory_mb=memory,
         deps_dir=payload.deps_dir,
         env_vars=payload.env_vars or None,
+        runtime=effective_runtime,
+        seccomp_profile=seccomp_profile or "",
     )
     record_warm_image(payload.base_image)
     return result_to_payload(result)
