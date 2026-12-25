@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import {
+  fetchUpstreamWithTimeout,
+  HEAVY_UPSTREAM_TIMEOUT_MS,
+  isUpstreamTimeoutError,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
+import {
   branchLooksValid,
   clampMaxFiles,
   normalizeSubdirectory,
@@ -101,15 +107,19 @@ async function createBackendWorkspace(
       },
     };
   }
-  const upstream = await fetch(`${orchestratorInternalBaseUrl()}/internal/workspaces`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
+  const upstream = await fetchUpstreamWithTimeout(
+    `${orchestratorInternalBaseUrl()}/internal/workspaces`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+      },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
     },
-    body: JSON.stringify(payload),
-    cache: "no-store",
-  });
+  );
   let parsed: Record<string, unknown> = {};
   try {
     parsed = (await upstream.json()) as Record<string, unknown>;
@@ -163,8 +173,7 @@ export async function POST(request: Request) {
       });
       return NextResponse.json(upstream.data, { status: upstream.status });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to reach orchestrator";
-      return NextResponse.json({ detail: message }, { status: 502 });
+      return upstreamErrorResponse(error, "Unable to reach repository workspace service.");
     }
   }
 
@@ -203,8 +212,7 @@ export async function POST(request: Request) {
         });
         return NextResponse.json(upstream.data, { status: upstream.status });
       } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to reach orchestrator";
-        return NextResponse.json({ detail: message }, { status: 502 });
+        return upstreamErrorResponse(error, "Unable to reach repository workspace service.");
       }
     }
     return badRequest("archive must be a repository .zip file upload, or provide local_path / git_url.");
@@ -297,7 +305,9 @@ export async function POST(request: Request) {
           );
         }
       } catch (syncError) {
-        const reason = syncError instanceof Error ? syncError.message : "unknown error";
+        const reason = isUpstreamTimeoutError(syncError)
+          ? "request timed out"
+          : "upstream service unreachable";
         logs.push(
           `Backend workspace initialization unavailable (${reason}); using local ZIP index.`,
         );

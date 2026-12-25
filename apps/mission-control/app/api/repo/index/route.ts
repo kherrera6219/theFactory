@@ -4,6 +4,11 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
+import {
+  fetchUpstreamWithTimeout,
+  HEAVY_UPSTREAM_TIMEOUT_MS,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
 
 export const runtime = "nodejs";
 
@@ -140,7 +145,7 @@ export async function POST(request: Request) {
     });
 
   try {
-    const upstream = await fetch(
+    const upstream = await fetchUpstreamWithTimeout(
       `${ORCHESTRATOR_INTERNAL_BASE_URL}/internal/missions/${encodeURIComponent(missionId)}/repo-import-index`,
       {
         method: "POST",
@@ -153,6 +158,7 @@ export async function POST(request: Request) {
           index_errors: [],
         }),
         cache: "no-store",
+        timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
       },
     );
 
@@ -161,15 +167,15 @@ export async function POST(request: Request) {
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     } catch {
-      parsed = { detail: text || "Unexpected repo-index response." };
+      parsed = {
+        detail:
+          upstream.status >= 500
+            ? "Unexpected repo-index response."
+            : text || "Unexpected repo-index response.",
+      };
     }
     return NextResponse.json(parsed, { status: upstream.status });
   } catch (error) {
-    return NextResponse.json(
-      {
-        detail: error instanceof Error ? error.message : "Unable to index repository content.",
-      },
-      { status: 502 },
-    );
+    return upstreamErrorResponse(error, "Unable to index repository content.");
   }
 }

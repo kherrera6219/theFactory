@@ -4,6 +4,11 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import {
+  fetchUpstreamWithTimeout,
+  HEAVY_UPSTREAM_TIMEOUT_MS,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
+import {
   branchLooksValid,
   estimateLines,
   languageFromPath,
@@ -633,7 +638,7 @@ async function reviewBackendWorkspace(
     );
   }
   try {
-    const upstream = await fetch(
+    const upstream = await fetchUpstreamWithTimeout(
       `${orchestratorInternalBaseUrl()}/internal/workspaces/${encodeURIComponent(workspaceId)}/review`,
       {
         method: "POST",
@@ -643,6 +648,7 @@ async function reviewBackendWorkspace(
         },
         body: JSON.stringify(payload),
         cache: "no-store",
+        timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
       },
     );
     let parsed: Record<string, unknown> = {};
@@ -653,8 +659,7 @@ async function reviewBackendWorkspace(
     }
     return NextResponse.json(parsed, { status: upstream.status });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to reach orchestrator";
-    return NextResponse.json({ detail: message }, { status: 502 });
+    return upstreamErrorResponse(error, "Unable to review backend workspace.");
   }
 }
 

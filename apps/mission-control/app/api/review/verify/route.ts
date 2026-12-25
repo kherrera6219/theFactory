@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import { isApprovalHmacValid } from "../../../lib/server/review-approvals";
+import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  fetchUpstreamWithTimeout,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
 
 export const runtime = "nodejs";
 
@@ -56,7 +61,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const upstream = await fetch(
+    const upstream = await fetchUpstreamWithTimeout(
       `${ORCHESTRATOR_INTERNAL_BASE_URL}/internal/review-approvals/${encodeURIComponent(approvalId)}`,
       {
         method: "GET",
@@ -65,6 +70,7 @@ export async function POST(request: Request) {
           "x-api-key": INTERNAL_SERVICE_API_KEY,
         },
         cache: "no-store",
+        timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
       },
     );
 
@@ -73,7 +79,12 @@ export async function POST(request: Request) {
     try {
       parsed = text ? (JSON.parse(text) as ReviewApprovalRecord) : {};
     } catch {
-      parsed = { detail: text || "Unexpected review approval verification response." };
+      parsed = {
+        detail:
+          upstream.status >= 500
+            ? "Unexpected review approval verification response."
+            : text || "Unexpected review approval verification response.",
+      };
     }
 
     if (!upstream.ok) {
@@ -130,12 +141,6 @@ export async function POST(request: Request) {
       expires_at: record.expires_at ?? null,
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        detail:
-          error instanceof Error ? error.message : "Unable to validate review approval record.",
-      },
-      { status: 502 },
-    );
+    return upstreamErrorResponse(error, "Unable to validate review approval record.");
   }
 }

@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
+import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  fetchUpstreamWithTimeout,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
 import { getVaultSecret } from "../../../lib/server/vault";
 
 export const runtime = "nodejs";
@@ -39,34 +44,48 @@ export async function POST(request: Request) {
       );
     }
 
-    const upstream = await fetch(`${API_BASE_URL}/v1/missions/${encodeURIComponent(missionId)}/state`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": activeKey,
-      },
-      body: JSON.stringify({
-        new_state: newState,
-        expected_state: expectedState || undefined,
-      }),
-      cache: "no-store",
-    });
+    let upstream: Response;
+    try {
+      upstream = await fetchUpstreamWithTimeout(
+        `${API_BASE_URL}/v1/missions/${encodeURIComponent(missionId)}/state`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": activeKey,
+          },
+          body: JSON.stringify({
+            new_state: newState,
+            expected_state: expectedState || undefined,
+          }),
+          cache: "no-store",
+          timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
+        },
+      );
+    } catch (error) {
+      return upstreamErrorResponse(error, "Unable to reach mission state service.");
+    }
 
     const text = await upstream.text();
     let parsed: unknown = {};
     try {
       parsed = text ? JSON.parse(text) : {};
     } catch {
-      parsed = { detail: text || "Unexpected upstream response." };
+      parsed = {
+        detail:
+          upstream.status >= 500
+            ? "Unexpected upstream response."
+            : text || "Unexpected upstream response.",
+      };
     }
 
     if (!upstream.ok) {
       return NextResponse.json(parsed, { status: upstream.status });
     }
     return NextResponse.json(parsed);
-  } catch (error) {
+  } catch {
     return NextResponse.json(
-      { detail: error instanceof Error ? error.message : "Mission state update failed." },
+      { detail: "Mission state update failed." },
       { status: 500 },
     );
   }

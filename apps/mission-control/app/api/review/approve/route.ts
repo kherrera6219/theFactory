@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  fetchUpstreamWithTimeout,
+  upstreamErrorResponse,
+} from "../../../lib/server/upstream-fetch";
+import {
   computeApprovalHmacDigest,
   getApprovalHmacSecret,
   getApprovalTtlSeconds,
@@ -70,40 +75,43 @@ export async function POST(request: Request) {
     payload.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
 
   try {
-    const upstream = await fetch(`${ORCHESTRATOR_INTERNAL_BASE_URL}/internal/review-approvals`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": INTERNAL_SERVICE_API_KEY,
+    const upstream = await fetchUpstreamWithTimeout(
+      `${ORCHESTRATOR_INTERNAL_BASE_URL}/internal/review-approvals`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": INTERNAL_SERVICE_API_KEY,
+        },
+        body: JSON.stringify({
+          scope,
+          fingerprint,
+          summary,
+          approved_at: approvedAt,
+          expires_at: new Date(Date.now() + getApprovalTtlSeconds() * 1000).toISOString(),
+          hmac_digest: hmacDigest,
+          metadata: safeMetadata,
+        }),
+        cache: "no-store",
+        timeoutMs: DEFAULT_UPSTREAM_TIMEOUT_MS,
       },
-      body: JSON.stringify({
-        scope,
-        fingerprint,
-        summary,
-        approved_at: approvedAt,
-        expires_at: new Date(Date.now() + getApprovalTtlSeconds() * 1000).toISOString(),
-        hmac_digest: hmacDigest,
-        metadata: safeMetadata,
-      }),
-      cache: "no-store",
-    });
+    );
 
     const text = await upstream.text();
     let parsed: Record<string, unknown> = {};
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     } catch {
-      parsed = { detail: text || "Unexpected approval persistence response." };
+      parsed = {
+        detail:
+          upstream.status >= 500
+            ? "Unexpected approval persistence response."
+            : text || "Unexpected approval persistence response.",
+      };
     }
 
     return NextResponse.json(parsed, { status: upstream.status });
   } catch (error) {
-    return NextResponse.json(
-      {
-        detail:
-          error instanceof Error ? error.message : "Unable to persist review approval record.",
-      },
-      { status: 502 },
-    );
+    return upstreamErrorResponse(error, "Unable to persist review approval record.");
   }
 }
