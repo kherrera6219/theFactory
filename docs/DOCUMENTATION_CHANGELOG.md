@@ -1,13 +1,22 @@
 # Documentation revision history
 
-Document version: 2026.12.25.4
+Document version: 2026.12.25.5
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.5 · Application 2.8.0
+
+Update README, CHANGELOG, HANDOFF_CURRENT, and AGENTS.md for v2.8.0 CI fixes (838cddc2), full Python/Mission Control structural refactor (92f322fe), and post-audit polish (c4dc5066)
+
+- TF-01-005 · 1.1.7 · theFactory
+- TF-11-006 · 1.0.5 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-25-002 · 1.1.6 · Current Handoff
+- TF-25-003 · 1.1.5 · Changelog
 
 ## 2026.12.25.4 · Application 2.8.0
 
