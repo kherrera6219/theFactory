@@ -1,54 +1,113 @@
 import asyncio
 import hashlib
-import hmac
-import json
 import logging
 import os
 import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, AsyncIterator
-from urllib.parse import urlparse
 
-import httpx
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+import httpx  # noqa: F401
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse
-from prometheus_client import REGISTRY, Counter, Histogram
+from fastapi.responses import JSONResponse, Response
 
+from api_gateway.routers.admin import (  # noqa: F401
+    approve_knowledge_pack_proxy,
+    build_admin_router,
+    create_gateway_diagnostics,
+    get_knowledge_pack_revisions_proxy,
+    list_knowledge_packs_proxy,
+    preview_knowledge_pack_proxy,
+    process_knowledge_pack_jobs_proxy,
+    publish_knowledge_pack_proxy,
+    query_knowledge_packs_proxy,
+    revoke_knowledge_pack_proxy,
+    rollback_knowledge_pack_proxy,
+    stage_knowledge_pack_proxy,
+    trigger_gateway_backup,
+    upload_knowledge_pack_proxy,
+)
+from api_gateway.routers.builder import (  # noqa: F401
+    build_builder_router,
+    create_builder_preview,
+)
+from api_gateway.routers.mission_mutations import (  # noqa: F401
+    build_mission_mutations_router,
+    create_mission,
+    stream_state_events,
+    update_mission_state,
+)
 from api_gateway.routers.missions import build_missions_router
 from api_gateway.routers.operations import build_operations_router
 from api_gateway.routers.system import build_system_router
-from shared_runtime.agent_keys import normalize_agent_id
 from shared_runtime.http_errors import install_standard_error_handlers, redact_error_value
 from shared_runtime.logging_config import configure_logging
-from shared_runtime.mission_types import (
-    UnknownMissionTypeError,
-    normalize_data_classification,
-    normalize_depth_mode,
-    normalize_mission_type,
-    normalize_output_mode,
-)
-from shared_runtime.mission_vault import (
-    load_vault,
-    split_vault,
-    store_vault,
-    strip_vault,
-    vault_key,
-)
-from shared_runtime.pii_guard import redact_pii
-from shared_runtime.protocol import (
-    ProtocolValidationError,
-    load_event_schema,
-    load_topics,
-    parse_date_time,
-    validate_envelope,
-)
+from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
 
-from .middleware import (
+from .auth_helpers import (  # noqa: F401
+    claim_includes_required_role as _claim_includes_required_role,
+)
+from .auth_helpers import (
+    classify_auth_failure_reason as _classify_auth_failure_reason,
+)
+from .auth_helpers import (
+    configured_cors_origins as _configured_cors_origins,
+)
+from .auth_helpers import decode_oidc_token as _decode_oidc_token  # noqa: F401
+from .auth_helpers import extract_bearer_token as _extract_bearer_token  # noqa: F401
+from .auth_helpers import gateway_api_key_roles as _gateway_api_key_roles  # noqa: F401
+from .auth_helpers import match_gateway_api_key as _match_gateway_api_key  # noqa: F401
+from .auth_helpers import operator_header_from_auth as _operator_header_from_auth  # noqa: F401
+from .auth_helpers import require_admin_access as _require_admin_access  # noqa: F401
+from .auth_helpers import require_api_key_role as _require_api_key_role  # noqa: F401
+from .auth_helpers import (  # noqa: F401
+    require_internal_service_api_key as _require_internal_service_api_key,
+)
+from .auth_helpers import require_mutation_access as _require_mutation_access  # noqa: F401
+from .auth_helpers import require_operator_access as _require_operator_access  # noqa: F401
+from .auth_helpers import require_reader_access as _require_reader_access  # noqa: F401
+from .auth_helpers import (  # noqa: F401
+    resolve_mutation_forward_headers as _resolve_mutation_forward_headers,
+)
+from .auth_helpers import route_prefix as _route_prefix
+from .auth_helpers import tokens_from_claim_value as _tokens_from_claim_value  # noqa: F401
+from .auth_helpers import validate_startup_auth_config as _validate_startup_auth_config
+from .llm_preview_helpers import _GEMINI_3_MODEL_PATTERN  # noqa: F401
+from .llm_preview_helpers import anthropic_builder_preview as _anthropic_builder_preview  # noqa: F401
+from .llm_preview_helpers import build_builder_prompt as _build_builder_prompt  # noqa: F401
+from .llm_preview_helpers import (  # noqa: F401
+    build_offline_builder_preview as _build_offline_builder_preview,
+)
+from .llm_preview_helpers import collect_distinct_lines as _collect_distinct_lines  # noqa: F401
+from .llm_preview_helpers import dispatch_llm_preview as _dispatch_llm_preview  # noqa: F401
+from .llm_preview_helpers import extract_anthropic_text as _extract_anthropic_text  # noqa: F401
+from .llm_preview_helpers import extract_gemini_text as _extract_gemini_text  # noqa: F401
+from .llm_preview_helpers import extract_openai_text as _extract_openai_text  # noqa: F401
+from .llm_preview_helpers import gemini_builder_preview as _gemini_builder_preview  # noqa: F401
+from .llm_preview_helpers import is_gemini_3_model as _is_gemini_3_model  # noqa: F401
+from .llm_preview_helpers import normalize_builder_text as _normalize_builder_text  # noqa: F401
+from .llm_preview_helpers import openai_builder_preview as _openai_builder_preview  # noqa: F401
+from .llm_preview_helpers import (  # noqa: F401
+    resolve_preview_model_route as _resolve_preview_model_route,
+)
+from .llm_preview_helpers import (  # noqa: F401
+    to_gemini_thinking_level as _to_gemini_thinking_level,
+)
+from .metrics import (  # noqa: F401
+    AUTH_FAILURES_TOTAL,
+    LIVE_STREAM_CONNECTIONS,
+    LIVE_STREAM_ERRORS,
+    LIVE_STREAM_EVENTS,
+    REQUEST_COUNTER,
+    REQUEST_LATENCY,
+)
+from .metrics import get_or_create_counter as _counter  # noqa: F401
+from .metrics import get_or_create_histogram as _histogram  # noqa: F401
+from .metrics import registered_prometheus_collector as _registered_prometheus_collector  # noqa: F401
+from .middleware import (  # noqa: F401
     INTERNAL_MTLS_CA_CERT,
     INTERNAL_MTLS_CLIENT_CERT,
     INTERNAL_MTLS_CLIENT_KEY,
@@ -58,6 +117,55 @@ from .middleware import (
     build_mtls_ssl_context,
     validate_strict_oidc_claims,
 )
+from .mission_helpers import (  # noqa: F401
+    active_lifecycle_engine_name as _active_lifecycle_engine_name,
+)
+from .mission_helpers import (  # noqa: F401
+    apply_mission_classification as _apply_mission_classification,
+)
+from .mission_helpers import build_envelope as _build_envelope  # noqa: F401
+from .mission_helpers import emit_intake_telemetry as _emit_intake_telemetry  # noqa: F401
+from .mission_helpers import env_bool as _env_bool  # noqa: F401
+from .mission_helpers import handle_mission_idempotency as _handle_mission_idempotency  # noqa: F401
+from .mission_helpers import idempotency_redis_key as _idempotency_redis_key  # noqa: F401
+from .mission_helpers import load_gateway_event_schema as _load_event_schema  # noqa: F401
+from .mission_helpers import load_gateway_topics as _load_topics  # noqa: F401
+from .mission_helpers import load_idempotency_record as _load_idempotency_record  # noqa: F401
+from .mission_helpers import normalize_gateway_agent_id as _normalize_agent_id  # noqa: F401
+from .mission_helpers import normalize_language as _normalize_language  # noqa: F401
+from .mission_helpers import normalize_mission_metadata as _normalize_mission_metadata  # noqa: F401
+from .mission_helpers import normalize_project_id as _normalize_project_id  # noqa: F401
+from .mission_helpers import parse_date_time_value as _parse_date_time  # noqa: F401
+from .mission_helpers import (  # noqa: F401
+    prepare_initial_mission_payload as _prepare_initial_mission_payload,
+)
+from .mission_helpers import (  # noqa: F401
+    reconcile_idempotent_mission as _reconcile_idempotent_mission,
+)
+from .mission_helpers import request_hash as _request_hash  # noqa: F401
+from .mission_helpers import resolve_pod_manager_agent as _resolve_pod_manager_agent  # noqa: F401
+from .mission_helpers import resolve_project_id as _resolve_project_id  # noqa: F401
+from .mission_helpers import save_idempotency_record as _save_idempotency_record  # noqa: F401
+from .mission_helpers import (  # noqa: F401
+    should_block_prompt_input_scan as _should_block_prompt_input_scan,
+)
+from .mission_helpers import validate_gateway_envelope as _validate_envelope  # noqa: F401
+from .openapi import OPENAPI_TAGS as _OPENAPI_TAGS
+from .openapi import PUBLIC_PATHS as _PUBLIC_PATHS  # noqa: F401
+from .openapi import build_custom_openapi
+from .openapi import openapi_tag_for_path as _openapi_tag_for_path  # noqa: F401
+from .proxy_helpers import _STRUCTURED_ERROR_KEYS  # noqa: F401
+from .proxy_helpers import check_rate_limit as _check_rate_limit
+from .proxy_helpers import client_identifier as _client_identifier
+from .proxy_helpers import create_internal_client as _create_internal_client  # noqa: F401
+from .proxy_helpers import dependency_status as _dependency_status
+from .proxy_helpers import extract_upstream_detail as _extract_upstream_detail  # noqa: F401
+from .proxy_helpers import (  # noqa: F401
+    is_internal_object_store_url as _is_internal_object_store_url,
+)
+from .proxy_helpers import proxy_get_internal as _proxy_get_internal  # noqa: F401
+from .proxy_helpers import proxy_patch_internal as _proxy_patch_internal  # noqa: F401
+from .proxy_helpers import proxy_post_internal as _proxy_post_internal
 from .schemas import (  # noqa: F401
     _METADATA_MAX_BYTES,
     AlertStateUpdate,
@@ -67,33 +175,15 @@ from .schemas import (  # noqa: F401
     MissionRecord,
     MissionStateUpdate,
 )
-from .security_scans import (
-    _PROMPT_RISK_PRIORITY,
-)
-from .security_scans import (
-    build_prompt_input_scan as _build_prompt_input_scan,  # noqa: F401
-)
-from .security_scans import (
-    build_sensitive_input_scan as _build_sensitive_input_scan,  # noqa: F401
-)
-from .security_scans import (
-    metadata_prompt_fields as _metadata_prompt_fields,  # noqa: F401
-)
-from .stream_helpers import (
-    decode_state_stream_event as _decode_state_stream_event,  # noqa: F401
-)
-from .stream_helpers import (
-    is_stream_event_allowed as _is_stream_event_allowed,  # noqa: F401
-)
-from .stream_helpers import (
-    parse_stream_json as _parse_stream_json,  # noqa: F401
-)
-from .stream_helpers import (
-    sse_event_block as _sse_event_block,  # noqa: F401
-)
-from .stream_helpers import (
-    state_stream_sse_generator as _state_stream_sse_generator_impl,
-)
+from .security_scans import _PROMPT_RISK_PRIORITY  # noqa: F401
+from .security_scans import build_prompt_input_scan as _build_prompt_input_scan  # noqa: F401
+from .security_scans import build_sensitive_input_scan as _build_sensitive_input_scan  # noqa: F401
+from .security_scans import metadata_prompt_fields as _metadata_prompt_fields  # noqa: F401
+from .stream_helpers import decode_state_stream_event as _decode_state_stream_event  # noqa: F401
+from .stream_helpers import is_stream_event_allowed as _is_stream_event_allowed  # noqa: F401
+from .stream_helpers import parse_stream_json as _parse_stream_json  # noqa: F401
+from .stream_helpers import sse_event_block as _sse_event_block  # noqa: F401
+from .stream_helpers import state_stream_sse_generator as _state_stream_sse_generator_impl
 from .tracing import configure_tracing, current_trace_id
 
 try:
@@ -187,6 +277,8 @@ def _validate_path_identifier(value: str, label: str = "identifier") -> str:
     ):
         raise HTTPException(status_code=400, detail=f"Invalid {label}")
     return candidate
+
+
 MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS = max(
     1,
     int(os.getenv("MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS", "4")),
@@ -291,78 +383,6 @@ ALLOWED_LLM_MODELS: dict[str, str] = {
     "gemini-3.7-flash": "gemini",
 }
 
-
-
-def _registered_prometheus_collector(name: str) -> Any | None:
-    collectors = getattr(REGISTRY, "_names_to_collectors", {})
-    candidate_names = [name]
-    if name.endswith("_total"):
-        candidate_names.append(name.removesuffix("_total"))
-    else:
-        candidate_names.append(f"{name}_total")
-    for candidate_name in candidate_names:
-        collector = collectors.get(candidate_name)
-        if collector is not None:
-            return collector
-    return None
-
-
-def _counter(name: str, documentation: str, labelnames: tuple[str, ...] = ()) -> Any:
-    collector = _registered_prometheus_collector(name)
-    if collector is not None:
-        return collector
-    try:
-        return Counter(name, documentation, labelnames)
-    except ValueError:
-        collector = _registered_prometheus_collector(name)
-        if collector is not None:
-            return collector
-        raise
-
-
-def _histogram(name: str, documentation: str, labelnames: tuple[str, ...] = ()) -> Any:
-    collector = _registered_prometheus_collector(name)
-    if collector is not None:
-        return collector
-    try:
-        return Histogram(name, documentation, labelnames)
-    except ValueError:
-        collector = _registered_prometheus_collector(name)
-        if collector is not None:
-            return collector
-        raise
-
-
-REQUEST_COUNTER = _counter(
-    "api_gateway_http_requests_total",
-    "Total HTTP requests served by api-gateway",
-    ("method", "path", "status_code"),
-)
-REQUEST_LATENCY = _histogram(
-    "api_gateway_http_request_duration_seconds",
-    "HTTP request latency in seconds for api-gateway",
-    ("method", "path"),
-)
-LIVE_STREAM_CONNECTIONS = _counter(
-    "api_gateway_live_stream_connections_total",
-    "Total SSE live-stream connections accepted by api-gateway",
-)
-LIVE_STREAM_EVENTS = _counter(
-    "api_gateway_live_stream_events_total",
-    "Total events emitted by api-gateway live stream",
-    ("event_type",),
-)
-LIVE_STREAM_ERRORS = _counter(
-    "api_gateway_live_stream_errors_total",
-    "Total errors observed in api-gateway live stream",
-    ("reason",),
-)
-AUTH_FAILURES_TOTAL = _counter(
-    "factory_auth_failures_total",
-    "Authentication failures",
-    # reason = invalid_key | expired_token | insufficient_role | missing_auth
-    ("reason", "route_prefix"),
-)
 configure_logging("api-gateway")
 LOGGER = logging.getLogger(__name__)
 VALID_AUTH_MODES = {"api_key", "hybrid", "oidc"}
@@ -402,386 +422,6 @@ POD_MANAGER_BY_LANGUAGE: dict[str, str] = {
 }
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    value = os.getenv(name)
-    if value is None:
-        return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _active_lifecycle_engine_name() -> str:
-    if _env_bool("MISSION_FLOW_V2_ENABLED", True):
-        return LIFECYCLE_ENGINE_MISSION_FLOW_V2
-    if _env_bool("LANGGRAPH_ENABLED", False):
-        return LIFECYCLE_ENGINE_LANGGRAPH
-    return LIFECYCLE_ENGINE_LEGACY_V1
-
-
-def _parse_date_time(value: str) -> datetime:
-    return parse_date_time(value)
-
-
-def _load_event_schema() -> dict[str, Any]:
-    return load_event_schema(EVENT_SCHEMA_PATH)
-
-
-def _load_topics() -> set[str]:
-    return load_topics(TOPICS_PATH)
-
-
-def _validate_envelope(envelope: dict[str, Any]) -> None:
-    validate_envelope(
-        envelope,
-        schema=_load_event_schema(),
-        topics=_load_topics(),
-        payload_ref_pattern=PAYLOAD_REF_PATTERN,
-    )
-
-
-def _build_envelope(
-    *,
-    correlation_id: str,
-    payload_ref: str,
-    traceparent: str | None = None,
-    tracestate: str | None = None,
-) -> dict[str, Any]:
-    envelope = {
-        "event_id": f"evt-{uuid.uuid4()}",
-        "topic": INTAKE_TOPIC,
-        "timestamp": datetime.now(UTC).isoformat(),
-        "producer": "api-gateway",
-        "correlation_id": correlation_id,
-        "payload_ref": payload_ref,
-        "schema": "missions.intake.v1",
-        "priority": "NORMAL",
-    }
-    if traceparent:
-        envelope["traceparent"] = traceparent
-    if tracestate:
-        envelope["tracestate"] = tracestate
-    try:
-        from thefactory_common.tracing import inject_envelope_trace_context
-
-        inject_envelope_trace_context(envelope)
-    except Exception as exc:
-        LOGGER.debug("failed to inject trace context into envelope: %s", exc)
-    _validate_envelope(envelope)
-    return envelope
-
-
-def _request_hash(payload: MissionCreate) -> str:
-    canonical = json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _normalize_agent_id(value: Any) -> str | None:
-    return normalize_agent_id(value)
-
-
-def _normalize_language(value: str | None) -> str:
-    return value.strip().lower() if isinstance(value, str) else ""
-
-
-def _normalize_project_id(value: Any, *, fallback: str) -> str:
-    candidate = re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip("-.")
-    if not candidate:
-        return fallback
-    return candidate if candidate.startswith("project-") else f"project-{candidate}"
-
-
-def _resolve_project_id(metadata: dict[str, Any], *, mission_id: str) -> str:
-    explicit = metadata.get("project_id")
-    if isinstance(explicit, str) and explicit.strip():
-        return _normalize_project_id(explicit, fallback="project-unknown")
-    source = metadata.get("source")
-    if isinstance(source, str) and source.strip():
-        return _normalize_project_id(source, fallback="project-unknown")
-    return _normalize_project_id(mission_id, fallback="project-unknown")
-
-
-def _resolve_pod_manager_agent(requested_target_language: str | None) -> str:
-    normalized_language = _normalize_language(requested_target_language)
-    return POD_MANAGER_BY_LANGUAGE.get(normalized_language, DEFAULT_POD_MANAGER_AGENT_ID)
-
-
-def _normalize_mission_metadata(
-    metadata: Any,
-    *,
-    mission_id: str | None = None,
-    requested_target_language: str | None,
-) -> dict[str, Any]:
-    if metadata is None:
-        normalized: dict[str, Any] = {}
-    elif isinstance(metadata, dict):
-        normalized = dict(metadata)
-    else:
-        raise HTTPException(status_code=422, detail="metadata must be an object")
-
-    provided_agent = _normalize_agent_id(
-        normalized.get("agent_id")
-        or normalized.get("selected_agent_id")
-        or normalized.get("target_agent_id")
-        or normalized.get("assigned_agent_id")
-    )
-    if provided_agent is not None and provided_agent != PM_AGENT_ID:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "mission intake must route through AGENT-01-PM; "
-                "set agent_id/selected_agent_id to AGENT-01-PM"
-            ),
-        )
-
-    chain_trace = normalized.get("chain_trace")
-    if isinstance(chain_trace, list):
-        normalized_chain_trace = [record for record in chain_trace if isinstance(record, dict)]
-    else:
-        normalized_chain_trace = []
-
-    if not any(
-        str(record.get("event_type", "")) == "MISSION_PM_INTAKE"
-        for record in normalized_chain_trace
-    ):
-        normalized_chain_trace.append(
-            {
-                "event_type": "MISSION_PM_INTAKE",
-                "agent_id": PM_AGENT_ID,
-                "details": {"source": "api-gateway-intake"},
-            }
-        )
-
-    normalized["routing_version"] = ROUTING_VERSION
-    normalized["lifecycle_engine"] = _active_lifecycle_engine_name()
-    normalized["routing_enforced"] = True
-    normalized["intake_agent_id"] = PM_AGENT_ID
-    normalized["executive_agent_id"] = CEO_AGENT_ID
-    normalized["expected_pod_manager_agent_id"] = _resolve_pod_manager_agent(
-        requested_target_language
-    )
-    normalized["agent_id"] = PM_AGENT_ID
-    normalized["selected_agent_id"] = PM_AGENT_ID
-    explicit_project_id = normalized.get("project_id")
-    if isinstance(explicit_project_id, str) and explicit_project_id.strip():
-        normalized["project_id"] = _normalize_project_id(
-            explicit_project_id,
-            fallback="project-unknown",
-        )
-    else:
-        source = normalized.get("source")
-        if isinstance(source, str) and source.strip():
-            normalized["project_id"] = _normalize_project_id(
-                source,
-                fallback="project-unknown",
-            )
-        else:
-            normalized.pop("project_id", None)
-    if "project_name" not in normalized:
-        source = normalized.get("source")
-        if isinstance(source, str) and source.strip():
-            normalized["project_name"] = source.strip()
-    normalized["chain_trace"] = normalized_chain_trace
-    normalized["last_chain_event_type"] = "MISSION_PM_INTAKE"
-    normalized["last_chain_event_at"] = None
-    return normalized
-
-
-def _apply_mission_classification(
-    payload: "MissionCreate",
-    metadata: dict[str, Any],
-) -> dict[str, Any]:
-    """Stamp official type/mode/classification onto metadata for the orchestrator."""
-    try:
-        raw_type = payload.mission_type if payload.mission_type is not None else metadata.get("mission_type")
-        mission_type = normalize_mission_type(raw_type)
-        raw_output = payload.output_mode if payload.output_mode is not None else metadata.get("output_mode")
-        if not str(raw_output or "").strip() and mission_type == "PORT":
-            output_mode = "FULL_TRANSFORMATION"
-        elif not str(raw_output or "").strip() and mission_type == "ANALYZE_ONLY":
-            output_mode = "ANALYZE_ONLY"
-        else:
-            output_mode = normalize_output_mode(raw_output)
-        depth_mode = normalize_depth_mode(
-            payload.depth_mode if payload.depth_mode is not None else metadata.get("depth_mode")
-        )
-        data_classification = normalize_data_classification(
-            payload.data_classification
-            if payload.data_classification is not None
-            else metadata.get("data_classification")
-        )
-    except UnknownMissionTypeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    metadata["mission_type"] = mission_type
-    metadata["output_mode"] = output_mode
-    metadata["depth_mode"] = depth_mode
-    metadata["data_classification"] = data_classification
-    return metadata
-
-
-
-def _should_block_prompt_input_scan(scan: dict[str, Any]) -> bool:
-    if PROMPT_GUARD_MODE != "block":
-        return False
-    detected = _PROMPT_RISK_PRIORITY.get(str(scan.get("max_risk_level") or "low"), 0)
-    threshold = _PROMPT_RISK_PRIORITY.get(PROMPT_GUARD_BLOCK_LEVEL, 3)
-    return detected >= threshold
-
-
-def _idempotency_redis_key(idempotency_key: str) -> str:
-    digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
-    return f"{IDEMPOTENCY_KEY_PREFIX}:{digest}"
-
-
-async def _load_idempotency_record(redis_client: Any, redis_key: str) -> dict[str, Any] | None:
-    raw = await redis_client.get(redis_key)
-    if not raw:
-        return None
-    try:
-        record = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    return record if isinstance(record, dict) else None
-
-
-async def _save_idempotency_record(
-    redis_client: Any,
-    redis_key: str,
-    record: dict[str, Any],
-    *,
-    nx: bool = False,
-) -> bool:
-    ttl = (
-        IDEMPOTENCY_PROCESSING_TTL_SECONDS
-        if record.get("status") == "processing"
-        else IDEMPOTENCY_TTL_SECONDS
-    )
-    saved = await redis_client.set(
-        redis_key,
-        json.dumps(record),
-        ex=ttl,
-        nx=nx,
-    )
-    return bool(saved)
-
-
-async def _reconcile_idempotent_mission(
-    redis_client: Any,
-    redis_key: str,
-    request_hash: str,
-    mission_id: str,
-) -> MissionRecord | None:
-    try:
-        existing_mission = await _proxy_get_internal(f"/missions/{mission_id}")
-    except HTTPException as exc:
-        if exc.status_code == 404:
-            return None
-        raise
-
-    mission_record = MissionRecord(**existing_mission)
-    if not mission_record.project_id:
-        mission_record.project_id = _resolve_project_id(
-            mission_record.metadata,
-            mission_id=mission_record.mission_id,
-        )
-    await _save_idempotency_record(
-        redis_client,
-        redis_key,
-        {
-            "status": "completed",
-            "request_hash": request_hash,
-            "mission_id": mission_id,
-            "mission": mission_record.model_dump(mode="json"),
-        },
-    )
-    return mission_record
-
-
-async def _dependency_status() -> dict[str, bool]:
-    redis_client = getattr(app.state, "redis", None)
-    orchestrator_healthy = False
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            # Probe orchestrator liveness (/livez), not /health: /health issues
-            # live readiness probes to optional backends and can be slow under
-            # cold-start contention, which would make this gateway's own health
-            # inherit that latency. /livez returns 200 as soon as the process can
-            # serve. Deep readiness remains available via the orchestrator /readyz.
-            response = await client.get(f"{ORCHESTRATOR_URL}/livez")
-            orchestrator_healthy = response.status_code == 200
-    except httpx.RequestError as exc:
-        LOGGER.warning("orchestrator liveness check failed: %s", exc)
-        orchestrator_healthy = False
-
-    redis_healthy = False
-    if redis_client is not None:
-        try:
-            redis_healthy = bool(await redis_client.ping())
-            app.state.redis_ready = redis_healthy
-        except Exception as exc:
-            LOGGER.warning("redis ping failed: %s", exc)
-            redis_healthy = False
-            app.state.redis_ready = False
-
-    return {"orchestrator_healthy": orchestrator_healthy, "redis_healthy": redis_healthy}
-
-
-def _client_identifier(request: Request) -> str:
-    api_key = request.headers.get("x-api-key")
-    if api_key:
-        # HMAC-SHA256 is intentional here: this is a rate-limit bucket key, not password storage.
-        # Fast, deterministic, keyed hashing is required — bcrypt/argon2 would break rate limiting
-        # (non-deterministic salts) and add unacceptable per-request latency.
-        digest = hmac.digest(
-            RATE_LIMIT_HMAC_KEY, api_key.encode("utf-8"), "sha256"
-        ).hex()
-        return f"api-key:{digest}"
-
-    forwarded_for = request.headers.get("x-forwarded-for", "") if GATEWAY_TRUST_PROXY_HEADERS else ""
-    if forwarded_for:
-        client_ip = forwarded_for.split(",")[0].strip()
-    else:
-        client_ip = request.client.host if request.client is not None else "unknown"
-    return f"ip:{client_ip}"
-
-
-async def _check_rate_limit(
-    redis_client: Any,
-    identifier: str,
-    *,
-    limit: int | None = None,
-    bucket: str = "all",
-) -> tuple[bool, int, int]:
-    """Count one request against *bucket* for *identifier*.
-
-    Read and write traffic use separate buckets so they cannot starve each
-    other. Mission Control polls ~13 read requests per cycle on the same
-    credential the rest of the system uses, which exhausted a single shared
-    120/min budget and made mission creation return 429 -- an open browser tab
-    denied service to every other client, including the live test suite.
-    """
-    # Resolved here, not as a default argument: a default binds at definition
-    # time, so a reconfigured or monkeypatched module constant would be ignored.
-    effective_limit = API_RATE_LIMIT_PER_MINUTE if limit is None else limit
-    window = int(time.time() // RATE_LIMIT_WINDOW_SECONDS)
-    identifier_hash = hashlib.sha256(identifier.encode("utf-8")).hexdigest()
-    key = f"{RATE_LIMIT_KEY_PREFIX}:{bucket}:{identifier_hash}:{window}"
-    ttl = RATE_LIMIT_WINDOW_SECONDS + 5
-    pipeline_fn = getattr(redis_client, "pipeline", None)
-    if callable(pipeline_fn):
-        async with pipeline_fn(transaction=True) as pipe:
-            pipe.incr(key)
-            pipe.expire(key, ttl, nx=True)
-            results = await pipe.execute()
-        current = int(results[0])
-    else:
-        current = int(await redis_client.incr(key))
-        if current == 1:
-            await redis_client.expire(key, ttl)
-
-    retry_after = RATE_LIMIT_WINDOW_SECONDS - int(time.time() % RATE_LIMIT_WINDOW_SECONDS)
-    remaining = max(0, effective_limit - current)
-    return current > effective_limit, retry_after, remaining
-
-
 async def _state_stream_sse_generator(
     redis_client: Any,
     *,
@@ -805,801 +445,46 @@ async def _state_stream_sse_generator(
         yield chunk
 
 
-def _gateway_api_key_roles() -> dict[str, set[str]]:
-    """Build the gateway's API-key→roles map from configured keys.
-
-    Mirrors the orchestrator's role model so api_key-mode callers are
-    authorized at the gateway instead of being silently elevated with the
-    privileged internal service key.
-    """
-    mapping: dict[str, set[str]] = {}
-    if ORCHESTRATOR_ADMIN_API_KEY:
-        mapping[ORCHESTRATOR_ADMIN_API_KEY] = {"admin", "mutate", "internal", "read"}
-    if INTERNAL_SERVICE_API_KEY.strip():
-        mapping.setdefault(
-            INTERNAL_SERVICE_API_KEY.strip(), {"worker", "mutate", "internal", "read"}
-        )
-    if ORCHESTRATOR_READONLY_API_KEY:
-        mapping.setdefault(ORCHESTRATOR_READONLY_API_KEY, {"read"})
-    for entry in (part.strip() for part in ORCHESTRATOR_API_KEYS.split(";") if part.strip()):
-        if "=" not in entry:
-            continue
-        key, roles_csv = entry.split("=", 1)
-        roles = {role.strip().lower() for role in roles_csv.split(",") if role.strip()}
-        if key.strip() and roles:
-            mapping[key.strip()] = roles
-    return mapping
-
-
-def _match_gateway_api_key(candidate: str) -> set[str] | None:
-    # Constant-time compare against every configured key to avoid leaking which
-    # keys exist via timing. Mirrors orchestrator.auth._match_api_key.
-    candidate_bytes = candidate.encode("utf-8")
-    matched: set[str] | None = None
-    for stored_key, roles in _gateway_api_key_roles().items():
-        if hmac.compare_digest(candidate_bytes, stored_key.encode("utf-8")):
-            matched = roles
-    return matched
-
-
-def _require_api_key_role(x_api_key: str | None, required_role: str) -> None:
-    """Validate ``X-API-Key`` against configured gateway keys for api_key mode.
-
-    Raises 401 if the header is missing or unknown, 403 if the key lacks the
-    required role.
-    """
-    if not x_api_key:
-        raise HTTPException(status_code=401, detail="x-api-key header is required")
-    roles = _match_gateway_api_key(x_api_key)
-    if roles is None:
-        raise HTTPException(status_code=401, detail="invalid api key")
-    if required_role and required_role not in roles:
-        raise HTTPException(status_code=403, detail="insufficient role for endpoint")
-
-
-def _extract_bearer_token(authorization: str | None) -> str | None:
-    if not authorization:
-        return None
-    scheme, _, token = authorization.partition(" ")
-    if scheme.strip().lower() != "bearer":
-        return None
-    candidate = token.strip()
-    return candidate or None
-
-
-def _tokens_from_claim_value(value: Any) -> set[str]:
-    if isinstance(value, str):
-        raw_items = value.replace(",", " ").split()
-        return {item.strip().lower() for item in raw_items if item.strip()}
-    if isinstance(value, list):
-        normalized: set[str] = set()
-        for item in value:
-            if isinstance(item, str) and item.strip():
-                normalized.add(item.strip().lower())
-        return normalized
-    return set()
-
-
-def _claim_includes_required_role(claims: dict[str, Any], required_role: str) -> bool:
-    required = required_role.strip().lower()
-    if not required:
-        return True
-
-    tokens: set[str] = set()
-    for claim_name in OIDC_ROLE_CLAIMS + OIDC_SCOPE_CLAIMS:
-        tokens.update(_tokens_from_claim_value(claims.get(claim_name)))
-
-    return required in tokens
-
-
-def _decode_oidc_token(token: str) -> dict[str, Any]:
-    if jwt is None:
-        raise HTTPException(status_code=503, detail="oidc auth dependencies are unavailable")
-
-    decode_kwargs: dict[str, Any] = {
-        "algorithms": OIDC_ALLOWED_ALGORITHMS or ["RS256"],
-        "leeway": OIDC_LEEWAY_SECONDS,
-        "options": {
-            "verify_aud": bool(OIDC_AUDIENCE),
-            "verify_iss": bool(OIDC_ISSUER_URL),
-        },
-    }
-    if OIDC_AUDIENCE:
-        decode_kwargs["audience"] = OIDC_AUDIENCE
-    if OIDC_ISSUER_URL:
-        decode_kwargs["issuer"] = OIDC_ISSUER_URL
-
-    try:
-        if OIDC_SHARED_SECRET:
-            decoded = jwt.decode(token, OIDC_SHARED_SECRET, **decode_kwargs)
-        else:
-            if PyJWKClient is None:
-                raise HTTPException(
-                    status_code=503,
-                    detail="oidc jwks validation is unavailable",
-                )
-            jwks_url = OIDC_JWKS_URL
-            if not jwks_url and OIDC_ISSUER_URL:
-                jwks_url = f"{OIDC_ISSUER_URL.rstrip('/')}/.well-known/jwks.json"
-            if not jwks_url:
-                raise HTTPException(
-                    status_code=503,
-                    detail="oidc jwks configuration is missing",
-                )
-            global _OIDC_JWKS_CLIENT
-            if _OIDC_JWKS_CLIENT is None:
-                _OIDC_JWKS_CLIENT = PyJWKClient(jwks_url)
-            signing_key = _OIDC_JWKS_CLIENT.get_signing_key_from_jwt(token)
-            decoded = jwt.decode(token, signing_key.key, **decode_kwargs)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # PyJWT raises many subtypes (InvalidSignatureError, ExpiredSignatureError, etc.)
-        # Log class only — the exception message may contain token fragments.
-        LOGGER.warning("oidc bearer token rejected: %s", type(exc).__name__)
-        # Surface expiry distinctly so observability can separate expired tokens
-        # from genuinely invalid ones (drives factory_auth_failures_total reason).
-        if type(exc).__name__ == "ExpiredSignatureError":
-            raise HTTPException(status_code=401, detail="expired bearer token") from exc
-        raise HTTPException(status_code=401, detail="invalid bearer token") from exc
-
-    if not isinstance(decoded, dict):
-        raise HTTPException(status_code=401, detail="invalid bearer token")
-    if OIDC_STRICT_CLAIMS:
-        validate_strict_oidc_claims(
-            decoded,
-            expected_issuer=OIDC_ISSUER_URL,
-            expected_audience=OIDC_AUDIENCE,
-            required_tenant=OIDC_REQUIRED_TENANT,
-        )
-    return decoded
-
-
-def _resolve_mutation_forward_headers(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-) -> dict[str, str]:
-    bearer_token = _extract_bearer_token(authorization)
-    mode = AUTH_MODE
-
-    if mode == "api_key":
-        if not x_api_key:
-            raise HTTPException(status_code=401, detail="x-api-key header is required")
-        return {"x-api-key": x_api_key}
-
-    if mode == "hybrid":
-        if bearer_token:
-            claims = _decode_oidc_token(bearer_token)
-            if not _claim_includes_required_role(claims, OIDC_REQUIRED_ROLE):
-                raise HTTPException(status_code=403, detail="insufficient oidc role for endpoint")
-            return {"x-api-key": _require_internal_service_api_key()}
-        if x_api_key:
-            return {"x-api-key": x_api_key}
-        raise HTTPException(
-            status_code=401,
-            detail="authorization bearer token or x-api-key header is required",
-        )
-
-    if mode == "oidc":
-        if not bearer_token:
-            raise HTTPException(status_code=401, detail="authorization bearer token is required")
-        claims = _decode_oidc_token(bearer_token)
-        if not _claim_includes_required_role(claims, OIDC_REQUIRED_ROLE):
-            raise HTTPException(status_code=403, detail="insufficient oidc role for endpoint")
-        return {"x-api-key": _require_internal_service_api_key()}
-
-    raise HTTPException(status_code=500, detail="gateway auth mode configuration error")
-
-
-def _require_internal_service_api_key() -> str:
-    configured_key = INTERNAL_SERVICE_API_KEY.strip()
-    if configured_key:
-        return configured_key
-
-    LOGGER.error(
-        "INTERNAL_SERVICE_API_KEY is required for internal gateway forwarding when AUTH_MODE=%s",
-        AUTH_MODE,
-    )
-    raise HTTPException(status_code=503, detail="gateway internal auth is not configured")
-
-
-def _require_operator_access(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-    required_role: str = "read",
-    required_oidc_role: str | None = None,
-    enforce_oidc_regardless_of_operator_flag: bool = False,
-) -> None:
-    if GATEWAY_ADMIN_BYPASS:
-        return
-
-    mode = AUTH_MODE
-
-    if mode == "api_key":
-        # Operator routes proxy to privileged internal orchestrator endpoints using
-        # the gateway's internal key, so the gateway MUST authorize the caller here.
-        _require_api_key_role(x_api_key, required_role)
-        return
-
-    if not enforce_oidc_regardless_of_operator_flag and not OIDC_ENFORCE_OPERATOR_ROUTES:
-        return
-
-    bearer_token = _extract_bearer_token(authorization)
-    oidc_role = required_oidc_role or OIDC_OPERATOR_ROLE
-
-    if mode == "hybrid":
-        if bearer_token:
-            claims = _decode_oidc_token(bearer_token)
-            if not _claim_includes_required_role(claims, oidc_role):
-                raise HTTPException(
-                    status_code=403,
-                    detail="insufficient oidc role for operator route",
-                )
-            return
-        if x_api_key:
-            _require_api_key_role(x_api_key, required_role)
-            return
-        raise HTTPException(
-            status_code=401,
-            detail="authorization bearer token or x-api-key header is required",
-        )
-
-    if mode == "oidc":
-        if not bearer_token:
-            raise HTTPException(status_code=401, detail="authorization bearer token is required")
-        claims = _decode_oidc_token(bearer_token)
-        if not _claim_includes_required_role(claims, oidc_role):
-            raise HTTPException(status_code=403, detail="insufficient oidc role for operator route")
-        return
-
-    raise HTTPException(status_code=500, detail="gateway auth mode configuration error")
-
-
-def _require_mutation_access(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-) -> None:
-    _require_operator_access(
-        x_api_key=x_api_key,
-        authorization=authorization,
-        required_role="mutate",
-        required_oidc_role=OIDC_REQUIRED_ROLE,
-        enforce_oidc_regardless_of_operator_flag=True,
-    )
-
-
-def _require_admin_access(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-) -> None:
-    _require_operator_access(
-        x_api_key=x_api_key,
-        authorization=authorization,
-        required_role="admin",
-        required_oidc_role="admin",
-        enforce_oidc_regardless_of_operator_flag=True,
-    )
-
-
-def _require_reader_access(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-) -> None:
-    """Require minimum read authorization for resource-read routes.
-
-    Mission prompts, metadata, and source code must not be world-readable.
-    Enforced across all auth modes (api_key validates X-API-Key with `read`
-    role; hybrid/oidc validate a bearer token carrying the read role, or an
-    X-API-Key in hybrid mode).
-    """
-    if GATEWAY_ADMIN_BYPASS:
-        return
-
-    mode = AUTH_MODE
-
-    if mode == "api_key":
-        _require_api_key_role(x_api_key, "read")
-        return
-
-    bearer_token = _extract_bearer_token(authorization)
-
-    if mode == "hybrid":
-        if bearer_token:
-            claims = _decode_oidc_token(bearer_token)
-            if not _claim_includes_required_role(claims, "read"):
-                raise HTTPException(
-                    status_code=403, detail="insufficient oidc role for endpoint"
-                )
-            return
-        if x_api_key:
-            _require_api_key_role(x_api_key, "read")
-            return
-        raise HTTPException(
-            status_code=401,
-            detail="authorization bearer token or x-api-key header is required",
-        )
-
-    if mode == "oidc":
-        if not bearer_token:
-            raise HTTPException(status_code=401, detail="authorization bearer token is required")
-        claims = _decode_oidc_token(bearer_token)
-        if not _claim_includes_required_role(claims, "read"):
-            raise HTTPException(status_code=403, detail="insufficient oidc role for endpoint")
-        return
-
-    raise HTTPException(status_code=500, detail="gateway auth mode configuration error")
-
-
-def _normalize_builder_text(value: str) -> str:
-    return " ".join(value.split())
-
-
-def _collect_distinct_lines(value: str, limit: int) -> list[str]:
-    lines: list[str] = []
-    for raw_line in value.splitlines():
-        candidate = raw_line.strip().lstrip("-*").strip()
-        if not candidate:
-            continue
-        if candidate in lines:
-            continue
-        lines.append(candidate)
-        if len(lines) >= limit:
-            break
-    return lines
-
-
-def _build_offline_builder_preview(
-    payload: BuilderPreviewRequest,
-    *,
-    source: str = "offline",
-    notice: str | None = None,
+async def _persist_mission_upstream(
+    mission_id: str,
+    payload: MissionCreate,
+    metadata: dict[str, Any],
+    created_at: str,
 ) -> dict[str, Any]:
-    normalized_request = _normalize_builder_text(payload.request)
-    constraints = [
-        _normalize_builder_text(item)
-        for item in payload.constraints
-        if isinstance(item, str) and _normalize_builder_text(item)
-    ][:5]
-    key_constraint = constraints[0] if constraints else "Preserve existing architecture boundaries."
-
-    response: dict[str, Any] = {
-        "request_id": f"builder-{uuid.uuid4()}",
-        "source": source,
-        "generated_at": datetime.now(UTC).isoformat(),
-        "plan": [
-            {
-                "title": "Scope and acceptance criteria",
-                "description": f"Clarify boundaries for: {normalized_request[:180]}",
-            },
-            {
-                "title": "Implementation slices",
-                "description": (
-                    "Deliver in thin vertical slices across API, UI, and persistence "
-                    "with rollback safety."
-                ),
-            },
-            {
-                "title": "Validation and hardening",
-                "description": "Add tests, lint, and production checks before merge.",
-            },
-        ],
-        "diff_summary": [
-            f"Proposed change request: {normalized_request[:220]}",
-            f"Primary constraint: {key_constraint[:180]}",
-            f"Viewport target: {payload.view_mode or 'desktop'}",
-        ],
-        "risk_notes": [
-            "Verify backward compatibility for existing mission routes and payload contracts.",
-            "Guard UI changes with loading/error states to avoid stale operator actions.",
-            "Validate input sanitization and idempotency for mutation endpoints.",
-        ],
-        "test_plan": [
-            "Add unit tests for parsing and route behavior.",
-            "Run service tests, lint checks, and frontend build verification.",
-            "Run smoke tests against local docker stack before release.",
-        ],
+    """Proxy the mission creation to the orchestrator persistence layer."""
+    json_body = {
+        "mission_id": mission_id,
+        "prompt": payload.prompt,
+        "requested_target_language": payload.requested_target_language,
+        "mission_type": metadata.get("mission_type"),
+        "depth_mode": metadata.get("depth_mode"),
+        "output_mode": metadata.get("output_mode"),
+        "data_classification": metadata.get("data_classification"),
+        "attachments": [a.model_dump() for a in payload.attachments],
+        "global_style_directives": payload.global_style_directives,
+        "metadata": metadata,
+        "project_id": metadata.get("project_id"),
+        "created_at": created_at,
     }
-    if notice:
-        response["notice"] = notice
-    return response
-
-
-def _extract_openai_text(payload: dict[str, Any]) -> str | None:
-    output_text = payload.get("output_text")
-    if isinstance(output_text, str) and output_text.strip():
-        return output_text.strip()
-    if isinstance(output_text, list):
-        collected = [item.strip() for item in output_text if isinstance(item, str) and item.strip()]
-        if collected:
-            return "\n".join(collected)
-
-    output_items = payload.get("output")
-    if isinstance(output_items, list):
-        collected_parts: list[str] = []
-        for item in output_items:
-            if not isinstance(item, dict):
-                continue
-            content = item.get("content")
-            if not isinstance(content, list):
-                continue
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                # Responses API content blocks carry text under "text" for
-                # output_text blocks, but under "refusal" when the model
-                # declines to answer -- without this, a refusal-only
-                # response silently returns None with no diagnostic detail.
-                text_value = block.get("text") or block.get("refusal")
-                if isinstance(text_value, str) and text_value.strip():
-                    collected_parts.append(text_value.strip())
-        if collected_parts:
-            return "\n".join(collected_parts)
-
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0]
-        if isinstance(first, dict):
-            message = first.get("message")
-            if isinstance(message, dict):
-                content = message.get("content")
-                if isinstance(content, str) and content.strip():
-                    return content.strip()
-    return None
-
-
-def _build_builder_prompt(payload: BuilderPreviewRequest) -> str:
-    constraints_text = "\n".join(
-        f"- {_normalize_builder_text(item)}"
-        for item in payload.constraints
-        if isinstance(item, str) and _normalize_builder_text(item)
-    )
-    user_prompt = payload.request
-    if constraints_text:
-        user_prompt = f"{payload.request}\n\nConstraints:\n{constraints_text}"
-    if payload.view_mode:
-        user_prompt = f"{user_prompt}\n\nViewport: {payload.view_mode}"
-    return user_prompt
-
-
-def _extract_anthropic_text(payload: dict[str, Any]) -> str | None:
-    content = payload.get("content")
-    if not isinstance(content, list):
-        return None
-
-    collected: list[str] = []
-    for item in content:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") != "text":
-            continue
-        text = item.get("text")
-        if isinstance(text, str) and text.strip():
-            collected.append(text.strip())
-
-    if collected:
-        return "\n".join(collected)
-    return None
-
-
-def _extract_gemini_text(payload: dict[str, Any]) -> str | None:
-    candidates = payload.get("candidates")
-    if not isinstance(candidates, list):
-        return None
-
-    collected: list[str] = []
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            continue
-        content = candidate.get("content")
-        if not isinstance(content, dict):
-            continue
-        parts = content.get("parts")
-        if not isinstance(parts, list):
-            continue
-        for part in parts:
-            if not isinstance(part, dict):
-                continue
-            text = part.get("text")
-            if isinstance(text, str) and text.strip():
-                collected.append(text.strip())
-
-    if collected:
-        return "\n".join(collected)
-    return None
-
-
-_GEMINI_3_MODEL_PATTERN = re.compile(r"^gemini-(?:3(?:\.\d+)?|4(?:\.\d+)?|4-argon)(?:-|$)")
-
-
-def _is_gemini_3_model(model: str) -> bool:
-    # Matches "gemini-3", "gemini-3-*", and "gemini-3.<minor>-*" (e.g. "3.0",
-    # "3.1", "3.5") so future minor releases aren't silently missed the way a
-    # hardcoded "3.1-"/"3.5-" prefix list would miss "gemini-3.0-pro".
-    normalized = model.strip().lower()
-    return bool(_GEMINI_3_MODEL_PATTERN.match(normalized))
-
-
-def _to_gemini_thinking_level(reasoning_effort: str | None) -> str:
-    effort = (reasoning_effort or "").strip().lower()
-    if effort in {"none", "minimal", "low"}:
-        return "low"
-    if effort in {"high", "xhigh"}:
-        return "high"
-    return "medium"
-
-
-def _resolve_preview_model_route(provider: str, model: str | None) -> tuple[str, str | None]:
-    normalized_provider = provider.strip().lower()
-    selected_model = model.strip() if isinstance(model, str) and model.strip() else None
-    if selected_model is None:
-        return normalized_provider, None
-    resolved_provider = ALLOWED_LLM_MODELS.get(selected_model)
-    if resolved_provider is None:
-        raise HTTPException(
-            status_code=400,
-            detail="model must be one of: " + ", ".join(sorted(ALLOWED_LLM_MODELS)),
-        )
-    if normalized_provider not in {"offline", resolved_provider}:
-        raise HTTPException(
-            status_code=400,
-            detail=f"model {selected_model} must use provider {resolved_provider}",
-        )
-    return resolved_provider, selected_model
-
-
-async def _openai_builder_preview(
-    payload: BuilderPreviewRequest,
-    *,
-    model: str,
-    reasoning_effort: str | None,
-) -> dict[str, Any] | None:
-    user_prompt = _build_builder_prompt(payload)
-
-    request_payload = {
-        "model": model,
-        "input": [
-            {
-                "role": "system",
-                "content": (
-                    "You are a software architect. Provide concise implementation guidance "
-                    "for a local enterprise application."
-                ),
-            },
-            {
-                "role": "user",
-                "content": user_prompt,
-            },
-        ],
-    }
-    if reasoning_effort:
-        request_payload["reasoning"] = {"effort": reasoning_effort}
-    headers = {
-        "Authorization": f"Bearer {OPENAI_API_KEY}",
-        "Content-Type": "application/json",
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=OPENAI_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{OPENAI_BASE_URL}/responses",
-                json=request_payload,
-                headers=headers,
+    for attempt in range(1, MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS + 1):
+        try:
+            return await _proxy_post_internal("/missions", json_body=json_body)
+        except HTTPException as exc:
+            retryable = (
+                exc.status_code == 502
+                and str(exc.detail) == "orchestrator unavailable"
+                and attempt < MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS
             )
-    except httpx.RequestError as exc:
-        LOGGER.warning("openai preview request failed: %s", exc)
-        return None
-
-    if response.status_code >= 400:
-        LOGGER.warning(
-            "openai preview returned non-success status: %s",
-            response.status_code,
-        )
-        return None
-
-    try:
-        payload_json = response.json()
-    except ValueError:
-        LOGGER.warning("openai preview returned non-json payload")
-        return None
-
-    llm_text = _extract_openai_text(payload_json)
-    if llm_text is None:
-        LOGGER.warning("openai preview response did not contain readable text")
-        return None
-
-    summary_lines = _collect_distinct_lines(llm_text, 8)
-    preview = _build_offline_builder_preview(payload, source="openai")
-    if summary_lines:
-        preview["plan"][0]["description"] = summary_lines[0]
-        preview["diff_summary"] = summary_lines[:4]
-        if len(summary_lines) > 4:
-            preview["risk_notes"] = summary_lines[4:7]
-    preview["notice"] = "Generated from live LLM output."
-    return preview
-
-
-async def _anthropic_builder_preview(
-    payload: BuilderPreviewRequest,
-    *,
-    model: str,
-    thinking_mode: str,
-    thinking_budget: int,
-) -> dict[str, Any] | None:
-    user_prompt = _build_builder_prompt(payload)
-    # Anthropic requires max_tokens > thinking.budget_tokens (thinking tokens
-    # count against the same budget as the final answer). thinking_budget is
-    # caller-configurable up to 65536 (BuilderPreviewRequest), so max_tokens
-    # must scale with it, not stay fixed at 1200 -- otherwise every request
-    # with a budget >= 1200 is rejected by Anthropic on every call.
-    output_headroom = 1200
-    max_tokens = output_headroom
-    request_payload: dict[str, Any] = {
-        "model": model,
-        "messages": [{"role": "user", "content": user_prompt}],
-    }
-    if thinking_mode == "enabled":
-        budget_tokens = max(1024, thinking_budget)
-        max_tokens = budget_tokens + output_headroom
-        request_payload["thinking"] = {
-            "type": "enabled",
-            "budget_tokens": budget_tokens,
-        }
-    elif thinking_mode == "adaptive":
-        request_payload["thinking"] = {"type": "adaptive"}
-    request_payload["max_tokens"] = max_tokens
-
-    headers = {
-        "x-api-key": ANTHROPIC_API_KEY,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "Content-Type": "application/json",
-    }
-
-    try:
-        async with httpx.AsyncClient(timeout=ANTHROPIC_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{ANTHROPIC_BASE_URL}/messages",
-                json=request_payload,
-                headers=headers,
+            if not retryable:
+                raise
+            LOGGER.warning(
+                "mission %s upstream persist unavailable on attempt %s/%s; retrying",
+                mission_id,
+                attempt,
+                MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS,
             )
-    except httpx.RequestError as exc:
-        LOGGER.warning("anthropic preview request failed: %s", exc)
-        return None
-
-    if response.status_code >= 400:
-        LOGGER.warning(
-            "anthropic preview returned non-success status: %s",
-            response.status_code,
-        )
-        return None
-
-    try:
-        payload_json = response.json()
-    except ValueError:
-        LOGGER.warning("anthropic preview returned non-json payload")
-        return None
-
-    llm_text = _extract_anthropic_text(payload_json)
-    if llm_text is None:
-        LOGGER.warning("anthropic preview response did not contain readable text")
-        return None
-
-    summary_lines = _collect_distinct_lines(llm_text, 8)
-    preview = _build_offline_builder_preview(payload, source="anthropic")
-    if summary_lines:
-        preview["plan"][0]["description"] = summary_lines[0]
-        preview["diff_summary"] = summary_lines[:4]
-        if len(summary_lines) > 4:
-            preview["risk_notes"] = summary_lines[4:7]
-    preview["notice"] = "Generated from live LLM output."
-    return preview
-
-
-async def _gemini_builder_preview(
-    payload: BuilderPreviewRequest,
-    *,
-    model: str,
-    thinking_budget: int,
-    thinking_level: str | None,
-) -> dict[str, Any] | None:
-    user_prompt = _build_builder_prompt(payload)
-    generation_config: dict[str, Any] = {
-        "temperature": 0.2,
-        "maxOutputTokens": 1200,
-    }
-    if _is_gemini_3_model(model):
-        generation_config["thinkingConfig"] = {
-            "thinkingLevel": _to_gemini_thinking_level(thinking_level),
-        }
-    elif thinking_budget >= 0:
-        generation_config["thinkingConfig"] = {"thinkingBudget": thinking_budget}
-
-    request_payload = {
-        "contents": [{"parts": [{"text": user_prompt}]}],
-        "generationConfig": generation_config,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{GEMINI_BASE_URL}/models/{model}:generateContent",
-                json=request_payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "x-goog-api-key": GEMINI_API_KEY,
-                },
-            )
-    except Exception as exc:
-        LOGGER.warning("gemini preview request failed: %s", type(exc).__name__)
-        return None
-
-    if response.status_code >= 400:
-        LOGGER.warning(
-            "gemini preview returned non-success status: %s",
-            response.status_code,
-        )
-        return None
-
-    try:
-        payload_json = response.json()
-    except ValueError:
-        LOGGER.warning("gemini preview returned non-json payload")
-        return None
-
-    llm_text = _extract_gemini_text(payload_json)
-    if llm_text is None:
-        LOGGER.warning("gemini preview response did not contain readable text")
-        return None
-
-    summary_lines = _collect_distinct_lines(llm_text, 8)
-    preview = _build_offline_builder_preview(payload, source="gemini")
-    if summary_lines:
-        preview["plan"][0]["description"] = summary_lines[0]
-        preview["diff_summary"] = summary_lines[:4]
-        if len(summary_lines) > 4:
-            preview["risk_notes"] = summary_lines[4:7]
-    preview["notice"] = "Generated from live LLM output."
-    return preview
-
-
-def _configured_cors_origins() -> list[str]:
-    return [origin.strip() for origin in CORS_ALLOW_ORIGINS.split(",") if origin.strip()]
-
-
-def _validate_startup_auth_config() -> None:
-    """Fail fast or warn on insecure auth configuration at startup."""
-    if AUTH_MODE not in ALLOWED_AUTH_MODES:
-        allowed = ", ".join(sorted(ALLOWED_AUTH_MODES))
-        raise RuntimeError(f"AUTH_MODE must be one of: {allowed}")
-
-    if ENVIRONMENT == "production" and "*" in _configured_cors_origins():
-        raise RuntimeError("CORS_ALLOW_ORIGINS cannot include '*' in production")
-
-    if GATEWAY_ADMIN_BYPASS and ENVIRONMENT == "production":
-        raise RuntimeError(
-            "GATEWAY_ADMIN_BYPASS=true in production — ALL operator route "
-            "authorization would be DISABLED. Set GATEWAY_ADMIN_BYPASS=false."
-        )
-
-    if "HS256" in OIDC_ALLOWED_ALGORITHMS:
-        LOGGER.warning(
-            "OIDC_ALLOWED_ALGORITHMS includes HS256 — algorithm confusion attack "
-            "risk (attacker uses the public key as the HMAC secret). Use RS256 only."
-        )
-
-    if AUTH_MODE in {"hybrid", "oidc"}:
-        if not OIDC_AUDIENCE:
-            LOGGER.warning("OIDC_AUDIENCE not set — JWT audience verification disabled")
-        if AUTH_MODE == "oidc" and not OIDC_ISSUER_URL:
-            raise RuntimeError("OIDC_ISSUER_URL required when AUTH_MODE=oidc")
-        if ENVIRONMENT == "production" and not OIDC_ENFORCE_OPERATOR_ROUTES:
-            raise RuntimeError(
-                "OIDC_ENFORCE_OPERATOR_ROUTES cannot be disabled in production "
-                "when AUTH_MODE is hybrid or oidc"
-            )
+            await asyncio.sleep(MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS)
+    raise RuntimeError("unreachable mission upstream retry state")
 
 
 @asynccontextmanager
@@ -1628,41 +513,6 @@ async def lifespan(app: FastAPI):
             await app.state.redis.close()
 
 
-_OPENAPI_TAGS = [
-    {"name": "system", "description": "Liveness, readiness, and Prometheus metrics. Public, unauthenticated."},
-    {"name": "missions", "description": "Mission lifecycle: create, inspect, stream state, and retrieve artifacts."},
-    {"name": "mission-evidence", "description": "Per-mission audit reports, build artifacts, knowledge, and logic nodes."},
-    {"name": "operations", "description": "Operator/console aggregate views across all missions and agents."},
-    {"name": "builder", "description": "Builder and PM authoring endpoints (feature contracts, previews)."},
-    {"name": "maintenance", "description": "Operator maintenance actions (diagnostics, backups)."},
-]
-
-# Paths that are intentionally public (no X-API-Key required). Everything else
-# is gated by an api_key dependency in the route body and is documented as such.
-_PUBLIC_PATHS = {"/", "/health", "/readyz", "/metrics"}
-
-
-def _openapi_tag_for_path(path: str) -> str:
-    if path in _PUBLIC_PATHS:
-        return "system"
-    if path.startswith("/v1/operations"):
-        return "operations"
-    if path.startswith("/v1/maintenance"):
-        return "maintenance"
-    if path.startswith("/v1/builder") or path.startswith("/v1/pm"):
-        return "builder"
-    if path.startswith("/v1/missions") and any(
-        path.endswith(suffix) or f"/{suffix}" in path
-        for suffix in (
-            "audit-reports", "audit-artifacts", "audit-events", "build-artifacts",
-            "knowledge", "knowledge-graph", "logicnodes", "token-usage",
-            "chain-trace", "pod-assignment",
-        )
-    ):
-        return "mission-evidence"
-    return "missions"
-
-
 app = FastAPI(
     title="HolyGrail API Gateway",
     version="0.3.0",
@@ -1687,49 +537,7 @@ app.add_middleware(
 
 
 def _custom_openapi() -> dict[str, Any]:
-    """Enrich the generated schema with security, tags, and auth error responses.
-
-    Authentication is enforced inside route bodies via the ``X-API-Key`` header
-    dependency rather than FastAPI ``Security`` objects, so the generated schema
-    would otherwise show no security requirement and omit 401/403. This hook
-    declares the ``api_key`` scheme, applies it to every non-public operation,
-    groups operations by tag, and documents the auth failure responses.
-    """
-    if app.openapi_schema:
-        return app.openapi_schema
-    from fastapi.openapi.utils import get_openapi
-
-    schema = get_openapi(
-        title=app.title,
-        version=app.version,
-        description=app.description,
-        routes=app.routes,
-        tags=_OPENAPI_TAGS,
-    )
-    schema.setdefault("components", {}).setdefault("securitySchemes", {})["api_key"] = {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-API-Key",
-        "description": "Gateway API key. Role (read/mutate/admin) is derived from the key.",
-    }
-    auth_responses = {
-        "401": {"description": "Missing or invalid X-API-Key header."},
-        "403": {"description": "API key lacks the required role for this operation."},
-    }
-    for path, operations in schema.get("paths", {}).items():
-        tag = _openapi_tag_for_path(path)
-        is_public = path in _PUBLIC_PATHS
-        for method, operation in operations.items():
-            if method not in {"get", "post", "put", "delete", "patch"}:
-                continue
-            operation["tags"] = [tag]
-            if not is_public:
-                operation["security"] = [{"api_key": []}]
-                operation.setdefault("responses", {})
-                for code, body in auth_responses.items():
-                    operation["responses"].setdefault(code, body)
-    app.openapi_schema = schema
-    return schema
+    return build_custom_openapi(app)
 
 
 app.openapi = _custom_openapi
@@ -1769,7 +577,7 @@ async def _request_metrics_and_audit(request: Request, call_next):
         REQUEST_COUNTER.labels(method=method, path=path, status_code=status_code).inc()
         REQUEST_LATENCY.labels(method=method, path=path).observe(elapsed_ms / 1000)
         # Structured audit log — no secrets, no bodies
-        _client_ip = (request.client.host if request.client else "unknown")
+        _client_ip = request.client.host if request.client else "unknown"
         LOGGER.info(
             "audit",
             extra={
@@ -1784,51 +592,30 @@ async def _request_metrics_and_audit(request: Request, call_next):
         )
 
 
-
 @app.middleware("http")
 async def _security_hardening_headers(request: Request, call_next):
     """Inject high-integrity enterprise security headers (OWASP 2026)."""
     response = await call_next(request)
-    
+
     # 2026 Enterprise baseline headers
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "0" # Disabled in favor of strict CSP
+    response.headers["X-XSS-Protection"] = "0"  # Disabled in favor of strict CSP
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+    response.headers["Permissions-Policy"] = (
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+        "magnetometer=(), microphone=(), payment=(), usb=()"
+    )
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
-    
+
     # Strict Transport Security (HSTS) if not on plain HTTP dev
     if ENVIRONMENT != "development":
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains; preload"
+        )
 
     return response
-
-
-def _classify_auth_failure_reason(status_code: int, detail: str) -> str:
-    """Map an auth-related HTTP error to a factory_auth_failures_total reason.
-
-    reason = invalid_key | expired_token | insufficient_role | missing_auth
-    """
-    text = (detail or "").lower()
-    if status_code == 403 or "insufficient" in text:
-        return "insufficient_role"
-    if "expired" in text:
-        return "expired_token"
-    if "required" in text or "missing" in text:
-        return "missing_auth"
-    return "invalid_key"
-
-
-def _route_prefix(path: str) -> str:
-    """Collapse a request path to a low-cardinality route prefix label."""
-    parts = [p for p in path.split("/") if p]
-    if not parts:
-        return "/"
-    if parts[0] == "v1" and len(parts) >= 2:
-        return f"/v1/{parts[1]}"
-    return f"/{parts[0]}"
 
 
 @app.exception_handler(HTTPException)
@@ -1845,7 +632,11 @@ async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
             LOGGER.warning("failed to record auth failure metric", exc_info=True)
     headers = dict(getattr(exc, "headers", None) or {})
     correlation_id = getattr(getattr(request, "state", None), "correlation_id", None)
-    if isinstance(correlation_id, str) and correlation_id.strip() and "X-Correlation-Id" not in headers:
+    if (
+        isinstance(correlation_id, str)
+        and correlation_id.strip()
+        and "X-Correlation-Id" not in headers
+    ):
         headers["X-Correlation-Id"] = correlation_id.strip()[:128]
     return JSONResponse(
         status_code=exc.status_code,
@@ -1944,868 +735,23 @@ def _health_payload(dependency_status: dict[str, bool]) -> dict[str, Any]:
         "oidc_enforce_operator_routes": OIDC_ENFORCE_OPERATOR_ROUTES,
     }
 
+
+async def _resolve_dependency_status() -> dict[str, bool]:
+    return await _dependency_status()
+
+
+def _resolve_health_payload(dependency_status: dict[str, bool]) -> dict[str, Any]:
+    return _health_payload(dependency_status)
+
+
 app.include_router(
     build_system_router(
-        dependency_status_fn=_dependency_status,
-        health_payload_fn=_health_payload,
+        dependency_status_fn=_resolve_dependency_status,
+        health_payload_fn=_resolve_health_payload,
     )
 )
-
-@app.get("/v1/stream/state")
-async def stream_state_events(
-    mission_id: str | None = Query(default=None, min_length=1),
-    include_agent_events: bool = Query(default=True),
-    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> StreamingResponse:
-    _require_operator_access(
-        x_api_key=x_api_key,
-        authorization=authorization,
-        enforce_oidc_regardless_of_operator_flag=True,
-    )
-
-    redis_client = getattr(app.state, "redis", None)
-    if redis_client is None:
-        raise HTTPException(status_code=503, detail="redis dependency is not installed")
-    try:
-        app.state.redis_ready = bool(await redis_client.ping())
-    except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
-        app.state.redis_ready = False
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
-
-    LIVE_STREAM_CONNECTIONS.inc()
-    headers = {
-        "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
-        "X-Accel-Buffering": "no",
-    }
-    generator = _state_stream_sse_generator(
-        redis_client,
-        mission_id=mission_id,
-        include_agent_events=include_agent_events,
-        last_event_id=last_event_id,
-    )
-    return StreamingResponse(generator, media_type="text/event-stream", headers=headers)
-
-
-
-
-def _prepare_initial_mission_payload(
-    mission_id: str,
-    payload: MissionCreate,
-    created_at: str
-) -> dict[str, Any]:
-    """Construct the initial mission data structure."""
-    mission_payload = {
-        "mission_id": mission_id,
-        "prompt": payload.prompt,
-        "requested_target_language": payload.requested_target_language,
-        "metadata": payload.metadata,
-        "project_id": payload.metadata.get("project_id"),
-        "lifecycle_engine": payload.metadata.get("lifecycle_engine"),
-        "created_at": created_at,
-        "state": "INTAKE",
-    }
-    chain_trace = mission_payload["metadata"].get("chain_trace")
-    if isinstance(chain_trace, list):
-        for entry in chain_trace:
-            if isinstance(entry, dict) and str(entry.get("event_type", "")) == "MISSION_PM_INTAKE" and not entry.get("ts"):
-                entry["ts"] = created_at
-    mission_payload["metadata"]["last_chain_event_at"] = created_at
-    return mission_payload
-
-async def _persist_mission_upstream(
-    mission_id: str,
-    payload: MissionCreate,
-    metadata: dict[str, Any],
-    created_at: str
-) -> dict[str, Any]:
-    """Proxy the mission creation to the orchestrator persistence layer."""
-    json_body = {
-        "mission_id": mission_id,
-        "prompt": payload.prompt,
-        "requested_target_language": payload.requested_target_language,
-        "mission_type": metadata.get("mission_type"),
-        "depth_mode": metadata.get("depth_mode"),
-        "output_mode": metadata.get("output_mode"),
-        "data_classification": metadata.get("data_classification"),
-        "attachments": [a.model_dump() for a in payload.attachments],
-        "global_style_directives": payload.global_style_directives,
-        "metadata": metadata,
-        "project_id": metadata.get("project_id"),
-        "created_at": created_at,
-    }
-    for attempt in range(1, MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS + 1):
-        try:
-            return await _proxy_post_internal("/missions", json_body=json_body)
-        except HTTPException as exc:
-            retryable = (
-                exc.status_code == 502
-                and str(exc.detail) == "orchestrator unavailable"
-                and attempt < MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS
-            )
-            if not retryable:
-                raise
-            LOGGER.warning(
-                "mission %s upstream persist unavailable on attempt %s/%s; retrying",
-                mission_id,
-                attempt,
-                MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS,
-            )
-            await asyncio.sleep(MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS)
-    raise RuntimeError("unreachable mission upstream retry state")
-
-async def _emit_intake_telemetry(
-    redis_client: Any,
-    mission_id: str,
-    mission_payload: dict[str, Any]
-) -> None:
-    """Publish mission intake event to the Protocol Bus."""
-    payload_ref = f"registry://missions/{mission_id}/intake"
-    scrubbed_payload = dict(mission_payload)
-    if isinstance(scrubbed_payload.get("metadata"), dict):
-        scrubbed_payload["metadata"] = strip_vault(scrubbed_payload["metadata"])
-    try:
-        envelope = _build_envelope(correlation_id=mission_id, payload_ref=payload_ref)
-        await redis_client.xadd(
-            INTAKE_STREAM,
-            {"envelope": json.dumps(envelope), "payload": json.dumps(scrubbed_payload)},
-            maxlen=MAX_STREAM_LEN,
-            approximate=True,
-        )
-    except (ProtocolValidationError, json.JSONDecodeError) as exc:
-        LOGGER.warning("mission intake telemetry envelope validation failed for %s: %s", mission_id, exc)
-    except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
-        LOGGER.warning("failed to publish mission intake telemetry for %s: %s", mission_id, exc)
-
-
-async def _handle_mission_idempotency(
-    redis_client: Any, 
-    idempotency_key: str, 
-    payload: MissionCreate,
-    provisional_mission_id: str
-) -> tuple[str | None, MissionRecord | None]:
-    """Process idempotency logic and return (mission_id, existing_record)."""
-    trimmed_key = idempotency_key.strip()
-    if not trimmed_key:
-        raise HTTPException(status_code=400, detail="Idempotency-Key must not be empty")
-    if len(trimmed_key) > 256:
-        raise HTTPException(status_code=400, detail="Idempotency-Key must be <= 256 characters")
-
-    request_hash = _request_hash(payload)
-    redis_key = _idempotency_redis_key(trimmed_key)
-    
-    in_progress_record = {
-        "status": "processing",
-        "request_hash": request_hash,
-        "mission_id": provisional_mission_id,
-    }
-    
-    acquired = await _save_idempotency_record(
-        redis_client,
-        redis_key,
-        in_progress_record,
-        nx=True,
-    )
-    if not acquired:
-        existing = await _load_idempotency_record(redis_client, redis_key)
-        if existing is None:
-            await asyncio.sleep(0.05)
-            acquired = await _save_idempotency_record(
-                redis_client,
-                redis_key,
-                in_progress_record,
-                nx=True,
-            )
-            if not acquired:
-                raise HTTPException(status_code=409, detail="request with this Idempotency-Key is in progress")
-        else:
-            if existing.get("request_hash") != request_hash:
-                raise HTTPException(status_code=409, detail="Idempotency-Key reuse detected with different payload")
-            if existing.get("status") == "completed" and isinstance(existing.get("mission"), dict):
-                return None, MissionRecord(**existing["mission"])
-            
-            existing_id = str(existing.get("mission_id") or "").strip()
-            if existing.get("status") == "upstream_unknown" and existing_id:
-                reconciled = await _reconcile_idempotent_mission(redis_client, redis_key, request_hash, existing_id)
-                if reconciled is not None:
-                    return None, reconciled
-                return existing_id, None
-            raise HTTPException(status_code=409, detail="request with this Idempotency-Key is in progress")
-    
-    return provisional_mission_id, None
-
-
-
-@app.post("/v1/missions", status_code=201)
-async def create_mission(
-    payload: MissionCreate,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> MissionRecord:
-    _require_mutation_access(x_api_key=x_api_key, authorization=authorization)
-    redis_client = getattr(app.state, "redis", None)
-    if redis_client is None:
-        raise HTTPException(status_code=503, detail="redis dependency is not installed")
-    try:
-        app.state.redis_ready = bool(await redis_client.ping())
-    except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
-        raise HTTPException(status_code=503, detail=f"redis unavailable: {exc}") from exc
-
-    provisional_id = f"mission-{uuid.uuid4()}"
-    normalized_metadata = _normalize_mission_metadata(
-        payload.metadata, 
-        mission_id=provisional_id,
-        requested_target_language=payload.requested_target_language
-    )
-    normalized_metadata, vault_secrets = split_vault(normalized_metadata)
-    if payload.source_code:
-        normalized_metadata["source_code"] = payload.source_code
-    normalized_metadata = _apply_mission_classification(payload, normalized_metadata)
-    payload = payload.model_copy(update={"metadata": normalized_metadata})
-
-    prompt_input_scan = _build_prompt_input_scan(payload)
-    normalized_metadata["prompt_input_scan"] = prompt_input_scan
-    normalized_metadata["contains_prompt_injection_risk"] = prompt_input_scan[
-        "has_prompt_injection_risk"
-    ]
-    if prompt_input_scan["has_prompt_injection_risk"]:
-        normalized_metadata["prompt_injection_attack_types"] = prompt_input_scan["attack_types"]
-        if _should_block_prompt_input_scan(prompt_input_scan):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "mission input failed prompt-injection validation "
-                    f"({prompt_input_scan['max_risk_level']} risk)"
-                ),
-            )
-
-    sensitive_input_scan = _build_sensitive_input_scan(payload)
-    normalized_metadata["sensitive_input_scan"] = sensitive_input_scan
-    normalized_metadata["contains_sensitive_input"] = sensitive_input_scan["has_sensitive_input"]
-    if sensitive_input_scan["has_sensitive_input"]:
-        normalized_metadata["sensitive_input_pii_types"] = sensitive_input_scan["pii_types"]
-        current_classification = str(normalized_metadata.get("data_classification") or "").upper()
-        # Must match orchestrator/models.py's DataClassification enum values
-        # (TIER_2_SENSITIVE/TIER_3_REGULATED), not an invented "RESTRICTED"
-        # suffix -- security_compliance.py's classification checks only ever
-        # match the real enum strings, so a mismatched value here was
-        # silently invisible to every downstream classification-based check.
-        if current_classification not in {"TIER_2_SENSITIVE", "TIER_3_REGULATED"}:
-            normalized_metadata["data_classification"] = "TIER_2_SENSITIVE"
-    else:
-        normalized_metadata.setdefault("data_classification", "TIER_1_INTERNAL")
-
-    payload = payload.model_copy(update={"metadata": normalized_metadata})
-
-    mission_id = provisional_id
-    idempotency_redis_key = None
-    request_hash = None
-
-    if idempotency_key:
-        mission_id, existing = await _handle_mission_idempotency(redis_client, idempotency_key, payload, provisional_id)
-        if existing:
-            if vault_secrets and not await load_vault(redis_client, existing.mission_id):
-                await store_vault(redis_client, existing.mission_id, vault_secrets)
-            return existing
-        idempotency_redis_key = _idempotency_redis_key(idempotency_key.strip())
-        request_hash = _request_hash(payload)
-
-    await store_vault(redis_client, mission_id, vault_secrets)
-
-    created_at = datetime.now(UTC).isoformat()
-    mission_payload = _prepare_initial_mission_payload(mission_id, payload, created_at)
-
-    try:
-        persisted = await _persist_mission_upstream(mission_id, payload, mission_payload["metadata"], created_at)
-    except Exception as exc:
-        # save idempotency state before re-raising so clients can reconcile on retry
-        LOGGER.warning("mission %s upstream persist failed: %s", mission_id, exc)
-        if idempotency_redis_key:
-            await _save_idempotency_record(redis_client, idempotency_redis_key, {
-                "status": "upstream_unknown", "request_hash": request_hash,
-                "mission_id": mission_id, "last_error": str(exc)
-            })
-        elif vault_secrets and callable(getattr(redis_client, "delete", None)):
-            try:
-                await redis_client.delete(vault_key(mission_id))
-            except Exception as cleanup_exc:
-                LOGGER.debug("failed to delete orphaned vault key for %s: %s", mission_id, cleanup_exc)
-        raise
-
-    # Merge persisted state
-    mission_payload.update({
-        "state": str(persisted.get("state", "QUEUED")),
-        "created_at": str(persisted.get("created_at", created_at)),
-        "metadata": persisted.get("metadata") if isinstance(persisted.get("metadata"), dict) else mission_payload["metadata"],
-        "project_id": str(persisted.get("project_id") or mission_payload["metadata"].get("project_id") or mission_payload["project_id"] or _resolve_project_id(mission_payload["metadata"], mission_id=mission_id)),
-        "lifecycle_engine": (
-            persisted.get("lifecycle_engine")
-            or (
-                persisted.get("metadata", {}).get("lifecycle_engine")
-                if isinstance(persisted.get("metadata"), dict)
-                else None
-            )
-            or mission_payload.get("lifecycle_engine")
-        ),
-    })
-
-    await _emit_intake_telemetry(redis_client, mission_id, mission_payload)
-
-    if idempotency_redis_key:
-        try:
-            await _save_idempotency_record(redis_client, idempotency_redis_key, {
-                "status": "completed", "request_hash": request_hash,
-                "mission_id": mission_id, "mission": mission_payload
-            })
-        except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
-            LOGGER.warning("mission %s queued but failed to persist idempotency completion: %s", mission_id, exc)
-
-    return MissionRecord(**mission_payload)
-
-
-
-def _create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
-    if INTERNAL_MTLS_ENABLED:
-        ctx = build_mtls_ssl_context(
-            ca_cert=INTERNAL_MTLS_CA_CERT,
-            client_cert=INTERNAL_MTLS_CLIENT_CERT,
-            client_key=INTERNAL_MTLS_CLIENT_KEY,
-        )
-        if ctx:
-            return httpx.AsyncClient(timeout=timeout, verify=ctx)
-    return httpx.AsyncClient(timeout=timeout)
-
-
-def _is_internal_object_store_url(location: str) -> bool:
-    """Return True when a redirect target points at the internal object store."""
-    parsed = urlparse(location)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return False
-    target_host = parsed.hostname.lower()
-    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-
-    configured = (os.getenv("OBJECT_STORAGE_ENDPOINT") or "").strip()
-    if configured:
-        cfg_parsed = urlparse(configured)
-        cfg_host = (cfg_parsed.hostname or "").lower()
-        cfg_port = cfg_parsed.port or (443 if cfg_parsed.scheme == "https" else 80)
-        if cfg_host and target_host == cfg_host and target_port == cfg_port:
-            return True
-
-    return target_host == "object-store" and target_port == 9000
-
-
-_STRUCTURED_ERROR_KEYS = frozenset(
-    {"user_message", "error_code", "recovery_action", "message", "errors"}
-)
-
-
-def _extract_upstream_detail(
-    response: Any,
-    fallback: str,
-    *,
-    structured_only: bool = False,
-) -> Any:
-    """Extract and redact upstream error ``detail`` without flattening dicts/lists."""
-    try:
-        payload = response.json()
-    except ValueError:
-        return fallback
-    detail = payload.get("detail") if isinstance(payload, dict) else None
-    if isinstance(detail, dict) and (_STRUCTURED_ERROR_KEYS & detail.keys()):
-        if structured_only and "user_message" not in detail:
-            return fallback
-        return redact_error_value(detail)
-    if structured_only:
-        return fallback
-    if isinstance(detail, list):
-        return redact_error_value(detail)
-    if isinstance(detail, str) and detail.strip():
-        cleaned, _ = redact_pii(detail.strip())
-        return cleaned
-    return fallback
-
-
-async def _proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
-    internal_key = _require_internal_service_api_key()
-    proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
-    try:
-        async with _create_internal_client(timeout=proxy_timeout) as client:
-            response = await client.get(
-                f"{ORCHESTRATOR_URL}{path}",
-                params=params,
-                headers={"x-api-key": internal_key},
-            )
-    except httpx.RequestError as exc:
-        LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    if response.status_code == 404:
-        raise HTTPException(
-            status_code=404,
-            detail=_extract_upstream_detail(response, "resource not found", structured_only=True),
-        )
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
-        )
-    if response.status_code >= 500:
-        raise HTTPException(
-            status_code=502,
-            detail=_extract_upstream_detail(
-                response,
-                "orchestrator internal query failed",
-                structured_only=True,
-            ),
-        )
-    resp_headers = getattr(response, "headers", None) or {}
-    if 300 <= response.status_code < 400:
-        location = str(resp_headers.get("location") or "").strip()
-        if location and _is_internal_object_store_url(location):
-            try:
-                async with _create_internal_client(timeout=proxy_timeout) as client:
-                    obj_resp = await client.get(location, follow_redirects=False)
-            except httpx.RequestError as exc:
-                LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
-                raise HTTPException(status_code=502, detail="object store unavailable") from exc
-            obj_headers = getattr(obj_resp, "headers", None) or {}
-            forward_headers: dict[str, str] = {}
-            if "content-disposition" in obj_headers:
-                forward_headers["Content-Disposition"] = str(obj_headers["content-disposition"])
-            return Response(
-                content=getattr(obj_resp, "content", b""),
-                status_code=obj_resp.status_code,
-                media_type=obj_headers.get("content-type") or "application/octet-stream",
-                headers=forward_headers,
-            )
-        redirect_headers = {"Location": location} if location else {}
-        return Response(status_code=response.status_code, headers=redirect_headers)
-    content_type = str(resp_headers.get("content-type") or "").lower()
-    if content_type and "application/json" not in content_type and hasattr(response, "content"):
-        forward_headers = {}
-        if "content-disposition" in resp_headers:
-            forward_headers["Content-Disposition"] = str(resp_headers["content-disposition"])
-        return Response(
-            content=response.content,
-            status_code=response.status_code,
-            media_type=resp_headers.get("content-type"),
-            headers=forward_headers,
-        )
-    if hasattr(response, "content") and not response.content:
-        return Response(status_code=response.status_code)
-    return response.json()
-
-
-async def _proxy_post_internal(
-    path: str,
-    *,
-    json_body: dict[str, Any] | None = None,
-    params: dict[str, Any] | None = None,
-    timeout: float = 4.0,
-    extra_headers: dict[str, str] | None = None,
-) -> Any:
-    internal_key = _require_internal_service_api_key()
-    headers = {"x-api-key": internal_key}
-    if extra_headers:
-        for k, v in extra_headers.items():
-            if k.lower() != "x-api-key" and v:
-                headers[k] = str(v)
-    try:
-        async with _create_internal_client(timeout=timeout) as client:
-            response = await client.post(
-                f"{ORCHESTRATOR_URL}{path}",
-                json=json_body,
-                params=params,
-                headers=headers,
-            )
-    except httpx.RequestError as exc:
-        LOGGER.warning("orchestrator internal mutation failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
-        )
-    if response.status_code >= 400:
-        raise HTTPException(
-            status_code=502,
-            detail=_extract_upstream_detail(response, "orchestrator internal write failed"),
-        )
-    return response.json()
-
-
-async def _proxy_patch_internal(
-    path: str,
-    *,
-    json_body: dict[str, Any] | None = None,
-    params: dict[str, Any] | None = None,
-    timeout: float = 4.0,
-) -> Any:
-    internal_key = _require_internal_service_api_key()
-    try:
-        async with _create_internal_client(timeout=timeout) as client:
-            response = await client.patch(
-                f"{ORCHESTRATOR_URL}{path}",
-                json=json_body,
-                params=params,
-                headers={"x-api-key": internal_key},
-            )
-    except httpx.RequestError as exc:
-        LOGGER.warning("orchestrator internal patch failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=_extract_upstream_detail(response, "orchestrator rejected request"),
-        )
-    if response.status_code >= 400:
-        raise HTTPException(
-            status_code=502,
-            detail=_extract_upstream_detail(response, "orchestrator internal write failed"),
-        )
-    return response.json()
-
-
+app.include_router(build_mission_mutations_router())
 app.include_router(build_missions_router())
 app.include_router(build_operations_router())
-async def _dispatch_llm_preview(
-    payload: BuilderPreviewRequest,
-    provider: str,
-    selected_model: str | None
-) -> dict[str, Any] | None:
-    """Unified LLM preview dispatcher."""
-    if provider == "openai":
-        if not OPENAI_API_KEY:
-            return None
-        return await _openai_builder_preview(
-            payload, 
-            model=selected_model or OPENAI_MODEL,
-            reasoning_effort=payload.reasoning_effort or OPENAI_REASONING_EFFORT
-        )
-    if provider == "anthropic":
-        if not ANTHROPIC_API_KEY:
-            return None
-        return await _anthropic_builder_preview(
-            payload,
-            model=selected_model or ANTHROPIC_MODEL,
-            thinking_mode=ANTHROPIC_THINKING_MODE,
-            thinking_budget=payload.thinking_budget if payload.thinking_budget is not None else ANTHROPIC_THINKING_BUDGET_TOKENS
-        )
-    if provider == "gemini":
-        if not GEMINI_API_KEY:
-            return None
-        resolved_gemini_model = str(selected_model or GEMINI_MODEL or "").strip()
-        if resolved_gemini_model.lower() in {"", "auto", "tiered", "gemini-4-tiered"}:
-            resolved_gemini_model = "gemini-4-neon"
-        return await _gemini_builder_preview(
-            payload,
-            model=resolved_gemini_model,
-            thinking_budget=payload.thinking_budget if payload.thinking_budget is not None else GEMINI_THINKING_BUDGET,
-            thinking_level=payload.reasoning_effort or GEMINI_THINKING_LEVEL
-        )
-    return None
-
-
-
-@app.post("/v1/builder/preview")
-async def create_builder_preview(
-    payload: BuilderPreviewRequest,
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> dict[str, Any]:
-    _require_mutation_access(x_api_key=x_api_key, authorization=authorization)
-    normalized_request = _normalize_builder_text(payload.request)
-    if len(normalized_request) < 3:
-        raise HTTPException(status_code=400, detail="request must be at least 3 characters")
-
-    provider, selected_model = _resolve_preview_model_route(
-        (payload.provider or LLM_PROVIDER).strip().lower(),
-        payload.model,
-    )
-
-    normalized_payload = payload.model_copy(update={
-        "request": normalized_request,
-        "provider": provider,
-        "model": selected_model
-    })
-
-    if provider != "offline":
-        # Check whether the provider's API key is configured before dispatching.
-        _key_map = {
-            "openai": OPENAI_API_KEY,
-            "anthropic": ANTHROPIC_API_KEY,
-            "gemini": GEMINI_API_KEY,
-        }
-        if not _key_map.get(provider):
-            return _build_offline_builder_preview(
-                normalized_payload,
-                source="offline",
-                notice="provider not configured — returned deterministic preview.",
-            )
-        generated = await _dispatch_llm_preview(normalized_payload, provider, selected_model)
-        if generated:
-            return generated
-        # Key was present but the live request failed — return provider-labelled fallback.
-        source_map = {"openai": "openai-fallback", "anthropic": "anthropic-fallback", "gemini": "gemini-fallback"}
-        return _build_offline_builder_preview(
-            normalized_payload,
-            source=source_map.get(provider, "offline"),
-            notice="Live LLM request failed. Returned deterministic preview.",
-        )
-
-    return _build_offline_builder_preview(
-        normalized_payload,
-        source="offline",
-        notice="Deterministic preview requested.",
-    )
-
-
-
-@app.post("/v1/missions/{mission_id}/state")
-async def update_mission_state(
-    mission_id: str,
-    payload: MissionStateUpdate,
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> dict[str, Any]:
-    safe_mission_id = _validate_path_identifier(mission_id, "mission_id")
-    if x_api_key and not GATEWAY_ADMIN_BYPASS and AUTH_MODE in {"api_key", "hybrid"}:
-        matched_roles = _match_gateway_api_key(x_api_key)
-        if matched_roles is not None and "mutate" not in matched_roles:
-            raise HTTPException(status_code=403, detail="insufficient role for endpoint")
-    forward_headers = _resolve_mutation_forward_headers(
-        x_api_key=x_api_key,
-        authorization=authorization,
-    )
-
-    try:
-        async with _create_internal_client(timeout=4.0) as client:
-            response = await client.post(
-                f"{ORCHESTRATOR_URL}/missions/{safe_mission_id}/state",
-                json=payload.model_dump(),
-                headers=forward_headers,
-            )
-    except httpx.RequestError as exc:
-        LOGGER.exception("orchestrator mission state update failed for mission %s", safe_mission_id)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=response.status_code, detail=response.json().get("detail"))
-    if response.status_code == 404:
-        raise HTTPException(status_code=404, detail="mission not found")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=_extract_upstream_detail(response, "orchestrator mutation rejected"),
-        )
-    if response.status_code >= 400:
-        raise HTTPException(status_code=502, detail="orchestrator mutation failed")
-    return response.json()
-
-
-
-
-@app.post("/v1/maintenance/diagnostics")
-async def create_gateway_diagnostics(
-    mission_id: str | None = Query(default=None),
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> dict[str, Any]:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal("/internal/maintenance/diagnostics", params={"mission_id": mission_id})
-
-
-@app.post("/v1/maintenance/backup")
-async def trigger_gateway_backup(
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> dict[str, Any]:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal("/internal/maintenance/backup")
-
-
-# ---------------------------------------------------------------------------
-# Knowledge Lake Pack Management Proxies (Step 5)
-# ---------------------------------------------------------------------------
-
-
-def _operator_header_from_auth(
-    *,
-    x_api_key: str | None,
-    authorization: str | None,
-    role: str = "admin",
-) -> dict[str, str]:
-    """Derive a sanitized x-operator-id header without ever forwarding secrets."""
-    import re
-
-    bearer_token = _extract_bearer_token(authorization)
-    if bearer_token:
-        try:
-            claims = _decode_oidc_token(bearer_token)
-            raw_id = str(claims.get("email") or claims.get("sub") or "").strip()
-            cleaned = re.sub(r"[^A-Za-z0-9_.@:-]", "", raw_id)[:128].strip()
-            if cleaned:
-                return {"x-operator-id": cleaned}
-        except HTTPException:
-            pass
-    fallback = "gateway-admin" if role == "admin" else "gateway-reader"
-    return {"x-operator-id": fallback}
-
-
-@app.get("/v1/knowledge-packs")
-async def list_knowledge_packs_proxy(
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_get_internal("/internal/knowledge-packs")
-
-
-@app.get("/v1/knowledge-packs/{pack_name}/revisions")
-async def get_knowledge_pack_revisions_proxy(
-    pack_name: str,
-    scope: str = Query(default="organization"),
-    owner: str = Query(default="default"),
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_get_internal(
-        f"/internal/knowledge-packs/{pack_name}/revisions",
-        params={"scope": scope, "owner": owner},
-    )
-
-
-@app.post("/v1/knowledge-packs/preview")
-async def preview_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal("/internal/knowledge-packs/preview", json_body=payload, timeout=15.0)
-
-
-@app.post("/v1/knowledge-packs/stage")
-async def stage_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/stage",
-        json_body=payload,
-        timeout=30.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/approve")
-async def approve_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/approve",
-        json_body=payload,
-        timeout=15.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/publish")
-async def publish_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/publish",
-        json_body=payload,
-        timeout=30.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/query")
-async def query_knowledge_packs_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal("/internal/knowledge-packs/query", json_body=payload, timeout=15.0)
-
-
-@app.post("/v1/knowledge-packs/rollback")
-async def rollback_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/rollback",
-        json_body=payload,
-        timeout=15.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/revoke")
-async def revoke_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/revoke",
-        json_body=payload,
-        timeout=15.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/upload")
-async def upload_knowledge_pack_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/upload",
-        json_body=payload,
-        timeout=60.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
-
-@app.post("/v1/knowledge-packs/jobs/process")
-async def process_knowledge_pack_jobs_proxy(
-    payload: dict[str, Any],
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> Any:
-    _require_admin_access(x_api_key=x_api_key, authorization=authorization)
-    return await _proxy_post_internal(
-        "/internal/knowledge-packs/jobs/process",
-        json_body=payload,
-        timeout=60.0,
-        extra_headers=_operator_header_from_auth(x_api_key=x_api_key, authorization=authorization, role="admin"),
-    )
-
+app.include_router(build_builder_router())
+app.include_router(build_admin_router())
