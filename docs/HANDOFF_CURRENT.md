@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.24
-Last updated: 2026-12-24
+Document version: 2026.12.25
+Last updated: 2026-12-25
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -19,7 +19,17 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-24) - `v2.6.0`: Post-Build Gap Analysis, Live Error Sweep, Opt-In App Preview & CI/Dependabot Closure
+## Start here (2026-12-25) - `v2.7.0`: A+ Industry Standards Hardening, Full QC Closure & Modularization
+
+Use this section as the clean entry point on **`v2.7.0`**.
+
+- **Security & Supply Chain (`0494d054`, `31502cda`):** Strict Electron URL/scheme navigation guard + OS `safeStorage` (DPAPI) vault-key wrapping (`electron/security.ts`), full baseline Next.js CSP (`next.config.mjs`), expanded OWASP LLM/PII secret scanning & universal `<untrusted_external_content>` brownfield wrapping (`tests/eval/test_llm_adversarial_safety.py`), all 8 remaining third-party Compose images `@sha256:` pinned + explicit `mem_limit`/heap caps (all 6 DBs always-on, `test_compose_hardening.py`), `deploy/sandbox-seccomp.json` + allowlisted `SANDBOX_RUNTIME` inside the single `sandbox_exec.py` path, SHA-pinned SLSA provenance (`actions/attest-build-provenance` v4.2.2 in `release.yml`), and `shared_runtime/structured_logging.py` wired across all 6 services + `mission_log_context(mission_id)`.
+- **Live Preview, Quality Gates & Error Hygiene (`e34870db`, `9da50ab6`, `e338130e`, `d431e1bd`, `b8fc6feb`, `65bd8611`):** Fixed `visual-qc` 64 KiB stdout framing, added CSS import injection + `serveRoot` containment + CORS to Live App Preview, shrank Windows installer from `1.29 GB` → `191 MB` (`outputFileTracingExcludes`), expanded CI `mypy` to **53 source files** across 5 services, enforced Ruff `S110`/`S112`/`TRY400`/`PERF102` repo-wide, added WCAG 2.1 AA `@axe-core/playwright` E2E (`7/7` routes, `0` violations), added opt-in read-only release update checker (`electron/updater.ts`), bounded 6 Mission Control upstream API fetches (`upstream-fetch.ts`), fixed `workspace_git.py` unbounded git timeout & `pod-worker` positional route dispatch, deduplicated `summarize_value()`, and cleared all 17 silent catches & 12 `TRY400` traceback drops.
+- **Modularization (`02048610`, `d431e1bd`, `b8fc6feb`, `65bd8611`):** Decomposed 16 oversized files (`api-gateway/main.py`, `phases_build.py`, `phases_runtime.py`, `knowledge_pack_service.py`, `rqca_agent.py`, `pod-worker/main.py`, `generators_artifacts.py`, `providers.py`, `adapters.py`, `agent_tools.py`, `workspace.py`, `workspace_indexer.py`, `routes/internal.py`, `phases_delivery.py`, `chat/page.tsx`, `missions/detail/page.tsx`) by **57%–92%** behind dynamic façades with byte-for-byte OpenAPI parity and `3,067` backend + `342` Vitest + `32` Playwright E2E tests passing.
+- **Version bumped to `2.7.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `README.md`, `CHANGELOG.md`, and `AGENTS.md`.
+- **Remaining follow-up:** Remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml` once `pillow>=13.1.0` releases on PyPI.
+
+## Earlier (2026-12-24) - `v2.6.0`: Post-Build Gap Analysis, Live Error Sweep, Opt-In App Preview & CI/Dependabot Closure
 
 Use this section as the clean entry point on **`v2.6.0`**.
 

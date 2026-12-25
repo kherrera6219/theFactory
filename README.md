@@ -6,7 +6,7 @@
 
 Start with a request or import an existing repository. Agree on the scope, choose a provider and inspect the proposed changes and test evidence before accepting delivery.
 
-[![Release](https://img.shields.io/badge/release-v2.6.0-7c3aed)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v2.7.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
 [![Security](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml)
 [![Coverage](https://img.shields.io/badge/coverage%20gate-80%25%2B-2563eb)](docs/TESTING_QUALITY_GATES.md)
@@ -17,7 +17,7 @@ Start with a request or import an existing repository. Agree on the scope, choos
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-**[Download Windows Installer (v2.6.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
+**[Download Windows Installer (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
 
 **[Quick Start](#quick-start)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70 roles](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Docs](#documentation-index)**
 
@@ -57,8 +57,8 @@ Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`
 
 ### Option A — Windows Desktop App (Recommended)
 
-1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.6.0.exe` (and `SHA256SUMS.txt` to verify integrity) from [GitHub Releases (v2.6.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
-2. Run `theFactory-MissionControl-Setup-2.6.0.exe` and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
+1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.7.0.exe` (and `SHA256SUMS.txt` to verify integrity) from [GitHub Releases (v2.7.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
+2. Run `theFactory-MissionControl-Setup-2.7.0.exe` and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
 3. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
 4. **Uninstalling:** Use the **Uninstall theFactory Mission Control** shortcut on your Desktop, run `Uninstall theFactory Mission Control.exe` in the install folder, or open Windows **Settings → Apps → Installed apps** (with an option to keep or remove your local app data and vault).
 
@@ -129,7 +129,7 @@ Consult the [language maturity matrix](docs/LANGUAGE_MATURITY.md) for per-langua
 
 ## Mission Control Operator Console
 
-Available as both the Windows desktop app and the Compose web console at `http://localhost:3100`. Screenshots below reflect the core Mission Control UI views (captured on `v2.4.0`; `v2.5.0` added the Knowledge Lake Packs console on `/databases`, and `v2.6.0` adds the **Gap & Live Error Sweep** scorecard, opt-in **Live App Preview** with runtime console drawer alongside **Open Folder** on `/missions/output`, and automatic prior-workspace resume in **Chat**).
+Available as both the Windows desktop app and the Compose web console at `http://localhost:3100`. Screenshots below reflect the core Mission Control UI views (captured on `v2.4.0`; `v2.5.0` added the Knowledge Lake Packs console on `/databases`; `v2.6.0` added the **Gap & Live Error Sweep** scorecard, opt-in **Live App Preview** with runtime console drawer alongside **Open Folder** on `/missions/output`, and automatic prior-workspace resume in **Chat**; `v2.7.0` adds Electron OS `safeStorage`/DPAPI vault-key protection & strict URL/scheme containment, full baseline CSP, OWASP LLM/agentic adversarial safety, `@sha256:` digest-pinned Compose with explicit memory caps across all 6 always-on databases + sandbox seccomp/runtime + SLSA provenance, 53-file CI `mypy` + expanded Ruff error-handling rules + WCAG 2.1 AA `@axe-core/playwright` E2E + opt-in release update checker, bounded Mission Control upstream API timeouts, styled CSS live preview, slim ~191 MB Windows installer, and 14 decomposed backend/frontend monoliths behind dynamic façades).
 
 <table>
   <tr>

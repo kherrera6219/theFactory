@@ -6,6 +6,34 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-25
+
+### Added
+- **Desktop, Web & OWASP LLM Security Hardening (`0494d054`):**
+  - Added strict URL origin/scheme validation (`classifyNavigationUrl`) and Electron `safeStorage` (Windows DPAPI / Keychain / Secret Service) protection with automatic migration for `MISSION_CONTROL_ADMIN_KEY` (`apps/mission-control/electron/security.ts`, `electron/security.test.ts`, wired across `mainWindow`, `statusWindow`, and `wizardWindow`).
+  - Upgraded global Next.js `Content-Security-Policy` in `apps/mission-control/next.config.mjs` to full baseline directives (`default-src`, `script-src`, `style-src`, `img-src`, `font-src`, `connect-src`, `media-src`, `frame-src`, `object-src 'none'`, `base-uri`, `form-action`, `frame-ancestors 'none'`) with automated verification (`security-headers.test.ts`).
+  - Expanded outbound secret detection in `llm_safety.py` and `shared_runtime/pii_guard.py` (AWS, GCP, OpenAI/Anthropic `sk-*`, Stripe, Slack, PEM private keys, JWTs, GitHub tokens), expanded inbound injection indicators, wrapped **all** `workspace.read` and `workspace.search` outputs inside `<untrusted_external_content>` with case/whitespace-tolerant closing-tag neutralization, and added `tests/eval/test_llm_adversarial_safety.py`.
+- **Infrastructure, Sandbox & Observability Hardening (`31502cda`):**
+  - Digest-pinned all 8 remaining third-party Compose images to live multi-arch `@sha256:` digests, added explicit `mem_limit` ceilings and Neo4j/Jaeger engine caps on every always-on service (keeping all 6 databases always-on without profiles), and locked with `tests/services/test_compose_hardening.py`.
+  - Added `deploy/sandbox-seccomp.json` (25-syscall kernel-escape denylist) and allowlisted opt-in `SANDBOX_RUNTIME` / `SANDBOX_SECCOMP_PROFILE` inside the single `sandbox_exec.py`/`sandbox_runner.py` path without relaxing `SANDBOX_SECURITY_FLAGS` (`test_sandbox_hardening.py`).
+  - Added SHA-pinned SLSA build provenance attestation (`actions/attest-build-provenance` v4.2.2) to `.github/workflows/release.yml` with scoped `id-token: write` and `attestations: write` permissions.
+  - Added `shared_runtime/structured_logging.py` (`JsonLogFormatter`, `mission_log_context`, `configure_structured_logging` with OpenTelemetry trace/span correlation, `test_structured_logging.py`) and wired it across all 6 services plus `mission_log_context(mission_id)` in `orchestrator/runtime.py`.
+- **Automated Quality Gates & Opt-In Release Checker (`e338130e`, `b8fc6feb`):**
+  - Wired `mypy` into `.github/workflows/ci.yml` and expanded it to **53 source files** across `shared_runtime`, `protocol-bus-mcp`, `audit-worker`, `agent-runtime`, `pod-worker`, and hardened orchestrator modules (0 issues on Win32 & Linux).
+  - Enabled Ruff error-handling rules (`S110`, `S112`, `TRY400`, `PERF102`) in `pyproject.toml` across `services/**`, `shared_runtime/**`, and `tests/**`.
+  - Added `@axe-core/playwright` WCAG 2.1 AA E2E suite (`apps/mission-control/e2e/accessibility.spec.ts`, `7/7` routes, `0` serious/critical violations) and an opt-in, read-only GitHub Releases update checker (`electron/updater.ts`, `updater.test.ts`, strict GitHub URL + SemVer validation, zero background auto-downloads).
+
+### Fixed
+- **Live App Preview, `visual-qc` & Installer Size (`e34870db`, `9da50ab6`):** Fixed `sandbox_exec` 64 KiB stdout JSON truncation by emitting compact `VISUAL_QC_RESULT` metadata ahead of separate `VISUAL_QC_SCREENSHOT` lines; added `Access-Control-Allow-Origin: *`, `X-Frame-Options: SAMEORIGIN`, on-the-fly `esbuild` TS/TSX/JSX bundling with `<style>` CSS import injection and `serveRoot` containment, and `/app/output:ro` mount; added `outputFileTracingExcludes` for `dist/**` and stripped traced `.next/standalone/dist` to shrink the Windows installer from `1.29 GB` → `191 MB`.
+- **Deep QC Bugs & Error-Handling Hygiene (`d431e1bd`, `b8fc6feb`, `65bd8611`):**
+  - Added shared `upstream-fetch.ts` (`AbortController` timeout, sanitized `504`/`502` responses) across 6 previously unbounded Mission Control API routes (`operator/mission-state`, `repo/import`, `repo/index`, `repo/review`, `review/approve`, `review/verify`).
+  - Added `GIT_COMMAND_TIMEOUT_SECONDS = 60.0` (`WORKSPACE_GIT_TIMEOUT_SECONDS` override) and `TimeoutExpired` → `WorkspaceError` handling in `workspace_git.py`.
+  - Replaced brittle positional `router.routes[0..2].endpoint` dispatch in `pod-worker` with named handlers (`pod_worker/routes.py`) and deduplicated `summarize_value()` into `shared_runtime/payload_summary.py`.
+  - Eliminated all 17 `S110`/`S112` silent catches (`llm_cost_ledger.py` warnings, explicit `cross_file_audit_error`/`security_audit_error` in `build_merge_helpers.py`, HTTP 409-aware `qdrant_store.py`, debug-logged cleanup blocks in `sandbox_exec.py`, `visual_qc.py`, etc.), fixed all 12 `TRY400` traceback drops (`LOGGER.exception`), `TRY004`, and `PERF102`.
+
+### Changed
+- **Modularization Behind Clean Dynamic Façades (`02048610`, `d431e1bd`, `b8fc6feb`, `65bd8611`):** Decomposed 16 oversized source files by **57%–92%** with byte-for-byte OpenAPI parity and zero regression: `api-gateway/main.py` (`2,811 → 757`), `phases_build.py` (`3,529 → 443`), `phases_runtime.py` (`3,017 → 787`), `knowledge_pack_service.py` (`2,712 → 353`), `rqca_agent.py` (`2,169 → 873`), `pod-worker/main.py` (`2,113 → 588`), `generators_artifacts.py` (`1,986 → 149`), `providers.py` (`1,433 → 519`), `adapters.py` (`1,362 → 111`), `agent_tools.py` (`1,490 → 159`), `workspace.py` (`1,434 → 605`), `workspace_indexer.py` (`1,342 → 321`), `routes/internal.py` (`1,352 → 115`), `phases_delivery.py` (`1,297 → 555`), `chat/page.tsx` (`1,248 → 237`), and `missions/detail/page.tsx` (`1,176 → 261`).
+
 ## [2.6.0] - 2026-12-24
 
 ### Added
