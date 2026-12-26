@@ -96,35 +96,52 @@ def _is_within_real_root(real_candidate: str, real_root: str) -> bool:
     return cand_norm == root_norm or cand_norm.startswith(root_norm + os.sep)
 
 
-def _verify_symlink_containment(raw: str, root_raw: str, *, label: str) -> None:
-    stripped = raw.strip()
-    root_stripped = root_raw.strip()
-    real_root = os.path.realpath(root_stripped)
-    if os.path.lexists(stripped):
-        real_path = os.path.realpath(stripped)
-        if not _is_within_real_root(real_path, real_root):
+def _candidate_under_root(
+    root_base: str, raw: str, relative: PurePosixPath | None
+) -> str:
+    if relative is not None:
+        return (
+            os.path.normpath(os.path.join(root_base, *relative.parts))
+            if relative.parts
+            else root_base
+        )
+    return os.path.normpath(os.path.abspath(raw.strip()))
+
+
+def _verify_symlink_containment(
+    raw: str,
+    root_raw: str,
+    *,
+    label: str,
+    relative: PurePosixPath | None = None,
+) -> None:
+    root_base = os.path.normpath(os.path.abspath(root_raw.strip()))
+    real_root = os.path.realpath(root_base)
+    candidate_str = _candidate_under_root(root_base, raw, relative)
+    if candidate_str != root_base and not candidate_str.startswith(root_base + os.sep):
+        raise ValueError(
+            f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
+        )
+    if os.path.lexists(candidate_str):
+        if not _is_within_real_root(os.path.realpath(candidate_str), real_root):
             raise ValueError(
                 f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
             )
         return
-    # Walk up to the nearest existing ancestor inside root_stripped to catch
+    # Walk ancestor paths between root_base and candidate_str to catch
     # non-existent children beneath a symlinked parent directory.
-    norm_root = os.path.normcase(os.path.abspath(root_stripped))
-    ancestor = Path(stripped)
-    while True:
-        if os.path.normcase(os.path.abspath(str(ancestor))) == norm_root:
-            return
-        if os.path.lexists(ancestor):
-            real_ancestor = os.path.realpath(str(ancestor))
-            if not _is_within_real_root(real_ancestor, real_root):
+    cur = os.path.dirname(candidate_str)
+    while cur != root_base and cur.startswith(root_base + os.sep):
+        if os.path.lexists(cur):
+            if not _is_within_real_root(os.path.realpath(cur), real_root):
                 raise ValueError(
                     f"{label} {raw!r} resolves outside allowed root {root_raw!r}"
                 )
             return
-        parent = ancestor.parent
-        if parent == ancestor:
+        parent = os.path.dirname(cur)
+        if parent == cur:
             return
-        ancestor = parent
+        cur = parent
 
 
 def _normalize_and_contain(
@@ -157,7 +174,7 @@ def _normalize_and_contain(
         relative = path_p.relative_to(root_p)
     except ValueError as exc:
         raise ValueError(f"{label} {raw!r} is outside allowed root {root_raw!r}") from exc
-    _verify_symlink_containment(raw, root_raw, label=label)
+    _verify_symlink_containment(raw, root_raw, label=label, relative=relative)
     return relative
 
 

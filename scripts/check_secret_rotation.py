@@ -24,6 +24,11 @@ NON_SECRET_SUFFIX_RE = re.compile(r"(?:_AT|_MODE|_SOURCE|_PATH|_FILE|_DIR|_ENABL
 PLACEHOLDER_SUBSTRINGS = ("change_me", "change-me", "changeme", "replace_me", "replace-me", "placeholder", "your_", "your-")
 CERT_BEGIN_MARKER = b"-----BEGIN CERTIFICATE-----"
 PEM_BEGIN_MARKER = b"-----BEGIN "
+_ENTRY_FINDING_MESSAGES: dict[str, str] = {
+    "empty_secret": "Secret value is empty in strict-prod mode",
+    "placeholder_secret": "Secret contains a placeholder value",
+    "weak_secret": "Secret fails minimum length/entropy requirements",
+}
 
 
 def _finding(kind: str, target: str, message: str) -> dict[str, str]:
@@ -40,29 +45,33 @@ def _parse_env_file(path: Path) -> dict[str, str]:
             line = line[7:].lstrip()
         if "=" not in line:
             continue
-        key, raw_value = line.split("=", 1)
-        clean_key = key.strip()
-        value = raw_value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
-        if clean_key:
-            entries[clean_key] = value
+        entry_key, raw_entry = line.split("=", 1)
+        clean_name = entry_key.strip()
+        entry_val = raw_entry.strip()
+        if len(entry_val) >= 2 and entry_val[0] == entry_val[-1] and entry_val[0] in ("'", '"'):
+            entry_val = entry_val[1:-1]
+        if clean_name:
+            entries[clean_name] = entry_val
     return entries
 
 
-def _is_secret_key(key: str) -> bool:
-    return key != "SECRET_ROTATED_AT" and bool(SECRET_KEY_RE.search(key)) and not NON_SECRET_SUFFIX_RE.search(key)
+def _is_secret_key(entry_name: str) -> bool:
+    return (
+        entry_name != "SECRET_ROTATED_AT"
+        and bool(SECRET_KEY_RE.search(entry_name))
+        and not NON_SECRET_SUFFIX_RE.search(entry_name)
+    )
 
 
-def _is_placeholder(value: str) -> bool:
-    lowered = value.strip().lower()
+def _is_placeholder(entry_val: str) -> bool:
+    lowered = entry_val.strip().lower()
     return lowered in PLACEHOLDER_SERVICE_API_KEYS or any(m in lowered for m in PLACEHOLDER_SUBSTRINGS)
 
 
 def _check_rotation_date(
-    source: str, raw_value: str, max_age_days: int, now: datetime
+    source: str, raw_entry: str, age_limit_days: int, now: datetime
 ) -> dict[str, str] | None:
-    normalized = raw_value.strip()
+    normalized = raw_entry.strip()
     if normalized.endswith("Z"):
         normalized = f"{normalized[:-1]}+00:00"
     try:
@@ -72,49 +81,54 @@ def _check_rotation_date(
     if rotated_at.tzinfo is None:
         rotated_at = rotated_at.replace(tzinfo=UTC)
     age_days = (now - rotated_at.astimezone(UTC)).total_seconds() / 86400.0
-    if age_days > max_age_days:
+    if age_days > age_limit_days:
         return _finding(
             "stale_secret_rotation",
             f"{source}:SECRET_ROTATED_AT",
-            f"Secrets last rotated {int(age_days)}d ago (> {max_age_days}d limit)",
+            f"Secrets last rotated {int(age_days)}d ago (> {age_limit_days}d limit)",
         )
     return None
 
 
-def _check_secret_entry(
-    source: str, key: str, value: str, strict_prod: bool
+def _evaluate_env_entry(
+    source: str, entry_name: str, entry_val: str, strict_prod: bool
 ) -> dict[str, str] | None:
-    target = f"{source}:{key}"
-    if not value.strip():
-        return _finding("empty_secret", target, "Secret value is empty in strict-prod mode") if strict_prod else None
-    if _is_placeholder(value):
-        return _finding("placeholder_secret", target, "Secret contains a placeholder value")
-    if not validate_key_strength(value, key):
-        return _finding("weak_secret", target, "Secret fails minimum length/entropy requirements")
-    return None
+    target = f"{source}:{entry_name}"
+    kind: str | None = None
+    if not entry_val.strip():
+        if strict_prod:
+            kind = "empty_secret"
+    elif _is_placeholder(entry_val):
+        kind = "placeholder_secret"
+    elif not validate_key_strength(entry_val, entry_name):
+        kind = "weak_secret"
+    if kind is None:
+        return None
+    return _finding(kind, target, _ENTRY_FINDING_MESSAGES[kind])
 
 
 def check_env_file(
     path: Path, *, max_secret_age_days: int, strict_prod: bool, now: datetime
 ) -> tuple[list[dict[str, str]], int]:
     """Validate secret strength and rotation age for a single .env file."""
+    age_limit_days = int(max_secret_age_days)
     if not path.is_file():
         return ([_finding("env_file_missing", str(path), "Env file does not exist")], 0)
     entries = _parse_env_file(path)
     findings: list[dict[str, str]] = []
     if "SECRET_ROTATED_AT" in entries:
-        rot = _check_rotation_date(str(path), entries["SECRET_ROTATED_AT"], max_secret_age_days, now)
+        rot = _check_rotation_date(str(path), entries["SECRET_ROTATED_AT"], age_limit_days, now)
         if rot is not None:
             findings.append(rot)
-    checked = 0
-    for key, value in entries.items():
-        if not _is_secret_key(key):
+    checked_entries = 0
+    for entry_name, entry_val in entries.items():
+        if not _is_secret_key(entry_name):
             continue
-        checked += 1
-        item = _check_secret_entry(str(path), key, value, strict_prod)
+        checked_entries += 1
+        item = _evaluate_env_entry(str(path), entry_name, entry_val, strict_prod)
         if item is not None:
             findings.append(item)
-    return (findings, checked)
+    return (findings, checked_entries)
 
 
 def _check_single_cert(path: Path, min_cert_days: int, now: datetime) -> tuple[dict[str, str] | None, bool]:
@@ -160,21 +174,22 @@ def run_checks(
     strict_prod: bool = False, now: datetime | None = None,
 ) -> dict[str, Any]:
     """Run all certificate and env-file checks and return a structured report."""
+    age_limit_days = int(max_secret_age_days)
     current = now if now is not None else datetime.now(UTC)
     findings: list[dict[str, str]] = []
     checked_certs = 0
-    checked_env_keys = 0
+    checked_entries = 0
     for cert_dir in cert_dirs:
         dir_findings, count = check_cert_dir(cert_dir, min_cert_days=min_cert_days, now=current)
         findings.extend(dir_findings)
         checked_certs += count
     for env_file in env_files:
         env_findings, count = check_env_file(
-            env_file, max_secret_age_days=max_secret_age_days, strict_prod=strict_prod, now=current
+            env_file, max_secret_age_days=age_limit_days, strict_prod=strict_prod, now=current
         )
         findings.extend(env_findings)
-        checked_env_keys += count
-    return {"ok": not findings, "findings": findings, "checked_certs": checked_certs, "checked_env_keys": checked_env_keys}
+        checked_entries += count
+    return {"ok": not findings, "findings": findings, "checked_certs": checked_certs, "checked_env_keys": checked_entries}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -182,13 +197,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--env-file", action="append", default=[])
     parser.add_argument("--cert-dir", action="append", default=[])
     parser.add_argument("--min-cert-days", type=int, default=30)
-    parser.add_argument("--max-secret-age-days", type=int, default=90)
+    parser.add_argument("--max-secret-age-days", type=int, default=90, dest="age_limit_days")
     parser.add_argument("--strict-prod", action="store_true")
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
     report = run_checks(
         env_files=[Path(p) for p in args.env_file], cert_dirs=[Path(p) for p in args.cert_dir],
-        min_cert_days=args.min_cert_days, max_secret_age_days=args.max_secret_age_days, strict_prod=args.strict_prod,
+        min_cert_days=args.min_cert_days, max_secret_age_days=int(args.age_limit_days), strict_prod=args.strict_prod,
     )
     if args.as_json:
         print(json.dumps(report, indent=2))

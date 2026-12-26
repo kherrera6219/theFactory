@@ -393,35 +393,43 @@ jobs:
             context: .
             dockerfile: services/api-gateway/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: agent-runtime
             context: .
             dockerfile: services/agent-runtime/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: orchestrator
             context: .
             dockerfile: services/orchestrator/Dockerfile
             trivy_exit_code: "1"
             trivyignore: deploy/trivyignore-orchestrator.txt
+            upload_sarif: true
           - service: dashboard
             context: .
             dockerfile: services/dashboard/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: pod-worker
             context: .
             dockerfile: services/pod-worker/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: audit-worker
             context: .
             dockerfile: services/audit-worker/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: protocol-bus-mcp
             context: .
             dockerfile: services/protocol-bus-mcp/Dockerfile
             trivy_exit_code: "1"
+            upload_sarif: true
           - service: sandbox-browser
             context: deploy/sandbox-images/browser
             dockerfile: deploy/sandbox-images/browser/Dockerfile
             trivy_exit_code: "0"
+            upload_sarif: false
     env:
       IMAGE_TAG: thefactory/${{ matrix.service }}:ci
     steps:
@@ -457,13 +465,23 @@ jobs:
       # unavailable on user-owned private repositories. Skip the upload there to
       # avoid the recurring "Code scanning is not enabled" warning; it runs
       # normally on public/org repos where the Security tab is available.
+      # Also skip SARIF upload for offline sandbox-browser so upstream
+      # Ubuntu/Chromium desktop OS advisories do not flood the Security tab.
       - name: Upload Trivy results
-        if: ${{ always() && !github.event.repository.private }}
+        if: ${{ always() && matrix.upload_sarif && !github.event.repository.private }}
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image-${{ matrix.service }}
+
+      - name: Upload offline sandbox-browser Trivy report (artifact)
+        if: ${{ always() && !matrix.upload_sarif }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: trivy-sandbox-browser-sarif
+          path: trivy-results.sarif
+          if-no-files-found: ignore
 
   electron-e2e:
     name: Electron E2E Smoke

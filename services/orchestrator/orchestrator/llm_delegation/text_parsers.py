@@ -10,7 +10,9 @@ JSON_OBJECT_PATTERN = re.compile(r"\{.*\}", re.DOTALL)
 _CONTROL_CHAR_PATTERN = re.compile(r"[\u0000-\u001F\u007F]")
 _LANGUAGE_PATTERN = re.compile(r"^[a-z0-9#+-]{1,32}$")
 _ROUTING_VERSION_PATTERN = re.compile(r"^[a-z0-9._-]{1,32}$")
-_EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+_EMAIL_PATTERN = re.compile(
+    r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})*\.[A-Za-z]{2,24}"
+)
 _SECRET_LIKE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})"
 )

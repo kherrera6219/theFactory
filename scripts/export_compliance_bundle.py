@@ -253,10 +253,16 @@ def _collect_artifact_entries(bundle_dir: Path) -> list[dict[str, Any]]:
     return entries
 
 
+_ROTATION_STATUS_LABELS: dict[str, str] = {
+    "checked": "checked",
+    "skipped": "skipped",
+}
+
+
 def _build_controls_summary(
     *,
     prod_audit: dict[str, Any],
-    secret_rot: dict[str, Any],
+    rotation_report: dict[str, Any],
     helm_report: dict[str, Any],
     openapi_report: dict[str, Any],
     audit_chain: dict[str, Any],
@@ -264,18 +270,21 @@ def _build_controls_summary(
 ) -> dict[str, Any]:
     raw_valid = audit_chain.get("valid")
     chain_valid: bool | None = raw_valid if isinstance(raw_valid, bool) else None
+    rotation_status = _ROTATION_STATUS_LABELS.get(str(rotation_report.get("status", "")), "unknown")
+    raw_findings = rotation_report.get("findings")
+    findings_count = len(raw_findings) if isinstance(raw_findings, list) else 0
     return {
         "production_audit": {
-            "passed": prod_audit["passed"],
-            "total": prod_audit["total"],
+            "passed": int(prod_audit["passed"]),
+            "total": int(prod_audit["total"]),
             "ok": bool(prod_audit["ok"]),
         },
         "secret_rotation": {
-            "status": str(secret_rot["status"]),
-            "ok": bool(secret_rot["ok"]),
-            "findings_count": len(secret_rot.get("findings", [])),
-            "checked_certs": int(secret_rot["checked_certs"]),
-            "checked_env_keys": int(secret_rot["checked_env_keys"]),
+            "status": rotation_status,
+            "ok": bool(rotation_report["ok"]),
+            "findings_count": int(findings_count),
+            "checked_certs": int(rotation_report["checked_certs"]),
+            "checked_env_keys": int(rotation_report["checked_env_keys"]),
         },
         "helm_pss_validation": {
             "ok": bool(helm_report.get("ok")),
@@ -290,7 +299,7 @@ def _build_controls_summary(
             "status": str(audit_chain["status"]),
             "valid": chain_valid,
         },
-        "policy_evidence_files": copied_files,
+        "policy_evidence_files": list(copied_files),
     }
 
 
@@ -303,13 +312,13 @@ def export_compliance_bundle(
     """Export a self-contained compliance evidence bundle and manifest."""
     output_dir.mkdir(parents=True, exist_ok=True)
     prod_audit = collect_production_audit()
-    secret_rot = collect_secret_rotation(repo_root)
+    rotation_report = collect_secret_rotation(repo_root)
     helm_report = collect_helm_validation(repo_root)
     openapi_report = collect_openapi_contract(repo_root)
     audit_chain = collect_audit_chain(verify_db=verify_db_audit_chain)
 
     _write_json(output_dir / "production_audit.json", prod_audit)
-    _write_json(output_dir / "secret_rotation.json", secret_rot)
+    _write_json(output_dir / "secret_rotation.json", rotation_report)
     _write_json(output_dir / "helm_pss_validation.json", helm_report)
     _write_json(output_dir / "openapi_contract.json", openapi_report)
     _write_json(output_dir / "audit_chain.json", audit_chain)
@@ -322,7 +331,7 @@ def export_compliance_bundle(
         "application_version": _read_application_version(repo_root),
         "controls_summary": _build_controls_summary(
             prod_audit=prod_audit,
-            secret_rot=secret_rot,
+            rotation_report=rotation_report,
             helm_report=helm_report,
             openapi_report=openapi_report,
             audit_chain=audit_chain,
@@ -470,6 +479,62 @@ def _emit_report(payload: dict[str, Any], *, as_json: bool, label: str) -> None:
         print(f" - {err}", file=sys.stderr)
 
 
+def _build_cli_export_summary(
+    manifest: dict[str, Any],
+    verification: dict[str, Any],
+) -> dict[str, Any]:
+    summary = manifest["controls_summary"]
+    audit_summary = summary["production_audit"]
+    rot_summary = summary["secret_rotation"]
+    helm_summary = summary["helm_pss_validation"]
+    openapi_summary = summary["openapi_contract"]
+    chain_summary = summary["audit_chain"]
+    raw_chain_valid = chain_summary.get("valid")
+    ver_payload: dict[str, Any] = {
+        "ok": bool(verification["ok"]),
+        "bundle_dir": str(verification["bundle_dir"]),
+        "checked_artifacts": int(verification["checked_artifacts"]),
+        "errors": [str(err) for err in verification["errors"]],
+    }
+    if "schema_version" in verification:
+        ver_payload["schema_version"] = verification["schema_version"]
+    return {
+        "ok": bool(verification["ok"]),
+        "schema_version": str(manifest["schema_version"]),
+        "application_version": str(manifest["application_version"]),
+        "git_commit": str(manifest["git_commit"]),
+        "controls_summary": {
+            "production_audit": {
+                "passed": int(audit_summary["passed"]),
+                "total": int(audit_summary["total"]),
+                "ok": bool(audit_summary["ok"]),
+            },
+            "secret_rotation": {
+                "status": _ROTATION_STATUS_LABELS.get(str(rot_summary.get("status", "")), "unknown"),
+                "ok": bool(rot_summary["ok"]),
+                "findings_count": int(rot_summary["findings_count"]),
+                "checked_certs": int(rot_summary["checked_certs"]),
+                "checked_env_keys": int(rot_summary["checked_env_keys"]),
+            },
+            "helm_pss_validation": {
+                "ok": bool(helm_summary["ok"]),
+                "mode": str(helm_summary["mode"]),
+                "findings_count": int(helm_summary["findings_count"]),
+            },
+            "openapi_contract": {
+                "ok": bool(openapi_summary["ok"]),
+                "findings_count": int(openapi_summary["findings_count"]),
+            },
+            "audit_chain": {
+                "status": str(chain_summary["status"]),
+                "valid": raw_chain_valid if isinstance(raw_chain_valid, bool) else None,
+            },
+            "policy_evidence_files": [str(item) for item in summary["policy_evidence_files"]],
+        },
+        "verification": ver_payload,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint returning 0 on success and 1 on verification failure."""
     args = build_parser().parse_args(argv)
@@ -485,20 +550,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     verification = verify_compliance_bundle(args.output_dir)
     if args.as_json:
-        print(
-            json.dumps(
-                {
-                    "ok": verification["ok"],
-                    "schema_version": manifest["schema_version"],
-                    "application_version": manifest["application_version"],
-                    "git_commit": manifest["git_commit"],
-                    "controls_summary": manifest["controls_summary"],
-                    "verification": verification,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-        )
+        print(json.dumps(_build_cli_export_summary(manifest, verification), indent=2, sort_keys=True))
     else:
         _emit_report(verification, as_json=False, label="Compliance bundle export")
     return 0 if verification["ok"] else 1

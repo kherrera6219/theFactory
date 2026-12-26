@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import inspect
 import json
 import logging
@@ -40,7 +41,15 @@ def _header(headers: list[tuple[bytes, bytes]], name: bytes) -> str | None:
 
 def _key_and_fp(method: str, path: str, body: bytes, key: str, headers: list[tuple[bytes, bytes]]) -> tuple[str, str]:
     scope = derive_caller_scope(x_api_key=_header(headers, b"x-api-key"), authorization=_header(headers, b"authorization"))
-    scope_h = hashlib.sha256(scope.encode()).hexdigest() if scope is not None else "anonymous"
+    scope_h = (
+        hmac.new(
+            b"thefactory:idemp:scope:v1",
+            scope.encode("utf-8"),
+            digestmod=hashlib.sha256,
+        ).hexdigest()
+        if scope is not None
+        else "anonymous"
+    )
     path_h, key_h = hashlib.sha256(path.encode("utf-8")).hexdigest(), hashlib.sha256(key.encode("utf-8")).hexdigest()
     return f"{REDIS_KEY_PREFIX}:{scope_h}:{method}:{path_h}:{key_h}", hashlib.sha256(f"{method}\n{path}\n".encode() + body).hexdigest()
 

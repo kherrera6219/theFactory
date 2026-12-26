@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 # Headless Chromium visual, user-journey, and Web Audio QC runner.
 # Serves only /workspace over loopback 127.0.0.1 and runs strictly inside
@@ -8,7 +8,11 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 WORKDIR /opt/factory/browser
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund \
-    && npm cache clean --force
+    && npm cache clean --force \
+    && rm -rf /usr/lib/node_modules/npm /usr/local/lib/node_modules/npm /usr/bin/npm /usr/bin/npx /usr/local/bin/npm /usr/local/bin/npx \
+    && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 COPY visual-qc /opt/factory/visual-qc
 COPY run-tests /opt/factory/run-tests
 RUN chmod 0555 /opt/factory/visual-qc /opt/factory/run-tests

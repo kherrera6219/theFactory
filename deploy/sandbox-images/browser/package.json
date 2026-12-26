@@ -3,7 +3,7 @@
   "private": true,
   "description": "Headless Chromium visual, user-journey, and Web Audio QC runner dependencies",
   "dependencies": {
-    "esbuild": "0.25.0",
-    "playwright-core": "1.52.0"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
   }
 }

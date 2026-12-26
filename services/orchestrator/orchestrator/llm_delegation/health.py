@@ -35,6 +35,17 @@ _provider_open_until: dict[str, float] = {}
 _provider_half_open_in_flight: set[str] = set()
 
 
+_LOGGABLE_PROVIDERS: dict[str, str] = {
+    "anthropic": "anthropic",
+    "gemini": "gemini",
+    "openai": "openai",
+    "chatgpt": "chatgpt",
+    "ollama": "ollama",
+    "vllm": "vllm",
+    "local": "local",
+}
+
+
 def _normalize_provider(provider: str) -> str:
     return str(provider or "openai").strip().lower() or "openai"
 
@@ -46,51 +57,51 @@ def is_circuit_open(provider: str, now: float | None = None) -> bool:
     permits a single probe call; concurrent callers receive ``True`` until that
     probe calls :func:`record_success` or :func:`record_failure`.
     """
-    key = _normalize_provider(provider)
+    provider_name = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
     with _CIRCUIT_LOCK:
-        if key in _provider_half_open_in_flight:
+        if provider_name in _provider_half_open_in_flight:
             return True
-        open_until = _provider_open_until.get(key)
+        open_until = _provider_open_until.get(provider_name)
         if open_until is None:
             return False
         if timestamp < open_until:
             return True
         # Cooldown elapsed → half-open: admit exactly one probe call.
-        _provider_open_until.pop(key, None)
-        _provider_failures[key] = 0
-        _provider_half_open_in_flight.add(key)
+        _provider_open_until.pop(provider_name, None)
+        _provider_failures[provider_name] = 0
+        _provider_half_open_in_flight.add(provider_name)
         return False
 
 
 def record_failure(provider: str, now: float | None = None) -> None:
     """Record a non-retryable failure for *provider*; open the circuit at threshold."""
-    key = _normalize_provider(provider)
+    provider_name = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
     with _CIRCUIT_LOCK:
-        was_half_open = key in _provider_half_open_in_flight
-        _provider_half_open_in_flight.discard(key)
-        failures = _provider_failures.get(key, 0) + 1
+        was_half_open = provider_name in _provider_half_open_in_flight
+        _provider_half_open_in_flight.discard(provider_name)
+        failures = _provider_failures.get(provider_name, 0) + 1
         if was_half_open:
             failures = max(failures, CIRCUIT_OPEN_THRESHOLD)
-        _provider_failures[key] = failures
+        _provider_failures[provider_name] = failures
         if failures >= CIRCUIT_OPEN_THRESHOLD:
-            _provider_open_until[key] = timestamp + CIRCUIT_OPEN_SECONDS
+            _provider_open_until[provider_name] = timestamp + CIRCUIT_OPEN_SECONDS
             LOGGER.warning(
                 "Circuit breaker OPEN for provider %s (%d consecutive failures)",
-                key,
+                _LOGGABLE_PROVIDERS.get(provider_name, "unknown"),
                 failures,
             )
 
 
 def record_success(provider: str) -> None:
     """Record a successful call for *provider*; close the circuit."""
-    key = _normalize_provider(provider)
+    provider_name = _normalize_provider(provider)
     with _CIRCUIT_LOCK:
-        _provider_failures[key] = 0
-        _provider_open_until.pop(key, None)
-        _provider_quota_detail.pop(key, None)
-        _provider_half_open_in_flight.discard(key)
+        _provider_failures[provider_name] = 0
+        _provider_open_until.pop(provider_name, None)
+        _provider_quota_detail.pop(provider_name, None)
+        _provider_half_open_in_flight.discard(provider_name)
 
 
 # A provider account out of money (a monthly spend cap, no credit) refuses every

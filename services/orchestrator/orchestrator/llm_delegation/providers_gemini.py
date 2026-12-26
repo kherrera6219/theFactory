@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import logging
 import re
 import time
@@ -156,6 +157,15 @@ def _handle_gemini_cache_error(
         _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
 
 
+def _gemini_key_fingerprint(gemini_api_key: str) -> str:
+    """Domain-separated truncated HMAC fingerprint for API-key-scoped cache keys."""
+    return hmac.new(
+        b"thefactory:gemini-cache-key:v1",
+        gemini_api_key.encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).hexdigest()[:8]
+
+
 async def _get_or_create_gemini_explicit_cache(
     *,
     model: str,
@@ -169,7 +179,7 @@ async def _get_or_create_gemini_explicit_cache(
     ttl_seconds = int(getattr(prov, "GEMINI_EXPLICIT_CACHE_TTL_SECONDS", GEMINI_EXPLICIT_CACHE_TTL_SECONDS))
     base_url = str(getattr(prov, "GEMINI_BASE_URL", GEMINI_BASE_URL))
     gemini_timeout = float(getattr(prov, "GEMINI_TIMEOUT_SECONDS", GEMINI_TIMEOUT_SECONDS))
-    key_fingerprint = hashlib.sha256(gemini_api_key.encode("utf-8")).hexdigest()[:8]
+    key_fingerprint = _gemini_key_fingerprint(gemini_api_key)
     cache_key = (model, prefix_sha, key_fingerprint)
     unsupported_key = (model, prefix_sha)
 
@@ -501,7 +511,7 @@ async def _build_gemini_request_payload(
     explicit_cache_name: str | None = None
     explicit_cache_key: tuple[str, str, str] | None = None
     if is_codegen and system_prompt and not grounding_requested and cache_enabled and prefix_chars >= cache_min_chars:
-        key_fp = hashlib.sha256(gemini_api_key.encode("utf-8")).hexdigest()[:8]
+        key_fp = _gemini_key_fingerprint(gemini_api_key)
         explicit_cache_key = (model, prefix_sha, key_fp)
         explicit_cache_name = await prov._get_or_create_gemini_explicit_cache(
             model=model, system_prompt=system_prompt, prefix_sha=prefix_sha,

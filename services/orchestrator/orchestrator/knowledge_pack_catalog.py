@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
+import re
 import shutil
 import stat
 import tempfile
 import uuid
 import zipfile
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 from .knowledge_pack_importer import preview_pack, strip_document_bodies
@@ -22,6 +24,7 @@ VALID_SCOPES = frozenset({"organization", "project"})
 MAX_PACK_ARCHIVE_BYTES = 10 * 1024 * 1024
 MAX_PACK_EXTRACTED_BYTES = 25 * 1024 * 1024
 MAX_PACK_ARCHIVE_FILES = 200
+_VALID_PACK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 class KnowledgePackError(Exception):
@@ -184,12 +187,7 @@ def _extract_pack_zip(archive_bytes: bytes, stage_root: Path) -> None:
         raise PackValidationError("Invalid ZIP archive") from exc
 
 
-def _extract_pack_zip_entry(
-    zf: zipfile.ZipFile,
-    info: zipfile.ZipInfo,
-    stage_root: Path,
-    total_uncompressed: int,
-) -> int:
+def _validate_pack_zip_entry(info: zipfile.ZipInfo) -> str:
     raw_name = info.filename.replace("\\", "/")
     if (
         not raw_name
@@ -203,6 +201,16 @@ def _extract_pack_zip_entry(
         raise PackValidationError(
             f"Symlinks are forbidden in pack archives: {info.filename}"
         )
+    return raw_name
+
+
+def _extract_pack_zip_entry(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    stage_root: Path,
+    total_uncompressed: int,
+) -> int:
+    raw_name = _validate_pack_zip_entry(info)
     if info.is_dir():
         return total_uncompressed
     next_total = total_uncompressed + int(info.file_size or 0)
@@ -210,12 +218,19 @@ def _extract_pack_zip_entry(
         raise PackValidationError(
             f"Pack archive exceeds maximum uncompressed size of {MAX_PACK_EXTRACTED_BYTES} bytes"
         )
-    out_path = (stage_root / raw_name).resolve()
-    if not out_path.is_relative_to(stage_root.resolve()):
+    stage_base = os.path.realpath(str(stage_root))
+    out_str = os.path.normpath(os.path.join(stage_base, *PurePosixPath(raw_name).parts))
+    if not out_str.startswith(stage_base + os.sep):
         raise PackValidationError(
             f"Archive path escapes staging directory: {info.filename}"
         )
+    out_path = Path(out_str)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    parent_real = os.path.realpath(str(out_path.parent))
+    if parent_real != stage_base and not parent_real.startswith(stage_base + os.sep):
+        raise PackValidationError(
+            f"Archive path escapes staging directory: {info.filename}"
+        )
     with zf.open(info, "r") as src, out_path.open("wb") as dst:
         shutil.copyfileobj(src, dst)
     return next_total
@@ -233,29 +248,24 @@ def _resolve_candidate_pack_dir(stage_root: Path) -> Path:
 
 
 def _install_validated_pack(candidate_dir: Path, dest_root: Path, chosen_name: str) -> None:
-    if (
-        not chosen_name
-        or "/" in chosen_name
-        or "\\" in chosen_name
-        or ".." in chosen_name
-        or chosen_name.startswith(".")
-    ):
+    if not _VALID_PACK_NAME_RE.fullmatch(chosen_name) or ".." in chosen_name:
         raise PackValidationError(f"Invalid pack ID '{chosen_name}'")
-    final_dir = (dest_root / chosen_name).resolve()
-    if not final_dir.is_relative_to(dest_root) or final_dir == dest_root:
+    dest_base = os.path.realpath(str(dest_root))
+    final_str = os.path.normpath(os.path.join(dest_base, chosen_name))
+    if not final_str.startswith(dest_base + os.sep):
         raise PackValidationError(f"Pack destination escapes catalog: '{chosen_name}'")
-    backup_dir: Path | None = None
-    if final_dir.exists():
-        backup_dir = dest_root / f".bak_{chosen_name}_{uuid.uuid4().hex[:8]}"
-        shutil.move(str(final_dir), str(backup_dir))
+    backup_str: str | None = None
+    if os.path.exists(final_str):
+        backup_str = os.path.join(dest_base, f".bak_{uuid.uuid4().hex}")
+        shutil.move(final_str, backup_str)
     try:
-        shutil.move(str(candidate_dir), str(final_dir))
+        shutil.move(str(candidate_dir), final_str)
     except Exception:
-        if backup_dir and backup_dir.exists():
-            shutil.move(str(backup_dir), str(final_dir))
+        if backup_str and os.path.exists(backup_str):
+            shutil.move(backup_str, final_str)
         raise
-    if backup_dir and backup_dir.exists():
-        shutil.rmtree(backup_dir, ignore_errors=True)
+    if backup_str and os.path.exists(backup_str):
+        shutil.rmtree(backup_str, ignore_errors=True)
 
 
 def upload_pack_archive(

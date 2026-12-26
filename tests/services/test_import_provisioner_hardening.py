@@ -212,8 +212,9 @@ def test_requirements_sanitization_blocks_flags_urls_and_local_paths(tmp_path: P
         execute_fetch=True,
         fetcher=fake_fetch,
     )
-    assert "requests==2.32.0" in recorded_req_text
-    assert "files.pythonhosted.org" in recorded_req_text
+    recorded_lines = recorded_req_text.splitlines()
+    assert "requests==2.32.0" in recorded_lines
+    assert "goodpkg @ https://files.pythonhosted.org/packages/ab/goodpkg-1.0.whl" in recorded_lines
     for forbidden in ("evil.example.com", "--index-url", "--extra-index-url", "--trusted-host", "git+", "file://", "-e ", "-r ", "-c ", "local_wheel", "../escape"):
         assert forbidden not in recorded_req_text
     assert any("rejected" in w for w in manifest["warnings"])
@@ -227,9 +228,9 @@ def test_requirements_sanitization_blocks_flags_urls_and_local_paths(tmp_path: P
         regulated=True,
     )
     assert staged_reg is not None
-    reg_text = staged_reg.read_text(encoding="utf-8")
-    assert "files.pythonhosted.org" not in reg_text
-    assert "requests==2.32.0" in reg_text
+    reg_lines = staged_reg.read_text(encoding="utf-8").splitlines()
+    assert all("goodpkg" not in line for line in reg_lines)
+    assert "requests==2.32.0" in reg_lines
     assert rejections
 
 
