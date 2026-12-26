@@ -70,6 +70,9 @@ jobs:
       - name: Verify OpenAPI contract and live fuzz invariants
         run: python scripts/verify_openapi_contract.py
 
+      - name: Validate Helm chart and Pod Security Standards
+        run: python scripts/validate_helm_chart.py --require-helm
+
       - name: Verify generated API types are in sync
         run: |
           npm run gen:api
@@ -179,6 +182,7 @@ jobs:
             --module-threshold shared_runtime/distributed_lock.py=80 \
             --module-threshold shared_runtime/pagination.py=80 \
             --module-threshold shared_runtime/redis_stream_consumer.py=80 \
+            --module-threshold shared_runtime/tracing.py=80 \
             --module-threshold services/pod-worker/pod_worker/main.py=80 \
             --module-threshold services/pod-worker/pod_worker/toolchains.py=80 \
             --module-threshold services/pod-worker/pod_worker/concept_catalog_data.py=100 \

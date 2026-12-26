@@ -30,7 +30,11 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Any, Awaitable, Callable
+
+from shared_runtime.redis_stream_consumer import extract_stream_trace_carrier
+from shared_runtime.tracing import extract_trace_headers, start_linked_span
 
 LOGGER = logging.getLogger(__name__)
 
@@ -396,8 +400,20 @@ class ProtocolBusConsumer:
                 envelope_protocol,
             )
             return True
+        trace_carrier = self._extract_trace_carrier(
+            fields,
+            message.get("envelope"),
+            message.get("payload"),
+        )
+        if trace_carrier.get("traceparent"):
+            message["traceparent"] = trace_carrier["traceparent"]
         try:
-            await handler(message)
+            with start_linked_span(
+                f"protocol_bus.{protocol}",
+                carrier=trace_carrier,
+                attributes={"protocol.lane": protocol, "agent.id": self.agent_id},
+            ):
+                await handler(message)
             return True
         except asyncio.CancelledError:
             raise
@@ -410,6 +426,45 @@ class ProtocolBusConsumer:
             return False
 
     @staticmethod
+    def _extract_trace_carrier(
+        fields: Mapping[Any, Any] | None,
+        envelope: Mapping[str, Any] | None,
+        payload: Mapping[str, Any] | None,
+    ) -> dict[str, str]:
+        carrier = extract_stream_trace_carrier(fields)
+        if carrier:
+            return carrier
+        for source in (envelope, payload):
+            if not isinstance(source, Mapping):
+                continue
+            carrier = extract_trace_headers(source)
+            if carrier:
+                return carrier
+            metadata = source.get("metadata")
+            if isinstance(metadata, Mapping):
+                carrier = extract_trace_headers(metadata)
+                if carrier:
+                    return carrier
+        return {}
+
+    @staticmethod
+    def _decode_json_dict(raw: Any, *, entry_id: str | None = None) -> dict[str, Any] | None:
+        if not isinstance(raw, str) or not raw:
+            return {}
+        try:
+            decoded = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            if entry_id is not None:
+                LOGGER.warning(
+                    "ProtocolBusConsumer dropping entry %s with invalid envelope: %s",
+                    entry_id,
+                    exc,
+                )
+                return None
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+
+    @staticmethod
     def _decode_entry(
         channel: str, entry_id: str, fields: dict[str, Any]
     ) -> dict[str, Any] | None:
@@ -419,30 +474,21 @@ class ProtocolBusConsumer:
             if isinstance(value, bytes):
                 value = value.decode("utf-8", errors="replace")
             normalized[text_key] = value
-        fields = normalized
-        envelope_raw = fields.get("envelope")
-        payload_raw = fields.get("payload")
-        envelope: dict[str, Any] = {}
-        payload: dict[str, Any] = {}
-        if isinstance(envelope_raw, str) and envelope_raw:
-            try:
-                envelope = json.loads(envelope_raw)
-            except json.JSONDecodeError as exc:
-                LOGGER.warning(
-                    "ProtocolBusConsumer dropping entry %s with invalid envelope: %s",
-                    entry_id,
-                    exc,
-                )
-                return None
-        if isinstance(payload_raw, str) and payload_raw:
-            try:
-                payload = json.loads(payload_raw)
-            except json.JSONDecodeError:
-                payload = {}
-        return {
+        envelope = ProtocolBusConsumer._decode_json_dict(
+            normalized.get("envelope"),
+            entry_id=entry_id,
+        )
+        if envelope is None:
+            return None
+        payload = ProtocolBusConsumer._decode_json_dict(normalized.get("payload")) or {}
+        message: dict[str, Any] = {
             "envelope": envelope,
             "payload": payload,
-            "sender": fields.get("sender", ""),
+            "sender": normalized.get("sender", ""),
             "channel": channel,
             "entry_id": entry_id,
         }
+        trace_carrier = ProtocolBusConsumer._extract_trace_carrier(normalized, envelope, payload)
+        if trace_carrier.get("traceparent"):
+            message["traceparent"] = trace_carrier["traceparent"]
+        return message

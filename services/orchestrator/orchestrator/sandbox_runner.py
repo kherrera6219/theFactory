@@ -23,6 +23,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from shared_runtime.http_errors import install_standard_error_handlers
+from shared_runtime.tracing import configure_tracing, start_linked_span
 
 from .sandbox_exec import (
     SandboxResult,
@@ -221,6 +222,8 @@ def _validate_runner_paths(
 async def sandbox_execute(
     payload: SandboxExecuteRequest,
     authorization: str | None = Header(default=None),
+    traceparent: str | None = Header(default=None),
+    tracestate: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _authorize(authorization)
     try:
@@ -243,18 +246,31 @@ async def sandbox_execute(
         effective_runtime or "default",
         seccomp_profile is not None,
     )
-    async with _get_execution_semaphore():
-        result = await run_in_sandbox_local(
-            docker_bin=docker_bin,
-            workspace_dir=payload.workspace_dir,
-            base_image=safe_image,
-            command=payload.command,
-            timeout_seconds=timeout,
-            memory_mb=memory,
-            deps_dir=payload.deps_dir,
-            env_vars=payload.env_vars or None,
-            runtime=effective_runtime,
-            seccomp_profile=seccomp_profile or "",
-        )
+    trace_carrier: dict[str, str] = {}
+    if traceparent:
+        trace_carrier["traceparent"] = traceparent
+    if tracestate:
+        trace_carrier["tracestate"] = tracestate
+    with start_linked_span(
+        "sandbox.execute",
+        carrier=trace_carrier,
+        attributes={"sandbox.image": safe_image},
+    ):
+        async with _get_execution_semaphore():
+            result = await run_in_sandbox_local(
+                docker_bin=docker_bin,
+                workspace_dir=payload.workspace_dir,
+                base_image=safe_image,
+                command=payload.command,
+                timeout_seconds=timeout,
+                memory_mb=memory,
+                deps_dir=payload.deps_dir,
+                env_vars=payload.env_vars or None,
+                runtime=effective_runtime,
+                seccomp_profile=seccomp_profile or "",
+            )
     record_warm_image(safe_image)
     return result_to_payload(result)
+
+
+configure_tracing(app, service_name="sandbox-runner", instrument_httpx=False)

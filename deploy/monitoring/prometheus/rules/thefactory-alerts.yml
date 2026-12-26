@@ -183,6 +183,56 @@ groups:
           description: Audit worker p99 task latency is above 10s for agent {{ $labels.agent_id }}.
           runbook: docs/OPERATIONS_RUNBOOK.md
 
+      - alert: ApiGatewayErrorBudgetBurnMultiWindowFast
+        expr: ((sum(rate(api_gateway_http_requests_total{status_code=~"5.."}[5m])) / clamp_min(sum(rate(api_gateway_http_requests_total[5m])), 0.001)) > 0.0144) and ((sum(rate(api_gateway_http_requests_total{status_code=~"5.."}[1h])) / clamp_min(sum(rate(api_gateway_http_requests_total[1h])), 0.001)) > 0.0144)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: API gateway fast multi-window error budget burn
+          description: API gateway 5xx burn rate exceeded 14.4x over both 5m and 1h windows (Google SRE multi-window fast burn).
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: ApiGatewayErrorBudgetBurnMultiWindowSlow
+        expr: ((sum(rate(api_gateway_http_requests_total{status_code=~"5.."}[30m])) / clamp_min(sum(rate(api_gateway_http_requests_total[30m])), 0.001)) > 0.006) and ((sum(rate(api_gateway_http_requests_total{status_code=~"5.."}[6h])) / clamp_min(sum(rate(api_gateway_http_requests_total[6h])), 0.001)) > 0.006)
+        for: 15m
+        labels:
+          severity: high
+        annotations:
+          summary: API gateway slow multi-window error budget burn
+          description: API gateway 5xx burn rate exceeded 6x over both 30m and 6h windows (Google SRE multi-window slow burn).
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: ApiGatewayLatencyP95SloBreach
+        expr: histogram_quantile(0.95, sum by (le) (rate(api_gateway_http_request_duration_seconds_bucket[5m]))) > 2.0
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: API gateway p95 latency breached 2.0s SLO
+          description: API gateway p95 HTTP request latency has exceeded 2.0s for 5 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: OrchestratorLatencyP95SloBreach
+        expr: histogram_quantile(0.95, sum by (le) (rate(orchestrator_http_request_duration_seconds_bucket[5m]))) > 2.0
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: Orchestrator p95 latency breached 2.0s SLO
+          description: Orchestrator p95 HTTP request latency has exceeded 2.0s for 5 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: AuthFailureSpikeHigh
+        expr: sum(rate(factory_auth_failures_total[5m])) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Authentication failure rate spike detected
+          description: API gateway authentication failures exceeded 1.0 req/s over 5 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
   - name: thefactory-mission-lifecycle
     rules:
       - alert: MissionStuckInRunning

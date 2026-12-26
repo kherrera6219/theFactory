@@ -15,10 +15,45 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from typing import Any
 
+from shared_runtime.tracing import extract_trace_headers, inject_trace_headers
+
 LOGGER = logging.getLogger(__name__)
+_TRACE_HEADER_NAMES: frozenset[str] = frozenset({"traceparent", "tracestate"})
+
+
+def _decode_stream_text(value: Any) -> str | None:
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def inject_stream_trace_fields(
+    fields: dict[str, str],
+    *,
+    fallback_traceparent: str | None = None,
+) -> dict[str, str]:
+    """Return a copy of stream ``fields`` enriched with W3C Trace Context headers."""
+    return inject_trace_headers(dict(fields), fallback_traceparent=fallback_traceparent)
+
+
+def extract_stream_trace_carrier(fields: Mapping[Any, Any] | None) -> dict[str, str]:
+    """Decode Redis Stream ``bytes``/``str`` fields and extract W3C trace headers."""
+    if not isinstance(fields, Mapping):
+        return {}
+    normalized: dict[str, str] = {}
+    for raw_key, raw_value in fields.items():
+        key = _decode_stream_text(raw_key)
+        if key is None or key.lower() not in _TRACE_HEADER_NAMES:
+            continue
+        value = _decode_stream_text(raw_value)
+        if value is not None:
+            normalized[key] = value
+    return extract_trace_headers(normalized)
 
 
 def compute_backoff_with_jitter(

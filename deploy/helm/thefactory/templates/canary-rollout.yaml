@@ -1,0 +1,149 @@
+{{- if .Values.progressiveDelivery.canary.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "thefactory.fullname" . }}-api-gateway-canary
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api-gateway
+spec:
+  metrics:
+    - name: http-5xx-error-ratio
+      interval: 1m
+      successCondition: result[0] < 0.01
+      failureLimit: 2
+      provider:
+        prometheus:
+          address: {{ .Values.progressiveDelivery.canary.prometheusAddress | quote }}
+          query: |
+            sum(rate(api_gateway_http_requests_total{status_code=~"5.."}[2m])) / clamp_min(sum(rate(api_gateway_http_requests_total[2m])), 0.001)
+    - name: http-latency-p95
+      interval: 1m
+      successCondition: result[0] < 2.0
+      failureLimit: 2
+      provider:
+        prometheus:
+          address: {{ .Values.progressiveDelivery.canary.prometheusAddress | quote }}
+          query: |
+            histogram_quantile(0.95, sum(rate(api_gateway_http_request_duration_seconds_bucket[2m])) by (le))
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "thefactory.fullname" . }}-api-gateway-rollout
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api-gateway
+spec:
+  replicas: {{ .Values.apiGateway.replicaCount }}
+  revisionHistoryLimit: 3
+  strategy:
+    canary:
+      maxSurge: {{ .Values.progressiveDelivery.canary.maxSurge | quote }}
+      maxUnavailable: {{ .Values.progressiveDelivery.canary.maxUnavailable }}
+      analysis:
+        templates:
+          - templateName: {{ include "thefactory.fullname" . }}-api-gateway-canary
+        startingStep: 1
+      steps:
+        {{- toYaml .Values.progressiveDelivery.canary.steps | nindent 8 }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api-gateway
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api-gateway
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.apiGateway.uid }}
+        runAsGroup: {{ .Values.apiGateway.uid }}
+        fsGroup: {{ .Values.apiGateway.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api-gateway
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.apiGateway.imageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.apiGateway.port }}
+              protocol: TCP
+          env:
+            - name: ORCHESTRATOR_URL
+              value: http://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
+            {{- range $key, $val := .Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- range $key, $val := .Values.apiGateway.env }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- if .Values.mtls.enabled }}
+            - name: INTERNAL_MTLS_ENABLED
+              value: "true"
+            - name: INTERNAL_MTLS_CA_CERT
+              value: {{ printf "%s/ca.crt" .Values.mtls.mountPath | quote }}
+            - name: INTERNAL_MTLS_CLIENT_CERT
+              value: {{ printf "%s/client.crt" .Values.mtls.mountPath | quote }}
+            - name: INTERNAL_MTLS_CLIENT_KEY
+              value: {{ printf "%s/client.key" .Values.mtls.mountPath | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.mtls.enabled }}
+            - name: internal-mtls
+              mountPath: {{ .Values.mtls.mountPath }}
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.apiGateway.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.mtls.enabled }}
+        - name: internal-mtls
+          secret:
+            secretName: {{ .Values.mtls.existingSecretName }}
+            optional: false
+            defaultMode: 0440
+        {{- end }}
+{{- end }}

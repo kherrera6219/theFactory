@@ -13,6 +13,63 @@ imagePullSecrets: []
 
 existingSecretName: thefactory-runtime-secrets
 
+externalSecrets:
+  enabled: false
+  refreshInterval: "1h"
+  secretStoreRef:
+    name: vault-backend
+    kind: ClusterSecretStore
+  remoteKeys:
+    - secretKey: POSTGRES_URL
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: POSTGRES_URL
+    - secretKey: REDIS_URL
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: REDIS_URL
+    - secretKey: INTERNAL_SERVICE_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: INTERNAL_SERVICE_API_KEY
+    - secretKey: ORCHESTRATOR_ADMIN_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: ORCHESTRATOR_ADMIN_API_KEY
+    - secretKey: OBJECT_STORAGE_ACCESS_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: OBJECT_STORAGE_ACCESS_KEY
+    - secretKey: OBJECT_STORAGE_SECRET_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: OBJECT_STORAGE_SECRET_KEY
+    - secretKey: QDRANT_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: QDRANT_API_KEY
+    - secretKey: MILVUS_TOKEN
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: MILVUS_TOKEN
+
+progressiveDelivery:
+  canary:
+    enabled: false
+    maxSurge: "25%"
+    maxUnavailable: 0
+    steps:
+      - setWeight: 10
+      - pause:
+          duration: "2m"
+      - setWeight: 25
+      - pause:
+          duration: "5m"
+      - setWeight: 50
+      - pause:
+          duration: "5m"
+    prometheusAddress: "http://prometheus:9090"
+
 mtls:
   enabled: true
   existingSecretName: thefactory-internal-mtls

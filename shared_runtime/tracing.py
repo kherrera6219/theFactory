@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+_MAX_TRACESTATE_LENGTH = 512
+_ZERO_TRACE_ID = "0" * 32
+_ZERO_SPAN_ID = "0" * 16
 
 
 def _enabled() -> bool:
@@ -117,6 +124,137 @@ def current_span_id() -> str | None:
     return f"{span_id:016x}"
 
 
+def parse_traceparent(value: str | None) -> tuple[str, str, str] | None:
+    """Parse and validate a W3C v00 ``traceparent`` header.
+
+    Returns ``(trace_id, parent_span_id, trace_flags)`` when valid, or ``None``
+    when missing, malformed, using an invalid version (e.g. ``ff``), or
+    containing an all-zero trace or parent-span identifier.
+    """
+    if not isinstance(value, str):
+        return None
+    match = _TRACEPARENT_RE.match(value.strip())
+    if match is None:
+        return None
+    trace_id, parent_span_id, trace_flags = match.groups()
+    if trace_id == _ZERO_TRACE_ID or parent_span_id == _ZERO_SPAN_ID:
+        return None
+    return trace_id, parent_span_id, trace_flags
+
+
+def is_valid_traceparent(value: str | None) -> bool:
+    """Return ``True`` if ``value`` is a valid W3C v00 ``traceparent`` header."""
+    return parse_traceparent(value) is not None
+
+
+def _normalize_tracestate(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned or any(ch in cleaned for ch in ("\r", "\n", "\x00")):
+        return None
+    return cleaned[:_MAX_TRACESTATE_LENGTH]
+
+
+def extract_trace_headers(carrier: Mapping[str, Any] | None) -> dict[str, str]:
+    """Extract validated W3C ``traceparent`` and bounded ``tracestate`` headers.
+
+    Lookup is case-insensitive. ``tracestate`` is capped at 512 characters and
+    only emitted alongside a valid ``traceparent``.
+    """
+    if not isinstance(carrier, Mapping):
+        return {}
+    raw_traceparent: Any = None
+    raw_tracestate: Any = None
+    for key, value in carrier.items():
+        if not isinstance(key, str):
+            continue
+        lowered = key.lower()
+        if lowered == "traceparent" and raw_traceparent is None:
+            raw_traceparent = value
+        elif lowered == "tracestate" and raw_tracestate is None:
+            raw_tracestate = value
+    if not isinstance(raw_traceparent, str) or not is_valid_traceparent(raw_traceparent):
+        return {}
+    extracted: dict[str, str] = {"traceparent": raw_traceparent.strip()}
+    tracestate = _normalize_tracestate(raw_tracestate)
+    if tracestate is not None:
+        extracted["tracestate"] = tracestate
+    return extracted
+
+
+def _has_valid_traceparent(carrier: Mapping[str, str]) -> bool:
+    for key, value in carrier.items():
+        if key.lower() == "traceparent" and is_valid_traceparent(value):
+            return True
+    return False
+
+
+def inject_trace_headers(
+    carrier: dict[str, str] | None = None,
+    *,
+    fallback_traceparent: str | None = None,
+) -> dict[str, str]:
+    """Inject W3C Trace Context headers using OpenTelemetry or a validated fallback."""
+    target: dict[str, str] = carrier if carrier is not None else {}
+    try:
+        from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+        TraceContextTextMapPropagator().inject(target)
+    except Exception as exc:
+        LOGGER.debug("otel trace context inject unavailable: %s", exc)
+    if (
+        not _has_valid_traceparent(target)
+        and isinstance(fallback_traceparent, str)
+        and is_valid_traceparent(fallback_traceparent)
+    ):
+        target["traceparent"] = fallback_traceparent.strip()
+    return target
+
+
+def _enter_linked_otel_span(
+    name: str,
+    extracted: dict[str, str],
+    attributes: Mapping[str, Any] | None,
+) -> Any | None:
+    try:
+        from opentelemetry import trace
+        from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+        parent_ctx = TraceContextTextMapPropagator().extract(extracted) if extracted else None
+        tracer = trace.get_tracer(__name__)
+        span_attrs = dict(attributes) if attributes else None
+        return tracer.start_as_current_span(
+            name,
+            context=parent_ctx,
+            attributes=span_attrs,
+        )
+    except Exception as exc:
+        LOGGER.debug("otel linked span skipped for %s: %s", name, exc)
+        return None
+
+
+@contextmanager
+def start_linked_span(
+    name: str,
+    *,
+    carrier: Mapping[str, Any] | None = None,
+    attributes: Mapping[str, Any] | None = None,
+) -> Iterator[Any]:
+    """Start an OTel span linked to the W3C context extracted from ``carrier``.
+
+    Yields ``None`` cleanly when OpenTelemetry is unavailable or span creation
+    cannot be initialized.
+    """
+    extracted = extract_trace_headers(carrier)
+    span_cm = _enter_linked_otel_span(name, extracted, attributes)
+    if span_cm is None:
+        yield None
+        return
+    with span_cm as span:
+        yield span
+
+
 __all__ = [
     "LOGGER",
     "TRUTHY_VALUES",
@@ -125,4 +263,9 @@ __all__ = [
     "configure_tracing",
     "current_span_id",
     "current_trace_id",
+    "extract_trace_headers",
+    "inject_trace_headers",
+    "is_valid_traceparent",
+    "parse_traceparent",
+    "start_linked_span",
 ]
