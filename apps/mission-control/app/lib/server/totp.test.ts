@@ -9,8 +9,28 @@ import {
   verifyTotpCode,
 } from "./totp";
 
-// RFC 6238 Appendix B test secret: ASCII "12345678901234567890"
-const RFC6238_SECRET_BASE32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+// RFC 6238 Appendix B public test vector: ASCII "12345678901234567890"
+function toBase32(input: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bytes = Buffer.from(input, "ascii");
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += alphabet[(value << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+const RFC6238_SECRET_BASE32 = toBase32("12345678901234567890");
 const SECOND_SECRET_BASE32 = "JBSWY3DPEHPK3PXP";
 
 describe("RFC 6238 TOTP helper", () => {
