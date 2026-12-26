@@ -663,12 +663,13 @@ def _run_locked_metadata_txn(
     mission_id: str,
     updater: Any,
 ) -> MissionRecord | None:
-    from .storage_core import postgres_statement_timeout_ms
+    from .storage_core import postgres_lock_timeout_ms, postgres_statement_timeout_ms
 
     with conn.cursor() as cur:
         cur.execute(
-            "SET LOCAL statement_timeout = %s",
-            (str(postgres_statement_timeout_ms()),),
+            "SELECT set_config('statement_timeout', %s, true), "
+            "set_config('lock_timeout', %s, true)",
+            (str(postgres_statement_timeout_ms()), str(postgres_lock_timeout_ms())),
         )
         cur.execute(LOCKED_FETCH_MISSION_SQL, (mission_id,))
         row = cur.fetchone()

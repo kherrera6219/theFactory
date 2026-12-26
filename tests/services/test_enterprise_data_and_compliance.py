@@ -207,6 +207,7 @@ def test_storage_core_pool_timeouts_and_thread_safe_init(monkeypatch: pytest.Mon
         def close(self) -> None:
             return None
 
+    monkeypatch.delenv("DB_POOL_STARTUP_OPTIONS", raising=False)
     monkeypatch.setattr(storage_core, "ConnectionPool", _FakePool)
     settings = _make_settings()
     results: list[Any] = []
@@ -223,8 +224,30 @@ def test_storage_core_pool_timeouts_and_thread_safe_init(monkeypatch: pytest.Mon
 
     assert created == 1
     assert len({id(r) for r in results}) == 1
-    assert "statement_timeout=22000" in captured[0]["kwargs"]["options"]
-    assert "lock_timeout=4500" in captured[0]["kwargs"]["options"]
+    # Default pool kwargs must remain PgBouncer transaction-mode compatible.
+    assert captured[0]["kwargs"] == {"connect_timeout": 10}
+    assert "options" not in captured[0]["kwargs"]
+
+    # Explicit opt-in for direct-to-PostgreSQL pools restores startup options.
+    storage_core.close_connection_pool()
+    monkeypatch.setenv("DB_POOL_STARTUP_OPTIONS", "true")
+    storage_core.init_connection_pool(settings)
+    assert "statement_timeout=22000" in captured[-1]["kwargs"]["options"]
+    assert "lock_timeout=4500" in captured[-1]["kwargs"]["options"]
+
+    # Direct migration connections bypass PgBouncer and always apply startup options.
+    direct_kwargs: dict[str, Any] = {}
+
+    class _FakePsycopg:
+        @staticmethod
+        def connect(_url: str, **kwargs: Any) -> str:
+            direct_kwargs.update(kwargs)
+            return "direct-conn"
+
+    monkeypatch.setattr(storage_core, "psycopg", _FakePsycopg())
+    assert storage_core.db_connect(settings) == "direct-conn"
+    assert "statement_timeout=22000" in direct_kwargs["options"]
+    assert "lock_timeout=4500" in direct_kwargs["options"]
     storage_core.close_connection_pool()
 
 
@@ -245,6 +268,13 @@ def test_storage_missions_locked_update_uses_shared_pool(monkeypatch: pytest.Mon
     assert out is not None
     assert out.metadata == {"a": 2}
     assert conn.txn_entered == 1
+    executed_queries = [q for q, _ in cur.executed]
+    assert any(
+        "set_config('statement_timeout', %s, true)" in q
+        and "set_config('lock_timeout', %s, true)" in q
+        for q in executed_queries
+    )
+    assert not any("SET LOCAL" in q for q in executed_queries)
 
 
 def test_insert_mission_event_skips_fetch_when_started_at_given(

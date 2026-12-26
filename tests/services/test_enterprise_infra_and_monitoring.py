@@ -162,6 +162,7 @@ def test_redis_and_postgres_production_configs() -> None:
         "effective_cache_size = '2GB'",
         "max_connections = 200",
         "statement_timeout = '30s'",
+        "lock_timeout = '10s'",
         "idle_in_transaction_session_timeout = '60s'",
         "wal_level = replica",
     )

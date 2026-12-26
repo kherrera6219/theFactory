@@ -95,6 +95,26 @@ def db_connect(settings: Settings) -> Any:
     )
 
 
+def _pool_connection_kwargs() -> dict[str, Any]:
+    """Build psycopg pool connection kwargs that remain PgBouncer-compatible.
+
+    PgBouncer (transaction mode) rejects libpq startup ``options`` such as
+    ``-c statement_timeout=...``. Server-side timeouts are enforced via
+    ``deploy/postgres/postgresql.conf`` and transaction-local ``set_config()``
+    calls. Operators pointing the pool directly at PostgreSQL may opt in via
+    ``DB_POOL_STARTUP_OPTIONS=true``.
+    """
+    kwargs: dict[str, Any] = {"connect_timeout": 10}
+    if os.getenv("DB_POOL_STARTUP_OPTIONS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        kwargs["options"] = postgres_connection_options()
+    return kwargs
+
+
 def init_connection_pool(settings: Settings) -> ConnectionPool:
     """Initialize the module-level connection pool (thread-safe, idempotent).
 
@@ -123,10 +143,7 @@ def init_connection_pool(settings: Settings) -> ConnectionPool:
             max_size=settings.db_pool_max_size,
             max_waiting=20,
             timeout=30,
-            kwargs={
-                "connect_timeout": 10,
-                "options": postgres_connection_options(),
-            },
+            kwargs=_pool_connection_kwargs(),
             configure=_configure,
             open=True,
         )
