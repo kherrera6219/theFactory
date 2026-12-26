@@ -162,7 +162,9 @@ def test_phase1_architect_and_independent_validator_stale_digest() -> None:
         previous_validation=report_v1,
     )
     assert report_v2["stale_evidence_invalidated"] is True
-    assert report_v2["verdict"] == "PASS"
+    # Keyword matches and a global pass cannot attest to either feature.
+    assert report_v2["verdict"] == "WARN"
+    assert report_v2["verified_count"] == 0
 
 
 def test_phase2_database_migration_and_platform_routing() -> None:
@@ -423,7 +425,7 @@ def test_support_delta_verdicts_isolated_from_edcp_pod_audit_gate(
     from orchestrator import storage as storage_mod
 
     fake_settings = SimpleNamespace(event_driven_control_plane_enabled=True)
-    monkeypatch.setattr(main_mod.app.state, "settings", fake_settings)
+    monkeypatch.setattr(main_mod.app, "state", SimpleNamespace(settings=fake_settings))
     saved_meta: dict[str, object] = {
         main_mod.DELTA_AUDIT_GATE_KEY: {"audit_result": "pass", "passed": True}
     }

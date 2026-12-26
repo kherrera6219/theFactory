@@ -1837,11 +1837,11 @@ def test_expanded_roles_execution_branches() -> None:
     assert report["stale_evidence_invalidated"] is True
     assert report["verdict"] == "FAIL"
 
-    # Build stubbed & failed branches
-    assert er._evaluate_build_requirement({}, True, True, 0.5, "abc")[0] == "unverified"
-    assert er._evaluate_build_requirement({"passed": False}, False, False, 0.5, "abc")[0] == "failed"
-    assert er._evaluate_test_requirement({"passed": True}, True, "build", False, "t", 0.5, 0.5, "abc")[0] == "unverified"
-    assert er._evaluate_default_requirement("x", 0.6, False, True, "abc")[0] == "unverified"
+    # Generic gate results may flag failures, but never prove individual rows.
+    assert [row["status"] for row in report["matrix"]] == [
+        "unverified", "failed", "unverified", "unverified", "unverified",
+    ]
+    assert report["verified_count"] == 0
 
     # All post-build verification roles
     post = er.run_postbuild_verification_roles(

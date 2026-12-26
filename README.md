@@ -6,7 +6,7 @@
 
 Start with a request or import an existing repository. Agree on the scope, choose a provider and inspect the proposed changes, live verification evidence and delivery receipts before accepting delivery.
 
-[![Release](https://img.shields.io/badge/release-v2.9.0-7c3aed)](CHANGELOG.md)
+[![Source version](https://img.shields.io/badge/release-v2.9.0-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
 [![Security](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml)
 [![Coverage](https://img.shields.io/badge/coverage%20gate-80%25%2B-2563eb)](docs/TESTING_QUALITY_GATES.md)
@@ -17,7 +17,7 @@ Start with a request or import an existing repository. Agree on the scope, choos
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000)](apps/mission-control/package.json)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 
-**[Download Windows Installer (v2.9.0)](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Architecture atlas](docs/atlas/index.html)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
+**[Windows installer and checksums](https://github.com/kherrera6219/theFactory/releases/latest)** · **[Master index](docs/MASTER_INDEX.md)** · **[Architecture atlas](docs/atlas/index.html)** · **[Install](docs/setup/README.md)** · **[First mission](docs/user/GETTING_STARTED.md)** · **[Implementation status](docs/IMPLEMENTATION_STATUS.md)**
 
 **[Quick Start](#quick-start)** · **[What's New](#whats-new-in-v290)** · **[Benchmarks](#benchmarks-and-verification)** · **[Knowledge Lake](#governed-knowledge-lake--500-playbook-library)** · **[Architecture](#architecture--execution-pipeline)** · **[70 roles](#the-70-agent-fleet--4-tier-model-routing)** · **[20 Languages](#20-languages--sandbox-security)** · **[Mission Control](#mission-control-operator-console)** · **[Security](#enterprise-security-resilience--topologies)** · **[Docs](#documentation-index)**
 
@@ -78,12 +78,14 @@ The Windows desktop app manages a local Docker stack. Selected source, attachmen
 
 Treat `ADVISORY`, `DRY_RUN`, `SKIPPED` and `NOT_EXECUTED` separately from `PASS`. A successful check applies to the named files, inputs and environment.
 
+**Reading a requirement receipt.** A Verified row identifies a passing assertion for that requirement on the tested revision. A successful build can still have unverified requirements. Review those separately before accepting delivery. See [mission checks](docs/MISSION_FLOW_V2.md#fusion-and-completion-checks).
+
 ## Quick Start
 
 ### Option A — Windows Desktop App (Recommended)
 
-1. Start Docker Desktop with Linux containers. Download `theFactory-MissionControl-Setup-2.9.0.exe` (`~191 MB` slim standalone bundle) and `SHA256SUMS.txt` from [GitHub Releases (v2.9.0)](https://github.com/kherrera6219/theFactory/releases/latest), or build from source with the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
-2. Run `theFactory-MissionControl-Setup-2.9.0.exe` (defaults to a per-user install under `%LOCALAPPDATA%\Programs\theFactory Mission Control`) and complete first-run setup with an approved provider key. Because this build is not Authenticode-signed by a public CA, Windows SmartScreen may show **More info → Run anyway**; verify the SHA-256 checksum against `SHA256SUMS.txt` first.
+1. Start Docker Desktop with Linux containers. Open [GitHub Releases](https://github.com/kherrera6219/theFactory/releases/latest) and check the published tag. The badge above tracks the source version. To run changes that have not shipped in an installer, use the [Windows build guide](docs/setup/06-windows-desktop-build-and-install.md).
+2. Download the matching `theFactory-MissionControl-Setup-<version>.exe` and `SHA256SUMS.txt` from the same release. Verify the installer checksum before opening it. Complete first-run setup with an approved provider key.
 3. On launch, the desktop app encrypts `MISSION_CONTROL_ADMIN_KEY` via OS `safeStorage` (Windows DPAPI) alongside your AES-256-GCM `vault.json` and exposes an **opt-in, read-only release update check** (GitHub Releases only; zero background auto-downloads or auto-installs).
 4. In **Settings**, verify the provider and any slot overrides. Open **Chat** and follow the [first mission example](docs/user/GETTING_STARTED.md).
 5. **Uninstalling:** Use the **Uninstall theFactory Mission Control** shortcut on your Desktop, run `Uninstall theFactory Mission Control.exe` in the install folder, or open Windows **Settings → Apps → Installed apps** (with an option to keep or remove your local app data and vault).

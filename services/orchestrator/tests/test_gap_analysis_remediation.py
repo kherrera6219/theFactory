@@ -348,8 +348,9 @@ def test_iter_output_files_falls_back_to_generated_code_and_pascalcase_tests() -
         },
         runtime_qc_report={"passed": True, "verified_scope_detail": "tests"},
     )
-    assert report["verdict"] == "PASS"
-    assert report["verified_count"] == 1
+    # Discovering a test method in the bundle is not execution evidence.
+    assert report["verdict"] == "WARN"
+    assert report["verified_count"] == 0
 
 
 def test_codegen_stable_prefix_is_identical_across_slices_with_imported_source() -> None:

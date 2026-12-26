@@ -41,6 +41,7 @@ from .phases_runtime import (
     _prepare_fusion,
     _prepare_runtime_qc,
 )
+from .runtime_gap import gap_blocks
 from .transitions import (
     V2_TRANSITIONS,
 )
@@ -276,6 +277,15 @@ def _build_runtime_qc_block_details(
             ),
             "verdict": sec_rep.get("verdict") or "FAIL",
             "high_critical_count": sec_rep.get("high_critical_count", 0),
+            "qc_verdict": runtime_qc_report.get("verdict"),
+        }, False
+    if gap_blocks(qc_metadata):
+        gap = _dict_or_empty(qc_metadata.get("gap_analysis_report"))
+        return {
+            "gate": "gap_analysis",
+            "reason": gap.get("summary") or "Post-build gap analysis could not verify this revision",
+            "verdict": gap.get("verdict") or "ERROR",
+            "blocking_count": _dict_or_empty(gap.get("counts")).get("blocking", 0),
             "qc_verdict": runtime_qc_report.get("verdict"),
         }, False
     if qc_metadata.get("requirement_validation_blocked") is True:

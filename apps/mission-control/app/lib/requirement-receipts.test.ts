@@ -29,14 +29,37 @@ function makeMission(overrides: Partial<MissionRecord> = {}): MissionRecord {
   };
 }
 
+const digest = "a".repeat(64);
+const matchingRow = {
+  requirement: "Reject duplicate externalRef on append",
+  status: "verified",
+  evidence_sources: ["assertion:test_reject_duplicate"],
+  artifact_digest: digest,
+};
+
+function withChecks(matrix: unknown, overrides: Record<string, unknown> = {}): MissionRecord {
+  return makeMission({
+    metadata: {
+      ...makeMission().metadata,
+      requirement_validation_report: {
+        mission_id: "mission-receipt-1",
+        artifact_digest: digest,
+        matrix,
+        ...overrides,
+      },
+    },
+  });
+}
+
 describe("buildRequirementReceipts", () => {
-  it("marks acceptance & functional criteria verified for COMPLETE missions with passing QC", () => {
+  it("keeps passing mission gates separate from requirement proof", () => {
     const mission = makeMission();
     const trace = {
       mission_id: "mission-receipt-1",
       routing_enforced: true,
       logicnode_count: 1,
       events: [],
+      delivery_summary: { criteria_met: [matchingRow.requirement], criteria_unmet: [] },
       runtime_qc_report: {
         verdict: "PASS",
         passed: true,
@@ -81,7 +104,93 @@ describe("buildRequirementReceipts", () => {
     expect(summary.gates.preservation.tone).toBe("healthy");
     expect(summary.gates.behavioural.tone).toBe("healthy");
     expect(summary.items).toHaveLength(2);
-    expect(summary.items.every((item) => item.status === "verified")).toBe(true);
+    expect(summary.items.every((item) => item.status === "unverified")).toBe(true);
+  });
+
+  it("credits only the exact requirement with a passing assertion on this revision", () => {
+    const mission = withChecks([matchingRow], { stale_evidence_invalidated: true });
+    const receipts = buildRequirementReceipts(mission, null);
+    expect(receipts.items.map((item) => item.status)).toEqual(["verified", "unverified"]);
+    expect(receipts.items[0].evidence).toContain("test_reject_duplicate");
+    expect(receipts.items[1].evidence).toContain("No passing assertion");
+
+    const pending = buildRequirementReceipts({ ...mission, state: "RUNNING" }, null);
+    expect(pending.items[0].status).toBe("unverified");
+    expect(pending.items[0].evidence).toContain("Awaiting mission completion");
+  });
+
+  it.each([
+    { requirement: matchingRow.requirement.toLowerCase() },
+    { artifact_digest: "b".repeat(64) },
+    { artifact_digest: undefined },
+    { status: "unverified" },
+    { evidence_sources: ["impl_coverage(95%):abcd", "runtime_qc:abcd"] },
+    { evidence_sources: ["assertion:   "] },
+    { evidence_sources: [123, null, "test_duplicate"] },
+    { evidence_sources: "assertion:test_duplicate" },
+  ])("rejects unsupported or mismatched evidence %j", (patch) => {
+    const mission = withChecks([null, { ...matchingRow, ...patch }]);
+    expect(buildRequirementReceipts(mission, null).items[0].status).toBe("unverified");
+  });
+
+  it("ignores an absent digest, a malformed matrix, or a report for another mission", () => {
+    for (const mission of [
+      withChecks([matchingRow], { artifact_digest: undefined }),
+      withChecks([{ ...matchingRow, artifact_digest: "  " }], { artifact_digest: "  " }),
+      withChecks([matchingRow], { mission_id: "other-mission" }),
+      withChecks({ row: matchingRow }),
+    ]) {
+      expect(buildRequirementReceipts(mission, null).items[0].status).toBe("unverified");
+    }
+    expect(buildRequirementReceipts(null, null).items).toEqual([]);
+  });
+
+  it("never lets a passing row override contradictory evidence", () => {
+    for (const status of ["failed", "unverified"]) {
+      const contrary = { ...matchingRow, status };
+      for (const rows of [[matchingRow, contrary], [contrary, matchingRow]]) {
+        const receipts = buildRequirementReceipts(withChecks(rows), null);
+        expect(receipts.items[0].status).toBe(status);
+      }
+    }
+    const trace = {
+      delivery_summary: { criteria_unmet: [matchingRow.requirement] },
+    } as unknown as MissionChainTrace;
+    expect(buildRequirementReceipts(withChecks([matchingRow]), trace).items[0].status).toBe("failed");
+  });
+
+  it("cannot verify an assertion from a dry run", () => {
+    const trace = { runtime_qc_report: { verdict: "DRY_RUN" } } as unknown as MissionChainTrace;
+    const receipts = buildRequirementReceipts(withChecks([matchingRow]), trace);
+    expect(receipts.items[0].status).toBe("unverified");
+  });
+
+  it("preserves a failed comparison even when its summary claims success", () => {
+    const trace = {
+      equivalence_report: {
+        behavioural_evidence_state: "verified",
+        behavioural: { status: "FAILED" },
+        behavioural_enforcement_enabled: false,
+      },
+    } as unknown as MissionChainTrace;
+    const summary = buildRequirementReceipts(withChecks([matchingRow]), trace);
+    expect(summary.gates.behavioural.label).toBe("Advisory (Failed)");
+    expect(summary.items[0].status).toBe("unverified");
+  });
+
+  it("preserves failure and blocked gate precedence over a passing assertion", () => {
+    const mission = withChecks([matchingRow]);
+    const blocked = makeMission({
+      state: "VERIFIED",
+      metadata: { ...mission.metadata, last_chain_event_type: "MISSION_COMPLETION_BLOCKED" },
+    });
+    expect(buildRequirementReceipts(blocked, null).items[0].status).toBe("blocked");
+    const regressed = makeMission({
+      metadata: { ...mission.metadata, preservation_report: { verdict: "REGRESSED" } },
+    });
+    expect(buildRequirementReceipts(regressed, null).items[0].status).toBe("failed");
+    const failed = makeMission({ state: "FAILED", metadata: mission.metadata });
+    expect(buildRequirementReceipts(failed, null).items[0].status).toBe("failed");
   });
 
   it("extracts gap analysis, web error sweep, and non-UI entrypoint sweep summaries", () => {
@@ -232,7 +341,7 @@ describe("buildRequirementReceipts", () => {
     expect(summary.gates.preservation.label).toBe("Preserved");
     expect(summary.gates.behavioural.tone).toBe("healthy");
     expect(summary.gates.behavioural.label).toBe("Contract Passed");
-    expect(summary.items.every((item) => item.status === "verified")).toBe(true);
+    expect(summary.items.every((item) => item.status === "unverified")).toBe(true);
   });
 
   it("treats unenforced behavioural failure as advisory on COMPLETE builds and critical when enforced", () => {
@@ -279,7 +388,13 @@ describe("buildRequirementReceipts", () => {
     const advisory = buildRequirementReceipts(advisoryMission, null);
     expect(advisory.gates.behavioural.label).toBe("Advisory (Failed)");
     expect(advisory.gates.behavioural.tone).toBe("warning");
-    expect(advisory.items.every((item) => item.status === "verified")).toBe(true);
+    expect(advisory.items.every((item) => item.status === "unverified")).toBe(true);
+    const withAssertion = makeMission({
+      metadata: { ...withChecks([matchingRow]).metadata, ...advisoryMission.metadata },
+    });
+    const warned = buildRequirementReceipts(withAssertion, null);
+    expect(warned.items[0].status).toBe("unverified");
+    expect(warned.items[0].evidence).toContain("behavioural check failed");
 
     const enforcedMission = makeMission({
       state: "COMPLETE",
