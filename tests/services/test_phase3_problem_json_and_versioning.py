@@ -220,13 +220,13 @@ def test_problem_json_env_default_enables_rfc9457_without_accept_header(
 def test_versioning_headers_and_deprecation_policy() -> None:
     resp_v1 = Response()
     gw_versioning.apply_api_version_headers("/v1/missions", resp_v1)
-    assert resp_v1.headers["API-Version"] == "2.8.0"
+    assert resp_v1.headers["API-Version"] == "2.9.0"
     assert resp_v1.headers["X-API-Major-Version"] == "v1"
     assert "Deprecation" not in resp_v1.headers
 
     resp_v1_root = Response()
     gw_versioning.apply_api_version_headers("/v1", resp_v1_root)
-    assert resp_v1_root.headers["API-Version"] == "2.8.0"
+    assert resp_v1_root.headers["API-Version"] == "2.9.0"
 
     resp_health = Response()
     gw_versioning.apply_api_version_headers("/health", resp_health)
@@ -248,7 +248,7 @@ def test_versioning_headers_and_deprecation_policy() -> None:
         resp_dep,
         deprecated_routes={"/v1/legacy-missions": policy},
     )
-    assert resp_dep.headers["API-Version"] == "2.8.0"
+    assert resp_dep.headers["API-Version"] == "2.9.0"
     assert resp_dep.headers["X-API-Major-Version"] == "v1"
     assert resp_dep.headers["Deprecation"] == "true"
     assert resp_dep.headers["Sunset"] == "Wed, 31 Dec 2027 23:59:59 GMT"
@@ -283,12 +283,12 @@ def test_gateway_middleware_emits_version_headers_on_v1_only(
 
     ok = client.get("/v1/missions")
     assert ok.status_code == 200
-    assert ok.headers["API-Version"] == "2.8.0"
+    assert ok.headers["API-Version"] == "2.9.0"
     assert ok.headers["X-API-Major-Version"] == "v1"
 
     limited = client.get("/v1/missions")
     assert limited.status_code == 429
-    assert limited.headers["API-Version"] == "2.8.0"
+    assert limited.headers["API-Version"] == "2.9.0"
     assert limited.headers["X-API-Major-Version"] == "v1"
 
 

@@ -1,13 +1,24 @@
 # Documentation revision history
 
-Document version: 2026.12.25.10
-Last updated: 2026-12-25
+Document version: 2026.12.26.1
+Last updated: 2026-12-26
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.10** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.9.0** · Documentation **2026.12.26.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.26.1 · Application 2.9.0
+
+Release v2.9.0: Phases 1-6 enterprise hardening, GitHub Security/CodeQL closure, and refreshed documentation
+
+- TF-01-005 · 1.3.0 · theFactory
+- TF-11-006 · 1.2.0 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-12-001 · 1.1.0 · Testing & Quality Gates
+- TF-14-004 · 1.2.0 · Compliance Evidence Mapping
+- TF-25-002 · 1.3.0 · Current Handoff
+- TF-25-003 · 1.3.0 · Changelog
 
 ## 2026.12.25.10 · Application 2.8.0
 

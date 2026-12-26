@@ -1,11 +1,11 @@
 # Compliance Evidence Mapping
 
-Document version: 2026.12.25 (v2.8.0)  
-Last updated: 2026-12-25
+Document version: 2026.12.26 (v2.9.0)  
+Last updated: 2026-12-26
 Status: Canonical  
 Audience: Maintainers, auditors, and compliance reviewers
 
-This mapping links production controls for **v2.8.0** to machine-checkable and document evidence for SOC 2, CMMC, and GDPR-aligned audits.
+This mapping links production controls for **v2.9.0** (Phases 1–6 enterprise hardening, zero-alert CodeQL/Dependabot/Trivy closure across all 7 production service images, and SHA-256 manifest-verified evidence bundles via `scripts/export_compliance_bundle.py`) to machine-checkable and document evidence for SOC 2, CMMC, and GDPR-aligned audits.
 
 | Control Domain | Framework | Control Intent | Evidence Artifact(s) |
 | --- | --- | --- | --- |
@@ -18,7 +18,7 @@ This mapping links production controls for **v2.8.0** to machine-checkable and d
 | Monitoring & Logging | SOC2 CC7 / CMMC AU | Preserve operational observability, structured PII-redacted JSON logs, and alerting | `deploy/monitoring/**`, `shared_runtime/structured_logging.py`, `docs/OBSERVABILITY_STACK.md`, `docs/OPERATIONS_RUNBOOK.md` |
 | Data Integrity & Recovery | SOC2 CC3 / CMMC SI, CP | Block mission completion without execution evidence; support manifest-hashed full-stack backups and DR drills | `services/orchestrator/orchestrator/runtime.py`, `MISSION_COMPLETION_BLOCKED` events, `scripts/backup_full_stack.py`, `scripts/restore_postgres.ps1`, `docs/DEPLOYMENT_DR_PLAYBOOK.md` |
 | Secure Configuration | SOC2 CC5 / CMMC SC | Harden runtime containers, seccomp allowlist, TLS channels, and centralized feature-flag visibility | `deploy/docker-compose.yaml`, `deploy/sandbox-seccomp.json`, `deploy/redis/redis.conf`, `deploy/redis/redis.prod.conf`, `GET /v1/operations/feature-flags` |
-| Development Quality | SOC2 CC1 / CMMC RM | Maintain unit, coverage (`>=80%` module/package floors), OpenAPI sync, mypy, ruff, and WCAG 2.1 AA E2E gates | `Makefile`, `pyproject.toml`, `tests/**`, `scripts/check_coverage_thresholds.py`, `scripts/export_openapi.py --check`, `scripts/validate_documentation.py` |
+| Development Quality | SOC2 CC1 / CMMC RM | Maintain unit, coverage (`>=80%` module/package floors; CI `85/80/85`), AST mutation (`>=80%`), OpenAPI sync/contract, mypy (`293` files), ruff (`C901 <= 10`), Lighthouse CI (`>=95`), and WCAG 2.1 AA E2E gates (`49` tests) | `Makefile`, `pyproject.toml`, `tests/**`, `scripts/check_coverage_thresholds.py`, `scripts/run_mutation_check.py`, `scripts/export_openapi.py --check`, `scripts/validate_documentation.py` |
 | Zero-Trust Auth, Session & Browser Security (Phase 1) | SOC2 CC6 / CMMC AC, SC | Enforce OIDC/JWT + RBAC/ABAC tenant isolation, token/session revocation, TOTP MFA, secret/cert rotation checks, internal mTLS/PgBouncer TLS overlays, and CSP violation reporting | `services/api-gateway/api_gateway/token_revocation.py`, `services/api-gateway/api_gateway/auth_helpers.py`, `services/orchestrator/orchestrator/auth.py`, `apps/mission-control/app/lib/server/totp.ts`, `apps/mission-control/app/api/security/csp-report/route.ts`, `scripts/check_secret_rotation.py`, `deploy/docker-compose.prod.yaml` |
 | Scale, Leases & Disaster Recovery (Phase 2) | SOC2 A1 / CMMC CP | Coordinate multi-replica work via Redis distributed leases with fencing tokens, route read traffic to replicas, share Mission Control state, and automate PITR/DR drills | `shared_runtime/distributed_lock.py`, `services/orchestrator/orchestrator/storage_core.py`, `apps/mission-control/app/lib/server/shared-state-store.ts`, `deploy/postgres/pgbackrest.conf.example`, `deploy/postgres/walg-pitr.env.example`, `scripts/run_dr_drill.py`, `.github/workflows/dr-drill.yml` |
 | API Contracts, Idempotency & Error Consistency (Phase 3) | SOC2 CC8, CC7 / CMMC SI | Standardize RFC 9457 Problem Details, cursor pagination/filtering, universal `Idempotency-Key` middleware, API versioning, and static/fuzz OpenAPI verification | `shared_runtime/http_errors.py`, `shared_runtime/pagination.py`, `services/api-gateway/api_gateway/idempotency.py`, `services/api-gateway/api_gateway/versioning.py`, `docs/API_VERSIONING.md`, `scripts/verify_openapi_contract.py` |

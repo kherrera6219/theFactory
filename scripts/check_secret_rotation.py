@@ -108,10 +108,15 @@ def _evaluate_env_entry(
 
 
 def check_env_file(
-    path: Path, *, max_secret_age_days: int, strict_prod: bool, now: datetime
+    path: Path,
+    *,
+    max_secret_age_days: int = 90,
+    max_age_days: int | None = None,
+    strict_prod: bool,
+    now: datetime,
 ) -> tuple[list[dict[str, str]], int]:
     """Validate secret strength and rotation age for a single .env file."""
-    age_limit_days = int(max_secret_age_days)
+    age_limit_days = int(max_age_days if max_age_days is not None else max_secret_age_days)
     if not path.is_file():
         return ([_finding("env_file_missing", str(path), "Env file does not exist")], 0)
     entries = _parse_env_file(path)
@@ -135,14 +140,14 @@ def _check_single_cert(path: Path, min_cert_days: int, now: datetime) -> tuple[d
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        return (_finding("cert_unreadable", str(path), f"Cannot read cert: {exc}"), True)
+        return (_finding("cert_unreadable", str(path), f"Cannot read cert ({type(exc).__name__})"), True)
     is_key_pem = path.suffix.lower() == ".pem" and "key" in path.name.lower()
     if is_key_pem or (PEM_BEGIN_MARKER in raw and CERT_BEGIN_MARKER not in raw):
         return (None, False)
     try:
         cert = x509.load_pem_x509_certificate(raw)
     except ValueError as exc:
-        return (_finding("cert_unreadable", str(path), f"Invalid certificate: {exc}"), True)
+        return (_finding("cert_unreadable", str(path), f"Invalid certificate ({type(exc).__name__})"), True)
     remaining_days = (cert.not_valid_after_utc - now).total_seconds() / 86400.0
     if remaining_days <= 0:
         return (_finding("cert_expired", str(path), "Certificate has expired"), True)
@@ -186,7 +191,7 @@ def run_checks(
         checked_certs += count
     for env_file in env_files:
         env_findings, count = check_env_file(
-            env_file, max_secret_age_days=age_limit_days, strict_prod=strict_prod, now=current
+            env_file, max_age_days=age_limit_days, strict_prod=strict_prod, now=current
         )
         findings.extend(env_findings)
         checked_entries += count

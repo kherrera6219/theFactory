@@ -173,7 +173,7 @@ def test_allowed_llm_models_matches_current_12_model_4_tier_catalog() -> None:
 def test_openapi_version_tags_and_single_security_header_middleware() -> None:
     gw.app.openapi_schema = None
     schema = gw.app.openapi()
-    assert schema["info"]["version"] == "2.8.0"
+    assert schema["info"]["version"] == "2.9.0"
     assert gw_openapi.openapi_tag_for_path("/v1/knowledge-packs") == "knowledge-packs"
     assert gw_openapi.openapi_tag_for_path("/v1/knowledge-packs/stage") == "knowledge-packs"
     assert gw_openapi.openapi_tag_for_path("/v1/audit/verify") == "audit"

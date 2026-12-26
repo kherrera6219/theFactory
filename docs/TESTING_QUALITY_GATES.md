@@ -1,7 +1,7 @@
 # Testing & Quality Gates
 
-Document version: 2026.10.26
-Last updated: 2026-11-23
+Document version: 2026.12.26
+Last updated: 2026-12-26
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
@@ -13,7 +13,7 @@ Audience: Operators, developers, maintainers, and auditors
 - [Core Module Gates (100%)](#core-module-gates-100)
 - [Frontend Testing](#frontend-testing)
 - [Security & SAST](#security--sast)
-- [Production Audit (22 checks)](#production-audit-22-checks)
+- [Production Audit (23 checks)](#production-audit-23-checks)
 - [Release Promotion Gate](#release-promotion-gate)
 - [Reliability Qualification](#reliability-qualification)
 - [CI Pipeline Overview](#ci-pipeline-overview)
@@ -23,23 +23,22 @@ Audience: Operators, developers, maintainers, and auditors
 ## Test Pyramid
 
 ```
-        ┌─────────────────────┐
-        │   E2E (Playwright)  │  7 journeys — mission lifecycle,
-        │       7 tests       │  operations, vault, builder, intake, errors, a11y
-        └─────────────────────┘
-       ┌───────────────────────────┐
-       │  Integration Tests        │  Live mission flow, Neo4j/SeaweedFS
-       │  (skip-safe when offline) │  disruption recovery
-       └───────────────────────────┘
+        ┌──────────────────────────┐
+        │   E2E (Playwright)       │  49 tests — 18 WCAG 2.1 AA routes,
+        │   + Lighthouse CI >=95   │  open CommandPalette, keyboard/RTL/reduced-motion
+        └──────────────────────────┘
+       ┌──────────────────────────────┐
+       │  Integration, Chaos & Load   │  Live mission flow, Neo4j/SeaweedFS disruption,
+       │  (skip-safe when offline)    │  tests/chaos/, sustained load harness
+       └──────────────────────────────┘
       ┌─────────────────────────────────┐
-      │  Frontend Unit Tests (Vitest)   │  181 tests (28 files) — API routes,
-      │                                 │  API client, vault, Electron, helpers
+      │  Frontend Unit Tests (Vitest)   │  642 tests (94 files) — API routes, hooks,
+      │  94.73% L / 83.92% B            │  Electron modules, i18n, vault, helpers
       └─────────────────────────────────┘
-     ┌───────────────────────────────────────┐
-     │  Backend Unit & Service Tests (pytest) │  Full multi-service suite covering
-     │                                        │  orchestration, routing, auth,
-     │                                        │  data plane, DR scripts, and helpers
-     └───────────────────────────────────────┘
+     ┌────────────────────────────────────────┐
+     │  Backend Unit & Service Tests (pytest) │  3,530 passed, 9 skipped — 93.42% L /
+     │  AST mutation gate >=80% (24/30)       │  82.48% B / 90.81% M (8/8 pkg, 82/82 mod)
+     └────────────────────────────────────────┘
 ```
 
 ---
@@ -98,25 +97,30 @@ npm run test:e2e    # Playwright
 
 ```
 services/ + shared_runtime
-  line coverage     ≥ 80%
-  branch coverage   ≥ 70%
-  mixed line+branch ≥ 80%
+  line coverage     ≥ 85%
+  branch coverage   ≥ 80%
+  mixed line+branch ≥ 85%
+  package floor     ≥ 80% (8/8 packages)
+  module floor      ≥ 80% (82/82 gated modules)
 ```
 
-The mixed number is not the only story: CI prints line and branch separately
-so an 83% mixed score cannot hide 73% branch coverage.
+The mixed number is not the only story: CI prints line, branch, mixed,
+package, and per-module floors separately so a high mixed score cannot hide
+weak branch or package coverage.
 
 Enforced by:
 - `make test` — `pytest --cov-fail-under=80` plus `check_coverage_thresholds.py`
-- `ci.yml` — `Test with Coverage` step (`--line-threshold 80 --branch-threshold 70`)
+- `ci.yml` — `Test with Coverage` step (`--line-threshold 85 --branch-threshold 80 --mixed-threshold 85 --package-threshold 80`)
 
 A red suite invalidates the coverage number. `pytest` must exit 0.
 
-**Latest CI sweep (2026-10-26):** mixed **83.77%**, line **86.68%**,
-branch **74.50%** across **2,225** tests. The checker **fails line <80% even when mixed is above
-80%** (`test_line_floor_fails_when_mixed_still_passes`). Every critical
-file is floored at **at least 80%** (`rqca_agent`, `sow_estimator`, `file_tree`,
-`contract_oracle`, `equivalence_execution`, and `storage_projects` included).
+**Latest `v2.9.0` sweep (2026-12-26):** line **93.42%**, branch **82.48%**,
+mixed **90.81%** across **3,530 passed, 9 skipped** (`3,539` total), with
+**0** production `.py` files below 80%, **8/8** package floors `>= 80%`, and
+**82/82** per-module floors `>= 80%`. Critical-module mutation resistance is
+guarded by the stdlib AST mutation gate (`scripts/run_mutation_check.py`,
+`>= 80%` — **24/30** killed). The checker **fails line <85% or branch <80% even
+when mixed is above 85%** (`test_line_floor_fails_when_mixed_still_passes`).
 
 ### Core Module Gates
 
@@ -126,7 +130,7 @@ The following files are individually gated by `scripts/check_coverage_thresholds
 |------|-----------|
 | `services/orchestrator/orchestrator/protocol.py` | Envelope validation — must be exhaustive |
 | `services/orchestrator/orchestrator/runtime.py` | Mission state machine — maintain a high-confidence baseline on the large runtime surface |
-| `services/orchestrator/orchestrator/agent_personas.py` | 41-agent persona data integrity |
+| `services/orchestrator/orchestrator/agent_personas.py` | 70-agent persona data integrity |
 | `services/orchestrator/orchestrator/agent_integrations.py` | Protocol and LLM assignment logic |
 | `services/orchestrator/orchestrator/agent_registry.py` | Runtime agent state management |
 | `services/protocol-bus-mcp/protocol_bus/mcp_server.py` | 6-protocol routing and DLQ |
@@ -198,32 +202,36 @@ The smaller modules remain at `100%` because they are deterministic configuratio
 
 ## Frontend Testing
 
-Mission Control unit coverage is measured on `app/lib/**` (not page chrome).
-`npm run test:coverage` enforces **60% lines/statements** on that tree. Playwright
-covers the sold journeys (Chat SOW front door, repo → PM handoff, cost panel).
+Mission Control enforces **`80/80/80/80`** Vitest coverage floors across
+`app/lib/**`, hooks, components, all **10** Electron modules, and
+`global-error.tsx`. Playwright covers user journeys, WCAG 2.1 AA accessibility,
+and the keyboard/RTL/reduced-motion matrix, alongside **Lighthouse CI `>= 95`**
+desktop accessibility and best-practices gates (`apps/mission-control/lighthouserc.json`).
 
-### Vitest Unit Tests (181 tests across 28 test files)
+### Vitest Unit Tests (642 tests across 94 test files)
 
-Located in `apps/mission-control/` alongside components and Electron helpers. Cover:
-- API client request/response handling and status propagation (`404`/`500`/`503`)
-- SSE client connection and event parsing
-- `smelt-cycle.ts` — 7-phase lifecycle mapping
-- Chat SOW, Repo ZIP import helpers (`chat-repo-import.ts`), and cost panel calculations
-- Electron diagnostics, compose preflight, and desktop lifecycle helpers
+Latest `v2.9.0` sweep: **94.73% lines / 83.92% branches / 93.35% statements / 97.32% functions**.
+Located in `apps/mission-control/` alongside components, hooks, and Electron helpers. Cover:
+- API client request/response handling, bounded `upstream-fetch.ts` timeouts, and status propagation (`404`/`500`/`503`)
+- SSE client connection, `AbortSignal` forwarding, bounded retry, and event parsing
+- `smelt-cycle.ts` — 7-phase lifecycle mapping and 4-locale i18n/RTL helpers (`en`, `es`, `fr`, `ar`)
+- Chat SOW, Repo ZIP import helpers (`chat-repo-import.ts`), cost panel, TOTP MFA (`totp.ts`), and shared state store
+- Electron security (`safeStorage`/DPAPI, URL allowlist), diagnostics, compose preflight, and desktop lifecycle helpers
+- Structural guards (`design-tokens.test.ts`, `structural-guards.test.ts`)
 
-### Playwright E2E (23 tests across 7 journey groups)
+### Playwright E2E (49 tests across journey, WCAG 2.1 AA & UX matrices)
 
 Located in `apps/mission-control/e2e/`.
 
 | Journey | What is Tested |
 |---------|---------------|
 | Mission lifecycle | Create → poll → state transitions → completion |
-| Operations views | Agent roster (41 agents), summary stats |
-| Settings / Vault | Key storage, retrieval, vault API |
-| Builder preview | Diff rendering, file selection |
+| Operations views | Agent roster (70 agents), summary stats, protocol bus |
+| Settings / Vault | Key storage, retrieval, vault API, 4-tier presets |
+| Builder / Output preview | Diff rendering, file selection, Live Preview sandbox |
 | Repository intake | GitHub metadata import, file tree selection |
-| Error states | Auth failure (401/403), service unavailable (503), not found |
-| Accessibility regression | Mission flow pages pass keyboard and landmark checks |
+| Error states | Auth failure (401/403), service unavailable (503), not found, `ErrorRecoveryCard` |
+| WCAG 2.1 AA & UX matrix | **18** `@axe-core/playwright` routes + open `CommandPalette`, keyboard navigation, RTL (`ar`), reduced-motion, `0` moderate/serious/critical violations |
 
 ### AI Eval Regression
 
@@ -241,14 +249,19 @@ python -m pytest -q tests/eval/test_llm_delegation_golden.py
 
 ## Security & SAST
 
-Run via `security.yml` CI workflow (triggers on push to `main`/`develop` + all PRs).
+Run via `security.yml` (push to `main`/`develop` + all PRs), GitHub CodeQL
+Default Setup (9 languages), and weekly OWASP ZAP DAST (`.github/workflows/dast.yml`).
 
 | Tool | Scope | Failure Condition |
 |------|-------|------------------|
 | **pip-audit** | Python dependency SCA | Any known CVE |
-| **Bandit** | Python SAST | High/critical severity findings |
-| **Trivy** | Container filesystem scan | Critical vulnerabilities |
-| **gitleaks** | Secret scanning | Any credential pattern found |
+| **Bandit** | Python SAST (`services`, `shared_runtime`, `scripts`) | Medium/high/critical severity findings (`0` in `v2.9.0`) |
+| **CodeQL** | Default Setup (9 languages) | Security/taint alerts (`1,773 → 0` target in `v2.9.0`) |
+| **Dependabot** | Ecosystem dependency alerts | **`0` open alerts** in `v2.9.0` |
+| **Trivy** | All **7** production service images (blocking + SARIF) & filesystem scan | Critical/high vulnerabilities (`0` alerts across 7 prod images; offline `sandbox-browser` OS SARIF routed to CI artifacts after upgrading to digest-pinned `playwright:v1.66.1-noble` + `esbuild@0.28.2` with runtime `npm`/`npx` removed) |
+| **gitleaks** | Full-history secret scanning | Any credential pattern found |
+| **OWASP ZAP DAST** | Weekly scheduled scan (`dast.yml`) | Dynamic security findings |
+| **Compliance Bundle** | `scripts/export_compliance_bundle.py` | SHA-256 manifest verification mismatch |
 
 ```bash
 # Run manually
@@ -276,7 +289,7 @@ make audit
 python scripts/production_review_audit.py
 ```
 
-Current baseline: **23/23 passing** (`INF-008` closed). If any `CRITICAL` check fails, CI returns exit code 1.
+Current `v2.9.0` baseline: **23/23 passing**. If any `CRITICAL` check fails, CI returns exit code 1.
 
 The table below lists a representative subset of the gated checks; run the audit for the full enumeration.
 
@@ -349,7 +362,13 @@ powershell -ExecutionPolicy Bypass -File scripts/reliability_qualification.ps1 `
   threshold; API gateway retries `orchestrator unavailable` create attempts with
   `MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS` / `MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS`
 
-**Evidence:** `docs/evidence/reliability_qualification_baseline_*.json`
+**Chaos, mutation & sustained load harnesses (`v2.9.0` Phase 6):**
+- Chaos resilience suite: `pytest tests/chaos/test_chaos_resilience_matrix.py -q`
+- Stdlib AST mutation gate (`>= 80%`, `24/30`): `python scripts/run_mutation_check.py --min-score 80`
+- Sustained load harness (`.github/workflows/load-test.yml`): `python scripts/run_sustained_load_test.py --in-process --output-json docs/evidence/sustained_load_latest.json`
+- Compliance bundle export & verify: `python scripts/export_compliance_bundle.py --output-dir reports/compliance-bundle --json` and `--verify`
+
+**Evidence:** `docs/evidence/reliability_qualification_baseline_*.json` and `docs/evidence/sustained_load_latest.json`
 
 Evidence reports must identify the target `base_url`, configured
 `readiness_endpoints`, `readiness_failure_counts_by_endpoint`, and capped
@@ -373,15 +392,16 @@ signal to operators, reviewers, and future partners.
 
 | Stage | Steps |
 |-------|-------|
-| **Lint** | `ruff check services scripts tests` |
-| **Backend Tests** | `pytest --cov --cov-fail-under=80` + `check_coverage_thresholds.py` |
-| **Production Audit** | `python scripts/production_review_audit.py` |
-| **Docker Build** | Build all service images; runs independently on production pushes/tags |
-| **Mission Control Lint** | `npm run lint` in `apps/mission-control` |
-| **Mission Control Unit Tests** | `npm run test` (Vitest) |
+| **Lint & Typing** | `ruff check services shared_runtime scripts tests` (`C901 <= 10` on prod) + `mypy` (`293` service/shared + `6` script files, `0` errors) |
+| **Backend Tests** | `pytest --cov --cov-fail-under=80` + `check_coverage_thresholds.py` (`85/80/85`, `8/8` packages, `82/82` modules `>= 80%`; **3,530** passed, `9` skipped) |
+| **Production Audit** | `python scripts/production_review_audit.py` (**23/23** passing) |
+| **Docker Build & Trivy** | Build all service images; blocking Trivy + SARIF on all **7** production service images (offline `sandbox-browser` OS SARIF routed to CI artifacts) |
+| **Helm & OpenAPI Gates** | `scripts/validate_helm_chart.py` (PSS `restricted`/canary/ExternalSecrets) + `scripts/export_openapi.py --check` + `scripts/verify_openapi_contract.py` |
+| **Mission Control Lint** | `npm run lint` in `apps/mission-control` (ESLint `0` errors/warnings + `tsc --noEmit`) |
+| **Mission Control Unit Tests** | `npm run test` (Vitest, **642** tests / **94** files, `80/80/80/80` floors) |
 | **Playwright Install** | `playwright install --with-deps chromium` |
-| **Mission Control E2E** | `npm run test:e2e` (Playwright, 23 tests across 7 journey groups) |
-| **Electron E2E Smoke** | Runs on `main` pushes, release tags, and manual dispatch |
+| **Mission Control E2E & A11y** | `npm run test:e2e` (Playwright, **49** tests incl. **18** WCAG 2.1 AA routes + keyboard/RTL/reduced-motion) + Lighthouse CI (`>= 95`) |
+| **Electron E2E Smoke** | Runs on PRs, `main` pushes, release tags, and manual dispatch |
 | **SBOM** | `anchore/sbom-action` → `sbom.spdx.json` + `sbom.cdx.json`; runs independently on production pushes/tags |
 | **Release Trust** | Runs on `main` pushes and release tags; fails explicitly if lint/test, Docker build, or SBOM gates fail |
 

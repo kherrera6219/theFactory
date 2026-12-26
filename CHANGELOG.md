@@ -6,6 +6,25 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-26
+
+### Added
+- **Phases 1–6 Enterprise 10/10 Hardening:**
+  - **Phase 1 — Zero-Trust Auth, Session & Browser Security (`91d266b8`, `d715a7f9`):** Added OIDC/JWT + RBAC/ABAC tenant isolation, Redis-backed token/session revocation (`services/api-gateway/api_gateway/token_revocation.py`), TOTP MFA (`apps/mission-control/app/lib/server/totp.ts`), CSP violation reporting (`apps/mission-control/app/api/security/csp-report/route.ts`), internal mTLS / PgBouncer TLS overlays (`deploy/docker-compose.prod.yaml`), and secret/certificate rotation checks (`scripts/check_secret_rotation.py`).
+  - **Phase 2 — Scale, Distributed Leases & DR Drills (`7c61577a`):** Added Redis distributed leases with fencing tokens (`shared_runtime/distributed_lock.py`), PostgreSQL read-replica routing, shared Mission Control state (`apps/mission-control/app/lib/server/shared-state-store.ts`), and automated PITR/DR drill workflows (`scripts/run_dr_drill.py`, `.github/workflows/dr-drill.yml`).
+  - **Phase 3 — API Contracts, Pagination & Universal Idempotency (`164797b9`):** Standardized RFC 9457 Problem Details (`shared_runtime/http_errors.py`), cursor pagination/filtering (`shared_runtime/pagination.py`), universal `Idempotency-Key` middleware (`services/api-gateway/api_gateway/idempotency.py`), API versioning (`services/api-gateway/api_gateway/versioning.py`, `docs/API_VERSIONING.md`), and OpenAPI contract verification/fuzzing (`scripts/verify_openapi_contract.py`).
+  - **Phase 4 — W3C Tracing, SRE SLOs & Progressive Delivery (`ffcfbec4`):** Propagated W3C `traceparent`/`tracestate` across Redis Streams, Protocol Bus, and `sandbox-runner`; shipped SRE golden-signal and LLM/data-plane Grafana dashboards plus multi-window burn-rate SLO alerts; and added Helm PSS `restricted` / Argo Rollouts canary / ExternalSecrets CI validation (`scripts/validate_helm_chart.py`).
+  - **Phase 5 — 4-Locale i18n/RTL, UX & Lighthouse CI (`eee9378e`):** Added full 4-locale (`en`, `es`, `fr`, `ar`) i18n and RTL switcher (`LocaleSwitcher`), `SkeletonLoader` and `ErrorRecoveryCard` components, Lighthouse CI `>= 95` desktop accessibility/best-practices gates (`apps/mission-control/lighthouserc.json`), and keyboard/RTL/reduced-motion Playwright E2E matrix (`apps/mission-control/e2e/ux-a11y-matrix.spec.ts`).
+  - **Phase 6 — Chaos, Mutation, Sustained Load & Signed Evidence (`409c69df`):** Added chaos resilience matrix (`tests/chaos/test_chaos_resilience_matrix.py`), stdlib AST mutation gate `>= 80%` (`24/30`, `scripts/run_mutation_check.py`), sustained load harness & CI workflow (`scripts/run_sustained_load_test.py`, `.github/workflows/load-test.yml`, `docs/evidence/sustained_load_latest.json`), and SHA-256 manifest-verified compliance bundle exporter (`scripts/export_compliance_bundle.py`).
+- **Expanded Quality Gates:** Backend pytest reached **3,530 passed, 9 skipped** (**93.42%** line / **82.48%** branch / **90.81%** mixed, **8/8** package floors, **82/82** module floors `>= 80%`, CI `85/80/85`); Mission Control Vitest reached **642 tests** (**94** files, **94.73%** lines / **83.92%** branches / **93.35%** stmts / **97.32%** funcs); Playwright E2E reached **49 tests** (**18** WCAG 2.1 AA routes + keyboard/RTL/reduced-motion matrix); Lighthouse CI `>= 95`; `mypy` clean across **293** service/shared + script files (`0` errors); `production_review_audit.py` **23/23** checks passing.
+
+### Security
+- **GitHub Security, CodeQL & Container Closure (`52781c92`, `a19f4c3f`):** Closed CodeQL and Security alerts (**1,773 → 0** target, **0** Dependabot alerts) across `sandbox_validators.py`, `providers_gemini.py` (extracted shared `_gemini_key_fingerprint()` using domain-separated HMAC-SHA256 for consistent explicit-cache lookup and eviction), and `check_secret_rotation.py` taint hygiene.
+- **Hardened `sandbox-browser` Image & Trivy Posture (`52781c92`):** Upgraded `sandbox-browser` to digest-pinned `playwright:v1.66.1-noble` + `esbuild@0.28.2`, removed runtime `npm`/`npx`, and routed offline OS SARIF to CI artifacts while all **7** production service images remain blocking and SARIF-uploaded with **`0` alerts**.
+
+### Changed
+- Bumped release version to **`2.9.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `deploy/helm/thefactory/Chart.yaml`, `api-gateway`, OpenAPI specs, and canonical documentation.
+
 ## [2.8.0] - 2026-12-25
 
 ### Added

@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.25
-Last updated: 2026-12-25
+Document version: 2026.12.26
+Last updated: 2026-12-26
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -18,6 +18,22 @@ Audience: Maintainers, operators, and AI coding agents
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 
 ---
+
+## Start here (2026-12-26) - `v2.9.0`: Enterprise 10/10 Hardening & Zero-Alert Security Release
+
+Use this section as the clean entry point on **`v2.9.0`**.
+
+- **Phases 1–6 Enterprise 10/10 Hardening:** All six enterprise phases shipped and verified:
+  - **Phase 1 (`91d266b8`, `d715a7f9`):** Zero-trust OIDC/JWT + RBAC/ABAC tenant isolation, `token_revocation.py`, TOTP MFA (`totp.ts`), CSP violation reporting (`/api/security/csp-report`), internal mTLS/PgBouncer TLS overlays, and `scripts/check_secret_rotation.py`.
+  - **Phase 2 (`7c61577a`):** Redis distributed leases (`shared_runtime/distributed_lock.py`), PostgreSQL read-replica routing, shared Mission Control state (`shared-state-store.ts`), and automated PITR/DR drill workflow (`scripts/run_dr_drill.py`, `.github/workflows/dr-drill.yml`).
+  - **Phase 3 (`164797b9`):** RFC 9457 Problem Details, cursor pagination/filtering (`shared_runtime/pagination.py`), universal `Idempotency-Key` middleware, API versioning (`docs/API_VERSIONING.md`), and OpenAPI contract verifier (`scripts/verify_openapi_contract.py`).
+  - **Phase 4 (`ffcfbec4`):** W3C `traceparent`/`tracestate` propagation across Redis Streams, Protocol Bus, and `sandbox-runner`; SRE golden-signal and LLM/data-plane Grafana dashboards; multi-window burn-rate SLO alerts; and Helm PSS `restricted` / Argo Rollouts canary / ExternalSecrets CI gate (`scripts/validate_helm_chart.py`).
+  - **Phase 5 (`eee9378e`):** Full 4-locale (`en`/`es`/`fr`/`ar`) i18n/RTL switcher, `SkeletonLoader`/`ErrorRecoveryCard`, Lighthouse CI `>= 95` desktop accessibility/best-practices gates, and keyboard/RTL/reduced-motion Playwright E2E matrix.
+  - **Phase 6 (`409c69df`):** Chaos resilience matrix (`tests/chaos/test_chaos_resilience_matrix.py`), stdlib AST mutation gate `>= 80%` (`24/30`, `scripts/run_mutation_check.py`), sustained load harness (`.github/workflows/load-test.yml`, `scripts/run_sustained_load_test.py`), and SHA-256 manifest-verified compliance bundle exporter (`scripts/export_compliance_bundle.py`).
+- **GitHub Security, CodeQL & Container Closure (`52781c92`, `a19f4c3f`):** Closed GitHub Security/CodeQL alerts (**1,773 → 0** target, **0** Dependabot alerts), unified `_gemini_key_fingerprint()` domain-separated HMAC-SHA256 cache-key generation (fixing explicit-cache eviction regression caught by `sec-verifier`), polished `check_secret_rotation.py` taint flow, and upgraded `sandbox-browser` to digest-pinned `playwright:v1.66.1-noble` + `esbuild@0.28.2` with runtime `npm`/`npx` removed and offline OS SARIF routed to CI artifacts while all **7** production service images stay blocking and SARIF-uploaded (`0` alerts).
+- **Verified Quality Gates (`v2.9.0`):** `ruff` clean (`0` issues), `mypy` clean (**293** service/shared + `6` script files, `0` errors), `bandit -ll` clean (`0` findings), **3,530** pytest passed (`9` skipped) at **93.42%** L / **82.48%** B / **90.81%** M (**8/8** packages, **82/82** module floors `>= 80%`, CI `85/80/85`), **642** Vitest tests (**94** files, **94.73%** L / **83.92%** B / **93.35%** stmts / **97.32%** funcs), **49** Playwright E2E tests (**18** WCAG 2.1 AA routes + keyboard/RTL/reduced-motion matrix), Lighthouse CI `>= 95`, AST mutation gate `>= 80%` (`24/30`), compliance bundle export/verify passing (`checked_artifacts=10`), and `production_review_audit.py` **23/23** passing.
+- **Version bumped to `2.9.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `deploy/helm/thefactory/Chart.yaml`, `api-gateway`, OpenAPI specs, `README.md`, `CHANGELOG.md`, `AGENTS.md`, `COMPLIANCE_EVIDENCE_MAPPING.md`, and `TESTING_QUALITY_GATES.md`.
+- **Remaining backlog:** Remove `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml` once `pillow>=13.1.0` releases on PyPI.
 
 ## Start here (2026-12-25) - `v2.8.0`: Security, Error-Handling & Code-Standards Hardening Release
 

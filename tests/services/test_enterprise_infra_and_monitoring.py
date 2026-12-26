@@ -227,7 +227,7 @@ def test_helm_chart_structure_and_security_posture() -> None:
 
     chart = yaml.safe_load((HELM_DIR / "Chart.yaml").read_text(encoding="utf-8"))
     assert chart["apiVersion"] == "v2"
-    assert chart["appVersion"] == "2.8.0"
+    assert chart["appVersion"] == "2.9.0"
 
     values = yaml.safe_load((HELM_DIR / "values.yaml").read_text(encoding="utf-8"))
     assert values["terminationGracePeriodSeconds"] == 30

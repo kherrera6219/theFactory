@@ -652,6 +652,19 @@
         "TF-25-002": "1.2.0",
         "TF-25-003": "1.2.0"
       }
+    },
+    {
+      "release": "2026.12.26.1",
+      "application": "2.9.0",
+      "summary": "Release v2.9.0: Phases 1-6 enterprise hardening, GitHub Security/CodeQL closure, and refreshed documentation",
+      "changes": {
+        "TF-01-005": "1.3.0",
+        "TF-11-006": "1.2.0",
+        "TF-12-001": "1.1.0",
+        "TF-14-004": "1.2.0",
+        "TF-25-002": "1.3.0",
+        "TF-25-003": "1.3.0"
+      }
     }
   ],
   "documents": {
@@ -752,13 +765,13 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "1ab905ae11d7d54b5f2b42aa5c82af60dedd184982886a8bf3f91ea5bc081233",
-      "modified": "2026-12-25"
+      "sha256": "58e3efae28544ae9945f1829c4e89693bf0daa7ba47b68a872d25dac6d0c87f3",
+      "modified": "2026-12-26"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
@@ -1374,13 +1387,13 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "2189118f4bb0a65a3aac8903571d31dd2848deaeedd55852bee3935d807956f8",
-      "modified": "2026-12-25"
+      "sha256": "92088ad598eac14b5e3b9b9b25c7de10804401d2cf56529363cd4da5935b74c0",
+      "modified": "2026-12-26"
     },
     "TF-11-007": {
       "path": "CODE_OF_CONDUCT.md",
@@ -1426,13 +1439,14 @@
     "TF-12-001": {
       "path": "docs/TESTING_QUALITY_GATES.md",
       "title": "Testing & Quality Gates",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "QA",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "e0316a2045eaa80a24af7a27fdd2ef623d4872e0fb06596056e87666c55c2555",
-      "authority": "Quality gates"
+      "sha256": "f56580ca3610d8c93d34ceddce6bc881ce7b0a105b98de6a995211449a599a55",
+      "authority": "Quality gates",
+      "modified": "2026-12-26"
     },
     "TF-12-002": {
       "path": "docs/RUNTIME_QC_AND_TEST_ENVIRONMENTS.md",
@@ -1569,13 +1583,13 @@
     "TF-14-004": {
       "path": "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
       "title": "Compliance Evidence Mapping",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "status": "In Review",
       "owner": "Security",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "39a67d6814a5dc43daaf7339d19dd1bd53e1de8bc2b74d8daaf493cd04397725",
-      "modified": "2026-12-25"
+      "sha256": "d80c49edeed0e2b6ab85ea04748972f6df794cb31950f8c18926a9bda7592e35",
+      "modified": "2026-12-26"
     },
     "TF-14-005": {
       "path": "docs/LOCAL_FIRST_COMPLIANCE_PLAN.md",
@@ -2427,24 +2441,24 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "7ac80cf4b11bb880e72e149852e50caa5dcc1959df2bc3d3730f4e6ae0d27b22",
-      "modified": "2026-12-25"
+      "sha256": "157cd3e4bc4aa336d6bf7a29c86975dd5d6322e31d3c39bdd8b3b4971912dd10",
+      "modified": "2026-12-26"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "90de2be06e8669301993dcbb9b6c7b034209b44e018ec3af9b8de236d703c9ba",
-      "modified": "2026-12-25"
+      "sha256": "602b90f171e03f5dae4f131d0cb2be5b7cbffef56e809bbff3c26b939ee86472",
+      "modified": "2026-12-26"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
