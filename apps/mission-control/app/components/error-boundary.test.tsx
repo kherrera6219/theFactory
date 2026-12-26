@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ErrorBoundary } from "./error-boundary";
+import { LOCALE_STORAGE_KEY, LocaleProvider } from "./locale-provider";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,6 +19,9 @@ describe("ErrorBoundary", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    window.localStorage.clear();
+    document.documentElement.lang = "en";
+    document.documentElement.dir = "ltr";
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
@@ -26,6 +30,9 @@ describe("ErrorBoundary", () => {
       root.unmount();
     });
     container.remove();
+    window.localStorage.clear();
+    document.documentElement.lang = "en";
+    document.documentElement.dir = "ltr";
     vi.restoreAllMocks();
   });
 
@@ -56,6 +63,30 @@ describe("ErrorBoundary", () => {
     });
 
     expect(container.textContent).toBe("Custom fallback");
+  });
+
+  it("renders localized headings and retry label inside LocaleProvider", async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "es");
+
+    await act(async () => {
+      root.render(
+        <LocaleProvider>
+          <ErrorBoundary>
+            <Boom message="boom" />
+          </ErrorBoundary>
+        </LocaleProvider>,
+      );
+    });
+
+    expect(container.querySelector(".error-boundary-fallback-title")?.textContent).toBe(
+      "Error del panel",
+    );
+    expect(container.querySelector(".error-boundary-fallback-detail")?.textContent).toContain(
+      "Ocurrió un error al cargar este panel.",
+    );
+    expect(container.querySelector(".error-boundary-fallback-retry")?.textContent).toBe(
+      "Reintentar",
+    );
   });
 
   it("uses semantic design-token classes instead of unstyled Tailwind classes and resets on Retry", async () => {

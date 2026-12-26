@@ -764,3 +764,207 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+/* ── Accessible skeleton loader (Phase 5) ────────────────────── */
+
+.skeleton-region {
+  margin-top: var(--space-4);
+  min-width: 0;
+}
+
+.skeleton-stack,
+.skeleton-list {
+  display: grid;
+  gap: 10px;
+}
+
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.skeleton-card {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.skeleton-region .skeleton-line {
+  height: 0.9rem;
+  border-radius: var(--radius-md);
+  background: linear-gradient(
+    90deg,
+    var(--hgr-shimmer-low) 20%,
+    var(--hgr-shimmer-high) 50%,
+    var(--hgr-shimmer-low) 80%
+  );
+  background-color: var(--bg-elevated);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line-title {
+  width: min(260px, 58%);
+  height: 1.15rem;
+}
+
+.skeleton-line-full {
+  width: 100%;
+}
+
+.skeleton-line-medium {
+  width: 78%;
+}
+
+.skeleton-line-short {
+  width: 52%;
+}
+
+/* ── Error recovery card (Phase 5) ───────────────────────────── */
+
+.error-recovery-card {
+  display: grid;
+  gap: 10px;
+  border-color: var(--hgr-danger-border);
+}
+
+.error-recovery-meta {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+}
+
+.error-recovery-meta .help-text {
+  margin: 0;
+}
+
+.error-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.error-recovery-actions button {
+  margin-top: 0;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.error-recovery-actions button:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── Locale switcher (Phase 5) ───────────────────────────────── */
+
+.locale-switcher {
+  width: auto;
+  min-width: 96px;
+  max-width: 140px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.locale-switcher:hover {
+  border-color: var(--accent);
+  background: var(--bg-surface);
+}
+
+.locale-switcher:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  border-color: var(--accent);
+}
+
+/* ── RTL logical layout adjustments (Phase 5) ────────────────── */
+
+[dir="rtl"] .shell {
+  direction: rtl;
+  overflow-x: clip;
+}
+
+[dir="rtl"] .shell-main-column {
+  min-width: 0;
+  overflow-x: clip;
+}
+
+[dir="rtl"] .shell-sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
+
+[dir="rtl"] .shell-nav,
+[dir="rtl"] .shell-sidebar nav {
+  direction: rtl;
+  text-align: start;
+}
+
+[dir="rtl"] .shell-nav-group-label {
+  margin-inline-start: 4px;
+  margin-inline-end: 0;
+}
+
+[dir="rtl"] .shell-nav-item {
+  text-align: start;
+}
+
+[dir="rtl"] .shell-header-actions {
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+[dir="rtl"] .shell-header-actions > .status-badge {
+  padding-right: 0;
+  margin-right: 0;
+  border-right: 0;
+  padding-left: 12px;
+  margin-left: 4px;
+  border-left: 1px solid var(--border);
+}
+
+[dir="rtl"] .notif-drawer {
+  right: auto;
+  left: 0;
+}
+
+[dir="rtl"] .notif-badge {
+  right: auto;
+  left: -4px;
+}
+
+[dir="rtl"] .error-recovery-card {
+  text-align: start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-region .skeleton-line,
+  .skeleton-line,
+  .skeleton-card {
+    animation: none;
+  }
+
+  .locale-switcher,
+  .error-recovery-actions button {
+    transition: none;
+  }
+}

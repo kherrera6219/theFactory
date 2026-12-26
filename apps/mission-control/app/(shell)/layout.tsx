@@ -5,6 +5,7 @@ import { CommandPalette, CommandPaletteTrigger } from "../components/command-pal
 import { ElectronTitlebar } from "../components/electron-titlebar";
 import { GuidedTour } from "../components/guided-tour";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts";
+import { LocaleProvider, LocaleSwitcher } from "../components/locale-provider";
 import { NotificationBell } from "../components/notification-bell";
 import { ReconnectBanner } from "../components/reconnect-banner";
 import { ShellFooter } from "../components/shell-footer";
@@ -19,7 +20,8 @@ type ShellLayoutProps = {
 
 export default function ShellLayout({ children }: ShellLayoutProps) {
   return (
-    <div className="shell">
+    <LocaleProvider>
+      <div className="shell">
       {/* 7A — Custom frameless titlebar — renders only inside Electron (null in browser) */}
       <ElectronTitlebar />
       {/* Pre-wired for SSE/WebSocket connection state — hidden until Codex wires live transport */}
@@ -49,6 +51,7 @@ export default function ShellLayout({ children }: ShellLayoutProps) {
             </StatusBadge>
             {/* 5A — Notification bell */}
             <NotificationBell />
+            <LocaleSwitcher />
             <Link href="/chat" className="primary-button shell-link-button">
               Launch via Chat
             </Link>
@@ -71,6 +74,7 @@ export default function ShellLayout({ children }: ShellLayoutProps) {
       {/* 6B — First-visit guided tour */}
       <GuidedTour />
       <KeyboardShortcuts />
-    </div>
+      </div>
+    </LocaleProvider>
   );
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { listMissions, getOperationsAgents, listOperationsLogicNodes } from "../lib/api-client";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, type MessageKey } from "../lib/i18n";
 import {
   isSystemMission,
   missionDisplayState,
@@ -14,6 +14,7 @@ import {
 } from "../lib/mission-status";
 import { NAV_GROUPS } from "../lib/navigation";
 import type { MissionRecord } from "../lib/types";
+import { useLocale } from "./locale-provider";
 
 const DEBOUNCE_MS = 180;
 const MAX_RESULTS_PER_GROUP = 5;
@@ -35,11 +36,51 @@ const GROUP_ICONS: Record<string, string> = {
   Configuration: "⚙",
 };
 
+const GROUP_LABEL_KEYS: Record<string, MessageKey> = {
+  Workflow: "nav.group.workflow",
+  Observability: "nav.group.observability",
+  Configuration: "nav.group.configuration",
+};
+
+const NAV_ITEM_LABEL_KEYS: Record<string, MessageKey> = {
+  "/": "nav.home",
+  "/chat": "nav.chat",
+  "/missions": "nav.missions",
+  "/projects": "nav.projects",
+  "/missions/history": "nav.missionHistory",
+  "/agents": "nav.agents",
+  "/protocol-bus": "nav.protocolBus",
+  "/alerts": "nav.alerts",
+  "/performance": "nav.performance",
+  "/databases": "nav.databases",
+  "/repo": "nav.repoImport",
+  "/audit": "nav.auditLog",
+  "/settings": "nav.settings",
+};
+
+const NAV_ITEM_DESCRIPTION_KEYS: Record<string, MessageKey> = {
+  "/": "nav.home.desc",
+  "/chat": "nav.chat.desc",
+  "/missions": "nav.missions.desc",
+  "/projects": "nav.projects.desc",
+  "/missions/history": "nav.missionHistory.desc",
+  "/agents": "nav.agents.desc",
+  "/protocol-bus": "nav.protocolBus.desc",
+  "/alerts": "nav.alerts.desc",
+  "/performance": "nav.performance.desc",
+  "/databases": "nav.databases.desc",
+  "/repo": "nav.repoImport.desc",
+  "/audit": "nav.auditLog.desc",
+  "/settings": "nav.settings.desc",
+};
+
 type PaletteItem = {
   id: string;
+  groupKey: string;
   group: string;
   label: string;
   sublabel?: string;
+  searchKeywords?: string;
   shortcut?: string;
   icon?: string;
   href?: string;
@@ -52,10 +93,11 @@ type PaletteItem = {
  * - Empty query → navigation links + quick actions.
  * - Query ≥ 2 chars → fuzzy-search missions, agents, logic nodes (pre-loaded).
  * - Ctrl+K or custom event "command-palette-open" opens the palette.
- * - Full ARIA listbox pattern; keyboard navigable.
+ * - Full ARIA listbox pattern; keyboard navigable with focus save/restore.
  */
 export function CommandPalette() {
   const router = useRouter();
+  const { locale, t } = useLocale();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -113,6 +155,12 @@ export function CommandPalette() {
     return () => window.clearTimeout(id);
   }, [query]);
 
+  const capturePreviousFocus = useCallback(() => {
+    if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
+      previousFocusRef.current = document.activeElement;
+    }
+  }, []);
+
   const close = useCallback((options?: { restoreFocus?: boolean }) => {
     const shouldRestore = options?.restoreFocus !== false;
     setOpen(false);
@@ -123,7 +171,7 @@ export function CommandPalette() {
       const target = previousFocusRef.current;
       previousFocusRef.current = null;
       if (target && target.isConnected) {
-        requestAnimationFrame(() => target.focus());
+        target.focus();
       }
     } else {
       previousFocusRef.current = null;
@@ -133,15 +181,22 @@ export function CommandPalette() {
   // Global Ctrl+K + custom event listener.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (!open) {
+          capturePreviousFocus();
+        }
         setOpen(true);
       }
       if (e.key === "Escape" && open) {
+        e.preventDefault();
         close();
       }
     }
     function onCustom() {
+      if (!open) {
+        capturePreviousFocus();
+      }
       setOpen(true);
     }
     document.addEventListener("keydown", onKey);
@@ -150,20 +205,19 @@ export function CommandPalette() {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("command-palette-open", onCustom);
     };
-  }, [open, close]);
+  }, [open, close, capturePreviousFocus]);
 
   // Capture previous focus and move focus into input when opened.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      capturePreviousFocus();
       setQuery("");
       setDebouncedQuery("");
       setActiveIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
     wasOpenRef.current = open;
-  }, [open]);
+  }, [open, capturePreviousFocus]);
 
   // Reset active index when items change.
   useEffect(() => {
@@ -176,27 +230,39 @@ export function CommandPalette() {
 
   const navItems: PaletteItem[] = useMemo(
     () =>
-      NAV_GROUPS.flatMap((group) =>
-        group.items.map((item) => ({
-          id: `nav-${item.href}`,
-          group: group.label,
-          label: item.label,
-          sublabel: item.description,
-          shortcut: NAV_SHORTCUTS[item.href],
-          icon: GROUP_ICONS[group.label] ?? "→",
-          href: item.href,
-        })),
-      ),
-    [],
+      NAV_GROUPS.flatMap((group) => {
+        const groupKey = group.label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const groupMsgKey = GROUP_LABEL_KEYS[group.label];
+        const groupLabel = groupMsgKey ? t(groupMsgKey) : group.label;
+        return group.items.map((item) => {
+          const labelMsgKey = NAV_ITEM_LABEL_KEYS[item.href];
+          const descMsgKey = NAV_ITEM_DESCRIPTION_KEYS[item.href];
+          const label = labelMsgKey ? t(labelMsgKey) : item.label;
+          const sublabel = descMsgKey ? t(descMsgKey) : item.description;
+          return {
+            id: `nav-${item.href}`,
+            groupKey,
+            group: groupLabel,
+            label,
+            sublabel,
+            searchKeywords: `${item.label} ${item.description}`.toLowerCase(),
+            shortcut: NAV_SHORTCUTS[item.href],
+            icon: GROUP_ICONS[group.label] ?? "→",
+            href: item.href,
+          };
+        });
+      }),
+    [t],
   );
 
   const actionItems: PaletteItem[] = useMemo(
     () => [
       {
         id: "action-shortcuts",
-        group: "Actions",
-        label: "Open Keyboard Shortcuts",
-        sublabel: "See all keyboard shortcuts",
+        groupKey: "actions",
+        group: t("palette.group.actions"),
+        label: t("palette.action.shortcuts"),
+        sublabel: t("palette.action.shortcutsDesc"),
         shortcut: "Ctrl+?",
         icon: "⌨",
         onSelect: () => {
@@ -205,25 +271,28 @@ export function CommandPalette() {
       },
       {
         id: "action-refresh",
-        group: "Actions",
-        label: "Refresh Page",
-        sublabel: "Hard reload current view",
+        groupKey: "actions",
+        group: t("palette.group.actions"),
+        label: t("palette.action.refresh"),
+        sublabel: t("palette.action.refreshDesc"),
         shortcut: "Ctrl+R",
         icon: "↺",
         onSelect: () => window.location.reload(),
       },
     ],
-    [],
+    [t],
   );
 
   const searchItems: PaletteItem[] = useMemo(() => {
     const q = debouncedQuery.trim().toLowerCase();
     if (q.length < 2) return [];
 
-    // Pages stay searchable while typing ("settings" used to return nothing).
+    // Pages stay searchable while typing ("settings" works across locales).
     const pageResults: PaletteItem[] = navItems.filter(
       (item) =>
-        item.label.toLowerCase().includes(q) || String(item.sublabel ?? "").toLowerCase().includes(q),
+        item.label.toLowerCase().includes(q) ||
+        String(item.sublabel ?? "").toLowerCase().includes(q) ||
+        String(item.searchKeywords ?? "").includes(q),
     );
 
     const missionResults: PaletteItem[] = missions
@@ -231,9 +300,10 @@ export function CommandPalette() {
       .slice(0, MAX_RESULTS_PER_GROUP)
       .map((m) => ({
         id: `mission-${m.mission_id}`,
-        group: "Missions",
+        groupKey: "missions",
+        group: t("palette.group.missions"),
         label: missionTitle(m),
-        sublabel: `${shortMissionId(m.mission_id)} · ${missionDisplayState(m)} · ${formatDateTime(m.created_at)}`,
+        sublabel: `${shortMissionId(m.mission_id)} · ${missionDisplayState(m)} · ${formatDateTime(m.created_at, locale)}`,
         icon: "◎",
         href: `/missions/detail?id=${encodeURIComponent(m.mission_id)}`,
       }));
@@ -248,7 +318,8 @@ export function CommandPalette() {
       .slice(0, MAX_RESULTS_PER_GROUP)
       .map((a) => ({
         id: `agent-${a.agent_id}`,
-        group: "Agents",
+        groupKey: "agents",
+        group: t("palette.group.agents"),
         label: a.name,
         sublabel: `${a.state} · pod: ${a.pod}`,
         icon: "◈",
@@ -260,7 +331,8 @@ export function CommandPalette() {
       .slice(0, MAX_RESULTS_PER_GROUP)
       .map((n) => ({
         id: `node-${n.node_id}`,
-        group: "Logic Nodes",
+        groupKey: "logic-nodes",
+        group: t("palette.group.logicNodes"),
         label: n.node_name,
         sublabel: `state: ${n.state}`,
         icon: "◇",
@@ -268,22 +340,25 @@ export function CommandPalette() {
       }));
 
     return [...pageResults, ...missionResults, ...agentResults, ...nodeResults];
-  }, [debouncedQuery, missions, agents, logicNodes, navItems]);
+  }, [debouncedQuery, missions, agents, logicNodes, navItems, t, locale]);
 
   const allItems: PaletteItem[] = useMemo(
     () => (isSearching ? searchItems : [...navItems, ...actionItems]),
     [isSearching, searchItems, navItems, actionItems],
   );
 
-  // Group items for rendering.
-  const grouped: [string, PaletteItem[]][] = useMemo(() => {
-    const map = new Map<string, PaletteItem[]>();
+  // Group items for rendering with stable ASCII group keys (prevents duplicate IDs in RTL/Arabic).
+  const grouped: Array<{ key: string; label: string; items: PaletteItem[] }> = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; items: PaletteItem[] }>();
     for (const item of allItems) {
-      const bucket = map.get(item.group) ?? [];
-      bucket.push(item);
-      map.set(item.group, bucket);
+      const existing = map.get(item.groupKey);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        map.set(item.groupKey, { key: item.groupKey, label: item.group, items: [item] });
+      }
     }
-    return Array.from(map.entries());
+    return Array.from(map.values());
   }, [allItems]);
 
   // ── Keyboard navigation & focus trap ─────────────────────────────────────
@@ -291,6 +366,7 @@ export function CommandPalette() {
   function handleDialogKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       close();
       return;
     }
@@ -357,7 +433,10 @@ export function CommandPalette() {
       className="cmd-palette-backdrop"
       role="presentation"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          close();
+        }
       }}
     >
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- modal dialog captures Escape and Tab focus-trap keys */}
@@ -366,7 +445,7 @@ export function CommandPalette() {
         className="cmd-palette"
         role="dialog"
         aria-modal="true"
-        aria-label="Command palette"
+        aria-label={t("palette.label")}
         onKeyDown={handleDialogKeyDown}
       >
         {/* Search input */}
@@ -377,11 +456,13 @@ export function CommandPalette() {
             type="text"
             role="combobox"
             className="cmd-palette-input"
-            placeholder={isSearching ? "Search missions, agents, logic nodes…" : "Type to search, or pick a page below…"}
+            placeholder={
+              isSearching ? t("palette.placeholderSearching") : t("palette.placeholder")
+            }
             value={query}
             autoComplete="off"
             spellCheck={false}
-            aria-label="Command palette search"
+            aria-label={t("palette.searchLabel")}
             aria-autocomplete="list"
             aria-expanded="true"
             aria-controls="cmd-palette-list"
@@ -393,7 +474,7 @@ export function CommandPalette() {
             <button
               type="button"
               className="cmd-palette-clear"
-              aria-label="Clear search"
+              aria-label={t("palette.clearSearch")}
               onClick={() => {
                 setQuery("");
                 setDebouncedQuery("");
@@ -410,17 +491,17 @@ export function CommandPalette() {
           ref={listRef}
           id="cmd-palette-list"
           role="listbox"
-          aria-label="Results"
+          aria-label={t("palette.results")}
           className="cmd-palette-results"
         >
-          {grouped.map(([group, items]) => {
-            const groupId = `cmd-group-${group.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+          {grouped.map((section) => {
+            const groupId = `cmd-group-${section.key}`;
             return (
-              <div key={group} role="group" aria-labelledby={groupId} className="cmd-section">
+              <div key={section.key} role="group" aria-labelledby={groupId} className="cmd-section">
                 <span id={groupId} className="cmd-section-label">
-                  {group}
+                  {section.label}
                 </span>
-                {items.map((item) => {
+                {section.items.map((item) => {
                   flatIndex++;
                   const itemIndex = flatIndex;
                   const isActive = activeIndex === itemIndex;
@@ -465,15 +546,15 @@ export function CommandPalette() {
 
         {allItems.length === 0 && isSearching && (
           <div className="cmd-palette-empty" role="status" aria-live="polite">
-            No results for &ldquo;{debouncedQuery}&rdquo;
+            {t("palette.empty", { query: debouncedQuery })}
           </div>
         )}
 
         {/* Footer hint */}
         <div className="cmd-palette-footer" aria-hidden="true">
-          <span>↑↓ Navigate</span>
-          <span>↵ Select</span>
-          <span>Esc Close</span>
+          <span>{t("palette.hint.navigate")}</span>
+          <span>{t("palette.hint.select")}</span>
+          <span>{t("palette.hint.close")}</span>
         </div>
       </div>
     </div>
@@ -485,19 +566,21 @@ export function CommandPalette() {
  * by firing the custom "command-palette-open" event.
  */
 export function CommandPaletteTrigger() {
+  const { t } = useLocale();
   function open() {
     document.dispatchEvent(new Event("command-palette-open"));
   }
   return (
     <button
       type="button"
+      data-testid="command-palette-trigger"
       className="cmd-palette-trigger"
       onClick={open}
-      title="Open command palette (Ctrl+K)"
+      title={t("palette.triggerTitle")}
       aria-keyshortcuts="Control+K"
     >
       <span className="cmd-palette-trigger-icon" aria-hidden="true">⌕</span>
-      <span className="cmd-palette-trigger-label">Search…</span>
+      <span className="cmd-palette-trigger-label">{t("common.search")}</span>
       <kbd className="cmd-palette-trigger-badge" aria-hidden="true">Ctrl+K</kbd>
     </button>
   );
