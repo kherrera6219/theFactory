@@ -9,6 +9,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
+COMPLIANCE_READ_ROLES = frozenset({"admin", "compliance_auditor"})
+_SAFE_TENANT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SAFE_OPERATOR_ID_RE = re.compile(r"[^A-Za-z0-9_.@:-]")
+_SAFE_ROLE_TOKEN_RE = re.compile(r"[^a-z0-9_.:-]")
+
 
 def _gw() -> Any:
     mod = sys.modules.get("api_gateway.main")
@@ -128,6 +133,22 @@ def _decode_oidc_with_jwks(gw: Any, token: str, decode_kwargs: dict[str, Any]) -
     return gw.jwt.decode(token, signing_key.key, **decode_kwargs)
 
 
+def _validate_decoded_oidc_token(gw: Any, decoded: Any) -> dict[str, Any]:
+    if not isinstance(decoded, dict):
+        raise HTTPException(status_code=401, detail="invalid bearer token")
+    jti = decoded.get("jti")
+    if isinstance(jti, str) and jti.strip() and gw._is_token_revoked(jti):
+        raise HTTPException(status_code=401, detail="revoked bearer token")
+    if gw.OIDC_STRICT_CLAIMS:
+        gw.validate_strict_oidc_claims(
+            decoded,
+            expected_issuer=gw.OIDC_ISSUER_URL,
+            expected_audience=gw.OIDC_AUDIENCE,
+            required_tenant=gw.OIDC_REQUIRED_TENANT,
+        )
+    return decoded
+
+
 def decode_oidc_token(token: str) -> dict[str, Any]:
     gw = _gw()
     if gw.jwt is None:
@@ -163,16 +184,7 @@ def decode_oidc_token(token: str) -> dict[str, Any]:
             raise HTTPException(status_code=401, detail="expired bearer token") from exc
         raise HTTPException(status_code=401, detail="invalid bearer token") from exc
 
-    if not isinstance(decoded, dict):
-        raise HTTPException(status_code=401, detail="invalid bearer token")
-    if gw.OIDC_STRICT_CLAIMS:
-        gw.validate_strict_oidc_claims(
-            decoded,
-            expected_issuer=gw.OIDC_ISSUER_URL,
-            expected_audience=gw.OIDC_AUDIENCE,
-            required_tenant=gw.OIDC_REQUIRED_TENANT,
-        )
-    return decoded
+    return _validate_decoded_oidc_token(gw, decoded)
 
 
 def resolve_mutation_forward_headers(
@@ -309,6 +321,73 @@ def require_admin_access(
     )
 
 
+def _require_api_key_any_role(
+    gw: Any,
+    x_api_key: str | None,
+    allowed_roles: frozenset[str],
+) -> None:
+    if not x_api_key:
+        raise HTTPException(status_code=401, detail="x-api-key header is required")
+    roles = gw._match_gateway_api_key(x_api_key)
+    if roles is None:
+        raise HTTPException(status_code=401, detail="invalid api key")
+    if not (roles & allowed_roles):
+        raise HTTPException(status_code=403, detail="insufficient role for endpoint")
+
+
+def _verify_bearer_any_role(
+    gw: Any,
+    bearer_token: str,
+    allowed_roles: frozenset[str],
+    detail: str,
+) -> None:
+    claims = gw._decode_oidc_token(bearer_token)
+    if not any(gw._claim_includes_required_role(claims, role) for role in allowed_roles):
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def require_compliance_read_access(
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+) -> None:
+    """Permit least-privilege read access to audit and DSAR endpoints.
+
+    Allows ``admin`` or ``compliance_auditor`` across ``api_key``, ``hybrid``,
+    and ``oidc`` modes without granting destructive mutation permissions.
+    """
+    gw = _gw()
+    if gw.GATEWAY_ADMIN_BYPASS:
+        return
+
+    mode = gw.AUTH_MODE
+    if mode == "api_key":
+        _require_api_key_any_role(gw, x_api_key, COMPLIANCE_READ_ROLES)
+        return
+
+    bearer_token = gw._extract_bearer_token(authorization)
+    detail = "insufficient oidc role for compliance read endpoint"
+    if mode == "hybrid":
+        if bearer_token:
+            _verify_bearer_any_role(gw, bearer_token, COMPLIANCE_READ_ROLES, detail)
+            return
+        if x_api_key:
+            _require_api_key_any_role(gw, x_api_key, COMPLIANCE_READ_ROLES)
+            return
+        raise HTTPException(
+            status_code=401,
+            detail="authorization bearer token or x-api-key header is required",
+        )
+
+    if mode == "oidc":
+        if not bearer_token:
+            raise HTTPException(status_code=401, detail="authorization bearer token is required")
+        _verify_bearer_any_role(gw, bearer_token, COMPLIANCE_READ_ROLES, detail)
+        return
+
+    raise HTTPException(status_code=500, detail="gateway auth mode configuration error")
+
+
 def require_reader_access(
     *,
     x_api_key: str | None,
@@ -365,6 +444,43 @@ def configured_cors_origins() -> list[str]:
     return [origin.strip() for origin in gw.CORS_ALLOW_ORIGINS.split(",") if origin.strip()]
 
 
+def _validate_production_auth_config(gw: Any) -> None:
+    if gw.ENVIRONMENT != "production":
+        return
+    if "*" in gw._configured_cors_origins():
+        raise RuntimeError("CORS_ALLOW_ORIGINS cannot include '*' in production")
+    if gw.GATEWAY_ADMIN_BYPASS:
+        raise RuntimeError(
+            "GATEWAY_ADMIN_BYPASS=true in production — ALL operator route "
+            "authorization would be DISABLED. Set GATEWAY_ADMIN_BYPASS=false."
+        )
+    if gw.AUTH_MODE in {"hybrid", "oidc"}:
+        if not gw.OIDC_ENFORCE_OPERATOR_ROUTES:
+            raise RuntimeError(
+                "OIDC_ENFORCE_OPERATOR_ROUTES cannot be disabled in production "
+                "when AUTH_MODE is hybrid or oidc"
+            )
+        if any(alg.upper() == "HS256" for alg in gw.OIDC_ALLOWED_ALGORITHMS):
+            raise RuntimeError(
+                "OIDC_ALLOWED_ALGORITHMS cannot include HS256 in production "
+                "(algorithm confusion risk). Use asymmetric algorithms such as RS256."
+            )
+    if gw.AUTH_MODE == "oidc" and not gw.OIDC_AUDIENCE:
+        raise RuntimeError("OIDC_AUDIENCE required when AUTH_MODE=oidc in production")
+    if gw.INTERNAL_MTLS_ENABLED and not all(
+        str(val or "").strip()
+        for val in (
+            gw.INTERNAL_MTLS_CA_CERT,
+            gw.INTERNAL_MTLS_CLIENT_CERT,
+            gw.INTERNAL_MTLS_CLIENT_KEY,
+        )
+    ):
+        raise RuntimeError(
+            "INTERNAL_MTLS_CA_CERT, INTERNAL_MTLS_CLIENT_CERT, and INTERNAL_MTLS_CLIENT_KEY "
+            "must all be configured when INTERNAL_MTLS_ENABLED=true in production"
+        )
+
+
 def validate_startup_auth_config() -> None:
     """Fail fast or warn on insecure auth configuration at startup."""
     gw = _gw()
@@ -372,16 +488,7 @@ def validate_startup_auth_config() -> None:
         allowed = ", ".join(sorted(gw.ALLOWED_AUTH_MODES))
         raise RuntimeError(f"AUTH_MODE must be one of: {allowed}")
 
-    if gw.ENVIRONMENT == "production" and "*" in gw._configured_cors_origins():
-        raise RuntimeError("CORS_ALLOW_ORIGINS cannot include '*' in production")
-
-    if gw.GATEWAY_ADMIN_BYPASS and gw.ENVIRONMENT == "production":
-        raise RuntimeError(
-            "GATEWAY_ADMIN_BYPASS=true in production — ALL operator route "
-            "authorization would be DISABLED. Set GATEWAY_ADMIN_BYPASS=false."
-        )
-
-    if "HS256" in gw.OIDC_ALLOWED_ALGORITHMS:
+    if any(alg.upper() == "HS256" for alg in gw.OIDC_ALLOWED_ALGORITHMS):
         gw.LOGGER.warning(
             "OIDC_ALLOWED_ALGORITHMS includes HS256 — algorithm confusion attack "
             "risk (attacker uses the public key as the HMAC secret). Use RS256 only."
@@ -392,23 +499,22 @@ def validate_startup_auth_config() -> None:
             gw.LOGGER.warning("OIDC_AUDIENCE not set — JWT audience verification disabled")
         if gw.AUTH_MODE == "oidc" and not gw.OIDC_ISSUER_URL:
             raise RuntimeError("OIDC_ISSUER_URL required when AUTH_MODE=oidc")
-        if gw.ENVIRONMENT == "production" and not gw.OIDC_ENFORCE_OPERATOR_ROUTES:
-            raise RuntimeError(
-                "OIDC_ENFORCE_OPERATOR_ROUTES cannot be disabled in production "
-                "when AUTH_MODE is hybrid or oidc"
-            )
+
+    _validate_production_auth_config(gw)
 
 
 def classify_auth_failure_reason(status_code: int, detail: str) -> str:
     """Map an auth-related HTTP error to a factory_auth_failures_total reason.
 
-    reason = invalid_key | expired_token | insufficient_role | missing_auth
+    reason = invalid_key | expired_token | revoked_token | insufficient_role | missing_auth
     """
     text = (detail or "").lower()
     if status_code == 403 or "insufficient" in text:
         return "insufficient_role"
     if "expired" in text:
         return "expired_token"
+    if "revoked" in text:
+        return "revoked_token"
     if "required" in text or "missing" in text:
         return "missing_auth"
     return "invalid_key"
@@ -424,6 +530,54 @@ def route_prefix(path: str) -> str:
     return f"/{parts[0]}"
 
 
+def _safe_oidc_claims(gw: Any, authorization: str | None) -> dict[str, Any] | None:
+    bearer_token = gw._extract_bearer_token(authorization)
+    if not bearer_token:
+        return None
+    try:
+        decoded = gw._decode_oidc_token(bearer_token)
+        return decoded if isinstance(decoded, dict) else None
+    except HTTPException:
+        return None
+
+
+def _extract_tenant_id(claims: dict[str, Any] | None) -> str | None:
+    if not claims:
+        return None
+    for key in ("tid", "tenant_id", "org_id"):
+        raw = claims.get(key)
+        if not isinstance(raw, str):
+            continue
+        candidate = raw.strip()
+        if _SAFE_TENANT_ID_RE.fullmatch(candidate):
+            return candidate
+    return None
+
+
+def _extract_caller_roles(
+    gw: Any,
+    x_api_key: str | None,
+    claims: dict[str, Any] | None,
+    fallback_role: str,
+) -> str:
+    roles: set[str] = set()
+    if claims:
+        for claim_name in gw.OIDC_ROLE_CLAIMS + gw.OIDC_SCOPE_CLAIMS:
+            roles.update(gw._tokens_from_claim_value(claims.get(claim_name)))
+    elif x_api_key:
+        matched = gw._match_gateway_api_key(x_api_key)
+        if matched:
+            roles.update(matched)
+    if not roles and fallback_role:
+        roles.add(fallback_role.strip().lower())
+    sanitized = sorted(
+        cleaned
+        for item in roles
+        if (cleaned := _SAFE_ROLE_TOKEN_RE.sub("", str(item).strip().lower()))
+    )
+    return ",".join(sanitized)[:256]
+
+
 def operator_header_from_auth(
     *,
     x_api_key: str | None,
@@ -432,15 +586,42 @@ def operator_header_from_auth(
 ) -> dict[str, str]:
     """Derive a sanitized x-operator-id header without ever forwarding secrets."""
     gw = _gw()
-    bearer_token = gw._extract_bearer_token(authorization)
-    if bearer_token:
-        try:
-            claims = gw._decode_oidc_token(bearer_token)
-            raw_id = str(claims.get("email") or claims.get("sub") or "").strip()
-            cleaned = re.sub(r"[^A-Za-z0-9_.@:-]", "", raw_id)[:128].strip()
-            if cleaned:
-                return {"x-operator-id": cleaned}
-        except HTTPException:
-            pass
+    claims = _safe_oidc_claims(gw, authorization)
+    if claims:
+        raw_id = str(claims.get("email") or claims.get("sub") or "").strip()
+        cleaned = _SAFE_OPERATOR_ID_RE.sub("", raw_id)[:128].strip()
+        if cleaned:
+            return {"x-operator-id": cleaned}
     fallback = "gateway-admin" if role == "admin" else "gateway-reader"
     return {"x-operator-id": fallback}
+
+
+def caller_identity_headers(
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+    role: str = "admin",
+) -> dict[str, str]:
+    """Build sanitized identity propagation headers without forwarding secrets.
+
+    Emits ``x-operator-id``, optional ``x-tenant-id`` (validated against
+    ``^[A-Za-z0-9._-]{1,64}$``), and ``x-caller-roles``.
+    """
+    gw = _gw()
+    claims = _safe_oidc_claims(gw, authorization)
+    headers: dict[str, str] = {}
+    if claims:
+        raw_id = str(claims.get("email") or claims.get("sub") or "").strip()
+        cleaned_id = _SAFE_OPERATOR_ID_RE.sub("", raw_id)[:128].strip()
+        if cleaned_id:
+            headers["x-operator-id"] = cleaned_id
+    if "x-operator-id" not in headers:
+        safe_role = _SAFE_ROLE_TOKEN_RE.sub("", (role or "reader").strip().lower()) or "reader"
+        headers["x-operator-id"] = f"gateway-{safe_role}"
+    tenant_id = _extract_tenant_id(claims)
+    if tenant_id:
+        headers["x-tenant-id"] = tenant_id
+    caller_roles = _extract_caller_roles(gw, x_api_key, claims, role)
+    if caller_roles:
+        headers["x-caller-roles"] = caller_roles
+    return headers

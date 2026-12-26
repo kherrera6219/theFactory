@@ -9,6 +9,7 @@ import {
   verifyOperatorAdminKey,
 } from "../../../lib/server/operator-session";
 import { parseJsonObject } from "../../../lib/server/request-validation";
+import { getConfiguredTotpSecret, isMfaRequired, verifyTotpCode } from "../../../lib/server/totp";
 
 export const runtime = "nodejs";
 
@@ -132,6 +133,17 @@ export async function POST(request: Request) {
   if (!verifyOperatorAdminKey(adminKey)) {
     recordFailedAttempt(clientIp, nowMs);
     return NextResponse.json({ detail: "Invalid operator admin key." }, { status: 401 });
+  }
+
+  if (isMfaRequired()) {
+    const totpCode = typeof payload.totp_code === "string" ? payload.totp_code : "";
+    if (!verifyTotpCode(getConfiguredTotpSecret(), totpCode, { timestampMs: nowMs })) {
+      recordFailedAttempt(clientIp, nowMs);
+      return NextResponse.json(
+        { detail: "Valid MFA verification code is required.", mfa_required: true },
+        { status: 401 },
+      );
+    }
   }
 
   clearFailedAttempts(clientIp);

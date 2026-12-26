@@ -247,7 +247,8 @@ jobs:
             --module-threshold services/api-gateway/api_gateway/proxy_helpers.py=80 \
             --module-threshold services/api-gateway/api_gateway/schemas.py=90 \
             --module-threshold services/api-gateway/api_gateway/security_scans.py=80 \
-            --module-threshold services/api-gateway/api_gateway/stream_helpers.py=80
+            --module-threshold services/api-gateway/api_gateway/stream_helpers.py=80 \
+            --module-threshold services/api-gateway/api_gateway/token_revocation.py=80
 
       - name: Upload Test Artifacts
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

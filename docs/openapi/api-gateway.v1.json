@@ -1226,6 +1226,28 @@
         "title": "SowCreateRequest",
         "type": "object"
       },
+      "TokenRevokeRequest": {
+        "properties": {
+          "expires_in_seconds": {
+            "default": 3600,
+            "maximum": 604800.0,
+            "minimum": 1.0,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "jti": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Jti",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jti"
+        ],
+        "title": "TokenRevokeRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1462,6 +1484,94 @@
         "summary": "Verify Audit Chain Proxy",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/v1/auth/tokens/revoke": {
+      "post": {
+        "operationId": "revoke_bearer_token_proxy_v1_auth_tokens_revoke_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revoke Bearer Token Proxy V1 Auth Tokens Revoke Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid X-API-Key header."
+          },
+          "403": {
+            "description": "API key lacks the required role for this operation."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Revoke Bearer Token Proxy",
+        "tags": [
+          "auth"
         ]
       }
     },
@@ -8346,6 +8456,10 @@
     {
       "description": "DSAR export and GDPR erasure endpoints.",
       "name": "compliance"
+    },
+    {
+      "description": "Authentication and bearer token revocation endpoints.",
+      "name": "auth"
     }
   ]
 }

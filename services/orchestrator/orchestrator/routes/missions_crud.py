@@ -18,7 +18,7 @@ from shared_runtime.mission_types import (
 
 from .. import storage
 from ..audit_events import record_audit_event
-from ..auth import AuthContext
+from ..auth import AuthContext, enforce_mission_tenant_access
 from ..lifecycle_interface import get_lifecycle_engine_name
 from ..mission_vault import split_vault, store_vault
 from ..models import (
@@ -136,11 +136,26 @@ def _resolve_mission_charter(payload: MissionCreate, metadata: dict[str, Any]) -
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _apply_mission_tenant_metadata(
+    settings: Any,
+    auth: AuthContext,
+    metadata: dict[str, Any],
+) -> None:
+    if not auth.tenant_id:
+        return
+    raw_tenant = metadata.get("tenant_id")
+    existing_tenant = raw_tenant.strip() if isinstance(raw_tenant, str) else ""
+    if settings.tenant_isolation_enabled and existing_tenant and existing_tenant != auth.tenant_id:
+        raise HTTPException(status_code=403, detail="cross-tenant mission access denied")
+    if not existing_tenant:
+        metadata["tenant_id"] = auth.tenant_id
+
+
 @router.post("/missions")
 async def create_mission(
     request: Request,
     payload: MissionCreate,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> MissionRecord:
     import orchestrator.main as _main
 
@@ -157,6 +172,7 @@ async def create_mission(
     if vault_secrets and (redis_client is None or not await store_vault(redis_client, payload.mission_id, vault_secrets)):
         raise HTTPException(status_code=503, detail="mission vault storage unavailable")
     metadata = with_project_identity(clean_metadata, mission_id=payload.mission_id)
+    _apply_mission_tenant_metadata(app.state.settings, _auth, metadata)
     metadata["lifecycle_engine"] = get_lifecycle_engine_name(app.state.settings)
     resolved_mission_type, resolved_depth_mode, resolved_output_mode, resolved_data_classification = (
         _resolve_mission_charter(payload, metadata)
@@ -233,24 +249,30 @@ async def create_mission(
     return record
 
 
-@router.get("/missions/{mission_id}", dependencies=[READ_AUTH_DEP])
-async def get_mission(request: Request, mission_id: str) -> MissionRecord:
+@router.get("/missions/{mission_id}")
+async def get_mission(
+    request: Request,
+    mission_id: str,
+    _auth: AuthContext = READ_AUTH_DEP,
+) -> MissionRecord:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    return await _main._fetch_existing_mission(app, mission_id)
+    record = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, record.metadata)
+    return record
 
 
 @router.patch(
     "/missions/{mission_id}",
     response_model=MissionRecord,
-    dependencies=[INTERNAL_AUTH_DEP],
 )
 async def patch_mission_metadata(
     request: Request,
     mission_id: str,
     payload: MissionMetadataPatchRequest,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> MissionRecord:
     """Update whitelisted operator-editable metadata fields (such as mission rename)."""
     import orchestrator.main as _main
@@ -258,6 +280,7 @@ async def patch_mission_metadata(
     app = request.app
     await _main._ensure_db_ready(app)
     existing = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, existing.metadata)
     updates = _extract_operator_metadata_updates(payload.metadata)
     if not updates:
         return existing
@@ -347,12 +370,14 @@ async def update_mission_state(
     request: Request,
     mission_id: str,
     payload: MissionStateUpdate,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    _auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> MissionRecord:
     import orchestrator.main as _main
 
     app = request.app
     redis_ready, _db_ready = await _main._ensure_db_ready(app)
+    existing = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, existing.metadata)
     redis_client = getattr(app.state, "redis", None)
 
     event_type = f"MISSION_{payload.new_state.value}"

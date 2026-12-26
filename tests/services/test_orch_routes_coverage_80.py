@@ -85,6 +85,7 @@ def _make_request(
         milvus_enabled=False,
         mission_flow_v2_enabled=True,
         langgraph_enabled=False,
+        tenant_isolation_enabled=False,
     )
     app = SimpleNamespace(
         state=SimpleNamespace(
@@ -674,7 +675,7 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
         metadata={"vault": {"openai_api_key": "sk-test-secret"}},
     )
     with pytest.raises(HTTPException) as exc503:
-        asyncio.run(missions_crud.create_mission(req_no_redis, vault_payload, _=auth))
+        asyncio.run(missions_crud.create_mission(req_no_redis, vault_payload, _auth=auth))
     assert exc503.value.status_code == 503
 
     # create_mission success
@@ -691,18 +692,18 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
         metadata={"vault": {"openai_api_key": "sk-test"}, "mission_type": "BUILD_NEW"},
     )
     with patch("orchestrator.routes.missions_crud.store_vault", AsyncMock(return_value=True)):
-        created = asyncio.run(missions_crud.create_mission(req, create_payload, _=auth))
+        created = asyncio.run(missions_crud.create_mission(req, create_payload, _auth=auth))
     assert created.mission_id == "m-new"
     main_mod.start_lifecycle_task.assert_called_once()
 
     # get/patch/list/events
-    assert asyncio.run(missions_crud.get_mission(req, "m-1")).mission_id == "m-1"
+    assert asyncio.run(missions_crud.get_mission(req, "m-1", _auth=auth)).mission_id == "m-1"
     monkeypatch.setattr(
         storage, "merge_mission_metadata_fields", lambda *_a: _make_mission(metadata={"name": "New"})
     )
     patched = asyncio.run(
         missions_crud.patch_mission_metadata(
-            req, "m-1", missions_crud.MissionMetadataPatchRequest(metadata={"name": "New"})
+            req, "m-1", missions_crud.MissionMetadataPatchRequest(metadata={"name": "New"}), _auth=auth
         )
     )
     assert patched.metadata["name"] == "New"
@@ -711,7 +712,7 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(HTTPException) as exc404:
         asyncio.run(
             missions_crud.patch_mission_metadata(
-                req, "m-1", missions_crud.MissionMetadataPatchRequest(metadata={"name": "New"})
+                req, "m-1", missions_crud.MissionMetadataPatchRequest(metadata={"name": "New"}), _auth=auth
             )
         )
     assert exc404.value.status_code == 404
@@ -752,7 +753,7 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(HTTPException) as exc_st:
         asyncio.run(
             missions_crud.update_mission_state(
-                req, "m-1", MissionStateUpdate(new_state=MissionState.failed), _=auth
+                req, "m-1", MissionStateUpdate(new_state=MissionState.failed), _auth=auth
             )
         )
     assert exc_st.value.status_code == 409
@@ -766,7 +767,7 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
                 req,
                 "m-1",
                 MissionStateUpdate(expected_state=MissionState.running, new_state=MissionState.failed),
-                _=auth,
+                _auth=auth,
             )
         )
     assert st_failed.state == MissionState.failed
@@ -776,7 +777,7 @@ def test_missions_crud_helpers_and_endpoints(monkeypatch: pytest.MonkeyPatch) ->
     with patch("orchestrator.routes.missions_crud.record_audit_event", AsyncMock()):
         st_q = asyncio.run(
             missions_crud.update_mission_state(
-                req, "m-1", MissionStateUpdate(new_state=MissionState.queued), _=auth
+                req, "m-1", MissionStateUpdate(new_state=MissionState.queued), _auth=auth
             )
         )
     assert st_q.state == MissionState.queued

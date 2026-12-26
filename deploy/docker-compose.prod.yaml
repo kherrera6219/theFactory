@@ -42,6 +42,15 @@ services:
       - ${FACTORY_POSTGRES_CERTS:-./.local/postgres-certs}:/run/postgres-certs:ro
       - postgres-data:/var/lib/postgresql/data
 
+  pgbouncer:
+    environment:
+      CLIENT_TLS_SSLMODE: "${PGBOUNCER_CLIENT_TLS_SSLMODE:-prefer}"
+      CLIENT_TLS_CA_FILE: /run/postgres-certs/ca.crt
+      CLIENT_TLS_CERT_FILE: /run/postgres-certs/server.crt
+      CLIENT_TLS_KEY_FILE: /run/postgres-certs/server.key
+    volumes:
+      - ${FACTORY_POSTGRES_CERTS:-./.local/postgres-certs}:/run/postgres-certs:ro
+
   qdrant:
     environment:
       # No default fallback in production — Qdrant disables auth when empty.
@@ -83,6 +92,13 @@ services:
       AUDIT_LOG_ENABLED: "true"
       # Sample 10% of traces in prod to bound Jaeger volume / storage.
       OTEL_SAMPLING_RATIO: "0.1"
+      # --- internal mTLS ---
+      INTERNAL_MTLS_ENABLED: "${INTERNAL_MTLS_ENABLED:-true}"
+      INTERNAL_MTLS_CA_CERT: /run/internal-certs/ca.crt
+      INTERNAL_MTLS_CLIENT_CERT: /run/internal-certs/client.crt
+      INTERNAL_MTLS_CLIENT_KEY: /run/internal-certs/client.key
+    volumes:
+      - ${FACTORY_INTERNAL_CERTS:-./.local/internal-certs}:/run/internal-certs:ro
 
   orchestrator:
     environment:
@@ -93,6 +109,7 @@ services:
       # shared-identity fallback. The orchestrator logs a SECURITY warning at boot
       # if this is left as "shared" while ENVIRONMENT=production.
       AGENT_SERVICE_KEY_MODE: strict
+      TENANT_ISOLATION_ENABLED: "${TENANT_ISOLATION_ENABLED:-true}"
       # --- Lifecycle engine settings (Mission Flow v2 is canonical; LangGraph is superseded) ---
       MISSION_FLOW_V2_ENABLED: "true"
       LANGGRAPH_ENABLED: "false"

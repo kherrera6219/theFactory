@@ -269,6 +269,7 @@ def test_orchestrator_dockerfile_owns_knowledge_packs_dir() -> None:
 
 def test_create_mission_rejects_invalid_metadata_mission_type() -> None:
     import orchestrator.main  # noqa: F401
+    from orchestrator.auth import AuthContext
     from orchestrator.routes import missions as missions_routes
 
     app = FastAPI()
@@ -276,8 +277,8 @@ def test_create_mission_rejects_invalid_metadata_mission_type() -> None:
     app.state.redis = None
     app.state.protocol_ready = False
     app.include_router(missions_routes.router)
-    app.dependency_overrides[missions_routes.INTERNAL_AUTH_DEP.dependency] = lambda: SimpleNamespace(
-        role="internal"
+    app.dependency_overrides[missions_routes.INTERNAL_AUTH_DEP.dependency] = lambda: AuthContext(
+        api_key="test-key", roles={"internal"}
     )
     upserts: list[Any] = []
 

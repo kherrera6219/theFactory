@@ -26,6 +26,7 @@ from api_gateway.routers.admin import (  # noqa: F401
     process_knowledge_pack_jobs_proxy,
     publish_knowledge_pack_proxy,
     query_knowledge_packs_proxy,
+    revoke_bearer_token_proxy,
     revoke_knowledge_pack_proxy,
     rollback_knowledge_pack_proxy,
     stage_knowledge_pack_proxy,
@@ -55,6 +56,9 @@ from shared_runtime.structured_logging import (
 )
 
 from .auth_helpers import (  # noqa: F401
+    caller_identity_headers as _caller_identity_headers,
+)
+from .auth_helpers import (  # noqa: F401
     claim_includes_required_role as _claim_includes_required_role,
 )
 from .auth_helpers import (
@@ -70,6 +74,9 @@ from .auth_helpers import match_gateway_api_key as _match_gateway_api_key  # noq
 from .auth_helpers import operator_header_from_auth as _operator_header_from_auth  # noqa: F401
 from .auth_helpers import require_admin_access as _require_admin_access  # noqa: F401
 from .auth_helpers import require_api_key_role as _require_api_key_role  # noqa: F401
+from .auth_helpers import (  # noqa: F401
+    require_compliance_read_access as _require_compliance_read_access,
+)
 from .auth_helpers import (  # noqa: F401
     require_internal_service_api_key as _require_internal_service_api_key,
 )
@@ -187,6 +194,7 @@ from .schemas import (  # noqa: F401
     MissionCreate,
     MissionRecord,
     MissionStateUpdate,
+    TokenRevokeRequest,
 )
 from .security_scans import _PROMPT_RISK_PRIORITY  # noqa: F401
 from .security_scans import build_prompt_input_scan as _build_prompt_input_scan  # noqa: F401
@@ -197,6 +205,12 @@ from .stream_helpers import is_stream_event_allowed as _is_stream_event_allowed 
 from .stream_helpers import parse_stream_json as _parse_stream_json  # noqa: F401
 from .stream_helpers import sse_event_block as _sse_event_block  # noqa: F401
 from .stream_helpers import state_stream_sse_generator as _state_stream_sse_generator_impl
+from .token_revocation import (  # noqa: F401
+    clear_local_revocations as _clear_local_revocations,
+)
+from .token_revocation import is_token_revoked as _is_token_revoked  # noqa: F401
+from .token_revocation import is_token_revoked_async as _is_token_revoked_async  # noqa: F401
+from .token_revocation import revoke_token_jti as _revoke_token_jti  # noqa: F401
 from .tracing import configure_tracing, current_trace_id
 
 redis: Any

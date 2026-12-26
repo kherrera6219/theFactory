@@ -187,3 +187,8 @@ class KnowledgePackProcessJobsRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
     revision_id: str | None = Field(default=None, max_length=128)
     limit: int | None = Field(default=None, ge=1, le=500)
+
+
+class TokenRevokeRequest(BaseModel):
+    jti: str = Field(min_length=1, max_length=256)
+    expires_in_seconds: int = Field(default=3600, ge=1, le=604800)

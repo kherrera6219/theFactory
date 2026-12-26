@@ -23,6 +23,7 @@ def _base_env(monkeypatch) -> None:
     # whatever RQCA_ENFORCEMENT_ENABLED/OBJECT_STORAGE_* happen to already be
     # set to in the ambient environment this test runs in.
     monkeypatch.setenv("ORCHESTRATOR_ADMIN_API_KEY", "admin-key-with-entropy-1234")
+    monkeypatch.setenv("AGENT_SERVICE_KEY_MODE", "strict")
     monkeypatch.setenv("RQCA_ENFORCEMENT_ENABLED", "true")
     monkeypatch.setenv("OBJECT_STORAGE_ACCESS_KEY", "a-real-production-access-key")
     monkeypatch.setenv("OBJECT_STORAGE_SECRET_KEY", "a-real-production-secret")

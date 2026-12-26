@@ -2,6 +2,8 @@ import logging
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "orchestrator"))
 
@@ -51,6 +53,11 @@ def test_warns_when_shared_in_production(monkeypatch, caplog) -> None:
     _base_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("AGENT_SERVICE_KEY_MODE", "shared")
+    monkeypatch.delenv("ALLOW_SHARED_AGENT_KEY_IN_PROD", raising=False)
+    with pytest.raises(RuntimeError, match="AGENT_SERVICE_KEY_MODE=strict"):
+        load_settings()
+
+    monkeypatch.setenv("ALLOW_SHARED_AGENT_KEY_IN_PROD", "true")
     with caplog.at_level(logging.WARNING, logger="orchestrator.settings"):
         settings = load_settings()
     assert settings.environment == "production"

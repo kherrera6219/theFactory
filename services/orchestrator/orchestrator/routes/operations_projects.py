@@ -18,6 +18,10 @@ LOGGER = logging.getLogger(__name__)
 
 ADMIN_AUTH = require_roles(SETTINGS, {"admin"})
 ADMIN_AUTH_DEP = Depends(ADMIN_AUTH)
+COMPLIANCE_READ_AUTH = require_roles(SETTINGS, {"admin", "internal", "compliance_auditor"})
+COMPLIANCE_READ_AUTH_DEP = Depends(COMPLIANCE_READ_AUTH)
+COMPLIANCE_ERASE_AUTH = require_roles(SETTINGS, {"admin", "internal"})
+COMPLIANCE_ERASE_AUTH_DEP = Depends(COMPLIANCE_ERASE_AUTH)
 
 router = APIRouter()
 
@@ -338,7 +342,7 @@ async def prune_audit(
 async def verify_audit_chain_endpoint(
     request: Request,
     project_id: str | None = Query(default=None, min_length=1, max_length=128),
-    _: AuthContext = ADMIN_AUTH_DEP,
+    _: AuthContext = COMPLIANCE_READ_AUTH_DEP,
 ) -> dict[str, Any]:
     """Verify SHA-256 hash-chain integrity across ``agent_action_events``."""
     import orchestrator.main as _main
@@ -359,7 +363,7 @@ async def dsar_export_endpoint(
     subject_id: str | None = Query(default=None, min_length=1, max_length=128),
     mission_id: str | None = Query(default=None, min_length=1, max_length=128),
     project_id: str | None = Query(default=None, min_length=1, max_length=128),
-    _: AuthContext = ADMIN_AUTH_DEP,
+    _: AuthContext = COMPLIANCE_READ_AUTH_DEP,
 ) -> dict[str, Any]:
     """Export a GDPR Art. 15/20 redacted data bundle for matching selectors."""
     import orchestrator.main as _main
@@ -383,7 +387,7 @@ async def dsar_erase_mission_endpoint(
     request: Request,
     mission_id: str,
     actor_id: str = Query(default="admin", min_length=1, max_length=128),
-    _: AuthContext = ADMIN_AUTH_DEP,
+    _: AuthContext = COMPLIANCE_ERASE_AUTH_DEP,
 ) -> dict[str, Any]:
     """Erase mission data across stores and write a tamper-evident tombstone event."""
     import orchestrator.main as _main

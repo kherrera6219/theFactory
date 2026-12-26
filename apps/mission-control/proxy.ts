@@ -35,6 +35,8 @@ export function buildAppCsp(nonce: string, isProd: boolean = process.env.NODE_EN
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    "report-uri /api/security/csp-report",
+    "report-to csp-endpoint",
   ].join("; ");
 }
 
@@ -77,6 +79,7 @@ export function proxy(request: NextRequest) {
     request: { headers: requestHeaders },
   });
   response.headers.set("Content-Security-Policy", csp);
+  response.headers.set("Reporting-Endpoints", 'csp-endpoint="/api/security/csp-report"');
   return response;
 }
 

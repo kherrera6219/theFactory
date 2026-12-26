@@ -13,6 +13,11 @@ imagePullSecrets: []
 
 existingSecretName: thefactory-runtime-secrets
 
+mtls:
+  enabled: true
+  existingSecretName: thefactory-internal-mtls
+  mountPath: /run/internal-certs
+
 terminationGracePeriodSeconds: 30
 
 serviceAccount:
@@ -50,6 +55,7 @@ apiGateway:
     port: 8000
   env:
     AUTH_MODE: oidc
+    OIDC_ENFORCE_OPERATOR_ROUTES: "true"
     OIDC_ALLOWED_ALGORITHMS: RS256
     PII_GUARD_MODE: redact
     PROMPT_GUARD_MODE: block
@@ -80,6 +86,7 @@ orchestrator:
     port: 8001
   env:
     AGENT_SERVICE_KEY_MODE: strict
+    TENANT_ISOLATION_ENABLED: "true"
     MISSION_FLOW_V2_ENABLED: "true"
     OBJECT_STORAGE_REQUIRE_TLS: "true"
     PII_GUARD_MODE: redact

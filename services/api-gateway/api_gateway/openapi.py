@@ -43,6 +43,10 @@ OPENAPI_TAGS = [
         "name": "compliance",
         "description": "DSAR export and GDPR erasure endpoints.",
     },
+    {
+        "name": "auth",
+        "description": "Authentication and bearer token revocation endpoints.",
+    },
 ]
 
 # Paths that are intentionally public (no X-API-Key required). Everything else
@@ -63,6 +67,8 @@ def openapi_tag_for_path(path: str) -> str:
         return "audit"
     if path.startswith("/v1/compliance"):
         return "compliance"
+    if path.startswith("/v1/auth"):
+        return "auth"
     if path.startswith("/v1/builder") or path.startswith("/v1/pm"):
         return "builder"
     if path.startswith("/v1/missions") and any(

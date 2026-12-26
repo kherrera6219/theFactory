@@ -177,6 +177,7 @@ class Settings:
     dependency_provisioner_internal_mirror_url: str = ""
     dep_cache_root: str = ""
     worker_service_api_keys: tuple[str, ...] = ()
+    tenant_isolation_enabled: bool = False
 
     @property
     def migration_postgres_url(self) -> str:
@@ -261,11 +262,22 @@ def load_settings() -> Settings:
     agent_service_key_mode = (
         os.getenv("AGENT_SERVICE_KEY_MODE", "shared").strip().lower() or "shared"
     )
-    if is_production and agent_service_key_mode == "shared":
+    allow_shared_agent_key_in_prod = _as_bool(
+        os.getenv("ALLOW_SHARED_AGENT_KEY_IN_PROD"), False
+    )
+    if is_production and agent_service_key_mode != "strict":
+        if not allow_shared_agent_key_in_prod:
+            raise RuntimeError(
+                "ENVIRONMENT=production requires AGENT_SERVICE_KEY_MODE=strict so each "
+                "agent authenticates with its own dedicated service key. Set "
+                "AGENT_SERVICE_KEY_MODE=strict (or explicitly set "
+                "ALLOW_SHARED_AGENT_KEY_IN_PROD=true as a break-glass override)."
+            )
         logging.getLogger(__name__).warning(
-            "SECURITY: agent_service_key_mode=shared in production — all agents "
-            "share one identity. Set AGENT_SERVICE_KEY_MODE=strict so each agent "
-            "authenticates with its own dedicated service key."
+            "SECURITY: agent_service_key_mode=%s in production via "
+            "ALLOW_SHARED_AGENT_KEY_IN_PROD=true break-glass override — all agents "
+            "share one identity. Set AGENT_SERVICE_KEY_MODE=strict.",
+            agent_service_key_mode,
         )
     if is_production:
         if not any([admin_key, readonly_key, internal_key, extra_keys.strip()]):
@@ -593,6 +605,7 @@ def load_settings() -> Settings:
         dep_cache_root=os.getenv("DEP_CACHE_ROOT", "").strip()
         or os.getenv("SANDBOX_DEPS_ROOT", "").strip(),
         worker_service_api_keys=worker_service_api_keys,
+        tenant_isolation_enabled=_as_bool(os.getenv("TENANT_ISOLATION_ENABLED"), False),
     )
 
 

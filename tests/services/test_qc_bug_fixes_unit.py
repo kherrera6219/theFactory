@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch) -> None:
     import orchestrator.main as orch_main
     from orchestrator import storage
+    from orchestrator.auth import AuthContext
     from orchestrator.models import MissionRecord, MissionState
     from orchestrator.routes import missions as orch_missions
     from orchestrator.routes.missions import MissionMetadataPatchRequest
@@ -54,7 +55,10 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
     monkeypatch.setattr(orch_main, "_fetch_existing_mission", _fetch)
     monkeypatch.setattr(storage, "merge_mission_metadata_fields", _merge_meta)
 
-    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=object())))
+    auth = AuthContext(api_key="test-key", roles={"internal"})
+    req = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace(tenant_isolation_enabled=False)))
+    )
     payload = MissionMetadataPatchRequest(
         metadata={
             "name": "  Renamed Service  ",
@@ -67,7 +71,9 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
         }
     )
 
-    updated = asyncio.run(orch_missions.patch_mission_metadata(req, "mission-patch-1", payload))
+    updated = asyncio.run(
+        orch_missions.patch_mission_metadata(req, "mission-patch-1", payload, _auth=auth)
+    )
     assert updated.metadata["name"] == "Renamed Service"
     assert updated.metadata["operator_name"] == "Renamed Service"
     assert updated.metadata["notes"] == "Pinned release notes"
@@ -82,6 +88,7 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
                 req,
                 "mission-patch-1",
                 MissionMetadataPatchRequest(metadata={"name": "   "}),
+                _auth=auth,
             )
         )
     assert exc_bad.value.status_code == 400
@@ -92,6 +99,7 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
                 req,
                 "mission-patch-1",
                 MissionMetadataPatchRequest(metadata={"unrelated_field": "ignored"}),
+                _auth=auth,
             )
         )
     assert exc_empty.value.status_code == 400
@@ -102,6 +110,7 @@ def test_orchestrator_patch_mission_metadata_whitelists_and_persists(monkeypatch
                 req,
                 "mission-missing",
                 MissionMetadataPatchRequest(metadata={"name": "Valid Name"}),
+                _auth=auth,
             )
         )
     assert exc_404.value.status_code == 404

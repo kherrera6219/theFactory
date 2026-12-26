@@ -80,11 +80,23 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.mtls.enabled }}
+            - name: internal-mtls
+              mountPath: {{ .Values.mtls.mountPath }}
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.orchestrator.resources | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.mtls.enabled }}
+        - name: internal-mtls
+          secret:
+            secretName: {{ .Values.mtls.existingSecretName }}
+            optional: false
+            defaultMode: 0440
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

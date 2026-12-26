@@ -5,12 +5,79 @@ import { NextResponse } from "next/server";
 export const OPERATOR_SESSION_COOKIE_NAME = "mission-control-operator-session";
 export const DESKTOP_AUTH_HEADER = "x-desktop-auth";
 
-type OperatorSessionPayload = {
+export type OperatorSessionRole = "admin" | "operator" | "viewer";
+
+export type OperatorSessionPayload = {
   v: 1;
   sid: string;
   iat: number;
   exp: number;
+  role?: OperatorSessionRole;
 };
+
+const VALID_OPERATOR_ROLES = new Set<OperatorSessionRole>(["admin", "operator", "viewer"]);
+const MAX_REVOKED_SESSIONS = 20_000;
+
+// Maps session ID (sid) -> expiry epoch seconds.
+const revokedSessionSids = new Map<string, number>();
+let lastRevokePruneSec = -1;
+
+function isOperatorRole(value: unknown): value is OperatorSessionRole {
+  return typeof value === "string" && VALID_OPERATOR_ROLES.has(value as OperatorSessionRole);
+}
+
+function pruneRevokedSessions(nowSec: number): void {
+  if (revokedSessionSids.size < MAX_REVOKED_SESSIONS) {
+    return;
+  }
+  if (nowSec !== lastRevokePruneSec) {
+    lastRevokePruneSec = nowSec;
+    for (const [sid, expEpochSec] of revokedSessionSids) {
+      if (expEpochSec <= nowSec) {
+        revokedSessionSids.delete(sid);
+      }
+    }
+  }
+  while (revokedSessionSids.size >= MAX_REVOKED_SESSIONS) {
+    const oldestSid = revokedSessionSids.keys().next().value;
+    if (oldestSid === undefined) break;
+    revokedSessionSids.delete(oldestSid);
+  }
+}
+
+export function revokeOperatorSessionSid(
+  sid: string,
+  expEpochSec: number,
+  nowMs = Date.now(),
+): void {
+  if (!sid || !Number.isFinite(expEpochSec)) {
+    return;
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  if (expEpochSec <= nowSec) {
+    return;
+  }
+  pruneRevokedSessions(nowSec);
+  revokedSessionSids.delete(sid);
+  revokedSessionSids.set(sid, expEpochSec);
+}
+
+export function isOperatorSessionRevoked(sid: string, nowMs = Date.now()): boolean {
+  const expEpochSec = revokedSessionSids.get(sid);
+  if (expEpochSec === undefined) {
+    return false;
+  }
+  if (expEpochSec * 1000 <= nowMs) {
+    revokedSessionSids.delete(sid);
+    return false;
+  }
+  return true;
+}
+
+export function clearRevokedOperatorSessions(): void {
+  revokedSessionSids.clear();
+  lastRevokePruneSec = -1;
+}
 
 function getConfiguredSessionTtlSeconds(): number {
   const raw = process.env.MISSION_CONTROL_SESSION_TTL_SECONDS?.trim() ?? "28800";
@@ -109,7 +176,8 @@ function parsePayload(token: string): OperatorSessionPayload | null {
     payload.v !== 1 ||
     typeof payload.sid !== "string" ||
     typeof payload.iat !== "number" ||
-    typeof payload.exp !== "number"
+    typeof payload.exp !== "number" ||
+    (payload.role !== undefined && !isOperatorRole(payload.role))
   ) {
     return null;
   }
@@ -122,6 +190,9 @@ function parsePayload(token: string): OperatorSessionPayload | null {
     return null;
   }
   if (payload.exp * 1000 <= Date.now()) {
+    return null;
+  }
+  if (isOperatorSessionRevoked(payload.sid)) {
     return null;
   }
   return payload;
@@ -180,7 +251,10 @@ export function verifyOperatorAdminKey(candidate: string | undefined): boolean {
   return safeEqual(configuredKey, providedKey);
 }
 
-export function createOperatorSessionToken(nowMs = Date.now()): string {
+export function createOperatorSessionToken(
+  nowMs = Date.now(),
+  role?: OperatorSessionRole,
+): string {
   const secret = getOperatorSessionSecret();
   if (!secret) {
     throw new Error(
@@ -193,6 +267,7 @@ export function createOperatorSessionToken(nowMs = Date.now()): string {
     sid: randomUUID(),
     iat: issuedAt,
     exp: issuedAt + getConfiguredSessionTtlSeconds(),
+    ...(role !== undefined ? { role } : {}),
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const signature = hmacDigest(encodedPayload, secret);
@@ -252,16 +327,44 @@ export function requireOperatorRequestSession(request: Request): NextResponse | 
   return operatorSessionUnauthorizedResponse();
 }
 
-export function attachOperatorSessionCookie(response: NextResponse, nowMs = Date.now()): void {
+export function shouldRotateOperatorSession(
+  session: OperatorSessionPayload,
+  nowMs = Date.now(),
+): boolean {
+  const ttlSeconds = session.exp - session.iat;
+  if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+    return false;
+  }
+  const nowSec = nowMs / 1000;
+  if (nowSec >= session.exp) {
+    return false;
+  }
+  return nowSec - session.iat >= ttlSeconds / 2;
+}
+
+export function attachOperatorSessionCookie(
+  response: NextResponse,
+  nowMs = Date.now(),
+  role?: OperatorSessionRole,
+): void {
   response.cookies.set({
     name: OPERATOR_SESSION_COOKIE_NAME,
-    value: createOperatorSessionToken(nowMs),
+    value: createOperatorSessionToken(nowMs, role),
     httpOnly: true,
     sameSite: "strict",
     secure: shouldUseSecureCookies(),
     maxAge: getConfiguredSessionTtlSeconds(),
     path: "/",
   });
+}
+
+export function rotateOperatorSessionCookie(
+  response: NextResponse,
+  session: OperatorSessionPayload,
+  nowMs = Date.now(),
+): void {
+  revokeOperatorSessionSid(session.sid, session.exp, nowMs);
+  attachOperatorSessionCookie(response, nowMs, session.role);
 }
 
 export function clearOperatorSessionCookie(response: NextResponse): void {
