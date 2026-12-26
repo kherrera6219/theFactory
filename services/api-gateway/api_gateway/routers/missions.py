@@ -59,15 +59,27 @@ def _append_list_params(
     params: dict[str, Any],
     *,
     offset: Any = 0,
+    cursor: Any = None,
     sort_by: Any = None,
     sort_dir: Any = None,
+    state: Any = None,
+    project_id: Any = None,
+    language: Any = None,
+    event_type: Any = None,
 ) -> dict[str, Any]:
     if isinstance(offset, int) and not isinstance(offset, bool) and offset > 0:
         params["offset"] = offset
-    if isinstance(sort_by, str) and sort_by.strip():
-        params["sort_by"] = sort_by.strip()
-    if isinstance(sort_dir, str) and sort_dir.strip():
-        params["sort_dir"] = sort_dir.strip()
+    for key, value in (
+        ("cursor", cursor),
+        ("sort_by", sort_by),
+        ("sort_dir", sort_dir),
+        ("state", state),
+        ("project_id", project_id),
+        ("language", language),
+        ("event_type", event_type),
+    ):
+        if isinstance(value, str) and value.strip():
+            params[key] = value.strip()
     return params
 
 
@@ -115,15 +127,26 @@ async def patch_mission_metadata(
 async def list_missions(
     limit: int = Query(default=20, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
     sort_by: str | None = Query(default=None, max_length=64),
     sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    state: str | None = Query(default=None, max_length=64),
+    project_id: str | None = Query(default=None, max_length=128),
+    language: str | None = Query(default=None, max_length=64),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+        {"limit": limit},
+        offset=offset,
+        cursor=cursor,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        state=state,
+        project_id=project_id,
+        language=language,
     )
     return cast(
         list[dict[str, Any]],
@@ -171,8 +194,10 @@ async def get_mission_events(
     mission_id: str,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
     sort_by: str | None = Query(default=None, max_length=64),
     sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    event_type: str | None = Query(default=None, max_length=128),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
@@ -180,7 +205,12 @@ async def get_mission_events(
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
     params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+        {"limit": limit},
+        offset=offset,
+        cursor=cursor,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        event_type=event_type,
     )
     return cast(
         list[dict[str, Any]],

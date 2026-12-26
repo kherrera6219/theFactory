@@ -8,7 +8,13 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+
+from shared_runtime.pagination import (
+    apply_collection_query,
+    attach_pagination_headers,
+    decode_cursor,
+)
 
 from .. import storage
 from ..agent_integrations import build_agent_integration_record, build_agent_integrations_snapshot
@@ -624,66 +630,205 @@ async def get_operations_agent_integrations(
     return build_agent_integrations_snapshot()
 
 
+_OPS_EVENT_SORT_FIELDS = ("ts", "created_at", "event_type", "new_state", "to_state", "mission_id")
+_OPS_EVENT_SORT_ALIASES = {"created_at": "ts", "to_state": "new_state"}
+_OPS_AGENT_EVENT_SORT_FIELDS = ("created_at", "event_id", "agent_id", "event_type", "new_state")
+_OPS_LOGICNODE_SORT_FIELDS = ("created_at", "mission_id", "node_id")
+_OPS_POD_ASSIGNMENT_SORT_FIELDS = ("updated_at", "assigned_at", "mission_id", "pod_name")
+_MAX_OPS_FETCH = 1000
+
+
+def _opt_str(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
+def _raw_cursor(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _opt_offset(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(0, value)
+    return 0
+
+
+def _paginate_ops_fetch_limit(
+    *,
+    limit: int,
+    offset: int,
+    cursor: str | None,
+    sort_by: str | None,
+    sort_dir: str | None,
+    response: Any,
+    has_filter: bool = False,
+    default_sort_fields: tuple[str, ...] = (),
+) -> int:
+    start = decode_cursor(cursor).offset if cursor is not None else offset
+    non_default_sort = bool(
+        (sort_by and sort_by not in default_sort_fields) or sort_dir == "asc"
+    )
+    if has_filter or non_default_sort:
+        return _MAX_OPS_FETCH
+    if response is None and offset == 0 and cursor is None and not sort_by and not sort_dir:
+        return limit
+    return min(_MAX_OPS_FETCH, start + limit + 1)
+
+
 @router.get("/internal/operations/events")
 async def get_operations_events(
     request: Request,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    event_type: str | None = Query(default=None, max_length=128),
+    response: Response = None,  # type: ignore[assignment]
     _: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    events = await asyncio.to_thread(storage.list_recent_mission_events, app.state.settings, limit)
-    return [event.model_dump() for event in events]
+    eff_offset, eff_cursor = _opt_offset(offset), _raw_cursor(cursor)
+    eff_sort_by, eff_sort_dir = _opt_str(sort_by), _opt_str(sort_dir)
+    event_type_f = _opt_str(event_type)
+    try:
+        fetch_limit = _paginate_ops_fetch_limit(
+            limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, response=response, has_filter=bool(event_type_f),
+            default_sort_fields=("ts", "created_at"),
+        )
+        events = await asyncio.to_thread(storage.list_recent_mission_events, app.state.settings, fetch_limit)
+        dumped = [event.model_dump() for event in events]
+        page = apply_collection_query(
+            dumped, limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, allowed_sort_fields=_OPS_EVENT_SORT_FIELDS,
+            default_sort_field="ts", field_aliases=_OPS_EVENT_SORT_ALIASES,
+            filter_fn=(
+                (lambda item: str(item.get("event_type") or "").upper() == event_type_f.upper())
+                if event_type_f else None
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/internal/operations/agent-events")
 async def get_operations_agent_events(
     request: Request,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    response: Response = None,  # type: ignore[assignment]
     _: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    return await asyncio.to_thread(storage.list_recent_agent_events, app.state.settings, limit)
+    eff_offset, eff_cursor = _opt_offset(offset), _raw_cursor(cursor)
+    eff_sort_by, eff_sort_dir = _opt_str(sort_by), _opt_str(sort_dir)
+    try:
+        fetch_limit = _paginate_ops_fetch_limit(
+            limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, response=response, default_sort_fields=("created_at",),
+        )
+        rows = await asyncio.to_thread(storage.list_recent_agent_events, app.state.settings, fetch_limit)
+        page = apply_collection_query(
+            rows, limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, allowed_sort_fields=_OPS_AGENT_EVENT_SORT_FIELDS,
+            default_sort_field="created_at",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/internal/operations/logicnodes")
 async def get_operations_logicnodes(
     request: Request,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     mission_id: str | None = Query(default=None, min_length=1),
+    response: Response = None,  # type: ignore[assignment]
     _: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    if mission_id:
-        await _main._fetch_existing_mission(app, mission_id)
-        return await asyncio.to_thread(
-            storage.list_logicnodes,
-            app.state.settings,
-            mission_id,
-            limit,
+    eff_offset, eff_cursor = _opt_offset(offset), _raw_cursor(cursor)
+    eff_sort_by, eff_sort_dir = _opt_str(sort_by), _opt_str(sort_dir)
+    mission_f = _opt_str(mission_id)
+    try:
+        fetch_limit = _paginate_ops_fetch_limit(
+            limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, response=response, default_sort_fields=("created_at",),
         )
-    return await asyncio.to_thread(storage.list_recent_logicnodes, app.state.settings, limit)
+        if mission_f:
+            await _main._fetch_existing_mission(app, mission_f)
+            rows = await asyncio.to_thread(storage.list_logicnodes, app.state.settings, mission_f, fetch_limit)
+        else:
+            rows = await asyncio.to_thread(storage.list_recent_logicnodes, app.state.settings, fetch_limit)
+        page = apply_collection_query(
+            rows, limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, allowed_sort_fields=_OPS_LOGICNODE_SORT_FIELDS,
+            default_sort_field="created_at",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/internal/operations/pod-assignments")
 async def get_operations_pod_assignments(
     request: Request,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    response: Response = None,  # type: ignore[assignment]
     _: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    return await asyncio.to_thread(storage.list_pod_assignments, app.state.settings, limit)
+    eff_offset, eff_cursor = _opt_offset(offset), _raw_cursor(cursor)
+    eff_sort_by, eff_sort_dir = _opt_str(sort_by), _opt_str(sort_dir)
+    try:
+        fetch_limit = _paginate_ops_fetch_limit(
+            limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, response=response, default_sort_fields=("updated_at",),
+        )
+        rows = await asyncio.to_thread(storage.list_pod_assignments, app.state.settings, fetch_limit)
+        page = apply_collection_query(
+            rows, limit=limit, offset=eff_offset, cursor=eff_cursor, sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir, allowed_sort_fields=_OPS_POD_ASSIGNMENT_SORT_FIELDS,
+            default_sort_field="updated_at",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/internal/operations/alerts")

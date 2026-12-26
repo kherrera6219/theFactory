@@ -929,6 +929,50 @@
         "title": "PmFeatureContractRequest",
         "type": "object"
       },
+      "ProblemDetails": {
+        "description": "RFC 9457 Problem Details payload returned when Accept includes application/problem+json or API_PROBLEM_JSON_DEFAULT is enabled.",
+        "properties": {
+          "correlation_id": {
+            "description": "Correlation identifier echoed in the X-Correlation-Id header.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Human-readable or structured error detail (redacted)."
+          },
+          "error_code": {
+            "description": "Stable machine-readable Factory error code.",
+            "type": "string"
+          },
+          "instance": {
+            "description": "Request path identifying this specific error occurrence.",
+            "type": "string"
+          },
+          "status": {
+            "description": "HTTP status code generated for this error occurrence.",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Short human-readable summary of the problem type.",
+            "type": "string"
+          },
+          "type": {
+            "description": "URI reference identifying the problem type.",
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "instance",
+          "error_code",
+          "correlation_id"
+        ],
+        "title": "ProblemDetails",
+        "type": "object"
+      },
       "ProjectDecisionCreateBody": {
         "properties": {
           "decision_key": {
@@ -1295,6 +1339,12 @@
         "in": "header",
         "name": "X-API-Key",
         "type": "apiKey"
+      },
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "description": "OIDC JWT bearer token (hybrid or oidc AUTH_MODE).",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -1460,9 +1510,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1470,6 +1534,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1479,6 +1548,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Verify Audit Chain Proxy",
@@ -1548,9 +1620,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1558,6 +1644,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1567,6 +1658,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Revoke Bearer Token Proxy",
@@ -1636,9 +1730,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1646,6 +1754,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1655,6 +1768,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Builder Preview",
@@ -1760,9 +1876,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1770,6 +1900,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1779,6 +1914,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Export Dsar Data Proxy",
@@ -1845,9 +1983,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1855,6 +2007,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1864,6 +2021,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Erase Mission Compliance Proxy",
@@ -1921,9 +2081,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -1931,6 +2105,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -1940,6 +2119,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "List Knowledge Packs Proxy",
@@ -2007,9 +2189,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2017,6 +2213,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2026,6 +2227,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Approve Knowledge Pack Proxy",
@@ -2093,9 +2297,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2103,6 +2321,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2112,6 +2335,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Process Knowledge Pack Jobs Proxy",
@@ -2179,9 +2405,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2189,6 +2429,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2198,6 +2443,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Preview Knowledge Pack Proxy",
@@ -2265,9 +2513,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2275,6 +2537,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2284,6 +2551,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Publish Knowledge Pack Proxy",
@@ -2351,9 +2621,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2361,6 +2645,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2370,6 +2659,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Query Knowledge Packs Proxy",
@@ -2437,9 +2729,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2447,6 +2753,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2456,6 +2767,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Revoke Knowledge Pack Proxy",
@@ -2523,9 +2837,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2533,6 +2861,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2542,6 +2875,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Rollback Knowledge Pack Proxy",
@@ -2609,9 +2945,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2619,6 +2969,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2628,6 +2983,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Stage Knowledge Pack Proxy",
@@ -2695,9 +3053,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2705,6 +3077,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2714,6 +3091,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Upload Knowledge Pack Proxy",
@@ -2800,9 +3180,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2810,6 +3204,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2819,6 +3218,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Knowledge Pack Revisions Proxy",
@@ -2878,9 +3280,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2888,6 +3304,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2897,6 +3318,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Trigger Gateway Backup",
@@ -2972,9 +3396,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -2982,6 +3420,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -2991,6 +3434,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Gateway Diagnostics",
@@ -3028,6 +3474,23 @@
           },
           {
             "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "sort_by",
             "required": false,
             "schema": {
@@ -3058,6 +3521,57 @@
                 }
               ],
               "title": "Sort Dir"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
             }
           },
           {
@@ -3110,9 +3624,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3120,6 +3648,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3129,6 +3662,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "List Missions",
@@ -3210,9 +3746,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3220,6 +3770,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3229,6 +3784,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Mission",
@@ -3297,9 +3855,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3307,6 +3879,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3316,6 +3893,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission",
@@ -3392,9 +3972,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3402,6 +3996,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3411,6 +4010,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Patch Mission Metadata",
@@ -3479,9 +4081,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3489,6 +4105,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3498,6 +4119,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Activations",
@@ -3606,9 +4230,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3616,6 +4254,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3625,6 +4268,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Download Mission Artifact",
@@ -3753,9 +4399,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3763,6 +4423,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3772,6 +4437,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Audit Artifacts",
@@ -3900,9 +4568,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -3910,6 +4592,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -3919,6 +4606,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Audit Events",
@@ -4047,9 +4737,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4057,6 +4761,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4066,6 +4775,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Audit Reports",
@@ -4194,9 +4906,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4204,6 +4930,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4213,6 +4944,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Build Artifacts",
@@ -4290,9 +5024,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4300,6 +5048,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4309,6 +5062,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Build Artifact",
@@ -4377,9 +5133,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4387,6 +5157,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4396,6 +5171,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Chain Trace",
@@ -4464,9 +5242,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4474,6 +5266,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4483,6 +5280,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Continue Mission Spend",
@@ -4529,6 +5329,23 @@
           },
           {
             "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "sort_by",
             "required": false,
             "schema": {
@@ -4559,6 +5376,23 @@
                 }
               ],
               "title": "Sort Dir"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
             }
           },
           {
@@ -4611,9 +5445,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4621,6 +5469,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4630,6 +5483,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Events",
@@ -4706,9 +5562,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4716,6 +5586,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4725,6 +5600,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Export Mission Patch",
@@ -4793,9 +5671,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4803,6 +5695,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4812,6 +5709,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Export Mission Sbom",
@@ -4940,9 +5840,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -4950,6 +5864,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -4959,6 +5878,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Knowledge",
@@ -5087,9 +6009,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5097,6 +6033,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5106,6 +6047,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Knowledge Graph",
@@ -5234,9 +6178,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5244,6 +6202,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5253,6 +6216,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Logicnodes",
@@ -5321,9 +6287,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5331,6 +6311,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5340,6 +6325,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Pod Assignment",
@@ -5425,9 +6413,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5435,6 +6437,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5444,6 +6451,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Resolve Mission Qc Block",
@@ -5522,9 +6532,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5532,6 +6556,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5541,6 +6570,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Update Mission State",
@@ -5609,9 +6641,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5619,6 +6665,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5628,6 +6679,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Token Usage",
@@ -5696,9 +6750,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5706,6 +6774,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5715,6 +6788,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Workspace Diff",
@@ -5793,9 +6869,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5803,6 +6893,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5812,6 +6907,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Workspace File",
@@ -5880,9 +6978,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -5890,6 +7002,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -5899,6 +7016,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Mission Workspace Tree",
@@ -5932,6 +7052,23 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -6018,9 +7155,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6028,6 +7179,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6037,6 +7193,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Agent Events",
@@ -6096,9 +7255,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6106,6 +7279,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6115,6 +7293,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Agent Integrations",
@@ -6210,9 +7391,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6220,6 +7415,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6229,6 +7429,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Agents",
@@ -6348,9 +7551,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6358,6 +7575,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6367,6 +7589,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Alerts",
@@ -6445,9 +7670,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6455,6 +7694,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6464,6 +7708,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Update Operations Alert State",
@@ -6501,6 +7748,23 @@
           },
           {
             "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "sort_by",
             "required": false,
             "schema": {
@@ -6531,6 +7795,23 @@
                 }
               ],
               "title": "Sort Dir"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
             }
           },
           {
@@ -6583,9 +7864,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6593,6 +7888,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6602,6 +7902,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Events",
@@ -6661,9 +7964,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6671,6 +7988,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6680,6 +8002,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Feature Flags",
@@ -6713,6 +8038,23 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -6815,9 +8157,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6825,6 +8181,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6834,6 +8195,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Logicnodes",
@@ -6867,6 +8231,23 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -6953,9 +8334,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -6963,6 +8358,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -6972,6 +8372,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Pod Assignments",
@@ -7005,6 +8408,23 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -7091,9 +8511,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7101,6 +8535,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7110,6 +8549,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Projects",
@@ -7286,9 +8728,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7296,6 +8752,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7305,6 +8766,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Project Audit Events",
@@ -7393,9 +8857,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7403,6 +8881,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7412,6 +8895,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Project Decisions",
@@ -7488,9 +8974,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7498,6 +8998,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7507,6 +9012,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Project Decision",
@@ -7575,9 +9083,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7585,6 +9107,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7594,6 +9121,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Export Project Decisions",
@@ -7681,9 +9211,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7691,6 +9235,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7700,6 +9249,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Patch Project Decision",
@@ -7828,9 +9380,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7838,6 +9404,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7847,6 +9418,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Project Versions",
@@ -7934,9 +9508,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -7944,6 +9532,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -7953,6 +9546,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Restore Project Version",
@@ -8012,9 +9608,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -8022,6 +9632,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -8031,6 +9646,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Operations Summary",
@@ -8100,9 +9718,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -8110,6 +9742,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -8119,6 +9756,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Pm Feature Contract",
@@ -8188,9 +9828,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -8198,6 +9852,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -8207,6 +9866,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Create Sow",
@@ -8275,9 +9937,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -8285,6 +9961,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -8294,6 +9975,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Get Sow",
@@ -8392,9 +10076,23 @@
             "description": "Successful Response"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "Missing or invalid X-API-Key header."
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
             "description": "API key lacks the required role for this operation."
           },
           "422": {
@@ -8402,6 +10100,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             },
@@ -8411,6 +10114,9 @@
         "security": [
           {
             "api_key": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "summary": "Stream State Events",

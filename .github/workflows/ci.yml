@@ -67,6 +67,9 @@ jobs:
       - name: Verify OpenAPI specs are in sync
         run: python scripts/export_openapi.py --check
 
+      - name: Verify OpenAPI contract and live fuzz invariants
+        run: python scripts/verify_openapi_contract.py
+
       - name: Verify generated API types are in sync
         run: |
           npm run gen:api
@@ -174,6 +177,7 @@ jobs:
             --package-threshold services/dashboard=80 \
             --package-threshold shared_runtime=80 \
             --module-threshold shared_runtime/distributed_lock.py=80 \
+            --module-threshold shared_runtime/pagination.py=80 \
             --module-threshold shared_runtime/redis_stream_consumer.py=80 \
             --module-threshold services/pod-worker/pod_worker/main.py=80 \
             --module-threshold services/pod-worker/pod_worker/toolchains.py=80 \
@@ -244,12 +248,14 @@ jobs:
             --module-threshold services/orchestrator/orchestrator/feature_flags.py=80 \
             --module-threshold services/api-gateway/api_gateway/main.py=80 \
             --module-threshold services/api-gateway/api_gateway/auth_helpers.py=80 \
+            --module-threshold services/api-gateway/api_gateway/idempotency.py=80 \
             --module-threshold services/api-gateway/api_gateway/mission_helpers.py=80 \
             --module-threshold services/api-gateway/api_gateway/proxy_helpers.py=80 \
             --module-threshold services/api-gateway/api_gateway/schemas.py=90 \
             --module-threshold services/api-gateway/api_gateway/security_scans.py=80 \
             --module-threshold services/api-gateway/api_gateway/stream_helpers.py=80 \
-            --module-threshold services/api-gateway/api_gateway/token_revocation.py=80
+            --module-threshold services/api-gateway/api_gateway/token_revocation.py=80 \
+            --module-threshold services/api-gateway/api_gateway/versioning.py=80
 
       - name: Upload Test Artifacts
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5

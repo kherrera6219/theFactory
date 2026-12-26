@@ -1,17 +1,17 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.25.8
+Document version: 2026.12.25.9
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.9** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**434 registered documents**. Archived (195) / Draft (87) / In Review (152)
+**435 registered documents**. Archived (195) / Draft (88) / In Review (152)
 
 ## Sections
 
@@ -32,7 +32,7 @@ Start with the handbook for a task. Search this page by title or permanent ID. A
 | 12 | [Quality assurance and automated testing](#section-12) | 7 |
 | 13 | [Security architecture and cryptography](#section-13) | 13 |
 | 14 | [Data privacy and information governance](#section-14) | 8 |
-| 15 | [API and integration reference](#section-15) | 3 |
+| 15 | [API and integration reference](#section-15) | 4 |
 | 16 | [Deployment and infrastructure](#section-16) | 4 |
 | 17 | [Operations, monitoring and maintenance](#section-17) | 8 |
 | 18 | [Backup, recovery and business continuity](#section-18) | 3 |
@@ -308,6 +308,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-15-001 | [API Integration Guide](API_INTEGRATION_GUIDE.md) | 1.0.0 | In Review | Engineering |
 | TF-15-002 | [API Reference](api/README.md) | 1.0.0 | In Review | Engineering |
 | TF-15-003 | [Orchestrator Route Modules Reference](ROUTES_REFERENCE.md) | 1.0.0 | In Review | Engineering |
+| TF-15-004 | [API Versioning, Pagination, Idempotency & Error Contract](API_VERSIONING.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 16
 

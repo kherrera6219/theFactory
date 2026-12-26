@@ -6,6 +6,60 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from shared_runtime.http_errors import PROBLEM_JSON_MEDIA_TYPE
+
+_PROBLEM_DETAILS_REF = "#/components/schemas/ProblemDetails"
+_PROBLEM_STATUS_CODES = ("400", "401", "403", "404", "409", "422", "429", "500")
+_HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch"})
+
+PROBLEM_DETAILS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "title": "ProblemDetails",
+    "description": (
+        "RFC 9457 Problem Details payload returned when Accept includes "
+        "application/problem+json or API_PROBLEM_JSON_DEFAULT is enabled."
+    ),
+    "required": [
+        "type",
+        "title",
+        "status",
+        "detail",
+        "instance",
+        "error_code",
+        "correlation_id",
+    ],
+    "properties": {
+        "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "URI reference identifying the problem type.",
+        },
+        "title": {
+            "type": "string",
+            "description": "Short human-readable summary of the problem type.",
+        },
+        "status": {
+            "type": "integer",
+            "description": "HTTP status code generated for this error occurrence.",
+        },
+        "detail": {
+            "description": "Human-readable or structured error detail (redacted).",
+        },
+        "instance": {
+            "type": "string",
+            "description": "Request path identifying this specific error occurrence.",
+        },
+        "error_code": {
+            "type": "string",
+            "description": "Stable machine-readable Factory error code.",
+        },
+        "correlation_id": {
+            "type": "string",
+            "description": "Correlation identifier echoed in the X-Correlation-Id header.",
+        },
+    },
+}
+
 OPENAPI_TAGS = [
     {
         "name": "system",
@@ -90,14 +144,42 @@ def openapi_tag_for_path(path: str) -> str:
     return "missions"
 
 
-def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
-    """Enrich the generated schema with security, tags, and auth error responses.
+def _attach_problem_details_content(responses: dict[str, Any]) -> None:
+    for code in _PROBLEM_STATUS_CODES:
+        response_spec = responses.get(code)
+        if isinstance(response_spec, dict):
+            content = response_spec.setdefault("content", {})
+            content.setdefault(
+                PROBLEM_JSON_MEDIA_TYPE,
+                {"schema": {"$ref": _PROBLEM_DETAILS_REF}},
+            )
 
-    Authentication is enforced inside route bodies via the ``X-API-Key`` header
-    dependency rather than FastAPI ``Security`` objects, so the generated schema
-    would otherwise show no security requirement and omit 401/403. This hook
-    declares the ``api_key`` scheme, applies it to every non-public operation,
-    groups operations by tag, and documents the auth failure responses.
+
+def _enrich_operation(
+    operation: dict[str, Any],
+    *,
+    tag: str,
+    is_public: bool,
+    auth_responses: dict[str, dict[str, str]],
+) -> None:
+    operation["tags"] = [tag]
+    responses = operation.setdefault("responses", {})
+    if not is_public:
+        operation["security"] = [{"api_key": []}, {"bearerAuth": []}]
+        for code, body in auth_responses.items():
+            responses.setdefault(code, dict(body))
+    _attach_problem_details_content(responses)
+
+
+def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
+    """Enrich the generated schema with security, ProblemDetails, tags, and auth errors.
+
+    Authentication is enforced inside route bodies via ``X-API-Key`` or OIDC
+    bearer JWT dependencies rather than FastAPI ``Security`` objects, so the
+    generated schema would otherwise show no security requirement and omit
+    401/403. This hook declares ``api_key`` and ``bearerAuth``, registers the
+    RFC 9457 ``ProblemDetails`` schema, applies security to non-public
+    operations, groups operations by tag, and attaches problem+json references.
     """
     if app.openapi_schema:
         return app.openapi_schema
@@ -110,12 +192,21 @@ def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
         routes=app.routes,
         tags=OPENAPI_TAGS,
     )
-    schema.setdefault("components", {}).setdefault("securitySchemes", {})["api_key"] = {
+    components = schema.setdefault("components", {})
+    security_schemes = components.setdefault("securitySchemes", {})
+    security_schemes["api_key"] = {
         "type": "apiKey",
         "in": "header",
         "name": "X-API-Key",
         "description": "Gateway API key. Role (read/mutate/admin) is derived from the key.",
     }
+    security_schemes["bearerAuth"] = {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "OIDC JWT bearer token (hybrid or oidc AUTH_MODE).",
+    }
+    components.setdefault("schemas", {})["ProblemDetails"] = PROBLEM_DETAILS_SCHEMA
     auth_responses = {
         "401": {"description": "Missing or invalid X-API-Key header."},
         "403": {"description": "API key lacks the required role for this operation."},
@@ -124,13 +215,12 @@ def build_custom_openapi(app: FastAPI) -> dict[str, Any]:
         tag = openapi_tag_for_path(path)
         is_public = path in PUBLIC_PATHS
         for method, operation in operations.items():
-            if method not in {"get", "post", "put", "delete", "patch"}:
-                continue
-            operation["tags"] = [tag]
-            if not is_public:
-                operation["security"] = [{"api_key": []}]
-                operation.setdefault("responses", {})
-                for code, body in auth_responses.items():
-                    operation["responses"].setdefault(code, body)
+            if method in _HTTP_METHODS:
+                _enrich_operation(
+                    operation,
+                    tag=tag,
+                    is_public=is_public,
+                    auth_responses=auth_responses,
+                )
     app.openapi_schema = schema
     return schema

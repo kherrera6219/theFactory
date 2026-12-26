@@ -47,7 +47,10 @@ from api_gateway.routers.mission_mutations import (  # noqa: F401
 from api_gateway.routers.missions import build_missions_router
 from api_gateway.routers.operations import build_operations_router
 from api_gateway.routers.system import build_system_router
-from shared_runtime.http_errors import install_standard_error_handlers, redact_error_value
+from shared_runtime.http_errors import (
+    build_http_error_response,
+    install_standard_error_handlers,
+)
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
 from shared_runtime.structured_logging import (
@@ -89,6 +92,7 @@ from .auth_helpers import (  # noqa: F401
 from .auth_helpers import route_prefix as _route_prefix
 from .auth_helpers import tokens_from_claim_value as _tokens_from_claim_value  # noqa: F401
 from .auth_helpers import validate_startup_auth_config as _validate_startup_auth_config
+from .idempotency import install_idempotency_middleware
 from .llm_preview_helpers import _GEMINI_3_MODEL_PATTERN  # noqa: F401
 from .llm_preview_helpers import anthropic_builder_preview as _anthropic_builder_preview  # noqa: F401
 from .llm_preview_helpers import build_builder_prompt as _build_builder_prompt  # noqa: F401
@@ -213,6 +217,7 @@ from .token_revocation import is_token_revoked as _is_token_revoked  # noqa: F40
 from .token_revocation import is_token_revoked_async as _is_token_revoked_async  # noqa: F401
 from .token_revocation import revoke_token_jti as _revoke_token_jti  # noqa: F401
 from .tracing import configure_tracing, current_trace_id
+from .versioning import apply_api_version_headers
 
 redis: Any
 _RedisConnectionError: type[BaseException]
@@ -594,6 +599,7 @@ app.add_middleware(
     allow_headers=CORS_ALLOW_HEADERS,
     expose_headers=CORS_EXPOSE_HEADERS,
 )
+install_idempotency_middleware(app)
 
 
 def _custom_openapi() -> dict[str, Any]:
@@ -655,7 +661,7 @@ async def _request_metrics_and_audit(request: Request, call_next):
 @app.exception_handler(HTTPException)
 async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
     """Record authentication/authorization failures, then delegate to the
-    default HTTPException rendering so response behavior is unchanged."""
+    shared HTTPException renderer so RFC 9457 negotiation stays consistent."""
     if exc.status_code in (401, 403):
         try:
             AUTH_FAILURES_TOTAL.labels(
@@ -664,19 +670,7 @@ async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
             ).inc()
         except Exception:  # noqa: BLE001
             LOGGER.warning("failed to record auth failure metric", exc_info=True)
-    headers = dict(getattr(exc, "headers", None) or {})
-    correlation_id = getattr(getattr(request, "state", None), "correlation_id", None)
-    if (
-        isinstance(correlation_id, str)
-        and correlation_id.strip()
-        and "X-Correlation-Id" not in headers
-    ):
-        headers["X-Correlation-Id"] = correlation_id.strip()[:128]
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": redact_error_value(exc.detail)},
-        headers=headers or None,
-    )
+    return build_http_error_response(request, exc)
 
 
 def _get_fallback_rate_limiter() -> InMemorySlidingWindowLimiter:
@@ -824,10 +818,12 @@ async def _security_and_rate_limit(request: Request, call_next):
         )
         if limited_resp is not None:
             _apply_rate_limit_headers(limited_resp, {}, correlation_id)
+            apply_api_version_headers(path, limited_resp)
             return limited_resp
 
     response = await call_next(request)
     _apply_rate_limit_headers(response, rate_limit_headers, correlation_id)
+    apply_api_version_headers(path, response)
     return response
 
 

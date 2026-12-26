@@ -227,7 +227,7 @@ def test_build_custom_openapi_enriches_and_caches_schema() -> None:
 
     create_post = schema["paths"]["/v1/missions"]["post"]
     assert create_post["tags"] == ["missions"]
-    assert create_post["security"] == [{"api_key": []}]
+    assert create_post["security"] == [{"api_key": []}, {"bearerAuth": []}]
     assert "401" in create_post["responses"]
     assert "403" in create_post["responses"]
     assert schema["paths"]["/v1/operations/summary"]["get"]["tags"] == ["operations"]

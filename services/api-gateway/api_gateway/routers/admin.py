@@ -7,17 +7,9 @@ import sys
 from typing import Any, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from fastapi.responses import Response
 
 from ..proxy_helpers import (
-    _acquire_internal_client,
-    _internal_get_timeout,
-    _merge_extra_headers,
-    _raise_for_upstream_get_status,
-    _safe_response_json,
-)
-from ..proxy_helpers import (
-    proxy_get_internal as _REAL_PROXY_GET_INTERNAL,
+    proxy_get_internal as _REAL_PROXY_GET_INTERNAL,  # noqa: F401
 )
 from ..schemas import (
     KnowledgePackApproveRequest,
@@ -53,26 +45,7 @@ async def _proxy_get_with_identity(
     proxy_fn = gw._proxy_get_internal
     if _proxy_get_accepts_extra_headers(proxy_fn):
         return await proxy_fn(path, params=params, extra_headers=extra_headers)
-    if proxy_fn is not _REAL_PROXY_GET_INTERNAL:
-        return await proxy_fn(path, params=params)
-    headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
-    proxy_timeout = _internal_get_timeout()
-    try:
-        async with _acquire_internal_client(gw, timeout=proxy_timeout) as (client, is_shared):
-            kwargs: dict[str, Any] = {"params": params, "headers": headers}
-            if is_shared:
-                kwargs["timeout"] = proxy_timeout
-            response = await client.get(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)
-    except gw.httpx.TimeoutException as exc:
-        gw.LOGGER.warning("orchestrator internal query timed out for %s: %s", path, exc)
-        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
-    except gw.httpx.RequestError as exc:
-        gw.LOGGER.warning("orchestrator internal query failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    _raise_for_upstream_get_status(gw, response)
-    if hasattr(response, "content") and not response.content:
-        return Response(status_code=response.status_code)
-    return _safe_response_json(response, path=path)
+    return await proxy_fn(path, params=params)
 
 
 def _gw() -> Any:

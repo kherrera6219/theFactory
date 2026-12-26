@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.25.8
+Document version: 2026.12.25.9
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.9** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.9 · Application 2.8.0
+
+Register docs/API_VERSIONING.md for Phase 3 API maturity and contract rigor
+
+- TF-15-004 · 1.0.0 · API Versioning, Pagination, Idempotency & Error Contract
 
 ## 2026.12.25.8 · Application 2.8.0
 

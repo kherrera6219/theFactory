@@ -7,8 +7,14 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+
+from shared_runtime.pagination import (
+    apply_collection_query,
+    attach_pagination_headers,
+    decode_cursor,
+)
 
 from .. import audit_events, compliance_dsar, feature_flags, storage
 from ..auth import AuthContext, require_roles
@@ -70,17 +76,76 @@ def _validate_route_id(raw: str, label: str) -> str:
     return cleaned
 
 
+_PROJECT_SORT_FIELDS = (
+    "last_updated_at",
+    "project_id",
+    "project_name",
+    "mission_count",
+    "status",
+    "failed_count",
+    "complete_count",
+)
+_MAX_PROJECTS_FETCH = 1000
+
+
+def _opt_str(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
 @router.get("/internal/operations/projects")
 async def get_operations_projects(
     request: Request,
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    response: Response = None,  # type: ignore[assignment]
     _: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    return await asyncio.to_thread(storage.summarize_projects, app.state.settings, limit)
+    eff_offset = offset if isinstance(offset, int) and not isinstance(offset, bool) else 0
+    eff_cursor = cursor if isinstance(cursor, str) else None
+    eff_sort_by = _opt_str(sort_by)
+    eff_sort_dir = _opt_str(sort_dir)
+    try:
+        start = decode_cursor(eff_cursor).offset if eff_cursor is not None else eff_offset
+        non_default_sort = bool(
+            (eff_sort_by and eff_sort_by != "last_updated_at") or eff_sort_dir == "asc"
+        )
+        use_lookahead = (
+            response is not None
+            or eff_offset > 0
+            or eff_cursor is not None
+            or bool(eff_sort_by or eff_sort_dir)
+        )
+        fetch_limit = (
+            _MAX_PROJECTS_FETCH
+            if non_default_sort
+            else (min(_MAX_PROJECTS_FETCH, start + limit + 1) if use_lookahead else limit)
+        )
+        rows = await asyncio.to_thread(storage.summarize_projects, app.state.settings, fetch_limit)
+        page = apply_collection_query(
+            rows,
+            limit=limit,
+            offset=eff_offset,
+            cursor=eff_cursor,
+            sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir,
+            allowed_sort_fields=_PROJECT_SORT_FIELDS,
+            default_sort_field="last_updated_at",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/internal/operations/projects/{project_id}/audit-events")

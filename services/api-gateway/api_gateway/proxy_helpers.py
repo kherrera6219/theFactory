@@ -457,13 +457,18 @@ def _internal_get_timeout() -> float:
     return max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
 
 
-async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
+async def proxy_get_internal(
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
     gw = _gw()
-    internal_key = gw._require_internal_service_api_key()
+    headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
     proxy_timeout = _internal_get_timeout()
     try:
         async with _acquire_internal_client(gw, timeout=proxy_timeout) as (client, is_shared):
-            kwargs: dict[str, Any] = {"params": params, "headers": {"x-api-key": internal_key}}
+            kwargs: dict[str, Any] = {"params": params, "headers": headers}
             if is_shared:
                 kwargs["timeout"] = proxy_timeout
             response = await client.get(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)

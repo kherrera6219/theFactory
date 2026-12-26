@@ -632,6 +632,14 @@
         "TF-25-002": "1.1.9",
         "TF-25-003": "1.1.8"
       }
+    },
+    {
+      "release": "2026.12.25.9",
+      "application": "2.8.0",
+      "summary": "Register docs/API_VERSIONING.md for Phase 3 API maturity and contract rigor",
+      "changes": {
+        "TF-15-004": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -5059,6 +5067,17 @@
       "title": "Post-Build Gap Analysis, Live Error Sweep & Opt-In Preview Plan",
       "sha256": "384bd625ea7bea87a0260ca27e6b41cbbd9a1a269f226c4d9b53d370ab006f72",
       "modified": "2026-12-24"
+    },
+    "TF-15-004": {
+      "path": "docs/API_VERSIONING.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "API Versioning, Pagination, Idempotency & Error Contract",
+      "sha256": "c2ce70d8afb5464fe5c36bdbcee2b56e60bc446238ef42a23ffdc9dc70c6f05f",
+      "modified": "2026-12-25"
     }
   }
 }

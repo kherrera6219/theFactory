@@ -5,7 +5,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from shared_runtime.mission_types import (
@@ -14,6 +14,11 @@ from shared_runtime.mission_types import (
     normalize_depth_mode,
     normalize_mission_type,
     normalize_output_mode,
+)
+from shared_runtime.pagination import (
+    apply_collection_query,
+    attach_pagination_headers,
+    decode_cursor,
 )
 
 from .. import storage
@@ -299,16 +304,132 @@ async def patch_mission_metadata(
     return updated
 
 
+_MISSION_SORT_FIELDS = ("created_at", "state", "mission_id", "project_id")
+_MISSION_EVENT_SORT_FIELDS = ("ts", "created_at", "event_type", "to_state")
+_MISSION_EVENT_SORT_ALIASES = {"created_at": "ts", "to_state": "new_state"}
+_MAX_FETCH_ROWS = 1000
+
+
+def _opt_str(value: Any) -> str | None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
+def _raw_cursor(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _opt_offset(value: Any) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return max(0, value)
+    return 0
+
+
+def _resolve_fetch_limit(
+    *,
+    limit: int,
+    offset: int,
+    cursor: str | None,
+    has_filter: bool,
+    has_pagination_or_response: bool,
+    needs_full_window: bool = False,
+) -> int:
+    start = offset
+    if cursor is not None:
+        start = decode_cursor(cursor).offset
+    if has_filter or needs_full_window:
+        return _MAX_FETCH_ROWS
+    if not has_pagination_or_response:
+        return limit
+    return min(_MAX_FETCH_ROWS, start + limit + 1)
+
+
+def _match_mission_filters(
+    record: MissionRecord,
+    *,
+    state_filter: str | None,
+    project_filter: str | None,
+    language_filter: str | None,
+) -> bool:
+    if state_filter and record.state.value.upper() != state_filter.upper():
+        return False
+    if project_filter and (record.project_id or "") != project_filter:
+        return False
+    if language_filter:
+        lang = (record.requested_target_language or "").strip().lower()
+        if lang != language_filter.lower():
+            return False
+    return True
+
+
 @router.get("/missions", dependencies=[READ_AUTH_DEP])
 async def list_missions(
     request: Request,
     limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    state: str | None = Query(default=None, max_length=64),
+    project_id: str | None = Query(default=None, max_length=128),
+    language: str | None = Query(default=None, max_length=64),
+    response: Response = None,  # type: ignore[assignment]
 ) -> list[MissionRecord]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    return await asyncio.to_thread(storage.list_missions, app.state.settings, limit)
+    eff_offset = _opt_offset(offset)
+    eff_cursor = _raw_cursor(cursor)
+    eff_sort_by = _opt_str(sort_by)
+    eff_sort_dir = _opt_str(sort_dir)
+    state_f = _opt_str(state)
+    project_f = _opt_str(project_id)
+    language_f = _opt_str(language)
+    has_filter = bool(state_f or project_f or language_f)
+    has_page_or_resp = response is not None or eff_offset > 0 or eff_cursor is not None or bool(eff_sort_by or eff_sort_dir)
+    needs_full = bool(
+        (eff_sort_by and eff_sort_by != "created_at") or eff_sort_dir == "asc"
+    )
+    try:
+        fetch_limit = _resolve_fetch_limit(
+            limit=limit,
+            offset=eff_offset,
+            cursor=eff_cursor,
+            has_filter=has_filter,
+            has_pagination_or_response=has_page_or_resp,
+            needs_full_window=needs_full,
+        )
+        rows = await asyncio.to_thread(storage.list_missions, app.state.settings, fetch_limit)
+        page = apply_collection_query(
+            rows,
+            limit=limit,
+            offset=eff_offset,
+            cursor=eff_cursor,
+            sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir,
+            allowed_sort_fields=_MISSION_SORT_FIELDS,
+            default_sort_field="created_at",
+            filter_fn=(
+                (
+                    lambda rec: _match_mission_filters(
+                        rec,
+                        state_filter=state_f,
+                        project_filter=project_f,
+                        language_filter=language_f,
+                    )
+                )
+                if has_filter
+                else None
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/missions/{mission_id}/events", dependencies=[READ_AUTH_DEP])
@@ -316,16 +437,62 @@ async def get_mission_events(
     request: Request,
     mission_id: str,
     limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=512),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
+    event_type: str | None = Query(default=None, max_length=128),
+    response: Response = None,  # type: ignore[assignment]
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
     await _main._fetch_existing_mission(app, mission_id)
-    events = await asyncio.to_thread(
-        storage.list_mission_events, app.state.settings, mission_id, limit
+    eff_offset = _opt_offset(offset)
+    eff_cursor = _raw_cursor(cursor)
+    eff_sort_by = _opt_str(sort_by)
+    eff_sort_dir = _opt_str(sort_dir)
+    event_type_f = _opt_str(event_type)
+    has_filter = bool(event_type_f)
+    has_page_or_resp = response is not None or eff_offset > 0 or eff_cursor is not None or bool(eff_sort_by or eff_sort_dir)
+    needs_full = bool(
+        (eff_sort_by and eff_sort_by not in {"ts", "created_at"}) or eff_sort_dir == "asc"
     )
-    return [event.model_dump() for event in events]
+    try:
+        fetch_limit = _resolve_fetch_limit(
+            limit=limit,
+            offset=eff_offset,
+            cursor=eff_cursor,
+            has_filter=has_filter,
+            has_pagination_or_response=has_page_or_resp,
+            needs_full_window=needs_full,
+        )
+        events = await asyncio.to_thread(
+            storage.list_mission_events, app.state.settings, mission_id, fetch_limit
+        )
+        dumped = [event.model_dump() for event in events]
+        page = apply_collection_query(
+            dumped,
+            limit=limit,
+            offset=eff_offset,
+            cursor=eff_cursor,
+            sort_by=eff_sort_by,
+            sort_dir=eff_sort_dir,
+            allowed_sort_fields=_MISSION_EVENT_SORT_FIELDS,
+            default_sort_field="ts",
+            field_aliases=_MISSION_EVENT_SORT_ALIASES,
+            filter_fn=(
+                (lambda item: str(item.get("event_type") or "").upper() == event_type_f.upper())
+                if event_type_f
+                else None
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if response is not None:
+        attach_pagination_headers(response, request.url, page, limit=limit)
+    return page.items
 
 
 @router.get("/missions/{mission_id}/runtime-qc", dependencies=[READ_AUTH_DEP])
