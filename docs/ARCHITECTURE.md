@@ -89,7 +89,7 @@ The registry describes **70 roles**. Pods A through D have 19 target-language sp
 | Group | Roles | Count |
 |---|---|---|
 | Interface and executive | PM and CEO | 2 |
-| Support ring | 03â€“11 and 39â€“60, including standards, quality, security, deployment, design and specialist advisory work | 31 |
+| Support ring | 03–11 and 39–60, including standards, quality, security, deployment, design and specialist advisory work | 31 |
 | Pod A | Manager, auditor, Python, JavaScript/TypeScript, Ruby and PHP | 6 |
 | Pod B | Manager, auditor, C, C++, Rust, Zig and Go | 7 |
 | Pod C | Manager, auditor, Java, C#, Scala and Kotlin | 6 |

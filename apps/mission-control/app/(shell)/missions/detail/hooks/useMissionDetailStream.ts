@@ -34,8 +34,16 @@ import {
 
 const POLL_INTERVAL_MS = 2500;
 const STREAM_REFRESH_DEBOUNCE_MS = 500;
-const SSE_RETRY_DELAY_MS = 15_000;
+const SSE_RETRY_BASE_DELAY_MS = 2_000;
+const SSE_RETRY_MAX_DELAY_MS = 30_000;
 const SSE_MAX_RETRIES = 3;
+
+export function computeSseRetryDelayMs(attempt: number, randomValue = Math.random()): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  const cappedExp = Math.min(SSE_RETRY_MAX_DELAY_MS, SSE_RETRY_BASE_DELAY_MS * 2 ** (safeAttempt - 1));
+  const clampedRandom = Math.min(1, Math.max(0, randomValue));
+  return Math.min(SSE_RETRY_MAX_DELAY_MS, Math.round(cappedExp * clampedRandom));
+}
 
 export function useMissionDetailStream(missionId: string) {
   const [mission, setMission] = useState<MissionRecord | null>(null);
@@ -254,10 +262,11 @@ export function useMissionDetailStream(missionId: string) {
         }
         if (retryCount < SSE_MAX_RETRIES && retryTimeoutId === null) {
           retryCount += 1;
+          const retryDelayMs = computeSseRetryDelayMs(retryCount);
           retryTimeoutId = window.setTimeout(() => {
             retryTimeoutId = null;
             connectStream();
-          }, SSE_RETRY_DELAY_MS);
+          }, retryDelayMs);
         }
       };
 

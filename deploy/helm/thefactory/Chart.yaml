@@ -1,0 +1,12 @@
+apiVersion: v2
+name: thefactory
+description: Production Kubernetes deployment chart for theFactory / Holy Grail Refinery (HGR)
+type: application
+version: 2.8.0
+appVersion: "2.8.0"
+keywords:
+  - thefactory
+  - hgr
+  - orchestrator
+  - ai-agents
+home: https://github.com/kherrera6219/theFactory

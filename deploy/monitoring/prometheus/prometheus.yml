@@ -90,6 +90,27 @@ scrape_configs:
           - agent-34-julia:8201
           - agent-35-mathematica:8201
 
+  - job_name: dashboard
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - dashboard:8080
+
+  # Note: sandbox-runner and dependency-provisioner currently expose /livez (JSON)
+  # rather than Prometheus /metrics. Add a /metrics route or blackbox probe if
+  # continuous target health scraping should report up == 1 without 404s.
+  - job_name: sandbox-runner
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - sandbox-runner:8020
+
+  - job_name: dependency-provisioner
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - dependency-provisioner:8025
+
   - job_name: prometheus
     static_configs:
       - targets:

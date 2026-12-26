@@ -4,7 +4,7 @@ import importlib
 import importlib.util
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -664,9 +664,9 @@ def test_advance_mission_lifecycle_returns_when_langgraph_handles(monkeypatch) -
     asyncio.run(runtime.advance_mission_lifecycle(app, "mission-1"))
 
 
-def test_advance_mission_lifecycle_emits(monkeypatch) -> None:
+def test_advance_mission_lifecycle_emits(monkeypatch, tmp_path: Path) -> None:
     app = _app_state(lifecycle_tasks={})
-    app.state.settings = _settings()
+    app.state.settings = replace(_settings(), workspace_root=tmp_path / "workspaces")
     app.state.redis_ready = True
     app.state.redis = FakeRedis()
     app.state.envelope_validator = FakeEnvelopeValidator()

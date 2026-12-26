@@ -133,6 +133,16 @@ def validate_architecture_diagram_drift() -> list[str]:
             "AGENT-40-TESTDATA",
             "AGENT-41-RQCA",
         ],
+        REPO_ROOT / "docs" / "atlas" / "source" / "D03.mermaid": [
+            "AGENT-01-PM",
+            "AGENT-02-CEO",
+            "AGENT-41-RQCA",
+            "AGENT-42-DESIGNER",
+            "AGENT-43-AUDIO",
+            "AGENT-60-VALIDATOR",
+            "AGENT-61-PODE-MGR",
+            "AGENT-70-MAINFRAME",
+        ],
     }
     forbidden_tokens = [
         "MISSION_FLOW_V2_ENABLED=false",

@@ -110,3 +110,175 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
 }
+
+[data-theme="light"] {
+  --hgr-bg: #f8fafc;
+  --hgr-bg-surface: #ffffff;
+  --hgr-bg-elevated: #f1f5f9;
+  --hgr-panel: #fffffff0;
+  --hgr-ink: #0f172a;
+  --hgr-ink-muted: #475569;
+  --hgr-ink-dim: #64748b;
+  --hgr-accent: #6d28d9;
+  --hgr-accent-strong: #5b21b6;
+  --hgr-accent-dim: #4c1d95;
+  --hgr-accent-glow: rgba(109, 40, 217, 0.14);
+  --hgr-success: #047857;
+  --hgr-success-bg: rgba(4, 120, 87, 0.1);
+  --hgr-danger: #b91c1c;
+  --hgr-danger-bg: rgba(185, 28, 28, 0.08);
+  --hgr-warning: #b45309;
+  --hgr-warning-bg: rgba(180, 83, 9, 0.1);
+  --hgr-info: #0369a1;
+  --hgr-info-bg: rgba(3, 105, 161, 0.1);
+  --hgr-border: #cbd5e1;
+  --hgr-border-strong: #94a3b8;
+  --hgr-ring: rgba(109, 40, 217, 0.55);
+
+  --hgr-on-accent: #ffffff;
+  --hgr-on-danger: #ffffff;
+
+  --hgr-accent-contrast: #5b21b6;
+  --hgr-accent-text: #6d28d9;
+  --hgr-accent-badge-text: #4c1d95;
+  --hgr-accent-badge-border: rgba(109, 40, 217, 0.45);
+  --hgr-accent-badge-bg: rgba(139, 92, 246, 0.14);
+  --hgr-accent-bg: rgba(109, 40, 217, 0.08);
+  --hgr-accent-soft: rgba(109, 40, 217, 0.12);
+  --hgr-accent-strong-alpha: rgba(109, 40, 217, 0.24);
+
+  --hgr-indigo-bg: rgba(79, 70, 229, 0.1);
+  --hgr-indigo-ring: rgba(79, 70, 229, 0.18);
+  --hgr-indigo-border: rgba(79, 70, 229, 0.35);
+
+  --hgr-success-text: #065f46;
+  --hgr-success-text-alt: #064e3b;
+  --hgr-success-border: rgba(4, 120, 87, 0.45);
+  --hgr-success-dot: #059669;
+
+  --hgr-warning-text: #92400e;
+  --hgr-warning-text-soft: #78350f;
+  --hgr-warning-text-bright: #b45309;
+  --hgr-warning-border: rgba(180, 83, 9, 0.45);
+
+  --hgr-danger-solid: #b91c1c;
+  --hgr-danger-accent: #991b1b;
+  --hgr-danger-close-hover: #7f1d1d;
+  --hgr-danger-text: #991b1b;
+  --hgr-danger-text-soft: #b91c1c;
+  --hgr-danger-text-pale: #7f1d1d;
+  --hgr-danger-border: rgba(185, 28, 28, 0.45);
+
+  --hgr-info-solid: #0369a1;
+  --hgr-info-text: #075985;
+  --hgr-info-border: rgba(3, 105, 161, 0.45);
+
+  --hgr-surface-glass: rgba(255, 255, 255, 0.9);
+  --hgr-surface-subtle: rgba(241, 245, 249, 0.8);
+  --hgr-surface-faint: rgba(241, 245, 249, 0.5);
+  --hgr-shimmer-low: rgba(15, 23, 42, 0.05);
+  --hgr-shimmer-high: rgba(15, 23, 42, 0.12);
+
+  --hgr-shadow-color-sm: rgba(15, 23, 42, 0.08);
+  --hgr-shadow-color-md: rgba(15, 23, 42, 0.14);
+  --hgr-shadow-color-lg: rgba(15, 23, 42, 0.18);
+  --hgr-shadow-color-xl: rgba(15, 23, 42, 0.22);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --hgr-bg: #f8fafc;
+    --hgr-bg-surface: #ffffff;
+    --hgr-bg-elevated: #f1f5f9;
+    --hgr-panel: #fffffff0;
+    --hgr-ink: #0f172a;
+    --hgr-ink-muted: #475569;
+    --hgr-ink-dim: #64748b;
+    --hgr-accent: #6d28d9;
+    --hgr-accent-strong: #5b21b6;
+    --hgr-accent-dim: #4c1d95;
+    --hgr-accent-glow: rgba(109, 40, 217, 0.14);
+    --hgr-success: #047857;
+    --hgr-success-bg: rgba(4, 120, 87, 0.1);
+    --hgr-danger: #b91c1c;
+    --hgr-danger-bg: rgba(185, 28, 28, 0.08);
+    --hgr-warning: #b45309;
+    --hgr-warning-bg: rgba(180, 83, 9, 0.1);
+    --hgr-info: #0369a1;
+    --hgr-info-bg: rgba(3, 105, 161, 0.1);
+    --hgr-border: #cbd5e1;
+    --hgr-border-strong: #94a3b8;
+    --hgr-ring: rgba(109, 40, 217, 0.55);
+
+    --hgr-on-accent: #ffffff;
+    --hgr-on-danger: #ffffff;
+
+    --hgr-accent-contrast: #5b21b6;
+    --hgr-accent-text: #6d28d9;
+    --hgr-accent-badge-text: #4c1d95;
+    --hgr-accent-badge-border: rgba(109, 40, 217, 0.45);
+    --hgr-accent-badge-bg: rgba(139, 92, 246, 0.14);
+    --hgr-accent-bg: rgba(109, 40, 217, 0.08);
+    --hgr-accent-soft: rgba(109, 40, 217, 0.12);
+    --hgr-accent-strong-alpha: rgba(109, 40, 217, 0.24);
+
+    --hgr-indigo-bg: rgba(79, 70, 229, 0.1);
+    --hgr-indigo-ring: rgba(79, 70, 229, 0.18);
+    --hgr-indigo-border: rgba(79, 70, 229, 0.35);
+
+    --hgr-success-text: #065f46;
+    --hgr-success-text-alt: #064e3b;
+    --hgr-success-border: rgba(4, 120, 87, 0.45);
+    --hgr-success-dot: #059669;
+
+    --hgr-warning-text: #92400e;
+    --hgr-warning-text-soft: #78350f;
+    --hgr-warning-text-bright: #b45309;
+    --hgr-warning-border: rgba(180, 83, 9, 0.45);
+
+    --hgr-danger-solid: #b91c1c;
+    --hgr-danger-accent: #991b1b;
+    --hgr-danger-close-hover: #7f1d1d;
+    --hgr-danger-text: #991b1b;
+    --hgr-danger-text-soft: #b91c1c;
+    --hgr-danger-text-pale: #7f1d1d;
+    --hgr-danger-border: rgba(185, 28, 28, 0.45);
+
+    --hgr-info-solid: #0369a1;
+    --hgr-info-text: #075985;
+    --hgr-info-border: rgba(3, 105, 161, 0.45);
+
+    --hgr-surface-glass: rgba(255, 255, 255, 0.9);
+    --hgr-surface-subtle: rgba(241, 245, 249, 0.8);
+    --hgr-surface-faint: rgba(241, 245, 249, 0.5);
+    --hgr-shimmer-low: rgba(15, 23, 42, 0.05);
+    --hgr-shimmer-high: rgba(15, 23, 42, 0.12);
+
+    --hgr-shadow-color-sm: rgba(15, 23, 42, 0.08);
+    --hgr-shadow-color-md: rgba(15, 23, 42, 0.14);
+    --hgr-shadow-color-lg: rgba(15, 23, 42, 0.18);
+    --hgr-shadow-color-xl: rgba(15, 23, 42, 0.22);
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --hgr-bg: Canvas;
+    --hgr-bg-surface: Canvas;
+    --hgr-bg-elevated: Canvas;
+    --hgr-panel: Canvas;
+    --hgr-ink: CanvasText;
+    --hgr-ink-muted: CanvasText;
+    --hgr-ink-dim: GrayText;
+    --hgr-accent: Highlight;
+    --hgr-accent-strong: Highlight;
+    --hgr-accent-dim: Highlight;
+    --hgr-accent-contrast: HighlightText;
+    --hgr-accent-text: LinkText;
+    --hgr-on-accent: HighlightText;
+    --hgr-on-danger: HighlightText;
+    --hgr-border: ButtonBorder;
+    --hgr-border-strong: CanvasText;
+    --hgr-ring: Highlight;
+  }
+}

@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from shared_runtime.prompt_guard import check_prompt
+from shared_runtime.redis_stream_consumer import compute_backoff_with_jitter
 
 from .config import (
     _RETRYABLE_HTTP_ERRORS,
@@ -222,82 +223,81 @@ async def _post_with_retry(
     prov = _providers_mod()
     pkg = prov._pkg()
     max_retries = pkg._LLM_MAX_RETRIES
-    delay = pkg._LLM_RETRY_BASE_SECONDS
-    for attempt in range(1, max_retries + 1):
-        try:
-            async with pkg.httpx.AsyncClient(timeout=timeout) as client:
+    base_delay = pkg._LLM_RETRY_BASE_SECONDS
+    async with pkg.httpx.AsyncClient(timeout=timeout) as client:
+        for attempt in range(1, max_retries + 1):
+            jittered_delay = compute_backoff_with_jitter(attempt - 1, base=base_delay, cap=30.0)
+            try:
                 response: httpx.Response = await client.post(
                     url, json=json_payload, headers=headers, params=params
                 )
-            if response.status_code == 429 and (
-                quota_reason := _hard_quota_reason(response)
-            ):
-                # The account is out of money: no retry can succeed.
-                LOGGER.warning(
-                    "%s refused: provider account quota exhausted (%s); not retrying",
-                    call_context,
-                    quota_reason,
-                )
-                _LAST_QUOTA_EXHAUSTED.set(quota_reason)
-                return response
-            # Retry on 429 and 5xx responses only.
-            if response.status_code == 429 or response.status_code >= 500:
-                if response.status_code == 429:
-                    # PBLA-04: a 429 is the canonical traffic-control signal —
-                    # emit it on the Rho lane (fire-and-forget telemetry).
-                    await prov._send_rho_traffic_control(
-                        rate_limit_action="retry_backoff",
-                        agent_target=current_agent_id.get() or "unknown",
-                        metadata={
-                            "call_context": call_context,
-                            "status_code": response.status_code,
-                            "attempt": attempt,
-                        },
-                    )
-                if attempt < max_retries:
-                    retry_delay = _retry_delay_for_response(response, delay)
+                if response.status_code == 429 and (
+                    quota_reason := _hard_quota_reason(response)
+                ):
+                    # The account is out of money: no retry can succeed.
                     LOGGER.warning(
-                        "%s attempt %d/%d returned %s — retrying in %.1fs",
+                        "%s refused: provider account quota exhausted (%s); not retrying",
+                        call_context,
+                        quota_reason,
+                    )
+                    _LAST_QUOTA_EXHAUSTED.set(quota_reason)
+                    return response
+                # Retry on 429 and 5xx responses only.
+                if response.status_code == 429 or response.status_code >= 500:
+                    if response.status_code == 429:
+                        # PBLA-04: a 429 is the canonical traffic-control signal —
+                        # emit it on the Rho lane (fire-and-forget telemetry).
+                        await prov._send_rho_traffic_control(
+                            rate_limit_action="retry_backoff",
+                            agent_target=current_agent_id.get() or "unknown",
+                            metadata={
+                                "call_context": call_context,
+                                "status_code": response.status_code,
+                                "attempt": attempt,
+                            },
+                        )
+                    if attempt < max_retries:
+                        retry_delay = _retry_delay_for_response(response, jittered_delay)
+                        LOGGER.warning(
+                            "%s attempt %d/%d returned %s — retrying in %.1fs",
+                            call_context,
+                            attempt,
+                            max_retries,
+                            response.status_code,
+                            retry_delay,
+                        )
+                        await pkg.asyncio.sleep(retry_delay)
+                        continue
+                return response
+            except _RETRYABLE_HTTP_ERRORS as exc:
+                # str() of an httpx timeout is empty, which logged "network error ()"
+                # and hid that every attempt was a timeout. Always name the type.
+                error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                if isinstance(exc, pkg.httpx.ReadTimeout):
+                    # The provider accepted the request but did not finish within
+                    # the timeout. Re-sending the identical request takes just as
+                    # long, so retrying only multiplies the wait (12 x 180 s on
+                    # 2026-11-23). Connect/pool timeouts are still retried.
+                    LOGGER.warning(
+                        "%s timed out after %.0fs waiting for the response (%s); "
+                        "not retrying an identical request",
+                        call_context,
+                        timeout,
+                        error_label,
+                    )
+                    return None
+                if attempt < max_retries:
+                    LOGGER.warning(
+                        "%s attempt %d/%d network error (%s) — retrying in %.1fs",
                         call_context,
                         attempt,
                         max_retries,
-                        response.status_code,
-                        retry_delay,
+                        error_label,
+                        jittered_delay,
                     )
-                    await pkg.asyncio.sleep(retry_delay)
-                    delay *= 2
-                    continue
-            return response
-        except _RETRYABLE_HTTP_ERRORS as exc:
-            # str() of an httpx timeout is empty, which logged "network error ()"
-            # and hid that every attempt was a timeout. Always name the type.
-            error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-            if isinstance(exc, pkg.httpx.ReadTimeout):
-                # The provider accepted the request but did not finish within
-                # the timeout. Re-sending the identical request takes just as
-                # long, so retrying only multiplies the wait (12 x 180 s on
-                # 2026-11-23). Connect/pool timeouts are still retried.
-                LOGGER.warning(
-                    "%s timed out after %.0fs waiting for the response (%s); "
-                    "not retrying an identical request",
-                    call_context,
-                    timeout,
-                    error_label,
-                )
-                return None
-            if attempt < max_retries:
-                LOGGER.warning(
-                    "%s attempt %d/%d network error (%s) — retrying in %.1fs",
-                    call_context,
-                    attempt,
-                    max_retries,
-                    error_label,
-                    delay,
-                )
-                await pkg.asyncio.sleep(delay)
-                delay *= 2
-            else:
-                LOGGER.warning(
-                    "%s all %d attempts failed: %s", call_context, max_retries, error_label
-                )
+                    await pkg.asyncio.sleep(jittered_delay)
+                else:
+                    LOGGER.warning(
+                        "%s all %d attempts failed: %s", call_context, max_retries, error_label
+                    )
     return None

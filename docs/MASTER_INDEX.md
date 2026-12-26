@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.25.6
+Document version: 2026.12.25.8
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -89,7 +89,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.1.8 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.1.10 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -125,7 +125,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-04-001 | [Architecture - theFactory](ARCHITECTURE.md) | 1.0.0 | In Review | Engineering |
+| TF-04-001 | [Architecture - theFactory](ARCHITECTURE.md) | 1.0.1 | In Review | Engineering |
 | TF-04-002 | [Architecture Data Flows](ARCHITECTURE_DATA_FLOWS.md) | 1.1.0 | In Review | Engineering |
 | TF-04-003 | [Architecture Diagrams](ARCHITECTURE_DIAGRAMS.md) | 1.1.0 | In Review | Engineering |
 | TF-04-004 | [Application Intelligence Map](APPLICATION_INTELLIGENCE_MAP.md) | 1.0.0 | In Review | Engineering |
@@ -242,7 +242,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-003 | [Production Standards References](PRODUCTION_STANDARDS_REFERENCES.md) | 1.0.0 | In Review | Engineering |
 | TF-11-004 | [Diagram Standards](DIAGRAM_STANDARDS.md) | 1.0.0 | In Review | Engineering |
 | TF-11-005 | [Developer onboarding and request trace](engineering-drafts/DEVELOP.md) | 1.0.0 | Draft | Engineering |
-| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.6 | In Review | Engineering |
+| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.0.8 | In Review | Engineering |
 | TF-11-007 | [Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0.0 | In Review | Engineering |
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.1.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |
@@ -292,8 +292,8 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-14-001 | [Sensitive Code Handling Policy](SENSITIVE_CODE_HANDLING_POLICY.md) | 1.0.0 | In Review | Security |
 | TF-14-002 | [Data Classification Policy](DATA_CLASSIFICATION_POLICY.md) | 1.0.0 | In Review | Security |
-| TF-14-003 | [Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)](PRIVACY_POLICY.md) | 1.1.0 | Draft | Security |
-| TF-14-004 | [Compliance Evidence Mapping](COMPLIANCE_EVIDENCE_MAPPING.md) | 1.0.0 | In Review | Security |
+| TF-14-003 | [Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)](PRIVACY_POLICY.md) | 1.1.1 | Draft | Security |
+| TF-14-004 | [Compliance Evidence Mapping](COMPLIANCE_EVIDENCE_MAPPING.md) | 1.0.2 | In Review | Security |
 | TF-14-005 | [theFactory — Local-First Compliance Plan (Outstanding Items Only)](LOCAL_FIRST_COMPLIANCE_PLAN.md) | 1.0.0 | Draft | Security |
 | TF-14-006 | [Trace source, credentials and artifacts through a mission](engineering-drafts/DATA_FLOWS.md) | 1.0.0 | Draft | Security |
 | TF-14-007 | [TF-D09 · Customer source flow](atlas/D09.md) | 1.0.0 | Draft | Engineering |
@@ -341,7 +341,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-18-001 | [Deployment, Backup & Disaster Recovery Playbook](DEPLOYMENT_DR_PLAYBOOK.md) | 1.0.0 | In Review | Operations |
+| TF-18-001 | [Deployment, Backup & Disaster Recovery Playbook](DEPLOYMENT_DR_PLAYBOOK.md) | 1.0.1 | In Review | Operations |
 | TF-18-002 | [Disaster Recovery Validation Runbook](runbooks/dr_validation_runbook.md) | 1.0.0 | In Review | Operations |
 | TF-18-003 | [TF-D38 · Backup and recovery](atlas/D38.md) | 1.0.0 | Draft | Engineering |
 
@@ -456,7 +456,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-24-001 | [Design Traceability Matrix](DESIGN_TRACEABILITY.md) | 1.0.0 | In Review | Engineering |
 | TF-24-002 | [ADR - 35-Agent Runtime Topology (2026-03-04)](ADR_35_AGENT_RUNTIME_TOPOLOGY_2026-03-04.md) | 1.0.0 | In Review | Engineering |
-| TF-24-003 | [ADR: Design Reconciliation — Holy Grail Refinery Design Corpus vs. theFactory (2026-08-01)](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | 1.0.0 | In Review | Engineering |
+| TF-24-003 | [ADR: Design Reconciliation — Holy Grail Refinery Design Corpus vs. theFactory (2026-08-01)](ADR_DESIGN_RECONCILIATION_2026-08-01.md) | 1.0.1 | In Review | Engineering |
 | TF-24-004 | [ADR: Mission Flow v2 Runtime Status (2026-03-08)](ADR_MISSION_FLOW_V2_STATUS_2026-03-08.md) | 1.0.0 | In Review | Engineering |
 | TF-24-005 | [ADR - Security Model: API Keys vs JWT/OIDC (2026-03-04)](ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md) | 1.0.0 | In Review | Engineering |
 | TF-24-006 | [ADR: Strategic Deferred-Scope Decisions (2026-03-08)](ADR_STRATEGIC_DEFERRED_SCOPE_DECISIONS_2026-03-08.md) | 1.0.0 | In Review | Engineering |
@@ -469,8 +469,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.7 | In Review | Release |
-| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.6 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.1.9 | In Review | Release |
+| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.1.8 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 26

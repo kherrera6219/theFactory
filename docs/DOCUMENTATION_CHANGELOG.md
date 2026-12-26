@@ -1,13 +1,37 @@
 # Documentation revision history
 
-Document version: 2026.12.25.6
+Document version: 2026.12.25.8
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.8 · Application 2.8.0
+
+Align CodeQL wording to GitHub Default Setup (9 languages) and remove conflicting codeql.yml
+
+- TF-01-005 · 1.1.10 · theFactory
+- TF-11-006 · 1.0.8 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-14-004 · 1.0.2 · Compliance Evidence Mapping
+- TF-25-002 · 1.1.9 · Current Handoff
+- TF-25-003 · 1.1.8 · Changelog
+
+## 2026.12.25.7 · Application 2.8.0
+
+14-area enterprise hardening upgrade: shared stream consumer, jitter, V016/DSAR/TIER_3_REGULATED, typed gateway, monitoring/Helm/DAST/CodeQL, light theme/i18n/WCAG 18/18
+
+- TF-01-005 · 1.1.9 · theFactory
+- TF-04-001 · 1.0.1 · Architecture - theFactory
+- TF-11-006 · 1.0.7 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-14-003 · 1.1.1 · Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)
+- TF-14-004 · 1.0.1 · Compliance Evidence Mapping
+- TF-18-001 · 1.0.1 · Deployment, Backup & Disaster Recovery Playbook
+- TF-24-003 · 1.0.1 · ADR: Design Reconciliation — Holy Grail Refinery Design Corpus vs. theFactory (2026-08-01)
+- TF-25-002 · 1.1.8 · Current Handoff
+- TF-25-003 · 1.1.7 · Changelog
 
 ## 2026.12.25.6 · Application 2.8.0
 

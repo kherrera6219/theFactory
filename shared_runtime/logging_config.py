@@ -88,6 +88,37 @@ def _redact_log_value(value: Any, *, field_name: str | None = None, depth: int =
     return value
 
 
+def _active_trace_context() -> tuple[str | None, str | None]:
+    """Extract ``(trace_id, span_id)`` from the active OpenTelemetry span.
+
+    Returns ``(None, None)`` when ``opentelemetry.trace`` is unavailable or no
+    valid span is currently active.
+    """
+    try:
+        from opentelemetry import trace
+    except Exception:
+        return None, None
+
+    try:
+        span = trace.get_current_span()
+        if span is None:
+            return None, None
+        ctx = span.get_span_context()
+    except Exception:
+        return None, None
+
+    if ctx is None or not getattr(ctx, "is_valid", False):
+        return None, None
+
+    trace_id = getattr(ctx, "trace_id", 0)
+    span_id = getattr(ctx, "span_id", 0)
+    if not isinstance(trace_id, int) or not isinstance(span_id, int):
+        return None, None
+    if trace_id == 0 or span_id == 0:
+        return None, None
+    return f"{trace_id:032x}", f"{span_id:016x}"
+
+
 class TraceIdFilter(logging.Filter):
     """Inject the current OTEL trace/span IDs onto every log record.
 
@@ -97,26 +128,9 @@ class TraceIdFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         """Attach trace and span identifiers to one log record."""
-        try:
-            from opentelemetry import trace
-        except Exception:
-            record.trace_id = "0" * 32
-            record.span_id = "0" * 16
-            return True
-
-        span = trace.get_current_span()
-        ctx = span.get_span_context()
-        if (
-            ctx is not None
-            and getattr(ctx, "is_valid", False)
-            and hasattr(ctx, "trace_id")
-            and hasattr(ctx, "span_id")
-        ):
-            record.trace_id = format(ctx.trace_id, "032x")
-            record.span_id = format(ctx.span_id, "016x")
-        else:
-            record.trace_id = "0" * 32
-            record.span_id = "0" * 16
+        trace_id, span_id = _active_trace_context()
+        record.trace_id = trace_id
+        record.span_id = span_id
         return True
 
 
@@ -142,12 +156,12 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "service": self._service_name,
             "mission_id": mission_id,
-            "trace_id": getattr(record, "trace_id", "0" * 32),
-            "span_id": getattr(record, "span_id", "0" * 16),
+            "trace_id": getattr(record, "trace_id", None),
+            "span_id": getattr(record, "span_id", None),
             "message": _redact_text(record.getMessage()),
         }
         if record.exc_info:
-            payload["exc"] = _redact_text(self.formatException(record.exc_info))
+            payload["exception"] = _redact_text(self.formatException(record.exc_info))
         # Surface any user-provided extra={} fields, but never overwrite core keys.
         for key, value in record.__dict__.items():
             if key in _STANDARD_ATTRS or key in payload:

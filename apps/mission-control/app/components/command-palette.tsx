@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { listMissions, getOperationsAgents, listOperationsLogicNodes } from "../lib/api-client";
@@ -66,8 +66,11 @@ export function CommandPalette() {
   const [agents, setAgents] = useState<Array<{ agent_id: string; name: string; state: string; pod: string }>>([]);
   const [logicNodes, setLogicNodes] = useState<Array<{ node_id: string; node_name: string; state: string }>>([]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
   const hasLoadedRef = useRef(false);
 
   // Lazy-load palette data the first time the palette opens.
@@ -110,6 +113,23 @@ export function CommandPalette() {
     return () => window.clearTimeout(id);
   }, [query]);
 
+  const close = useCallback((options?: { restoreFocus?: boolean }) => {
+    const shouldRestore = options?.restoreFocus !== false;
+    setOpen(false);
+    setQuery("");
+    setDebouncedQuery("");
+    setActiveIndex(0);
+    if (shouldRestore) {
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target && target.isConnected) {
+        requestAnimationFrame(() => target.focus());
+      }
+    } else {
+      previousFocusRef.current = null;
+    }
+  }, []);
+
   // Global Ctrl+K + custom event listener.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -130,29 +150,25 @@ export function CommandPalette() {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("command-palette-open", onCustom);
     };
-  }, [open]);
+  }, [open, close]);
 
-  // Focus input when opened.
+  // Capture previous focus and move focus into input when opened.
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setDebouncedQuery("");
       setActiveIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
+    wasOpenRef.current = open;
   }, [open]);
 
   // Reset active index when items change.
   useEffect(() => {
     setActiveIndex(0);
   }, [debouncedQuery]);
-
-  function close() {
-    setOpen(false);
-    setQuery("");
-    setDebouncedQuery("");
-    setActiveIndex(0);
-  }
 
   // ── Build item list ──────────────────────────────────────────────────────
 
@@ -270,12 +286,52 @@ export function CommandPalette() {
     return Array.from(map.entries());
   }, [allItems]);
 
-  // ── Keyboard navigation ──────────────────────────────────────────────────
+  // ── Keyboard navigation & focus trap ─────────────────────────────────────
 
-  function handleKeyDown(e: React.KeyboardEvent) {
+  function handleDialogKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      return;
+    }
+    if (e.key !== "Tab") {
+      return;
+    }
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => !el.hasAttribute("hidden"));
+
+    if (focusables.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    if (focusables.length === 1) {
+      e.preventDefault();
+      focusables[0].focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !dialog.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !dialog.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function handleInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, allItems.length - 1));
+      setActiveIndex((i) => Math.min(i + 1, Math.max(allItems.length - 1, 0)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActiveIndex((i) => Math.max(i - 1, 0));
@@ -283,15 +339,13 @@ export function CommandPalette() {
       e.preventDefault();
       const item = allItems[activeIndex];
       if (item) selectItem(item);
-    } else if (e.key === "Escape") {
-      close();
     }
   }
 
   function selectItem(item: PaletteItem) {
+    close({ restoreFocus: false });
     if (item.href) router.push(item.href);
     else item.onSelect?.();
-    close();
   }
 
   if (!open) return null;
@@ -306,7 +360,15 @@ export function CommandPalette() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="cmd-palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- modal dialog captures Escape and Tab focus-trap keys */}
+      <div
+        ref={dialogRef}
+        className="cmd-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onKeyDown={handleDialogKeyDown}
+      >
         {/* Search input */}
         <div className="cmd-palette-input-wrap">
           <span className="cmd-palette-icon" aria-hidden="true">⌕</span>
@@ -325,7 +387,7 @@ export function CommandPalette() {
             aria-controls="cmd-palette-list"
             aria-activedescendant={allItems[activeIndex] ? `cmd-item-${allItems[activeIndex].id}` : undefined}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onKeyDown={handleInputKeyDown}
           />
           {query.length > 0 && (
             <button
@@ -344,58 +406,68 @@ export function CommandPalette() {
         </div>
 
         {/* Results list */}
-        <ul
+        <div
           ref={listRef}
           id="cmd-palette-list"
           role="listbox"
           aria-label="Results"
           className="cmd-palette-results"
         >
-          {allItems.length === 0 && isSearching && (
-            <li className="cmd-palette-empty" role="option" aria-selected="false">
-              No results for &ldquo;{debouncedQuery}&rdquo;
-            </li>
-          )}
-
-          {grouped.map(([group, items]) => (
-            <li key={group} className="cmd-section">
-              <span className="cmd-section-label">{group}</span>
-              <ul>
+          {grouped.map(([group, items]) => {
+            const groupId = `cmd-group-${group.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+            return (
+              <div key={group} role="group" aria-labelledby={groupId} className="cmd-section">
+                <span id={groupId} className="cmd-section-label">
+                  {group}
+                </span>
                 {items.map((item) => {
                   flatIndex++;
                   const itemIndex = flatIndex;
                   const isActive = activeIndex === itemIndex;
                   return (
-                    <li key={item.id} role="option" aria-selected={isActive}>
-                      <button
-                        id={`cmd-item-${item.id}`}
-                        type="button"
-                        className={`cmd-item${isActive ? " active" : ""}`}
-                        onClick={() => selectItem(item)}
-                        onMouseEnter={() => setActiveIndex(itemIndex)}
-                      >
-                        {item.icon && (
-                          <span className="cmd-item-icon" aria-hidden="true">
-                            {item.icon}
-                          </span>
-                        )}
-                        <span className="cmd-item-body">
-                          <span className="cmd-item-label">{item.label}</span>
-                          {item.sublabel && (
-                            <span className="cmd-item-sublabel">{item.sublabel}</span>
-                          )}
+                    <div
+                      key={item.id}
+                      id={`cmd-item-${item.id}`}
+                      role="option"
+                      aria-selected={isActive}
+                      tabIndex={-1}
+                      className={`cmd-item${isActive ? " active" : ""}`}
+                      onClick={() => selectItem(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          selectItem(item);
+                        }
+                      }}
+                      onMouseEnter={() => setActiveIndex(itemIndex)}
+                    >
+                      {item.icon && (
+                        <span className="cmd-item-icon" aria-hidden="true">
+                          {item.icon}
                         </span>
-                        {item.shortcut && (
-                          <kbd className="cmd-item-shortcut">{item.shortcut}</kbd>
+                      )}
+                      <span className="cmd-item-body">
+                        <span className="cmd-item-label">{item.label}</span>
+                        {item.sublabel && (
+                          <span className="cmd-item-sublabel">{item.sublabel}</span>
                         )}
-                      </button>
-                    </li>
+                      </span>
+                      {item.shortcut && (
+                        <kbd className="cmd-item-shortcut">{item.shortcut}</kbd>
+                      )}
+                    </div>
                   );
                 })}
-              </ul>
-            </li>
-          ))}
-        </ul>
+              </div>
+            );
+          })}
+        </div>
+
+        {allItems.length === 0 && isSearching && (
+          <div className="cmd-palette-empty" role="status" aria-live="polite">
+            No results for &ldquo;{debouncedQuery}&rdquo;
+          </div>
+        )}
 
         {/* Footer hint */}
         <div className="cmd-palette-footer" aria-hidden="true">

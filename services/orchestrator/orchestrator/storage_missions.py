@@ -468,6 +468,8 @@ def insert_mission_event(
     previous_state: MissionState | None,
     new_state: MissionState,
     event_type: str,
+    *,
+    started_at_epoch: float | None = None,
 ) -> None:
     """Persist a mission lifecycle event and record transition metrics."""
     with get_connection() as conn:
@@ -492,20 +494,20 @@ def insert_mission_event(
         return
     from .orchestrator_metrics import record_mission_transition
 
-    started_at_epoch: float | None = None
-    if new_state in {MissionState.complete, MissionState.failed}:
+    resolved_started_at = started_at_epoch
+    if resolved_started_at is None and new_state in {MissionState.complete, MissionState.failed}:
         try:
             mission = fetch_mission(settings, mission_id)
             if mission is not None and mission.created_at is not None:
-                started_at_epoch = mission.created_at.timestamp()
+                resolved_started_at = mission.created_at.timestamp()
         except Exception:  # noqa: BLE001
-            started_at_epoch = None
+            resolved_started_at = None
 
     record_mission_transition(
         from_state=previous_state.value if previous_state else None,
         to_state=new_state.value,
         engine=_resolve_engine_label(settings),
-        started_at_epoch=started_at_epoch,
+        started_at_epoch=resolved_started_at,
     )
 
 
@@ -656,16 +658,60 @@ def list_completion_blocked_mission_ids(settings: Settings, limit: int = 200) ->
     return [str(row[0]) for row in rows]
 
 
+def _run_locked_metadata_txn(
+    conn: Any,
+    mission_id: str,
+    updater: Any,
+) -> MissionRecord | None:
+    from .storage_core import postgres_statement_timeout_ms
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SET LOCAL statement_timeout = %s",
+            (str(postgres_statement_timeout_ms()),),
+        )
+        cur.execute(LOCKED_FETCH_MISSION_SQL, (mission_id,))
+        row = cur.fetchone()
+        if row is None:
+            return None
+
+        mission = row_to_mission(row)
+        metadata = dict(mission.metadata) if isinstance(mission.metadata, dict) else {}
+        updated_metadata = updater(metadata, mission)
+        if not isinstance(updated_metadata, dict):
+            updated_metadata = metadata
+
+        cur.execute(
+            LOCKED_UPDATE_MISSION_METADATA_SQL,
+            (
+                safe_pg_json_dumps(
+                    with_project_identity(updated_metadata, mission_id=mission_id)
+                ),
+                resolve_project_id(updated_metadata, mission_id=mission_id),
+                mission_id,
+            ),
+        )
+        updated_row = cur.fetchone()
+        return row_to_mission(updated_row) if updated_row is not None else None
+
+
 def _locked_mission_metadata_update(
     settings: Settings,
     mission_id: str,
     updater: Any,
 ) -> MissionRecord | None:
+    from . import storage_core
+
+    if storage_core._pool is not None:
+        with get_connection() as conn:
+            with conn.transaction():
+                return _run_locked_metadata_txn(conn, mission_id, updater)
+
     if psycopg is None:
         raise RuntimeError("psycopg dependency is not installed")
 
-    # prepare_threshold=None keeps this connection PgBouncer-safe (transaction
-    # pooling mode does not support server-side prepared statements).
+    # Fallback when the shared pool is not yet initialized (standalone scripts/tests).
+    # prepare_threshold=None keeps this connection PgBouncer-safe.
     conn = psycopg.connect(
         settings.postgres_url,
         autocommit=False,
@@ -674,38 +720,7 @@ def _locked_mission_metadata_update(
     )
     try:
         with conn:
-            with conn.cursor() as cur:
-                from .storage_core import postgres_statement_timeout_ms
-
-                cur.execute(
-                    "SET LOCAL statement_timeout = %s",
-                    (str(postgres_statement_timeout_ms()),),
-                )
-                cur.execute(LOCKED_FETCH_MISSION_SQL, (mission_id,))
-                row = cur.fetchone()
-                if row is None:
-                    return None
-
-                mission = row_to_mission(row)
-                metadata = dict(mission.metadata) if isinstance(mission.metadata, dict) else {}
-                updated_metadata = updater(metadata, mission)
-                if not isinstance(updated_metadata, dict):
-                    updated_metadata = metadata
-
-                cur.execute(
-                    LOCKED_UPDATE_MISSION_METADATA_SQL,
-                    (
-                        safe_pg_json_dumps(
-                            with_project_identity(updated_metadata, mission_id=mission_id)
-                        ),
-                        resolve_project_id(updated_metadata, mission_id=mission_id),
-                        mission_id,
-                    ),
-                )
-                updated_row = cur.fetchone()
-                if updated_row is None:
-                    return None
-                return row_to_mission(updated_row)
+            return _run_locked_metadata_txn(conn, mission_id, updater)
     finally:
         conn.close()
 

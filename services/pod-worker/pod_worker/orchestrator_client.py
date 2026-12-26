@@ -14,6 +14,11 @@ from typing import Any
 import httpx
 import redis.asyncio as redis
 
+from shared_runtime.redis_stream_consumer import (
+    compute_backoff_with_jitter,
+    ensure_consumer_group,
+)
+
 LOGGER = logging.getLogger("pod_worker.main")
 
 
@@ -67,16 +72,12 @@ async def publish_event(
 async def ensure_group(redis_client: redis.Redis) -> None:
     """Create the Redis stream consumer group if it does not already exist."""
     wm = _worker_main()
-    try:
-        await redis_client.xgroup_create(
-            name=wm.STATE_STREAM,
-            groupname=wm.CONSUMER_GROUP,
-            id="0",
-            mkstream=True,
-        )
-    except wm.ResponseError as exc:
-        if "BUSYGROUP" not in str(exc):
-            raise
+    await ensure_consumer_group(
+        redis_client,
+        stream=wm.STATE_STREAM,
+        group=wm.CONSUMER_GROUP,
+        response_error_types=(wm.ResponseError,),
+    )
 
 
 async def write_dlq(
@@ -198,7 +199,7 @@ async def _send_with_retries(
             except wm.httpx.HTTPError as exc:
                 last_error = exc
             if attempt < wm.REQUEST_MAX_RETRIES:
-                await asyncio.sleep(min(2**attempt * 0.5, 30.0))
+                await asyncio.sleep(compute_backoff_with_jitter(attempt, base=0.5, cap=30.0))
     return last_response, last_error
 
 
@@ -447,7 +448,10 @@ async def handoff_refined_ir(mission_id: str, module: Any) -> None:
         )
     except Exception as exc:  # noqa: BLE001 - handoff must never fail extraction
         LOGGER.warning(
-            "refined_ir handoff failed for mission %s: %s", mission_id, type(exc).__name__
+            "refined_ir handoff failed for mission %s: %s",
+            mission_id,
+            type(exc).__name__,
+            exc_info=True,
         )
 
 

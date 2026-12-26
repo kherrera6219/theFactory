@@ -15,11 +15,15 @@ import {
 
 describe("operator session helpers", () => {
   afterEach(() => {
+    delete process.env.APP_ENV;
+    delete process.env.FACTORY_ENV;
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
     delete process.env.MISSION_CONTROL_DESKTOP_TOKEN;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
+    delete process.env.MISSION_CONTROL_SESSION_SECURE;
     delete process.env.MISSION_CONTROL_SESSION_TTL_SECONDS;
+    delete process.env.NEXT_PUBLIC_RUNTIME_ENV;
     delete process.env.OPERATOR_SESSION_BYPASS;
     delete process.env.VAULT_ADMIN_KEY;
   });
@@ -74,6 +78,20 @@ describe("operator session helpers", () => {
 
     expect(isOperatorSessionBypassed()).toBe(true);
     expect(hasOperatorSession(new Request("http://localhost/settings"))).toBe(true);
+  });
+
+  it.each([
+    ["NEXT_PUBLIC_RUNTIME_ENV", "production"],
+    ["APP_ENV", "production"],
+    ["FACTORY_ENV", "production"],
+    ["MISSION_CONTROL_SESSION_SECURE", "true"],
+  ])("refuses auth bypass when %s=%s", (envKey, envValue) => {
+    process.env.MISSION_CONTROL_BYPASS_AUTH = "true";
+    process.env.OPERATOR_SESSION_BYPASS = "true";
+    process.env[envKey] = envValue;
+
+    expect(isOperatorSessionBypassed()).toBe(false);
+    expect(hasOperatorSession(new Request("http://localhost/settings"))).toBe(false);
   });
 
   it("authenticates the desktop shell via per-launch X-Desktop-Auth header without global bypass", () => {

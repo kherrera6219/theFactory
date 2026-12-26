@@ -512,4 +512,41 @@ describe("stopFactory & pollHealth", () => {
     await ctrl.pollHealth();
     expect(tray.setHealth).toHaveBeenLastCalledWith("unreachable");
   });
+
+  it("guards pollHealth against overlapping in-flight polls and resets after errors", async () => {
+    let resolveFirst!: (res: Response) => void;
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ ok: true } as Response)
+      .mockResolvedValueOnce({ ok: true } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { deps, tray } = makeDeps();
+    tray.setHealth
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        throw new Error("tray failure");
+      });
+    const ctrl = createBackendHealthController(deps);
+
+    const first = ctrl.pollHealth();
+    const second = ctrl.pollHealth();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ ok: true } as Response);
+    await Promise.all([first, second]);
+    expect(tray.setHealth).toHaveBeenCalledTimes(1);
+    expect(tray.setHealth).toHaveBeenCalledWith("running");
+
+    // Rejection inside pollHealth still releases pollInFlight via finally.
+    await expect(ctrl.pollHealth()).rejects.toThrow("tray failure");
+    await ctrl.pollHealth();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

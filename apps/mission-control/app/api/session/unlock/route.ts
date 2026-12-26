@@ -12,6 +12,80 @@ import { parseJsonObject } from "../../../lib/server/request-validation";
 
 export const runtime = "nodejs";
 
+const RATE_LIMIT_MAX_FAILURES = 10;
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_TRACKED_IPS = 10_000;
+
+const failedAttemptsByIp = new Map<string, number[]>();
+
+function extractClientIp(request: Request): string {
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const first = forwardedFor.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  return realIp || "unknown";
+}
+
+function pruneWindow(timestamps: number[], nowMs: number): number[] {
+  const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
+  return timestamps.filter((ts) => ts > cutoff);
+}
+
+function pruneTrackedIps(nowMs: number): void {
+  if (failedAttemptsByIp.size < RATE_LIMIT_MAX_TRACKED_IPS) {
+    return;
+  }
+  for (const [ip, timestamps] of failedAttemptsByIp) {
+    const active = pruneWindow(timestamps, nowMs);
+    if (active.length === 0) {
+      failedAttemptsByIp.delete(ip);
+    } else if (active.length !== timestamps.length) {
+      failedAttemptsByIp.set(ip, active);
+    }
+  }
+  while (failedAttemptsByIp.size >= RATE_LIMIT_MAX_TRACKED_IPS) {
+    const oldestKey = failedAttemptsByIp.keys().next().value;
+    if (oldestKey === undefined) break;
+    failedAttemptsByIp.delete(oldestKey);
+  }
+}
+
+function getRetryAfterSeconds(ip: string, nowMs: number): number | null {
+  const timestamps = failedAttemptsByIp.get(ip);
+  if (!timestamps) {
+    return null;
+  }
+  const active = pruneWindow(timestamps, nowMs);
+  if (active.length === 0) {
+    failedAttemptsByIp.delete(ip);
+    return null;
+  }
+  if (active.length !== timestamps.length) {
+    failedAttemptsByIp.set(ip, active);
+  }
+  if (active.length < RATE_LIMIT_MAX_FAILURES) {
+    return null;
+  }
+  const oldestActive = active[0];
+  const remainingMs = Math.max(1_000, oldestActive + RATE_LIMIT_WINDOW_MS - nowMs);
+  return Math.ceil(remainingMs / 1_000);
+}
+
+function recordFailedAttempt(ip: string, nowMs: number): void {
+  pruneTrackedIps(nowMs);
+  const existing = failedAttemptsByIp.get(ip) ?? [];
+  const active = pruneWindow(existing, nowMs);
+  active.push(nowMs);
+  failedAttemptsByIp.delete(ip);
+  failedAttemptsByIp.set(ip, active);
+}
+
+function clearFailedAttempts(ip: string): void {
+  failedAttemptsByIp.delete(ip);
+}
+
 export async function POST(request: Request) {
   // Dev bypass — auto-issue a session without requiring an admin key.
   if (isOperatorSessionBypassed()) {
@@ -36,6 +110,19 @@ export async function POST(request: Request) {
     );
   }
 
+  const clientIp = extractClientIp(request);
+  const nowMs = Date.now();
+  const retryAfter = getRetryAfterSeconds(clientIp, nowMs);
+  if (retryAfter !== null) {
+    return NextResponse.json(
+      { detail: "Too many failed unlock attempts. Please wait and try again." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(retryAfter) },
+      },
+    );
+  }
+
   const payload = await parseJsonObject(request);
   if (!payload) {
     return NextResponse.json({ detail: "Invalid JSON payload." }, { status: 400 });
@@ -43,9 +130,11 @@ export async function POST(request: Request) {
 
   const adminKey = typeof payload.admin_key === "string" ? payload.admin_key : undefined;
   if (!verifyOperatorAdminKey(adminKey)) {
+    recordFailedAttempt(clientIp, nowMs);
     return NextResponse.json({ detail: "Invalid operator admin key." }, { status: 401 });
   }
 
+  clearFailedAttempts(clientIp);
   const response = NextResponse.json({
     authenticated: true,
     ttl_seconds: getOperatorSessionTtlSeconds(),

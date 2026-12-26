@@ -467,6 +467,8 @@ def _make_settings(tmp_path: Path | None = None) -> MagicMock:
     settings.mission_flow_v2_enabled = True
     settings.transition_step_seconds = 0.0
     settings.delivery_dir = str(tmp_path) if tmp_path else tempfile.gettempdir()
+    settings.local_only_llm_enforced = False
+    settings.data_classification = None
     return settings
 
 

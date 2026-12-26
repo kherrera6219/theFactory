@@ -366,7 +366,7 @@ def upsert_project_decision(
     meta = metadata if isinstance(metadata, dict) else {}
 
     with get_connection() as conn:
-        with conn.cursor() as cur:
+        with conn.transaction(), conn.cursor() as cur:
             _ensure_project_row(cur, pid)
             prior_id = supersedes_decision_id
             if supersede_active and safe_status in {"approved", "pinned"}:
@@ -379,6 +379,7 @@ def upsert_project_decision(
                       AND status IN ('approved', 'pinned')
                     ORDER BY updated_at DESC
                     LIMIT 1
+                    FOR UPDATE
                     """,
                     (pid, key),
                 )
@@ -624,9 +625,18 @@ def record_accepted_version(
     meta = metadata if isinstance(metadata, dict) else {}
 
     with get_connection() as conn:
-        with conn.cursor() as cur:
+        with conn.transaction(), conn.cursor() as cur:
             _ensure_project_row(cur, pid)
             if promote_current:
+                cur.execute(
+                    """
+                    SELECT version_id
+                    FROM project_accepted_versions
+                    WHERE project_id = %s AND is_current = TRUE
+                    FOR UPDATE
+                    """,
+                    (pid,),
+                )
                 cur.execute(
                     """
                     UPDATE project_accepted_versions

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
@@ -34,38 +34,43 @@ export default function PerformancePage() {
   const [missions, setMissions] = useState<MissionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [healthData, readyData, missionData] = await Promise.all([
-          getGatewayHealth(),
-          getGatewayReadyState(),
-          listMissions(MISSION_SAMPLE),
-        ]);
-        if (!cancelled) {
-          setHealth(healthData);
-          setReady(readyData);
-          setMissions(missionData);
-        }
-      } catch (loadError) {
-        if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "Unable to load performance data.");
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-    void load();
+    mountedRef.current = true;
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
   }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [healthData, readyData, missionData] = await Promise.all([
+        getGatewayHealth(),
+        getGatewayReadyState(),
+        listMissions(MISSION_SAMPLE),
+      ]);
+      if (mountedRef.current) {
+        setHealth(healthData);
+        setReady(readyData);
+        setMissions(missionData);
+      }
+    } catch (loadError) {
+      if (mountedRef.current) {
+        setError(loadError instanceof Error ? loadError.message : "Unable to load performance data.");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const perf = useMemo(() => computeMissionPerformance(missions), [missions]);
 
@@ -85,6 +90,16 @@ export default function PerformancePage() {
       )}
 
       <Panel title="Throughput">
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void load()}
+            disabled={loading}
+          >
+            {loading ? "Refreshing…" : "Refresh metrics"}
+          </button>
+        </div>
         <div className="kpi-grid" aria-label="Throughput metrics">
           <MetricCard
             label="Delivered (24h)"

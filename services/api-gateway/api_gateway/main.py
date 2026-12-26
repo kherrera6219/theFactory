@@ -18,6 +18,8 @@ from api_gateway.routers.admin import (  # noqa: F401
     approve_knowledge_pack_proxy,
     build_admin_router,
     create_gateway_diagnostics,
+    erase_mission_compliance_proxy,
+    export_dsar_data_proxy,
     get_knowledge_pack_revisions_proxy,
     list_knowledge_packs_proxy,
     preview_knowledge_pack_proxy,
@@ -29,6 +31,7 @@ from api_gateway.routers.admin import (  # noqa: F401
     stage_knowledge_pack_proxy,
     trigger_gateway_backup,
     upload_knowledge_pack_proxy,
+    verify_audit_chain_proxy,
 )
 from api_gateway.routers.builder import (  # noqa: F401
     build_builder_router,
@@ -128,6 +131,7 @@ from .mission_helpers import (  # noqa: F401
     apply_mission_classification as _apply_mission_classification,
 )
 from .mission_helpers import build_envelope as _build_envelope  # noqa: F401
+from .mission_helpers import derive_caller_scope as _derive_caller_scope  # noqa: F401
 from .mission_helpers import emit_intake_telemetry as _emit_intake_telemetry  # noqa: F401
 from .mission_helpers import env_bool as _env_bool  # noqa: F401
 from .mission_helpers import handle_mission_idempotency as _handle_mission_idempotency  # noqa: F401
@@ -158,15 +162,20 @@ from .openapi import OPENAPI_TAGS as _OPENAPI_TAGS
 from .openapi import PUBLIC_PATHS as _PUBLIC_PATHS  # noqa: F401
 from .openapi import build_custom_openapi
 from .openapi import openapi_tag_for_path as _openapi_tag_for_path  # noqa: F401
-from .proxy_helpers import _STRUCTURED_ERROR_KEYS  # noqa: F401
+from .proxy_helpers import (
+    _STRUCTURED_ERROR_KEYS,  # noqa: F401
+    InMemorySlidingWindowLimiter,
+)
 from .proxy_helpers import check_rate_limit as _check_rate_limit
 from .proxy_helpers import client_identifier as _client_identifier
 from .proxy_helpers import create_internal_client as _create_internal_client  # noqa: F401
+from .proxy_helpers import create_shared_http_client as _create_shared_http_client
 from .proxy_helpers import dependency_status as _dependency_status
 from .proxy_helpers import extract_upstream_detail as _extract_upstream_detail  # noqa: F401
 from .proxy_helpers import (  # noqa: F401
     is_internal_object_store_url as _is_internal_object_store_url,
 )
+from .proxy_helpers import proxy_delete_internal as _proxy_delete_internal  # noqa: F401
 from .proxy_helpers import proxy_get_internal as _proxy_get_internal  # noqa: F401
 from .proxy_helpers import proxy_patch_internal as _proxy_patch_internal  # noqa: F401
 from .proxy_helpers import proxy_post_internal as _proxy_post_internal
@@ -344,6 +353,7 @@ GATEWAY_TRUST_PROXY_HEADERS = (
 LIVE_STREAM_BLOCK_MS = int(os.getenv("LIVE_STREAM_BLOCK_MS", "5000"))
 LIVE_STREAM_KEEPALIVE_SECONDS = float(os.getenv("LIVE_STREAM_KEEPALIVE_SECONDS", "15"))
 LIVE_STREAM_COUNT = int(os.getenv("LIVE_STREAM_COUNT", "50"))
+GATEWAY_MAX_SSE_CONNECTIONS = max(1, int(os.getenv("GATEWAY_MAX_SSE_CONNECTIONS", "50")))
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_HEADERS = [
     "Accept",
@@ -380,25 +390,25 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-tiered").strip()
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20"))
 GEMINI_THINKING_BUDGET = int(os.getenv("GEMINI_THINKING_BUDGET", "-1"))
 GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "high").strip().lower()
-# Selectable models. Superseded Gemini Flash revisions (3.5, 3.6) were removed
-# once 3.7 became the standard: they were no longer offered in Mission Control's
-# model picker but were still accepted here, so a stale stored pin kept routing
-# live missions to an older model. Historical missions are unaffected — this
-# gates new selections, not records already written.
+# Selectable models: current 12-model 4-tier catalog matching Mission Control.
+# Superseded revisions (e.g. gemini-4-argon, gemini-3.x, gpt-5.6, claude-opus-4-8)
+# are rejected for new selections; historical missions are unaffected.
 ALLOWED_LLM_MODELS: dict[str, str] = {
-    "gpt-6.1-terrea": "openai",
-    "gpt-5.6": "openai",
-    "claude-opus-5-5": "anthropic",
-    "claude-ops-5.5": "anthropic",
-    "claude-opus-5.5": "anthropic",
-    "claude-opus-4-8": "anthropic",
-    "gemini-4-tiered": "gemini",
+    # Gemini 4 (4-tier)
     "gemini-4-carbon": "gemini",
     "gemini-4-neon": "gemini",
+    "gemini-4-helium": "gemini",
     "gemini-4-hydrogen": "gemini",
-    "gemini-4-argon": "gemini",
-    "gemini-3.8-flash": "gemini",
-    "gemini-3.7-flash": "gemini",
+    # OpenAI GPT-6 (4-tier)
+    "gpt-6.3-astra": "openai",
+    "gpt-6.2-sol": "openai",
+    "gpt-6.1-terra": "openai",
+    "gpt-6-luna": "openai",
+    # Anthropic Claude 5 (4-tier)
+    "claude-fable-5-2": "anthropic",
+    "claude-opus-5-5": "anthropic",
+    "claude-sonnet-5-5": "anthropic",
+    "claude-haiku-5-5": "anthropic",
 }
 
 configure_logging("api-gateway")
@@ -513,6 +523,9 @@ async def lifespan(app: FastAPI):
 
     app.state.redis = None
     app.state.redis_ready = False
+    app.state.http_client = _create_shared_http_client()
+    app.state.fallback_rate_limiter = InMemorySlidingWindowLimiter()
+    app.state.active_sse_connections = 0
 
     if redis is not None:
         app.state.redis = redis.from_url(
@@ -530,6 +543,12 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    if app.state.http_client is not None:
+        http_aclose = getattr(app.state.http_client, "aclose", None)
+        if callable(http_aclose):
+            await http_aclose()
+        app.state.http_client = None
+
     if app.state.redis is not None:
         aclose = getattr(app.state.redis, "aclose", None)
         if callable(aclose):
@@ -540,7 +559,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="HolyGrail API Gateway",
-    version="0.3.0",
+    version="2.8.0",
     lifespan=lifespan,
     description=(
         "Public ingress for theFactory (Holy Grail Refinery). Mission, operations, "
@@ -618,32 +637,6 @@ async def _request_metrics_and_audit(request: Request, call_next):
         )
 
 
-@app.middleware("http")
-async def _security_hardening_headers(request: Request, call_next):
-    """Inject high-integrity enterprise security headers (OWASP 2026)."""
-    response = await call_next(request)
-
-    # 2026 Enterprise baseline headers
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "0"  # Disabled in favor of strict CSP
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = (
-        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
-        "magnetometer=(), microphone=(), payment=(), usb=()"
-    )
-    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
-
-    # Strict Transport Security (HSTS) if not on plain HTTP dev
-    if ENVIRONMENT != "development":
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=31536000; includeSubDomains; preload"
-        )
-
-    return response
-
-
 @app.exception_handler(HTTPException)
 async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
     """Record authentication/authorization failures, then delegate to the
@@ -671,6 +664,129 @@ async def _auth_failure_metrics_handler(request: Request, exc: HTTPException):
     )
 
 
+def _get_fallback_rate_limiter() -> InMemorySlidingWindowLimiter:
+    limiter = getattr(app.state, "fallback_rate_limiter", None)
+    if limiter is None:
+        limiter = InMemorySlidingWindowLimiter()
+        app.state.fallback_rate_limiter = limiter
+    return cast(InMemorySlidingWindowLimiter, limiter)
+
+
+def _apply_rate_limit_headers(
+    response: Response,
+    rate_limit_headers: dict[str, str],
+    correlation_id: str,
+) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "0"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = (
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+        "magnetometer=(), microphone=(), payment=(), usb=()"
+    )
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Correlation-Id"] = correlation_id
+    if ENVIRONMENT != "development":
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains; preload"
+        )
+    trace_id = current_trace_id()
+    if trace_id:
+        response.headers["X-Trace-Id"] = trace_id
+    for key, value in rate_limit_headers.items():
+        response.headers[key] = value
+
+
+def _rate_limit_exceeded_response(
+    *,
+    retry_after: int,
+    active_limit: int,
+    correlation_id: str,
+    source: str | None = None,
+) -> JSONResponse:
+    headers = {
+        "Retry-After": str(retry_after),
+        "X-RateLimit-Limit": str(active_limit),
+        "X-RateLimit-Remaining": "0",
+        "X-Correlation-Id": correlation_id,
+    }
+    if source:
+        headers["X-RateLimit-Source"] = source
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "rate limit exceeded"},
+        headers=headers,
+    )
+
+
+async def _enforce_rate_limit(
+    request: Request,
+    *,
+    is_safe: bool,
+    active_limit: int,
+    correlation_id: str,
+) -> tuple[JSONResponse | None, dict[str, str]]:
+    identifier = _client_identifier(request)
+    bucket = "read" if is_safe else "write"
+    redis_client = getattr(app.state, "redis", None)
+    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    if redis_client is not None and redis_ready:
+        try:
+            limited, retry_after, remaining = await _check_rate_limit(
+                redis_client,
+                identifier,
+                limit=active_limit,
+                bucket=bucket,
+            )
+            if limited:
+                return (
+                    _rate_limit_exceeded_response(
+                        retry_after=retry_after,
+                        active_limit=active_limit,
+                        correlation_id=correlation_id,
+                    ),
+                    {},
+                )
+            return None, {
+                "X-RateLimit-Limit": str(active_limit),
+                "X-RateLimit-Remaining": str(remaining),
+            }
+        except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
+            LOGGER.warning(
+                "rate limiter redis unavailable for %s: %s — using in-memory fallback",
+                request.url.path,
+                exc,
+            )
+
+    limited, retry_after, remaining = _get_fallback_rate_limiter().check(
+        identifier,
+        limit=active_limit,
+        window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+        bucket=bucket,
+    )
+    if limited:
+        return (
+            _rate_limit_exceeded_response(
+                retry_after=retry_after,
+                active_limit=active_limit,
+                correlation_id=correlation_id,
+                source="memory-fallback",
+            ),
+            {},
+        )
+    return None, {
+        "X-RateLimit-Limit": str(active_limit),
+        "X-RateLimit-Remaining": str(remaining),
+        "X-RateLimit-Source": "memory-fallback",
+    }
+
+
 @app.middleware("http")
 async def _security_and_rate_limit(request: Request, call_next):
     response: Response
@@ -684,50 +800,18 @@ async def _security_and_rate_limit(request: Request, call_next):
     is_safe = request.method.upper() in _SAFE_METHODS
     active_limit = API_READ_RATE_LIMIT_PER_MINUTE if is_safe else API_RATE_LIMIT_PER_MINUTE
     if active_limit > 0 and not is_probe and not is_stream:
-        redis_client = getattr(app.state, "redis", None)
-        redis_ready = bool(getattr(app.state, "redis_ready", False))
-        if redis_client is not None and redis_ready:
-            try:
-                limited, retry_after, remaining = await _check_rate_limit(
-                    redis_client,
-                    _client_identifier(request),
-                    limit=active_limit,
-                    bucket="read" if is_safe else "write",
-                )
-                if limited:
-                    return JSONResponse(
-                        status_code=429,
-                        content={"detail": "rate limit exceeded"},
-                        headers={
-                            "Retry-After": str(retry_after),
-                            "X-RateLimit-Limit": str(active_limit),
-                            "X-RateLimit-Remaining": "0",
-                            "X-Correlation-Id": correlation_id,
-                        },
-                    )
-                rate_limit_headers = {
-                    "X-RateLimit-Limit": str(active_limit),
-                    "X-RateLimit-Remaining": str(remaining),
-                }
-            except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
-                # resilience: fail-open — request proceeds without rate-limit enforcement
-                LOGGER.warning("rate limiter unavailable for %s: %s — failing open", path, exc)
+        limited_resp, rate_limit_headers = await _enforce_rate_limit(
+            request,
+            is_safe=is_safe,
+            active_limit=active_limit,
+            correlation_id=correlation_id,
+        )
+        if limited_resp is not None:
+            _apply_rate_limit_headers(limited_resp, {}, correlation_id)
+            return limited_resp
 
     response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-    response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-    )
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Correlation-Id"] = correlation_id
-    trace_id = current_trace_id()
-    if trace_id:
-        response.headers["X-Trace-Id"] = trace_id
-    for key, value in rate_limit_headers.items():
-        response.headers[key] = value
+    _apply_rate_limit_headers(response, rate_limit_headers, correlation_id)
     return response
 
 

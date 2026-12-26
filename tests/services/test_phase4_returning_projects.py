@@ -161,6 +161,13 @@ class _InMemoryProjectsDB:
                     v = db.versions.get(vid)
                     if v and v["project_id"] == pid:
                         self._rows = [self._version_tuple(v)]
+                elif "FROM project_accepted_versions WHERE project_id = %s AND is_current = TRUE" in q:
+                    pid = str(p[0])
+                    self._rows = [
+                        (v["version_id"],)
+                        for v in db.versions.values()
+                        if v["project_id"] == pid and v["is_current"]
+                    ]
                 elif "FROM project_accepted_versions WHERE project_id = %s" in q:
                     pid, limit = str(p[0]), int(p[1])
                     matched = [v for v in db.versions.values() if v["project_id"] == pid]
@@ -218,6 +225,10 @@ class _InMemoryProjectsDB:
         class _Conn:
             def cursor(self):
                 return _Cursor()
+
+            @contextlib.contextmanager
+            def transaction(self):
+                yield
 
             def __enter__(self):
                 return self

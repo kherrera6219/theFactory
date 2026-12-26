@@ -303,14 +303,14 @@ class MissionEvent(BaseModel):
 
 class MissionCreate(BaseModel):
     mission_id: str = Field(min_length=1)
-    prompt: str = Field(min_length=3)
+    prompt: str = Field(min_length=3, max_length=200_000)
     requested_target_language: str | None = None
     mission_type: MissionType | None = None
     depth_mode: DepthMode | None = None
     output_mode: OutputMode | None = None
     data_classification: DataClassification | None = None
-    attachments: list[MissionAttachment] = Field(default_factory=list)
-    global_style_directives: list[str] = Field(default_factory=list)
+    attachments: list[MissionAttachment] = Field(default_factory=list, max_length=100)
+    global_style_directives: list[str] = Field(default_factory=list, max_length=50)
     metadata: dict[str, Any] = Field(default_factory=dict)
     project_id: str | None = None
     created_at: datetime | None = None

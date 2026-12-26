@@ -46,6 +46,51 @@ groups:
           summary: Audit worker is down
           description: Prometheus cannot scrape audit-worker for 2 minutes.
 
+      - alert: DashboardDown
+        expr: up{job="dashboard"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Operations dashboard is down
+          description: Prometheus cannot scrape dashboard for 2 minutes.
+
+      - alert: SandboxRunnerDown
+        expr: up{job="sandbox-runner"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sandbox runner is down
+          description: Prometheus cannot scrape sandbox-runner for 2 minutes.
+
+      - alert: DependencyProvisionerDown
+        expr: up{job="dependency-provisioner"} == 0
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: Dependency provisioner is down
+          description: Prometheus cannot scrape dependency-provisioner for 2 minutes.
+
+      - alert: DedicatedAgentRuntimeDown
+        expr: min(up{job="dedicated-agent-runtime"}) == 0
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: One or more dedicated agent runtimes are down
+          description: At least one dedicated-agent-runtime target has been unreachable for 2 minutes.
+
+      - alert: DedicatedPodWorkerDown
+        expr: min(up{job="dedicated-pod-workers"}) == 0
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: One or more dedicated pod workers are down
+          description: At least one dedicated-pod-workers target has been unreachable for 2 minutes.
+
   - name: thefactory-api-errors
     rules:
       - alert: ApiGateway5xxRateHigh
@@ -151,13 +196,67 @@ groups:
           runbook: docs/OPERATIONS_RUNBOOK.md
 
       - alert: MissionFailureRateHigh
-        expr: rate(factory_mission_outcomes_total{outcome="failed"}[15m]) > 0.2
+        expr: sum(rate(factory_mission_outcomes_total{outcome="failed"}[15m])) / clamp_min(sum(rate(factory_mission_outcomes_total[15m])), 0.001) > 0.2
         for: 5m
         labels:
           severity: high
         annotations:
           summary: Mission failure rate above 20% over 15 minutes
-          description: The mission terminal-failure rate has exceeded 0.2/s over the last 15 minutes.
+          description: The mission terminal-failure ratio has exceeded 20% over the last 15 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+  - name: thefactory-queues-and-workers
+    rules:
+      - alert: ProtocolBusDlqWritesHigh
+        expr: sum(rate(protocol_bus_mcp_dlq_writes_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: Protocol Bus DLQ write rate is elevated
+          description: Dead-letter queue writes exceeded 0.05 msg/s for 5 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: AuditWorkerFailureRateHigh
+        expr: sum(rate(audit_worker_tasks_failed_total[10m])) / clamp_min(sum(rate(audit_worker_tasks_processed_total[10m])) + sum(rate(audit_worker_tasks_failed_total[10m])), 0.001) > 0.1
+        for: 10m
+        labels:
+          severity: high
+        annotations:
+          summary: Audit worker task failure ratio is elevated
+          description: Audit worker failure ratio has exceeded 10% over the last 10 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: PodWorkerFailureRateHigh
+        expr: sum(rate(pod_worker_tasks_failed_total[10m])) / clamp_min(sum(rate(pod_worker_tasks_processed_total[10m])) + sum(rate(pod_worker_tasks_failed_total[10m])), 0.001) > 0.1
+        for: 10m
+        labels:
+          severity: high
+        annotations:
+          summary: Pod worker task failure ratio is elevated
+          description: Pod worker failure ratio has exceeded 10% over the last 10 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+  - name: thefactory-data-plane-readiness
+    rules:
+      - alert: RedisOrPostgresReadinessDegraded
+        expr: sum(rate(orchestrator_http_requests_total{path="/readyz",status_code=~"5.."}[5m])) > 0 or sum(rate(api_gateway_http_requests_total{path="/readyz",status_code=~"5.."}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Redis or Postgres readiness check failing
+          description: Core service /readyz probes have returned 5xx responses for 5 minutes (check Redis, Postgres, and PgBouncer health).
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
+      - alert: VectorStoreAdapterNotReady
+        expr: max(orchestrator_optional_adapter_enabled{adapter=~"qdrant|milvus"}) > 0 and min(orchestrator_optional_adapter_ready{adapter=~"qdrant|milvus"}) < 1
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: Vector store adapter is not ready
+          description: An enabled vector store adapter (qdrant or milvus) has reported not-ready for 5 minutes.
           runbook: docs/OPERATIONS_RUNBOOK.md
 
   - name: thefactory-optional-data-plane

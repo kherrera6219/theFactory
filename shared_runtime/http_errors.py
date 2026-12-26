@@ -27,7 +27,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from shared_runtime.errors import ErrorSeverity, FactoryError, wrap_unexpected
+from shared_runtime.errors import ErrorCategory, ErrorSeverity, FactoryError, wrap_unexpected
 from shared_runtime.pii_guard import redact_pii
 
 SEVERITY_HTTP_STATUS: dict[ErrorSeverity, int] = {
@@ -38,8 +38,75 @@ SEVERITY_HTTP_STATUS: dict[ErrorSeverity, int] = {
     ErrorSeverity.FATAL: 500,
 }
 
+CATEGORY_HTTP_STATUS: dict[ErrorCategory, int] = {
+    ErrorCategory.VALIDATION: 400,
+    ErrorCategory.SIGNATURE: 401,
+    ErrorCategory.PERMISSION: 403,
+    ErrorCategory.INTEGRITY: 409,
+    ErrorCategory.CONFIGURATION: 503,
+    ErrorCategory.DATABASE: 503,
+    ErrorCategory.MODEL_EXECUTION: 503,
+}
+
+_SEMANTIC_CATEGORY_STATUS: dict[str, int] = {
+    "AUTH": 401,
+    "AUTHENTICATION": 401,
+    "UNAUTHORIZED": 401,
+    "FORBIDDEN": 403,
+    "NOT_FOUND": 404,
+    "CONFLICT": 409,
+    "RATE_LIMIT": 429,
+    "TOO_MANY_REQUESTS": 429,
+    "DEPENDENCY": 503,
+    "SERVICE_UNAVAILABLE": 503,
+}
+
+PROBLEM_JSON_MEDIA_TYPE = "application/problem+json"
+
 _MAX_CORRELATION_ID_LEN = 128
 _MAX_VALIDATION_INPUT_LEN = 200
+
+
+def resolve_http_status(exc: FactoryError) -> int:
+    """Resolve an HTTP status code from semantic ``ErrorCategory`` then ``ErrorSeverity``."""
+    category = exc.category
+    if isinstance(category, ErrorCategory):
+        mapped = CATEGORY_HTTP_STATUS.get(category)
+        if mapped is not None:
+            return mapped
+    token = getattr(category, "code_token", "")
+    semantic = _SEMANTIC_CATEGORY_STATUS.get(str(token).upper())
+    if semantic is not None:
+        return semantic
+    return SEVERITY_HTTP_STATUS.get(exc.severity, 500)
+
+
+def prefers_problem_json(request: Request) -> bool:
+    """Return True when the client negotiates RFC 9457 ``application/problem+json``."""
+    headers = getattr(request, "headers", None) or {}
+    accept = str(headers.get("accept") or "").lower()
+    return PROBLEM_JSON_MEDIA_TYPE in accept
+
+
+def build_problem_payload(
+    *,
+    error_code: str,
+    title: str,
+    status: int,
+    instance: str,
+    detail: Any,
+    correlation_id: str,
+) -> dict[str, Any]:
+    """Build an RFC 9457 problem-details payload keeping backward-compatible keys."""
+    return {
+        "type": f"urn:thefactory:error:{error_code.lower()}",
+        "title": title,
+        "status": status,
+        "instance": instance,
+        "detail": detail,
+        "error_code": error_code,
+        "correlation_id": correlation_id,
+    }
 
 
 def extract_correlation_id(request: Request) -> str:
@@ -119,10 +186,25 @@ def install_standard_error_handlers(
         if exc.correlation_id is None:
             exc.correlation_id = extract_correlation_id(request)
         log.warning("FactoryError %s: %s", exc.error_code, exc.to_dict())
-        status = SEVERITY_HTTP_STATUS.get(exc.severity, 500)
+        status = resolve_http_status(exc)
+        user_payload = exc.to_user_payload()
+        if prefers_problem_json(request):
+            return JSONResponse(
+                status_code=status,
+                content=build_problem_payload(
+                    error_code=exc.error_code,
+                    title=exc.category.value,
+                    status=status,
+                    instance=request.url.path,
+                    detail=user_payload,
+                    correlation_id=exc.correlation_id,
+                ),
+                headers={"X-Correlation-Id": exc.correlation_id},
+                media_type=PROBLEM_JSON_MEDIA_TYPE,
+            )
         return JSONResponse(
             status_code=status,
-            content={"detail": exc.to_user_payload()},
+            content={"detail": user_payload},
             headers={"X-Correlation-Id": exc.correlation_id},
         )
 
@@ -140,6 +222,20 @@ def install_standard_error_handlers(
             correlation_id,
             len(sanitized),
         )
+        if prefers_problem_json(request):
+            return JSONResponse(
+                status_code=422,
+                content=build_problem_payload(
+                    error_code="FACTORY-VALIDATION-001",
+                    title="RequestValidationError",
+                    status=422,
+                    instance=request.url.path,
+                    detail=sanitized,
+                    correlation_id=correlation_id,
+                ),
+                headers={"X-Correlation-Id": correlation_id},
+                media_type=PROBLEM_JSON_MEDIA_TYPE,
+            )
         return JSONResponse(
             status_code=422,
             content={"detail": sanitized},
@@ -161,8 +257,23 @@ def install_standard_error_handlers(
             wrapped.to_dict(),
             exc_info=exc,
         )
+        user_payload = wrapped.to_user_payload()
+        if prefers_problem_json(request):
+            return JSONResponse(
+                status_code=500,
+                content=build_problem_payload(
+                    error_code=wrapped.error_code,
+                    title=wrapped.category.value,
+                    status=500,
+                    instance=request.url.path,
+                    detail=user_payload,
+                    correlation_id=correlation_id,
+                ),
+                headers={"X-Correlation-Id": correlation_id},
+                media_type=PROBLEM_JSON_MEDIA_TYPE,
+            )
         return JSONResponse(
             status_code=500,
-            content={"detail": wrapped.to_user_payload()},
+            content={"detail": user_payload},
             headers={"X-Correlation-Id": correlation_id},
         )

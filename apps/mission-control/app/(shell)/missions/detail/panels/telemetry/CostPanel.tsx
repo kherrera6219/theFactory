@@ -67,7 +67,7 @@ export function CostPanel({ tokenUsage, quoted, onContinueSpend, continuingSpend
             <div className="card cost-kpi-card cost-kpi-card--accent">
               <p className="help-text cost-kpi-label cost-kpi-label--accent">Estimated Cost</p>
               <h3 className="cost-kpi-value cost-kpi-value--success">
-                {tokenUsage.estimated_cost_usd !== null
+                {tokenUsage.estimated_cost_usd != null
                   ? `$${tokenUsage.estimated_cost_usd.toFixed(4)}`
                   : 'n/a'}
               </h3>

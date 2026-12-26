@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -46,19 +47,38 @@ async def stream_state_events(
         gw.LOGGER.warning("stream_state_events redis ping failed: %s", exc)
         raise HTTPException(status_code=503, detail="redis unavailable") from exc
 
+    max_connections = max(1, int(getattr(gw, "GATEWAY_MAX_SSE_CONNECTIONS", 50)))
+    active = int(getattr(gw.app.state, "active_sse_connections", 0))
+    if active >= max_connections:
+        raise HTTPException(
+            status_code=503,
+            detail="SSE stream capacity reached",
+            headers={"Retry-After": "5"},
+        )
+
+    gw.app.state.active_sse_connections = active + 1
     gw.LIVE_STREAM_CONNECTIONS.inc()
     headers = {
         "Cache-Control": "no-cache",
         "Connection": "keep-alive",
         "X-Accel-Buffering": "no",
     }
-    generator = gw._state_stream_sse_generator(
+    raw_generator = gw._state_stream_sse_generator(
         redis_client,
         mission_id=mission_id,
         include_agent_events=include_agent_events,
         last_event_id=last_event_id,
     )
-    return StreamingResponse(generator, media_type="text/event-stream", headers=headers)
+
+    async def _bounded_generator() -> AsyncIterator[str]:
+        try:
+            async for chunk in raw_generator:
+                yield chunk
+        finally:
+            current = int(getattr(gw.app.state, "active_sse_connections", 0))
+            gw.app.state.active_sse_connections = max(0, current - 1)
+
+    return StreamingResponse(_bounded_generator(), media_type="text/event-stream", headers=headers)
 
 
 def _prepare_and_scan_mission_payload(
@@ -227,14 +247,31 @@ async def create_mission(
     req_hash = None
 
     if idempotency_key:
-        mission_id, existing = await gw._handle_mission_idempotency(
-            redis_client, idempotency_key, payload, provisional_id
+        caller_scope = gw._derive_caller_scope(
+            x_api_key=x_api_key,
+            authorization=authorization,
         )
+        if caller_scope:
+            mission_id, existing = await gw._handle_mission_idempotency(
+                redis_client,
+                idempotency_key,
+                payload,
+                provisional_id,
+                caller_scope=caller_scope,
+            )
+        else:
+            mission_id, existing = await gw._handle_mission_idempotency(
+                redis_client, idempotency_key, payload, provisional_id
+            )
         if existing:
             if vault_secrets and not await load_vault(redis_client, existing.mission_id):
                 await store_vault(redis_client, existing.mission_id, vault_secrets)
             return cast(MissionRecord, existing)
-        idempotency_redis_key = gw._idempotency_redis_key(idempotency_key.strip())
+        idempotency_redis_key = (
+            gw._idempotency_redis_key(idempotency_key.strip(), caller_scope=caller_scope)
+            if caller_scope
+            else gw._idempotency_redis_key(idempotency_key.strip())
+        )
         req_hash = gw._request_hash(payload)
 
     assert mission_id is not None

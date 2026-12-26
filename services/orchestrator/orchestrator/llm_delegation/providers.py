@@ -163,6 +163,52 @@ from .providers_http import (
 )
 
 LOGGER = logging.getLogger(__name__)
+_LOCAL_LLM_PROVIDERS = frozenset({"ollama", "vllm", "local"})
+_TRUTHY_FLAGS = frozenset({"1", "true", "yes", "on"})
+
+
+class LocalOnlyPolicyError(RuntimeError):
+    """Raised when a TIER_3_REGULATED or LOCAL_ONLY_LLM_ENFORCED call attempts cloud egress."""
+
+
+def _is_local_only_enforced(
+    *,
+    recommendation: dict[str, Any] | None = None,
+    settings: Any | None = None,
+) -> bool:
+    if os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in _TRUTHY_FLAGS:
+        return True
+    active_settings = settings if settings is not None else current_settings.get()
+    if getattr(active_settings, "local_only_llm_enforced", False) is True:
+        return True
+    candidates = [
+        (recommendation or {}).get("data_classification"),
+        (recommendation or {}).get("__data_classification__"),
+        getattr(active_settings, "data_classification", None),
+        os.getenv("DATA_CLASSIFICATION", ""),
+    ]
+    for raw in candidates:
+        val = getattr(raw, "value", raw)
+        if str(val or "").strip().upper() == "TIER_3_REGULATED":
+            return True
+    return False
+
+
+def _enforce_local_only_policy(
+    provider: str,
+    *,
+    recommendation: dict[str, Any] | None = None,
+    call_context: str = "",
+) -> bool:
+    """Enforce local-only routing; returns whether local-only mode is active."""
+    local_only = _is_local_only_enforced(recommendation=recommendation)
+    if local_only and provider.strip().lower() not in _LOCAL_LLM_PROVIDERS:
+        raise LocalOnlyPolicyError(
+            f"External LLM provider {_safe_provider_log_name(provider)!r} blocked for "
+            f"{call_context or 'llm_call'}: TIER_3_REGULATED/LOCAL_ONLY_LLM_ENFORCED "
+            "allows only local ollama/vllm providers."
+        )
+    return local_only
 
 
 def _pkg() -> Any:
@@ -268,6 +314,7 @@ async def _call_provider(
     max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     normalized = provider.strip().lower()
+    _enforce_local_only_policy(normalized, call_context=call_context)
     allowed, reservation_mission_id, reservation_id = await _reserve_mission_spend_if_needed(
         normalized, model, prompt, max_tokens, call_context
     )
@@ -443,6 +490,9 @@ async def _call_with_recommendation(
 ) -> tuple[dict[str, Any] | None, str, str, str]:
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
+    local_only = _enforce_local_only_policy(
+        provider, recommendation=recommendation, call_context=call_context
+    )
     redacted_prompt, pii_matches = redact_pii(prompt)
     if pii_matches:
         LOGGER.info("PII redaction active for %s: %d matches scrubbed", call_context, len(pii_matches))
@@ -470,6 +520,13 @@ async def _call_with_recommendation(
             _record_parsed_usage(recommendation, parsed, provider=provider, model=model, route="primary")
             return parsed, provider, model, "primary"
         _record_primary_failure(provider, call_context)
+
+    if local_only:
+        raise LocalOnlyPolicyError(
+            f"Local LLM provider {_safe_provider_log_name(provider)!r} unavailable for "
+            f"{call_context}: external fallback is forbidden under "
+            "TIER_3_REGULATED/LOCAL_ONLY_LLM_ENFORCED."
+        )
 
     fallback_provider = str(recommendation.get("fallback_provider", "")).strip().lower()
     fallback_model = str(recommendation.get("fallback_model", "")).strip()
@@ -524,6 +581,7 @@ async def _call_with_agent_system(
 
 
 __all__ = [
+    "LocalOnlyPolicyError",
     "check_user_input",
     "reset_gemini_explicit_caches",
 ]

@@ -34,6 +34,14 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
+from shared_runtime.redis_stream_consumer import (
+    compute_backoff_with_jitter,
+    ensure_consumer_group,
+    handle_stream_response_error,
+    iter_stream_entries,
+    read_stream_batch_once,
+    reclaim_stale_entries,
+)
 from shared_runtime.structured_logging import (
     configure_structured_logging,
     install_mission_log_context_middleware,
@@ -172,16 +180,12 @@ async def _publish_event(
 
 
 async def _ensure_group(redis_client: redis.Redis) -> None:
-    try:
-        await redis_client.xgroup_create(
-            name=STATE_STREAM,
-            groupname=CONSUMER_GROUP,
-            id="0",
-            mkstream=True,
-        )
-    except ResponseError as exc:
-        if "BUSYGROUP" not in str(exc):
-            raise
+    await ensure_consumer_group(
+        redis_client,
+        stream=STATE_STREAM,
+        group=CONSUMER_GROUP,
+        response_error_types=(ResponseError,),
+    )
 
 
 async def _write_dlq(
@@ -189,7 +193,7 @@ async def _write_dlq(
     entry_id: str,
     fields: dict[str, Any],
     error: str,
-) -> None:
+) -> bool:
     try:
         await redis_client.xadd(
             AUDIT_DLQ_STREAM,
@@ -203,8 +207,10 @@ async def _write_dlq(
             maxlen=MAX_STREAM_LEN,
             approximate=True,
         )
+        return True
     except Exception as dlq_exc:
         LOGGER.exception("audit-worker failed to write entry %s to DLQ: %s", entry_id, dlq_exc)
+        return False
 
 
 async def _post_audit(mission_id: str, status: str, summary: str, report: dict[str, Any]) -> bool:
@@ -255,7 +261,7 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
                     exc,
                 )
             if attempt < REQUEST_MAX_RETRIES:
-                await asyncio.sleep(min(2 ** attempt * 0.5, 30.0))
+                await asyncio.sleep(compute_backoff_with_jitter(attempt, base=0.5, cap=30.0))
 
     AUDIT_POST_LATENCY_SECONDS.labels(agent_id=WORKER_AGENT_ID, status="error").observe(
         time.perf_counter() - started
@@ -361,13 +367,12 @@ async def _process_state_entry(
         app.state.errors += 1
         TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
         LOGGER.warning("discarding invalid audit event %s: %s", entry_id, exc)
-        await _write_dlq(redis_client, entry_id, fields, str(exc))
-        acknowledge = True
+        acknowledge = await _write_dlq(redis_client, entry_id, fields, str(exc))
     except Exception as exc:
         # Transient failure — do not ack, allow broker to redeliver
         app.state.errors += 1
         TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
-        LOGGER.warning("failed to process audit event %s: %s", entry_id, exc)
+        LOGGER.warning("failed to process audit event %s: %s", entry_id, exc, exc_info=True)
     finally:
         TASK_LATENCY_SECONDS.labels(
             agent_id=WORKER_AGENT_ID,
@@ -379,50 +384,33 @@ async def _process_state_entry(
 
 
 async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
-    if not callable(getattr(redis_client, "xautoclaim", None)):
-        return
-    try:
-        reclaimed = await redis_client.xautoclaim(
-            name=STATE_STREAM,
-            groupname=CONSUMER_GROUP,
-            consumername=CONSUMER_NAME,
-            min_idle_time=max(1000, int(os.getenv("AUDIT_WORKER_PEL_IDLE_MS", "300000"))),
-            start_id="0-0",
-            count=10,
-        )
-    except Exception as exc:
-        LOGGER.debug("audit-worker xautoclaim skipped: %s", exc)
-        return
-    entries = reclaimed[1] if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2 else []
-    for entry in entries or []:
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            continue
-        raw_entry_id, raw_fields = entry
-        if not isinstance(raw_fields, dict):
-            continue
-        await _process_state_entry(redis_client, app, str(raw_entry_id), raw_fields)
+    entries = await reclaim_stale_entries(
+        redis_client,
+        stream=STATE_STREAM,
+        group=CONSUMER_GROUP,
+        consumer=CONSUMER_NAME,
+        min_idle_ms=int(os.getenv("AUDIT_WORKER_PEL_IDLE_MS", "300000")),
+        count=10,
+        logger=LOGGER,
+        label="audit-worker",
+    )
+    for entry_id, raw_fields in entries:
+        await _process_state_entry(redis_client, app, entry_id, raw_fields)
 
 
 async def _handle_stream_response_error(
     redis_client: redis.Redis,
     exc: ResponseError,
 ) -> None:
-    if "NOGROUP" in str(exc):
-        LOGGER.warning(
-            "state stream group %s missing for %s; recreating",
-            CONSUMER_GROUP,
-            STATE_STREAM,
-        )
-        try:
-            await _ensure_group(redis_client)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            LOGGER.exception("audit-worker failed to recreate consumer group")
-            await asyncio.sleep(1.0)
-        return
-    LOGGER.exception("audit-worker xreadgroup response error; backing off")
-    await asyncio.sleep(1.0)
+    await handle_stream_response_error(
+        redis_client,
+        exc,
+        stream=STATE_STREAM,
+        group=CONSUMER_GROUP,
+        ensure_group_fn=_ensure_group,
+        logger=LOGGER,
+        label="audit-worker",
+    )
 
 
 async def _read_stream_batch(
@@ -430,60 +418,24 @@ async def _read_stream_batch(
     *,
     pending_drained: bool,
 ) -> tuple[Any, bool, bool, bool]:
-    drained_pass = False
-    try:
-        records = None
-        if not pending_drained:
-            records = await redis_client.xreadgroup(
-                groupname=CONSUMER_GROUP,
-                consumername=CONSUMER_NAME,
-                streams={STATE_STREAM: "0"},
-                count=20,
-            )
-            pending_drained = True
-            if any(
-                item[1]
-                for item in (records or ())
-                if isinstance(item, (list, tuple)) and len(item) == 2
-            ):
-                drained_pass = True
-            else:
-                records = None
-        if records is None:
-            records = await redis_client.xreadgroup(
-                groupname=CONSUMER_GROUP,
-                consumername=CONSUMER_NAME,
-                streams={STATE_STREAM: ">"},
-                count=20,
-                block=5000,
-            )
-        return records, pending_drained, drained_pass, False
-    except asyncio.CancelledError:
-        raise
-    except RedisTimeoutError:
-        return None, pending_drained, False, True
-    except ResponseError as exc:
-        await _handle_stream_response_error(redis_client, exc)
-        return None, False, False, True
-    except (ConnectionError, TimeoutError, OSError, Exception):
-        LOGGER.exception("audit-worker xreadgroup failed; backing off")
-        await asyncio.sleep(1.0)
-        return None, False, False, True
+    return await read_stream_batch_once(
+        redis_client,
+        stream=STATE_STREAM,
+        group=CONSUMER_GROUP,
+        consumer=CONSUMER_NAME,
+        pending_drained=pending_drained,
+        count=20,
+        block_ms=5000,
+        timeout_error_types=(RedisTimeoutError,),
+        response_error_types=(ResponseError,),
+        ensure_group_fn=_ensure_group,
+        logger=LOGGER,
+        label="audit-worker",
+    )
 
 
 def _iter_stream_entries(records: Any):
-    for stream_record in records:
-        if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
-            continue
-        _, entries = stream_record
-        if not isinstance(entries, (list, tuple)):
-            continue
-        for entry in entries:
-            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-                continue
-            raw_entry_id, raw_fields = entry
-            if isinstance(raw_fields, dict):
-                yield str(raw_entry_id), raw_fields
+    return iter_stream_entries(records)
 
 
 async def _process_stream_records(

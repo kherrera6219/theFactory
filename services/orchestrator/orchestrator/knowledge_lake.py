@@ -795,7 +795,7 @@ def _milvus_vector_search(
                 break
         return filtered
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("knowledge_lake._milvus_vector_search error: %s", exc)
+        LOGGER.warning("knowledge_lake._milvus_vector_search error: %s", exc, exc_info=True)
         return []
 
 
@@ -859,7 +859,9 @@ def _vector_search(
                 if output:
                     return output
         except Exception as exc:
-            LOGGER.debug("knowledge_lake._vector_search Qdrant error: %s", exc)
+            LOGGER.warning(
+                "knowledge_lake._vector_search Qdrant error: %s", exc, exc_info=True
+            )
 
     return _milvus_vector_search(
         settings=settings,

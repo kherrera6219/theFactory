@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Iterator
@@ -30,16 +31,39 @@ from .settings import Settings
 logger = logging.getLogger(__name__)
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
 
 
 def postgres_statement_timeout_ms() -> int:
     """Return configured Postgres statement_timeout in milliseconds (min 1000)."""
-    raw = os.getenv("POSTGRES_STATEMENT_TIMEOUT_MS", "30000").strip()
+    raw = (
+        os.getenv("DB_STATEMENT_TIMEOUT_MS")
+        or os.getenv("POSTGRES_STATEMENT_TIMEOUT_MS")
+        or "30000"
+    ).strip()
     try:
         return max(1000, int(raw))
     except ValueError:
-        logger.warning("invalid POSTGRES_STATEMENT_TIMEOUT_MS=%r; defaulting to 30000", raw)
+        logger.warning("invalid DB_STATEMENT_TIMEOUT_MS=%r; defaulting to 30000", raw)
         return 30000
+
+
+def postgres_lock_timeout_ms() -> int:
+    """Return configured Postgres lock_timeout in milliseconds (min 500)."""
+    raw = os.getenv("DB_LOCK_TIMEOUT_MS", "10000").strip()
+    try:
+        return max(500, int(raw))
+    except ValueError:
+        logger.warning("invalid DB_LOCK_TIMEOUT_MS=%r; defaulting to 10000", raw)
+        return 10000
+
+
+def postgres_connection_options() -> str:
+    """Return libpq ``options`` string applying statement and lock timeouts."""
+    return (
+        f"-c statement_timeout={postgres_statement_timeout_ms()} "
+        f"-c lock_timeout={postgres_lock_timeout_ms()}"
+    )
 
 
 class PodAssignmentConflictError(Exception):
@@ -67,12 +91,12 @@ def db_connect(settings: Settings) -> Any:
         autocommit=True,
         prepare_threshold=None,
         connect_timeout=10,
-        options=f"-c statement_timeout={postgres_statement_timeout_ms()}",
+        options=postgres_connection_options(),
     )
 
 
 def init_connection_pool(settings: Settings) -> ConnectionPool:
-    """Initialize the module-level connection pool (idempotent).
+    """Initialize the module-level connection pool (thread-safe, idempotent).
 
     Connections are configured with ``autocommit=True`` to preserve the
     transaction semantics of the previous per-call ``db_connect`` behavior.
@@ -80,35 +104,42 @@ def init_connection_pool(settings: Settings) -> ConnectionPool:
     global _pool
     if _pool is not None:
         return _pool
-    if ConnectionPool is None:
-        raise RuntimeError("psycopg-pool dependency is not installed")
+    with _pool_lock:
+        if _pool is not None:
+            return _pool
+        if ConnectionPool is None:
+            raise RuntimeError("psycopg-pool dependency is not installed")
 
-    def _configure(conn: Any) -> None:
-        conn.autocommit = True
-        # Disable server-side prepared statements so the pool is safe behind
-        # PgBouncer transaction pooling (connections are reassigned between
-        # transactions and named prepared statements would not persist).
-        conn.prepare_threshold = None
+        def _configure(conn: Any) -> None:
+            conn.autocommit = True
+            # Disable server-side prepared statements so the pool is safe behind
+            # PgBouncer transaction pooling (connections are reassigned between
+            # transactions and named prepared statements would not persist).
+            conn.prepare_threshold = None
 
-    _pool = ConnectionPool(
-        conninfo=settings.postgres_url,
-        min_size=settings.db_pool_min_size,
-        max_size=settings.db_pool_max_size,
-        max_waiting=20,
-        timeout=30,
-        kwargs={"connect_timeout": 10},
-        configure=_configure,
-        open=True,
-    )
-    return _pool
+        _pool = ConnectionPool(
+            conninfo=settings.postgres_url,
+            min_size=settings.db_pool_min_size,
+            max_size=settings.db_pool_max_size,
+            max_waiting=20,
+            timeout=30,
+            kwargs={
+                "connect_timeout": 10,
+                "options": postgres_connection_options(),
+            },
+            configure=_configure,
+            open=True,
+        )
+        return _pool
 
 
 def close_connection_pool() -> None:
     """Close the module-level connection pool, if open."""
     global _pool
-    if _pool is not None:
-        _pool.close()
-        _pool = None
+    with _pool_lock:
+        if _pool is not None:
+            _pool.close()
+            _pool = None
 
 
 @contextmanager

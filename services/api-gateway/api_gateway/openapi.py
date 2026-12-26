@@ -31,6 +31,18 @@ OPENAPI_TAGS = [
         "name": "maintenance",
         "description": "Operator maintenance actions (diagnostics, backups).",
     },
+    {
+        "name": "knowledge-packs",
+        "description": "Governed Knowledge Lake pack lifecycle, preview, query, and publishing.",
+    },
+    {
+        "name": "audit",
+        "description": "Tamper-evident audit chain verification endpoints.",
+    },
+    {
+        "name": "compliance",
+        "description": "DSAR export and GDPR erasure endpoints.",
+    },
 ]
 
 # Paths that are intentionally public (no X-API-Key required). Everything else
@@ -45,6 +57,12 @@ def openapi_tag_for_path(path: str) -> str:
         return "operations"
     if path.startswith("/v1/maintenance"):
         return "maintenance"
+    if path.startswith("/v1/knowledge-packs"):
+        return "knowledge-packs"
+    if path.startswith("/v1/audit"):
+        return "audit"
+    if path.startswith("/v1/compliance"):
+        return "compliance"
     if path.startswith("/v1/builder") or path.startswith("/v1/pm"):
         return "builder"
     if path.startswith("/v1/missions") and any(

@@ -13,6 +13,12 @@ import redis.asyncio as redis
 from fastapi import FastAPI
 
 from shared_runtime.protocol import ProtocolValidationError
+from shared_runtime.redis_stream_consumer import (
+    handle_stream_response_error,
+    iter_stream_entries,
+    read_stream_batch_once,
+    reclaim_stale_entries,
+)
 from shared_runtime.structured_logging import mission_log_context
 
 try:
@@ -107,28 +113,18 @@ async def process_state_entry(
 async def reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
     """Reclaim stale PEL entries via XAUTOCLAIM so failed DLQ writes do not strand messages."""
     wm = _worker_main()
-    if not callable(getattr(redis_client, "xautoclaim", None)):
-        return
-    try:
-        reclaimed = await redis_client.xautoclaim(
-            name=wm.STATE_STREAM,
-            groupname=wm.CONSUMER_GROUP,
-            consumername=wm.CONSUMER_NAME,
-            min_idle_time=wm.POD_WORKER_PEL_IDLE_MS,
-            start_id="0-0",
-            count=10,
-        )
-    except Exception as exc:
-        LOGGER.debug("pod-worker xautoclaim skipped: %s", exc)
-        return
-    entries = reclaimed[1] if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2 else []
-    for entry in entries or []:
-        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-            continue
-        raw_entry_id, raw_fields = entry
-        if not isinstance(raw_fields, dict):
-            continue
-        await wm._process_state_entry(redis_client, app, str(raw_entry_id), raw_fields)
+    entries = await reclaim_stale_entries(
+        redis_client,
+        stream=wm.STATE_STREAM,
+        group=wm.CONSUMER_GROUP,
+        consumer=wm.CONSUMER_NAME,
+        min_idle_ms=wm.POD_WORKER_PEL_IDLE_MS,
+        count=10,
+        logger=LOGGER,
+        label="pod-worker",
+    )
+    for entry_id, raw_fields in entries:
+        await wm._process_state_entry(redis_client, app, entry_id, raw_fields)
 
 
 async def _handle_stream_response_error(
@@ -136,22 +132,15 @@ async def _handle_stream_response_error(
     redis_client: redis.Redis,
     exc: Exception,
 ) -> None:
-    if "NOGROUP" in str(exc):
-        LOGGER.warning(
-            "state stream group %s missing for %s; recreating",
-            wm.CONSUMER_GROUP,
-            wm.STATE_STREAM,
-        )
-        try:
-            await wm._ensure_group(redis_client)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            LOGGER.exception("pod-worker failed to recreate consumer group")
-            await asyncio.sleep(1.0)
-        return
-    LOGGER.exception("pod-worker xreadgroup response error; backing off")
-    await asyncio.sleep(1.0)
+    await handle_stream_response_error(
+        redis_client,
+        exc,
+        stream=wm.STATE_STREAM,
+        group=wm.CONSUMER_GROUP,
+        ensure_group_fn=wm._ensure_group,
+        logger=LOGGER,
+        label="pod-worker",
+    )
 
 
 async def _read_stream_batch(
@@ -160,60 +149,24 @@ async def _read_stream_batch(
     *,
     pending_drained: bool,
 ) -> tuple[Any, bool, bool, bool]:
-    drained_pass = False
-    try:
-        records = None
-        if not pending_drained:
-            records = await redis_client.xreadgroup(
-                groupname=wm.CONSUMER_GROUP,
-                consumername=wm.CONSUMER_NAME,
-                streams={wm.STATE_STREAM: "0"},
-                count=20,
-            )
-            pending_drained = True
-            if any(
-                item[1]
-                for item in (records or ())
-                if isinstance(item, (list, tuple)) and len(item) == 2
-            ):
-                drained_pass = True
-            else:
-                records = None
-        if records is None:
-            records = await redis_client.xreadgroup(
-                groupname=wm.CONSUMER_GROUP,
-                consumername=wm.CONSUMER_NAME,
-                streams={wm.STATE_STREAM: ">"},
-                count=20,
-                block=5000,
-            )
-        return records, pending_drained, drained_pass, False
-    except asyncio.CancelledError:
-        raise
-    except RedisTimeoutError:
-        return None, pending_drained, False, True
-    except (wm.ResponseError, RedisResponseError) as exc:
-        await _handle_stream_response_error(wm, redis_client, exc)
-        return None, False, False, True
-    except (ConnectionError, TimeoutError, OSError, Exception):
-        LOGGER.exception("pod-worker xreadgroup failed; backing off")
-        await asyncio.sleep(1.0)
-        return None, False, False, True
+    return await read_stream_batch_once(
+        redis_client,
+        stream=wm.STATE_STREAM,
+        group=wm.CONSUMER_GROUP,
+        consumer=wm.CONSUMER_NAME,
+        pending_drained=pending_drained,
+        count=20,
+        block_ms=5000,
+        timeout_error_types=(RedisTimeoutError,),
+        response_error_types=(wm.ResponseError, RedisResponseError),
+        ensure_group_fn=wm._ensure_group,
+        logger=LOGGER,
+        label="pod-worker",
+    )
 
 
 def _iter_stream_entries(records: Any):
-    for stream_record in records:
-        if not isinstance(stream_record, (list, tuple)) or len(stream_record) != 2:
-            continue
-        _, entries = stream_record
-        if not isinstance(entries, (list, tuple)):
-            continue
-        for entry in entries:
-            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-                continue
-            raw_entry_id, raw_fields = entry
-            if isinstance(raw_fields, dict):
-                yield str(raw_entry_id), raw_fields
+    return iter_stream_entries(records)
 
 
 async def _process_stream_records(

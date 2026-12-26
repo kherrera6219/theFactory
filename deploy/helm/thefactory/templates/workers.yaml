@@ -1,0 +1,217 @@
+{{- range .Values.workers.podWorkers }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "thefactory.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .name }}
+spec:
+  replicas: {{ .replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ .name }}
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ .name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $.Values.workers.uid }}
+        runAsGroup: {{ $.Values.workers.uid }}
+        fsGroup: {{ $.Values.workers.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ .name }}
+          image: {{ include "thefactory.image" (dict "registry" $.Values.image.registry "repository" $.Values.workers.podWorkerImageRepository "tag" $.Values.image.tag) | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .port }}
+              protocol: TCP
+          env:
+            - name: POD_NAME
+              value: {{ .podName | quote }}
+            - name: POD_WORKER_GROUP
+              value: {{ .group | quote }}
+            - name: SUPPORTED_LANGUAGES
+              value: {{ .languages | quote }}
+            - name: AGENT_SERVICE_KEY_MODE
+              value: "strict"
+            - name: ORCHESTRATOR_URL
+              value: http://{{ include "thefactory.fullname" $ }}-orchestrator:{{ $.Values.orchestrator.port }}
+            {{- range $key, $val := $.Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $.Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml $.Values.workers.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "thefactory.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "thefactory.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .name }}
+  ports:
+    - name: http
+      port: {{ .port }}
+      targetPort: http
+      protocol: TCP
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" . }}-{{ .Values.workers.auditWorker.name }}
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+spec:
+  replicas: {{ .Values.workers.auditWorker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.workers.uid }}
+        runAsGroup: {{ .Values.workers.uid }}
+        fsGroup: {{ .Values.workers.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ .Values.workers.auditWorker.name }}
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.workers.auditWorkerImageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.workers.auditWorker.port }}
+              protocol: TCP
+          env:
+            - name: AUDIT_WORKER_GROUP
+              value: {{ .Values.workers.auditWorker.group | quote }}
+            - name: WORKER_AGENT_ID
+              value: {{ .Values.workers.auditWorker.agentId | quote }}
+            - name: AGENT_SERVICE_KEY_MODE
+              value: "strict"
+            - name: ORCHESTRATOR_URL
+              value: http://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
+            {{- range $key, $val := .Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.workers.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" . }}-{{ .Values.workers.auditWorker.name }}
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "thefactory.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+  ports:
+    - name: http
+      port: {{ .Values.workers.auditWorker.port }}
+      targetPort: http
+      protocol: TCP

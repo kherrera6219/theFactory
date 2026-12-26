@@ -1,0 +1,108 @@
+{{- if .Values.missionControl.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" . }}-mission-control
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mission-control
+spec:
+  replicas: {{ .Values.missionControl.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mission-control
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mission-control
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.missionControl.uid }}
+        runAsGroup: {{ .Values.missionControl.uid }}
+        fsGroup: {{ .Values.missionControl.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mission-control
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.missionControl.imageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.missionControl.port }}
+              protocol: TCP
+          env:
+            - name: MISSION_API_BASE_URL
+              value: http://{{ include "thefactory.fullname" . }}-api-gateway:{{ .Values.apiGateway.port }}
+            - name: ORCHESTRATOR_INTERNAL_BASE_URL
+              value: http://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
+            {{- range $key, $val := .Values.missionControl.env }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
+          resources:
+            {{- toYaml .Values.missionControl.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" . }}-mission-control
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mission-control
+spec:
+  type: {{ .Values.missionControl.service.type }}
+  selector:
+    {{- include "thefactory.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: mission-control
+  ports:
+    - name: http
+      port: {{ .Values.missionControl.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

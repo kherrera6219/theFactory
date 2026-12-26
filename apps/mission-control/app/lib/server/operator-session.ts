@@ -136,12 +136,27 @@ export function getMissionControlAdminKey(): string {
   );
 }
 
+function isProductionRuntimeForBypass(): boolean {
+  const runtimeEnv = process.env.NEXT_PUBLIC_RUNTIME_ENV?.trim().toLowerCase();
+  const appEnv = process.env.APP_ENV?.trim().toLowerCase();
+  const factoryEnv = process.env.FACTORY_ENV?.trim().toLowerCase();
+  return (
+    runtimeEnv === "production" ||
+    appEnv === "production" ||
+    factoryEnv === "production" ||
+    getExplicitSecureCookieFlag() === true
+  );
+}
+
 /**
  * Returns true when local Mission Control session bypass is enabled.
  * Intended for local development where no admin key setup has been completed.
- * Never set this in production.
+ * Refuses bypass whenever any production runtime indicator is set.
  */
 export function isOperatorSessionBypassed(): boolean {
+  if (isProductionRuntimeForBypass()) {
+    return false;
+  }
   return (
     process.env.MISSION_CONTROL_BYPASS_AUTH === "true" ||
     process.env.OPERATOR_SESSION_BYPASS === "true"

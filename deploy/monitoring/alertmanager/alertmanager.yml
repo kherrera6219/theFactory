@@ -12,10 +12,13 @@ route:
         - severity =~ critical|high
       receiver: pager
 
+# Environment variables expanded via --config.expand-env in docker-compose.monitoring.yaml:
+#   ALERTMANAGER_WEBHOOK_URL — receiver endpoint for default (non-critical/high) alerts.
+#   PAGER_WEBHOOK_URL        — receiver endpoint for critical|high severity alerts.
 receivers:
   - name: default
     webhook_configs:
-      - url: http://localhost:9999/alert
+      - url: ${ALERTMANAGER_WEBHOOK_URL}
         send_resolved: true
   - name: pager
     webhook_configs:

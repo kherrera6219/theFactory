@@ -1,7 +1,7 @@
 /**
  * Automated WCAG 2.1 AA accessibility gate for Mission Control primary routes.
  *
- * Audits all 16 workspace routes using `@axe-core/playwright` against
+ * Audits all 18 workspace routes using `@axe-core/playwright` against
  * WCAG 2.0/2.1 Level A and AA rules (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`)
  * and fails on any `moderate`, `serious`, or `critical` violation.
  */
@@ -27,6 +27,8 @@ const ALL_ROUTES = [
   "/performance",
   "/databases",
   "/audit",
+  "/builder",
+  "/logicnodes",
   "/unlock",
 ] as const;
 
@@ -96,9 +98,14 @@ async function setupAccessibilityMocks(page: Page): Promise<void> {
     if (pathname === "/v1/missions/mission-a11y-001/token-usage") {
       return fulfillJson(route, 200, {
         mission_id: "mission-a11y-001",
+        call_count: 0,
+        total_tokens: 0,
         total_input_tokens: 0,
         total_output_tokens: 0,
-        total_cost_usd: 0,
+        total_thinking_tokens: 0,
+        estimated_cost_usd: 0,
+        estimated_cache_savings_usd: 0,
+        unknown_pricing_count: 0,
         by_agent: [],
         by_model: [],
       });
@@ -107,24 +114,23 @@ async function setupAccessibilityMocks(page: Page): Promise<void> {
       return fulfillJson(route, 200, []);
     }
     if (pathname === "/v1/operations/projects") {
-      return fulfillJson(route, 200, {
-        projects: [
-          {
-            project_id: "proj-a11y-001",
-            name: "Accessibility Baseline",
-            status: "ACTIVE",
-            mission_count: 1,
-            latest_mission_id: "mission-a11y-001",
-            last_updated_at: now,
-          },
-        ],
-      });
+      return fulfillJson(route, 200, [
+        {
+          project_id: "proj-a11y-001",
+          name: "Accessibility Baseline",
+          status: "ACTIVE",
+          mission_count: 1,
+          latest_mission_id: "mission-a11y-001",
+          last_updated_at: now,
+        },
+      ]);
     }
     if (pathname === "/v1/operations/agents") {
       return fulfillJson(route, 200, {
         agents: [
           {
             agent_id: "AGENT-01-PM",
+            name: "Product Manager",
             display_name: "Product Manager",
             role: "intake",
             pod: "executive",
@@ -136,6 +142,7 @@ async function setupAccessibilityMocks(page: Page): Promise<void> {
           },
           {
             agent_id: "AGENT-02-CEO",
+            name: "Chief Executive Orchestrator",
             display_name: "Chief Executive Orchestrator",
             role: "routing",
             pod: "executive",
@@ -146,13 +153,24 @@ async function setupAccessibilityMocks(page: Page): Promise<void> {
             last_heartbeat: now,
           },
         ],
+        assignments: [],
+        events: [],
       });
     }
-    if (pathname === "/v1/operations/logic-nodes") {
-      return fulfillJson(route, 200, { items: [], nodes: [] });
+    if (pathname === "/v1/operations/events") {
+      return fulfillJson(route, 200, []);
+    }
+    if (pathname === "/v1/operations/logicnodes" || pathname === "/v1/operations/logic-nodes") {
+      return fulfillJson(route, 200, []);
+    }
+    if (pathname === "/v1/operations/pod-assignments") {
+      return fulfillJson(route, 200, []);
     }
     if (pathname === "/v1/operations/alerts") {
-      return fulfillJson(route, 200, { alerts: [], items: [] });
+      return fulfillJson(route, 200, []);
+    }
+    if (pathname.endsWith("/audit-events") || pathname.endsWith("/audit-reports")) {
+      return fulfillJson(route, 200, []);
     }
     if (pathname === "/v1/operations/protocol-bus" || pathname.includes("protocol-bus")) {
       return fulfillJson(route, 200, { events: [], items: [], lanes: [] });
@@ -218,6 +236,7 @@ test.describe("WCAG 2.1 AA accessibility gate", () => {
       }
       await expect(page.locator("main")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole("heading", { level: 1 }).first()).not.toHaveText(/Application Error/i);
       await page.waitForLoadState("networkidle").catch(() => {});
 
       const results = await new AxeBuilder({ page })
@@ -237,4 +256,34 @@ test.describe("WCAG 2.1 AA accessibility gate", () => {
       ).toEqual([]);
     });
   }
+
+  test("open CommandPalette dialog has zero moderate, serious, or critical WCAG 2.1 AA violations", async ({ page }) => {
+    await page.goto("/missions", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("main")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForLoadState("networkidle").catch(() => {});
+
+    const trigger = page.locator("button.cmd-palette-trigger");
+    await expect(trigger).toBeVisible({ timeout: 10_000 });
+    await trigger.click();
+
+    const dialog = page.getByRole("dialog", { name: "Command palette" });
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+
+    const moderateOrHigher = results.violations.filter(
+      (violation) =>
+        violation.impact === "moderate" ||
+        violation.impact === "serious" ||
+        violation.impact === "critical",
+    );
+
+    expect(
+      moderateOrHigher,
+      formatViolations("/missions (open CommandPalette)", moderateOrHigher),
+    ).toEqual([]);
+  });
 });

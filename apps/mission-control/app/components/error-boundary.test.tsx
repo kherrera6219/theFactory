@@ -57,4 +57,44 @@ describe("ErrorBoundary", () => {
 
     expect(container.textContent).toBe("Custom fallback");
   });
+
+  it("uses semantic design-token classes instead of unstyled Tailwind classes and resets on Retry", async () => {
+    let shouldThrow = true;
+    function MaybeBoom() {
+      if (shouldThrow) {
+        throw new Error("temporary failure");
+      }
+      return <div>Recovered panel</div>;
+    }
+
+    await act(async () => {
+      root.render(
+        <ErrorBoundary>
+          <MaybeBoom />
+        </ErrorBoundary>,
+      );
+    });
+
+    const fallback = container.querySelector(".error-boundary-fallback");
+    expect(fallback).not.toBeNull();
+    expect(fallback?.getAttribute("role")).toBe("alert");
+    expect(container.querySelector(".error-boundary-fallback-title")?.textContent).toBe(
+      "Panel Error",
+    );
+    expect(container.querySelector(".error-boundary-fallback-detail")).not.toBeNull();
+    expect(container.innerHTML).not.toContain("bg-slate-900");
+    expect(container.innerHTML).not.toContain("text-red-400");
+
+    shouldThrow = false;
+    const retryButton = container.querySelector(
+      ".error-boundary-fallback-retry",
+    ) as HTMLButtonElement | null;
+    expect(retryButton).not.toBeNull();
+
+    await act(async () => {
+      retryButton?.click();
+    });
+
+    expect(container.textContent).toBe("Recovered panel");
+  });
 });

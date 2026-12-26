@@ -64,6 +64,9 @@ jobs:
         run: npm ci
         working-directory: apps/mission-control
 
+      - name: Verify OpenAPI specs are in sync
+        run: python scripts/export_openapi.py --check
+
       - name: Verify generated API types are in sync
         run: |
           npm run gen:api
@@ -170,6 +173,7 @@ jobs:
             --package-threshold services/protocol-bus-mcp=80 \
             --package-threshold services/dashboard=80 \
             --package-threshold shared_runtime=80 \
+            --module-threshold shared_runtime/redis_stream_consumer.py=80 \
             --module-threshold services/pod-worker/pod_worker/main.py=80 \
             --module-threshold services/pod-worker/pod_worker/toolchains.py=80 \
             --module-threshold services/pod-worker/pod_worker/concept_catalog_data.py=100 \
@@ -230,15 +234,17 @@ jobs:
             --module-threshold services/orchestrator/orchestrator/sliced_execution.py=80 \
             --module-threshold services/orchestrator/orchestrator/github_pr_exporter.py=80 \
             --module-threshold services/orchestrator/orchestrator/gap_analysis.py=80 \
-            --module-threshold services/orchestrator/orchestrator/entrypoint_sweep.py=70 \
+            --module-threshold services/orchestrator/orchestrator/entrypoint_sweep.py=80 \
             --module-threshold services/orchestrator/orchestrator/llm_safety.py=90 \
-            --module-threshold services/orchestrator/orchestrator/visual_qc.py=50 \
-            --module-threshold services/orchestrator/orchestrator/security_engineering.py=30 \
-            --module-threshold services/orchestrator/orchestrator/knowledge_pack_service.py=70 \
+            --module-threshold services/orchestrator/orchestrator/visual_qc.py=80 \
+            --module-threshold services/orchestrator/orchestrator/security_engineering.py=80 \
+            --module-threshold services/orchestrator/orchestrator/knowledge_pack_service.py=80 \
+            --module-threshold services/orchestrator/orchestrator/compliance_dsar.py=80 \
+            --module-threshold services/orchestrator/orchestrator/feature_flags.py=80 \
             --module-threshold services/api-gateway/api_gateway/main.py=80 \
-            --module-threshold services/api-gateway/api_gateway/auth_helpers.py=70 \
+            --module-threshold services/api-gateway/api_gateway/auth_helpers.py=80 \
             --module-threshold services/api-gateway/api_gateway/mission_helpers.py=80 \
-            --module-threshold services/api-gateway/api_gateway/proxy_helpers.py=75 \
+            --module-threshold services/api-gateway/api_gateway/proxy_helpers.py=80 \
             --module-threshold services/api-gateway/api_gateway/schemas.py=90 \
             --module-threshold services/api-gateway/api_gateway/security_scans.py=80 \
             --module-threshold services/api-gateway/api_gateway/stream_helpers.py=80
@@ -440,9 +446,8 @@ jobs:
 
   electron-e2e:
     name: Electron E2E Smoke
-    # Production signal: run on main pushes and release tags, with manual
-    # dispatch retained for explicit operator validation.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    # Production signal: run on pull requests, main pushes, release tags, and manual dispatch.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     # Pin ubuntu-24.04 LTS: Playwright 1.60.0 --with-deps does not yet support ubuntu-26.04.
     runs-on: ubuntu-24.04
     steps:
@@ -626,6 +631,7 @@ jobs:
           subject-path: reports/release-manifest.json
 
       - name: Verify release manifest attestation
+        id: attestation_verification
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -633,6 +639,7 @@ jobs:
           if [ "${{ github.event.repository.private }}" = "true" ]; then
             echo "Attestation provenance is unavailable for user-owned private repositories; verification skipped." \
               | tee reports/attestation-verification.txt
+            echo "attestation_verified=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           for attempt in 1 2 3 4 5 6; do
@@ -640,11 +647,13 @@ jobs:
               --repo "${{ github.repository }}" \
               > reports/attestation-verification.txt \
               2> reports/attestation-verification.err; then
+              echo "attestation_verified=true" >> "${GITHUB_OUTPUT}"
               exit 0
             fi
             cat reports/attestation-verification.err
             sleep 10
           done
+          echo "attestation_verified=false" >> "${GITHUB_OUTPUT}"
           exit 1
 
       - name: Import release tag verification key
@@ -714,13 +723,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_REF: ${{ github.ref }}
+          ATTESTATION_VERIFIED: ${{ steps.attestation_verification.outcome == 'success' && steps.attestation_verification.outputs.attestation_verified == 'true' && 'true' || 'false' }}
           SIGNED_TAG_VERIFIED: ${{ steps.tag_verification.outputs.signed_tag_verified || 'false' }}
         run: |
           python scripts/promotion_gate.py \
             --policy-file deploy/promotion-policy.json \
             --ref "${GITHUB_REF}" \
             --ci-status success \
-            --attestation-verified true \
+            --attestation-verified "${ATTESTATION_VERIFIED}" \
             --signed-tag-verified "${SIGNED_TAG_VERIFIED}" \
             --model-inventory-file reports/agent-model-inventory.json \
             --qualification-summary-file reports/qualification-gate-summary.json \
@@ -730,6 +740,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GITHUB_REF: ${{ github.ref }}
+          ATTESTATION_VERIFIED: ${{ steps.attestation_verification.outcome == 'success' && steps.attestation_verification.outputs.attestation_verified == 'true' && 'true' || 'false' }}
         run: |
           python - <<'PY'
           from __future__ import annotations
@@ -738,6 +749,7 @@ jobs:
           from datetime import UTC, datetime
           from pathlib import Path
 
+          attestation_verified = os.environ["ATTESTATION_VERIFIED"].strip().lower() == "true"
           payload = {
               "allowed": False,
               "reasons": [
@@ -746,7 +758,7 @@ jobs:
               "policy_version": 3,
               "ref": os.environ["GITHUB_REF"],
               "ci_status": "success",
-              "attestation_verified": True,
+              "attestation_verified": attestation_verified,
               "signed_tag_verified": False,
               "model_inventory_checked": True,
               "qualification_summary_checked": True,

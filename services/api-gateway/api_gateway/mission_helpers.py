@@ -278,9 +278,33 @@ def should_block_prompt_input_scan(scan: dict[str, Any]) -> bool:
     return detected >= threshold
 
 
-def idempotency_redis_key(idempotency_key: str) -> str:
+def derive_caller_scope(
+    *,
+    x_api_key: Any = None,
+    authorization: Any = None,
+) -> str | None:
+    """Derive a caller identity string for idempotency scoping.
+
+    Ignores non-string defaults (e.g. FastAPI ``Header(...)`` markers when route
+    handlers are invoked directly in unit tests).
+    """
+    if isinstance(authorization, str) and authorization.strip():
+        return f"auth:{authorization.strip()}"
+    if isinstance(x_api_key, str) and x_api_key.strip():
+        return f"api_key:{x_api_key.strip()}"
+    return None
+
+
+def idempotency_redis_key(
+    idempotency_key: str,
+    *,
+    caller_scope: str | None = None,
+) -> str:
     gw = _gw()
     digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    if isinstance(caller_scope, str) and caller_scope.strip():
+        scope_digest = hashlib.sha256(caller_scope.strip().encode("utf-8")).hexdigest()
+        return f"{gw.IDEMPOTENCY_KEY_PREFIX}:{scope_digest}:{digest}"
     return f"{gw.IDEMPOTENCY_KEY_PREFIX}:{digest}"
 
 
@@ -414,6 +438,8 @@ async def handle_mission_idempotency(
     idempotency_key: str,
     payload: MissionCreate,
     provisional_mission_id: str,
+    *,
+    caller_scope: str | None = None,
 ) -> tuple[str | None, MissionRecord | None]:
     """Process idempotency logic and return (mission_id, existing_record)."""
     gw = _gw()
@@ -424,7 +450,11 @@ async def handle_mission_idempotency(
         raise HTTPException(status_code=400, detail="Idempotency-Key must be <= 256 characters")
 
     req_hash = gw._request_hash(payload)
-    redis_key = gw._idempotency_redis_key(trimmed_key)
+    redis_key = (
+        gw._idempotency_redis_key(trimmed_key, caller_scope=caller_scope)
+        if caller_scope
+        else gw._idempotency_redis_key(trimmed_key)
+    )
 
     in_progress_record = {
         "status": "processing",

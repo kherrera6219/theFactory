@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [string]$BackupFile,
     # Skip the interactive confirmation prompt (e.g. for scripted/automated use,
@@ -59,5 +59,8 @@ if (-not $SkipPreRestoreSnapshot) {
 }
 
 Write-Host "Restoring PostgreSQL from $BackupFile"
-Get-Content -Path $BackupFile | docker compose -f deploy/docker-compose.yaml exec -T postgres psql -U postgres -d ulr
+Get-Content -Path $BackupFile -Raw | docker compose -f deploy/docker-compose.yaml exec -T postgres psql -v ON_ERROR_STOP=1 --single-transaction -U postgres -d ulr
+if ($LASTEXITCODE -ne 0) {
+    throw "PostgreSQL restore failed with exit code $LASTEXITCODE"
+}
 Write-Host "Restore complete"

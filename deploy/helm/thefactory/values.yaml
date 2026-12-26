@@ -1,0 +1,199 @@
+# Default values for thefactory.
+# Override secrets, image digests, and ingress origins per environment.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  registry: ghcr.io/kherrera6219
+  tag: v2.8.0
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+existingSecretName: thefactory-runtime-secrets
+
+terminationGracePeriodSeconds: 30
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop:
+      - ALL
+
+commonEnv:
+  ENVIRONMENT: production
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  STRUCTURED_JSON_LOGS: "true"
+
+apiGateway:
+  enabled: true
+  replicaCount: 2
+  imageRepository: thefactory-api-gateway
+  port: 8000
+  uid: 10001
+  service:
+    type: ClusterIP
+    port: 8000
+  env:
+    AUTH_MODE: oidc
+    OIDC_ALLOWED_ALGORITHMS: RS256
+    PII_GUARD_MODE: redact
+    PROMPT_GUARD_MODE: block
+    API_RATE_LIMIT_PER_MINUTE: "60"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      cpu: 750m
+      memory: 768Mi
+  pdb:
+    enabled: true
+    minAvailable: 1
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+orchestrator:
+  enabled: true
+  replicaCount: 2
+  imageRepository: thefactory-orchestrator
+  port: 8001
+  uid: 10001
+  service:
+    type: ClusterIP
+    port: 8001
+  env:
+    AGENT_SERVICE_KEY_MODE: strict
+    MISSION_FLOW_V2_ENABLED: "true"
+    OBJECT_STORAGE_REQUIRE_TLS: "true"
+    PII_GUARD_MODE: redact
+    PROMPT_GUARD_MODE: block
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  pdb:
+    enabled: true
+    minAvailable: 1
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+missionControl:
+  enabled: true
+  replicaCount: 2
+  imageRepository: thefactory-mission-control
+  port: 3000
+  uid: 1000
+  service:
+    type: ClusterIP
+    port: 3000
+  env:
+    NEXT_PUBLIC_RUNTIME_ENV: production
+    OPERATOR_SESSION_BYPASS: "false"
+    MISSION_CONTROL_SESSION_SECURE: "true"
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      cpu: "1"
+      memory: 768Mi
+  pdb:
+    enabled: true
+    minAvailable: 1
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+
+workers:
+  podWorkerImageRepository: thefactory-pod-worker
+  auditWorkerImageRepository: thefactory-audit-worker
+  uid: 10001
+  podWorkers:
+    - name: pod-a-worker
+      podName: podA
+      group: pod-workers-podA
+      languages: "python,typescript,javascript,ruby,php"
+      replicaCount: 2
+      port: 8201
+    - name: pod-b-worker
+      podName: podB
+      group: pod-workers-podB
+      languages: "c,cpp,rust,zig,go"
+      replicaCount: 2
+      port: 8201
+    - name: pod-c-worker
+      podName: podC
+      group: pod-workers-podC
+      languages: "java,csharp,kotlin,scala"
+      replicaCount: 2
+      port: 8201
+    - name: pod-d-worker
+      podName: podD
+      group: pod-workers-podD
+      languages: "matlab,r,julia,mathematica,haskell,ocaml"
+      replicaCount: 2
+      port: 8201
+  auditWorker:
+    name: audit-worker
+    replicaCount: 2
+    port: 8202
+    group: audit-workers
+    agentId: AGENT-10-TESTER
+  resources:
+    requests:
+      cpu: 250m
+      memory: 384Mi
+    limits:
+      cpu: 750m
+      memory: 768Mi
+  pdb:
+    enabled: true
+    minAvailable: 1
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+
+autoscaling:
+  enabled: true
+
+networkPolicy:
+  enabled: true
+  ingressNamespaceSelector: {}
+  allowedExternalCIDRs:
+    - 0.0.0.0/0
+  dataPlanePorts:
+    - 5432
+    - 6333
+    - 6380
+    - 7474
+    - 7687
+    - 8020
+    - 8025
+    - 8090
+    - 9000
+    - 19530
+    - 4318

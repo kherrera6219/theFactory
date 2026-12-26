@@ -300,6 +300,7 @@ def test_operations_router_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
         await gw_ops.get_operations_logicnodes(limit=20, mission_id="m-1", x_api_key="k", authorization=None)
         await gw_ops.get_operations_pod_assignments(limit=25, x_api_key="k", authorization=None)
         await gw_ops.get_operations_projects(limit=30, x_api_key="k", authorization=None)
+        await gw_ops.get_operations_feature_flags(x_api_key="k", authorization=None)
         await gw_ops.get_project_audit_events(
             project_id="proj-1",
             limit=40,
@@ -342,8 +343,9 @@ def test_operations_router_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
 
     asyncio.run(_run())
     router = gw_ops.build_operations_router()
-    assert len(router.routes) == 17
+    assert len(router.routes) == 18
     get_paths = [c[1][0] for c in stub.calls if c[0] == "GET"]
+    assert "/v1/operations/feature-flags" in get_paths
     assert "/internal/operations/projects/proj-1/audit-events" in get_paths
     assert "/internal/operations/projects/proj-1/decisions/export" in get_paths
     post_paths = [c[1][0] for c in stub.calls if c[0] == "POST"]
@@ -1347,11 +1349,11 @@ def test_logging_config_json_plain_and_trace_filter(monkeypatch: pytest.MonkeyPa
         get_current_span=lambda: SimpleNamespace(get_span_context=lambda: None)
     )
     assert flt.filter(rec) is True
-    assert rec.trace_id == "0" * 32
+    assert rec.trace_id is None
 
     monkeypatch.setitem(sys.modules, "opentelemetry", None)
     assert flt.filter(rec) is True
-    assert rec.span_id == "0" * 16
+    assert rec.span_id is None
 
     # JsonFormatter exc_info + explicit mission_id + non-JSON extra + sensitive extra
     fmt = logging_config.JsonFormatter("svc")
@@ -1366,7 +1368,7 @@ def test_logging_config_json_plain_and_trace_filter(monkeypatch: pytest.MonkeyPa
     rec2._private = "skip"
     parsed = json.loads(fmt.format(rec2))
     assert parsed["mission_id"] == "mission-xyz"
-    assert "ValueError: boom" in parsed["exc"]
+    assert "ValueError: boom" in parsed["exception"]
     assert parsed["password"] == "[REDACTED-CREDENTIAL]"
     assert "_private" not in parsed
     assert "object object" in parsed["unserializable"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ except ModuleNotFoundError:
 # Fixed advisory-lock id so concurrent orchestrator boots serialize on apply_migrations()
 # instead of racing on the schema_migrations primary key.
 MIGRATION_ADVISORY_LOCK_ID = 12345678
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -134,4 +136,11 @@ def apply_migrations(
                         (script.version, script.name, script.checksum),
                     )
             finally:
-                cur.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_ADVISORY_LOCK_ID,))
+                try:
+                    cur.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_ADVISORY_LOCK_ID,))
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "failed to release migration advisory lock %s: %s",
+                        MIGRATION_ADVISORY_LOCK_ID,
+                        exc,
+                    )

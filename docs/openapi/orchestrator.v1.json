@@ -631,6 +631,7 @@
             "items": {
               "$ref": "#/components/schemas/MissionAttachment"
             },
+            "maxItems": 100,
             "title": "Attachments",
             "type": "array"
           },
@@ -670,6 +671,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "title": "Global Style Directives",
             "type": "array"
           },
@@ -715,6 +717,7 @@
             "title": "Project Id"
           },
           "prompt": {
+            "maxLength": 200000,
             "minLength": 3,
             "title": "Prompt",
             "type": "string"
@@ -6886,9 +6889,249 @@
         "summary": "Readyz"
       }
     },
+    "/v1/audit/verify": {
+      "get": {
+        "description": "Verify SHA-256 hash-chain integrity across ``agent_action_events``.",
+        "operationId": "verify_audit_chain_endpoint_v1_audit_verify_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Audit Chain Endpoint V1 Audit Verify Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Audit Chain Endpoint"
+      }
+    },
+    "/v1/compliance/dsar/export": {
+      "get": {
+        "description": "Export a GDPR Art. 15/20 redacted data bundle for matching selectors.",
+        "operationId": "dsar_export_endpoint_v1_compliance_dsar_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Subject Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mission_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mission Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Dsar Export Endpoint V1 Compliance Dsar Export Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dsar Export Endpoint"
+      }
+    },
+    "/v1/compliance/missions/{mission_id}": {
+      "delete": {
+        "description": "Erase mission data across stores and write a tamper-evident tombstone event.",
+        "operationId": "dsar_erase_mission_endpoint_v1_compliance_missions__mission_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "default": "admin",
+              "maxLength": 128,
+              "minLength": 1,
+              "title": "Actor Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Dsar Erase Mission Endpoint V1 Compliance Missions  Mission Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dsar Erase Mission Endpoint"
+      }
+    },
     "/v1/maintenance/prune-audit": {
       "post": {
-        "description": "Delete audit rows older than the retention window.\n\nInvokes the SECURITY DEFINER ``prune_audit_tables()`` SQL function so it keeps\nworking after DELETE is revoked from the application role (immutable audit).\n``retention_days`` overrides the configured AUDIT_RETENTION_DAYS for this run.",
+        "description": "Delete audit rows older than the retention window (admin-only).\n\nInvokes the SECURITY DEFINER ``prune_audit_tables()`` SQL function so it keeps\nworking after DELETE is revoked from the application role (immutable audit).\n``retention_days`` overrides the configured AUDIT_RETENTION_DAYS for this run\nand must meet ``AUDIT_MIN_RETENTION_DAYS`` (default 7).",
         "operationId": "prune_audit_v1_maintenance_prune_audit_post",
         "parameters": [
           {
@@ -6951,6 +7194,55 @@
           }
         },
         "summary": "Prune Audit"
+      }
+    },
+    "/v1/operations/feature-flags": {
+      "get": {
+        "description": "Return all boolean feature and enforcement flags and their active state.",
+        "operationId": "get_operations_feature_flags_v1_operations_feature_flags_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Operations Feature Flags V1 Operations Feature Flags Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Operations Feature Flags"
       }
     }
   }

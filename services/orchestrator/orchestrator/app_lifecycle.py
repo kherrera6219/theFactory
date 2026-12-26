@@ -575,14 +575,17 @@ async def protocol_bus_consumer_loop(
                 await asyncio.sleep(2.0)
                 continue
 
+            use_consumer_group = os.getenv(
+                "PROTOCOL_BUS_USE_CONSUMER_GROUP", "true"
+            ).strip().lower() not in {"0", "false", "no", "off"}
             consumer = ProtocolBusConsumer(
                 redis_client=redis_client,
                 agent_id=ORCHESTRATOR_BUS_AGENT_ID,
                 handlers=lane_handlers,
-                # XREAD is the proven live path. Consumer groups remain available
-                # but a BUSYGROUP cursor can miss the single Delta verdict that
-                # EDCP-02a needs to consume.
-                use_consumer_group=False,
+                # Default to consumer-group mode for single-pass PEL drain and
+                # XAUTOCLAIM durability; set PROTOCOL_BUS_USE_CONSUMER_GROUP=false
+                # to opt back into legacy XREAD mode.
+                use_consumer_group=use_consumer_group,
                 consumer_group="protocol-bus-orchestrator",
                 consumer_name=ORCHESTRATOR_BUS_AGENT_ID,
             )

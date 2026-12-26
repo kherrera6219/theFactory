@@ -718,3 +718,49 @@
   color: var(--ink-muted);
   flex-shrink: 0;
 }
+
+/* ── ErrorBoundary fallback ──────────────────────────────────── */
+
+.error-boundary-fallback {
+  padding: 24px;
+  background: var(--danger-bg);
+  border: 1px solid var(--hgr-danger-border);
+  border-radius: var(--radius-lg);
+}
+
+.error-boundary-fallback-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--hgr-danger-text-soft);
+}
+
+.error-boundary-fallback-detail {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.error-boundary-fallback-retry {
+  margin-top: 12px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.error-boundary-fallback-retry:hover {
+  background: var(--bg-surface);
+  border-color: var(--accent);
+}
+
+.error-boundary-fallback-retry:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

@@ -1,7 +1,7 @@
 # Deployment, Backup & Disaster Recovery Playbook
 
-Document version: 2026.07.03  
-Last updated: 2026-07-03  
+Document version: 2026.12.25  
+Last updated: 2026-12-25  
 Status: Canonical  
 Audience: Operators, maintainers, incident responders, and release owners
 
@@ -87,7 +87,7 @@ docker compose -f deploy/docker-compose.monitoring.yaml up -d
 
 Verify:
 - Prometheus: `http://localhost:9090`
-- Grafana: `http://localhost:3001` (admin/admin on first login)
+- Grafana: `http://localhost:3001` (credentials required via `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` in `.env` — see `deploy/docker-compose.monitoring.yaml`; never defaults to `admin/admin`)
 - Alertmanager: `http://localhost:9093`
 - Jaeger: `http://localhost:16686`
 
@@ -137,6 +137,34 @@ powershell -ExecutionPolicy Bypass -File scripts/backup_postgres.ps1 -DryRun
 Via make:
 ```bash
 make backup
+```
+
+### Full-Stack Backup (All Data Stores + Manifest)
+
+Use `scripts/backup_full_stack.py` to generate a SHA-256 manifest-hashed backup plan/archive spanning PostgreSQL, Qdrant snapshots, Neo4j/Milvus/SeaweedFS exports, Redis, vault metadata, and mission workspaces. It defaults to `--dry-run` so operators can inspect the backup plan safely before executing:
+
+```bash
+# Dry-run plan (default — safe inspection, no mutations)
+python scripts/backup_full_stack.py --dry-run
+
+# Inspect live execution options (writes SHA-256 manifest alongside backups)
+python scripts/backup_full_stack.py --help
+```
+
+### Audit Chain Integrity & V016 Immutability Verification
+
+Migration `V016_integrity_and_audit_immutability.sql` extends `V009_immutable_audit.sql` by revoking `UPDATE`, `TRUNCATE`, and `DELETE` on `mission_audit_reports`, `agent_action_events`, and `llm_usage_events` (emitting explicit `RAISE WARNING` if run under a role lacking privileges to apply `REVOKE`), hardening `prune_audit_tables()` with `SET search_path = public` and batched deletion, and adding a `NULLS NOT DISTINCT` unique guard on `knowledge_jobs`.
+
+The retention endpoint `POST /v1/maintenance/prune-audit` requires `ADMIN_AUTH_DEP` and enforces `AUDIT_MIN_RETENTION_DAYS` (default `7`; lower values fail with HTTP `400`).
+
+After deployment, backup, or restore, verify the SHA-256 hash chain across `agent_action_events`:
+
+```bash
+# CLI check (exits non-zero if any digest link is broken)
+python scripts/verify_audit_chain.py
+
+# Admin API check
+curl -H "X-API-Key: $ORCHESTRATOR_ADMIN_API_KEY" http://localhost:8100/v1/audit/verify
 ```
 
 ### Backup Retention Policy
@@ -387,7 +415,9 @@ make test-ui-e2e
 |--------|-------------|-------------|
 | `scripts/pre_deploy_check.ps1` | `make predeploy` | Preflight validation suite |
 | `scripts/backup_postgres.ps1` | `make backup` | PostgreSQL backup |
-| `scripts/restore_postgres.ps1` | — | PostgreSQL restore from file |
+| `scripts/backup_full_stack.py` | — | Manifest-hashed full-stack backup (`--dry-run` default) |
+| `scripts/verify_audit_chain.py` | — | Verifies SHA-256 `agent_action_events` hash chain (`V016`) |
+| `scripts/restore_postgres.ps1` | — | PostgreSQL restore from file (`ON_ERROR_STOP=1`, single transaction) |
 | `scripts/dr_drill.ps1` | `make dr` | Disaster recovery drill |
 | `scripts/perf_smoke.ps1` | `make perf` | Performance smoke test |
 | `scripts/reliability_qualification.ps1` | `make reliability` | Sustained-load reliability test |

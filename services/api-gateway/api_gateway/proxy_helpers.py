@@ -6,12 +6,16 @@ import hashlib
 import hmac
 import os
 import sys
+import time
+from collections import OrderedDict, deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, cast
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from shared_runtime.http_errors import redact_error_value
 from shared_runtime.pii_guard import redact_pii
@@ -19,6 +23,81 @@ from shared_runtime.pii_guard import redact_pii
 _STRUCTURED_ERROR_KEYS = frozenset(
     {"user_message", "error_code", "recovery_action", "message", "errors"}
 )
+_HTTP_POOL_LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=30)
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_BINARY_STREAM_PREFIXES = (
+    "application/zip",
+    "application/octet-stream",
+    "application/x-tar",
+    "application/gzip",
+    "video/",
+    "audio/",
+)
+_DEFAULT_STREAM_THRESHOLD_BYTES = 1_048_576
+
+
+class InMemorySlidingWindowLimiter:
+    """Bounded in-process sliding-window fallback rate limiter.
+
+    Used only when Redis is unavailable so the gateway degrades to bounded
+    per-process throttling rather than failing wide open to unlimited traffic.
+    """
+
+    def __init__(self, *, max_keys: int = 10_000) -> None:
+        self._max_keys = max(1, max_keys)
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
+        self._last_cleanup = 0.0
+
+    def _prune(self, now: float, cutoff: float) -> None:
+        stale_keys: list[str] = []
+        for key, timestamps in self._buckets.items():
+            while timestamps and timestamps[0] <= cutoff:
+                timestamps.popleft()
+            if not timestamps:
+                stale_keys.append(key)
+        for key in stale_keys:
+            self._buckets.pop(key, None)
+        while len(self._buckets) >= self._max_keys:
+            self._buckets.popitem(last=False)
+        self._last_cleanup = now
+
+    def check(
+        self,
+        identifier: str,
+        *,
+        limit: int,
+        window_seconds: int,
+        bucket: str = "all",
+        now: float | None = None,
+    ) -> tuple[bool, int, int]:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - window_seconds
+        if len(self._buckets) >= self._max_keys or (ts - self._last_cleanup) >= window_seconds:
+            self._prune(ts, cutoff)
+
+        digest = hashlib.sha256(identifier.encode("utf-8")).hexdigest()
+        key = f"{bucket}:{digest}"
+        timestamps = self._buckets.get(key)
+        if timestamps is None:
+            if len(self._buckets) >= self._max_keys:
+                self._buckets.popitem(last=False)
+            timestamps = deque()
+            self._buckets[key] = timestamps
+        else:
+            self._buckets.move_to_end(key)
+
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+
+        if len(timestamps) >= limit:
+            oldest = timestamps[0]
+            retry_after = max(1, int(window_seconds - (ts - oldest)))
+            return True, retry_after, 0
+
+        timestamps.append(ts)
+        remaining = max(0, limit - len(timestamps))
+        retry_after = max(1, int(window_seconds))
+        return False, retry_after, remaining
 
 
 def _gw() -> Any:
@@ -28,18 +107,110 @@ def _gw() -> Any:
     return mod
 
 
+def _stream_threshold_bytes() -> int:
+    raw = os.getenv("GATEWAY_STREAM_THRESHOLD_BYTES", "")
+    try:
+        value = int(raw) if raw.strip() else _DEFAULT_STREAM_THRESHOLD_BYTES
+    except ValueError:
+        return _DEFAULT_STREAM_THRESHOLD_BYTES
+    return max(1024, value)
+
+
+def _should_stream_response(headers: Any) -> bool:
+    content_type = str(headers.get("content-type") or "").lower().split(";", 1)[0].strip()
+    raw_length = str(headers.get("content-length") or "").strip()
+    try:
+        content_length = int(raw_length) if raw_length else -1
+    except ValueError:
+        content_length = -1
+    threshold = _stream_threshold_bytes()
+    if content_length > threshold:
+        return True
+    return content_length != 0 and any(
+        content_type.startswith(prefix) for prefix in _BINARY_STREAM_PREFIXES
+    )
+
+
+def _build_ssl_context(gw: Any) -> Any:
+    if not gw.INTERNAL_MTLS_ENABLED:
+        return None
+    return gw.build_mtls_ssl_context(
+        ca_cert=gw.INTERNAL_MTLS_CA_CERT,
+        client_cert=gw.INTERNAL_MTLS_CLIENT_CERT,
+        client_key=gw.INTERNAL_MTLS_CLIENT_KEY,
+    )
+
+
+def _build_client(gw: Any, *, timeout: float) -> httpx.AsyncClient:
+    kwargs: dict[str, Any] = {"timeout": timeout}
+    if gw.httpx.AsyncClient is _REAL_ASYNC_CLIENT:
+        kwargs["limits"] = _HTTP_POOL_LIMITS
+    ctx = _build_ssl_context(gw)
+    if ctx:
+        kwargs["verify"] = ctx
+    return cast(httpx.AsyncClient, gw.httpx.AsyncClient(**kwargs))
+
+
+def create_shared_http_client() -> httpx.AsyncClient:
+    """Create the lifespan-managed pooled HTTP client for upstream requests."""
+    return _build_client(_gw(), timeout=10.0)
+
+
+def create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
+    return _build_client(_gw(), timeout=timeout)
+
+
+@asynccontextmanager
+async def _acquire_internal_client(
+    gw: Any,
+    timeout: float,
+) -> AsyncIterator[tuple[httpx.AsyncClient, bool]]:
+    """Yield `(client, is_shared)` reusing `app.state.http_client` when active.
+
+    Falls back to a temporary client if no lifespan client exists or when unit
+    tests monkeypatch `_create_internal_client`.
+    """
+    shared = getattr(getattr(gw, "app", None), "state", None)
+    shared_client = getattr(shared, "http_client", None) if shared is not None else None
+    is_patched = gw._create_internal_client is not create_internal_client
+    if (
+        not is_patched
+        and shared_client is not None
+        and callable(getattr(shared_client, "aclose", None))
+        and not getattr(shared_client, "is_closed", False)
+    ):
+        yield shared_client, True
+        return
+    async with gw._create_internal_client(timeout=timeout) as temp_client:
+        yield temp_client, False
+
+
+async def _iter_response_bytes(response: Any) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+    finally:
+        aclose = getattr(response, "aclose", None)
+        if callable(aclose):
+            await aclose()
+
+
 async def dependency_status() -> dict[str, bool]:
     gw = _gw()
     redis_client = getattr(gw.app.state, "redis", None)
     orchestrator_healthy = False
     try:
-        async with gw.httpx.AsyncClient(timeout=8.0) as client:
+        async with _acquire_internal_client(gw, timeout=8.0) as (client, is_shared):
             # Probe orchestrator liveness (/livez), not /health: /health issues
             # live readiness probes to optional backends and can be slow under
-            # cold-start contention, which would make this gateway's own health
-            # inherit that latency. /livez returns 200 as soon as the process can
-            # serve. Deep readiness remains available via the orchestrator /readyz.
-            response = await client.get(f"{gw.ORCHESTRATOR_URL}/livez")
+            # cold-start contention.
+            if is_shared:
+                response = await client.get(f"{gw.ORCHESTRATOR_URL}/livez", timeout=8.0)
+            elif gw.httpx.AsyncClient is not _REAL_ASYNC_CLIENT:
+                async with gw.httpx.AsyncClient(timeout=8.0) as patched_client:
+                    response = await patched_client.get(f"{gw.ORCHESTRATOR_URL}/livez")
+            else:
+                response = await client.get(f"{gw.ORCHESTRATOR_URL}/livez")
             orchestrator_healthy = response.status_code == 200
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator liveness check failed: %s", exc)
@@ -62,9 +233,7 @@ def client_identifier(request: Request) -> str:
     gw = _gw()
     api_key = request.headers.get("x-api-key")
     if api_key and gw._match_gateway_api_key(api_key) is not None:
-        # HMAC-SHA256 is intentional here: this is a rate-limit bucket key, not password storage.
-        # Fast, deterministic, keyed hashing is required — bcrypt/argon2 would break rate limiting
-        # (non-deterministic salts) and add unacceptable per-request latency.
+        # HMAC-SHA256 is intentional here: deterministic keyed bucket key, not password storage.
         digest = hmac.digest(
             gw.RATE_LIMIT_HMAC_KEY, api_key.encode("utf-8"), "sha256"
         ).hex()
@@ -87,17 +256,8 @@ async def check_rate_limit(
     limit: int | None = None,
     bucket: str = "all",
 ) -> tuple[bool, int, int]:
-    """Count one request against *bucket* for *identifier*.
-
-    Read and write traffic use separate buckets so they cannot starve each
-    other. Mission Control polls ~13 read requests per cycle on the same
-    credential the rest of the system uses, which exhausted a single shared
-    120/min budget and made mission creation return 429 -- an open browser tab
-    denied service to every other client, including the live test suite.
-    """
+    """Count one request against *bucket* for *identifier*."""
     gw = _gw()
-    # Resolved here, not as a default argument: a default binds at definition
-    # time, so a reconfigured or monkeypatched module constant would be ignored.
     effective_limit = gw.API_RATE_LIMIT_PER_MINUTE if limit is None else limit
     window = int(gw.time.time() // gw.RATE_LIMIT_WINDOW_SECONDS)
     identifier_hash = hashlib.sha256(identifier.encode("utf-8")).hexdigest()
@@ -118,19 +278,6 @@ async def check_rate_limit(
     retry_after = gw.RATE_LIMIT_WINDOW_SECONDS - int(gw.time.time() % gw.RATE_LIMIT_WINDOW_SECONDS)
     remaining = max(0, effective_limit - current)
     return current > effective_limit, retry_after, remaining
-
-
-def create_internal_client(timeout: float = 4.0) -> httpx.AsyncClient:
-    gw = _gw()
-    if gw.INTERNAL_MTLS_ENABLED:
-        ctx = gw.build_mtls_ssl_context(
-            ca_cert=gw.INTERNAL_MTLS_CA_CERT,
-            client_cert=gw.INTERNAL_MTLS_CLIENT_CERT,
-            client_key=gw.INTERNAL_MTLS_CLIENT_KEY,
-        )
-        if ctx:
-            return cast(httpx.AsyncClient, gw.httpx.AsyncClient(timeout=timeout, verify=ctx))
-    return cast(httpx.AsyncClient, gw.httpx.AsyncClient(timeout=timeout))
 
 
 def is_internal_object_store_url(location: str) -> bool:
@@ -211,10 +358,76 @@ def _raise_for_upstream_get_status(gw: Any, response: Any) -> None:
         )
 
 
+def _raise_for_upstream_write_status(gw: Any, response: Any, *, fallback: str) -> None:
+    if response.status_code in {401, 403}:
+        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
+    if 400 <= response.status_code < 500:
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=gw._extract_upstream_detail(response, "orchestrator rejected request"),
+        )
+    if response.status_code >= 500:
+        raise HTTPException(
+            status_code=502,
+            detail=gw._extract_upstream_detail(response, fallback, structured_only=True),
+        )
+
+
 def _content_disposition_headers(headers: Any) -> dict[str, str]:
     if "content-disposition" in headers:
         return {"Content-Disposition": str(headers["content-disposition"])}
     return {}
+
+
+async def _fetch_object_store_response(
+    gw: Any,
+    path: str,
+    location: str,
+    proxy_timeout: float,
+) -> Response:
+    try:
+        async with _acquire_internal_client(gw, timeout=proxy_timeout) as (client, is_shared):
+            can_stream = callable(getattr(client, "build_request", None)) and callable(
+                getattr(client, "send", None)
+            )
+            if can_stream:
+                req = client.build_request("GET", location, timeout=proxy_timeout)
+                obj_resp = await client.send(req, stream=True, follow_redirects=False)
+                obj_headers = getattr(obj_resp, "headers", None) or {}
+                if _should_stream_response(obj_headers):
+                    return StreamingResponse(
+                        _iter_response_bytes(obj_resp),
+                        status_code=obj_resp.status_code,
+                        media_type=obj_headers.get("content-type") or "application/octet-stream",
+                        headers=_content_disposition_headers(obj_headers),
+                    )
+                try:
+                    content = await obj_resp.aread()
+                finally:
+                    await obj_resp.aclose()
+                return Response(
+                    content=content,
+                    status_code=obj_resp.status_code,
+                    media_type=obj_headers.get("content-type") or "application/octet-stream",
+                    headers=_content_disposition_headers(obj_headers),
+                )
+            get_kwargs: dict[str, Any] = {"follow_redirects": False}
+            if is_shared:
+                get_kwargs["timeout"] = proxy_timeout
+            obj_resp = await client.get(location, **get_kwargs)
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="object store timed out") from exc
+    except gw.httpx.RequestError as exc:
+        gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
+        raise HTTPException(status_code=502, detail="object store unavailable") from exc
+    obj_headers = getattr(obj_resp, "headers", None) or {}
+    return Response(
+        content=getattr(obj_resp, "content", b""),
+        status_code=obj_resp.status_code,
+        media_type=obj_headers.get("content-type") or "application/octet-stream",
+        headers=_content_disposition_headers(obj_headers),
+    )
 
 
 async def _handle_upstream_redirect(
@@ -226,37 +439,34 @@ async def _handle_upstream_redirect(
 ) -> Response:
     location = str(resp_headers.get("location") or "").strip()
     if location and gw._is_internal_object_store_url(location):
-        try:
-            async with gw._create_internal_client(timeout=proxy_timeout) as client:
-                obj_resp = await client.get(location, follow_redirects=False)
-        except gw.httpx.TimeoutException as exc:
-            gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
-            raise HTTPException(status_code=504, detail="object store timed out") from exc
-        except gw.httpx.RequestError as exc:
-            gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
-            raise HTTPException(status_code=502, detail="object store unavailable") from exc
-        obj_headers = getattr(obj_resp, "headers", None) or {}
-        return Response(
-            content=getattr(obj_resp, "content", b""),
-            status_code=obj_resp.status_code,
-            media_type=obj_headers.get("content-type") or "application/octet-stream",
-            headers=_content_disposition_headers(obj_headers),
-        )
+        return await _fetch_object_store_response(gw, path, location, proxy_timeout)
     redirect_headers = {"Location": location} if location else {}
     return Response(status_code=response.status_code, headers=redirect_headers)
+
+
+def _merge_extra_headers(internal_key: str, extra_headers: dict[str, str] | None) -> dict[str, str]:
+    headers = {"x-api-key": internal_key}
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if k.lower() != "x-api-key" and v:
+                headers[k] = str(v)
+    return headers
+
+
+def _internal_get_timeout() -> float:
+    return max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
 
 
 async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None) -> Any:
     gw = _gw()
     internal_key = gw._require_internal_service_api_key()
-    proxy_timeout = max(1.0, float(os.getenv("GATEWAY_INTERNAL_TIMEOUT_SECONDS", "10.0") or 10.0))
+    proxy_timeout = _internal_get_timeout()
     try:
-        async with gw._create_internal_client(timeout=proxy_timeout) as client:
-            response = await client.get(
-                f"{gw.ORCHESTRATOR_URL}{path}",
-                params=params,
-                headers={"x-api-key": internal_key},
-            )
+        async with _acquire_internal_client(gw, timeout=proxy_timeout) as (client, is_shared):
+            kwargs: dict[str, Any] = {"params": params, "headers": {"x-api-key": internal_key}}
+            if is_shared:
+                kwargs["timeout"] = proxy_timeout
+            response = await client.get(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)
     except gw.httpx.TimeoutException as exc:
         gw.LOGGER.warning("orchestrator internal query timed out for %s: %s", path, exc)
         raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
@@ -269,6 +479,15 @@ async def proxy_get_internal(path: str, *, params: dict[str, Any] | None = None)
         return await _handle_upstream_redirect(gw, path, response, resp_headers, proxy_timeout)
     content_type = str(resp_headers.get("content-type") or "").lower()
     if content_type and "application/json" not in content_type and hasattr(response, "content"):
+        if _should_stream_response(resp_headers) and callable(
+            getattr(response, "aiter_bytes", None)
+        ):
+            return StreamingResponse(
+                _iter_response_bytes(response),
+                status_code=response.status_code,
+                media_type=resp_headers.get("content-type"),
+                headers=_content_disposition_headers(resp_headers),
+            )
         return Response(
             content=response.content,
             status_code=response.status_code,
@@ -289,42 +508,20 @@ async def proxy_post_internal(
     extra_headers: dict[str, str] | None = None,
 ) -> Any:
     gw = _gw()
-    internal_key = gw._require_internal_service_api_key()
-    headers = {"x-api-key": internal_key}
-    if extra_headers:
-        for k, v in extra_headers.items():
-            if k.lower() != "x-api-key" and v:
-                headers[k] = str(v)
+    headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
     try:
-        async with gw._create_internal_client(timeout=timeout) as client:
-            response = await client.post(
-                f"{gw.ORCHESTRATOR_URL}{path}",
-                json=json_body,
-                params=params,
-                headers=headers,
-            )
+        async with _acquire_internal_client(gw, timeout=timeout) as (client, is_shared):
+            kwargs: dict[str, Any] = {"json": json_body, "params": params, "headers": headers}
+            if is_shared:
+                kwargs["timeout"] = timeout
+            response = await client.post(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)
     except gw.httpx.TimeoutException as exc:
         gw.LOGGER.warning("orchestrator internal mutation timed out for %s: %s", path, exc)
         raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator internal mutation failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=gw._extract_upstream_detail(response, "orchestrator rejected request"),
-        )
-    if response.status_code >= 500:
-        raise HTTPException(
-            status_code=502,
-            detail=gw._extract_upstream_detail(
-                response,
-                "orchestrator internal write failed",
-                structured_only=True,
-            ),
-        )
+    _raise_for_upstream_write_status(gw, response, fallback="orchestrator internal write failed")
     return _safe_response_json(response, path=path)
 
 
@@ -338,33 +535,47 @@ async def proxy_patch_internal(
     gw = _gw()
     internal_key = gw._require_internal_service_api_key()
     try:
-        async with gw._create_internal_client(timeout=timeout) as client:
-            response = await client.patch(
-                f"{gw.ORCHESTRATOR_URL}{path}",
-                json=json_body,
-                params=params,
-                headers={"x-api-key": internal_key},
-            )
+        async with _acquire_internal_client(gw, timeout=timeout) as (client, is_shared):
+            kwargs: dict[str, Any] = {
+                "json": json_body,
+                "params": params,
+                "headers": {"x-api-key": internal_key},
+            }
+            if is_shared:
+                kwargs["timeout"] = timeout
+            response = await client.patch(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)
     except gw.httpx.TimeoutException as exc:
         gw.LOGGER.warning("orchestrator internal patch timed out for %s: %s", path, exc)
         raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("orchestrator internal patch failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
-    if response.status_code in {401, 403}:
-        raise HTTPException(status_code=502, detail="orchestrator internal auth rejected request")
-    if 400 <= response.status_code < 500:
-        raise HTTPException(
-            status_code=response.status_code,
-            detail=gw._extract_upstream_detail(response, "orchestrator rejected request"),
-        )
-    if response.status_code >= 500:
-        raise HTTPException(
-            status_code=502,
-            detail=gw._extract_upstream_detail(
-                response,
-                "orchestrator internal write failed",
-                structured_only=True,
-            ),
-        )
+    _raise_for_upstream_write_status(gw, response, fallback="orchestrator internal write failed")
+    return _safe_response_json(response, path=path)
+
+
+async def proxy_delete_internal(
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    timeout: float = 10.0,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
+    gw = _gw()
+    headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
+    try:
+        async with _acquire_internal_client(gw, timeout=timeout) as (client, is_shared):
+            kwargs: dict[str, Any] = {"params": params, "headers": headers}
+            if is_shared:
+                kwargs["timeout"] = timeout
+            response = await client.delete(f"{gw.ORCHESTRATOR_URL}{path}", **kwargs)
+    except gw.httpx.TimeoutException as exc:
+        gw.LOGGER.warning("orchestrator internal delete timed out for %s: %s", path, exc)
+        raise HTTPException(status_code=504, detail="orchestrator request timed out") from exc
+    except gw.httpx.RequestError as exc:
+        gw.LOGGER.warning("orchestrator internal delete failed for %s: %s", path, exc)
+        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
+    _raise_for_upstream_write_status(gw, response, fallback="orchestrator internal delete failed")
+    if hasattr(response, "content") and not response.content:
+        return Response(status_code=response.status_code)
     return _safe_response_json(response, path=path)

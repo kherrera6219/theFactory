@@ -604,6 +604,34 @@
         "TF-25-002": "1.1.7",
         "TF-25-003": "1.1.6"
       }
+    },
+    {
+      "release": "2026.12.25.7",
+      "application": "2.8.0",
+      "summary": "14-area enterprise hardening upgrade: shared stream consumer, jitter, V016/DSAR/TIER_3_REGULATED, typed gateway, monitoring/Helm/DAST/CodeQL, light theme/i18n/WCAG 18/18",
+      "changes": {
+        "TF-01-005": "1.1.9",
+        "TF-04-001": "1.0.1",
+        "TF-11-006": "1.0.7",
+        "TF-14-003": "1.1.1",
+        "TF-14-004": "1.0.1",
+        "TF-18-001": "1.0.1",
+        "TF-24-003": "1.0.1",
+        "TF-25-002": "1.1.8",
+        "TF-25-003": "1.1.7"
+      }
+    },
+    {
+      "release": "2026.12.25.8",
+      "application": "2.8.0",
+      "summary": "Align CodeQL wording to GitHub Default Setup (9 languages) and remove conflicting codeql.yml",
+      "changes": {
+        "TF-01-005": "1.1.10",
+        "TF-11-006": "1.0.8",
+        "TF-14-004": "1.0.2",
+        "TF-25-002": "1.1.9",
+        "TF-25-003": "1.1.8"
+      }
     }
   ],
   "documents": {
@@ -704,12 +732,12 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.8",
+      "version": "1.1.10",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "700d22de47f1ad39793356d9de81bf23a29c67052f28f349f98c290260c418a9",
+      "sha256": "8378e0cbddea4443aea3106e8076ec626e2b8c36d2de36bedc6943a200d7862d",
       "modified": "2026-12-25"
     },
     "TF-02-001": {
@@ -835,13 +863,14 @@
     "TF-04-001": {
       "path": "docs/ARCHITECTURE.md",
       "title": "Architecture - theFactory",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "3bc2bfa6bdcd3e7d95a7522af5d177d3e6d2a9c85135e82b6011831d46d9fd6a",
-      "authority": "System architecture"
+      "sha256": "bba2b0fdcdb8eb49eaae59498f0f9388c49db79aa0b7c166606e7b3db23e7d7b",
+      "authority": "System architecture",
+      "modified": "2026-12-25"
     },
     "TF-04-002": {
       "path": "docs/ARCHITECTURE_DATA_FLOWS.md",
@@ -1325,12 +1354,12 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.0.6",
+      "version": "1.0.8",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0fde32012c4c8ee22bf9eba8dbb159a5f9997c46b985e2140de6e6243640fd9b",
+      "sha256": "4f5c8db8072e73590933808517a7aafc7cf88fc81354bd8f0e003a9b5610b0c4",
       "modified": "2026-12-25"
     },
     "TF-11-007": {
@@ -1509,23 +1538,24 @@
     "TF-14-003": {
       "path": "docs/PRIVACY_POLICY.md",
       "title": "Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "Draft",
       "owner": "Security",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "e88e2bd8644edc8018a880615ae1b4eb05ea5db6ba35721907ea1743c4557b1a",
-      "modified": "2026-12-21"
+      "sha256": "25d478ae923315482d828153e2963a38cd3071fa86293476633725201c3e7393",
+      "modified": "2026-12-25"
     },
     "TF-14-004": {
       "path": "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
       "title": "Compliance Evidence Mapping",
-      "version": "1.0.0",
+      "version": "1.0.2",
       "status": "In Review",
       "owner": "Security",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6ff8e74e657c834b3f263c948a02724f69c1422b49a45a282af7e7f20f4a031a"
+      "sha256": "37a5974fe1edbe92cc0c1c73cf037029b41552c9e74596b6b8e82ea7c9b421f7",
+      "modified": "2026-12-25"
     },
     "TF-14-005": {
       "path": "docs/LOCAL_FIRST_COMPLIANCE_PLAN.md",
@@ -1672,12 +1702,13 @@
     "TF-18-001": {
       "path": "docs/DEPLOYMENT_DR_PLAYBOOK.md",
       "title": "Deployment, Backup & Disaster Recovery Playbook",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Operations",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "26480904081302a3ce016cd09b38feef3261e870f28dfd3d9d42d83416240204"
+      "sha256": "ff45f686eb89a1b45994db953a68751d146e134141604be6931928daea265f88",
+      "modified": "2026-12-25"
     },
     "TF-18-002": {
       "path": "docs/runbooks/dr_validation_runbook.md",
@@ -2315,12 +2346,13 @@
     "TF-24-003": {
       "path": "docs/ADR_DESIGN_RECONCILIATION_2026-08-01.md",
       "title": "ADR: Design Reconciliation — Holy Grail Refinery Design Corpus vs. theFactory (2026-08-01)",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "c14e68fd7e2ba4e2150727b049bfa541009296b91b7bc01ff9d9fafa27bc8bd7"
+      "sha256": "b9a6244bee9ef196cd7f8c75c0d1f91c5d5b4cbcff80236f8d84a94244977131",
+      "modified": "2026-12-25"
     },
     "TF-24-004": {
       "path": "docs/ADR_MISSION_FLOW_V2_STATUS_2026-03-08.md",
@@ -2375,23 +2407,23 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.1.7",
+      "version": "1.1.9",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6342db24c189f62a9a3cd06b1362b98788ae50ae07ea6cdc1e68354cc11c1891",
+      "sha256": "830ab0e4193e3f486bcca7cad6aa34dacf233401adcf33f767be307c53f58b2d",
       "modified": "2026-12-25"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.1.6",
+      "version": "1.1.8",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "3cf72d95bdd902170c64d6997acf0a5d8ea14c9d4db31b6d5cf2594f8ff632ec",
+      "sha256": "e519466ebdbd0b7d2fd15a6fd3bf0183513656dfa32e361d0a4f2027d23eb6a6",
       "modified": "2026-12-25"
     },
     "TF-26-001": {

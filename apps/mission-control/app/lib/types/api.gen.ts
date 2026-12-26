@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verify Audit Chain Proxy */
+        get: operations["verify_audit_chain_proxy_v1_audit_verify_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/builder/preview": {
         parameters: {
             query?: never;
@@ -84,6 +101,40 @@ export interface paths {
         /** Create Builder Preview */
         post: operations["create_builder_preview_v1_builder_preview_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/compliance/dsar/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Dsar Data Proxy */
+        get: operations["export_dsar_data_proxy_v1_compliance_dsar_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/compliance/missions/{mission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Erase Mission Compliance Proxy */
+        delete: operations["erase_mission_compliance_proxy_v1_compliance_missions__mission_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -822,6 +873,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/operations/feature-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Operations Feature Flags */
+        get: operations["get_operations_feature_flags_v1_operations_feature_flags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/operations/logicnodes": {
         parameters: {
             query?: never;
@@ -1092,6 +1160,121 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** KnowledgePackApproveRequest */
+        KnowledgePackApproveRequest: {
+            /** Expected Digest */
+            expected_digest?: string | null;
+            /** Import Id */
+            import_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackPreviewRequest */
+        KnowledgePackPreviewRequest: {
+            /** Owner */
+            owner?: string | null;
+            /** Pack Name */
+            pack_name?: string | null;
+            /** Scope */
+            scope?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackProcessJobsRequest */
+        KnowledgePackProcessJobsRequest: {
+            /** Limit */
+            limit?: number | null;
+            /** Revision Id */
+            revision_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackPublishRequest */
+        KnowledgePackPublishRequest: {
+            /** Expected Digest */
+            expected_digest?: string | null;
+            /** Expected Generation */
+            expected_generation?: number | null;
+            /** Import Id */
+            import_id?: string | null;
+            /** Policy */
+            policy?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackQueryRequest */
+        KnowledgePackQueryRequest: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Language */
+            language?: string | null;
+            /** Owner */
+            owner?: string | null;
+            /** Query */
+            query?: string | null;
+            /** Review Import Id */
+            review_import_id?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** Snapshot Id */
+            snapshot_id?: string | null;
+            /** Top K */
+            top_k?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackRevokeRequest */
+        KnowledgePackRevokeRequest: {
+            /** Doc Version Id */
+            doc_version_id?: string | null;
+            /** Pack Key */
+            pack_key?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Revision Id */
+            revision_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackRollbackRequest */
+        KnowledgePackRollbackRequest: {
+            /** Expected Generation */
+            expected_generation?: number | null;
+            /** Pack Key */
+            pack_key?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Target Revision Id */
+            target_revision_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackStageRequest */
+        KnowledgePackStageRequest: {
+            /** Expected Digest */
+            expected_digest?: string | null;
+            /** Expected Generation */
+            expected_generation?: number | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
+            /** Owner */
+            owner?: string | null;
+            /** Pack Name */
+            pack_name?: string | null;
+            /** Scope */
+            scope?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KnowledgePackUploadRequest */
+        KnowledgePackUploadRequest: {
+            /** Archive B64 */
+            archive_b64?: string | null;
+            /** Pack Name */
+            pack_name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** MissionAttachment */
         MissionAttachment: {
             /** Content Type */
@@ -1136,6 +1319,15 @@ export interface components {
             /** Source Code */
             source_code?: string | null;
         };
+        /** MissionMetadataPatchRequest */
+        MissionMetadataPatchRequest: {
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** MissionRecord */
         MissionRecord: {
             /** Created At */
@@ -1163,6 +1355,27 @@ export interface components {
             expected_state?: string | null;
             /** New State */
             new_state: string;
+        };
+        /** PmFeatureContractRequest */
+        PmFeatureContractRequest: {
+            /** Build Tier */
+            build_tier?: string | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Mission Type */
+            mission_type?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            /** Request */
+            request?: string | null;
+            /** Requested Target Language */
+            requested_target_language?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** ProjectDecisionCreateBody */
         ProjectDecisionCreateBody: {
@@ -1219,6 +1432,44 @@ export interface components {
              * @default []
              */
             tested_recovery_migrations: string[];
+        };
+        /** ResolveQcBlockRequest */
+        ResolveQcBlockRequest: {
+            /** Auto Retry */
+            auto_retry?: boolean | null;
+            /** Instruction */
+            instruction?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Operator Note */
+            operator_note?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SowCreateRequest */
+        SowCreateRequest: {
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Mission Id */
+            mission_id?: string | null;
+            /** Project Id */
+            project_id?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            /** Scope */
+            scope?: {
+                [key: string]: unknown;
+            } | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** ValidationError */
         ValidationError: {
@@ -1328,6 +1579,54 @@ export interface operations {
             };
         };
     };
+    verify_audit_chain_proxy_v1_audit_verify_get: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+            };
+            header?: {
+                "x-api-key"?: string | null;
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid X-API-Key header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API key lacks the required role for this operation. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_builder_preview_v1_builder_preview_post: {
         parameters: {
             query?: never;
@@ -1353,6 +1652,104 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Missing or invalid X-API-Key header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API key lacks the required role for this operation. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_dsar_data_proxy_v1_compliance_dsar_export_get: {
+        parameters: {
+            query?: {
+                subject_id?: string | null;
+                mission_id?: string | null;
+                project_id?: string | null;
+            };
+            header?: {
+                "x-api-key"?: string | null;
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing or invalid X-API-Key header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API key lacks the required role for this operation. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_mission_compliance_proxy_v1_compliance_missions__mission_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                mission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Missing or invalid X-API-Key header. */
@@ -1438,9 +1835,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackApproveRequest"];
             };
         };
         responses: {
@@ -1490,9 +1885,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackProcessJobsRequest"];
             };
         };
         responses: {
@@ -1542,9 +1935,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackPreviewRequest"];
             };
         };
         responses: {
@@ -1594,9 +1985,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackPublishRequest"];
             };
         };
         responses: {
@@ -1646,9 +2035,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackQueryRequest"];
             };
         };
         responses: {
@@ -1698,9 +2085,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackRevokeRequest"];
             };
         };
         responses: {
@@ -1750,9 +2135,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackRollbackRequest"];
             };
         };
         responses: {
@@ -1802,9 +2185,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackStageRequest"];
             };
         };
         responses: {
@@ -1854,9 +2235,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["KnowledgePackUploadRequest"];
             };
         };
         responses: {
@@ -2047,6 +2426,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2208,9 +2590,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["MissionMetadataPatchRequest"];
             };
         };
         responses: {
@@ -2356,6 +2736,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2408,6 +2791,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2460,6 +2846,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2512,6 +2901,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2715,6 +3107,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2867,6 +3262,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2919,6 +3317,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -2971,6 +3372,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3083,9 +3487,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                } | null;
+                "application/json": components["schemas"]["ResolveQcBlockRequest"] | null;
             };
         };
         responses: {
@@ -3385,6 +3787,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3535,6 +3940,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3639,6 +4047,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3685,10 +4096,61 @@ export interface operations {
             };
         };
     };
+    get_operations_feature_flags_v1_operations_feature_flags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-api-key"?: string | null;
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Missing or invalid X-API-Key header. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description API key lacks the required role for this operation. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_operations_logicnodes_v1_operations_logicnodes_get: {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
                 mission_id?: string | null;
             };
             header?: {
@@ -3740,6 +4202,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3790,6 +4255,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -3840,6 +4308,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
                 mission_id?: string | null;
                 agent_id?: string | null;
                 tool_name?: string | null;
@@ -4107,6 +4578,9 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
+                sort_by?: string | null;
+                sort_dir?: string | null;
             };
             header?: {
                 "x-api-key"?: string | null;
@@ -4270,9 +4744,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["PmFeatureContractRequest"];
             };
         };
         responses: {
@@ -4324,9 +4796,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SowCreateRequest"];
             };
         };
         responses: {

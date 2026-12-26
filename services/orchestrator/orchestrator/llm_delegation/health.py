@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -12,6 +13,7 @@ LOGGER = logging.getLogger(__name__)
 
 _PROVIDER_HEALTH_WINDOW_SECONDS = 300.0
 _PROVIDER_HEALTH_MAX_SAMPLES = 200
+_CIRCUIT_LOCK = threading.Lock()
 _provider_health_samples: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
 # ---------------------------------------------------------------------------
@@ -20,7 +22,8 @@ _provider_health_samples: dict[str, list[dict[str, Any]]] = defaultdict(list)
 # When a provider returns enough consecutive non-retryable failures, the
 # circuit "opens" and callers skip it (routing straight to the fallback
 # provider) until a cooldown elapses. After the cooldown the circuit is
-# "half-open": the next call is allowed through and a success closes it again,
+# "half-open": a single probe call is allowed through (concurrent callers
+# stay blocked until the probe settles) and a success closes it again,
 # while a failure re-opens it. This stops every agent from hammering a dead
 # provider once telemetry shows it is down.
 # ---------------------------------------------------------------------------
@@ -29,6 +32,7 @@ CIRCUIT_OPEN_SECONDS = 60.0  # time to stay open before half-open probe
 
 _provider_failures: dict[str, int] = {}
 _provider_open_until: dict[str, float] = {}
+_provider_half_open_in_flight: set[str] = set()
 
 
 def _normalize_provider(provider: str) -> str:
@@ -38,42 +42,55 @@ def _normalize_provider(provider: str) -> str:
 def is_circuit_open(provider: str, now: float | None = None) -> bool:
     """Return True when *provider*'s circuit is open and calls should be skipped.
 
-    Once the cooldown window elapses the circuit transitions to half-open: the
-    failure counter is reset so the next call is allowed through as a probe.
+    Once the cooldown window elapses the circuit transitions to half-open and
+    permits a single probe call; concurrent callers receive ``True`` until that
+    probe calls :func:`record_success` or :func:`record_failure`.
     """
     key = _normalize_provider(provider)
-    open_until = _provider_open_until.get(key)
-    if open_until is None:
-        return False
     timestamp = time.time() if now is None else now
-    if timestamp < open_until:
-        return True
-    # Cooldown elapsed → half-open: clear state and allow a probe call.
-    _provider_open_until.pop(key, None)
-    _provider_failures[key] = 0
-    return False
+    with _CIRCUIT_LOCK:
+        if key in _provider_half_open_in_flight:
+            return True
+        open_until = _provider_open_until.get(key)
+        if open_until is None:
+            return False
+        if timestamp < open_until:
+            return True
+        # Cooldown elapsed → half-open: admit exactly one probe call.
+        _provider_open_until.pop(key, None)
+        _provider_failures[key] = 0
+        _provider_half_open_in_flight.add(key)
+        return False
 
 
 def record_failure(provider: str, now: float | None = None) -> None:
     """Record a non-retryable failure for *provider*; open the circuit at threshold."""
     key = _normalize_provider(provider)
-    _provider_failures[key] = _provider_failures.get(key, 0) + 1
-    if _provider_failures[key] >= CIRCUIT_OPEN_THRESHOLD:
-        timestamp = time.time() if now is None else now
-        _provider_open_until[key] = timestamp + CIRCUIT_OPEN_SECONDS
-        LOGGER.warning(
-            "Circuit breaker OPEN for provider %s (%d consecutive failures)",
-            key,
-            _provider_failures[key],
-        )
+    timestamp = time.time() if now is None else now
+    with _CIRCUIT_LOCK:
+        was_half_open = key in _provider_half_open_in_flight
+        _provider_half_open_in_flight.discard(key)
+        failures = _provider_failures.get(key, 0) + 1
+        if was_half_open:
+            failures = max(failures, CIRCUIT_OPEN_THRESHOLD)
+        _provider_failures[key] = failures
+        if failures >= CIRCUIT_OPEN_THRESHOLD:
+            _provider_open_until[key] = timestamp + CIRCUIT_OPEN_SECONDS
+            LOGGER.warning(
+                "Circuit breaker OPEN for provider %s (%d consecutive failures)",
+                key,
+                failures,
+            )
 
 
 def record_success(provider: str) -> None:
     """Record a successful call for *provider*; close the circuit."""
     key = _normalize_provider(provider)
-    _provider_failures[key] = 0
-    _provider_open_until.pop(key, None)
-    _provider_quota_detail.pop(key, None)
+    with _CIRCUIT_LOCK:
+        _provider_failures[key] = 0
+        _provider_open_until.pop(key, None)
+        _provider_quota_detail.pop(key, None)
+        _provider_half_open_in_flight.discard(key)
 
 
 # A provider account out of money (a monthly spend cap, no credit) refuses every
@@ -93,9 +110,11 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
     """Open *provider*'s circuit at once, for longer, and remember why."""
     key = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
-    _provider_open_until[key] = timestamp + QUOTA_OPEN_SECONDS
-    _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
-    _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
+    with _CIRCUIT_LOCK:
+        _provider_half_open_in_flight.discard(key)
+        _provider_open_until[key] = timestamp + QUOTA_OPEN_SECONDS
+        _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
+        _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
     # The provider's message is kept for the mission failure reason but never
     # logged: a provider error body can echo request details. The provider is
     # logged as a fixed label, not the caller's string, for the same reason.
@@ -107,27 +126,37 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
 
 def quota_exhausted_providers(now: float | None = None) -> dict[str, str]:
     """Providers currently refused for an exhausted account quota, with the reason."""
-    return {
-        key: detail
-        for key, detail in list(_provider_quota_detail.items())
-        if is_circuit_open(key, now=now)
-    }
+    timestamp = time.time() if now is None else now
+    with _CIRCUIT_LOCK:
+        return {
+            key: detail
+            for key, detail in _provider_quota_detail.items()
+            if (open_until := _provider_open_until.get(key)) is not None
+            and timestamp < open_until
+        }
 
 
 def get_circuit_state(provider: str, now: float | None = None) -> str:
     """Return ``"open"``, ``"half_open"``, or ``"closed"`` for *provider*."""
     key = _normalize_provider(provider)
-    open_until = _provider_open_until.get(key)
-    if open_until is None:
-        return "closed"
     timestamp = time.time() if now is None else now
-    return "open" if timestamp < open_until else "half_open"
+    with _CIRCUIT_LOCK:
+        if key in _provider_half_open_in_flight:
+            return "half_open"
+        open_until = _provider_open_until.get(key)
+        if open_until is None:
+            return "closed"
+        return "open" if timestamp < open_until else "half_open"
 
 
 def reset_circuit_breakers() -> None:
     """Clear all circuit-breaker state. Intended for test isolation."""
-    _provider_failures.clear()
-    _provider_open_until.clear()
+    with _CIRCUIT_LOCK:
+        _provider_failures.clear()
+        _provider_open_until.clear()
+        _provider_quota_detail.clear()
+        _provider_half_open_in_flight.clear()
+
 
 def _record_provider_health(
     *,
@@ -139,38 +168,42 @@ def _record_provider_health(
 ) -> None:
     normalized_provider = str(provider or "openai").strip().lower() or "openai"
     timestamp = time.time() if now is None else now
-    samples = _provider_health_samples[normalized_provider]
     cutoff = timestamp - _PROVIDER_HEALTH_WINDOW_SECONDS
-    samples[:] = [
-        sample
-        for sample in samples[-_PROVIDER_HEALTH_MAX_SAMPLES:]
-        if float(sample.get("ts", 0.0)) >= cutoff
-    ]
-    samples.append(
-        {
-            "ts": timestamp,
-            "model": _clean_text(model, max_length=96),
-            "latency_ms": max(0.0, float(latency_ms)),
-            "success": bool(success),
-        }
-    )
+    with _CIRCUIT_LOCK:
+        samples = _provider_health_samples[normalized_provider]
+        samples[:] = [
+            sample
+            for sample in samples[-_PROVIDER_HEALTH_MAX_SAMPLES:]
+            if float(sample.get("ts", 0.0)) >= cutoff
+        ]
+        samples.append(
+            {
+                "ts": timestamp,
+                "model": _clean_text(model, max_length=96),
+                "latency_ms": max(0.0, float(latency_ms)),
+                "success": bool(success),
+            }
+        )
 
 
 def get_provider_health_summary(now: float | None = None) -> dict[str, Any]:
     timestamp = time.time() if now is None else now
     cutoff = timestamp - _PROVIDER_HEALTH_WINDOW_SECONDS
     providers: dict[str, Any] = {}
-    # Surface every provider that has an open/half-open circuit even if it has
-    # no recent health samples (e.g. it failed and is now being skipped).
-    tracked_providers = set(_provider_health_samples) | set(_provider_open_until)
-    for provider in tracked_providers:
-        raw_samples = _provider_health_samples.get(provider, [])
-        samples = [
-            sample
-            for sample in raw_samples[-_PROVIDER_HEALTH_MAX_SAMPLES:]
-            if float(sample.get("ts", 0.0)) >= cutoff
-        ]
-        raw_samples[:] = samples
+    with _CIRCUIT_LOCK:
+        tracked_providers = set(_provider_health_samples) | set(_provider_open_until)
+        snapshots: list[tuple[str, list[dict[str, Any]], int]] = []
+        for provider in tracked_providers:
+            raw_samples = _provider_health_samples.get(provider, [])
+            samples = [
+                sample
+                for sample in raw_samples[-_PROVIDER_HEALTH_MAX_SAMPLES:]
+                if float(sample.get("ts", 0.0)) >= cutoff
+            ]
+            raw_samples[:] = samples
+            failures = _provider_failures.get(_normalize_provider(provider), 0)
+            snapshots.append((provider, list(samples), failures))
+    for provider, samples, failures in snapshots:
         latencies = sorted(
             float(sample.get("latency_ms", 0.0))
             for sample in samples
@@ -192,7 +225,7 @@ def get_provider_health_summary(now: float | None = None) -> dict[str, Any]:
             "p95_latency_ms": round(latencies[p95_index], 2) if latencies else None,
             "models": model_counts,
             "circuit_state": get_circuit_state(provider, now=timestamp),
-            "consecutive_failures": _provider_failures.get(_normalize_provider(provider), 0),
+            "consecutive_failures": failures,
         }
     return {
         "schema_version": "provider_health.v2",

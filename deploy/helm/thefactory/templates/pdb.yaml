@@ -1,0 +1,79 @@
+{{- if and .Values.apiGateway.enabled .Values.apiGateway.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" . }}-api-gateway
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api-gateway
+spec:
+  minAvailable: {{ .Values.apiGateway.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api-gateway
+---
+{{- end }}
+{{- if and .Values.orchestrator.enabled .Values.orchestrator.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" . }}-orchestrator
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  minAvailable: {{ .Values.orchestrator.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: orchestrator
+---
+{{- end }}
+{{- if and .Values.missionControl.enabled .Values.missionControl.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" . }}-mission-control
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mission-control
+spec:
+  minAvailable: {{ .Values.missionControl.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mission-control
+---
+{{- end }}
+{{- if .Values.workers.pdb.enabled }}
+{{- range .Values.workers.podWorkers }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "thefactory.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ .name }}
+spec:
+  minAvailable: {{ $.Values.workers.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ .name }}
+---
+{{- end }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" . }}-{{ .Values.workers.auditWorker.name }}
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+spec:
+  minAvailable: {{ .Values.workers.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
+{{- end }}

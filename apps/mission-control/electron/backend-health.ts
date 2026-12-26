@@ -124,6 +124,8 @@ export type BackendHealthController = {
 };
 
 export function createBackendHealthController(deps: BackendHealthDeps): BackendHealthController {
+  let pollInFlight = false;
+
   /** Operator decision: check and guide -- never install third-party software silently. */
   async function ensureDockerReady(): Promise<boolean> {
     for (;;) {
@@ -396,13 +398,18 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
 
     async pollHealth(): Promise<void> {
       const tray = deps.getTray();
-      if (!tray) return;
-      if (await isBackendReady()) {
-        tray.setHealth("running");
-        return;
+      if (!tray || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        if (await isBackendReady()) {
+          tray.setHealth("running");
+          return;
+        }
+        const state = await dockerState();
+        tray.setHealth(state === "ready" ? "stopped" : "unreachable");
+      } finally {
+        pollInFlight = false;
       }
-      const state = await dockerState();
-      tray.setHealth(state === "ready" ? "stopped" : "unreachable");
     },
   };
 }

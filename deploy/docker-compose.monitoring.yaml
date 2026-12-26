@@ -1,6 +1,8 @@
 services:
   prometheus:
-    image: prom/prometheus:v2.53.1
+    image: prom/prometheus:v2.53.1@sha256:f20d3127bf2876f4a1df76246fca576b41ddf1125ed1c546fbd8b16ea55117e6
+    restart: unless-stopped
+    mem_limit: 1g
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -18,12 +20,15 @@ services:
       - hgr-app
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+    restart: unless-stopped
+    mem_limit: 256m
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
       - --config.expand-env
     environment:
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-http://host.docker.internal:9999/alert}
       PAGER_WEBHOOK_URL: ${PAGER_WEBHOOK_URL:-http://host.docker.internal:9999/pager}
     volumes:
       - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
@@ -34,7 +39,9 @@ services:
       - hgr-monitoring
 
   grafana:
-    image: grafana/grafana:11.1.0
+    image: grafana/grafana:11.1.0@sha256:079600c9517b678c10cda6006b4487d3174512fd4c6cface37df7822756ed7a5
+    restart: unless-stopped
+    mem_limit: 512m
     environment:
       # Credentials must be supplied via the environment / .env — never default to admin/admin.
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
@@ -53,17 +60,23 @@ services:
       - hgr-monitoring
 
   loki:
-    image: grafana/loki:3.1.1
+    image: grafana/loki:3.1.1@sha256:e689cc634841c937de4d7ea6157f17e29cf257d6a320f1c293ab18d46cfea986
+    restart: unless-stopped
+    mem_limit: 1g
     command: -config.file=/etc/loki/loki-config.yml
     volumes:
       - ./monitoring/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
     ports:
-      - "3101:3100"
+      # Bind to loopback only — Loki has no auth enabled and must not be exposed externally.
+      - "127.0.0.1:3101:3100"
     networks:
       - hgr-monitoring
 
   monitoring-docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.1.1
+    image: tecnativa/docker-socket-proxy:0.1.1@sha256:6c22b9545adc95258af9deffdde6c0ce0a0a70716771e5a4e02d24d1b6e0dda1
+    restart: unless-stopped
+    mem_limit: 128m
     environment:
       CONTAINERS: "1"
       INFO: "1"
@@ -75,7 +88,9 @@ services:
       - hgr-monitoring
 
   promtail:
-    image: grafana/promtail:3.1.1
+    image: grafana/promtail:3.1.1@sha256:48fba41d9f08c6a56a85b078529dc8550a1809d3e7a9674982e9e9bfbdc854c1
+    restart: unless-stopped
+    mem_limit: 256m
     command: -config.file=/etc/promtail/promtail-config.yml
     environment:
       DOCKER_HOST: tcp://monitoring-docker-proxy:2375
@@ -94,6 +109,7 @@ services:
 volumes:
   prometheus_data:
   grafana_data:
+  loki-data:
 
 networks:
   hgr-monitoring:

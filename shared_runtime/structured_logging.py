@@ -25,6 +25,7 @@ from typing import Any, TextIO
 
 from shared_runtime.logging_config import (
     PiiRedactingFormatter,
+    _active_trace_context,
     _redact_log_value,
     _redact_text,
 )
@@ -83,37 +84,6 @@ def mission_log_context(mission_id: str | None) -> Iterator[str | None]:
         yield normalized
     finally:
         _CURRENT_MISSION_ID.reset(token)
-
-
-def _active_trace_context() -> tuple[str | None, str | None]:
-    """Extract ``(trace_id, span_id)`` from the active OpenTelemetry span.
-
-    Returns ``(None, None)`` when ``opentelemetry.trace`` is unavailable or no
-    valid span is currently active.
-    """
-    try:
-        from opentelemetry import trace
-    except Exception:
-        return None, None
-
-    try:
-        span = trace.get_current_span()
-        if span is None:
-            return None, None
-        ctx = span.get_span_context()
-    except Exception:
-        return None, None
-
-    if ctx is None or not getattr(ctx, "is_valid", False):
-        return None, None
-
-    trace_id = getattr(ctx, "trace_id", 0)
-    span_id = getattr(ctx, "span_id", 0)
-    if not isinstance(trace_id, int) or not isinstance(span_id, int):
-        return None, None
-    if trace_id == 0 or span_id == 0:
-        return None, None
-    return f"{trace_id:032x}", f"{span_id:016x}"
 
 
 class JsonLogFormatter(logging.Formatter):

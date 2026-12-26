@@ -200,6 +200,7 @@ def test_module_threshold_matches_stripped_prefix_and_reports_below_floor(
         report,
         classes=[
             ("orchestrator/orchestrator/mod.py", 0.75, [1, 1, 1, 0]),
+            ("redis_stream_consumer.py", 1.0, [1, 1]),
         ],
     )
     monkeypatch.setattr(
@@ -211,10 +212,13 @@ def test_module_threshold_matches_stripped_prefix_and_reports_below_floor(
             str(report),
             "--module-threshold",
             "services/orchestrator/orchestrator/mod.py=80",
+            "--module-threshold",
+            "shared_runtime/redis_stream_consumer.py=80",
         ],
     )
     assert checker.main() == 1
     out = capsys.readouterr().out
+    assert "Module coverage: shared_runtime/redis_stream_consumer.py => 100.00% (threshold 80.00%)" in out
     assert (
         "module coverage 75.00% is below threshold 80.00% "
         "for services/orchestrator/orchestrator/mod.py" in out

@@ -78,33 +78,57 @@ async def get_operations_agents(
     )
 
 
+def _append_list_params(
+    params: dict[str, Any],
+    *,
+    offset: Any = 0,
+    sort_by: Any = None,
+    sort_dir: Any = None,
+) -> dict[str, Any]:
+    if isinstance(offset, int) and not isinstance(offset, bool) and offset > 0:
+        params["offset"] = offset
+    if isinstance(sort_by, str) and sort_by.strip():
+        params["sort_by"] = sort_by.strip()
+    if isinstance(sort_dir, str) and sort_dir.strip():
+        params["sort_dir"] = sort_dir.strip()
+    return params
+
+
 async def get_operations_events(
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            "/internal/operations/events", params={"limit": limit}
-        ),
+        await gateway_main._proxy_get_internal("/internal/operations/events", params=params),
     )
 
 
 async def get_operations_agent_events(
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            "/internal/operations/agent-events", params={"limit": limit}
-        ),
+        await gateway_main._proxy_get_internal("/internal/operations/agent-events", params=params),
     )
 
 
@@ -121,14 +145,19 @@ async def get_operations_agent_integrations(
 
 
 async def get_operations_logicnodes(
-    limit: int = Query(default=200, ge=1, le=1000),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     mission_id: str | None = Query(default=None),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
-    params: dict[str, Any] = {"limit": limit}
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     if mission_id:
         params["mission_id"] = mission_id
     return cast(
@@ -139,38 +168,63 @@ async def get_operations_logicnodes(
 
 async def get_operations_pod_assignments(
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
         await gateway_main._proxy_get_internal(
             "/internal/operations/pod-assignments",
-            params={"limit": limit},
+            params=params,
         ),
     )
 
 
 async def get_operations_projects(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            "/internal/operations/projects", params={"limit": limit}
-        ),
+        await gateway_main._proxy_get_internal("/internal/operations/projects", params=params),
+    )
+
+
+async def get_operations_feature_flags(
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    gateway_main = _gw()
+    gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    return cast(
+        dict[str, Any],
+        await gateway_main._proxy_get_internal("/v1/operations/feature-flags"),
     )
 
 
 async def get_project_audit_events(
     project_id: str,
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     mission_id: str | None = Query(default=None),
     agent_id: str | None = Query(default=None),
     tool_name: str | None = Query(default=None),
@@ -180,7 +234,9 @@ async def get_project_audit_events(
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
-    params: dict[str, Any] = {"limit": limit}
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     if mission_id:
         params["mission_id"] = mission_id
     if agent_id:
@@ -275,17 +331,23 @@ async def export_project_decisions(
 async def get_project_versions(
     project_id: str,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
         await gateway_main._proxy_get_internal(
             f"/internal/operations/projects/{safe_project_id}/versions",
-            params={"limit": limit},
+            params=params,
         ),
     )
 
@@ -312,16 +374,20 @@ async def restore_project_version(
 
 async def get_operations_alerts(
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str | None = Query(default=None, max_length=64),
+    sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            "/internal/operations/alerts", params={"limit": limit}
-        ),
+        await gateway_main._proxy_get_internal("/internal/operations/alerts", params=params),
     )
 
 
@@ -353,6 +419,7 @@ def build_operations_router() -> APIRouter:
     router.get("/v1/operations/logicnodes")(get_operations_logicnodes)
     router.get("/v1/operations/pod-assignments")(get_operations_pod_assignments)
     router.get("/v1/operations/projects")(get_operations_projects)
+    router.get("/v1/operations/feature-flags")(get_operations_feature_flags)
     router.get("/v1/operations/projects/{project_id}/audit-events")(get_project_audit_events)
     router.get("/v1/operations/projects/{project_id}/decisions")(get_project_decisions)
     router.post("/v1/operations/projects/{project_id}/decisions")(create_project_decision)

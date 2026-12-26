@@ -1,7 +1,7 @@
 # Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)
 
-Document version: 2026.12.21  
-Last updated: 2026-12-21  
+Document version: 2026.12.25  
+Last updated: 2026-12-25  
 Status: Draft; legal review required  
 Audience: Operators, maintainers, legal reviewers, and compliance reviewers
 
@@ -38,14 +38,14 @@ this data per their own policies.
 Agent heartbeats (`agent_id`, `state`, `queue_depth`) are stored in PostgreSQL and
 optionally streamed to the configured observability stack.
 
-### 2.3 LLM Provider Data
-Mission prompts are sent to configured LLM providers (OpenAI, Anthropic, Google Gemini)
-for agent delegation decisions.  **Only routing-relevant context fields** are included in
-LLM API calls (see `_safe_context_json` in `llm_delegation.py`); the raw mission prompt
-and source code are never forwarded to LLM providers.
+### 2.3 LLM Provider Data and Sovereignty Controls
+Consistent with [DATA_FLOWS.md](engineering-drafts/DATA_FLOWS.md), **mission prompts, selected repository context, approved scope/feature contracts, and generated code or slice drafts are forwarded to the configured LLM provider endpoint** during planning, repository review, build, repair, and verification. PM planning and repository review may contact a configured model **before** final SOW approval — SOW approval does not guarantee that no data has yet left the machine.
 
-Operators are responsible for reviewing the data processing agreements of each configured
-LLM provider.
+Outbound LLM calls apply PII redaction and secret scrubbing (`shared_runtime/pii_guard.py`, `shared_runtime/prompt_guard.py`) and wrap external text as untrusted input, **but operators must assume mission prompts and selected source files may leave the host when a cloud provider (OpenAI, Anthropic, Google Gemini) is configured.** Also verify outbound embedding policy for Knowledge Lake indexing and lookup.
+
+**Local-only sovereignty (`TIER_3_REGULATED`):** When a mission has `data_classification == "TIER_3_REGULATED"` or the deployment sets `LOCAL_ONLY_LLM_ENFORCED=true`, `orchestrator/llm_delegation/providers.py` **hard-blocks all external cloud LLM providers and cloud fallback chains**, allowing only local `ollama`. If Ollama is unavailable or unconfigured, execution fails closed rather than falling back to Gemini, OpenAI, or Anthropic.
+
+Operators are responsible for reviewing the data processing agreements of each configured LLM provider.
 
 ### 2.4 Vault / Secret Data
 LLM provider API keys stored in theFactory Vault are:
@@ -77,8 +77,8 @@ Artifacts may contain code snippets and mission output.  Apply appropriate acces
 ## 4. Data Sharing
 
 theFactory does **not** share operator data with third parties except:
-1. **LLM Providers** — routing context only (see §2.3)
-2. **Operator-configured integrations** — any external service configured by the operator (e.g. Qdrant, Neo4j, SeaweedFS/S3) receives data as configured by the operator
+1. **LLM Providers** — mission prompts, selected repository context, and generated code needed for planning, build, review, and repair when cloud providers are configured (see §2.3; hard-blocked under `TIER_3_REGULATED` / `LOCAL_ONLY_LLM_ENFORCED=true`)
+2. **Operator-configured integrations** — any external service configured by the operator (e.g. Qdrant, Milvus, Neo4j, SeaweedFS/S3, embedding endpoints, GitHub PR export) receives data as configured by the operator
 
 ---
 
@@ -111,12 +111,13 @@ As a self-hosted platform, **the operator assumes full data controller responsib
 
 | Regulation | Relevant control |
 |------------|-----------------|
-| GDPR Art. 25 (Privacy by Design) | Allowlist-filtered LLM context; no raw PII in LLM calls |
-| GDPR Art. 32 (Security of Processing) | TLS, RBAC, non-root containers, encrypted vault |
-| GDPR Art. 17 (Right to Erasure) | Operator must implement via DB admin / S3 lifecycle |
-| SOC 2 CC6 (Logical Access) | API key RBAC, vault key isolation, no hardcoded creds |
-| SOC 2 CC7 (System Operations) | HEALTHCHECK, structured logging, alerting endpoints |
-| OWASP Top 10 | Input validation, auth on all endpoints, prompt injection hardening |
+| GDPR Art. 15 / 20 (Access & Portability) | Admin-gated `GET /v1/compliance/dsar/export` returns a structured, secret-redacted JSON bundle scoped by subject, mission, or project (`orchestrator/compliance_dsar.py`) |
+| GDPR Art. 17 (Right to Erasure) | Admin-gated `DELETE /v1/compliance/missions/{mission_id}` cascades across mutable PostgreSQL tables, Qdrant, Milvus, Neo4j, SeaweedFS, Redis cache, `.sow/`, and workspace files while writing a tamper-evident tombstone event to `agent_action_events` (immutable audit logs remain protected by `V016`) |
+| GDPR Art. 25 (Privacy by Design) | PII/secret redaction, `TIER_3_REGULATED` / `LOCAL_ONLY_LLM_ENFORCED=true` local-only Ollama hard block, and short-lived mission vault credentials |
+| GDPR Art. 32 (Security of Processing) | TLS, RBAC, non-root containers, OS-wrapped/HashiCorp Vault secrets, `V016` audit immutability, and SHA-256 chain verification (`GET /v1/audit/verify`) |
+| SOC 2 CC6 (Logical Access) | API key RBAC, admin-only compliance/audit-prune endpoints, vault key isolation, no hardcoded creds |
+| SOC 2 CC7 (System Operations) | HEALTHCHECK, structured JSON logging, alerting endpoints, `scripts/verify_audit_chain.py` |
+| OWASP Top 10 | Input validation, auth on all endpoints, prompt injection hardening, CodeQL & OWASP ZAP DAST |
 
 For a detailed evidence mapping, see [COMPLIANCE_EVIDENCE_MAPPING.md](COMPLIANCE_EVIDENCE_MAPPING.md).
 

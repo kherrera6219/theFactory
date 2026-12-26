@@ -2,20 +2,33 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from .. import storage
-from ..auth import AuthContext
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+from .. import audit_events, compliance_dsar, feature_flags, storage
+from ..auth import AuthContext, require_roles
+from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, READ_AUTH_DEP, SETTINGS
 
 LOGGER = logging.getLogger(__name__)
 
+ADMIN_AUTH = require_roles(SETTINGS, {"admin"})
+ADMIN_AUTH_DEP = Depends(ADMIN_AUTH)
+
 router = APIRouter()
+
+
+def _audit_min_retention_days() -> int:
+    raw = os.getenv("AUDIT_MIN_RETENTION_DAYS", "7").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        LOGGER.warning("invalid AUDIT_MIN_RETENTION_DAYS=%r; defaulting to 7", raw)
+        return 7
 
 
 class ProjectDecisionCreate(BaseModel):
@@ -288,19 +301,26 @@ async def restore_project_version(
 async def prune_audit(
     request: Request,
     retention_days: int | None = Query(default=None, ge=1, le=3650),
-    _: AuthContext = MUTATION_AUTH_DEP,
+    _: AuthContext = ADMIN_AUTH_DEP,
 ) -> dict[str, Any]:
-    """Delete audit rows older than the retention window.
+    """Delete audit rows older than the retention window (admin-only).
 
     Invokes the SECURITY DEFINER ``prune_audit_tables()`` SQL function so it keeps
     working after DELETE is revoked from the application role (immutable audit).
-    ``retention_days`` overrides the configured AUDIT_RETENTION_DAYS for this run.
+    ``retention_days`` overrides the configured AUDIT_RETENTION_DAYS for this run
+    and must meet ``AUDIT_MIN_RETENTION_DAYS`` (default 7).
     """
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
     effective_days = retention_days or app.state.settings.audit_retention_days
+    min_days = _audit_min_retention_days()
+    if effective_days < min_days:
+        raise HTTPException(
+            status_code=400,
+            detail=f"retention_days must be >= {min_days}",
+        )
     results = await asyncio.to_thread(
         storage.prune_audit_tables,
         app.state.settings,
@@ -312,3 +332,78 @@ async def prune_audit(
         "total_rows_deleted": sum(int(item["rows_deleted"]) for item in results),
         "tables": results,
     }
+
+
+@router.get("/v1/audit/verify")
+async def verify_audit_chain_endpoint(
+    request: Request,
+    project_id: str | None = Query(default=None, min_length=1, max_length=128),
+    _: AuthContext = ADMIN_AUTH_DEP,
+) -> dict[str, Any]:
+    """Verify SHA-256 hash-chain integrity across ``agent_action_events``."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_route_id(project_id, "project_id") if project_id else None
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(
+        audit_events.verify_audit_chain,
+        app.state.settings,
+        safe_pid,
+    )
+
+
+@router.get("/v1/compliance/dsar/export")
+async def dsar_export_endpoint(
+    request: Request,
+    subject_id: str | None = Query(default=None, min_length=1, max_length=128),
+    mission_id: str | None = Query(default=None, min_length=1, max_length=128),
+    project_id: str | None = Query(default=None, min_length=1, max_length=128),
+    _: AuthContext = ADMIN_AUTH_DEP,
+) -> dict[str, Any]:
+    """Export a GDPR Art. 15/20 redacted data bundle for matching selectors."""
+    import orchestrator.main as _main
+
+    app = request.app
+    await _main._ensure_db_ready(app)
+    try:
+        return await asyncio.to_thread(
+            compliance_dsar.export_subject_data,
+            app.state.settings,
+            subject_id=subject_id,
+            mission_id=mission_id,
+            project_id=project_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/v1/compliance/missions/{mission_id}")
+async def dsar_erase_mission_endpoint(
+    request: Request,
+    mission_id: str,
+    actor_id: str = Query(default="admin", min_length=1, max_length=128),
+    _: AuthContext = ADMIN_AUTH_DEP,
+) -> dict[str, Any]:
+    """Erase mission data across stores and write a tamper-evident tombstone event."""
+    import orchestrator.main as _main
+
+    safe_mid = _validate_route_id(mission_id, "mission_id")
+    safe_actor = _validate_route_id(actor_id, "actor_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    return await asyncio.to_thread(
+        compliance_dsar.erase_mission_data,
+        app.state.settings,
+        safe_mid,
+        actor_id=safe_actor,
+    )
+
+
+@router.get("/v1/operations/feature-flags")
+async def get_operations_feature_flags(
+    request: Request,
+    _: AuthContext = READ_AUTH_DEP,
+) -> dict[str, Any]:
+    """Return all boolean feature and enforcement flags and their active state."""
+    return feature_flags.list_feature_flags(request.app.state.settings)

@@ -49,6 +49,11 @@ def _find_module_rate(file_rates: dict[str, float], module: str) -> float | None
         if candidate in file_rates:
             return file_rates[candidate]
 
+    if module.startswith("shared_runtime/"):
+        stripped = module[len("shared_runtime/") :]
+        if stripped in file_rates:
+            return file_rates[stripped]
+
     for candidate in direct_candidates:
         for path, rate in file_rates.items():
             if path.endswith(candidate):

@@ -12,9 +12,11 @@ same URL at ``agent-41-rqca`` once that worker serves this API.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import os
+import threading
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
@@ -91,10 +93,37 @@ def _authorize(authorization: str | None) -> None:
 
 
 _WARM_POOL_IMAGES: set[str] = set()
+_WARM_POOL_LOCK = threading.Lock()
+_SEMAPHORE_LOCK = threading.Lock()
+_SEMAPHORES: dict[tuple[int, int], asyncio.Semaphore] = {}
+
+
+def max_concurrent_sandbox_runs() -> int:
+    """Return configured SANDBOX_MAX_CONCURRENT_RUNS clamped to ``1..32``."""
+    raw = os.getenv("SANDBOX_MAX_CONCURRENT_RUNS", "6").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        LOGGER.warning("invalid SANDBOX_MAX_CONCURRENT_RUNS=%r; defaulting to 6", raw)
+        value = 6
+    return max(1, min(32, value))
+
+
+def _get_execution_semaphore() -> asyncio.Semaphore:
+    limit = max_concurrent_sandbox_runs()
+    loop_key = id(asyncio.get_running_loop())
+    cache_key = (loop_key, limit)
+    with _SEMAPHORE_LOCK:
+        sem = _SEMAPHORES.get(cache_key)
+        if sem is None:
+            sem = asyncio.Semaphore(limit)
+            _SEMAPHORES[cache_key] = sem
+        return sem
 
 
 def record_warm_image(image: str) -> None:
-    _WARM_POOL_IMAGES.add(image)
+    with _WARM_POOL_LOCK:
+        _WARM_POOL_IMAGES.add(image)
 
 
 def get_warm_pool_status() -> dict[str, Any]:
@@ -104,11 +133,13 @@ def get_warm_pool_status() -> dict[str, Any]:
     seen tags); every sandbox call still launches an ephemeral
     ``docker run --rm`` container rather than reusing a live container.
     """
+    with _WARM_POOL_LOCK:
+        warm_images = sorted(_WARM_POOL_IMAGES)
     return {
         "ok": True,
         "mode": "image_tag_cache",
-        "pool_size": len(_WARM_POOL_IMAGES),
-        "warm_images": sorted(_WARM_POOL_IMAGES),
+        "pool_size": len(warm_images),
+        "warm_images": warm_images,
     }
 
 
@@ -212,17 +243,18 @@ async def sandbox_execute(
         effective_runtime or "default",
         seccomp_profile is not None,
     )
-    result = await run_in_sandbox_local(
-        docker_bin=docker_bin,
-        workspace_dir=payload.workspace_dir,
-        base_image=safe_image,
-        command=payload.command,
-        timeout_seconds=timeout,
-        memory_mb=memory,
-        deps_dir=payload.deps_dir,
-        env_vars=payload.env_vars or None,
-        runtime=effective_runtime,
-        seccomp_profile=seccomp_profile or "",
-    )
+    async with _get_execution_semaphore():
+        result = await run_in_sandbox_local(
+            docker_bin=docker_bin,
+            workspace_dir=payload.workspace_dir,
+            base_image=safe_image,
+            command=payload.command,
+            timeout_seconds=timeout,
+            memory_mb=memory,
+            deps_dir=payload.deps_dir,
+            env_vars=payload.env_vars or None,
+            runtime=effective_runtime,
+            seccomp_profile=seccomp_profile or "",
+        )
     record_warm_image(safe_image)
     return result_to_payload(result)
