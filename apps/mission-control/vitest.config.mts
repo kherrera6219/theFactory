@@ -27,7 +27,6 @@ export default defineConfig({
         "**/*.test.{ts,tsx}",
         "app/lib/types.ts",
         "app/lib/types/**",
-        "app/lib/mock-data.ts",
         "app/lib/test/**",
       ],
       thresholds: {

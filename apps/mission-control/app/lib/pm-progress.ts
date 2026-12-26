@@ -7,7 +7,6 @@
  * a slow draft never looks finished, and it says when a draft is running long.
  */
 
-export const PM_TYPICAL_SECONDS = 45;
 export const PM_SLOW_AFTER_SECONDS = 90;
 export const PM_TIMEOUT_SECONDS = 240;
 

@@ -30,8 +30,6 @@ export type ModelOption = {
   effort: "high";
 };
 
-export const ROUTING_PRESETS = ["Gemini Tiered", "OpenAI Tiered", "Claude Tiered", "Custom"] as const;
-
 export const MODEL_OPTIONS: ModelOption[] = [
   {
     label: "Gemini 4 Tiered (Carbon / Neon / Helium / Hydrogen)",

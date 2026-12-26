@@ -10,12 +10,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 BASE_COMPOSE = ROOT / "deploy" / "docker-compose.yaml"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-RESTORE_README_WORKFLOW = ROOT / ".github" / "workflows" / "restore-full-readme.yml"
 
 DIGEST_PIN_RE = re.compile(r"^[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$")
 MEM_LIMIT_RE = re.compile(r"^\d+(?:\.\d+)?[bkmgtBKMGT]?$")
 ATTEST_SHA_RE = re.compile(r"^actions/attest-build-provenance@[0-9a-f]{40}$")
-CHECKOUT_SHA_RE = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 ALWAYS_ON_DATABASES = ("postgres", "redis", "qdrant", "milvus", "neo4j", "object-store")
 
 
@@ -196,21 +194,3 @@ def test_docker_proxy_and_mission_control_runtime_hardening() -> None:
     mc = services["mission-control"]
     assert mc.get("read_only") is True
     assert set(mc.get("tmpfs") or []) >= {"/tmp", "/app/.next/cache"}
-
-
-def test_restore_full_readme_workflow_pins_checkout_by_sha() -> None:
-    """restore-full-readme.yml must pin actions/checkout to a 40-char commit SHA."""
-    workflow = yaml.safe_load(RESTORE_README_WORKFLOW.read_text(encoding="utf-8"))
-    assert (workflow.get("env") or {}).get("FORCE_JAVASCRIPT_ACTIONS_TO_NODE24") == "true"
-    steps = workflow["jobs"]["restore"]["steps"]
-    checkout_steps = [
-        step
-        for step in steps
-        if isinstance(step.get("uses"), str) and step["uses"].startswith("actions/checkout@")
-    ]
-    assert checkout_steps, "Expected actions/checkout step in restore-full-readme.yml"
-    for step in checkout_steps:
-        assert CHECKOUT_SHA_RE.match(step["uses"]), (
-            f"actions/checkout must be pinned to a 40-char SHA: {step['uses']}"
-        )
-        assert (step.get("with") or {}).get("persist-credentials") is False

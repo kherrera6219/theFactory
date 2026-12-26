@@ -11,14 +11,6 @@ export type AlertRecord = {
   missionIds?: string[];
 };
 
-export type ProjectRecord = {
-  id: string;
-  name: string;
-  status: "active" | "paused" | "completed";
-  lastUpdatedAt: string;
-  missionCount: number;
-};
-
 export type TemplateRecord = {
   id: string;
   title: string;

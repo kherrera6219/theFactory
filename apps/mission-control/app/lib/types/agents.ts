@@ -4,27 +4,6 @@ export type AgentRuntimeClass = "shared_worker" | "synthesized_heartbeat";
 
 export type TopologyMode = "condensed" | "dedicated" | "full-dedicated";
 
-export type AgentRecord = {
-  id: string;
-  name: string;
-  role: string;
-  pod: string;
-  state: AgentState;
-  workloadPct: number;
-  queueDepth: number;
-  lastHeartbeatIso: string;
-};
-
-export type LogicNodeRecord = {
-  id: string;
-  missionId: string;
-  domain: string;
-  intent: string;
-  confidence: number;
-  status: "PENDING" | "VERIFIED" | "FAILED";
-  sourceRef: string;
-};
-
 export type BusEventRecord = {
   id: string;
   ts: string;

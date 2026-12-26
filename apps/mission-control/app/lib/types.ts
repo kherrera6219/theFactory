@@ -54,11 +54,9 @@ export type {
 
 export type {
   AgentHeartbeatSource,
-  AgentRecord,
   AgentRuntimeClass,
   AgentState,
   BusEventRecord,
-  LogicNodeRecord,
   OperationsAgentIntegrationRecord,
   OperationsAgentIntegrationsSnapshot,
   OperationsAgentPersonaProfile,
@@ -79,7 +77,6 @@ export type {
   OperationsProjectRecord,
   OperationsSummary,
   PodAssignmentRecord,
-  ProjectRecord,
   ProtocolBusLaneActivity,
   ProtocolBusLaneActivitySnapshot,
   ProtocolBusLaneName,
