@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
-import hmac
 import logging
 import re
 import time
@@ -157,13 +157,15 @@ def _handle_gemini_cache_error(
         _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
 
 
+@functools.lru_cache(maxsize=64)
 def _gemini_key_fingerprint(gemini_api_key: str) -> str:
-    """Domain-separated truncated HMAC fingerprint for API-key-scoped cache keys."""
-    return hmac.new(
-        b"thefactory:gemini-cache-key:v1",
+    """Domain-separated PBKDF2-SHA256 fingerprint for operator API-key-scoped cache keys."""
+    return hashlib.pbkdf2_hmac(
+        "sha256",
         gemini_api_key.encode("utf-8"),
-        digestmod=hashlib.sha256,
-    ).hexdigest()[:8]
+        b"thefactory:gemini-cache-key:v1",
+        100_000,
+    ).hex()[:8]
 
 
 async def _get_or_create_gemini_explicit_cache(

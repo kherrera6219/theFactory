@@ -45,8 +45,8 @@ def _parse_env_file(path: Path) -> dict[str, str]:
             line = line[7:].lstrip()
         if "=" not in line:
             continue
-        entry_key, raw_entry = line.split("=", 1)
-        clean_name = entry_key.strip()
+        raw_name, raw_entry = line.split("=", 1)
+        clean_name = raw_name.strip()
         entry_val = raw_entry.strip()
         if len(entry_val) >= 2 and entry_val[0] == entry_val[-1] and entry_val[0] in ("'", '"'):
             entry_val = entry_val[1:-1]
@@ -85,7 +85,7 @@ def _check_rotation_date(
         return _finding(
             "stale_secret_rotation",
             f"{source}:SECRET_ROTATED_AT",
-            f"Secrets last rotated {int(age_days)}d ago (> {age_limit_days}d limit)",
+            f"Rotation age {int(age_days)}d exceeds configured limit",
         )
     return None
 
@@ -171,10 +171,11 @@ def check_cert_dir(cert_dir: Path, *, min_cert_days: int, now: datetime) -> tupl
 def run_checks(
     *, env_files: Sequence[Path], cert_dirs: Sequence[Path],
     min_cert_days: int = 30, max_secret_age_days: int = 90,
+    max_age_days: int | None = None,
     strict_prod: bool = False, now: datetime | None = None,
 ) -> dict[str, Any]:
     """Run all certificate and env-file checks and return a structured report."""
-    age_limit_days = int(max_secret_age_days)
+    age_limit_days = int(max_age_days if max_age_days is not None else max_secret_age_days)
     current = now if now is not None else datetime.now(UTC)
     findings: list[dict[str, str]] = []
     checked_certs = 0
@@ -203,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     report = run_checks(
         env_files=[Path(p) for p in args.env_file], cert_dirs=[Path(p) for p in args.cert_dir],
-        min_cert_days=args.min_cert_days, max_secret_age_days=int(args.age_limit_days), strict_prod=args.strict_prod,
+        min_cert_days=args.min_cert_days, max_age_days=int(args.age_limit_days), strict_prod=args.strict_prod,
     )
     if args.as_json:
         print(json.dumps(report, indent=2))
