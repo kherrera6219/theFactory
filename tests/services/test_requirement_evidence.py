@@ -69,6 +69,8 @@ def test_wrong_or_incomplete_evidence_never_verifies(change):
     {"artifact_digest": "stale"}, {"verdict": "DRY_RUN"}, {"dry_run": True}, {"skipped": True},
     {"external_deps_stubbed": True}, {"verified_scope_detail": "syntax_only"},
     {"verified_scope_detail": "started_only"}, {"passed": False},
+    {"fallback_used": True}, {"source": "advisory"}, {"verified_scope_detail": "static_check"},
+    {"qc_assessment": {"qc_verdict": "FAIL"}}, {"qc_assessment": {"qc_verdict": "ADVISORY"}},
 ])
 def test_stale_or_advisory_runtime_result_never_verifies(change):
     assert _validate(_report("passed"), {**QC, **change})["verified_count"] == 0

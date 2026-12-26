@@ -23,7 +23,7 @@ function renderReceipts(source: string, behavioural = "passed") {
     created_at: "2026-12-26T00:00:00Z",
     metadata: {
       feature_contract: { acceptance_criteria: [requirement] },
-      runtime_qc_report: { verdict: "PASS" },
+      runtime_qc_report: { verdict: "PASS", passed: true, artifact_digest: digest },
       equivalence_report: { behavioural: { status: behavioural }, behavioural_enforcement_enabled: false },
       requirement_validation_report: report,
       postbuild_specialty_reports: { "AGENT-60-VALIDATOR": report },

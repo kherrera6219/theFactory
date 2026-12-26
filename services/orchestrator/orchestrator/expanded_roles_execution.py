@@ -379,15 +379,20 @@ def _current_assertions(
 
 
 def _runtime_confirmed(rqc: dict[str, Any], digest: str) -> bool:
-    scope = str(rqc.get("verified_scope_detail") or "").lower()
+    scope = str(rqc.get("verified_scope_detail") or "").strip().lower()
+    assessment = rqc.get("qc_assessment")
+    if isinstance(assessment, dict) and assessment.get("qc_verdict") not in (None, "PASS"):
+        return False
     return (
         rqc.get("artifact_digest") == digest
         and rqc.get("passed") is True
         and rqc.get("verdict") == "PASS"
+        and not rqc.get("fallback_used")
+        and str(rqc.get("source") or "").strip().lower() not in {"fallback", "dry_run", "advisory"}
         and not rqc.get("external_deps_stubbed")
         and not rqc.get("dry_run")
         and not rqc.get("skipped")
-        and scope not in {"", "dry_run", "started_only", "syntax_only", "typecheck_with_external_stubs"}
+        and scope not in {"", "dry_run", "static_check", "started_only", "syntax_only", "typecheck_with_external_stubs"}
     )
 
 

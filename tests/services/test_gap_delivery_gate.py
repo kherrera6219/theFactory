@@ -153,3 +153,26 @@ async def test_preservation_is_refreshed_before_export(monkeypatch, verdict):
     assert blocked == (verdict != "PRESERVED")
     assert export.await_count == int(not blocked)
     assert metadata["runtime_qc_report"]["repair_succeeded"] == (not blocked)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", ["neither", "runtime", "gap", "both"])
+async def test_only_revision_bound_passes_can_authorize_cached_delivery(monkeypatch, bound):
+    digest = compute_artifact_digest(OUTPUT)
+    cached = {**PASSED, "harness_version": phases_runtime.RQCA_HARNESS_VERSION,
+              "qc_assessment": {"qc_verdict": "PASS"}}
+    gap = {"passed": True, "verdict": "PASS"}
+    if bound in ("runtime", "both"):
+        cached["artifact_digest"] = digest
+    if bound in ("gap", "both"):
+        gap["artifact_digest"] = digest
+    metadata = {"generated_output": OUTPUT, "runtime_qc_report": cached, "gap_analysis_report": gap}
+    monkeypatch.setattr(phases_runtime, "_refresh_spend_cap_state", AsyncMock(return_value=("continue", False)))
+    result = await phases_runtime._handle_cached_runtime_qc(
+        settings=SimpleNamespace(), mission=_mission(), metadata=metadata, cached_report=cached,
+    )
+    if bound == "both":
+        assert result is not None and result[1] is True
+    else:
+        assert result is None
+        assert "runtime_qc_report" not in metadata and "gap_analysis_report" not in metadata

@@ -41,6 +41,7 @@ function withChecks(matrix: unknown, overrides: Record<string, unknown> = {}): M
   return makeMission({
     metadata: {
       ...makeMission().metadata,
+      runtime_qc_report: { verdict: "PASS", passed: true, artifact_digest: digest },
       requirement_validation_report: {
         mission_id: "mission-receipt-1",
         artifact_digest: digest,
@@ -138,11 +139,26 @@ describe("buildRequirementReceipts", () => {
       withChecks([matchingRow], { artifact_digest: undefined }),
       withChecks([{ ...matchingRow, artifact_digest: "  " }], { artifact_digest: "  " }),
       withChecks([matchingRow], { mission_id: "other-mission" }),
+      withChecks([matchingRow], { mission_id: undefined }),
       withChecks({ row: matchingRow }),
     ]) {
       expect(buildRequirementReceipts(mission, null).items[0].status).toBe("unverified");
     }
     expect(buildRequirementReceipts(null, null).items).toEqual([]);
+  });
+
+  it("rejects a matching row and matrix when the current test evidence differs", () => {
+    const mission = withChecks([matchingRow]);
+    const pass = { verdict: "PASS", passed: true, artifact_digest: digest };
+    for (const trace of [
+      { runtime_qc_report: { ...pass, artifact_digest: "b".repeat(64) } },
+      { runtime_qc_report: { ...pass, artifact_digest: undefined } },
+      { runtime_qc_report: { ...pass, passed: false } },
+      { equivalence_report: { behavioural: { status: "passed", artifact_digest: "old" } } },
+    ]) {
+      const result = buildRequirementReceipts(mission, trace as unknown as MissionChainTrace);
+      expect(result.items[0].status).toBe("unverified");
+    }
   });
 
   it("never lets a passing row override contradictory evidence", () => {

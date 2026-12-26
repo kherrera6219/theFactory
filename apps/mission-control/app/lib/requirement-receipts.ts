@@ -55,7 +55,7 @@ function requirementChecks(value: unknown, missionId: string | undefined) {
   const digest = report?.artifact_digest;
   if (
     !missionId || !report || !Array.isArray(report.matrix) ||
-    (report.mission_id !== undefined && report.mission_id !== missionId) ||
+    report.mission_id !== missionId ||
     typeof digest !== "string" || !digest.trim()
   ) return checks;
 
@@ -172,7 +172,18 @@ export function buildRequirementReceipts(
     behaviouralGate = { label: "Pending", tone: "neutral" };
   }
 
-  const checks = requirementChecks(metadata?.requirement_validation_report, mission?.mission_id);
+  const validation = asRecord(metadata?.requirement_validation_report);
+  const checks = requirementChecks(validation, mission?.mission_id);
+  // The trace and the mission may arrive at different times after a repair.
+  // A consistent row and matrix alone cannot establish the current revision.
+  const runtimeDigest = asRecord(runtimeQc)?.artifact_digest;
+  const missionDigest = asRecord(metadata?.runtime_qc_report)?.artifact_digest;
+  const behaviouralDigest = behaviouralObj?.artifact_digest;
+  const currentProof =
+    qcExecVerdict === "PASS" && qcVerdict === "PASS" && runtimeQc?.passed === true &&
+    typeof runtimeDigest === "string" && runtimeDigest === validation?.artifact_digest &&
+    (missionDigest === undefined || missionDigest === runtimeDigest) &&
+    (behaviouralDigest === undefined || behaviouralDigest === runtimeDigest);
   const criteriaUnmet = new Set(asStringArray(deliverySummary?.criteria_unmet).map((c) => c.toLowerCase()));
 
   const acceptanceList = asStringArray(featureContract?.acceptance_criteria);
@@ -227,6 +238,9 @@ export function buildRequirementReceipts(
     } else if (runtimeQcGate.tone === "warning") {
       status = "unverified";
       evidence = runtimeQcGate.label;
+    } else if (check?.assertion && !currentProof) {
+      status = "unverified";
+      evidence = "The assertion and current runtime result do not confirm the same revision.";
     } else if (check?.assertion && missionState === "COMPLETE") {
       status = "verified";
       evidence = `Assertion ${check.assertion} passed.`;
