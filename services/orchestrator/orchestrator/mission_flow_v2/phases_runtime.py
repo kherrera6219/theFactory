@@ -29,6 +29,7 @@ from ..dependency_absorption import (  # noqa: F401
     execute_absorption,
     mission_requires_dependency_absorption,
 )
+from ..expanded_roles import compute_artifact_digest
 from ..llm_delegation import (  # noqa: F401
     build_pm_qc_escalation,
     generate_integration_tests,
@@ -55,6 +56,7 @@ from .base import (  # noqa: F401
     _validate_agent_id,
 )
 from .phases_build import _ensure_verified_build_artifact  # noqa: F401
+from .runtime_gap import gap_blocks, passed_execution, stale_revision
 from .runtime_polish_helpers import (  # noqa: F401
     _maybe_run_security_qc_and_repair,
     _maybe_run_visual_audio_qc_and_polish,
@@ -129,6 +131,13 @@ def _register_runtime_spend_policy(mission_id: str, metadata: dict[str, Any]) ->
     )
 
 
+def _invalidate_runtime_revision(metadata: dict[str, Any], cached: dict[str, Any]) -> None:
+    _requalify_runtime_qc(metadata, cached)
+    for key in ("gap_analysis_report", "error_sweep_report", "entrypoint_sweep_report",
+                "visual_qc_report", "preservation_report"):
+        metadata.pop(key, None)
+
+
 async def _handle_cached_runtime_qc(
     *,
     settings: Any,
@@ -136,6 +145,9 @@ async def _handle_cached_runtime_qc(
     metadata: dict[str, Any],
     cached_report: dict[str, Any],
 ) -> tuple[Any, bool, dict[str, Any]] | None:
+    if stale_revision(metadata, cached_report):
+        _invalidate_runtime_revision(metadata, cached_report)
+        return None
     if _cached_runtime_qc_is_stale(cached_report):
         if _report_harness_version(cached_report) < RQCA_HARNESS_VERSION:
             _requalify_runtime_qc(metadata, cached_report)
@@ -164,11 +176,21 @@ async def _handle_cached_runtime_qc(
         spend_cap_hit=metadata.get("spend_cap_hit") is True,
     )
     if (
-        metadata.get("security_qc_blocked") is True
+        gap_blocks(metadata)
+        or metadata.get("post_repair_qc_blocked") is True
+        or metadata.get("security_qc_blocked") is True
         or metadata.get("visual_qc_blocked") is True
         or metadata.get("requirement_validation_blocked") is True
     ):
         ready = False
+    # Older installations saved successful results without identifying the code
+    # they tested. Recheck those once before delivery, but preserve existing holds.
+    if ready and (
+        not cached_report.get("artifact_digest")
+        or not _dict_or_empty(metadata.get("gap_analysis_report")).get("artifact_digest")
+    ):
+        _invalidate_runtime_revision(metadata, cached_report)
+        return None
     return mission, ready, cached_report
 
 
@@ -368,6 +390,14 @@ async def _run_post_runtime_qc_subgates(
         if isinstance(metadata.get("generated_output"), dict):
             generated_output = metadata["generated_output"]
 
+    # A security/visual polish may have changed the bundle since runtime QC.
+    if execution.get("artifact_digest") != compute_artifact_digest(generated_output):
+        execution = await run_runtime_qc(
+            mission_id=mission.mission_id, generated_output=generated_output,
+            testdata_manifest=manifest, integration_tests=metadata.get("integration_tests"),
+            language=target_language, settings=settings,
+        )
+        execution["artifact_digest"] = compute_artifact_digest(generated_output)
     generated_output, execution = await _run_post_qc_sweeps_and_gap_analysis(
         settings=settings,
         mission=mission,
@@ -377,6 +407,12 @@ async def _run_post_runtime_qc_subgates(
         execution=execution,
         target_language=target_language,
     )
+    if metadata["runtime_qc_report"].get("artifact_digest") != execution.get("artifact_digest"):
+        updated, recheck_blocked = await _refresh_repaired_runtime_qc(
+            app=app, settings=settings, mission=updated or mission, metadata=metadata,
+            execution=execution, target_language=target_language,
+        )
+        blocked = blocked or recheck_blocked
     updated, validation_blocked = await _run_postbuild_expanded_roles(
         app=app,
         settings=settings,
@@ -387,7 +423,65 @@ async def _run_post_runtime_qc_subgates(
         build_tier=build_tier,
         target_language=target_language,
     )
-    return updated, security_blocked, visual_blocked, validation_blocked
+    metadata.pop("post_qc_pending", None)
+    # Expanded roles are optional. Always persist the final sweeps and gate
+    # decision, including failures, even when no postbuild role was selected.
+    updated = await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+    ) or updated
+    return updated, security_blocked, visual_blocked, validation_blocked or blocked or gap_blocks(metadata)
+
+
+async def _refresh_repaired_runtime_qc(
+    *, app: Any, settings: Any, mission: Any, metadata: dict[str, Any],
+    execution: dict[str, Any], target_language: str,
+) -> tuple[Any, bool]:
+    """Verify the accepted revision against the original workspace baseline."""
+    from ..workspace import sync_generated_output_to_workspace
+
+    await asyncio.to_thread(
+        sync_generated_output_to_workspace, mission.mission_id, metadata,
+        metadata["generated_output"], settings=settings,
+        commit_message=f"mission {mission.mission_id}: post-build repair",
+    )
+    previous = metadata.pop("preservation_report", None)
+    preservation = await _evaluate_workspace_preservation(
+        metadata=metadata, settings=settings, enforcement_enabled=True,
+    )
+    if previous and not preservation:
+        preservation = {"verdict": "UNVERIFIABLE", "reason": "Post-repair baseline unavailable"}
+        metadata["preservation_report"] = preservation
+    execution = _apply_preservation_regression(execution, preservation)
+    execution["repair_succeeded"] = passed_execution(execution) and not _preservation_blocks(preservation)
+    assessment = await generate_rqca_assessment(
+        mission_id=mission.mission_id, execution_result=execution,
+        mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+        language=target_language, integration_tests=metadata.get("integration_tests"),
+    )
+    await _persist_runtime_qc_report_and_audit(
+        app=app, settings=settings, mission=mission, metadata=metadata,
+        execution=execution, qc_assessment=assessment, preservation_report=preservation,
+    )
+    spend_state, _ = await _refresh_spend_cap_state(
+        settings=settings, mission_id=mission.mission_id, metadata=metadata,
+    )
+    ready, _, _ = _evaluate_runtime_qc_gate(
+        enforcement_enabled=True, qc_verdict=assessment.get("qc_verdict"),
+        preservation_report=preservation, spend_state=spend_state,
+        spend_cap_hit=metadata.get("spend_cap_hit") is True,
+    )
+    metadata["post_repair_qc_blocked"] = (
+        not execution["repair_succeeded"] or assessment.get("qc_verdict") == "FAIL"
+    )
+    if not ready or metadata["post_repair_qc_blocked"]:
+        return mission, True
+    mission = await asyncio.to_thread(
+        _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
+    ) or mission
+    refreshed = await _ensure_verified_build_artifact(app=app, settings=settings, mission=mission)
+    if isinstance(getattr(refreshed, "metadata", None), dict):
+        metadata.update(refreshed.metadata)
+    return refreshed or mission, False
 
 
 async def _ensure_integration_tests_before_qc(
@@ -568,6 +662,9 @@ async def _finalize_runtime_qc_evaluation(
     target_language: str,
     enforcement_enabled: bool,
 ) -> tuple[Any, bool, dict[str, Any]]:
+    execution["artifact_digest"] = compute_artifact_digest(generated_output)
+    metadata.pop("post_repair_qc_blocked", None)
+    metadata["post_qc_pending"] = True
     raw_tests_after = metadata.get("integration_tests")
     qc_assessment = await generate_rqca_assessment(
         mission_id=mission.mission_id,
@@ -633,7 +730,7 @@ async def _finalize_runtime_qc_evaluation(
     return (
         updated or mission,
         not (blocked or security_blocked or visual_blocked or validation_blocked),
-        runtime_qc_report,
+        metadata["runtime_qc_report"],
     )
 
 

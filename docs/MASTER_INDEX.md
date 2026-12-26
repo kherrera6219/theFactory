@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.26.1
+Document version: 2026.12.26.2
 Last updated: 2026-12-26
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.9.0** · Documentation **2026.12.26.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.9.0** · Documentation **2026.12.26.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -89,7 +89,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
 | TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.3.0 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.3.1 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -159,7 +159,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-06-001 | [Mission Flow v2 - Internals Reference](MISSION_FLOW_V2.md) | 1.0.1 | In Review | Orchestration |
+| TF-06-001 | [Mission Flow v2 - Internals Reference](MISSION_FLOW_V2.md) | 1.0.2 | In Review | Orchestration |
 | TF-06-002 | [Mission Taxonomy](MISSION_TAXONOMY.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-003 | [LogicNode & Refined-IR Reference](LOGICNODE_SCHEMA.md) | 1.0.0 | In Review | Orchestration |
 | TF-06-004 | [Orchestrator Service — `main.py` Reference](ORCHESTRATOR_MAIN.md) | 1.0.0 | In Review | Orchestration |
@@ -242,7 +242,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-003 | [Production Standards References](PRODUCTION_STANDARDS_REFERENCES.md) | 1.0.0 | In Review | Engineering |
 | TF-11-004 | [Diagram Standards](DIAGRAM_STANDARDS.md) | 1.0.0 | In Review | Engineering |
 | TF-11-005 | [Developer onboarding and request trace](engineering-drafts/DEVELOP.md) | 1.0.0 | Draft | Engineering |
-| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.2.0 | In Review | Engineering |
+| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.2.1 | In Review | Engineering |
 | TF-11-007 | [Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0.0 | In Review | Engineering |
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.1.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |

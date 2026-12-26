@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2026.12.26.1
+Document version: 2026.12.26.2
 Last updated: 2026-12-26
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.9.0** · Documentation **2026.12.26.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.9.0** · Documentation **2026.12.26.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.26.2 · Application 2.9.0
+
+Document requirement evidence, post-repair checks, mission ownership and installer selection
+
+- TF-01-005 · 1.3.1 · theFactory
+- TF-06-001 · 1.0.2 · Mission Flow v2 - Internals Reference
+- TF-11-006 · 1.2.1 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
 
 ## 2026.12.26.1 · Application 2.9.0
 

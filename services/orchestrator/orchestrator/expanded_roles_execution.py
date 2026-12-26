@@ -267,19 +267,20 @@ def format_expanded_briefs_for_prompt(mission_context: dict[str, Any] | None) ->
 
 def compute_artifact_digest(generated_output: dict[str, Any] | None) -> str:
     """Compute a deterministic SHA-256 digest over the current artifact bundle."""
-    if not isinstance(generated_output, dict):
-        return hashlib.sha256(b"").hexdigest()
-    raw_files = generated_output.get("files")
-    if isinstance(raw_files, list) and raw_files:
-        norm = sorted(
-            (str(f.get("path") or ""), str(f.get("content") or ""))
-            for f in raw_files
-            if isinstance(f, dict)
-        )
-        payload = json.dumps(norm, sort_keys=True, ensure_ascii=True).encode("utf-8")
-    else:
-        payload = str(generated_output.get("generated_code") or generated_output.get("code") or "").encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
+    output = generated_output if isinstance(generated_output, dict) else {}
+    # Sliced builds keep a path-only manifest. Include the exact executable
+    # bundle as well as inline entries, even for mixed or partially filled lists.
+    files = output.get("files")
+    entries = sorted(
+        (str(f.get("path") or ""), str(f.get("content") or ""))
+        for f in (files if isinstance(files, list) else []) if isinstance(f, dict)
+    )
+    payload = [
+        str(output.get("filename") or ""),
+        str(output.get("generated_code") or output.get("code") or ""),
+        entries,
+    ]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=True).encode()).hexdigest()
 
 
 def _iter_output_files(generated_output: dict[str, Any] | None) -> list[tuple[str, str]]:
@@ -341,90 +342,81 @@ def _split_impl_and_test_corpus(generated_output: dict[str, Any] | None) -> tupl
     return "\n".join(impl_chunks).lower(), "\n".join(test_chunks).lower()
 
 
-def _verdict_status(verdict: str, source: str, digest_prefix: str) -> tuple[str, list[str]]:
-    if verdict == "PASS":
-        return "verified", [f"{source}:{digest_prefix}"]
-    if verdict == "FAIL":
-        return "failed", [f"{source}_fail:{digest_prefix}"]
+def _requirements(*contracts: dict[str, Any]) -> list[str]:
+    """Preserve both sets of user requirements and their exact text."""
+    rows: dict[str, None] = {}
+    for key in ("acceptance_criteria", "functional_requirements"):
+        for contract in contracts:
+            values = contract.get(key)
+            if isinstance(values, list):
+                rows.update((v.strip(), None) for v in values if isinstance(v, str) and v.strip())
+    return list(rows)
+
+
+def _current_assertions(
+    mission_id: str, digest: str, report: dict[str, Any],
+) -> dict[str, list[tuple[str, str]]]:
+    """Use executed oracle outcomes only. Never promote plans or aggregate QC."""
+    results = report.get("vector_results")
+    if not (
+        report.get("verification_basis") == "contract_oracle"
+        and report.get("mission_id") == mission_id
+        and report.get("artifact_digest") == digest
+        and isinstance(results, list)
+        and len(results) == report.get("equivalence_vectors_total")
+    ):
+        return {}
+    assertions: dict[str, list[tuple[str, str]]] = {}
+    for result in results:
+        if not isinstance(result, dict):
+            return {}
+        label = result.get("criterion")
+        vector_id = result.get("vector_id")
+        if not isinstance(label, str) or not isinstance(vector_id, str) or not vector_id.strip():
+            return {}
+        assertions.setdefault(label, []).append((vector_id, str(result.get("outcome"))))
+    return assertions
+
+
+def _runtime_confirmed(rqc: dict[str, Any], digest: str) -> bool:
+    scope = str(rqc.get("verified_scope_detail") or "").strip().lower()
+    assessment = rqc.get("qc_assessment")
+    if isinstance(assessment, dict) and assessment.get("qc_verdict") not in (None, "PASS"):
+        return False
+    return (
+        rqc.get("artifact_digest") == digest
+        and rqc.get("passed") is True
+        and rqc.get("verdict") == "PASS"
+        and not rqc.get("fallback_used")
+        and str(rqc.get("source") or "").strip().lower() not in {"fallback", "dry_run", "advisory"}
+        and not rqc.get("external_deps_stubbed")
+        and not rqc.get("dry_run")
+        and not rqc.get("skipped")
+        and scope not in {"", "dry_run", "static_check", "started_only", "syntax_only", "typecheck_with_external_stubs"}
+    )
+
+
+def _requirement_status(
+    text: str, assertions: list[tuple[str, str]], *, allow_pass: bool,
+    security_verdict: str, visual_verdict: str,
+) -> tuple[str, list[str]]:
+    lower = text.lower()
+    if security_verdict == "FAIL" and any(k in lower for k in ("security", "encrypt", "secret", "auth")):
+        return "failed", ["security_qc_fail"]
+    if visual_verdict == "FAIL" and any(k in lower for k in ("visual", "contrast", "layout")):
+        return "failed", ["visual_qc_fail"]
+    failures = [f"assertion_failed:{key}" for key, outcome in assertions if outcome == "failed"]
+    if failures:
+        return "failed", failures
+    if allow_pass and assertions and all(outcome == "passed" for _, outcome in assertions):
+        return "verified", [f"assertion:{key}" for key, _ in assertions]
     return "unverified", []
 
 
-def _evaluate_single_requirement(
-    req_text: str,
-    *,
-    digest_prefix: str,
-    impl_lower: str,
-    test_lower: str,
-    rqc: dict[str, Any],
-    sqc_verdict: str,
-    vqc_verdict: str,
-) -> tuple[str, float, list[str]]:
-    req_lower = req_text.lower()
-    tokens = list(dict.fromkeys(tok for tok in re.findall(r"[a-z0-9_]{4,}", req_lower) if tok not in _STOPWORDS))
-    matched_impl = [tok for tok in tokens if tok in impl_lower]
-    coverage = (len(matched_impl) / len(tokens)) if tokens else 0.0
-    matched_test = [tok for tok in tokens if tok in test_lower]
-    test_coverage = (len(matched_test) / len(tokens)) if tokens else 0.0
-
-    rqc_passed = bool(rqc.get("passed"))
-    rqc_scope_detail = str(rqc.get("verified_scope_detail") or "").strip().lower()
-    rqc_stubbed = bool(rqc.get("external_deps_stubbed")) or rqc_scope_detail == "typecheck_with_external_stubs"
-    rqc_real_exec = rqc_passed and rqc_scope_detail not in {
-        "dry_run", "started_only", "syntax_only", "typecheck_with_external_stubs",
-    } and not rqc_stubbed
-
-    if any(k in req_lower for k in ("security", "encrypt", "secret", "auth")):
-        status, ev = _verdict_status(sqc_verdict, "security_qc", digest_prefix)
-        return status, coverage, ev
-    if any(k in req_lower for k in ("visual", "contrast", "layout")):
-        status, ev = _verdict_status(vqc_verdict, "visual_qc", digest_prefix)
-        return status, coverage, ev
-    if re.search(r"\b(?:test|tests|testing|soak|pytest|vitest|jest|suite|unit|integration)\b", req_lower):
-        return _evaluate_test_requirement(rqc, rqc_passed, rqc_scope_detail, rqc_stubbed, test_lower, test_coverage, coverage, digest_prefix)
-    if any(k in req_lower for k in ("compile", "typecheck", "tsc", "build")):
-        return _evaluate_build_requirement(rqc, rqc_passed, rqc_stubbed, coverage, digest_prefix)
-    return _evaluate_default_requirement(impl_lower, coverage, rqc_real_exec, rqc_stubbed, digest_prefix)
-
-
-def _evaluate_test_requirement(
-    rqc: dict[str, Any], rqc_passed: bool, rqc_scope_detail: str, rqc_stubbed: bool,
-    test_lower: str, test_coverage: float, coverage: float, digest_prefix: str,
-) -> tuple[str, float, list[str]]:
-    if rqc_passed and rqc_scope_detail == "tests" and not rqc_stubbed and test_lower and test_coverage >= 0.30:
-        return "verified", coverage, [f"runtime_qc_tests:{digest_prefix}", f"test_coverage({test_coverage:.0%}):{digest_prefix}"]
-    if rqc and not rqc_passed:
-        return "failed", coverage, [f"runtime_qc_fail:{digest_prefix}"]
-    ev: list[str] = []
-    if rqc_passed and rqc_scope_detail != "tests":
-        ev.append(f"insufficient_scope({rqc_scope_detail or 'unknown'}):{digest_prefix}")
-    if test_lower:
-        ev.append(f"test_coverage({test_coverage:.0%}):{digest_prefix}")
-    return "unverified", coverage, ev
-
-
-def _evaluate_build_requirement(
-    rqc: dict[str, Any], rqc_passed: bool, rqc_stubbed: bool, coverage: float, digest_prefix: str,
-) -> tuple[str, float, list[str]]:
-    if rqc_passed and not rqc_stubbed:
-        return "verified", coverage, [f"runtime_qc:{digest_prefix}"]
-    if rqc_stubbed:
-        return "unverified", coverage, [f"typecheck_with_external_stubs:{digest_prefix}"]
-    if rqc and not rqc_passed:
-        return "failed", coverage, [f"runtime_qc_fail:{digest_prefix}"]
-    return "unverified", coverage, []
-
-
-def _evaluate_default_requirement(
-    impl_lower: str, coverage: float, rqc_real_exec: bool, rqc_stubbed: bool, digest_prefix: str,
-) -> tuple[str, float, list[str]]:
-    if impl_lower and coverage >= 0.45 and rqc_real_exec:
-        return "verified", coverage, [f"impl_coverage({coverage:.0%}):{digest_prefix}", f"runtime_qc:{digest_prefix}"]
-    if impl_lower and coverage >= 0.45:
-        ev = [f"impl_coverage({coverage:.0%}):{digest_prefix}"]
-        if rqc_stubbed:
-            ev.append(f"typecheck_with_external_stubs:{digest_prefix}")
-        return "unverified", coverage, ev
-    return "unverified", coverage, []
+def _implementation_overlap(text: str, impl_lower: str) -> float:
+    # An advisory search hint for the reviewer. No verdict depends on it.
+    words = set(re.findall(r"[a-z0-9_]{4,}", text.lower())).difference(_STOPWORDS)
+    return sum(word in impl_lower for word in words) / len(words) if words else 0.0
 
 
 def run_independent_requirement_validation(
@@ -437,6 +429,7 @@ def run_independent_requirement_validation(
     security_qc_report: dict[str, Any] | None = None,
     visual_qc_report: dict[str, Any] | None = None,
     previous_validation: dict[str, Any] | None = None,
+    behavioural_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build AGENT-60-VALIDATOR's digest-bound requirement-to-evidence matrix."""
     digest = compute_artifact_digest(generated_output)
@@ -448,10 +441,7 @@ def run_independent_requirement_validation(
 
     fc = feature_contract if isinstance(feature_contract, dict) else {}
     mc = mission_contract if isinstance(mission_contract, dict) else {}
-    reqs_raw = list(fc.get("acceptance_criteria") or mc.get("acceptance_criteria") or [])
-    if not reqs_raw:
-        reqs_raw = list(fc.get("functional_requirements") or mc.get("functional_requirements") or [])
-    reqs_clean = [str(req or "").strip() for req in reqs_raw if str(req or "").strip()]
+    reqs_clean = _requirements(fc, mc)
     if not reqs_clean:
         return {
             "schema_version": "requirement_validation_report.v1",
@@ -470,26 +460,29 @@ def run_independent_requirement_validation(
             "validated_at": datetime.now(UTC).isoformat(),
         }
 
-    impl_lower, test_lower = _split_impl_and_test_corpus(generated_output)
+    impl_lower, _ = _split_impl_and_test_corpus(generated_output)
     rqc = runtime_qc_report if isinstance(runtime_qc_report, dict) else {}
     sqc_verdict = str((security_qc_report or {}).get("verdict") or "").upper()
     vqc_verdict = str((visual_qc_report or {}).get("verdict") or "").upper()
 
+    behavioural = behavioural_report or {}
+    assertions = _current_assertions(mission_id, digest, behavioural)
+    allow_pass = behavioural.get("status") == "passed" and _runtime_confirmed(rqc, digest)
     matrix: list[dict[str, Any]] = []
     unverified_mandatory: list[str] = []
     for idx, req_text in enumerate(reqs_clean, start=1):
-        status, coverage, evidence_sources = _evaluate_single_requirement(
-            req_text, digest_prefix=digest[:12], impl_lower=impl_lower, test_lower=test_lower,
-            rqc=rqc, sqc_verdict=sqc_verdict, vqc_verdict=vqc_verdict,
+        status, evidence_sources = _requirement_status(
+            req_text, assertions.get(req_text, []), allow_pass=allow_pass,
+            security_verdict=sqc_verdict, visual_verdict=vqc_verdict,
         )
         if status != "verified":
             unverified_mandatory.append(req_text)
         matrix.append(
             {
                 "id": f"REQ-{idx:02d}",
-                "requirement": req_text[:280],
+                "requirement": req_text,
                 "status": status,
-                "keyword_coverage": round(coverage, 2),
+                "keyword_coverage": round(_implementation_overlap(req_text, impl_lower), 2),
                 "evidence_sources": evidence_sources,
                 "artifact_digest": digest,
             }
@@ -702,6 +695,7 @@ def run_postbuild_verification_roles(
             security_qc_report=_opt_dict(metadata, "security_qc_report"),
             visual_qc_report=_opt_dict(metadata, "visual_qc_report"),
             previous_validation=_opt_dict(metadata, "requirement_validation_report"),
+            behavioural_report=_opt_dict(_opt_dict(metadata, "equivalence_report") or {}, "behavioural"),
         ),
     }
     return {rid: builders[rid]() for rid in builders if rid in selected}

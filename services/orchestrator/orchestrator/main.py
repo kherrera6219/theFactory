@@ -214,7 +214,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         LOGGER.warning("prompt asset loading failed at startup", exc_info=True)
 
-    app.state.lifecycle_recovery_task = asyncio.create_task(lifecycle_recovery_loop(app))
+    app.state.lifecycle_recovery_task = asyncio.create_task(lifecycle_recovery_loop(app, monitor=True))
     app.state.self_heal_task = asyncio.create_task(runtime_self_heal_loop(app))
     app.state.agent_heartbeat_task = asyncio.create_task(agent_heartbeat_loop(app))
     app.state.knowledge_refresh_task = asyncio.create_task(knowledge_lake_refresh_loop(app))
