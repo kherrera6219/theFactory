@@ -1,0 +1,63 @@
+# pgBackRest PostgreSQL Point-in-Time Recovery (PITR) configuration template.
+#
+# Copy to /etc/pgbackrest/pgbackrest.conf inside a secured host/secret mount
+# and replace every CHANGE_ME placeholder. Do NOT commit real credentials.
+#
+# Aligned with deploy/postgres/postgresql.conf (wal_level = replica).
+# To enable continuous WAL archiving in PostgreSQL, add the following to your
+# production postgresql.conf override (or ALTER SYSTEM):
+#
+#   wal_level = replica
+#   archive_mode = on
+#   archive_timeout = 60s
+#   archive_command = 'pgbackrest --stanza=thefactory archive-push %p'
+#
+# For recovery / PITR:
+#   pgbackrest --stanza=thefactory --type=time "--target=YYYY-MM-DD HH:MM:SS+00" \
+#     --target-action=promote restore
+#   # Or configure postgresql.conf recovery settings:
+#   restore_command = 'pgbackrest --stanza=thefactory archive-get %f %p'
+#   recovery_target_time = 'YYYY-MM-DD HH:MM:SS+00'
+#   recovery_target_action = 'promote'
+#
+# Initial stanza bootstrap & verification:
+#   pgbackrest --stanza=thefactory stanza-create
+#   pgbackrest --stanza=thefactory check
+#   pgbackrest --stanza=thefactory --type=full backup
+#   python scripts/run_dr_drill.py --postgres-url "$POSTGRES_URL" --json
+
+[global]
+repo1-type=s3
+repo1-path=/postgres-pitr
+repo1-s3-bucket=CHANGE_ME_bucket_name
+repo1-s3-endpoint=CHANGE_ME_object_store_host:9000
+repo1-s3-region=us-east-1
+repo1-s3-uri-style=path
+repo1-s3-key=CHANGE_ME_ACCESS_KEY_ID
+repo1-s3-key-type=shared
+repo1-s3-key-secret=CHANGE_ME_SECRET_ACCESS_KEY
+repo1-s3-verify-tls=y
+repo1-s3-ca-file=/run/postgres-certs/ca.crt
+
+# Compression and 14-full retention policy
+compress-type=zst
+compress-level=3
+repo1-retention-full=14
+repo1-retention-archive-type=full
+
+# Client-side encryption (replace via secret manager)
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass=CHANGE_ME_BACKUP_CIPHER_PASSPHRASE
+
+# Operational safeguards
+archive-async=y
+process-max=2
+start-fast=y
+log-level-console=info
+log-level-file=detail
+
+[thefactory]
+pg1-path=/var/lib/postgresql/data
+pg1-port=5432
+pg1-user=${POSTGRES_USER}
+pg1-socket-path=/var/run/postgresql

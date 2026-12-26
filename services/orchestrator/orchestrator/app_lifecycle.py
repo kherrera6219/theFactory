@@ -5,12 +5,14 @@ import logging
 import os
 import socket
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+
+from shared_runtime.distributed_lock import LeaseHandle, acquire_distributed_lease
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
 from .data_plane_metrics import observe_optional_adapter_mirror_write
@@ -269,6 +271,55 @@ def langgraph_runtime_payload(app: FastAPI) -> dict[str, Any]:
     }
 
 
+def _replica_owner_id() -> str:
+    return (
+        os.getenv("ORCHESTRATOR_INSTANCE_ID", "").strip()
+        or f"{socket.gethostname()}:{os.getpid()}"
+    )
+
+
+@asynccontextmanager
+async def acquire_lifecycle_recovery_lease(
+    app: FastAPI,
+    *,
+    lock_name: str = "lifecycle-recovery",
+    owner_id: str | None = None,
+    ttl_seconds: int = 30,
+) -> AsyncIterator[LeaseHandle]:
+    """Acquire the leader lease protecting orchestrator recovery/maintenance sweeps."""
+    resolved_owner = owner_id or _replica_owner_id()
+    async with acquire_distributed_lease(
+        getattr(app.state, "redis", None),
+        lock_name,
+        owner_id=resolved_owner,
+        ttl_seconds=ttl_seconds,
+    ) as lease:
+        yield lease
+
+
+async def run_lifecycle_recovery_sweep(
+    app: FastAPI,
+    sweep_fn: Callable[[FastAPI], Awaitable[bool]],
+    *,
+    ttl_seconds: int = 30,
+    owner_id: str | None = None,
+) -> bool:
+    """Run a lifecycle recovery sweep only when this replica holds the leader lease."""
+    async with acquire_lifecycle_recovery_lease(
+        app,
+        lock_name="lifecycle-recovery",
+        owner_id=owner_id,
+        ttl_seconds=ttl_seconds,
+    ) as lease:
+        if not lease.acquired:
+            LOGGER.info(
+                "skipping lifecycle recovery sweep; leader lease not acquired (mode=%s)",
+                lease.mode,
+            )
+            return False
+        return await sweep_fn(app)
+
+
 async def knowledge_pack_worker_loop(app: FastAPI) -> None:
     """Periodically drain queued and retryable Knowledge Lake mirror jobs."""
     from .knowledge_pack_service import PostgresKnowledgePackStore  # noqa: PLC0415
@@ -284,18 +335,30 @@ async def knowledge_pack_worker_loop(app: FastAPI) -> None:
             await asyncio.sleep(interval)
             if not getattr(settings, "knowledge_packs_enabled", True):
                 continue
-            _, db_ready = await ensure_runtime_ready(app)
-            if not db_ready:
-                continue
-            stats = await asyncio.to_thread(
-                process_pending_jobs,
-                PostgresKnowledgePackStore(),
-                settings=settings,
-                limit=25,
-                worker_id="orchestrator-bg-worker",
-            )
-            if stats.get("processed", 0) > 0:
-                LOGGER.info("knowledge_pack_worker_loop processed batch: %s", stats)
+            async with acquire_distributed_lease(
+                getattr(app.state, "redis", None),
+                "knowledge-pack-worker",
+                owner_id=_replica_owner_id(),
+                ttl_seconds=30,
+            ) as lease:
+                if not lease.acquired:
+                    LOGGER.debug(
+                        "skipping knowledge_pack_worker_loop sweep; lease held elsewhere (mode=%s)",
+                        lease.mode,
+                    )
+                    continue
+                _, db_ready = await ensure_runtime_ready(app)
+                if not db_ready:
+                    continue
+                stats = await asyncio.to_thread(
+                    process_pending_jobs,
+                    PostgresKnowledgePackStore(),
+                    settings=settings,
+                    limit=25,
+                    worker_id="orchestrator-bg-worker",
+                )
+                if stats.get("processed", 0) > 0:
+                    LOGGER.info("knowledge_pack_worker_loop processed batch: %s", stats)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -312,19 +375,33 @@ async def knowledge_lake_refresh_loop(app: FastAPI) -> None:
             interval = getattr(settings, "knowledge_refresh_interval_seconds", 3600)
             await asyncio.sleep(interval)
 
-            _, db_ready = await ensure_runtime_ready(app)
-            if not db_ready:
-                continue
+            async with acquire_distributed_lease(
+                getattr(app.state, "redis", None),
+                "knowledge-lake-refresh",
+                owner_id=_replica_owner_id(),
+                ttl_seconds=30,
+            ) as lease:
+                if not lease.acquired:
+                    LOGGER.debug(
+                        "skipping knowledge_lake_refresh_loop sweep; lease held elsewhere (mode=%s)",
+                        lease.mode,
+                    )
+                    continue
+                _, db_ready = await ensure_runtime_ready(app)
+                if not db_ready:
+                    continue
 
-            LOGGER.info("Starting background auto-refresh for knowledge lake bootstrap documents.")
-            await run_fetch_phase(
-                mission_id=_KNOWLEDGE_LAKE_ID,
-                required_languages=list(SUPPORTED_LANGUAGES),
-                settings=settings,
-            )
-            LOGGER.info(
-                "Background auto-refresh for knowledge lake bootstrap documents completed."
-            )
+                LOGGER.info(
+                    "Starting background auto-refresh for knowledge lake bootstrap documents."
+                )
+                await run_fetch_phase(
+                    mission_id=_KNOWLEDGE_LAKE_ID,
+                    required_languages=list(SUPPORTED_LANGUAGES),
+                    settings=settings,
+                )
+                LOGGER.info(
+                    "Background auto-refresh for knowledge lake bootstrap documents completed."
+                )
         except asyncio.CancelledError:
             raise
         except Exception:

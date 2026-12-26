@@ -1,6 +1,8 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { NextResponse } from "next/server";
+
+import { getKey, isSharedRedisConfigured, setExKey } from "./shared-state-store";
 
 export const OPERATOR_SESSION_COOKIE_NAME = "mission-control-operator-session";
 export const DESKTOP_AUTH_HEADER = "x-desktop-auth";
@@ -71,6 +73,53 @@ export function isOperatorSessionRevoked(sid: string, nowMs = Date.now()): boole
     revokedSessionSids.delete(sid);
     return false;
   }
+  return true;
+}
+
+function revokedSidSharedKey(sid: string): string {
+  const digest = createHash("sha256").update(sid, "utf8").digest("hex");
+  return `mc:revoked:sid:${digest}`;
+}
+
+export async function revokeOperatorSessionSidAsync(
+  sid: string,
+  expEpochSec: number,
+  nowMs = Date.now(),
+): Promise<void> {
+  if (!sid || !Number.isFinite(expEpochSec)) {
+    return;
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  const ttlSec = Math.floor(expEpochSec - nowSec);
+  if (ttlSec <= 0) {
+    return;
+  }
+  revokeOperatorSessionSid(sid, expEpochSec, nowMs);
+  await setExKey(revokedSidSharedKey(sid), String(Math.floor(expEpochSec)), ttlSec);
+}
+
+export async function isOperatorSessionRevokedAsync(
+  sid: string,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  if (!sid) {
+    return false;
+  }
+  if (isOperatorSessionRevoked(sid, nowMs)) {
+    return true;
+  }
+  if (!isSharedRedisConfigured()) {
+    return false;
+  }
+  const stored = await getKey(revokedSidSharedKey(sid));
+  if (stored === null) {
+    return false;
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  const parsedExp = Number.parseInt(stored, 10);
+  const cacheExpSec =
+    Number.isFinite(parsedExp) && parsedExp > nowSec ? parsedExp : nowSec + 60;
+  revokeOperatorSessionSid(sid, cacheExpSec, nowMs);
   return true;
 }
 

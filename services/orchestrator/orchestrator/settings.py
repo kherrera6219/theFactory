@@ -157,6 +157,9 @@ class Settings:
     event_driven_control_plane_enabled: bool = False
     db_pool_min_size: int = 2
     db_pool_max_size: int = 10
+    postgres_read_url: str = ""
+    db_read_pool_min_size: int = 1
+    db_read_pool_max_size: int = 10
     # Direct-to-Postgres URL used only for schema migrations, which take a
     # session-level advisory lock and so cannot run through PgBouncer's
     # transaction pooling. Empty falls back to ``postgres_url`` (see the
@@ -355,6 +358,9 @@ def load_settings() -> Settings:
         migration_postgres_url_override=os.getenv("MIGRATION_POSTGRES_URL", "").strip(),
         db_pool_min_size=max(0, int(os.getenv("DB_POOL_MIN_SIZE", "2"))),
         db_pool_max_size=max(1, int(os.getenv("DB_POOL_MAX_SIZE", "10"))),
+        postgres_read_url=os.getenv("POSTGRES_READ_URL", "").strip(),
+        db_read_pool_min_size=max(0, int(os.getenv("DB_READ_POOL_MIN_SIZE", "1"))),
+        db_read_pool_max_size=max(1, int(os.getenv("DB_READ_POOL_MAX_SIZE", "10"))),
         audit_retention_days=max(1, int(os.getenv("AUDIT_RETENTION_DAYS", "90"))),
         qdrant_url=os.getenv("QDRANT_URL", "http://qdrant:6333"),
         qdrant_api_key=os.getenv("QDRANT_API_KEY", ""),

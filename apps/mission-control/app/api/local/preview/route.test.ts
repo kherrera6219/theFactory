@@ -6,8 +6,15 @@ import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { clearLocalSharedStateForTest, setExKey } from "../../../lib/server/shared-state-store";
 import { evaluateRequest } from "../../../lib/server/request-origin-guard";
-import { clearAllPreviewSessionsForTest } from "../_lib/preview-sessions";
+import {
+  clearAllPreviewSessionsForTest,
+  deletePreviewSessionFromSharedStore,
+  lookupPreviewSessionFromSharedStore,
+  startPreviewSession,
+  syncPreviewSessionToSharedStore,
+} from "../_lib/preview-sessions";
 import { DELETE, GET as GET_SESSION, POST } from "./route";
 import { GET as GET_ASSET } from "./[token]/[missionId]/[[...asset]]/route";
 
@@ -35,6 +42,7 @@ describe("local preview session API & asset serving", () => {
 
   afterEach(() => {
     clearAllPreviewSessionsForTest();
+    clearLocalSharedStateForTest();
     if (prevOutputRoot === undefined) delete process.env.MISSION_OUTPUT_ROOT;
     else process.env.MISSION_OUTPUT_ROOT = prevOutputRoot;
     if (prevBypass === undefined) delete process.env.OPERATOR_SESSION_BYPASS;
@@ -211,5 +219,43 @@ describe("local preview session API & asset serving", () => {
     expect(
       evaluateRequest({ method: "GET", pathname: "/api/vault", headers }, env).ok,
     ).toBe(false);
+  });
+
+  it("syncs, reads, and deletes non-sensitive preview session metadata via shared store", async () => {
+    const session = startPreviewSession(missionId);
+    expect(session).not.toBeNull();
+
+    // Sync succeeds and stores metadata without token or serveRoot
+    expect(await syncPreviewSessionToSharedStore(session!)).toBe(true);
+    const loaded = await lookupPreviewSessionFromSharedStore(session!.token);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.sessionId).toBe(session!.sessionId);
+    expect(loaded?.missionId).toBe(missionId);
+    expect(loaded?.mode).toBe("web");
+    expect("token" in (loaded as Record<string, unknown>)).toBe(false);
+    expect("serveRoot" in (loaded as Record<string, unknown>)).toBe(false);
+
+    // Invalid token or expired session rejected
+    expect(await syncPreviewSessionToSharedStore({ ...session!, token: "bad-token" })).toBe(false);
+    expect(await syncPreviewSessionToSharedStore({ ...session!, expiresAt: Date.now() - 1000 })).toBe(false);
+    expect(await lookupPreviewSessionFromSharedStore("bad-token")).toBeNull();
+
+    // Malformed / expired JSON in shared store rejected
+    const badToken = "b".repeat(64);
+    await setExKey(`mc:preview:${badToken}`, "{not-json", 60);
+    expect(await lookupPreviewSessionFromSharedStore(badToken)).toBeNull();
+
+    const expiredToken = "c".repeat(64);
+    await setExKey(
+      `mc:preview:${expiredToken}`,
+      JSON.stringify({ sessionId: "prev-x", missionId, mode: "web", expiresAt: Date.now() - 10 }),
+      60,
+    );
+    expect(await lookupPreviewSessionFromSharedStore(expiredToken)).toBeNull();
+
+    // Delete removes metadata
+    await deletePreviewSessionFromSharedStore("bad-token");
+    await deletePreviewSessionFromSharedStore(session!.token);
+    expect(await lookupPreviewSessionFromSharedStore(session!.token)).toBeNull();
   });
 });

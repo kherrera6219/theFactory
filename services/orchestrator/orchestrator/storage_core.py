@@ -31,6 +31,7 @@ from .settings import Settings
 logger = logging.getLogger(__name__)
 
 _pool: ConnectionPool | None = None
+_read_pool: ConnectionPool | None = None
 _pool_lock = threading.Lock()
 
 
@@ -115,13 +116,31 @@ def _pool_connection_kwargs() -> dict[str, Any]:
     return kwargs
 
 
-def init_connection_pool(settings: Settings) -> ConnectionPool:
-    """Initialize the module-level connection pool (thread-safe, idempotent).
+def _distinct_read_replica_url(settings: Settings) -> str:
+    """Return stripped ``postgres_read_url`` when configured and distinct from primary."""
+    read_url = str(getattr(settings, "postgres_read_url", "") or "").strip()
+    primary_url = str(getattr(settings, "postgres_url", "") or "").strip()
+    if not read_url or read_url == primary_url:
+        return ""
+    return read_url
 
-    Connections are configured with ``autocommit=True`` to preserve the
-    transaction semantics of the previous per-call ``db_connect`` behavior.
+
+def _configure_pool_connection(conn: Any) -> None:
+    conn.autocommit = True
+    # Disable server-side prepared statements so the pool is safe behind
+    # PgBouncer transaction pooling (connections are reassigned between
+    # transactions and named prepared statements would not persist).
+    conn.prepare_threshold = None
+
+
+def init_connection_pool(settings: Settings) -> ConnectionPool:
+    """Initialize the module-level connection pool (and optional read replica pool).
+
+    Thread-safe and idempotent. Connections are configured with ``autocommit=True``
+    to preserve the transaction semantics of the previous per-call ``db_connect``
+    behavior.
     """
-    global _pool
+    global _pool, _read_pool
     if _pool is not None:
         return _pool
     with _pool_lock:
@@ -130,38 +149,51 @@ def init_connection_pool(settings: Settings) -> ConnectionPool:
         if ConnectionPool is None:
             raise RuntimeError("psycopg-pool dependency is not installed")
 
-        def _configure(conn: Any) -> None:
-            conn.autocommit = True
-            # Disable server-side prepared statements so the pool is safe behind
-            # PgBouncer transaction pooling (connections are reassigned between
-            # transactions and named prepared statements would not persist).
-            conn.prepare_threshold = None
-
+        pool_kwargs = _pool_connection_kwargs()
         _pool = ConnectionPool(
             conninfo=settings.postgres_url,
             min_size=settings.db_pool_min_size,
             max_size=settings.db_pool_max_size,
             max_waiting=20,
             timeout=30,
-            kwargs=_pool_connection_kwargs(),
-            configure=_configure,
+            kwargs=pool_kwargs,
+            configure=_configure_pool_connection,
             open=True,
         )
+        read_url = _distinct_read_replica_url(settings)
+        if read_url and _read_pool is None:
+            _read_pool = ConnectionPool(
+                conninfo=read_url,
+                min_size=int(getattr(settings, "db_read_pool_min_size", 1)),
+                max_size=int(getattr(settings, "db_read_pool_max_size", 10)),
+                max_waiting=20,
+                timeout=30,
+                kwargs=pool_kwargs,
+                configure=_configure_pool_connection,
+                open=True,
+            )
         return _pool
 
 
 def close_connection_pool() -> None:
-    """Close the module-level connection pool, if open."""
-    global _pool
+    """Close the module-level read-replica and primary connection pools, if open."""
+    global _pool, _read_pool
     with _pool_lock:
-        if _pool is not None:
-            _pool.close()
-            _pool = None
+        read_pool = _read_pool
+        primary_pool = _pool
+        _read_pool = None
+        _pool = None
+        try:
+            if read_pool is not None:
+                read_pool.close()
+        finally:
+            if primary_pool is not None:
+                primary_pool.close()
 
 
 @contextmanager
 def get_connection() -> Iterator[Any]:
-    """Borrow a connection from the pool for the duration of the block.
+    """Borrow a connection from the primary pool for the duration of the block.
 
     The connection is returned to the pool on block exit. Raises if the pool
     has not been initialized via ``init_connection_pool``.
@@ -171,6 +203,18 @@ def get_connection() -> Iterator[Any]:
             "connection pool is not initialized; call init_connection_pool() first"
         )
     with _pool.connection() as conn:
+        yield conn
+
+
+@contextmanager
+def get_read_connection() -> Iterator[Any]:
+    """Borrow a connection from the read-replica pool when open, else primary."""
+    pool = _read_pool
+    if pool is not None:
+        with pool.connection() as conn:
+            yield conn
+        return
+    with get_connection() as conn:
         yield conn
 
 
@@ -275,21 +319,38 @@ _DIAGNOSTIC_TABLES: tuple[str, ...] = (
 _EXACT_COUNT_THRESHOLD = 200_000
 
 
+def _extract_pool_stats(pool: Any, label: str) -> dict[str, int]:
+    if pool is None or not hasattr(pool, "get_stats") or not callable(pool.get_stats):
+        return {}
+    try:
+        stats = pool.get_stats()
+        if isinstance(stats, dict):
+            return {
+                "pool_size": int(stats.get("pool_size", 0)),
+                "pool_available": int(stats.get("pool_available", 0)),
+                "requests_waiting": int(stats.get("requests_waiting", 0)),
+            }
+    except Exception as exc:
+        logger.debug("failed to read %s db pool stats: %s", label, exc)
+    return {}
+
+
 def _read_pool_info(settings: Settings) -> dict[str, Any]:
     pool_info: dict[str, Any] = {
         "initialized": _pool is not None,
         "min_size": int(getattr(settings, "db_pool_min_size", 2)),
         "max_size": int(getattr(settings, "db_pool_max_size", 10)),
+        "read_replica_configured": bool(_distinct_read_replica_url(settings)),
     }
-    if _pool is not None and hasattr(_pool, "get_stats") and callable(_pool.get_stats):
-        try:
-            stats = _pool.get_stats()
-            if isinstance(stats, dict):
-                pool_info["pool_size"] = int(stats.get("pool_size", 0))
-                pool_info["pool_available"] = int(stats.get("pool_available", 0))
-                pool_info["requests_waiting"] = int(stats.get("requests_waiting", 0))
-        except Exception as exc:
-            logger.debug("failed to read db pool stats: %s", exc)
+    pool_info.update(_extract_pool_stats(_pool, "primary"))
+    if _read_pool is not None:
+        read_info: dict[str, Any] = {
+            "initialized": True,
+            "min_size": int(getattr(settings, "db_read_pool_min_size", 1)),
+            "max_size": int(getattr(settings, "db_read_pool_max_size", 10)),
+        }
+        read_info.update(_extract_pool_stats(_read_pool, "read"))
+        pool_info["read_pool"] = read_info
     return pool_info
 
 
@@ -309,7 +370,7 @@ def _query_table_diagnostics(
 ) -> tuple[str, int, dict[str, int]]:
     table_counts: dict[str, int] = {name: 0 for name in _DIAGNOSTIC_TABLES}
     try:
-        with get_connection() as conn:
+        with get_read_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """

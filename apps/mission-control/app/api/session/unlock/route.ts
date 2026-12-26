@@ -9,13 +9,24 @@ import {
   verifyOperatorAdminKey,
 } from "../../../lib/server/operator-session";
 import { parseJsonObject } from "../../../lib/server/request-validation";
+import {
+  deleteKey,
+  getKey,
+  incrWindowCounter,
+  isSharedRedisConfigured,
+} from "../../../lib/server/shared-state-store";
 import { getConfiguredTotpSecret, isMfaRequired, verifyTotpCode } from "../../../lib/server/totp";
 
 export const runtime = "nodejs";
 
 const RATE_LIMIT_MAX_FAILURES = 10;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
+const RATE_LIMIT_WINDOW_SEC = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
 const RATE_LIMIT_MAX_TRACKED_IPS = 10_000;
+
+function sharedUnlockFailKey(ip: string): string {
+  return `mc:unlock:fail:${ip}`;
+}
 
 const failedAttemptsByIp = new Map<string, number[]>();
 
@@ -87,6 +98,33 @@ function clearFailedAttempts(ip: string): void {
   failedAttemptsByIp.delete(ip);
 }
 
+function tooManyAttemptsResponse(retryAfterSec: number): NextResponse {
+  return NextResponse.json(
+    { detail: "Too many failed unlock attempts. Please wait and try again." },
+    {
+      status: 429,
+      headers: { "Retry-After": String(retryAfterSec) },
+    },
+  );
+}
+
+async function recordFailureAndCheckSharedLimit(
+  clientIp: string,
+  nowMs: number,
+  sharedEnabled: boolean,
+): Promise<NextResponse | null> {
+  recordFailedAttempt(clientIp, nowMs);
+  if (!sharedEnabled) {
+    return null;
+  }
+  const counter = await incrWindowCounter(
+    sharedUnlockFailKey(clientIp),
+    RATE_LIMIT_WINDOW_SEC,
+    RATE_LIMIT_MAX_FAILURES,
+  );
+  return counter.limited ? tooManyAttemptsResponse(counter.retryAfterSec) : null;
+}
+
 export async function POST(request: Request) {
   // Dev bypass — auto-issue a session without requiring an admin key.
   if (isOperatorSessionBypassed()) {
@@ -113,15 +151,17 @@ export async function POST(request: Request) {
 
   const clientIp = extractClientIp(request);
   const nowMs = Date.now();
+  const sharedEnabled = isSharedRedisConfigured();
   const retryAfter = getRetryAfterSeconds(clientIp, nowMs);
   if (retryAfter !== null) {
-    return NextResponse.json(
-      { detail: "Too many failed unlock attempts. Please wait and try again." },
-      {
-        status: 429,
-        headers: { "Retry-After": String(retryAfter) },
-      },
-    );
+    return tooManyAttemptsResponse(retryAfter);
+  }
+  if (sharedEnabled) {
+    const sharedCountRaw = await getKey(sharedUnlockFailKey(clientIp));
+    const sharedCount = sharedCountRaw ? Number.parseInt(sharedCountRaw, 10) : 0;
+    if (Number.isFinite(sharedCount) && sharedCount >= RATE_LIMIT_MAX_FAILURES) {
+      return tooManyAttemptsResponse(RATE_LIMIT_WINDOW_SEC);
+    }
   }
 
   const payload = await parseJsonObject(request);
@@ -131,14 +171,16 @@ export async function POST(request: Request) {
 
   const adminKey = typeof payload.admin_key === "string" ? payload.admin_key : undefined;
   if (!verifyOperatorAdminKey(adminKey)) {
-    recordFailedAttempt(clientIp, nowMs);
+    const limited = await recordFailureAndCheckSharedLimit(clientIp, nowMs, sharedEnabled);
+    if (limited) return limited;
     return NextResponse.json({ detail: "Invalid operator admin key." }, { status: 401 });
   }
 
   if (isMfaRequired()) {
     const totpCode = typeof payload.totp_code === "string" ? payload.totp_code : "";
     if (!verifyTotpCode(getConfiguredTotpSecret(), totpCode, { timestampMs: nowMs })) {
-      recordFailedAttempt(clientIp, nowMs);
+      const limited = await recordFailureAndCheckSharedLimit(clientIp, nowMs, sharedEnabled);
+      if (limited) return limited;
       return NextResponse.json(
         { detail: "Valid MFA verification code is required.", mfa_required: true },
         { status: 401 },
@@ -147,6 +189,9 @@ export async function POST(request: Request) {
   }
 
   clearFailedAttempts(clientIp);
+  if (sharedEnabled) {
+    await deleteKey(sharedUnlockFailKey(clientIp));
+  }
   const response = NextResponse.json({
     authenticated: true,
     ttl_seconds: getOperatorSessionTtlSeconds(),

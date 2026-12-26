@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import storage_core
 from .agent_scaling import (
     PartitionResult as ScalingPartitionResult,
 )
@@ -30,9 +31,17 @@ from .storage_core import (
     _json_to_dict,
     _to_datetime,
     get_connection,
+    get_read_connection,
     psycopg,
     safe_pg_json_dumps,
 )
+
+
+def _read_conn() -> Any:
+    """Route read-only list/analytics queries to the read replica when open."""
+    if storage_core._read_pool is not None:
+        return get_read_connection()
+    return get_connection()
 
 FETCH_MISSION_SQL = """
     SELECT
@@ -427,7 +436,7 @@ def scrub_mission_vaults(settings: Settings, mission_ids: list[str]) -> int:
 
 def list_missions(settings: Settings, limit: int) -> list[MissionRecord]:
     """List recent missions ordered by creation time."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(LIST_MISSIONS_SQL, (limit,))
             rows = cur.fetchall()
@@ -445,7 +454,7 @@ def list_missions_in_states(
     if not normalized_states:
         return []
 
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(LIST_MISSIONS_IN_STATES_SQL, (normalized_states, max(1, int(limit))))
             rows = cur.fetchall()
@@ -513,7 +522,7 @@ def insert_mission_event(
 
 def list_mission_events(settings: Settings, mission_id: str, limit: int) -> list[MissionEvent]:
     """List recent lifecycle events for one mission."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -544,7 +553,7 @@ def list_mission_events(settings: Settings, mission_id: str, limit: int) -> list
 
 def list_recent_mission_events(settings: Settings, limit: int) -> list[MissionEvent]:
     """List recent lifecycle events across missions."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -612,7 +621,7 @@ def transition_mission_state(
 
 def count_missions(settings: Settings) -> int:
     """Return the total number of persisted missions."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM missions")
             row = cur.fetchone()
@@ -621,7 +630,7 @@ def count_missions(settings: Settings) -> int:
 
 def mission_state_counts(settings: Settings) -> dict[str, int]:
     """Return mission counts grouped by state, excluding internal system missions."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -639,7 +648,7 @@ def mission_state_counts(settings: Settings) -> dict[str, int]:
 
 def list_completion_blocked_mission_ids(settings: Settings, limit: int = 200) -> list[str]:
     """Return non-terminal missions whose last chain event is a completion block."""
-    with get_connection() as conn:
+    with _read_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """

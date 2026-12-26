@@ -81,3 +81,8 @@ AUTH_FAILURES_TOTAL = get_or_create_counter(
     # reason = invalid_key | expired_token | insufficient_role | missing_auth
     ("reason", "route_prefix"),
 )
+RATE_LIMITER_FALLBACK_TOTAL = get_or_create_counter(
+    "api_gateway_rate_limiter_fallback_total",
+    "Total requests evaluated by the in-memory fallback rate limiter when Redis is unavailable",
+    ("bucket",),
+)

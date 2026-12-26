@@ -1,5 +1,8 @@
+import net from "node:net";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { clearLocalSharedStateForTest } from "../../../lib/server/shared-state-store";
 import { clearUsedTotpSteps, generateTotpCode } from "../../../lib/server/totp";
 import { POST } from "./route";
 
@@ -46,7 +49,9 @@ describe("session unlock rate limiting", () => {
   afterEach(() => {
     vi.useRealTimers();
     clearUsedTotpSteps();
+    clearLocalSharedStateForTest();
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
+    delete process.env.MISSION_CONTROL_REDIS_URL;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
     delete process.env.MISSION_CONTROL_TOTP_SECRET;
   });
@@ -147,5 +152,88 @@ describe("session unlock rate limiting", () => {
       expect((await POST(unlockRequest(ip, "correct-admin-key", "000000"))).status).toBe(401);
     }
     expect((await POST(unlockRequest(ip, "correct-admin-key", "000000"))).status).toBe(429);
+  });
+
+  it("enforces shared Redis unlock failure limits and clears counter on success", async () => {
+    const store = new Map<string, string>();
+    const server = net.createServer((socket) => {
+      let buf = Buffer.alloc(0);
+      socket.on("data", (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length > 0 && buf[0] === 0x2a) {
+          const headerEnd = buf.indexOf("\r\n");
+          if (headerEnd === -1) break;
+          const count = Number.parseInt(buf.toString("utf8", 1, headerEnd), 10);
+          let cursor = headerEnd + 2;
+          const args: string[] = [];
+          let complete = true;
+          for (let i = 0; i < count; i++) {
+            const lenEnd = buf.indexOf("\r\n", cursor + 1);
+            if (lenEnd === -1) {
+              complete = false;
+              break;
+            }
+            const len = Number.parseInt(buf.toString("utf8", cursor + 1, lenEnd), 10);
+            const end = lenEnd + 2 + len;
+            if (buf.length < end + 2) {
+              complete = false;
+              break;
+            }
+            args.push(buf.toString("utf8", lenEnd + 2, end));
+            cursor = end + 2;
+          }
+          if (!complete) break;
+          buf = buf.subarray(cursor);
+          const cmd = args[0]?.toUpperCase();
+          if (cmd === "GET") {
+            const val = store.get(args[1] ?? "");
+            if (val === undefined) socket.write("$-1\r\n");
+            else socket.write(`$${Buffer.byteLength(val, "utf8")}\r\n${val}\r\n`);
+          } else if (cmd === "INCR") {
+            const key = args[1] ?? "";
+            const next = (Number.parseInt(store.get(key) ?? "0", 10) || 0) + 1;
+            store.set(key, String(next));
+            socket.write(`:${next}\r\n`);
+          } else if (cmd === "EXPIRE" || cmd === "TTL") {
+            socket.write(":120\r\n");
+          } else if (cmd === "DEL") {
+            store.delete(args[1] ?? "");
+            socket.write(":1\r\n");
+          } else {
+            socket.write("+OK\r\n");
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    try {
+      process.env.MISSION_CONTROL_REDIS_URL = `redis://127.0.0.1:${port}`;
+      const ip = "203.0.113.99";
+
+      // Simulate 9 prior failures recorded on another replica.
+      store.set(`mc:unlock:fail:${ip}`, "9");
+      const tenth = await POST(unlockRequest(ip, "wrong-key"));
+      expect(tenth.status).toBe(401);
+      expect(store.get(`mc:unlock:fail:${ip}`)).toBe("10");
+
+      // Next request is blocked immediately via shared GET before local limit is reached.
+      const blocked = await POST(unlockRequest(ip, "wrong-key"));
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get("retry-after")).toBe("300");
+
+      // Simulate concurrent race pushing counter past maxLimit (11 -> 429).
+      const raceIp = "203.0.113.100";
+      store.set(`mc:unlock:fail:${raceIp}`, "10");
+      store.set(`mc:unlock:fail:${ip}`, "3");
+      const cleared = await POST(unlockRequest(ip, "correct-admin-key"));
+      expect(cleared.status).toBe(200);
+      expect(store.has(`mc:unlock:fail:${ip}`)).toBe(false);
+
+      expect((await POST(unlockRequest(raceIp, "wrong-key"))).status).toBe(429);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

@@ -173,6 +173,7 @@ jobs:
             --package-threshold services/protocol-bus-mcp=80 \
             --package-threshold services/dashboard=80 \
             --package-threshold shared_runtime=80 \
+            --module-threshold shared_runtime/distributed_lock.py=80 \
             --module-threshold shared_runtime/redis_stream_consumer.py=80 \
             --module-threshold services/pod-worker/pod_worker/main.py=80 \
             --module-threshold services/pod-worker/pod_worker/toolchains.py=80 \

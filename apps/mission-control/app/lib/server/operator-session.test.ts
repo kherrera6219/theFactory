@@ -16,25 +16,31 @@ import {
   hasValidDesktopAuthHeader,
   isOperatorSessionBypassed,
   isOperatorSessionRevoked,
+  isOperatorSessionRevokedAsync,
   revokeOperatorSessionSid,
+  revokeOperatorSessionSidAsync,
   rotateOperatorSessionCookie,
   shouldRotateOperatorSession,
   verifyOperatorAdminKey,
 } from "./operator-session";
+import { clearLocalSharedStateForTest } from "./shared-state-store";
 
 describe("operator session helpers", () => {
   afterEach(() => {
     clearRevokedOperatorSessions();
+    clearLocalSharedStateForTest();
     delete process.env.APP_ENV;
     delete process.env.FACTORY_ENV;
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
     delete process.env.MISSION_CONTROL_DESKTOP_TOKEN;
+    delete process.env.MISSION_CONTROL_REDIS_URL;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
     delete process.env.MISSION_CONTROL_SESSION_SECURE;
     delete process.env.MISSION_CONTROL_SESSION_TTL_SECONDS;
     delete process.env.NEXT_PUBLIC_RUNTIME_ENV;
     delete process.env.OPERATOR_SESSION_BYPASS;
+    delete process.env.REDIS_URL;
     delete process.env.VAULT_ADMIN_KEY;
   });
 
@@ -204,5 +210,82 @@ describe("operator session helpers", () => {
     const rotatedSession = getOperatorSessionFromCookieValue(rotatedCookie);
     expect(rotatedSession?.sid).not.toBe(session.sid);
     expect(rotatedSession?.role).toBe("operator");
+  });
+
+  it("syncs async session revocation through shared Redis store and hydrates local cache", async () => {
+    const net = await import("node:net");
+    const store = new Map<string, string>();
+    const server = net.createServer((socket) => {
+      let buf = Buffer.alloc(0);
+      socket.on("data", (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length > 0 && buf[0] === 0x2a) {
+          const headerEnd = buf.indexOf("\r\n");
+          if (headerEnd === -1) break;
+          const count = Number.parseInt(buf.toString("utf8", 1, headerEnd), 10);
+          let cursor = headerEnd + 2;
+          const args: string[] = [];
+          let complete = true;
+          for (let i = 0; i < count; i++) {
+            const lenEnd = buf.indexOf("\r\n", cursor + 1);
+            if (lenEnd === -1) {
+              complete = false;
+              break;
+            }
+            const len = Number.parseInt(buf.toString("utf8", cursor + 1, lenEnd), 10);
+            const end = lenEnd + 2 + len;
+            if (buf.length < end + 2) {
+              complete = false;
+              break;
+            }
+            args.push(buf.toString("utf8", lenEnd + 2, end));
+            cursor = end + 2;
+          }
+          if (!complete) break;
+          buf = buf.subarray(cursor);
+          const cmd = args[0]?.toUpperCase();
+          if (cmd === "SET") {
+            store.set(args[1] ?? "", args[2] ?? "");
+            socket.write("+OK\r\n");
+          } else if (cmd === "GET") {
+            const val = store.get(args[1] ?? "");
+            if (val === undefined) socket.write("$-1\r\n");
+            else socket.write(`$${Buffer.byteLength(val, "utf8")}\r\n${val}\r\n`);
+          } else {
+            socket.write("+OK\r\n");
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as import("node:net").AddressInfo).port;
+
+    try {
+      process.env.MISSION_CONTROL_REDIS_URL = `redis://127.0.0.1:${port}`;
+      process.env.MISSION_CONTROL_SESSION_SECRET = "async-revoke-secret";
+      process.env.MISSION_CONTROL_SESSION_TTL_SECONDS = "3600";
+
+      expect(await isOperatorSessionRevokedAsync("")).toBe(false);
+      await revokeOperatorSessionSidAsync("", Math.floor(Date.now() / 1000) + 60);
+      await revokeOperatorSessionSidAsync("expired", Math.floor(Date.now() / 1000) - 5);
+
+      const token = createOperatorSessionToken();
+      const session = getOperatorSessionFromCookieValue(token)!;
+      await revokeOperatorSessionSidAsync(session.sid, session.exp);
+
+      expect(Array.from(store.keys()).some((k) => k.startsWith("mc:revoked:sid:"))).toBe(true);
+      expect(isOperatorSessionRevoked(session.sid)).toBe(true);
+
+      // Simulate another replica with an empty local revocation map.
+      clearRevokedOperatorSessions();
+      expect(isOperatorSessionRevoked(session.sid)).toBe(false);
+      expect(await isOperatorSessionRevokedAsync(session.sid)).toBe(true);
+      // Hydrated into local sync cache!
+      expect(isOperatorSessionRevoked(session.sid)).toBe(true);
+      expect(getOperatorSessionFromCookieValue(token)).toBeNull();
+      expect(await isOperatorSessionRevokedAsync("never-revoked-sid")).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

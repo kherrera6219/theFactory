@@ -249,6 +249,16 @@ groups:
           description: Core service /readyz probes have returned 5xx responses for 5 minutes (check Redis, Postgres, and PgBouncer health).
           runbook: docs/OPERATIONS_RUNBOOK.md
 
+      - alert: ApiGatewayRateLimiterFallbackActive
+        expr: sum(rate(api_gateway_rate_limiter_fallback_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: API gateway is using in-memory fallback rate limiting
+          description: Redis rate limiting is unavailable or degraded, causing api-gateway to evaluate requests with per-replica in-memory fallback limits for 2 minutes.
+          runbook: docs/OPERATIONS_RUNBOOK.md
+
       - alert: VectorStoreAdapterNotReady
         expr: max(orchestrator_optional_adapter_enabled{adapter=~"qdrant|milvus"}) > 0 and min(orchestrator_optional_adapter_ready{adapter=~"qdrant|milvus"}) < 1
         for: 5m

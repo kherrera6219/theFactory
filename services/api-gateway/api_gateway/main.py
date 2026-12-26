@@ -115,6 +115,7 @@ from .metrics import (  # noqa: F401
     LIVE_STREAM_CONNECTIONS,
     LIVE_STREAM_ERRORS,
     LIVE_STREAM_EVENTS,
+    RATE_LIMITER_FALLBACK_TOTAL,
     REQUEST_COUNTER,
     REQUEST_LATENCY,
 )
@@ -778,6 +779,7 @@ async def _enforce_rate_limit(
                 exc,
             )
 
+    RATE_LIMITER_FALLBACK_TOTAL.labels(bucket=bucket).inc()
     limited, retry_after, remaining = _get_fallback_rate_limiter().check(
         identifier,
         limit=active_limit,

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
+import { deleteKey, getKey, setExKey } from "../../../lib/server/shared-state-store";
 import { folderExists, resolveMissionOutputFolder } from "./output-folders";
 
 export const PREVIEW_TTL_MS = 15 * 60 * 1000;
@@ -231,6 +232,88 @@ export function stopPreviewSession(missionId: string): boolean {
     }
   }
   return stopped;
+}
+
+export type SharedPreviewSessionMetadata = Omit<PreviewSessionRecord, "token" | "serveRoot">;
+
+function previewSharedKey(token: string): string {
+  return `mc:preview:${token}`;
+}
+
+export async function syncPreviewSessionToSharedStore(
+  session: PreviewSessionRecord,
+): Promise<boolean> {
+  const cleanToken = session.token.trim().toLowerCase();
+  if (!PREVIEW_TOKEN_RE.test(cleanToken)) {
+    return false;
+  }
+  const ttlSec = Math.floor((session.expiresAt - Date.now()) / 1000);
+  if (ttlSec <= 0) {
+    return false;
+  }
+  const metadata: SharedPreviewSessionMetadata = {
+    sessionId: session.sessionId,
+    missionId: session.missionId,
+    mode: session.mode,
+    entryFile: session.entryFile,
+    hasDistBuild: session.hasDistBuild,
+    needsBuildHint: session.needsBuildHint,
+    entryUrl: session.entryUrl,
+    createdAt: session.createdAt,
+    expiresAt: session.expiresAt,
+  };
+  return setExKey(previewSharedKey(cleanToken), JSON.stringify(metadata), ttlSec);
+}
+
+export async function lookupPreviewSessionFromSharedStore(
+  token: string,
+): Promise<SharedPreviewSessionMetadata | null> {
+  const cleanToken = token.trim().toLowerCase();
+  if (!PREVIEW_TOKEN_RE.test(cleanToken)) {
+    return null;
+  }
+  const raw = await getKey(previewSharedKey(cleanToken));
+  if (!raw) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (
+    typeof record.sessionId !== "string" ||
+    typeof record.missionId !== "string" ||
+    (record.mode !== "web" && record.mode !== "non_ui") ||
+    typeof record.expiresAt !== "number" ||
+    record.expiresAt <= Date.now()
+  ) {
+    return null;
+  }
+  return {
+    sessionId: record.sessionId,
+    missionId: record.missionId,
+    mode: record.mode,
+    entryFile: typeof record.entryFile === "string" ? record.entryFile : null,
+    hasDistBuild: Boolean(record.hasDistBuild),
+    needsBuildHint: Boolean(record.needsBuildHint),
+    entryUrl: typeof record.entryUrl === "string" ? record.entryUrl : null,
+    createdAt: typeof record.createdAt === "number" ? record.createdAt : 0,
+    expiresAt: record.expiresAt,
+  };
+}
+
+export async function deletePreviewSessionFromSharedStore(token: string): Promise<void> {
+  const cleanToken = token.trim().toLowerCase();
+  if (!PREVIEW_TOKEN_RE.test(cleanToken)) {
+    return;
+  }
+  await deleteKey(previewSharedKey(cleanToken));
 }
 
 export function clearAllPreviewSessionsForTest(): void {
