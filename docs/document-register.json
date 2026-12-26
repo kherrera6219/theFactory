@@ -640,6 +640,18 @@
       "changes": {
         "TF-15-004": "1.0.0"
       }
+    },
+    {
+      "release": "2026.12.25.10",
+      "application": "2.8.0",
+      "summary": "Phase 6 chaos resilience suite, AST mutation check, sustained load evidence, and compliance bundle exporter documentation",
+      "changes": {
+        "TF-01-005": "1.2.0",
+        "TF-11-006": "1.1.0",
+        "TF-14-004": "1.1.0",
+        "TF-25-002": "1.2.0",
+        "TF-25-003": "1.2.0"
+      }
     }
   ],
   "documents": {
@@ -740,12 +752,12 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.1.10",
+      "version": "1.2.0",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "8378e0cbddea4443aea3106e8076ec626e2b8c36d2de36bedc6943a200d7862d",
+      "sha256": "1ab905ae11d7d54b5f2b42aa5c82af60dedd184982886a8bf3f91ea5bc081233",
       "modified": "2026-12-25"
     },
     "TF-02-001": {
@@ -1362,12 +1374,12 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.0.8",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "4f5c8db8072e73590933808517a7aafc7cf88fc81354bd8f0e003a9b5610b0c4",
+      "sha256": "2189118f4bb0a65a3aac8903571d31dd2848deaeedd55852bee3935d807956f8",
       "modified": "2026-12-25"
     },
     "TF-11-007": {
@@ -1557,12 +1569,12 @@
     "TF-14-004": {
       "path": "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
       "title": "Compliance Evidence Mapping",
-      "version": "1.0.2",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Security",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "37a5974fe1edbe92cc0c1c73cf037029b41552c9e74596b6b8e82ea7c9b421f7",
+      "sha256": "39a67d6814a5dc43daaf7339d19dd1bd53e1de8bc2b74d8daaf493cd04397725",
       "modified": "2026-12-25"
     },
     "TF-14-005": {
@@ -2415,23 +2427,23 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.1.9",
+      "version": "1.2.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "830ab0e4193e3f486bcca7cad6aa34dacf233401adcf33f767be307c53f58b2d",
+      "sha256": "7ac80cf4b11bb880e72e149852e50caa5dcc1959df2bc3d3730f4e6ae0d27b22",
       "modified": "2026-12-25"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.1.8",
+      "version": "1.2.0",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "e519466ebdbd0b7d2fd15a6fd3bf0183513656dfa32e361d0a4f2027d23eb6a6",
+      "sha256": "90de2be06e8669301993dcbb9b6c7b034209b44e018ec3af9b8de236d703c9ba",
       "modified": "2026-12-25"
     },
     "TF-26-001": {

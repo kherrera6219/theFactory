@@ -1,13 +1,23 @@
 # Documentation revision history
 
-Document version: 2026.12.25.9
+Document version: 2026.12.25.10
 Last updated: 2026-12-25
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.8.0** · Documentation **2026.12.25.9** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.8.0** · Documentation **2026.12.25.10** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.25.10 · Application 2.8.0
+
+Phase 6 chaos resilience suite, AST mutation check, sustained load evidence, and compliance bundle exporter documentation
+
+- TF-01-005 · 1.2.0 · theFactory
+- TF-11-006 · 1.1.0 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-14-004 · 1.1.0 · Compliance Evidence Mapping
+- TF-25-002 · 1.2.0 · Current Handoff
+- TF-25-003 · 1.2.0 · Changelog
 
 ## 2026.12.25.9 · Application 2.8.0
 

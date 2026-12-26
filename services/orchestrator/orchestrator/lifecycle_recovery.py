@@ -85,11 +85,17 @@ async def _recover_inflight_lifecycle_tasks(app: "FastAPI") -> bool:
 
 
 async def lifecycle_recovery_loop(app: "FastAPI") -> None:
+    from .app_lifecycle import run_lifecycle_recovery_sweep  # lazy
     from .main import LIFECYCLE_RECOVERY_RETRY_SECONDS  # lazy
 
     while True:
         try:
-            recovered = await _recover_inflight_lifecycle_tasks(app)
+            if getattr(app.state, "redis", None) is not None:
+                recovered = await run_lifecycle_recovery_sweep(
+                    app, _recover_inflight_lifecycle_tasks
+                )
+            else:
+                recovered = await _recover_inflight_lifecycle_tasks(app)
             if recovered:
                 return
         except asyncio.CancelledError:

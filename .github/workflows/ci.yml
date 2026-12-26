@@ -73,6 +73,14 @@ jobs:
       - name: Validate Helm chart and Pod Security Standards
         run: python scripts/validate_helm_chart.py --require-helm
 
+      - name: Run critical-path AST mutation check
+        run: python scripts/run_mutation_check.py --min-score 80 --max-mutants-per-file 6
+
+      - name: Export and verify compliance evidence bundle
+        run: |
+          python scripts/export_compliance_bundle.py --output-dir reports/compliance-bundle
+          python scripts/export_compliance_bundle.py --verify reports/compliance-bundle
+
       - name: Verify generated API types are in sync
         run: |
           npm run gen:api
@@ -202,6 +210,7 @@ jobs:
             --module-threshold services/orchestrator/orchestrator/agent_registry.py=100 \
             --module-threshold services/orchestrator/orchestrator/agent_registry_helpers.py=100 \
             --module-threshold services/orchestrator/orchestrator/app_lifecycle.py=80 \
+            --module-threshold services/orchestrator/orchestrator/lifecycle_recovery.py=80 \
             --module-threshold services/orchestrator/orchestrator/dependency_absorption_helpers.py=80 \
             --module-threshold services/orchestrator/orchestrator/dependency_provisioner_api.py=80 \
             --module-threshold services/orchestrator/orchestrator/dependency_provisioner_manifests.py=80 \

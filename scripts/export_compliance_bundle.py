@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Export and verify a tamper-evident compliance evidence bundle."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Sequence
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+SCHEMA_VERSION = "compliance_bundle.v1"
+MANIFEST_FILENAME = "bundle_manifest.json"
+DEFAULT_POLICY_AND_EVIDENCE_PATHS: tuple[str, ...] = (
+    "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
+    "docs/PRIVACY_POLICY.md",
+    "deploy/promotion-policy.json",
+    "docs/evidence/reliability_qualification_baseline_2026-06-26.json",
+    "docs/evidence/sustained_load_latest.json",
+)
+DEFAULT_CERT_DIR_PATHS: tuple[str, ...] = (
+    "deploy/.local/redis-certs",
+    "deploy/.local/postgres-certs",
+    "deploy/.local/internal-certs",
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _read_application_version(repo_root: Path) -> str:
+    pyproject_path = repo_root / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return "unknown"
+    try:
+        data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return "unknown"
+    project = data.get("project")
+    version = project.get("version") if isinstance(project, dict) else None
+    return str(version) if version else "unknown"
+
+
+def _read_git_commit(repo_root: Path) -> str:
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return "unknown"
+    try:
+        proc = subprocess.run(
+            [git_bin, "rev-parse", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    commit = proc.stdout.strip()
+    return commit if proc.returncode == 0 and commit else "unknown"
+
+
+def collect_production_audit() -> dict[str, Any]:
+    """Run repository production review audit checks in-process."""
+    from scripts import production_review_audit
+
+    results = production_review_audit.run_audit()
+    checks = [asdict(item) for item in results]
+    passed = sum(1 for item in results if item.passed)
+    critical_failures = sum(
+        1 for item in results if item.priority == "CRITICAL" and not item.passed
+    )
+    return {
+        "passed": passed,
+        "total": len(results),
+        "critical_failures": critical_failures,
+        "ok": critical_failures == 0,
+        "checks": checks,
+    }
+
+
+def collect_secret_rotation(
+    repo_root: Path,
+    *,
+    env_files: Sequence[Path] | None = None,
+    cert_dirs: Sequence[Path] | None = None,
+) -> dict[str, Any]:
+    """Run secret/cert rotation hygiene checks without emitting secret values."""
+    from scripts import check_secret_rotation
+
+    resolved_envs = list(env_files) if env_files is not None else []
+    resolved_certs = (
+        list(cert_dirs)
+        if cert_dirs is not None
+        else [repo_root / rel for rel in DEFAULT_CERT_DIR_PATHS if (repo_root / rel).is_dir()]
+    )
+    if not resolved_envs and not resolved_certs:
+        return {
+            "status": "skipped",
+            "reason": "no_env_or_cert_targets_present",
+            "ok": True,
+            "checked_certs": 0,
+            "checked_env_keys": 0,
+            "findings": [],
+        }
+    report = check_secret_rotation.run_checks(
+        env_files=resolved_envs,
+        cert_dirs=resolved_certs,
+        strict_prod=False,
+    )
+    return {
+        "status": "checked",
+        "ok": bool(report["ok"]),
+        "checked_certs": int(report["checked_certs"]),
+        "checked_env_keys": int(report["checked_env_keys"]),
+        "findings": list(report["findings"]),
+    }
+
+
+def collect_helm_validation(repo_root: Path) -> dict[str, Any]:
+    """Run static Helm chart and PSS restricted validation."""
+    from scripts import validate_helm_chart
+
+    chart_dir = repo_root / "deploy" / "helm" / "thefactory"
+    report = validate_helm_chart.validate_chart(chart_dir, require_helm=False)
+    return dict(report)
+
+
+def _load_json_dict(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    if not path.is_file():
+        return None, f"missing OpenAPI spec: {path.name}"
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"invalid JSON in {path.name}: {exc}"
+    if not isinstance(parsed, dict):
+        return None, f"OpenAPI spec must be a JSON object: {path.name}"
+    return parsed, None
+
+
+def collect_openapi_contract(repo_root: Path) -> dict[str, Any]:
+    """Run static OpenAPI contract verification on checked-in v1 specs."""
+    from scripts import verify_openapi_contract
+
+    specs = (
+        ("api-gateway", repo_root / "docs" / "openapi" / "api-gateway.v1.json", True),
+        ("orchestrator", repo_root / "docs" / "openapi" / "orchestrator.v1.json", False),
+    )
+    findings: list[str] = []
+    specs_checked: list[str] = []
+    for name, path, is_gateway in specs:
+        doc, err = _load_json_dict(path)
+        if err or doc is None:
+            findings.append(err or f"failed to load {name}")
+            continue
+        specs_checked.append(str(path.relative_to(repo_root).as_posix()))
+        findings.extend(
+            verify_openapi_contract.validate_openapi_spec(doc, name=name, is_gateway=is_gateway)
+        )
+    return {
+        "mode": "static",
+        "specs_checked": specs_checked,
+        "findings": findings,
+        "ok": not findings,
+    }
+
+
+def collect_audit_chain(*, verify_db: bool) -> dict[str, Any]:
+    """Verify the database SHA-256 audit chain or report an honest skip."""
+    if not verify_db:
+        return {"status": "skipped", "reason": "database_not_requested"}
+
+    orch_root = str(REPO_ROOT / "services" / "orchestrator")
+    if orch_root not in sys.path:
+        sys.path.insert(0, orch_root)
+
+    try:
+        from orchestrator import audit_events, storage_core
+        from orchestrator.settings import load_settings
+
+        settings = load_settings()
+        storage_core.init_connection_pool(settings)
+        try:
+            result = audit_events.verify_audit_chain(settings)
+        finally:
+            storage_core.close_connection_pool()
+    except Exception as exc:
+        return {
+            "status": "error",
+            "valid": False,
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
+
+    return {
+        "status": "verified" if bool(result.get("valid")) else "failed",
+        **dict(result),
+    }
+
+
+def _copy_canonical_files(repo_root: Path, output_dir: Path) -> list[str]:
+    copied: list[str] = []
+    for rel in DEFAULT_POLICY_AND_EVIDENCE_PATHS:
+        src = repo_root / rel
+        if not src.is_file():
+            continue
+        dst = output_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append(rel)
+    return copied
+
+
+def _collect_artifact_entries(bundle_dir: Path) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for path in sorted(bundle_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(bundle_dir).as_posix()
+        if rel == MANIFEST_FILENAME:
+            continue
+        entries.append(
+            {
+                "path": rel,
+                "sha256": _sha256_file(path),
+                "size_bytes": path.stat().st_size,
+            }
+        )
+    return entries
+
+
+def _build_controls_summary(
+    *,
+    prod_audit: dict[str, Any],
+    secret_rot: dict[str, Any],
+    helm_report: dict[str, Any],
+    openapi_report: dict[str, Any],
+    audit_chain: dict[str, Any],
+    copied_files: list[str],
+) -> dict[str, Any]:
+    raw_valid = audit_chain.get("valid")
+    chain_valid: bool | None = raw_valid if isinstance(raw_valid, bool) else None
+    return {
+        "production_audit": {
+            "passed": prod_audit["passed"],
+            "total": prod_audit["total"],
+            "ok": bool(prod_audit["ok"]),
+        },
+        "secret_rotation": {
+            "status": str(secret_rot["status"]),
+            "ok": bool(secret_rot["ok"]),
+            "findings_count": len(secret_rot.get("findings", [])),
+            "checked_certs": int(secret_rot["checked_certs"]),
+            "checked_env_keys": int(secret_rot["checked_env_keys"]),
+        },
+        "helm_pss_validation": {
+            "ok": bool(helm_report.get("ok")),
+            "mode": str(helm_report.get("mode", "static")),
+            "findings_count": len(helm_report.get("findings", [])),
+        },
+        "openapi_contract": {
+            "ok": bool(openapi_report["ok"]),
+            "findings_count": len(openapi_report.get("findings", [])),
+        },
+        "audit_chain": {
+            "status": str(audit_chain["status"]),
+            "valid": chain_valid,
+        },
+        "policy_evidence_files": copied_files,
+    }
+
+
+def export_compliance_bundle(
+    output_dir: Path,
+    *,
+    repo_root: Path = REPO_ROOT,
+    verify_db_audit_chain: bool = False,
+) -> dict[str, Any]:
+    """Export a self-contained compliance evidence bundle and manifest."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    prod_audit = collect_production_audit()
+    secret_rot = collect_secret_rotation(repo_root)
+    helm_report = collect_helm_validation(repo_root)
+    openapi_report = collect_openapi_contract(repo_root)
+    audit_chain = collect_audit_chain(verify_db=verify_db_audit_chain)
+
+    _write_json(output_dir / "production_audit.json", prod_audit)
+    _write_json(output_dir / "secret_rotation.json", secret_rot)
+    _write_json(output_dir / "helm_pss_validation.json", helm_report)
+    _write_json(output_dir / "openapi_contract.json", openapi_report)
+    _write_json(output_dir / "audit_chain.json", audit_chain)
+
+    copied_files = _copy_canonical_files(repo_root, output_dir)
+    manifest: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at_utc": _utc_now_iso(),
+        "git_commit": _read_git_commit(repo_root),
+        "application_version": _read_application_version(repo_root),
+        "controls_summary": _build_controls_summary(
+            prod_audit=prod_audit,
+            secret_rot=secret_rot,
+            helm_report=helm_report,
+            openapi_report=openapi_report,
+            audit_chain=audit_chain,
+            copied_files=copied_files,
+        ),
+        "artifacts": _collect_artifact_entries(output_dir),
+    }
+    _write_json(output_dir / MANIFEST_FILENAME, manifest)
+    return manifest
+
+
+def _is_safe_artifact_relpath(raw_path: Any) -> bool:
+    if not isinstance(raw_path, str) or not raw_path or "\\" in raw_path:
+        return False
+    parsed = PurePosixPath(raw_path)
+    if parsed.is_absolute() or ".." in parsed.parts or "." in parsed.parts:
+        return False
+    return parsed.as_posix() == raw_path and raw_path != MANIFEST_FILENAME
+
+
+def _is_valid_sha256(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    return all(ch in "0123456789abcdef" for ch in value)
+
+
+def _validate_artifact_entry(
+    bundle_root: Path,
+    entry: Any,
+    seen: set[str],
+) -> tuple[str | None, list[str]]:
+    if not isinstance(entry, dict):
+        return None, ["manifest artifact entry must be an object"]
+    rel_path = entry.get("path")
+    expected_sha = entry.get("sha256")
+    expected_size = entry.get("size_bytes")
+    if not _is_safe_artifact_relpath(rel_path):
+        return None, [f"invalid artifact path in manifest: {rel_path!r}"]
+    assert isinstance(rel_path, str)
+    if rel_path in seen:
+        return rel_path, [f"duplicate artifact path in manifest: {rel_path}"]
+    seen.add(rel_path)
+    errors = _check_entry_metadata(rel_path, expected_sha, expected_size)
+    if errors:
+        return rel_path, errors
+    if not isinstance(expected_sha, str) or not isinstance(expected_size, int):
+        return rel_path, [f"invalid artifact metadata types for {rel_path}"]
+    return rel_path, _verify_artifact_file(
+        bundle_root, rel_path, expected_sha, expected_size
+    )
+
+
+def _check_entry_metadata(rel_path: str, expected_sha: Any, expected_size: Any) -> list[str]:
+    errors: list[str] = []
+    if not _is_valid_sha256(expected_sha):
+        errors.append(f"invalid sha256 digest for {rel_path}")
+    if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0:
+        errors.append(f"invalid size_bytes for {rel_path}")
+    return errors
+
+
+def _verify_artifact_file(
+    bundle_root: Path,
+    rel_path: str,
+    expected_sha: str,
+    expected_size: int,
+) -> list[str]:
+    target = bundle_root / rel_path
+    if target.is_symlink():
+        return [f"artifact must not be a symlink: {rel_path}"]
+    if not target.is_file():
+        return [f"missing artifact file: {rel_path}"]
+    resolved = target.resolve()
+    if not resolved.is_relative_to(bundle_root):
+        return [f"artifact escapes bundle directory: {rel_path}"]
+    actual_size = target.stat().st_size
+    if actual_size != expected_size:
+        return [f"size mismatch for {rel_path}: expected {expected_size}, got {actual_size}"]
+    actual_sha = _sha256_file(target)
+    if actual_sha != expected_sha:
+        return [f"sha256 mismatch for {rel_path}: expected {expected_sha}, got {actual_sha}"]
+    return []
+
+
+def _find_unexpected_files(bundle_root: Path, expected_paths: set[str]) -> list[str]:
+    errors: list[str] = []
+    for path in sorted(bundle_root.rglob("*")):
+        if path.is_dir():
+            continue
+        rel = path.relative_to(bundle_root).as_posix()
+        if rel == MANIFEST_FILENAME or rel in expected_paths:
+            continue
+        errors.append(f"unexpected extra file in bundle: {rel}")
+    return errors
+
+
+def verify_compliance_bundle(bundle_dir: Path) -> dict[str, Any]:
+    """Validate compliance bundle manifest schema, digests, sizes, and file set."""
+    if not bundle_dir.is_dir():
+        return {"ok": False, "bundle_dir": str(bundle_dir), "checked_artifacts": 0, "errors": [f"bundle directory does not exist: {bundle_dir}"]}
+    manifest, load_err = _load_json_dict(bundle_dir / MANIFEST_FILENAME)
+    if load_err or manifest is None:
+        return {"ok": False, "bundle_dir": str(bundle_dir), "checked_artifacts": 0, "errors": [load_err or "manifest could not be loaded"]}
+    errors: list[str] = []
+    schema_version = manifest.get("schema_version")
+    if schema_version != SCHEMA_VERSION:
+        errors.append(f"unsupported schema_version: {schema_version!r} (expected {SCHEMA_VERSION!r})")
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, list) or not artifacts:
+        errors.append("manifest 'artifacts' must be a non-empty list")
+        return {"ok": False, "bundle_dir": str(bundle_dir), "schema_version": schema_version, "checked_artifacts": 0, "errors": errors}
+    bundle_root = bundle_dir.resolve()
+    seen: set[str] = set()
+    for entry in artifacts:
+        _, entry_errors = _validate_artifact_entry(bundle_root, entry, seen)
+        errors.extend(entry_errors)
+    errors.extend(_find_unexpected_files(bundle_root, seen))
+    return {"ok": not errors, "bundle_dir": str(bundle_dir), "schema_version": schema_version, "checked_artifacts": len(seen), "errors": errors}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Export and verify a self-contained compliance evidence bundle."
+    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output-dir", type=Path, help="Export bundle into target directory.")
+    mode.add_argument("--verify", type=Path, help="Verify an existing compliance bundle directory.")
+    parser.add_argument(
+        "--verify-db-audit-chain",
+        action="store_true",
+        help="Verify database audit hash chain via audit_events.verify_audit_chain.",
+    )
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    return parser
+
+
+def _emit_report(payload: dict[str, Any], *, as_json: bool, label: str) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return
+    status = "PASS" if payload.get("ok") else "FAIL"
+    print(f"{label}: {status} (checked_artifacts={payload.get('checked_artifacts', 0)})")
+    for err in payload.get("errors", []):
+        print(f" - {err}", file=sys.stderr)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint returning 0 on success and 1 on verification failure."""
+    args = build_parser().parse_args(argv)
+    if args.verify is not None:
+        result = verify_compliance_bundle(args.verify)
+        _emit_report(result, as_json=args.as_json, label="Compliance bundle verify")
+        return 0 if result["ok"] else 1
+
+    manifest = export_compliance_bundle(
+        args.output_dir,
+        repo_root=REPO_ROOT,
+        verify_db_audit_chain=args.verify_db_audit_chain,
+    )
+    verification = verify_compliance_bundle(args.output_dir)
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": verification["ok"],
+                    "schema_version": manifest["schema_version"],
+                    "application_version": manifest["application_version"],
+                    "git_commit": manifest["git_commit"],
+                    "controls_summary": manifest["controls_summary"],
+                    "verification": verification,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        _emit_report(verification, as_json=False, label="Compliance bundle export")
+    return 0 if verification["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

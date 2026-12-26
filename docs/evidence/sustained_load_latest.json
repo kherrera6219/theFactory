@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-26T09:03:28.081833+00:00",
+  "mode": "in_process_asgi",
+  "target": "in-process://api_gateway.main:app",
+  "live_cluster_verified": false,
+  "upstream_stubbed": true,
+  "redis_stubbed": true,
+  "note": "In-process ASGI gateway load test with stubbed Redis and orchestrator upstream; measures gateway middleware/routing overhead without live cluster or DB network latency.",
+  "concurrency": 20,
+  "total_requests": 200,
+  "success_count": 200,
+  "error_count": 0,
+  "error_rate_pct": 0.0,
+  "duration_seconds": 0.6495,
+  "throughput_rps": 307.92,
+  "p50_ms": 47.008,
+  "p95_ms": 182.601,
+  "p99_ms": 202.813,
+  "max_ms": 218.524,
+  "status_counts": {
+    "200": 171,
+    "201": 29
+  },
+  "slo_thresholds": {
+    "max_p95_ms": 250.0,
+    "max_error_rate_pct": 1.0
+  },
+  "idempotency_verification": {
+    "checked": 10,
+    "passed": 10,
+    "failed": 0,
+    "upstream_deduplicated": true,
+    "ok": true
+  },
+  "endpoints": {
+    "GET /health": {
+      "count": 76,
+      "success_count": 76,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_ms": 46.842,
+      "p95_ms": 182.516,
+      "p99_ms": 192.349,
+      "max_ms": 218.524,
+      "status_counts": {
+        "200": 76
+      }
+    },
+    "GET /v1/missions?limit=20": {
+      "count": 57,
+      "success_count": 57,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_ms": 47.032,
+      "p95_ms": 182.762,
+      "p99_ms": 184.635,
+      "max_ms": 185.753,
+      "status_counts": {
+        "200": 57
+      }
+    },
+    "GET /v1/operations/summary": {
+      "count": 38,
+      "success_count": 38,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_ms": 46.997,
+      "p95_ms": 182.451,
+      "p99_ms": 183.172,
+      "max_ms": 183.512,
+      "status_counts": {
+        "200": 38
+      }
+    },
+    "POST /v1/missions": {
+      "count": 19,
+      "success_count": 19,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_ms": 79.471,
+      "p95_ms": 202.936,
+      "p99_ms": 203.92,
+      "max_ms": 204.166,
+      "status_counts": {
+        "201": 19
+      }
+    },
+    "POST /v1/missions [replay]": {
+      "count": 10,
+      "success_count": 10,
+      "error_count": 0,
+      "error_rate_pct": 0.0,
+      "p50_ms": 16.239,
+      "p95_ms": 16.431,
+      "p99_ms": 16.488,
+      "max_ms": 16.503,
+      "status_counts": {
+        "201": 10
+      }
+    }
+  },
+  "slo_passed": true
+}
