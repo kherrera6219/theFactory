@@ -8,6 +8,11 @@ from typing import Any, cast
 from fastapi import APIRouter, Body, Header, HTTPException, Query
 from pydantic import ValidationError
 
+from ..proxy_helpers import (
+    call_proxy_get_with_identity,
+    call_proxy_patch_with_identity,
+    call_proxy_post_with_identity,
+)
 from ..schemas import (
     MissionCreate,
     MissionMetadataPatchRequest,
@@ -24,6 +29,22 @@ def _gw() -> Any:
     if mod is None:
         import api_gateway.main as mod
     return mod
+
+
+def _identity_headers(
+    gw: Any,
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+    role: str,
+) -> dict[str, str]:
+    fn = getattr(gw, "_caller_identity_headers", None)
+    if not callable(fn):
+        return {}
+    return cast(
+        dict[str, str],
+        fn(x_api_key=x_api_key, authorization=authorization, role=role),
+    )
 
 
 def _validate_workspace_file_path(raw_path: str) -> str:
@@ -50,8 +71,14 @@ async def get_mission(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
-        dict[str, Any], await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}")
+        dict[str, Any],
+        await call_proxy_get_with_identity(
+            gateway_main, f"/missions/{safe_mission_id}", extra_headers=headers
+        ),
     )
 
 
@@ -115,11 +142,16 @@ async def patch_mission_metadata(
     metadata = payload.metadata
     if not isinstance(metadata, dict) or "vault" in metadata:
         raise HTTPException(status_code=400, detail="metadata object is required without vault")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_patch_internal(
+        await call_proxy_patch_with_identity(
+            gateway_main,
             f"/missions/{safe_mission_id}",
             json_body={"metadata": metadata},
+            extra_headers=headers,
         ),
     )
 
@@ -148,9 +180,14 @@ async def list_missions(
         project_id=project_id,
         language=language,
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/missions", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/missions", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -162,9 +199,14 @@ async def continue_mission_spend(
     gateway_main = _gw()
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(f"/missions/{safe_mission_id}/continue-spend"),
+        await call_proxy_post_with_identity(
+            gateway_main, f"/missions/{safe_mission_id}/continue-spend", extra_headers=headers
+        ),
     )
 
 
@@ -181,11 +223,16 @@ async def resolve_mission_qc_block(
         _coerce_model(ResolveQcBlockRequest, payload) if payload is not None else None
     )
     json_body = typed_payload.model_dump(exclude_none=True) if typed_payload is not None else {}
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             f"/missions/{safe_mission_id}/resolve-qc-block",
             json_body=json_body,
+            extra_headers=headers,
         ),
     )
 
@@ -212,10 +259,16 @@ async def get_mission_events(
         sort_dir=sort_dir,
         event_type=event_type,
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/missions/{safe_mission_id}/events", params=params
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/events",
+            params=params,
+            extra_headers=headers,
         ),
     )
 
@@ -228,10 +281,15 @@ async def get_mission_pod_assignment(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/pod-assignment"
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/internal/missions/{safe_mission_id}/pod-assignment",
+            extra_headers=headers,
         ),
     )
 
@@ -244,10 +302,15 @@ async def get_mission_chain_trace(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/chain-trace"
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/internal/missions/{safe_mission_id}/chain-trace",
+            extra_headers=headers,
         ),
     )
 
@@ -260,12 +323,17 @@ async def create_sow(
     gateway_main = _gw()
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     typed_payload = _coerce_model(SowCreateRequest, payload)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             "/internal/sows",
             json_body=typed_payload.model_dump(exclude_unset=True),
             timeout=15.0,
+            extra_headers=headers,
         ),
     )
 
@@ -278,9 +346,14 @@ async def get_sow(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_sow_id = gateway_main._validate_path_identifier(sow_id, "sow_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/internal/sows/{safe_sow_id}"),
+        await call_proxy_get_with_identity(
+            gateway_main, f"/internal/sows/{safe_sow_id}", extra_headers=headers
+        ),
     )
 
 
@@ -312,14 +385,48 @@ async def create_pm_feature_contract(
         **typed_payload.model_dump(exclude_unset=True),
         "prompt": prompt,
     }
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             "/internal/pm/feature-contract",
             json_body=body_to_forward,
-            # Gemini may take up to GEMINI_TIMEOUT_SECONDS (180 s) for a
-            # grounded SOW; 120 s cut real answers off.
             timeout=220.0,
+            extra_headers=headers,
+        ),
+    )
+
+
+async def _proxy_mission_evidence_list(
+    mission_id: str,
+    suffix: str,
+    *,
+    limit: int,
+    offset: int,
+    sort_by: str | None,
+    sort_dir: str | None,
+    x_api_key: str | None,
+    authorization: str | None,
+) -> list[dict[str, Any]]:
+    gateway_main = _gw()
+    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    params = _append_list_params(
+        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
+    )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
+    return cast(
+        list[dict[str, Any]],
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/internal/missions/{safe_mission_id}/{suffix}",
+            params=params,
+            extra_headers=headers,
         ),
     )
 
@@ -333,17 +440,15 @@ async def get_mission_logicnodes(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/logicnodes", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "logicnodes",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -356,17 +461,15 @@ async def get_mission_knowledge(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/knowledge", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "knowledge",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -379,17 +482,15 @@ async def get_mission_knowledge_graph(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/knowledge-graph", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "knowledge-graph",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -402,17 +503,15 @@ async def get_mission_audit_reports(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/audit-reports", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "audit-reports",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -425,17 +524,15 @@ async def get_mission_audit_artifacts(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/audit-artifacts", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "audit-artifacts",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -448,17 +545,15 @@ async def get_mission_audit_events(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/audit-events", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "audit-events",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -471,17 +566,15 @@ async def get_mission_build_artifacts(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> list[dict[str, Any]]:
-    gateway_main = _gw()
-    gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
-    safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    params = _append_list_params(
-        {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
-    )
-    return cast(
-        list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/build-artifacts", params=params
-        ),
+    return await _proxy_mission_evidence_list(
+        mission_id,
+        "build-artifacts",
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        x_api_key=x_api_key,
+        authorization=authorization,
     )
 
 
@@ -495,10 +588,15 @@ async def get_mission_build_artifact(
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
     safe_artifact_id = gateway_main._validate_path_identifier(artifact_id, "artifact_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
-            f"/internal/missions/{safe_mission_id}/build-artifacts/{safe_artifact_id}"
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/internal/missions/{safe_mission_id}/build-artifacts/{safe_artifact_id}",
+            extra_headers=headers,
         ),
     )
 
@@ -519,8 +617,14 @@ async def download_mission_artifact(
         params["artifact_id"] = artifact_id
     if artifact_type:
         params["artifact_type"] = artifact_type
-    return await gateway_main._proxy_get_internal(
-        f"/missions/{safe_mission_id}/artifact", params=params
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
+    return await call_proxy_get_with_identity(
+        gateway_main,
+        f"/missions/{safe_mission_id}/artifact",
+        params=params,
+        extra_headers=headers,
     )
 
 
@@ -532,9 +636,16 @@ async def get_mission_token_usage(
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}/token-usage"),
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/token-usage",
+            extra_headers=headers,
+        ),
     )
 
 
@@ -547,8 +658,14 @@ async def export_mission_patch(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
-    return await gateway_main._proxy_get_internal(
-        f"/missions/{safe_mission_id}/export/patch", params={"format": format}
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
+    return await call_proxy_get_with_identity(
+        gateway_main,
+        f"/missions/{safe_mission_id}/export/patch",
+        params={"format": format},
+        extra_headers=headers,
     )
 
 
@@ -560,9 +677,16 @@ async def export_mission_sbom(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}/export/sbom"),
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/export/sbom",
+            extra_headers=headers,
+        ),
     )
 
 
@@ -574,9 +698,16 @@ async def get_mission_workspace_tree(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}/workspace/tree"),
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/workspace/tree",
+            extra_headers=headers,
+        ),
     )
 
 
@@ -590,10 +721,16 @@ async def get_mission_workspace_file(
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
     safe_path = _validate_workspace_file_path(path)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
-            f"/missions/{safe_mission_id}/workspace/file", params={"path": safe_path}
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/workspace/file",
+            params={"path": safe_path},
+            extra_headers=headers,
         ),
     )
 
@@ -606,9 +743,16 @@ async def get_mission_workspace_diff(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}/workspace/diff"),
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/workspace/diff",
+            extra_headers=headers,
+        ),
     )
 
 
@@ -620,9 +764,16 @@ async def get_mission_activations(
     gateway_main = _gw()
     gateway_main._require_reader_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gateway_main._validate_path_identifier(mission_id, "mission_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(f"/missions/{safe_mission_id}/activations"),
+        await call_proxy_get_with_identity(
+            gateway_main,
+            f"/missions/{safe_mission_id}/activations",
+            extra_headers=headers,
+        ),
     )
 
 

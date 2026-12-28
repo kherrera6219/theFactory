@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException
 from prometheus_client import Counter, Histogram
 from redis.exceptions import ResponseError  # noqa: F401 - exposed on façade for tests
 
-from pod_worker.routes import build_pod_worker_router, health, metrics, readyz
+from pod_worker.routes import build_pod_worker_router, health, livez, metrics, readyz
 from shared_runtime.agent_keys import (
     configured_agent_service_key_map,
     enforce_production_service_auth_config,
@@ -220,6 +220,7 @@ SERVICE_API_KEY = os.getenv("SERVICE_API_KEY", "worker-key")
 AGENT_SERVICE_API_KEYS = os.getenv("AGENT_SERVICE_API_KEYS", "")
 AGENT_SERVICE_KEY_MODE = os.getenv("AGENT_SERVICE_KEY_MODE", "shared").strip().lower() or "shared"
 POD_WORKER_PEL_IDLE_MS = max(1000, int(os.getenv("POD_WORKER_PEL_IDLE_MS", "300000")))
+POD_WORKER_MAX_DELIVERIES = max(1, int(os.getenv("POD_WORKER_MAX_DELIVERIES", "5")))
 if ENVIRONMENT == "production":
     if AGENT_SERVICE_KEY_MODE != "strict":
         LOGGER.warning(
@@ -520,6 +521,28 @@ def _log_consumer_task_exit(task: asyncio.Task[Any]) -> None:
         LOGGER.error("pod-worker consumer task crashed", exc_info=exc)
 
 
+async def _shutdown_worker_resources(app: FastAPI) -> None:
+    for task_name in ("consumer_task", "heartbeat_task"):
+        task = getattr(app.state, task_name, None)
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+    http_client = getattr(app.state, "http_client", None)
+    if http_client is not None:
+        with suppress(Exception):
+            await http_client.aclose()
+    aclose = getattr(app.state.redis, "aclose", None)
+    if callable(aclose):
+        await aclose()
+        return
+    close = getattr(app.state.redis, "close", None)
+    if callable(close):
+        result = close()
+        if inspect.isawaitable(result):
+            await result
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global INTERNAL_AUTH_FAILURES, LAST_INTERNAL_AUTH_STATUS
@@ -532,6 +555,10 @@ async def lifespan(app: FastAPI):
     app.state.consumer_task = None
     app.state.consumer_started = False
     app.state.heartbeat_task = None
+    app.state.http_client = httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+    )
     app.state.processed = 0
     app.state.errors = 0
     INTERNAL_AUTH_FAILURES = 0
@@ -570,26 +597,7 @@ async def lifespan(app: FastAPI):
     app.state.consumer_started = True
     app.state.heartbeat_task = asyncio.create_task(_agent_heartbeat_loop(app))
     yield
-
-    task = app.state.consumer_task
-    if task is not None:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-    heartbeat_task = app.state.heartbeat_task
-    if heartbeat_task is not None:
-        heartbeat_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await heartbeat_task
-    aclose = getattr(app.state.redis, "aclose", None)
-    if callable(aclose):
-        await aclose()
-    else:
-        close = getattr(app.state.redis, "close", None)
-        if callable(close):
-            result = close()
-            if inspect.isawaitable(result):
-                await result
+    await _shutdown_worker_resources(app)
 
 
 app = FastAPI(title=f"HolyGrail Pod Worker ({POD_NAME})", version="0.1.0", lifespan=lifespan)
@@ -602,6 +610,7 @@ app.include_router(router)
 
 __all__ = [
     "app",
+    "livez",
     "health",
     "readyz",
     "metrics",

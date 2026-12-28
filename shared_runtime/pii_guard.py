@@ -36,11 +36,20 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[REDACTED-EMAIL]"),  # noqa: E501
     ("PHONE_US", re.compile(r"\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"), "[REDACTED-PHONE]"),  # noqa: E501
     ("PHONE_INTL", re.compile(r"\+\d{1,3}[-.\s]?\d{2,4}[-.\s]?\d{4,10}\b"), "[REDACTED-PHONE]"),
+    ("AUTH_HEADER", re.compile(r"(?i)\bAuthorization\s*:\s*(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}"), "[REDACTED-CREDENTIAL]"),  # noqa: E501
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"), "[REDACTED-JWT]"),  # noqa: E501
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED-KEY]"),
     ("GITHUB_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), "[REDACTED-KEY]"),  # noqa: E501
     ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED-KEY]"),
-    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"), "[REDACTED-KEY]"),  # noqa: E501
+    (
+        "PEM_PRIVATE_KEY",
+        re.compile(
+            r"-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----"
+            r"(?:[\s\S]*?-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----"
+            r"|(?:[\r\n]+[A-Za-z0-9+/=]{16,})+)?"
+        ),
+        "[REDACTED-KEY]",
+    ),
     ("PROVIDER_API_KEY", re.compile(r"\b(?:sk-(?:ant|proj|live|test)-[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\-]{20,})\b"), "[REDACTED-KEY]"),  # noqa: E501
     ("API_KEY_HEX", re.compile(r"\b[a-f0-9]{32,64}\b"), "[REDACTED-KEY]"),
     ("API_KEY_B64", re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"), "[REDACTED-KEY]"),
@@ -79,14 +88,74 @@ def _is_source_file_path_match(text: str, match: re.Match[str]) -> bool:
 
 
 _CORRELATION_ID_PREFIX_RE = re.compile(
-    r"""(?i)(?:correlation[_-]?id|request[_-]?id|trace[_-]?id|error[_-]?id)\s*['"]?\s*[:=]\s*['"]?\s*$"""
+    r"""(?i)(?:(?:correlation|request|trace|span|error|mission)[_-]?id|"""
+    r"""(?:prev[_-]?)?(?:event[_-]?)?digest(?:[_-]?sha\d+)?|"""
+    r"""(?:content|file|artifact|bundle|commit|signature)[_-]?(?:hash|digest|sha\d*)|"""
+    r"""sha256|sha512|sha1|md5|checksum|etag|fingerprint|revision|commit)"""
+    r"""\w*\s*['"]?\s*[:=]\s*['"]?\s*$"""
+)
+_HASH_SCHEME_PREFIX_RE = re.compile(r"(?i)(?:sha256|sha512|sha1|md5):$")
+_TIMESTAMP_PREFIX_RE = re.compile(
+    r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s*['"]?\s*[:=]\s*['"]?\s*$"""
 )
 
 
+def _passes_luhn(digits: str) -> bool:
+    """Return True iff the digit sequence satisfies the Luhn checksum."""
+    cleaned = [int(ch) for ch in digits if ch.isdigit()]
+    if len(cleaned) < 13:
+        return False
+    total = 0
+    for idx, digit in enumerate(reversed(cleaned)):
+        if idx % 2 == 1:
+            doubled = digit * 2
+            total += doubled - 9 if doubled > 9 else doubled
+        else:
+            total += digit
+    return total % 10 == 0
+
+
 def _is_correlation_id_context(text: str, match: re.Match[str]) -> bool:
-    """Return True when an API_KEY_HEX match is a correlation/request/trace/error ID value."""
-    prefix = text[max(0, match.start() - 32):match.start()]
-    return bool(_CORRELATION_ID_PREFIX_RE.search(prefix))
+    """Return True when an API_KEY_HEX match is an ID or digest/hash field value."""
+    prefix = text[max(0, match.start() - 48) : match.start()]
+    return bool(_CORRELATION_ID_PREFIX_RE.search(prefix) or _HASH_SCHEME_PREFIX_RE.search(prefix))
+
+
+def _is_unix_timestamp_false_positive(text: str, match: re.Match[str]) -> bool:
+    """Return True when a PHONE_US match is actually an unformatted Unix timestamp."""
+    token = match.group(0)
+    if not (token.isdigit() and len(token) == 10):
+        return False
+    if token[0] in {"0", "1"}:
+        return True
+    prefix = text[max(0, match.start() - 32) : match.start()]
+    if _TIMESTAMP_PREFIX_RE.search(prefix):
+        return True
+    val = int(token)
+    return 1_000_000_000 <= val <= 2_999_999_999
+
+
+def _should_skip_match(
+    pii_type: str,
+    text: str,
+    match: re.Match[str],
+    data_uri_spans: list[tuple[int, int]],
+) -> bool:
+    if (
+        data_uri_spans
+        and pii_type in _DATA_URI_EXEMPT_PII_TYPES
+        and _inside_any_span(match.start(), match.end(), data_uri_spans)
+    ):
+        return True
+    if pii_type == "CREDIT_CARD" and not _passes_luhn(match.group(0)):
+        return True
+    if pii_type == "PHONE_US" and _is_unix_timestamp_false_positive(text, match):
+        return True
+    if pii_type == "API_KEY_B64" and (
+        _is_source_file_path_match(text, match) or _is_correlation_id_context(text, match)
+    ):
+        return True
+    return pii_type == "API_KEY_HEX" and _is_correlation_id_context(text, match)
 
 
 def detect_pii(text: str) -> list[PiiMatch]:
@@ -97,22 +166,16 @@ def detect_pii(text: str) -> list[PiiMatch]:
     matches: list[PiiMatch] = []
     for pii_type, pattern, placeholder in _PATTERNS:
         for m in pattern.finditer(text):
-            if (
-                data_uri_spans
-                and pii_type in _DATA_URI_EXEMPT_PII_TYPES
-                and _inside_any_span(m.start(), m.end(), data_uri_spans)
-            ):
+            if _should_skip_match(pii_type, text, m, data_uri_spans):
                 continue
-            if pii_type == "API_KEY_B64" and _is_source_file_path_match(text, m):
-                continue
-            if pii_type == "API_KEY_HEX" and _is_correlation_id_context(text, m):
-                continue
-            matches.append(PiiMatch(
-                pii_type=pii_type,
-                start=m.start(),
-                end=m.end(),
-                placeholder=placeholder,
-            ))
+            matches.append(
+                PiiMatch(
+                    pii_type=pii_type,
+                    start=m.start(),
+                    end=m.end(),
+                    placeholder=placeholder,
+                )
+            )
     # Sort by start position, longest match wins on overlap
     matches.sort(key=lambda m: (m.start, -(m.end - m.start)))
     return _deduplicate_matches(matches)

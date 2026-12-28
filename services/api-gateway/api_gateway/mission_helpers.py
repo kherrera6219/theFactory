@@ -34,6 +34,7 @@ from shared_runtime.protocol import (
     parse_date_time,
     validate_envelope,
 )
+from shared_runtime.redis_stream_consumer import inject_stream_trace_fields
 
 from .schemas import MissionCreate, MissionRecord
 from .security_scans import _PROMPT_RISK_PRIORITY
@@ -417,9 +418,13 @@ async def emit_intake_telemetry(
         scrubbed_payload["metadata"] = strip_vault(scrubbed_payload["metadata"])
     try:
         envelope = gw._build_envelope(correlation_id=mission_id, payload_ref=payload_ref)
+        stream_fields = inject_stream_trace_fields(
+            {"envelope": json.dumps(envelope), "payload": json.dumps(scrubbed_payload)},
+            fallback_traceparent=envelope.get("traceparent"),
+        )
         await redis_client.xadd(
             gw.INTAKE_STREAM,
-            {"envelope": json.dumps(envelope), "payload": json.dumps(scrubbed_payload)},
+            stream_fields,
             maxlen=gw.MAX_STREAM_LEN,
             approximate=True,
         )

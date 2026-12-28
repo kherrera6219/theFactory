@@ -21,6 +21,12 @@ def _worker_main() -> Any:
     return worker_main
 
 
+async def livez() -> dict[str, Any]:
+    """Lightweight non-blocking liveness probe."""
+    worker_main = _worker_main()
+    return {"alive": True, "service": "pod-worker", "pod_name": worker_main.POD_NAME}
+
+
 async def health() -> dict[str, Any]:
     """Return liveness status, stream metadata, and auth/processing counters."""
     worker_main = _worker_main()
@@ -83,6 +89,7 @@ async def metrics() -> Response:
 def build_pod_worker_router() -> APIRouter:
     """Create the Pod Worker APIRouter bound directly to named endpoint handlers."""
     router = APIRouter()
+    router.add_api_route("/livez", livez, methods=["GET"])
     router.add_api_route("/health", health, methods=["GET"])
     router.add_api_route("/readyz", readyz, methods=["GET"])
     router.add_api_route("/metrics", metrics, methods=["GET"])

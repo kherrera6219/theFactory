@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import inspect
 import os
+import re
 import sys
 import time
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any, cast
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 from fastapi import HTTPException, Request
@@ -19,6 +22,16 @@ from fastapi.responses import Response, StreamingResponse
 
 from shared_runtime.http_errors import redact_error_value
 from shared_runtime.pii_guard import redact_pii
+
+_ACTIVE_PUBLIC_REQUEST: ContextVar[Request | None] = ContextVar(
+    "api_gateway_active_public_request",
+    default=None,
+)
+_PENDING_PAGINATION_HEADERS: ContextVar[dict[str, str] | None] = ContextVar(
+    "api_gateway_pending_pagination_headers",
+    default=None,
+)
+_LINK_ENTRY_RE = re.compile(r"<([^>]+)>([^,]*)")
 
 _STRUCTURED_ERROR_KEYS = frozenset(
     {"user_message", "error_code", "recovery_action", "message", "errors"}
@@ -185,7 +198,11 @@ async def _acquire_internal_client(
         yield temp_client, False
 
 
-async def _iter_response_bytes(response: Any) -> AsyncIterator[bytes]:
+async def _iter_response_bytes(
+    response: Any,
+    *,
+    client_to_close: Any = None,
+) -> AsyncIterator[bytes]:
     try:
         async for chunk in response.aiter_bytes():
             yield chunk
@@ -193,6 +210,135 @@ async def _iter_response_bytes(response: Any) -> AsyncIterator[bytes]:
         aclose = getattr(response, "aclose", None)
         if callable(aclose):
             await aclose()
+        if client_to_close is not None:
+            client_aclose = getattr(client_to_close, "aclose", None)
+            if callable(client_aclose):
+                await client_aclose()
+
+
+def _fn_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return kwarg in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
+async def call_proxy_get_with_identity(
+    gw: Any,
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
+    proxy_fn = gw._proxy_get_internal
+    kwargs: dict[str, Any] = {}
+    if params is not None:
+        kwargs["params"] = params
+    if extra_headers and _fn_accepts_kwarg(proxy_fn, "extra_headers"):
+        kwargs["extra_headers"] = extra_headers
+    return await proxy_fn(path, **kwargs)
+
+
+async def call_proxy_post_with_identity(
+    gw: Any,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    timeout: float | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
+    proxy_fn = gw._proxy_post_internal
+    kwargs: dict[str, Any] = {}
+    if json_body is not None:
+        kwargs["json_body"] = json_body
+    if params is not None:
+        kwargs["params"] = params
+    if timeout is not None and _fn_accepts_kwarg(proxy_fn, "timeout"):
+        kwargs["timeout"] = timeout
+    if extra_headers and _fn_accepts_kwarg(proxy_fn, "extra_headers"):
+        kwargs["extra_headers"] = extra_headers
+    return await proxy_fn(path, **kwargs)
+
+
+async def call_proxy_patch_with_identity(
+    gw: Any,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    timeout: float | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> Any:
+    proxy_fn = gw._proxy_patch_internal
+    kwargs: dict[str, Any] = {}
+    if json_body is not None:
+        kwargs["json_body"] = json_body
+    if params is not None:
+        kwargs["params"] = params
+    if timeout is not None and _fn_accepts_kwarg(proxy_fn, "timeout"):
+        kwargs["timeout"] = timeout
+    if extra_headers and _fn_accepts_kwarg(proxy_fn, "extra_headers"):
+        kwargs["extra_headers"] = extra_headers
+    return await proxy_fn(path, **kwargs)
+
+
+def rewrite_link_header_to_public(link_value: str, public_request: Request | None) -> str:
+    """Rewrite internal orchestrator origins/paths in RFC 8288 Link headers to public URL."""
+    if not link_value or public_request is None:
+        return link_value
+    pub = urlparse(str(public_request.url))
+    if not pub.scheme or not pub.netloc:
+        return link_value
+
+    def _replace(match: re.Match[str]) -> str:
+        raw_url = match.group(1)
+        tail = match.group(2)
+        parsed = urlparse(raw_url)
+        rewritten = urlunparse(
+            (pub.scheme, pub.netloc, pub.path, "", parsed.query, "")
+        )
+        return f"<{rewritten}>{tail}"
+
+    return _LINK_ENTRY_RE.sub(_replace, link_value)
+
+
+def _extract_pagination_headers(
+    resp_headers: Any,
+    public_request: Request | None,
+) -> dict[str, str]:
+    extracted: dict[str, str] = {}
+    if not resp_headers:
+        return extracted
+    for header_name in ("X-Has-More", "X-Next-Cursor"):
+        val = resp_headers.get(header_name) or resp_headers.get(header_name.lower())
+        if val is not None and str(val).strip():
+            extracted[header_name] = str(val).strip()
+    raw_link = resp_headers.get("Link") or resp_headers.get("link")
+    if raw_link is not None and str(raw_link).strip():
+        extracted["Link"] = rewrite_link_header_to_public(str(raw_link).strip(), public_request)
+    return extracted
+
+
+def _record_pagination_headers(
+    resp_headers: Any,
+    *,
+    target_response: Response | None = None,
+    public_request: Request | None = None,
+) -> None:
+    req = public_request if public_request is not None else _ACTIVE_PUBLIC_REQUEST.get()
+    pagination_headers = _extract_pagination_headers(resp_headers, req)
+    if not pagination_headers:
+        return
+    if target_response is not None:
+        for key, value in pagination_headers.items():
+            target_response.headers[key] = value
+    pending = _PENDING_PAGINATION_HEADERS.get()
+    if pending is not None:
+        pending.update(pagination_headers)
 
 
 async def dependency_status() -> dict[str, bool]:
@@ -238,6 +384,23 @@ def client_identifier(request: Request) -> str:
             gw.RATE_LIMIT_HMAC_KEY, api_key.encode("utf-8"), "sha256"
         ).hex()
         return f"api-key:{digest}"
+
+    authorization = request.headers.get("authorization")
+    bearer_token = gw._extract_bearer_token(authorization)
+    if bearer_token:
+        try:
+            claims = gw._decode_oidc_token(bearer_token)
+        except HTTPException:
+            claims = None
+        if isinstance(claims, dict):
+            sub = claims.get("sub")
+            if isinstance(sub, str) and sub.strip():
+                sub_digest = hmac.digest(
+                    gw.RATE_LIMIT_HMAC_KEY,
+                    sub.strip().encode("utf-8"),
+                    "sha256",
+                ).hex()
+                return f"oidc-sub:{sub_digest}"
 
     forwarded_for = (
         request.headers.get("x-forwarded-for", "") if gw.GATEWAY_TRUST_PROXY_HEADERS else ""
@@ -379,41 +542,78 @@ def _content_disposition_headers(headers: Any) -> dict[str, str]:
     return {}
 
 
+def _get_shared_client_if_active(gw: Any) -> httpx.AsyncClient | None:
+    shared = getattr(getattr(gw, "app", None), "state", None)
+    shared_client = getattr(shared, "http_client", None) if shared is not None else None
+    is_patched = gw._create_internal_client is not create_internal_client
+    if (
+        not is_patched
+        and shared_client is not None
+        and callable(getattr(shared_client, "aclose", None))
+        and not getattr(shared_client, "is_closed", False)
+    ):
+        return cast(httpx.AsyncClient, shared_client)
+    return None
+
+
+async def _close_temp_client(client: Any) -> None:
+    aclose = getattr(client, "aclose", None)
+    if callable(aclose):
+        await aclose()
+
+
 async def _fetch_object_store_response(
     gw: Any,
     path: str,
     location: str,
     proxy_timeout: float,
 ) -> Response:
+    shared_client = _get_shared_client_if_active(gw)
+    if shared_client is not None:
+        client: Any = shared_client
+        is_shared = True
+    else:
+        client = gw._create_internal_client(timeout=proxy_timeout)
+        is_shared = False
+
+    keep_client_open = False
     try:
-        async with _acquire_internal_client(gw, timeout=proxy_timeout) as (client, is_shared):
-            can_stream = callable(getattr(client, "build_request", None)) and callable(
-                getattr(client, "send", None)
-            )
-            if can_stream:
-                req = client.build_request("GET", location, timeout=proxy_timeout)
-                obj_resp = await client.send(req, stream=True, follow_redirects=False)
-                obj_headers = getattr(obj_resp, "headers", None) or {}
-                if _should_stream_response(obj_headers):
-                    return StreamingResponse(
-                        _iter_response_bytes(obj_resp),
-                        status_code=obj_resp.status_code,
-                        media_type=obj_headers.get("content-type") or "application/octet-stream",
-                        headers=_content_disposition_headers(obj_headers),
-                    )
-                try:
-                    content = await obj_resp.aread()
-                finally:
-                    await obj_resp.aclose()
-                return Response(
-                    content=content,
+        can_stream = callable(getattr(client, "build_request", None)) and callable(
+            getattr(client, "send", None)
+        )
+        if can_stream:
+            req = client.build_request("GET", location, timeout=proxy_timeout)
+            obj_resp = await client.send(req, stream=True, follow_redirects=False)
+            obj_headers = getattr(obj_resp, "headers", None) or {}
+            if _should_stream_response(obj_headers):
+                keep_client_open = not is_shared
+                return StreamingResponse(
+                    _iter_response_bytes(
+                        obj_resp,
+                        client_to_close=None if is_shared else client,
+                    ),
                     status_code=obj_resp.status_code,
                     media_type=obj_headers.get("content-type") or "application/octet-stream",
                     headers=_content_disposition_headers(obj_headers),
                 )
-            get_kwargs: dict[str, Any] = {"follow_redirects": False}
-            if is_shared:
-                get_kwargs["timeout"] = proxy_timeout
+            try:
+                content = await obj_resp.aread()
+            finally:
+                await obj_resp.aclose()
+            return Response(
+                content=content,
+                status_code=obj_resp.status_code,
+                media_type=obj_headers.get("content-type") or "application/octet-stream",
+                headers=_content_disposition_headers(obj_headers),
+            )
+        get_kwargs: dict[str, Any] = {"follow_redirects": False}
+        if is_shared:
+            get_kwargs["timeout"] = proxy_timeout
+        if not is_shared and callable(getattr(client, "__aenter__", None)):
+            async with client as temp_ctx_client:
+                obj_resp = await temp_ctx_client.get(location, **get_kwargs)
+            keep_client_open = True
+        else:
             obj_resp = await client.get(location, **get_kwargs)
     except gw.httpx.TimeoutException as exc:
         gw.LOGGER.warning("object store redirect fetch timed out for %s: %s", path, exc)
@@ -421,6 +621,9 @@ async def _fetch_object_store_response(
     except gw.httpx.RequestError as exc:
         gw.LOGGER.warning("object store redirect fetch failed for %s: %s", path, exc)
         raise HTTPException(status_code=502, detail="object store unavailable") from exc
+    finally:
+        if not is_shared and not keep_client_open:
+            await _close_temp_client(client)
     obj_headers = getattr(obj_resp, "headers", None) or {}
     return Response(
         content=getattr(obj_resp, "content", b""),
@@ -462,6 +665,8 @@ async def proxy_get_internal(
     *,
     params: dict[str, Any] | None = None,
     extra_headers: dict[str, str] | None = None,
+    target_response: Response | None = None,
+    public_request: Request | None = None,
 ) -> Any:
     gw = _gw()
     headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
@@ -499,6 +704,11 @@ async def proxy_get_internal(
             media_type=resp_headers.get("content-type"),
             headers=_content_disposition_headers(resp_headers),
         )
+    _record_pagination_headers(
+        resp_headers,
+        target_response=target_response,
+        public_request=public_request,
+    )
     if hasattr(response, "content") and not response.content:
         return Response(status_code=response.status_code)
     return _safe_response_json(response, path=path)
@@ -536,15 +746,16 @@ async def proxy_patch_internal(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     timeout: float = 4.0,
+    extra_headers: dict[str, str] | None = None,
 ) -> Any:
     gw = _gw()
-    internal_key = gw._require_internal_service_api_key()
+    headers = _merge_extra_headers(gw._require_internal_service_api_key(), extra_headers)
     try:
         async with _acquire_internal_client(gw, timeout=timeout) as (client, is_shared):
             kwargs: dict[str, Any] = {
                 "json": json_body,
                 "params": params,
-                "headers": {"x-api-key": internal_key},
+                "headers": headers,
             }
             if is_shared:
                 kwargs["timeout"] = timeout

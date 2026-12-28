@@ -8,8 +8,9 @@ import logging
 import sys
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import redis.asyncio as redis
@@ -17,9 +18,12 @@ import redis.asyncio as redis
 from shared_runtime.redis_stream_consumer import (
     compute_backoff_with_jitter,
     ensure_consumer_group,
+    inject_stream_trace_fields,
 )
+from shared_runtime.tracing import inject_trace_headers
 
 LOGGER = logging.getLogger("pod_worker.main")
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 
 def _worker_main() -> Any:
@@ -61,9 +65,15 @@ async def publish_event(
         payload_ref=f"registry://missions/{mission_id}/pod/{wm.POD_NAME}/{topic}",
         schema_name="pod.assignment.v1",
     )
+    fields: dict[Any, Any] = cast(
+        dict[Any, Any],
+        inject_stream_trace_fields(
+            {"envelope": json.dumps(envelope), "payload": json.dumps(payload)}
+        ),
+    )
     await redis_client.xadd(
         wm.STATE_STREAM,
-        {"envelope": json.dumps(envelope), "payload": json.dumps(payload)},
+        fields,
         maxlen=wm.MAX_STREAM_LEN,
         approximate=True,
     )
@@ -168,6 +178,21 @@ async def emit_audit_event(
         )
 
 
+@asynccontextmanager
+async def _acquire_http_client(wm: Any):
+    app_obj = getattr(wm, "app", None)
+    pooled = getattr(getattr(app_obj, "state", None), "http_client", None)
+    if (
+        getattr(wm.httpx, "AsyncClient", None) is _REAL_ASYNC_CLIENT
+        and pooled is not None
+        and not getattr(pooled, "is_closed", False)
+    ):
+        yield pooled
+        return
+    async with wm.httpx.AsyncClient(timeout=wm.REQUEST_TIMEOUT_SECONDS) as client:
+        yield client
+
+
 async def _send_with_retries(
     wm: Any,
     method: str,
@@ -179,7 +204,8 @@ async def _send_with_retries(
 ) -> tuple[httpx.Response | None, Exception | None]:
     last_response: httpx.Response | None = None
     last_error: Exception | None = None
-    async with wm.httpx.AsyncClient(timeout=wm.REQUEST_TIMEOUT_SECONDS) as client:
+    req_headers = inject_trace_headers(dict(headers))
+    async with _acquire_http_client(wm) as client:
         for attempt in range(1, wm.REQUEST_MAX_RETRIES + 1):
             try:
                 response = await client.request(
@@ -187,7 +213,7 @@ async def _send_with_retries(
                     f"{wm.ORCHESTRATOR_URL}{path}",
                     json=json_body,
                     params=params,
-                    headers=headers,
+                    headers=req_headers,
                 )
                 last_response = response
                 if response.status_code in {401, 403}:

@@ -1,8 +1,9 @@
 import asyncio
-import hashlib
+import hmac
 import logging
 import os
 import re
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -53,6 +54,7 @@ from shared_runtime.http_errors import (
 )
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.protocol import ProtocolValidationError  # noqa: F401
+from shared_runtime.redis_stream_consumer import compute_backoff_with_jitter
 from shared_runtime.structured_logging import (
     configure_structured_logging,
     install_mission_log_context_middleware,
@@ -71,6 +73,10 @@ from .auth_helpers import (
     configured_cors_origins as _configured_cors_origins,
 )
 from .auth_helpers import decode_oidc_token as _decode_oidc_token  # noqa: F401
+from .auth_helpers import decode_oidc_token_async as _decode_oidc_token_async  # noqa: F401
+from .auth_helpers import (  # noqa: F401
+    ensure_bearer_not_revoked_async as _ensure_bearer_not_revoked_async,
+)
 from .auth_helpers import extract_bearer_token as _extract_bearer_token  # noqa: F401
 from .auth_helpers import gateway_api_key_roles as _gateway_api_key_roles  # noqa: F401
 from .auth_helpers import match_gateway_api_key as _match_gateway_api_key  # noqa: F401
@@ -175,9 +181,14 @@ from .openapi import PUBLIC_PATHS as _PUBLIC_PATHS  # noqa: F401
 from .openapi import build_custom_openapi
 from .openapi import openapi_tag_for_path as _openapi_tag_for_path  # noqa: F401
 from .proxy_helpers import (
+    _ACTIVE_PUBLIC_REQUEST,
+    _PENDING_PAGINATION_HEADERS,
     _STRUCTURED_ERROR_KEYS,  # noqa: F401
     InMemorySlidingWindowLimiter,
 )
+from .proxy_helpers import call_proxy_get_with_identity as _call_proxy_get_with_identity  # noqa: F401
+from .proxy_helpers import call_proxy_patch_with_identity as _call_proxy_patch_with_identity  # noqa: F401
+from .proxy_helpers import call_proxy_post_with_identity as _call_proxy_post_with_identity  # noqa: F401
 from .proxy_helpers import check_rate_limit as _check_rate_limit
 from .proxy_helpers import client_identifier as _client_identifier
 from .proxy_helpers import create_internal_client as _create_internal_client  # noqa: F401
@@ -190,7 +201,7 @@ from .proxy_helpers import (  # noqa: F401
 from .proxy_helpers import proxy_delete_internal as _proxy_delete_internal  # noqa: F401
 from .proxy_helpers import proxy_get_internal as _proxy_get_internal  # noqa: F401
 from .proxy_helpers import proxy_patch_internal as _proxy_patch_internal  # noqa: F401
-from .proxy_helpers import proxy_post_internal as _proxy_post_internal
+from .proxy_helpers import proxy_post_internal as _proxy_post_internal  # noqa: F401
 from .schemas import (  # noqa: F401
     _METADATA_MAX_BYTES,
     AlertStateUpdate,
@@ -205,6 +216,7 @@ from .security_scans import _PROMPT_RISK_PRIORITY  # noqa: F401
 from .security_scans import build_prompt_input_scan as _build_prompt_input_scan  # noqa: F401
 from .security_scans import build_sensitive_input_scan as _build_sensitive_input_scan  # noqa: F401
 from .security_scans import metadata_prompt_fields as _metadata_prompt_fields  # noqa: F401
+from .security_scans import redact_mission_input_pii as _redact_mission_input_pii  # noqa: F401
 from .stream_helpers import decode_state_stream_event as _decode_state_stream_event  # noqa: F401
 from .stream_helpers import is_stream_event_allowed as _is_stream_event_allowed  # noqa: F401
 from .stream_helpers import parse_stream_json as _parse_stream_json  # noqa: F401
@@ -271,6 +283,16 @@ ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 # PROMPT_GUARD_MODE=log explicitly.
 PROMPT_GUARD_MODE = os.getenv("PROMPT_GUARD_MODE", "block").strip().lower()
 PROMPT_GUARD_BLOCK_LEVEL = os.getenv("PROMPT_GUARD_BLOCK_LEVEL", "high").strip().lower()
+PII_GUARD_MODE = os.getenv("PII_GUARD_MODE", "log").strip().lower()
+TENANT_ISOLATION_ENABLED = (
+    os.getenv("TENANT_ISOLATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+)
+LOCAL_ONLY_LLM_ENFORCED = (
+    os.getenv("LOCAL_ONLY_LLM_ENFORCED", "false").strip().lower() in {"1", "true", "yes", "on"}
+)
+REDIS_RECOVERY_PROBE_SECONDS = max(
+    1.0, float(os.getenv("GATEWAY_REDIS_RECOVERY_PROBE_SECONDS", "10.0"))
+)
 AUTH_MODE = os.getenv("AUTH_MODE", "api_key").strip().lower()
 ALLOWED_AUTH_MODES = {"api_key", "hybrid", "oidc"}
 OIDC_ISSUER_URL = os.getenv("OIDC_ISSUER_URL", "").strip()
@@ -345,11 +367,12 @@ API_READ_RATE_LIMIT_PER_MINUTE = int(
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
 RATE_LIMIT_KEY_PREFIX = "ratelimit:api-gateway"
+_STRICT_ENVS = frozenset({"production", "prod", "staging"})
 _RATE_LIMIT_HMAC_RAW = os.getenv("RATE_LIMIT_HMAC_KEY", "").strip()
 if not _RATE_LIMIT_HMAC_RAW:
-    if ENVIRONMENT == "production":
+    if ENVIRONMENT in _STRICT_ENVS:
         raise RuntimeError(
-            "RATE_LIMIT_HMAC_KEY must be set explicitly in production. "
+            f"RATE_LIMIT_HMAC_KEY must be set explicitly in {ENVIRONMENT}. "
             "The previous default 'ratelimit-default' is a well-known pepper."
         )
     _RATE_LIMIT_HMAC_RAW = "ratelimit-default"
@@ -357,9 +380,9 @@ if not _RATE_LIMIT_HMAC_RAW:
         "RATE_LIMIT_HMAC_KEY is unset; using the well-known development default. "
         "Set an explicit key before any non-local deployment."
     )
-elif ENVIRONMENT == "production" and _RATE_LIMIT_HMAC_RAW == "ratelimit-default":
+elif ENVIRONMENT in _STRICT_ENVS and _RATE_LIMIT_HMAC_RAW == "ratelimit-default":
     raise RuntimeError(
-        "RATE_LIMIT_HMAC_KEY must not be the well-known 'ratelimit-default' in production."
+        f"RATE_LIMIT_HMAC_KEY must not be the well-known 'ratelimit-default' in {ENVIRONMENT}."
     )
 RATE_LIMIT_HMAC_KEY = _RATE_LIMIT_HMAC_RAW.encode()
 # X-Forwarded-For is caller-supplied and unauthenticated. Only honor it for
@@ -387,12 +410,21 @@ CORS_EXPOSE_HEADERS = [
     "X-RateLimit-Limit",
     "X-RateLimit-Remaining",
     "X-Trace-Id",
+    "X-Next-Cursor",
+    "X-Has-More",
+    "Link",
+    "API-Version",
+    "X-API-Major-Version",
+    "Deprecation",
+    "Sunset",
+    "X-Idempotency-Replayed",
+    "X-Correlation-Id",
 ]
 PAYLOAD_REF_PATTERN = re.compile(r"^registry://")
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-terrea")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-terra")
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20"))
 OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "high").strip().lower()
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -478,6 +510,8 @@ async def _state_stream_sse_generator(
     mission_id: str | None,
     include_agent_events: bool,
     last_event_id: str | None,
+    tenant_id: str | None = None,
+    tenant_isolation_enabled: bool = False,
 ) -> AsyncIterator[str]:
     async for chunk in _state_stream_sse_generator_impl(
         redis_client,
@@ -491,6 +525,8 @@ async def _state_stream_sse_generator(
         live_stream_keepalive_seconds=LIVE_STREAM_KEEPALIVE_SECONDS,
         live_stream_events=LIVE_STREAM_EVENTS,
         live_stream_errors=LIVE_STREAM_ERRORS,
+        tenant_id=tenant_id,
+        tenant_isolation_enabled=tenant_isolation_enabled,
     ):
         yield chunk
 
@@ -500,6 +536,8 @@ async def _persist_mission_upstream(
     payload: MissionCreate,
     metadata: dict[str, Any],
     created_at: str,
+    *,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Proxy the mission creation to the orchestrator persistence layer."""
     json_body = {
@@ -518,11 +556,19 @@ async def _persist_mission_upstream(
     }
     for attempt in range(1, MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS + 1):
         try:
-            return cast(dict[str, Any], await _proxy_post_internal("/missions", json_body=json_body))
+            return cast(
+                dict[str, Any],
+                await _call_proxy_post_with_identity(
+                    sys.modules[__name__],
+                    "/missions",
+                    json_body=json_body,
+                    extra_headers=extra_headers,
+                ),
+            )
         except HTTPException as exc:
             retryable = (
-                exc.status_code == 502
-                and str(exc.detail) == "orchestrator unavailable"
+                exc.status_code in {502, 504}
+                and str(exc.detail) in {"orchestrator unavailable", "orchestrator request timed out"}
                 and attempt < MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS
             )
             if not retryable:
@@ -533,7 +579,13 @@ async def _persist_mission_upstream(
                 attempt,
                 MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS,
             )
-            await asyncio.sleep(MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS)
+            await asyncio.sleep(
+                compute_backoff_with_jitter(
+                    attempt - 1,
+                    base=MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS,
+                    cap=10.0,
+                )
+            )
     raise RuntimeError("unreachable mission upstream retry state")
 
 
@@ -642,8 +694,11 @@ async def _request_metrics_and_audit(request: Request, call_next):
         path = route.path if route is not None else request.url.path
         REQUEST_COUNTER.labels(method=method, path=path, status_code=status_code).inc()
         REQUEST_LATENCY.labels(method=method, path=path).observe(elapsed_ms / 1000)
-        # Structured audit log — no secrets, no bodies
+        # Structured audit log — no secrets, no bodies; keyed HMAC pseudonymization for IP
         _client_ip = request.client.host if request.client else "unknown"
+        _ip_hmac = hmac.digest(
+            RATE_LIMIT_HMAC_KEY, _client_ip.encode("utf-8"), "sha256"
+        ).hex()[:16]
         LOGGER.info(
             "audit",
             extra={
@@ -653,7 +708,7 @@ async def _request_metrics_and_audit(request: Request, call_next):
                 "status": status_code,
                 "duration_ms": round(elapsed_ms, 2),
                 "trace_id": trace_id or "",
-                "client_ip_hash": hashlib.sha256(_client_ip.encode()).hexdigest()[:16],
+                "client_ip_hash": _ip_hmac,
             },
         )
 
@@ -734,6 +789,25 @@ def _rate_limit_exceeded_response(
     )
 
 
+async def _maybe_recover_redis_ready(redis_client: Any) -> bool:
+    if redis_client is None:
+        return False
+    if bool(getattr(app.state, "redis_ready", False)):
+        return True
+    now = time.monotonic()
+    last_probe = float(getattr(app.state, "redis_last_probe", 0.0))
+    if (now - last_probe) < REDIS_RECOVERY_PROBE_SECONDS:
+        return False
+    app.state.redis_last_probe = now
+    try:
+        if bool(await redis_client.ping()):
+            app.state.redis_ready = True
+            return True
+    except Exception:  # noqa: BLE001
+        app.state.redis_ready = False
+    return False
+
+
 async def _enforce_rate_limit(
     request: Request,
     *,
@@ -744,7 +818,7 @@ async def _enforce_rate_limit(
     identifier = _client_identifier(request)
     bucket = "read" if is_safe else "write"
     redis_client = getattr(app.state, "redis", None)
-    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    redis_ready = await _maybe_recover_redis_ready(redis_client)
     if redis_client is not None and redis_ready:
         try:
             limited, retry_after, remaining = await _check_rate_limit(
@@ -767,6 +841,8 @@ async def _enforce_rate_limit(
                 "X-RateLimit-Remaining": str(remaining),
             }
         except (ConnectionError, TimeoutError, OSError, _RedisConnectionError) as exc:
+            app.state.redis_ready = False
+            app.state.redis_last_probe = time.monotonic()
             LOGGER.warning(
                 "rate limiter redis unavailable for %s: %s — using in-memory fallback",
                 request.url.path,
@@ -804,8 +880,20 @@ async def _security_and_rate_limit(request: Request, call_next):
     path = request.url.path
     correlation_id = _request_correlation_id(request)
     request.state.correlation_id = correlation_id
-    is_probe = path in {"/health", "/readyz", "/metrics"}
+    is_probe = path in {"/livez", "/health", "/readyz", "/metrics"}
     is_stream = path == "/v1/stream/state"
+
+    if not is_probe and not GATEWAY_ADMIN_BYPASS and AUTH_MODE in {"hybrid", "oidc"}:
+        auth_header = request.headers.get("authorization")
+        if auth_header:
+            redis_client = getattr(app.state, "redis", None)
+            try:
+                await _ensure_bearer_not_revoked_async(auth_header, redis_client=redis_client)
+            except HTTPException as exc:
+                err_resp = await _auth_failure_metrics_handler(request, exc)
+                _apply_rate_limit_headers(err_resp, {}, correlation_id)
+                apply_api_version_headers(path, err_resp)
+                return err_resp
 
     is_safe = request.method.upper() in _SAFE_METHODS
     active_limit = API_READ_RATE_LIMIT_PER_MINUTE if is_safe else API_RATE_LIMIT_PER_MINUTE
@@ -821,7 +909,16 @@ async def _security_and_rate_limit(request: Request, call_next):
             apply_api_version_headers(path, limited_resp)
             return limited_resp
 
-    response = await call_next(request)
+    pending_headers: dict[str, str] = {}
+    req_token = _ACTIVE_PUBLIC_REQUEST.set(request)
+    hdr_token = _PENDING_PAGINATION_HEADERS.set(pending_headers)
+    try:
+        response = await call_next(request)
+    finally:
+        _ACTIVE_PUBLIC_REQUEST.reset(req_token)
+        _PENDING_PAGINATION_HEADERS.reset(hdr_token)
+    for key, value in pending_headers.items():
+        response.headers[key] = value
     _apply_rate_limit_headers(response, rate_limit_headers, correlation_id)
     apply_api_version_headers(path, response)
     return response

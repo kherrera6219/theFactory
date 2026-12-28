@@ -154,11 +154,12 @@ async def erase_mission_compliance_proxy(
     gw = _gw()
     gw._require_admin_access(x_api_key=x_api_key, authorization=authorization)
     safe_mission_id = gw._validate_path_identifier(mission_id, "mission_id")
+    headers = gw._caller_identity_headers(
+        x_api_key=x_api_key, authorization=authorization, role="admin"
+    )
     return await gw._proxy_delete_internal(
         f"/v1/compliance/missions/{safe_mission_id}",
-        extra_headers=gw._operator_header_from_auth(
-            x_api_key=x_api_key, authorization=authorization, role="admin"
-        ),
+        extra_headers=headers,
     )
 
 

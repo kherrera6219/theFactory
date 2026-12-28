@@ -79,7 +79,21 @@ AGENT_HMAC_SIGNING_ENABLED = (
     os.getenv("AGENT_HMAC_SIGNING_ENABLED", "false").strip().lower()
     in ("1", "true", "yes", "on")
 )
+AGENT_HMAC_STRICT_ENVELOPE = (
+    os.getenv("AGENT_HMAC_STRICT_ENVELOPE", "false").strip().lower()
+    in ("1", "true", "yes", "on")
+)
 AGENT_HMAC_MAX_AGE_SECONDS = int(os.getenv("AGENT_HMAC_MAX_AGE_SECONDS", "60"))
+SUPPORTED_SCHEMA_VERSIONS: frozenset[str] = frozenset({"v1", "1.0"})
+SchemaVersionLiteral = Literal["v1", "1.0"]
+
+
+def _validate_production_security() -> None:
+    if ENVIRONMENT in {"production", "prod"} and not AGENT_HMAC_SIGNING_ENABLED:
+        raise RuntimeError(
+            "AGENT_HMAC_SIGNING_ENABLED must be true in production to authenticate "
+            "Protocol Bus agent identities."
+        )
 
 LOGGER = logging.getLogger(__name__)
 AGENT_ID_PATTERN = re.compile(r"^AGENT-\d{2}-[A-Z0-9-]+$")
@@ -172,7 +186,7 @@ def _is_valid_agent_id(value: str) -> bool:
 class AlphaPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     priority: Literal["low", "normal", "high", "critical"]
     target_pod: str = Field(min_length=1, max_length=64)
     directive_type: str = Field(min_length=1, max_length=120)
@@ -184,7 +198,7 @@ class AlphaPayload(BaseModel):
 class BetaPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     logicnode_id: str = Field(min_length=1, max_length=120)
     confidence_score: float = Field(ge=0.0, le=1.0)
     source_language: str = Field(min_length=1, max_length=64)
@@ -194,7 +208,7 @@ class BetaPayload(BaseModel):
 class DeltaPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     audit_result: Literal["pass", "fail", "warning"]
     verification_method: str = Field(min_length=1, max_length=120)
     tolerance_score: float = Field(ge=0.0, le=1.0)
@@ -204,7 +218,7 @@ class DeltaPayload(BaseModel):
 class SigmaPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     knowledge_type: str = Field(min_length=1, max_length=120)
     # reserved for future semantic routing — not computed, stored, or matched today
     embedding_ref: str = Field(min_length=1, max_length=255)
@@ -215,7 +229,7 @@ class SigmaPayload(BaseModel):
 class OmegaPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     feature_contract: dict[str, Any] = Field(default_factory=dict)
     visual_blueprint: dict[str, Any] = Field(default_factory=dict)
     user_intent: str = Field(min_length=1, max_length=2000)
@@ -226,7 +240,7 @@ class OmegaPayload(BaseModel):
 class RhoPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     token_budget: int = Field(ge=0)
     rate_limit_action: str = Field(min_length=1, max_length=120)
     agent_target: str = Field(min_length=1, max_length=120)
@@ -270,7 +284,7 @@ class MessageEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     message_id: str
-    schema_version: str = Field(min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral
     protocol: Literal["alpha", "beta", "delta", "sigma", "omega", "rho"]
     sender: str = Field(min_length=1, max_length=120)
     recipient: str | list[str]
@@ -290,7 +304,7 @@ class MessageEnvelope(BaseModel):
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    schema_version: str = Field(default="v1", min_length=1, max_length=32)
+    schema_version: SchemaVersionLiteral = "v1"
     protocol: Literal["alpha", "beta", "delta", "sigma", "omega", "rho"]
     sender: str = Field(min_length=1, max_length=120)
     recipient: str | list[str]
@@ -371,11 +385,37 @@ async def _write_dlq(redis_client: Any, protocol: str, payload: dict[str, Any], 
     DLQ_WRITES.labels(protocol=protocol).inc()
 
 
+async def _close_redis_client(redis_client: Any) -> None:
+    aclose = getattr(redis_client, "aclose", None)
+    if callable(aclose):
+        await aclose()
+        return
+    close = getattr(redis_client, "close", None)
+    if callable(close):
+        result = close()
+        if inspect.isawaitable(result):
+            await result
+
+
 async def _get_or_reconnect_redis(app: FastAPI) -> Any:
-    """Return the active Redis client, attempting lazy reconnect if missing."""
+    """Return the active Redis client, probing or lazily reconnecting when unhealthy."""
     redis_client = getattr(app.state, "redis", None)
     if redis_client is not None:
-        return redis_client
+        if bool(getattr(app.state, "redis_ready", False)):
+            return redis_client
+        try:
+            if bool(await redis_client.ping()):
+                app.state.redis_ready = True
+                return redis_client
+        except Exception as exc:
+            LOGGER.warning("protocol-bus-mcp redis recovery ping failed: %s", exc)
+        try:
+            await _close_redis_client(redis_client)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("protocol-bus-mcp close stale redis client skipped: %s", exc)
+        app.state.redis = None
+        app.state.redis_ready = False
+
     if redis is None:
         return None
     try:
@@ -390,9 +430,7 @@ async def _get_or_reconnect_redis(app: FastAPI) -> Any:
             app.state.redis = candidate
             app.state.redis_ready = True
             return candidate
-        aclose = getattr(candidate, "aclose", None)
-        if callable(aclose):
-            await aclose()
+        await _close_redis_client(candidate)
     except Exception as exc:
         LOGGER.warning("protocol-bus-mcp lazy redis reconnect failed: %s", exc)
     app.state.redis = None
@@ -402,6 +440,7 @@ async def _get_or_reconnect_redis(app: FastAPI) -> Any:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _validate_production_security()
     if not _MCP_API_KEY_RAW:
         LOGGER.error(_DEV_SESSION_NOTICE)
     LOGGER.info(
@@ -460,6 +499,11 @@ async def _request_metrics(request: Request, call_next):
 
 
 install_mission_log_context_middleware(app)
+
+
+@app.get("/livez")
+async def livez() -> dict[str, Any]:
+    return {"alive": True, "service": "protocol-bus-mcp"}
 
 
 @app.get("/health")
@@ -618,6 +662,34 @@ def _extract_mission_id_for_log(payload: dict[str, Any], correlation_id: str) ->
     return correlation_id
 
 
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """Enforce Content-Length and incremental streaming size cap before buffering body."""
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is not None:
+        try:
+            declared = int(raw_content_length.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid Content-Length header") from exc
+        if declared > max_bytes:
+            raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
+    stream_fn = getattr(request, "stream", None)
+    if callable(stream_fn):
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in stream_fn():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    raw = await request.body()
+    if len(raw) > max_bytes:
+        raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
+    return raw
+
+
 def _parse_send_request(raw_body: bytes) -> tuple[dict[str, Any], SendMessageRequest]:
     if len(raw_body) > MAX_MESSAGE_BYTES:
         raise HTTPException(status_code=413, detail="payload exceeds 1MB limit")
@@ -634,7 +706,25 @@ def _parse_send_request(raw_body: bytes) -> tuple[dict[str, Any], SendMessageReq
     return body, payload
 
 
-def _verify_agent_signature(sender: str, payload: dict[str, Any], x_agent_signature: str | None) -> None:
+def _canonical_recipient_for_hmac(recipient: str | list[str] | None) -> str | None:
+    if recipient is None:
+        return None
+    if isinstance(recipient, list):
+        return ",".join(sorted(item.strip() for item in recipient if item.strip()))
+    return recipient.strip()
+
+
+def _verify_agent_signature(
+    sender: str,
+    payload: dict[str, Any],
+    x_agent_signature: str | None,
+    *,
+    recipient: str | list[str] | None = None,
+    protocol: str | None = None,
+    correlation_id: str | None = None,
+    schema_version: str | None = None,
+    priority: str | None = None,
+) -> None:
     if not AGENT_HMAC_SIGNING_ENABLED:
         return
     if not x_agent_signature:
@@ -644,11 +734,34 @@ def _verify_agent_signature(sender: str, payload: dict[str, Any], x_agent_signat
     if not secret:
         LOGGER.warning("protocol-bus-mcp rejected sender=%s: no HMAC secret configured", sender)
         raise HTTPException(status_code=401, detail="agent signing secret not configured")
+    require_envelope = ENVIRONMENT in {"production", "prod"} or AGENT_HMAC_STRICT_ENVELOPE
     if not verify_agent_message(
-        sender, secret, payload, x_agent_signature, max_age_seconds=AGENT_HMAC_MAX_AGE_SECONDS
+        sender,
+        secret,
+        payload,
+        x_agent_signature,
+        max_age_seconds=AGENT_HMAC_MAX_AGE_SECONDS,
+        recipient=_canonical_recipient_for_hmac(recipient),
+        protocol=protocol,
+        correlation_id=correlation_id,
+        schema_version=schema_version,
+        priority=priority,
+        require_envelope=require_envelope,
     ):
         LOGGER.warning("protocol-bus-mcp rejected sender=%s: invalid agent signature", sender)
         raise HTTPException(status_code=401, detail="invalid agent signature")
+
+
+async def _cleanup_replay_and_dedup(redis_client: Any, correlation_id: str) -> None:
+    delete_fn = getattr(redis_client, "delete", None)
+    if not callable(delete_fn):
+        return
+    replay_prefix = getattr(protocol_guard, "REPLAY_KEY_PREFIX", "replay:")
+    for key in (f"{replay_prefix}{correlation_id}", f"mcp:dedup:{correlation_id}"):
+        try:
+            await delete_fn(key)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("protocol-bus-mcp cleanup of %s skipped: %s", key, exc)
 
 
 async def _check_replay_and_dedup(
@@ -732,6 +845,7 @@ async def _publish_message(
     body: dict[str, Any],
     *,
     use_pipeline: bool,
+    correlation_id: str | None = None,
 ) -> None:
     fields = {"envelope": envelope_json, "payload": json.dumps(protocol_payload), "sender": payload.sender}
     try:
@@ -745,7 +859,13 @@ async def _publish_message(
                 await redis_client.xadd(channel, fields, maxlen=MAX_STREAM_LEN, approximate=True)
         MESSAGES_QUEUED.labels(protocol=payload.protocol).inc()
     except Exception as exc:
-        await _write_dlq(redis_client, payload.protocol, body, str(exc))
+        if correlation_id:
+            await _cleanup_replay_and_dedup(redis_client, correlation_id)
+        try:
+            await _write_dlq(redis_client, payload.protocol, body, str(exc))
+        except Exception as dlq_exc:  # noqa: BLE001
+            LOGGER.warning("protocol-bus-mcp dlq write failed after publish error: %s", dlq_exc)
+        app.state.redis_ready = False
         LOGGER.exception("protocol-bus-mcp failed to publish protocol message")
         raise HTTPException(status_code=503, detail="failed to publish message") from exc
 
@@ -757,15 +877,25 @@ async def send_message(
     x_api_key: str | None = Header(default=None),
     x_agent_signature: str | None = Header(default=None),
 ) -> JSONResponse:
-    body, payload = _parse_send_request(await request.body())
     _require_mcp_api_key(x_api_key)
+    raw_body = await _read_bounded_body(request, MAX_MESSAGE_BYTES)
+    body, payload = _parse_send_request(raw_body)
     if (x_agent_id or "").strip() != payload.sender:
         LOGGER.warning(
             "protocol-bus-mcp rejected sender mismatch header=%s sender=%s",
             (x_agent_id or "").strip(), payload.sender,
         )
         raise HTTPException(status_code=403, detail="sender identity mismatch")
-    _verify_agent_signature(payload.sender, payload.payload, x_agent_signature)
+    _verify_agent_signature(
+        payload.sender,
+        payload.payload,
+        x_agent_signature,
+        recipient=payload.recipient,
+        protocol=payload.protocol,
+        correlation_id=payload.correlation_id,
+        schema_version=payload.schema_version,
+        priority=payload.priority,
+    )
 
     recipients = _normalized_recipients(payload.recipient)
     channels = _resolve_channels(payload.protocol, recipients)
@@ -795,13 +925,20 @@ async def send_message(
         redis_client = await _get_or_reconnect_redis(app)
         if redis_client is None or not bool(getattr(app.state, "redis_ready", False)):
             raise HTTPException(status_code=503, detail="redis unavailable")
+        use_pipeline = len(channels) > 1 and callable(getattr(redis_client, "pipeline", None))
+        await _enforce_backpressure(redis_client, channels, use_pipeline=use_pipeline)
         dedup_response = await _check_replay_and_dedup(redis_client, envelope, payload, channels)
         if dedup_response is not None:
             return dedup_response
-        use_pipeline = len(channels) > 1 and callable(getattr(redis_client, "pipeline", None))
-        await _enforce_backpressure(redis_client, channels, use_pipeline=use_pipeline)
         await _publish_message(
-            redis_client, channels, envelope_json, payload, protocol_payload, body, use_pipeline=use_pipeline
+            redis_client,
+            channels,
+            envelope_json,
+            payload,
+            protocol_payload,
+            body,
+            use_pipeline=use_pipeline,
+            correlation_id=envelope.correlation_id,
         )
         return JSONResponse(
             status_code=200,

@@ -11,6 +11,7 @@ topics:
   - cluster.assigned.podB
   - cluster.assigned.podC
   - cluster.assigned.podD
+  - cluster.assigned.podE
   - artifact.rir.submitted
   - artifact.rir.verified
   - artifact.rir.rejected
@@ -20,3 +21,31 @@ topics:
   - incident.runtime.errorlog
   - agent.heartbeat
   - agent.state.changed
+  - architecture.blueprint.ready
+  - schema.contract.ready
+  - migration.plan.ready
+  - data.reconciliation.report
+  - platform.portability.matrix
+  - performance.benchmark.report
+  - code.review.verdict
+  - documentation.runbook.verified
+  - accessibility.wcag.brief
+  - localization.i18n.brief
+  - network.boundary.spec
+  - sre.readiness.report
+  - privacy.governance.verdict
+  - game.simulation.brief
+  - mobile.lifecycle.brief
+  - integration.contract.brief
+  - requirement.validation.verdict
+  - legacy.discovery.ready
+  - legacy.discovery.submitted
+  - legacy.traceability.verified
+  - legacy.traceability.flagged
+  - dependency.absorption.plan
+  - dependency.absorption.report
+  - dependency.sbom.delta
+  - test.environment.ready
+  - test.environment.torn_down
+  - runtime.qc.report
+  - runtime.qc.verdict

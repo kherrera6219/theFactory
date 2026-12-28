@@ -14,9 +14,11 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from shared_runtime.http_errors import build_http_error_response
 
 from .mission_helpers import derive_caller_scope
 
@@ -24,8 +26,17 @@ LOGGER = logging.getLogger("api_gateway.idempotency")
 MUTATING_METHODS: frozenset[str] = frozenset({"POST", "PATCH", "DELETE", "PUT"})
 IN_FLIGHT_TTL_SECONDS, DEFAULT_TTL_SECONDS, MIN_TTL_SECONDS = 60, 86_400, 60
 MAX_CACHED_BODY_BYTES, LOCAL_CACHE_MAX_ENTRIES = 1_048_576, 10_000
+MAX_REQUEST_BODY_BYTES = max(
+    1024,
+    int(os.getenv("GATEWAY_IDEMPOTENCY_MAX_BODY_BYTES", str(MAX_CACHED_BODY_BYTES))),
+)
+_NON_CACHEABLE_STATUSES: frozenset[int] = frozenset({401, 403, 429})
 REDIS_KEY_PREFIX = "factory:idemp:http:v1"
 _KEY_RE = re.compile(r"[\x21-\x7e]{1,128}")
+
+
+class _BodyTooLargeError(Exception):
+    pass
 
 
 def _ttl_seconds() -> int:
@@ -141,22 +152,49 @@ async def _finish(redis_client: Any | None, backend: str, key: str, record: dict
     _LOCAL_CACHE.delete(key) if record is None else _LOCAL_CACHE.set(key, record, _ttl_seconds())
 
 
-def _conflict_or_replay(existing: dict[str, Any] | None, fingerprint: str) -> Response:
+def _error_response(scope: Scope, status_code: int, detail: str) -> Response:
+    return build_http_error_response(
+        Request(scope),
+        HTTPException(status_code=status_code, detail=detail),
+    )
+
+
+def _conflict_or_replay(scope: Scope, existing: dict[str, Any] | None, fingerprint: str) -> Response:
     if existing is None or existing.get("status") == "in_progress":
-        return JSONResponse({"detail": "idempotency key request is already in progress"}, status_code=409)
+        return _error_response(scope, 409, "idempotency key request is already in progress")
     if existing.get("fingerprint") != fingerprint:
-        return JSONResponse({"detail": "idempotency key reused with different request payload"}, status_code=409)
+        return _error_response(scope, 409, "idempotency key reused with different request payload")
     body = base64.b64decode(str(existing.get("body_b64", "")).encode("ascii"))
-    return Response(content=body, status_code=int(existing.get("status_code", 200)), media_type=str(existing.get("media_type") or "application/json"), headers={"X-Idempotency-Replayed": "true"})
+    return Response(
+        content=body,
+        status_code=int(existing.get("status_code", 200)),
+        media_type=str(existing.get("media_type") or "application/json"),
+        headers={"X-Idempotency-Replayed": "true"},
+    )
 
 
-async def _read_body(receive: Receive) -> bytes:
+async def _read_body(receive: Receive, *, max_bytes: int = MAX_REQUEST_BODY_BYTES) -> bytes:
     chunks: list[bytes] = []
+    total = 0
     while (msg := await receive())["type"] != "http.disconnect":
-        chunks.append(msg.get("body", b""))
+        chunk = bytes(msg.get("body", b""))
+        total += len(chunk)
+        if total > max_bytes:
+            raise _BodyTooLargeError("idempotent request body exceeds maximum allowed size")
+        chunks.append(chunk)
         if not msg.get("more_body", False):
             break
     return b"".join(chunks)
+
+
+def _content_length_exceeds(headers: list[tuple[bytes, bytes]], max_bytes: int) -> bool:
+    raw = _header(headers, b"content-length")
+    if not raw:
+        return False
+    try:
+        return int(raw.strip()) > max_bytes
+    except ValueError:
+        return False
 
 
 class _ResponseCapture:
@@ -179,7 +217,7 @@ class _ResponseCapture:
         await self._send(message)
 
     def to_record(self, fp: str) -> dict[str, Any] | None:
-        if self.status >= 500 or self.oversize:
+        if self.status >= 500 or self.status in _NON_CACHEABLE_STATUSES or self.oversize:
             return None
         b64 = base64.b64encode(b"".join(self._chunks)).decode("ascii")
         return {"status": "completed", "fingerprint": fp, "status_code": self.status, "media_type": self.media_type, "body_b64": b64}
@@ -188,7 +226,9 @@ class _ResponseCapture:
 class IdempotencyMiddleware:
     """ASGI middleware enforcing caller-scoped ``Idempotency-Key`` semantics."""
 
-    def __init__(self, app: ASGIApp) -> None: self.app = app
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         method, path = str(scope.get("method", "")).upper(), str(scope.get("path", ""))
         headers: list[tuple[bytes, bytes]] = list(scope.get("headers") or [])
@@ -197,14 +237,25 @@ class IdempotencyMiddleware:
             await self.app(scope, receive, send)
             return
         if not _KEY_RE.fullmatch(key):
-            await JSONResponse({"detail": "invalid Idempotency-Key header"}, status_code=400)(scope, receive, send)
+            await _error_response(scope, 400, "invalid Idempotency-Key header")(scope, receive, send)
             return
-        raw_body = await _read_body(receive)
+        if _content_length_exceeds(headers, MAX_REQUEST_BODY_BYTES):
+            await _error_response(
+                scope, 413, "request body exceeds idempotency size limit"
+            )(scope, receive, send)
+            return
+        try:
+            raw_body = await _read_body(receive, max_bytes=MAX_REQUEST_BODY_BYTES)
+        except _BodyTooLargeError:
+            await _error_response(
+                scope, 413, "request body exceeds idempotency size limit"
+            )(scope, receive, send)
+            return
         store_key, fp = _key_and_fp(method, path, raw_body, key, headers)
         redis_client = _get_redis(scope)
         ok, existing, backend = await _reserve(redis_client, store_key, fp)
         if not ok:
-            await _conflict_or_replay(existing, fp)(scope, receive, send)
+            await _conflict_or_replay(scope, existing, fp)(scope, receive, send)
             return
         sent, capture = False, _ResponseCapture(send)
 

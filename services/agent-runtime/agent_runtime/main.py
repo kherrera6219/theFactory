@@ -33,18 +33,24 @@ from shared_runtime.protocol import (
     validate_envelope,
 )
 from shared_runtime.redis_stream_consumer import (
+    compute_backoff_with_jitter,
     ensure_consumer_group,
+    extract_stream_trace_carrier,
+    get_entry_delivery_count,
     handle_stream_response_error,
     iter_stream_entries,
     read_stream_batch_once,
     reclaim_stale_entries,
 )
 from shared_runtime.structured_logging import (
+    agent_log_context,
     configure_structured_logging,
     install_mission_log_context_middleware,
     mission_log_context,
 )
+from shared_runtime.tracing import inject_trace_headers, start_linked_span
 
+from .resilience import CircuitBreaker as _CircuitBreaker
 from .tracing import configure_tracing
 
 try:
@@ -76,12 +82,15 @@ if not SERVICE_API_KEY:
 REQUEST_TIMEOUT_SECONDS = float(os.getenv("ORCHESTRATOR_TIMEOUT_SECONDS", "5.0"))
 REQUEST_MAX_RETRIES = int(os.getenv("ORCHESTRATOR_MAX_RETRIES", "3"))
 MAX_STREAM_LEN = int(os.getenv("MAX_STREAM_LEN", "20000"))
+AGENT_RUNTIME_DLQ_STREAM = os.getenv("AGENT_RUNTIME_DLQ_STREAM", "factory:dlq:agent-runtime")
+AGENT_RUNTIME_MAX_DELIVERIES = max(1, int(os.getenv("AGENT_RUNTIME_MAX_DELIVERIES", "5")))
 WORKER_AGENT_ID = os.getenv("WORKER_AGENT_ID", "").strip().upper()
 HEARTBEAT_INTERVAL_SECONDS = max(
     5.0,
     float(os.getenv("AGENT_HEARTBEAT_INTERVAL_SECONDS", "15.0")),
 )
 PAYLOAD_REF_PATTERN = re.compile(r"^registry://")
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
 
 EVENT_SCHEMA_PATH = Path("/app/schemas/event.envelope.schema.json")
 TOPICS_PATH = Path("/app/protocol/topics.yaml")
@@ -118,61 +127,10 @@ AGENT_CIRCUIT_OPEN = Counter(
 )
 
 
-# ---------------------------------------------------------------------------
-# Circuit breaker (2026 best practice: fail-fast when orchestrator unreachable)
-# ---------------------------------------------------------------------------
-
-class _CircuitBreaker:
-    """Simple half-open circuit breaker for orchestrator connectivity.
-
-    States:
-        CLOSED  — normal operation
-        OPEN    — orchestrator unreachable; reject requests immediately
-        HALF    — test probe allowed; close if probe succeeds
-
-    Recovery: after RECOVERY_SECONDS in OPEN state, move to HALF to probe.
-    """
-
-    CLOSED = "CLOSED"
-    OPEN = "OPEN"
-    HALF = "HALF"
-
-    FAILURE_THRESHOLD = int(os.getenv("CIRCUIT_FAILURE_THRESHOLD", "5"))
-    RECOVERY_SECONDS = float(os.getenv("CIRCUIT_RECOVERY_SECONDS", "30.0"))
-
-    def __init__(self) -> None:
-        self.state = self.CLOSED
-        self._failures = 0
-        self._opened_at: float = 0.0
-
-    def record_success(self) -> None:
-        self._failures = 0
-        self.state = self.CLOSED
-
-    def record_failure(self) -> None:
-        self._failures += 1
-        if self._failures >= self.FAILURE_THRESHOLD:
-            if self.state != self.OPEN:
-                LOGGER.warning(
-                    "circuit breaker OPEN after %d consecutive failures for agent %s",
-                    self._failures,
-                    WORKER_AGENT_ID or "<unknown>",
-                )
-                AGENT_CIRCUIT_OPEN.labels(agent_id=WORKER_AGENT_ID or "unknown").inc()
-            self.state = self.OPEN
-            self._opened_at = time.time()
-
-    def is_open(self) -> bool:
-        if self.state == self.OPEN:
-            if time.time() - self._opened_at >= self.RECOVERY_SECONDS:
-                LOGGER.info("circuit breaker entering HALF-OPEN for probe")
-                self.state = self.HALF
-                return False
-            return True
-        return False
-
-
-_CIRCUIT: _CircuitBreaker = _CircuitBreaker()
+_CIRCUIT: _CircuitBreaker = _CircuitBreaker(
+    worker_agent_id_fn=lambda: WORKER_AGENT_ID,
+    circuit_counter=AGENT_CIRCUIT_OPEN,
+)
 
 
 def _worker_agent():
@@ -251,6 +209,61 @@ async def _emit_audit_event(
         )
 
 
+@asynccontextmanager
+async def _acquire_http_client():
+    pooled = getattr(getattr(app, "state", None), "http_client", None)
+    if (
+        httpx.AsyncClient is _REAL_ASYNC_CLIENT
+        and pooled is not None
+        and not getattr(pooled, "is_closed", False)
+    ):
+        yield pooled
+        return
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        yield client
+
+
+async def _send_with_retries(
+    method: str,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None,
+    params: dict[str, Any] | None,
+    headers: dict[str, str],
+) -> tuple[httpx.Response | None, Exception | None]:
+    last_response: httpx.Response | None = None
+    last_error: Exception | None = None
+    probe_resolved = False
+    try:
+        async with _acquire_http_client() as client:
+            for attempt in range(1, REQUEST_MAX_RETRIES + 1):
+                try:
+                    response = await client.request(
+                        method,
+                        f"{ORCHESTRATOR_URL}{path}",
+                        json=json_body,
+                        params=params,
+                        headers=headers,
+                    )
+                    last_response = response
+                    if response.status_code < 500 and response.status_code != 429:
+                        _CIRCUIT.record_success()
+                        probe_resolved = True
+                        break
+                    _CIRCUIT.record_failure()
+                    probe_resolved = True
+                except httpx.HTTPError as exc:
+                    last_error = exc
+                    _CIRCUIT.record_failure()
+                    probe_resolved = True
+                if attempt < REQUEST_MAX_RETRIES:
+                    await asyncio.sleep(compute_backoff_with_jitter(attempt, base=0.5, cap=30.0))
+    finally:
+        if not probe_resolved:
+            _CIRCUIT.release_half_open_probe()
+    return last_response, last_error
+
+
 async def _request(
     method: str,
     path: str,
@@ -259,11 +272,7 @@ async def _request(
     params: dict[str, Any] | None = None,
     emit_audit: bool = True,
 ) -> httpx.Response:
-    """Make an HTTP request to the orchestrator, honouring the circuit breaker.
-
-    2026 best practice: fail-fast when orchestrator is unreachable to prevent
-    cascade failures across all agent workers.
-    """
+    """Make an HTTP request to the orchestrator, honouring the circuit breaker."""
     if not path.startswith("/"):
         raise ValueError("request path must start with '/'")
     if _CIRCUIT.is_open():
@@ -273,33 +282,16 @@ async def _request(
         )
     started_at = datetime.now(UTC).isoformat()
     request_id = f"agent-runtime-{uuid.uuid4()}"
-    headers = {
-        "x-api-key": SERVICE_API_KEY,
-        "x-request-id": request_id,
-        "x-agent-id": WORKER_AGENT_ID,
-    }
-    last_response: httpx.Response | None = None
-    last_error: Exception | None = None
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-        for attempt in range(1, REQUEST_MAX_RETRIES + 1):
-            try:
-                response = await client.request(
-                    method,
-                    f"{ORCHESTRATOR_URL}{path}",
-                    json=json_body,
-                    params=params,
-                    headers=headers,
-                )
-                last_response = response
-                if response.status_code < 500 and response.status_code != 429:
-                    _CIRCUIT.record_success()
-                    break
-                _CIRCUIT.record_failure()
-            except httpx.HTTPError as exc:
-                last_error = exc
-                _CIRCUIT.record_failure()
-            if attempt < REQUEST_MAX_RETRIES:
-                await asyncio.sleep(0.1 * attempt)
+    headers = inject_trace_headers(
+        {
+            "x-api-key": SERVICE_API_KEY,
+            "x-request-id": request_id,
+            "x-agent-id": WORKER_AGENT_ID,
+        }
+    )
+    last_response, last_error = await _send_with_retries(
+        method, path, json_body=json_body, params=params, headers=headers
+    )
     if last_response is not None:
         if emit_audit and path != "/internal/audit-events":
             await _emit_audit_event(
@@ -342,13 +334,17 @@ async def _fetch_pod_assignment(mission_id: str) -> dict[str, Any] | None:
 async def _fetch_logicnodes(mission_id: str) -> list[dict[str, Any]]:
     response = await _request(
         "GET",
-        "/v1/operations/logicnodes",
+        "/internal/operations/logicnodes",
         params={"mission_id": mission_id, "limit": 400},
     )
     if response.status_code >= 400:
-        return []
+        raise RuntimeError(
+            f"failed to fetch logicnodes for mission {mission_id}: HTTP {response.status_code}"
+        )
     payload = response.json()
-    return [item for item in payload if isinstance(item, dict)] if isinstance(payload, list) else []
+    if not isinstance(payload, list):
+        raise RuntimeError(f"unexpected logicnodes payload for mission {mission_id}")
+    return [item for item in payload if isinstance(item, dict)]
 
 
 def _safe_to_dict(candidate: Any) -> dict[str, Any]:
@@ -610,6 +606,38 @@ async def _ensure_group(redis_client: redis.Redis) -> None:
     )
 
 
+async def _write_dlq(
+    redis_client: Any,
+    entry_id: str,
+    fields: dict[str, Any],
+    error: str,
+) -> bool:
+    xadd_fn = getattr(redis_client, "xadd", None)
+    if not callable(xadd_fn):
+        LOGGER.warning("agent-runtime DLQ write skipped for %s (redis client lacks xadd)", entry_id)
+        return True
+    try:
+        await xadd_fn(
+            AGENT_RUNTIME_DLQ_STREAM,
+            {
+                "error": error,
+                "entry_id": entry_id,
+                "agent_id": WORKER_AGENT_ID or "UNKNOWN",
+                "envelope": fields.get("envelope", ""),
+                "payload": fields.get("payload", ""),
+                "ts": datetime.now(UTC).isoformat(),
+            },
+            maxlen=MAX_STREAM_LEN,
+            approximate=True,
+        )
+        return True
+    except Exception as dlq_exc:
+        LOGGER.exception(
+            "agent-runtime failed to write entry %s to DLQ: %s", entry_id, dlq_exc
+        )
+        return False
+
+
 async def _process_state_entry(
     redis_client: Any,
     app: FastAPI,
@@ -618,6 +646,7 @@ async def _process_state_entry(
 ) -> bool:
     acknowledge = False
     started = time.perf_counter()
+    trace_carrier = extract_stream_trace_carrier(fields)
     try:
         envelope_raw = fields.get("envelope")
         payload_raw = fields.get("payload")
@@ -627,7 +656,20 @@ async def _process_state_entry(
         _validate_envelope(envelope)
         payload = json.loads(payload_raw)
         mission_id = payload.get("mission_id") if isinstance(payload, dict) else None
-        with mission_log_context(str(mission_id) if mission_id else None):
+        if not trace_carrier and isinstance(envelope, dict):
+            trace_carrier = extract_stream_trace_carrier(envelope)
+        with (
+            start_linked_span(
+                "agent_runtime.process_state_entry",
+                carrier=trace_carrier,
+                attributes={
+                    "thefactory.agent_id": WORKER_AGENT_ID,
+                    "thefactory.mission_id": str(mission_id or ""),
+                },
+            ),
+            mission_log_context(str(mission_id) if mission_id else None),
+            agent_log_context(WORKER_AGENT_ID or None),
+        ):
             processed = await _process_event(payload)
         if processed:
             app.state.processed += 1
@@ -636,12 +678,30 @@ async def _process_state_entry(
     except (ProtocolValidationError, json.JSONDecodeError, KeyError, TypeError) as exc:
         app.state.errors += 1
         TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID).inc()
-        acknowledge = True
         LOGGER.warning("discarding invalid state event %s: %s", entry_id, exc)
+        acknowledge = await _write_dlq(redis_client, entry_id, fields, str(exc))
     except Exception as exc:
         app.state.errors += 1
         TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID).inc()
-        LOGGER.warning("failed to process state event %s: %s", entry_id, exc)
+        delivery_count = await get_entry_delivery_count(
+            redis_client,
+            stream=STATE_STREAM,
+            group=CONSUMER_GROUP,
+            entry_id=entry_id,
+            logger=LOGGER,
+            label="agent-runtime",
+        )
+        if delivery_count >= AGENT_RUNTIME_MAX_DELIVERIES:
+            LOGGER.warning(
+                "dead-lettering agent-runtime event %s after %d deliveries: %s",
+                entry_id,
+                delivery_count,
+                exc,
+                exc_info=True,
+            )
+            acknowledge = await _write_dlq(redis_client, entry_id, fields, str(exc))
+        else:
+            LOGGER.warning("failed to process state event %s: %s", entry_id, exc, exc_info=True)
     finally:
         TASK_LATENCY_SECONDS.labels(agent_id=WORKER_AGENT_ID).observe(
             time.perf_counter() - started
@@ -661,6 +721,10 @@ async def _process_state_entry(
 
 
 async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
+    cursor_state = getattr(app.state, "reclaim_cursor", None)
+    if not isinstance(cursor_state, list):
+        cursor_state = ["0-0"]
+        app.state.reclaim_cursor = cursor_state
     entries = await reclaim_stale_entries(
         redis_client,
         stream=STATE_STREAM,
@@ -668,6 +732,7 @@ async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
         consumer=CONSUMER_NAME,
         min_idle_ms=int(os.getenv("AGENT_RUNTIME_PEL_IDLE_MS", "300000")),
         count=10,
+        cursor_state=cursor_state,
         logger=LOGGER,
         label="agent-runtime",
     )
@@ -795,6 +860,10 @@ async def lifespan(app: FastAPI):
     app.state.consumer_task = None
     app.state.consumer_started = False
     app.state.heartbeat_task = None
+    app.state.http_client = httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+    )
     app.state.processed = 0
     app.state.errors = 0
     await app.state.redis.ping()
@@ -813,6 +882,10 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+    http_client = getattr(app.state, "http_client", None)
+    if http_client is not None:
+        with suppress(Exception):
+            await http_client.aclose()
     aclose = getattr(app.state.redis, "aclose", None)
     if callable(aclose):
         await aclose()
@@ -828,6 +901,11 @@ app = FastAPI(title="HolyGrail Dedicated Agent Runtime", version="0.1.0", lifesp
 configure_tracing(app, service_name="agent-runtime")
 install_standard_error_handlers(app, component="agent-runtime", logger=LOGGER)
 install_mission_log_context_middleware(app)
+
+
+@app.get("/livez")
+async def livez() -> dict[str, Any]:
+    return {"alive": True, "service": "agent-runtime", "worker_agent_id": WORKER_AGENT_ID}
 
 
 @app.get("/health")

@@ -8,12 +8,34 @@ from typing import Any, cast
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel
 
+from ..proxy_helpers import (
+    call_proxy_get_with_identity,
+    call_proxy_patch_with_identity,
+    call_proxy_post_with_identity,
+)
+
 
 def _gw() -> Any:
     mod = sys.modules.get("api_gateway.main")
     if mod is None:
         import api_gateway.main as mod
     return mod
+
+
+def _identity_headers(
+    gw: Any,
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+    role: str,
+) -> dict[str, str]:
+    fn = getattr(gw, "_caller_identity_headers", None)
+    if not callable(fn):
+        return {}
+    return cast(
+        dict[str, str],
+        fn(x_api_key=x_api_key, authorization=authorization, role=role),
+    )
 
 
 class AlertStateUpdate(BaseModel):
@@ -51,8 +73,14 @@ async def get_operations_summary(
 ) -> dict[str, Any]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
-        dict[str, Any], await gateway_main._proxy_get_internal("/internal/operations/summary")
+        dict[str, Any],
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/summary", extra_headers=headers
+        ),
     )
 
 
@@ -65,15 +93,20 @@ async def get_operations_agents(
 ) -> dict[str, Any]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             "/internal/operations/agents",
             params={
                 "mission_limit": mission_limit,
                 "assignment_limit": assignment_limit,
                 "event_limit": event_limit,
             },
+            extra_headers=headers,
         ),
     )
 
@@ -126,9 +159,14 @@ async def get_operations_events(
         sort_dir=sort_dir,
         event_type=event_type,
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/internal/operations/events", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/events", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -146,9 +184,14 @@ async def get_operations_agent_events(
     params = _append_list_params(
         {"limit": limit}, offset=offset, cursor=cursor, sort_by=sort_by, sort_dir=sort_dir
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/internal/operations/agent-events", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/agent-events", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -158,9 +201,14 @@ async def get_operations_agent_integrations(
 ) -> dict[str, Any]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal("/internal/operations/agent-integrations"),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/agent-integrations", extra_headers=headers
+        ),
     )
 
 
@@ -181,9 +229,14 @@ async def get_operations_logicnodes(
     )
     if mission_id:
         params["mission_id"] = mission_id
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/internal/operations/logicnodes", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/logicnodes", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -201,11 +254,16 @@ async def get_operations_pod_assignments(
     params = _append_list_params(
         {"limit": limit}, offset=offset, cursor=cursor, sort_by=sort_by, sort_dir=sort_dir
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             "/internal/operations/pod-assignments",
             params=params,
+            extra_headers=headers,
         ),
     )
 
@@ -224,9 +282,14 @@ async def get_operations_projects(
     params = _append_list_params(
         {"limit": limit}, offset=offset, cursor=cursor, sort_by=sort_by, sort_dir=sort_dir
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/internal/operations/projects", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/projects", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -236,9 +299,14 @@ async def get_operations_feature_flags(
 ) -> dict[str, Any]:
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal("/v1/operations/feature-flags"),
+        await call_proxy_get_with_identity(
+            gateway_main, "/v1/operations/feature-flags", extra_headers=headers
+        ),
     )
 
 
@@ -266,11 +334,16 @@ async def get_project_audit_events(
         params["agent_id"] = agent_id
     if tool_name:
         params["tool_name"] = tool_name
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/audit-events",
             params=params,
+            extra_headers=headers,
         ),
     )
 
@@ -285,14 +358,19 @@ async def get_project_decisions(
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/decisions",
             params={
                 "include_suggested": include_suggested,
                 "include_superseded": include_superseded,
             },
+            extra_headers=headers,
         ),
     )
 
@@ -306,11 +384,16 @@ async def create_project_decision(
     gateway_main = _gw()
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/decisions",
             json_body=payload.model_dump(),
+            extra_headers=headers,
         ),
     )
 
@@ -326,11 +409,16 @@ async def patch_project_decision(
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
     safe_decision_id = gateway_main._validate_path_identifier(decision_id, "decision_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_patch_internal(
+        await call_proxy_patch_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/decisions/{safe_decision_id}",
             json_body=payload.model_dump(),
+            extra_headers=headers,
         ),
     )
 
@@ -343,10 +431,15 @@ async def export_project_decisions(
     gateway_main = _gw()
     gateway_main._require_operator_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/decisions/export",
+            extra_headers=headers,
         ),
     )
 
@@ -366,11 +459,16 @@ async def get_project_versions(
     params = _append_list_params(
         {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal(
+        await call_proxy_get_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/versions",
             params=params,
+            extra_headers=headers,
         ),
     )
 
@@ -386,11 +484,16 @@ async def restore_project_version(
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_project_id = gateway_main._validate_path_identifier(project_id, "project_id")
     safe_version_id = gateway_main._validate_path_identifier(version_id, "version_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             f"/internal/operations/projects/{safe_project_id}/versions/{safe_version_id}/restore",
             json_body=payload.model_dump(),
+            extra_headers=headers,
         ),
     )
 
@@ -408,9 +511,14 @@ async def get_operations_alerts(
     params = _append_list_params(
         {"limit": limit}, offset=offset, sort_by=sort_by, sort_dir=sort_dir
     )
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="observe"
+    )
     return cast(
         list[dict[str, Any]],
-        await gateway_main._proxy_get_internal("/internal/operations/alerts", params=params),
+        await call_proxy_get_with_identity(
+            gateway_main, "/internal/operations/alerts", params=params, extra_headers=headers
+        ),
     )
 
 
@@ -423,11 +531,16 @@ async def update_operations_alert_state(
     gateway_main = _gw()
     gateway_main._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_alert_id = gateway_main._validate_path_identifier(alert_id, "alert_id")
+    headers = _identity_headers(
+        gateway_main, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
     return cast(
         dict[str, Any],
-        await gateway_main._proxy_post_internal(
+        await call_proxy_post_with_identity(
+            gateway_main,
             f"/internal/operations/alerts/{safe_alert_id}/state",
             json_body=payload.model_dump(),
+            extra_headers=headers,
         ),
     )
 

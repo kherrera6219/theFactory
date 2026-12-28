@@ -14,12 +14,15 @@ from fastapi import FastAPI
 
 from shared_runtime.protocol import ProtocolValidationError
 from shared_runtime.redis_stream_consumer import (
+    extract_stream_trace_carrier,
+    get_entry_delivery_count,
     handle_stream_response_error,
     iter_stream_entries,
     read_stream_batch_once,
     reclaim_stale_entries,
 )
-from shared_runtime.structured_logging import mission_log_context
+from shared_runtime.structured_logging import agent_log_context, mission_log_context
+from shared_runtime.tracing import start_linked_span
 
 try:
     from redis.exceptions import ResponseError as RedisResponseError
@@ -44,6 +47,26 @@ def _worker_main() -> Any:
     return worker_main
 
 
+async def _dispatch_pod_event(
+    wm: Any,
+    redis_client: redis.Redis,
+    app: FastAPI,
+    event_type: str,
+    payload: dict[str, Any],
+    agent_id: str,
+) -> None:
+    if event_type == "MISSION_POD_MANAGER_ASSIGNED":
+        await wm._handle_pod_manager_assignment(redis_client, payload)
+    elif event_type == "MISSION_RUNNING":
+        await wm._handle_running_mission(redis_client, payload)
+    elif event_type == "MISSION_PARTITION_READY":
+        await wm._handle_partition_ready(redis_client, payload)
+    else:
+        return
+    app.state.processed += 1
+    wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+
+
 async def process_state_entry(
     redis_client: redis.Redis,
     app: FastAPI,
@@ -55,6 +78,8 @@ async def process_state_entry(
     acknowledge = False
     started = time.perf_counter()
     agent_id = "UNKNOWN"
+    trace_carrier = extract_stream_trace_carrier(fields)
+    max_deliveries = int(getattr(wm, "POD_WORKER_MAX_DELIVERIES", 5))
     try:
         envelope_raw = fields.get("envelope")
         payload_raw = fields.get("payload")
@@ -67,19 +92,22 @@ async def process_state_entry(
         agent_id = wm._agent_id_from_payload(payload) or "UNKNOWN"
         mission_id = payload.get("mission_id") if isinstance(payload, dict) else None
         event_type = str(payload.get("event_type", ""))
-        with mission_log_context(str(mission_id) if mission_id else None):
-            if event_type == "MISSION_POD_MANAGER_ASSIGNED":
-                await wm._handle_pod_manager_assignment(redis_client, payload)
-                app.state.processed += 1
-                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
-            elif event_type == "MISSION_RUNNING":
-                await wm._handle_running_mission(redis_client, payload)
-                app.state.processed += 1
-                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
-            elif event_type == "MISSION_PARTITION_READY":
-                await wm._handle_partition_ready(redis_client, payload)
-                app.state.processed += 1
-                wm.TASKS_PROCESSED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+        if not trace_carrier and isinstance(envelope, dict):
+            trace_carrier = extract_stream_trace_carrier(envelope)
+        with (
+            start_linked_span(
+                "pod_worker.process_state_entry",
+                carrier=trace_carrier,
+                attributes={
+                    "thefactory.pod": wm.POD_NAME,
+                    "thefactory.event_type": event_type,
+                    "thefactory.mission_id": str(mission_id or ""),
+                },
+            ),
+            mission_log_context(str(mission_id) if mission_id else None),
+            agent_log_context(agent_id if agent_id != "UNKNOWN" else None),
+        ):
+            await _dispatch_pod_event(wm, redis_client, app, event_type, payload, agent_id)
         acknowledge = True
     except (ProtocolValidationError, json.JSONDecodeError, KeyError, TypeError) as exc:
         app.state.errors += 1
@@ -88,9 +116,33 @@ async def process_state_entry(
         acknowledge = await wm._write_dlq(redis_client, entry_id, fields, str(exc))
     except Exception as exc:
         app.state.errors += 1
-        wm.TASKS_FAILED.labels(pod_name=wm.POD_NAME, agent_id="UNKNOWN").inc()
-        LOGGER.warning("failed to process state event %s: %s", entry_id, exc)
-        acknowledge = await wm._write_dlq(redis_client, entry_id, fields, str(exc))
+        wm.TASKS_FAILED.labels(pod_name=wm.POD_NAME, agent_id=agent_id).inc()
+        delivery_count = await get_entry_delivery_count(
+            redis_client,
+            stream=wm.STATE_STREAM,
+            group=wm.CONSUMER_GROUP,
+            entry_id=entry_id,
+            logger=LOGGER,
+            label="pod-worker",
+        )
+        if delivery_count >= max_deliveries:
+            LOGGER.warning(
+                "dead-lettering pod-worker event %s after %d deliveries: %s",
+                entry_id,
+                delivery_count,
+                exc,
+                exc_info=True,
+            )
+            acknowledge = await wm._write_dlq(redis_client, entry_id, fields, str(exc))
+        else:
+            LOGGER.warning(
+                "transient failure processing state event %s (delivery %d/%d); leaving unacked: %s",
+                entry_id,
+                delivery_count,
+                max_deliveries,
+                exc,
+                exc_info=True,
+            )
     finally:
         wm.TASK_LATENCY_SECONDS.labels(
             pod_name=wm.POD_NAME,
@@ -113,6 +165,10 @@ async def process_state_entry(
 async def reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
     """Reclaim stale PEL entries via XAUTOCLAIM so failed DLQ writes do not strand messages."""
     wm = _worker_main()
+    cursor_state = getattr(app.state, "reclaim_cursor", None)
+    if not isinstance(cursor_state, list):
+        cursor_state = ["0-0"]
+        app.state.reclaim_cursor = cursor_state
     entries = await reclaim_stale_entries(
         redis_client,
         stream=wm.STATE_STREAM,
@@ -120,6 +176,7 @@ async def reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
         consumer=wm.CONSUMER_NAME,
         min_idle_ms=wm.POD_WORKER_PEL_IDLE_MS,
         count=10,
+        cursor_state=cursor_state,
         logger=LOGGER,
         label="pod-worker",
     )

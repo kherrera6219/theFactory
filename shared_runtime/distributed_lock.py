@@ -85,15 +85,30 @@ async def _maybe_await(result: Any) -> Any:
     return await result if inspect.isawaitable(result) else result
 
 
-async def _next_fencing_token(redis_client: Any, safe_name: str) -> int | None:
+async def _next_fencing_token(
+    redis_client: Any,
+    safe_name: str,
+    ttl_seconds: int = 30,
+) -> int | None:
     incr = getattr(redis_client, "incr", None)
     if not callable(incr):
         return None
+    fence_key = _fence_key(safe_name)
     try:
-        return int(await _maybe_await(incr(_fence_key(safe_name))))
+        token_val = int(await _maybe_await(incr(fence_key)))
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("distributed lock fencing token incr failed for %s: %s", safe_name, exc)
         return None
+    expire = getattr(redis_client, "expire", None)
+    if callable(expire):
+        fence_ttl = max(max(1, int(ttl_seconds)) * 10, 86400)
+        try:
+            await _maybe_await(expire(fence_key, fence_ttl))
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning(
+                "distributed lock fencing token expire failed for %s: %s", safe_name, exc
+            )
+    return token_val
 
 
 async def _release_redis_lease(redis_client: Any, safe_name: str, token: str) -> None:
@@ -181,7 +196,11 @@ async def acquire_distributed_lease(
         yield LeaseHandle(safe_name, owner_id, token, False, None, "redis")
         return
 
-    fencing_token = await _next_fencing_token(redis_client, safe_name) if issue_fence else None
+    fencing_token = (
+        await _next_fencing_token(redis_client, safe_name, ttl_seconds=ttl)
+        if issue_fence
+        else None
+    )
     try:
         yield LeaseHandle(safe_name, owner_id, token, True, fencing_token, "redis")
     finally:
