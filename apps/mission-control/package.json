@@ -25,8 +25,7 @@
     "test:perf": "node scripts/run-npm-exec-clean-env.mjs lhci autorun --config=./lighthouserc.json",
     "electron:dev": "node scripts/build-electron.mjs --electron-only && cross-env ELECTRON_DEV=1 electron .",
     "electron:build": "node scripts/build-electron.mjs",
-    "electron:package": "npm run electron:build && electron-builder build --win --publish never",
-    "postinstall": "patch-package"
+    "electron:package": "npm run electron:build && electron-builder build --win --publish never"
   },
   "build": {
     "appId": "com.holygrail.mission-control",
@@ -165,8 +164,6 @@
     "globals": "^17.15.1",
     "jsdom": "31.3.0",
     "openapi-typescript": "^7.13.0",
-    "patch-package": "^8.0.1",
-    "ts-node": "^10.9.2",
     "typescript": "6.0.2",
     "typescript-eslint": "^8.77.0",
     "vite": "8.4.4",

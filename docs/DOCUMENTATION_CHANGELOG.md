@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.26.1
-Last updated: 2026-12-26
+Document version: 2026.12.27.1
+Last updated: 2026-12-27
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.9.0** · Documentation **2026.12.26.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.9.0** · Documentation **2026.12.27.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.27.1 · Application 2.9.0
+
+Remove unused Mission Control devDependencies (patch-package, ts-node) and update setup verification note
+
+- TF-02-003 · 1.0.1 · Step 01 — Prerequisites and Cloning from GitHub
 
 ## 2026.12.26.1 · Application 2.9.0
 

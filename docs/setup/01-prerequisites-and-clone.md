@@ -106,7 +106,7 @@ npm --prefix apps/mission-control ci
 ```
 
 Expected result:
-- `apps/mission-control/node_modules/` created cleanly with `postinstall` (`patch-package`) completing at exit code `0`.
+- `apps/mission-control/node_modules/` created cleanly with `npm ci` completing at exit code `0`.
 
 Verify Mission Control compiles and passes its TypeScript check right away:
 

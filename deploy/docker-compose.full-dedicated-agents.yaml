@@ -1,3 +1,6 @@
+# Optional legacy topology profile: defines the 37-container dedicated-agent layout.
+# The default condensed pod-worker topology (deploy/docker-compose.yaml) serves all 70
+# registry roles via CONDENSED_POD_AGENT_IDS.
 x-common-service: &common-service
   restart: unless-stopped
   security_opt:

@@ -665,6 +665,14 @@
         "TF-25-002": "1.3.0",
         "TF-25-003": "1.3.0"
       }
+    },
+    {
+      "release": "2026.12.27.1",
+      "application": "2.9.0",
+      "summary": "Remove unused Mission Control devDependencies (patch-package, ts-node) and update setup verification note",
+      "changes": {
+        "TF-02-003": "1.0.1"
+      }
     }
   ],
   "documents": {
@@ -796,12 +804,13 @@
     "TF-02-003": {
       "path": "docs/setup/01-prerequisites-and-clone.md",
       "title": "Step 01 — Prerequisites and Cloning from GitHub",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Platform",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "7a7f39429a70f8cfd9d62b2f4548e6bce284c7c51a42068ffea4308959f13e77"
+      "sha256": "2edff809707585e4dda9e73e27278c77d9756d5123726ff67b1c4727120b5a06",
+      "modified": "2026-12-27"
     },
     "TF-02-004": {
       "path": "docs/setup/02-environment-and-secrets.md",

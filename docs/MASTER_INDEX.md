@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.26.1
-Last updated: 2026-12-26
+Document version: 2026.12.27.1
+Last updated: 2026-12-27
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.9.0** · Documentation **2026.12.26.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **2.9.0** · Documentation **2026.12.27.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -100,7 +100,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-02-001 | [theFactory Enterprise Setup Guide](setup/README.md) | 1.0.0 | In Review | Platform |
 | TF-02-002 | [Installation paths and first launch](engineering-drafts/INSTALL.md) | 1.0.0 | Draft | Platform |
-| TF-02-003 | [Step 01 — Prerequisites and Cloning from GitHub](setup/01-prerequisites-and-clone.md) | 1.0.0 | In Review | Platform |
+| TF-02-003 | [Step 01 — Prerequisites and Cloning from GitHub](setup/01-prerequisites-and-clone.md) | 1.0.1 | In Review | Platform |
 | TF-02-004 | [Step 02 — Environment Configuration, Secrets and Model Fleet Setup](setup/02-environment-and-secrets.md) | 1.0.0 | In Review | Platform |
 | TF-02-005 | [Step 03 — Server TLS Certificates and Offline Sandbox Images](setup/03-tls-certificates-and-sandbox-images.md) | 1.0.0 | In Review | Platform |
 | TF-02-006 | [Step 04 — Launching the Stack, Health Checks and Topology Management](setup/04-launch-and-verify-stack.md) | 1.0.0 | In Review | Platform |

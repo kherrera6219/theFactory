@@ -17,6 +17,8 @@ at a pinned version, verified by checksum at build time.
 | `thefactory/sandbox-test-node:1` | `node:20-slim` | vitest 4.1.12 + jsdom 29.1.1 (DOM tests) + typescript 5.9.3, from a committed lockfile resolved with `npm install --package-lock-only --before=<date>`; also `/opt/factory/browser-smoke <page.html>`, the jsdom smoke check that gates generated browser apps |
 | `thefactory/sandbox-zig:1` | `python:3.11-slim` + Zig `0.13.0` tarball | Pinned Zig 0.13.0 toolchain and offline `zig test` runner |
 | `thefactory/sandbox-mathematica:1` | `mathicsorg/mathics:latest` (digest-pinned) | Mathics3 Wolfram-subset runtime with non-root permissions on `/home/ubuntu` |
+| `thefactory/sandbox-test-go:1` | `golang:1.22-bookworm` | Pre-warmed read-only stdlib + `testing` `GOCACHE` under `/opt/factory/gocache` for offline `go test` |
+| `thefactory/sandbox-browser:1` | `mcr.microsoft.com/playwright:v1.66.1-noble` | `playwright-core` 1.66.1 + `esbuild` 0.28.2 (runtime `npm`/`npx` removed); offline visual/UX/Web Audio QC runner (`/opt/factory/visual-qc`) |
 
 Each image carries `/opt/factory/run-tests <artifact> <test-file>`, which copies
 the read-only `/workspace` into the container's tmpfs, applies the language's
