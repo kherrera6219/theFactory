@@ -341,5 +341,39 @@ describe("gateway proxy route", () => {
       expect(response.status).toBe(499);
       expect(errSpy).not.toHaveBeenCalled();
     });
+
+    it("NEVER escalates HTTP 403 Forbidden to INTERNAL_SERVICE_API_KEY or ORCHESTRATOR_ADMIN_API_KEY", async () => {
+      const prevInternal = process.env.INTERNAL_SERVICE_API_KEY;
+      const prevAdmin = process.env.ORCHESTRATOR_ADMIN_API_KEY;
+      process.env.INTERNAL_SERVICE_API_KEY = "internal-super-key";
+      process.env.ORCHESTRATOR_ADMIN_API_KEY = "admin-super-key";
+      vi.resetModules();
+
+      try {
+        const vault = await import("../../../lib/server/vault");
+        await vault.upsertVaultSlot("OPERATOR-API-KEY", "operator", "operator-scoped-key");
+        const { GET: freshGet } = await import("./route");
+        fetchMock.mockResolvedValueOnce(
+          new Response(JSON.stringify({ detail: "Forbidden for operator role" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+
+        const response = await freshGet(
+          new Request("http://localhost/api/gateway/v1/missions/other-tenant"),
+          context(["v1", "missions", "other-tenant"]),
+        );
+
+        expect(response.status).toBe(403);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await vault.deleteVaultSlot("OPERATOR-API-KEY");
+      } finally {
+        if (prevInternal === undefined) delete process.env.INTERNAL_SERVICE_API_KEY;
+        else process.env.INTERNAL_SERVICE_API_KEY = prevInternal;
+        if (prevAdmin === undefined) delete process.env.ORCHESTRATOR_ADMIN_API_KEY;
+        else process.env.ORCHESTRATOR_ADMIN_API_KEY = prevAdmin;
+      }
+    });
   });
 });

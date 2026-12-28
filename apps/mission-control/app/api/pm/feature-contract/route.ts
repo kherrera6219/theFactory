@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import {
   fetchUpstreamWithTimeout,
@@ -15,7 +15,7 @@ const API_BASE_URL =
   (process.env.MISSION_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8100").trim();
 
 export async function POST(request: Request) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

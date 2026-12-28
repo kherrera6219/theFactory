@@ -155,21 +155,49 @@ export const MODEL_OPTIONS: ModelOption[] = [
 
 export const DEFAULT_MODEL_OPTION = MODEL_OPTIONS[0];
 
-// NOTE: a stored model that is not in MODEL_OPTIONS renders as the default
-// rather than as itself, so this page can show "Gemini 3.8 Flash" while the
-// vault holds something else entirely — which is exactly how a stale 3.5 pin
-// went unnoticed while it routed every live mission. The vault now migrates
-// superseded revisions on read (see normalizeModel), so this fallback should
-// only ever see genuinely unknown values; keep that migration in step with
-// MODEL_OPTIONS whenever an option is retired.
-export function modelOptionFor(model: string | null | undefined): ModelOption {
-  const normalized =
-    model === "gpt-6.1-terrea"
-      ? "gpt-6.1-terra"
-      : model === "gemini-helium"
-        ? "gemini-4-helium"
-        : model;
-  return MODEL_OPTIONS.find((option) => option.model === normalized) ?? DEFAULT_MODEL_OPTION;
+const LEGACY_MODEL_ALIASES: Record<string, ModelOption["model"]> = {
+  "gpt-6.1-terrea": "gpt-6.1-terra",
+  "gpt-5.6": "gpt-6.1-terra",
+  "gpt-5.5": "gpt-6.1-terra",
+  "claude-ops-5.5": "claude-opus-5-5",
+  "claude-opus-5.5": "claude-opus-5-5",
+  "claude-opus-4-8": "claude-opus-5-5",
+  "gemini-helium": "gemini-4-helium",
+  "gemini-4-argon": "gemini-4-tiered",
+  "gemini-3.8-flash": "gemini-4-tiered",
+  "gemini-3.7-flash": "gemini-4-tiered",
+  "gemini-3.6-flash": "gemini-4-tiered",
+  "gemini-3.5-flash": "gemini-4-tiered",
+};
+
+function providerFallbackOption(
+  rawModel: string,
+  providerHint?: string | null,
+): ModelOption {
+  const normalizedProvider = (providerHint ?? "").trim().toLowerCase();
+  const normalizedModel = rawModel.toLowerCase();
+  if (normalizedProvider === "anthropic" || normalizedModel.startsWith("claude")) {
+    return MODEL_OPTIONS.find((option) => option.model === "claude-opus-5-5") ?? DEFAULT_MODEL_OPTION;
+  }
+  if (normalizedProvider === "openai" || normalizedModel.startsWith("gpt-")) {
+    return MODEL_OPTIONS.find((option) => option.model === "gpt-6.1-terra") ?? DEFAULT_MODEL_OPTION;
+  }
+  return DEFAULT_MODEL_OPTION;
+}
+
+// Normalizes known legacy/typo aliases to canonical MODEL_OPTIONS entries and
+// preserves provider affinity when falling back for unknown Anthropic/OpenAI
+// models so Anthropic/OpenAI slots never mis-display as Gemini.
+export function modelOptionFor(
+  model: string | null | undefined,
+  providerHint?: string | null,
+): ModelOption {
+  const trimmed = (model ?? "").trim();
+  const normalized = LEGACY_MODEL_ALIASES[trimmed] ?? trimmed;
+  return (
+    MODEL_OPTIONS.find((option) => option.model === normalized) ??
+    providerFallbackOption(trimmed, providerHint)
+  );
 }
 
 const GEMINI_CARBON_AGENT_IDS = new Set([

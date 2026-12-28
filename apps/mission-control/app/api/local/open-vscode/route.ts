@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import {
   canOpenLocalWindowsShell,
@@ -43,7 +43,7 @@ function resolveVsCodeExe(): string | null {
 }
 
 export async function POST(request: NextRequest) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

@@ -1,7 +1,7 @@
 import path from "path";
 import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
 
-import { resolveAllowedArtifactDir } from "./security";
+import { classifyNavigationUrl, resolveAllowedArtifactDir } from "./security";
 import { generateDiagnostics } from "./diagnostics";
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
 import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
@@ -9,6 +9,44 @@ import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
 const ALLOWED_OPEN_DIALOG_PROPERTIES = new Set<
   "openFile" | "openDirectory" | "multiSelections"
 >(["openFile", "openDirectory", "multiSelections"]);
+
+type SenderFrameEvent = {
+  senderFrame?: { url?: string } | null;
+};
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+export function isTrustedIpcSender(
+  event: SenderFrameEvent | undefined,
+  allowedOrigin: string | null | undefined,
+  options: { allowFileProtocol?: boolean } = {},
+): boolean {
+  const hasSenderFrameProp = Boolean(event && typeof event === "object" && "senderFrame" in event);
+  if (!hasSenderFrameProp) {
+    return !allowedOrigin;
+  }
+  const rawUrl = event?.senderFrame?.url?.trim() ?? "";
+  if (!rawUrl) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "file:") {
+    return options.allowFileProtocol === true;
+  }
+  const normalizedPath = parsed.pathname.replace(/\/+/g, "/");
+  if (normalizedPath.startsWith("/api/local/preview/")) {
+    return false;
+  }
+  if (allowedOrigin) {
+    return classifyNavigationUrl(rawUrl, allowedOrigin) === "allow-internal";
+  }
+  return parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+}
 
 function sanitizeDialogTitle(value: unknown, fallback?: string): string | undefined {
   if (typeof value !== "string") return fallback;
@@ -58,14 +96,30 @@ export function registerIpcHandlers(deps: {
   getMainWindow: () => BrowserWindow | null;
   getStatusWindow: () => BrowserWindow | null;
   openLogs: () => void;
+  getAllowedOrigin?: () => string | null;
 }): void {
-  ipcMain.on(STARTING_WINDOW_ACTIONS.OPEN_LOGS, () => deps.openLogs());
-  ipcMain.on(STARTING_WINDOW_ACTIONS.HIDE, () => deps.getStatusWindow()?.hide());
+  const isTrusted = (
+    event: SenderFrameEvent | undefined,
+    options?: { allowFileProtocol?: boolean },
+  ): boolean => isTrustedIpcSender(event, deps.getAllowedOrigin?.() ?? null, options);
+
+  ipcMain.on(STARTING_WINDOW_ACTIONS.OPEN_LOGS, (event) => {
+    if (!isTrusted(event, { allowFileProtocol: true })) return;
+    deps.openLogs();
+  });
+  ipcMain.on(STARTING_WINDOW_ACTIONS.HIDE, (event) => {
+    if (!isTrusted(event, { allowFileProtocol: true })) return;
+    deps.getStatusWindow()?.hide();
+  });
 
   // ── IPC: 7A Window controls ──────────────────────────────────────────────
-  ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, () => deps.getMainWindow()?.minimize());
+  ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, (event) => {
+    if (!isTrusted(event)) return;
+    deps.getMainWindow()?.minimize();
+  });
 
-  ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, () => {
+  ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, (event) => {
+    if (!isTrusted(event)) return;
     const mainWindow = deps.getMainWindow();
     if (mainWindow?.isMaximized()) {
       mainWindow.unmaximize();
@@ -76,21 +130,28 @@ export function registerIpcHandlers(deps: {
 
   // The titlebar's close button follows the same rule as the window's own:
   // hide to tray, don't quit.
-  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, () => deps.getMainWindow()?.close());
+  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
+    if (!isTrusted(event)) return;
+    deps.getMainWindow()?.close();
+  });
 
-  ipcMain.handle(IPC_CHANNELS.WINDOW_IS_MAXIMIZED, () => deps.getMainWindow()?.isMaximized() ?? false);
+  ipcMain.handle(IPC_CHANNELS.WINDOW_IS_MAXIMIZED, (event) => {
+    if (!isTrusted(event)) return false;
+    return deps.getMainWindow()?.isMaximized() ?? false;
+  });
 
   // ── IPC: 7C File system dialogs ─────────────────────────────────────────
   ipcMain.handle(
     IPC_CHANNELS.FS_SHOW_OPEN,
     async (
-      _,
+      event,
       options: {
         title?: string;
         properties?: ("openFile" | "openDirectory" | "multiSelections")[];
         filters?: Array<{ name: string; extensions: string[] }>;
       } = {},
     ) => {
+      if (!isTrusted(event)) return null;
       const mainWindow = deps.getMainWindow();
       if (!mainWindow) return null;
       const rawOptions = options && typeof options === "object" ? options : {};
@@ -115,13 +176,14 @@ export function registerIpcHandlers(deps: {
   ipcMain.handle(
     IPC_CHANNELS.FS_SHOW_SAVE,
     async (
-      _,
+      event,
       options: {
         title?: string;
         defaultPath?: string;
         filters?: Array<{ name: string; extensions: string[] }>;
       } = {},
     ) => {
+      if (!isTrusted(event)) return null;
       const mainWindow = deps.getMainWindow();
       if (!mainWindow) return null;
       const rawOptions = options && typeof options === "object" ? options : {};
@@ -135,11 +197,12 @@ export function registerIpcHandlers(deps: {
   );
 
   // ── IPC: 7F Shell artifact directory ────────────────────────────────────
-  ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_ARTIFACT_DIR, async (_, dirPath: string) => {
+  ipcMain.handle(IPC_CHANNELS.SHELL_OPEN_ARTIFACT_DIR, async (event, dirPath: string) => {
+    if (!isTrusted(event)) {
+      return;
+    }
     const allowedRoots = [
       path.join(app.getPath("userData"), "output"),
-      app.getPath("downloads"),
-      app.getPath("documents"),
       process.env.MISSION_OUTPUT_ROOT || "",
       path.resolve(app.getAppPath(), "..", "..", "output"),
       path.resolve(app.getAppPath(), "..", "..", "workspaces"),
@@ -154,8 +217,14 @@ export function registerIpcHandlers(deps: {
   });
 
   // ── IPC: 7E App info ────────────────────────────────────────────────────
-  ipcMain.handle(IPC_CHANNELS.APP_PLATFORM, () => process.platform);
+  ipcMain.handle(IPC_CHANNELS.APP_PLATFORM, (event) => {
+    if (!isTrusted(event)) return null;
+    return process.platform;
+  });
 
   // ── IPC: A9 Offline diagnostics bundle ──────────────────────────────────
-  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_GENERATE, () => generateDiagnostics());
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_GENERATE, (event) => {
+    if (!isTrusted(event)) return null;
+    return generateDiagnostics();
+  });
 }

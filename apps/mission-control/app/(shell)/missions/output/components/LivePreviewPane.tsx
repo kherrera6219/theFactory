@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 
+import { useLocale } from '../../../../components/locale-provider';
 import type { MissionPreviewSession } from '../../../../lib/api-client';
 import { extractGapAndSweepSummary } from '../../../../lib/requirement-receipts';
 import type { MissionRecord } from '../../../../lib/types';
@@ -18,6 +19,7 @@ interface LivePreviewPaneProps {
   session: MissionPreviewSession;
   onStop: () => void;
   onOpenFolder?: () => void;
+  onOpenVsCode?: () => void;
 }
 
 export function LivePreviewPane({
@@ -26,7 +28,9 @@ export function LivePreviewPane({
   session,
   onStop,
   onOpenFolder,
+  onOpenVsCode,
 }: LivePreviewPaneProps) {
+  const { t } = useLocale();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [consoleEntries, setConsoleEntries] = useState<PreviewConsoleEntry[]>([]);
@@ -71,7 +75,7 @@ export function LivePreviewPane({
     >
       <div className="preview-pane-toolbar">
         <div className="preview-pane-meta">
-          <strong className="preview-pane-title">Live App Preview</strong>
+          <strong className="preview-pane-title">{t('output.livePreviewTitle')}</strong>
           {session.entryFile && (
             <code className="mono-id preview-pane-entry">
               {session.hasDistBuild ? `dist/${session.entryFile}` : session.entryFile}
@@ -98,7 +102,7 @@ export function LivePreviewPane({
               className="secondary-button compact-btn"
               onClick={() => setReloadKey((k) => k + 1)}
             >
-              Reload
+              {t('output.reload')}
             </button>
           )}
           {onOpenFolder && (
@@ -107,7 +111,16 @@ export function LivePreviewPane({
               className="secondary-button compact-btn"
               onClick={onOpenFolder}
             >
-              Open Folder
+              {t('output.openFolder')}
+            </button>
+          )}
+          {onOpenVsCode && (
+            <button
+              type="button"
+              className="secondary-button compact-btn"
+              onClick={onOpenVsCode}
+            >
+              {t('output.openVsCode')}
             </button>
           )}
           <button
@@ -115,7 +128,7 @@ export function LivePreviewPane({
             className="secondary-button compact-btn"
             onClick={onStop}
           >
-            Stop Preview
+            {t('output.stopPreview')}
           </button>
         </div>
       </div>

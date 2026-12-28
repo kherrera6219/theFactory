@@ -49,7 +49,7 @@ vi.mock("./diagnostics", () => ({
 }));
 
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
-import { registerIpcHandlers } from "./ipc-handlers";
+import { isTrustedIpcSender, registerIpcHandlers } from "./ipc-handlers";
 import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
 
 let tempDirs: string[] = [];
@@ -239,6 +239,8 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
       "\\\\evil-server\\share\\folder",
       "//evil-server/share/folder",
       outsideDir,
+      hoisted.downloadsDir,
+      hoisted.documentsDir,
       "relative/path",
       `${validSubdir}\0`,
       path.join(outputRoot, "does-not-exist"),
@@ -263,5 +265,66 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
       bundle: "diag.json",
     });
     expect(hoisted.generateDiagnosticsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("verifies event.senderFrame.url origin and rejects untrusted or preview frames", async () => {
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://127.0.0.1:3100/missions" } },
+        "http://127.0.0.1:3100",
+      ),
+    ).toBe(true);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "https://evil.example/phish" } },
+        "http://127.0.0.1:3100",
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview/tok/m1/index.html" } },
+        "http://127.0.0.1:3100",
+      ),
+    ).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: null }, "http://127.0.0.1:3100")).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "not-a-url" } }, "http://127.0.0.1:3100")).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file:///app/starting.html" } },
+        "http://127.0.0.1:3100",
+        { allowFileProtocol: true },
+      ),
+    ).toBe(true);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file:///app/starting.html" } },
+        "http://127.0.0.1:3100",
+        { allowFileProtocol: false },
+      ),
+    ).toBe(false);
+
+    const openLogs = vi.fn();
+    registerIpcHandlers({
+      getMainWindow: () => null,
+      getStatusWindow: () => null,
+      openLogs,
+      getAllowedOrigin: () => "http://127.0.0.1:3100",
+    });
+
+    // Untrusted frame cannot trigger handlers
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.({
+      senderFrame: { url: "https://evil.example/" },
+    });
+    expect(openLogs).not.toHaveBeenCalled();
+    expect(
+      await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.({
+        senderFrame: { url: "https://evil.example/" },
+      }),
+    ).toBeNull();
+    expect(
+      await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.({
+        senderFrame: { url: "http://127.0.0.1:3100/settings" },
+      }),
+    ).toBe(process.platform);
   });
 });

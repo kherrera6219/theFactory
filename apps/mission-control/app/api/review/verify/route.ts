@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { sanitizeUserText } from "../../../lib/security";
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import { isApprovalHmacValid } from "../../../lib/server/review-approvals";
 import {
@@ -32,7 +32,7 @@ function sanitizeText(value: string | undefined, maxLength: number): string {
 }
 
 export async function POST(request: Request) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

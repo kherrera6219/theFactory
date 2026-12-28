@@ -7,6 +7,8 @@
  * read-only metadata lookup against GitHub Releases.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { app, ipcMain } from "electron";
 import { IPC_CHANNELS, type ReleaseCheckResult } from "../app/lib/electron-bridge";
 
@@ -257,6 +259,65 @@ export async function checkLatestRelease(
     checkedAt,
     ...(urlRejected ? { error: "Untrusted release URL rejected." } : {}),
   };
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
+export interface ReleaseSha256Verification {
+  valid: boolean;
+  actualSha256: string;
+  expectedSha256: string;
+}
+
+/**
+ * Parse a `SHA256SUMS.txt` style checksums manifest and return the 64-hex
+ * SHA-256 digest for `targetFilename`, or null if not found/malformed.
+ */
+export function parseChecksumsManifest(
+  manifestText: string,
+  targetFilename: string,
+): string | null {
+  const normalizedTarget = targetFilename.trim().replace(/^\.?[\\/]+/, "");
+  if (!manifestText || !normalizedTarget) return null;
+  for (const rawLine of manifestText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+    if (!match) continue;
+    const candidateName = match[2].trim().replace(/^\.?[\\/]+/, "");
+    if (candidateName === normalizedTarget) {
+      return match[1].toLowerCase();
+    }
+  }
+  return null;
+}
+
+/**
+ * Verify a manually downloaded installer artifact against a published SHA-256
+ * hex digest using streaming hashing and constant-time comparison.
+ */
+export async function verifyReleaseSha256(
+  filePath: string,
+  expectedSha256: string,
+): Promise<ReleaseSha256Verification> {
+  const normalizedExpected = expectedSha256.trim().toLowerCase();
+  if (!SHA256_HEX_RE.test(normalizedExpected)) {
+    throw new Error("Expected SHA-256 digest must be 64 hexadecimal characters.");
+  }
+
+  const actualSha256 = await new Promise<string>((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", (err) => reject(err));
+    stream.on("end", () => resolve(hash.digest("hex").toLowerCase()));
+  });
+
+  const valid = timingSafeEqual(
+    Buffer.from(actualSha256, "utf8"),
+    Buffer.from(normalizedExpected, "utf8"),
+  );
+  return { valid, actualSha256, expectedSha256: normalizedExpected };
 }
 
 export function setupUpdater(): void {

@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { isAuthorizedVaultRequest } from "../auth";
+import { isAuthorizedVaultRequestAsync } from "../auth";
 import { parseJsonObject, readTrimmedString } from "../../../lib/server/request-validation";
 import { getVaultSecret, preflightProviderCall, testSecret } from "../../../lib/server/vault";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  if (!isAuthorizedVaultRequest(request)) {
+  if (!(await isAuthorizedVaultRequestAsync(request))) {
     return NextResponse.json({ detail: "Vault authentication required." }, { status: 401 });
   }
   try {

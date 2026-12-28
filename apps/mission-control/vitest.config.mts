@@ -18,6 +18,11 @@ export default defineConfig({
       provider: "v8",
       include: [
         "app/global-error.tsx",
+        "app/components/error-recovery-card.tsx",
+        "app/(shell)/missions/output/components/OutputHeader.tsx",
+        "app/(shell)/missions/output/components/LivePreviewPane.tsx",
+        "app/(shell)/missions/detail/panels/operational/MissionProgressPanel.tsx",
+        "app/(shell)/chat/components/ChatSowSection.tsx",
         "app/lib/**/*.{ts,tsx}",
         "app/api/**/*.{ts,tsx}",
         "app/**/hooks/**/*.{ts,tsx}",

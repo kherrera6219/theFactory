@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { extractClientIp } from "../../../lib/server/client-ip";
 import { isPlainObject } from "../../../lib/server/request-validation";
 
 export const runtime = "nodejs";
@@ -19,16 +20,6 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_TRACKED_IPS = 10_000;
 
 const requestsByIp = new Map<string, number[]>();
-
-function extractClientIp(request: Request): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const first = forwardedFor.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return realIp || "unknown";
-}
 
 function pruneWindow(timestamps: number[], nowMs: number): number[] {
   const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { OutputFolderValidationError } from "../_lib/output-folders";
 import {
   getActivePreviewSessionForMission,
@@ -25,7 +25,7 @@ function serializeSession(session: NonNullable<ReturnType<typeof startPreviewSes
 }
 
 export async function GET(request: NextRequest) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) return unauthorized;
 
   const missionId = (request.nextUrl.searchParams.get("missionId") ?? "").trim();
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) return unauthorized;
 
   let missionId = "";
@@ -88,7 +88,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) return unauthorized;
 
   const missionId = (request.nextUrl.searchParams.get("missionId") ?? "").trim();

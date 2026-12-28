@@ -88,8 +88,8 @@ const SUPERSEDED_GEMINI_MODELS = new Set([
   "gemini-4-argon",
 ]);
 export const CURRENT_GEMINI_MODEL: VaultModel = "gemini-4-tiered";
-const SUPERSEDED_OPENAI_MODELS = new Set(["gpt-5.5", "gpt-5.6"]);
-export const CURRENT_OPENAI_MODEL: VaultModel = "gpt-6.1-terrea";
+const SUPERSEDED_OPENAI_MODELS = new Set(["gpt-5.5", "gpt-5.6", "gpt-6.1-terrea"]);
+export const CURRENT_OPENAI_MODEL: VaultModel = "gpt-6.1-terra";
 const SUPERSEDED_ANTHROPIC_MODELS = new Set([
   "claude-opus-4-8",
   "claude-ops-5.5",
@@ -114,6 +114,7 @@ export type EncryptedBlob = {
   iv: string;
   authTag: string;
   ciphertext: string;
+  aadBound?: boolean;
 };
 
 export type VaultFileEntry = Omit<VaultEntry, "secret"> & { secret: EncryptedBlob };
@@ -189,25 +190,20 @@ export function normalizeModel(value: string | undefined, provider: VaultProvide
   if (candidate === "gpt-6.3-astra") return "gpt-6.3-astra";
   if (candidate === "gpt-6.2-sol") return "gpt-6.2-sol";
   if (candidate === "gpt-6.1-terra") return "gpt-6.1-terra";
-  if (candidate === "gpt-6.1-terrea") return "gpt-6.1-terrea";
   if (candidate === "gpt-6-luna") return "gpt-6-luna";
   if (SUPERSEDED_OPENAI_MODELS.has(candidate)) return CURRENT_OPENAI_MODEL;
-  if (candidate === "gpt-5.6") return "gpt-5.6";
   if (candidate === "claude-tiered") return "claude-tiered";
   if (candidate === "claude-fable-5-2") return "claude-fable-5-2";
   if (candidate === "claude-opus-5-5") return "claude-opus-5-5";
   if (candidate === "claude-sonnet-5-5") return "claude-sonnet-5-5";
   if (candidate === "claude-haiku-5-5") return "claude-haiku-5-5";
   if (SUPERSEDED_ANTHROPIC_MODELS.has(candidate)) return CURRENT_ANTHROPIC_MODEL;
-  if (candidate === "claude-opus-4-8") return "claude-opus-4-8";
   if (candidate === "gemini-4-tiered") return "gemini-4-tiered";
   if (candidate === "gemini-4-carbon") return "gemini-4-carbon";
   if (candidate === "gemini-4-neon") return "gemini-4-neon";
   if (candidate === "gemini-4-helium" || candidate === "gemini-helium") return "gemini-4-helium";
   if (candidate === "gemini-4-hydrogen") return "gemini-4-hydrogen";
   if (SUPERSEDED_GEMINI_MODELS.has(candidate)) return CURRENT_GEMINI_MODEL;
-  if (candidate === "gemini-4-argon") return "gemini-4-argon";
-  if (candidate === "gemini-3.8-flash") return "gemini-3.8-flash";
   if (candidate === "gemini-embedding-2") return "gemini-embedding-2";
   if (candidate === "gemini-embedding-001") return "gemini-embedding-001";
   if (candidate === "text-embedding-3-large") return "text-embedding-3-large";

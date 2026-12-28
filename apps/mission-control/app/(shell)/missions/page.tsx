@@ -4,9 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { CopyId } from "../../components/copy-id";
+import { ErrorRecoveryCard } from "../../components/error-recovery-card";
+import { useLocale } from "../../components/locale-provider";
 import { OperatorAuthErrorAction } from "../../components/operator-auth-error-action";
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
+import { SkeletonLoader } from "../../components/skeleton-loader";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { useLastRefreshed } from "../../lib/use-last-refreshed";
 import { createMission, getMission, getMissionEvents, listMissions } from "../../lib/api-client";
@@ -103,6 +106,7 @@ function upsertMission(records: MissionRecord[], candidate: MissionRecord): Miss
 }
 
 export default function MissionsPage() {
+  const { t } = useLocale();
   const [missionName, setMissionName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [targetLanguage, setTargetLanguage] = useState<TargetLanguage>("python");
@@ -342,9 +346,9 @@ export default function MissionsPage() {
 
       <PageHeader
         compact
-        eyebrow="Missions"
-        title="Mission Intake and Lifecycle"
-        description="Submit new refinery missions, monitor transition states, and recover safely from runtime interruptions."
+        eyebrow={t("missions.eyebrow")}
+        title={t("missions.title")}
+        description={t("missions.description")}
       />
 
       <div className="mission-console-main">
@@ -476,7 +480,7 @@ export default function MissionsPage() {
           </select>
 
           <button type="submit" disabled={loading || prompt.trim().length < 3}>
-            {loading ? "Submitting..." : "Launch Mission"}
+            {loading ? t("missions.submitting") : t("missions.launch")}
           </button>
         </form>
       </Panel>
@@ -522,38 +526,23 @@ export default function MissionsPage() {
               <span className="last-refreshed">{lastRefreshedLabel}</span>
             )}
             <button type="button" className="secondary-button" onClick={() => void loadRecentMissions()}>
-              Refresh
+              {t("missions.refresh")}
             </button>
           </>
         }
       >
         {missionListLoading && (
-          <ul className="mission-list" aria-label="Loading recent missions">
-            {[0, 1, 2, 3].map((index) => (
-              <li key={`mission-skeleton-${index}`}>
-                <div className="mission-item">
-                  <div className="mission-item-skeleton-main" aria-hidden="true">
-                    <span className="skeleton-line skeleton-mission-id" />
-                    <span className="skeleton-line skeleton-mission-meta" />
-                  </div>
-                  <span className="skeleton-button" aria-hidden="true" />
-                </div>
-              </li>
-            ))}
-          </ul>
+          <SkeletonLoader variant="list" lines={4} label={t("missions.loadingList")} />
         )}
         {missionListError && (
-          <SystemMessage
-            tone="critical"
-            title="Recent missions are unavailable"
-            action={
-              <Link href="/settings" className="secondary-button shell-link-button">
-                Configure Runtime
-              </Link>
-            }
-          >
-            {missionListError} Start the local runtime or update the API base URL, then refresh this panel.
-          </SystemMessage>
+          <ErrorRecoveryCard
+            headingLevel="h2"
+            title={t("missions.listUnavailable")}
+            message={missionListError}
+            whatYouCanDo="Start the local runtime or update the API base URL in Settings, then retry loading missions."
+            onRetry={() => void loadRecentMissions()}
+            retryLabel={t("common.retry")}
+          />
         )}
         {!missionListLoading && !missionListError && recentMissions.length === 0 && (
           <EmptyState title="No recent missions yet" compact>

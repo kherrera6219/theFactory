@@ -168,6 +168,20 @@ export async function approveReviewArtifact(payload: ReviewApprovalRequest): Pro
   });
 }
 
+export async function getReviewApprovalStatus(
+  scope: "builder" | "repo" | "delivery",
+  fingerprint: string,
+): Promise<{ approved: boolean; receipt: ReviewApprovalReceipt | null }> {
+  const query = new URLSearchParams({ scope, fingerprint });
+  return fetchJson<{ approved: boolean; receipt: ReviewApprovalReceipt | null }>(
+    `/api/review/approve?${query.toString()}`,
+    {
+      method: "GET",
+      timeoutMs: 15_000,
+    },
+  );
+}
+
 export async function verifyReviewApproval(payload: {
   scope: string;
   approvalId: string;

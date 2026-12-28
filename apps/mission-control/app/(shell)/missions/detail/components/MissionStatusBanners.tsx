@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 
+import { ErrorRecoveryCard } from "../../../../components/error-recovery-card";
+import { useLocale } from "../../../../components/locale-provider";
 import { OperatorAuthErrorAction } from "../../../../components/operator-auth-error-action";
 import { missionApiUrl } from "../../../../lib/api-client";
 import type { QcBlockerResolution } from "../../../../lib/mission-status";
@@ -27,6 +29,7 @@ export interface MissionStatusBannersProps {
   qcResolution: QcBlockerResolution | null;
   resolvingQc: boolean;
   triggerAutoQcRepair: () => Promise<void>;
+  onRetryLoad?: () => void;
 }
 
 export function MissionStatusBanners({
@@ -41,7 +44,9 @@ export function MissionStatusBanners({
   qcResolution,
   resolvingQc,
   triggerAutoQcRepair,
+  onRetryLoad,
 }: MissionStatusBannersProps) {
+  const { t } = useLocale();
   const deliverySummary = chainTrace?.delivery_summary ?? null;
   const missionMeta = (mission?.metadata as Record<string, unknown> | undefined) ?? undefined;
   const deliveryWarnings =
@@ -51,12 +56,21 @@ export function MissionStatusBanners({
 
   return (
     <>
-      {error && (
+      {error && !mission ? (
+        <ErrorRecoveryCard
+          headingLevel="h2"
+          title={t("missionDetail.title")}
+          message={error}
+          whatYouCanDo="Verify the local runtime gateway is reachable, then retry loading mission diagnostics."
+          onRetry={onRetryLoad}
+          retryLabel={t("common.retry")}
+        />
+      ) : error ? (
         <div className="error-box">
           {error}
           <OperatorAuthErrorAction error={error} />
         </div>
-      )}
+      ) : null}
       {actionError && (
         <div className="error-box">
           {actionError}
@@ -65,20 +79,22 @@ export function MissionStatusBanners({
       )}
       {pausedMonitor && (
         <p className="warning-box">
-          Live refresh paused locally. Click &quot;Resume Monitor&quot; to continue.
+          Live refresh paused locally. Click &quot;{t("missionDetail.resumeMonitor")}&quot; to continue.
         </p>
       )}
-      {blockInfo && blockInfo.gate !== "Spend cap" && qcResolution && mission && (
+      {blockInfo && blockInfo.gate !== "Spend cap" && mission && (
         <section
           className="warning-box"
           role="status"
           aria-label="QC Blocker Resolution"
+          data-testid="qc-blocker-cta-banner"
           style={{ display: "grid", gap: "8px" }}
         >
           <div>
-            <strong>Blocked at {blockInfo.gate}:</strong> {qcResolution.diagnosisSummary}
+            <strong>Blocked at {blockInfo.gate}:</strong>{" "}
+            {qcResolution?.diagnosisSummary ?? blockInfo.reason}
           </div>
-          {qcResolution.rootCauses.length > 0 && (
+          {qcResolution && qcResolution.rootCauses.length > 0 && (
             <ul style={{ margin: 0, paddingLeft: "1.2rem" }}>
               {qcResolution.rootCauses.slice(0, 4).map((cause, idx) => (
                 <li key={idx}>{cause}</li>
@@ -90,16 +106,18 @@ export function MissionStatusBanners({
               href={`/chat?resolveBlockedMissionId=${encodeURIComponent(mission.mission_id)}`}
               className="primary-button shell-link-button"
             >
-              Resolve in PM Chat (Choose Options)
+              {t("missionDetail.resolveBlockerCta")}
             </Link>
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => void triggerAutoQcRepair()}
-              disabled={resolvingQc}
-            >
-              {resolvingQc ? "Dispatching Agents\u2026" : "Auto-Research & Fix Now"}
-            </button>
+            {qcResolution && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void triggerAutoQcRepair()}
+                disabled={resolvingQc}
+              >
+                {resolvingQc ? t("missionDetail.dispatchingAgents") : t("missionDetail.autoRepairCta")}
+              </button>
+            )}
           </div>
         </section>
       )}

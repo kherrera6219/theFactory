@@ -10,13 +10,16 @@ import {
   createOperatorSessionToken,
   getDesktopAuthToken,
   getOperatorSessionFromCookieValue,
+  getOperatorSessionFromCookieValueAsync,
   getMissionControlAdminKey,
   getOperatorSessionSecret,
   hasOperatorSession,
+  hasOperatorSessionAsync,
   hasValidDesktopAuthHeader,
   isOperatorSessionBypassed,
   isOperatorSessionRevoked,
   isOperatorSessionRevokedAsync,
+  requireOperatorRequestSessionAsync,
   revokeOperatorSessionSid,
   revokeOperatorSessionSidAsync,
   rotateOperatorSessionCookie,
@@ -26,11 +29,15 @@ import {
 import { clearLocalSharedStateForTest } from "./shared-state-store";
 
 describe("operator session helpers", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+
   afterEach(() => {
     clearRevokedOperatorSessions();
     clearLocalSharedStateForTest();
     delete process.env.APP_ENV;
+    delete process.env.ENVIRONMENT;
     delete process.env.FACTORY_ENV;
+    (process.env as Record<string, string | undefined>).NODE_ENV = originalNodeEnv;
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
     delete process.env.MISSION_CONTROL_DESKTOP_TOKEN;
@@ -97,6 +104,8 @@ describe("operator session helpers", () => {
   });
 
   it.each([
+    ["ENVIRONMENT", "production"],
+    ["NODE_ENV", "production"],
     ["NEXT_PUBLIC_RUNTIME_ENV", "production"],
     ["APP_ENV", "production"],
     ["FACTORY_ENV", "production"],
@@ -104,7 +113,7 @@ describe("operator session helpers", () => {
   ])("refuses auth bypass when %s=%s", (envKey, envValue) => {
     process.env.MISSION_CONTROL_BYPASS_AUTH = "true";
     process.env.OPERATOR_SESSION_BYPASS = "true";
-    process.env[envKey] = envValue;
+    (process.env as Record<string, string | undefined>)[envKey] = envValue;
 
     expect(isOperatorSessionBypassed()).toBe(false);
     expect(hasOperatorSession(new Request("http://localhost/settings"))).toBe(false);
@@ -279,6 +288,13 @@ describe("operator session helpers", () => {
       // Simulate another replica with an empty local revocation map.
       clearRevokedOperatorSessions();
       expect(isOperatorSessionRevoked(session.sid)).toBe(false);
+      // Async request verification honors distributed Redis revocation immediately!
+      const revokedReq = new Request("http://localhost/api/gateway/v1/missions", {
+        headers: { cookie: `${OPERATOR_SESSION_COOKIE_NAME}=${token}` },
+      });
+      expect(await hasOperatorSessionAsync(revokedReq)).toBe(false);
+      expect((await requireOperatorRequestSessionAsync(revokedReq))?.status).toBe(401);
+      expect(await getOperatorSessionFromCookieValueAsync(token)).toBeNull();
       expect(await isOperatorSessionRevokedAsync(session.sid)).toBe(true);
       // Hydrated into local sync cache!
       expect(isOperatorSessionRevoked(session.sid)).toBe(true);

@@ -23,6 +23,18 @@ type CachedToken = {
 };
 
 let cachedVaultToken: CachedToken | null = null;
+let inflightLoginPromise: Promise<string> | null = null;
+
+class VaultForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultForbiddenError";
+  }
+}
+
+function isUsingAppRoleAuth(): boolean {
+  return !VAULT_TOKEN && Boolean(VAULT_ADDR && VAULT_ROLE_ID && VAULT_SECRET_ID);
+}
 
 const VAULT_REQUEST_TIMEOUT_MS = 10_000;
 const VAULT_ADDR = process.env.VAULT_ADDR?.trim() ?? "";
@@ -92,21 +104,32 @@ async function vaultFetchJson<T>(path: string, init: RequestInit): Promise<T | n
   }
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(detail || `Vault request failed with status ${response.status}.`);
+    const message = detail || `Vault request failed with status ${response.status}.`;
+    if (response.status === 403) {
+      throw new VaultForbiddenError(message);
+    }
+    throw new Error(message);
   }
   const payload = (await response.json()) as T;
   return payload;
 }
 
-async function resolveVaultToken(): Promise<string> {
+async function resolveVaultToken(forceRefresh = false): Promise<string> {
   if (VAULT_TOKEN) {
     return VAULT_TOKEN;
+  }
+  if (forceRefresh) {
+    cachedVaultToken = null;
   }
   if (cachedVaultToken && cachedVaultToken.expiresAt > Date.now() + TOKEN_RENEWAL_WINDOW_MS) {
     return cachedVaultToken.token;
   }
   if (!VAULT_ADDR || !VAULT_ROLE_ID || !VAULT_SECRET_ID) {
     throw new Error("Vault AppRole credentials are not configured.");
+  }
+
+  if (inflightLoginPromise) {
+    return inflightLoginPromise;
   }
 
   type VaultLoginResponse = {
@@ -116,31 +139,54 @@ async function resolveVaultToken(): Promise<string> {
     };
   };
 
-  const payload = await vaultFetchJson<VaultLoginResponse>("/v1/auth/approle/login", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(VAULT_NAMESPACE ? { "X-Vault-Namespace": VAULT_NAMESPACE } : {}),
-    },
-    body: JSON.stringify({
-      role_id: VAULT_ROLE_ID,
-      secret_id: VAULT_SECRET_ID,
-    }),
-  });
-  const token = payload?.auth?.client_token?.trim() ?? "";
-  if (!token) {
-    throw new Error("Vault AppRole login did not return a client token.");
+  const loginPromise = (async () => {
+    const payload = await vaultFetchJson<VaultLoginResponse>("/v1/auth/approle/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(VAULT_NAMESPACE ? { "X-Vault-Namespace": VAULT_NAMESPACE } : {}),
+      },
+      body: JSON.stringify({
+        role_id: VAULT_ROLE_ID,
+        secret_id: VAULT_SECRET_ID,
+      }),
+    });
+    const token = payload?.auth?.client_token?.trim() ?? "";
+    if (!token) {
+      throw new Error("Vault AppRole login did not return a client token.");
+    }
+    const leaseDurationSeconds = Number(payload?.auth?.lease_duration ?? 3600);
+    cachedVaultToken = {
+      token,
+      expiresAt: Date.now() + Math.max(60, leaseDurationSeconds) * 1000,
+    };
+    return token;
+  })();
+
+  inflightLoginPromise = loginPromise;
+  try {
+    return await loginPromise;
+  } finally {
+    if (inflightLoginPromise === loginPromise) {
+      inflightLoginPromise = null;
+    }
   }
-  const leaseDurationSeconds = Number(payload?.auth?.lease_duration ?? 3600);
-  cachedVaultToken = {
-    token,
-    expiresAt: Date.now() + Math.max(60, leaseDurationSeconds) * 1000,
-  };
-  return token;
+}
+
+async function withVaultAuthRetry<T>(operation: (token: string) => Promise<T>): Promise<T> {
+  const token = await resolveVaultToken(false);
+  try {
+    return await operation(token);
+  } catch (error) {
+    if (error instanceof VaultForbiddenError && isUsingAppRoleAuth()) {
+      const refreshedToken = await resolveVaultToken(true);
+      return operation(refreshedToken);
+    }
+    throw error;
+  }
 }
 
 async function vaultReadEntry(slotId: string): Promise<VaultEntry | null> {
-  const token = await resolveVaultToken();
   type VaultDataResponse = {
     data?: {
       data?: {
@@ -155,10 +201,12 @@ async function vaultReadEntry(slotId: string): Promise<VaultEntry | null> {
     };
   };
 
-  const payload = await vaultFetchJson<VaultDataResponse>(vaultEntryDataPath(slotId), {
-    method: "GET",
-    headers: vaultHeaders(token),
-  });
+  const payload = await withVaultAuthRetry((token) =>
+    vaultFetchJson<VaultDataResponse>(vaultEntryDataPath(slotId), {
+      method: "GET",
+      headers: vaultHeaders(token),
+    }),
+  );
   const data = payload?.data?.data;
   if (!data?.secret) {
     return null;
@@ -177,16 +225,17 @@ async function vaultReadEntry(slotId: string): Promise<VaultEntry | null> {
 }
 
 export async function vaultListVaultSlots(): Promise<VaultSlotRecord[]> {
-  const token = await resolveVaultToken();
   type VaultListResponse = {
     data?: {
       keys?: string[];
     };
   };
-  const payload = await vaultFetchJson<VaultListResponse>(vaultListMetadataPath(), {
-    method: "LIST",
-    headers: vaultHeaders(token),
-  });
+  const payload = await withVaultAuthRetry((token) =>
+    vaultFetchJson<VaultListResponse>(vaultListMetadataPath(), {
+      method: "LIST",
+      headers: vaultHeaders(token),
+    }),
+  );
   const keys = Array.isArray(payload?.data?.keys) ? payload.data.keys : [];
   const records = await Promise.all(
     keys
@@ -215,23 +264,24 @@ export async function vaultUpsertVaultSlot(
   const ttlSeconds = DEFAULT_SLOT_TTL_SECONDS;
   const normalizedProvider = normalizeProvider(provider);
   const normalizedModel = normalizeModel(model, normalizedProvider);
-  const token = await resolveVaultToken();
-  await vaultFetchJson(vaultEntryDataPath(normalizedSlot), {
-    method: "POST",
-    headers: vaultHeaders(token, true),
-    body: JSON.stringify({
-      data: {
-        slot_id: normalizedSlot,
-        provider: normalizedProvider,
-        model: normalizedModel,
-        secret: normalizedSecret,
-        created_at: updatedAt,
-        updated_at: updatedAt,
-        expires_at: addSeconds(updatedAt, ttlSeconds),
-        ttl_seconds: ttlSeconds,
-      },
+  await withVaultAuthRetry((token) =>
+    vaultFetchJson(vaultEntryDataPath(normalizedSlot), {
+      method: "POST",
+      headers: vaultHeaders(token, true),
+      body: JSON.stringify({
+        data: {
+          slot_id: normalizedSlot,
+          provider: normalizedProvider,
+          model: normalizedModel,
+          secret: normalizedSecret,
+          created_at: updatedAt,
+          updated_at: updatedAt,
+          expires_at: addSeconds(updatedAt, ttlSeconds),
+          ttl_seconds: ttlSeconds,
+        },
+      }),
     }),
-  });
+  );
   return toSlotRecord(
     {
       slotId: normalizedSlot,
@@ -260,23 +310,24 @@ export async function vaultUpdateVaultSlotMetadata(
   const normalizedProvider = normalizeProvider(provider);
   const normalizedModel = normalizeModel(model, normalizedProvider);
   const updatedAt = new Date().toISOString();
-  const token = await resolveVaultToken();
-  await vaultFetchJson(vaultEntryDataPath(normalizedSlot), {
-    method: "POST",
-    headers: vaultHeaders(token, true),
-    body: JSON.stringify({
-      data: {
-        slot_id: normalizedSlot,
-        provider: normalizedProvider,
-        model: normalizedModel,
-        secret: existing.secret,
-        created_at: existing.createdAt,
-        updated_at: updatedAt,
-        expires_at: existing.expiresAt,
-        ttl_seconds: existing.ttlSeconds,
-      },
+  await withVaultAuthRetry((token) =>
+    vaultFetchJson(vaultEntryDataPath(normalizedSlot), {
+      method: "POST",
+      headers: vaultHeaders(token, true),
+      body: JSON.stringify({
+        data: {
+          slot_id: normalizedSlot,
+          provider: normalizedProvider,
+          model: normalizedModel,
+          secret: existing.secret,
+          created_at: existing.createdAt,
+          updated_at: updatedAt,
+          expires_at: existing.expiresAt,
+          ttl_seconds: existing.ttlSeconds,
+        },
+      }),
     }),
-  });
+  );
   return toSlotRecord(
     {
       ...existing,
@@ -290,32 +341,37 @@ export async function vaultUpdateVaultSlotMetadata(
 
 export async function vaultDeleteVaultSlot(slotId: string): Promise<boolean> {
   const normalizedSlot = normalizeSlotId(slotId);
-  const token = await resolveVaultToken();
-  let response: Response;
-  try {
-    response = await fetchUpstreamWithTimeout(vaultApiUrl(vaultEntryMetadataPath(normalizedSlot)), {
-      method: "DELETE",
-      headers: vaultHeaders(token),
-      cache: "no-store",
-      timeoutMs: VAULT_REQUEST_TIMEOUT_MS,
-    });
-  } catch (error) {
-    if (isUpstreamTimeoutError(error)) {
-      throw new VaultTimeoutError("HashiCorp Vault delete request timed out.");
+  return withVaultAuthRetry(async (token) => {
+    let response: Response;
+    try {
+      response = await fetchUpstreamWithTimeout(vaultApiUrl(vaultEntryMetadataPath(normalizedSlot)), {
+        method: "DELETE",
+        headers: vaultHeaders(token),
+        cache: "no-store",
+        timeoutMs: VAULT_REQUEST_TIMEOUT_MS,
+      });
+    } catch (error) {
+      if (isUpstreamTimeoutError(error)) {
+        throw new VaultTimeoutError("HashiCorp Vault delete request timed out.");
+      }
+      throw new VaultUnavailableError("Unable to reach HashiCorp Vault.");
     }
-    throw new VaultUnavailableError("Unable to reach HashiCorp Vault.");
-  }
-  if (response.status === 404) {
-    return false;
-  }
-  if (response.status >= 500) {
-    throw new VaultUnavailableError(`HashiCorp Vault returned HTTP ${response.status}.`);
-  }
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(detail || `Vault delete failed with status ${response.status}.`);
-  }
-  return true;
+    if (response.status === 404) {
+      return false;
+    }
+    if (response.status >= 500) {
+      throw new VaultUnavailableError(`HashiCorp Vault returned HTTP ${response.status}.`);
+    }
+    if (!response.ok) {
+      const detail = await response.text();
+      const message = detail || `Vault delete failed with status ${response.status}.`;
+      if (response.status === 403) {
+        throw new VaultForbiddenError(message);
+      }
+      throw new Error(message);
+    }
+    return true;
+  });
 }
 
 export async function vaultGetVaultSecret(slotId: string): Promise<string | null> {

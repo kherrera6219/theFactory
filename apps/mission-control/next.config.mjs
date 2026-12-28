@@ -2,15 +2,9 @@ import { readFileSync } from "node:fs";
 
 /** @type {import('next').NextConfig} */
 
-// Electron previously used static export ('output: export'), which cannot
-// serve any of this app's app/api/* routes (vault, session, gateway proxy,
-// repo import, etc.) -- see docs/FULL_APP_REMEDIATION_PLAN_2026-07-05.md §7.1.
-// Electron now runs the same kind of self-contained Node server Docker runs,
-// via Next's 'standalone' output, spawned as a child process by
-// electron/main.ts instead of loading a static file:// bundle. Docker's own
-// build (NEXT_BUILD_TARGET=docker) is untouched -- it still runs `next start`
-// against a regular build.
-const isElectronBuild = process.env.NEXT_BUILD_TARGET === "electron";
+// Both Electron and Docker builds use Next's 'standalone' output so Electron
+// spawns a self-contained Node server and Docker runs `node server.js` directly
+// as PID 1 without shipping devDependencies or wrapping in `npm run start`.
 
 // Settings > Software Version showed "dev" everywhere except inside the Electron
 // window (which asks the main process). Bake the package version into the build.
@@ -19,6 +13,7 @@ const packageVersion = JSON.parse(
 ).version;
 
 const nextConfig = {
+  output: "standalone",
   reactStrictMode: true,
   serverExternalPackages: ["esbuild"],
   outputFileTracingExcludes: {
@@ -51,9 +46,5 @@ const nextConfig = {
     ];
   },
 };
-
-if (isElectronBuild) {
-  nextConfig.output = "standalone";
-}
 
 export default nextConfig;

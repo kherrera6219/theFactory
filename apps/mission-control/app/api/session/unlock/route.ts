@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { extractClientIp } from "../../../lib/server/client-ip";
 import {
   attachOperatorSessionCookie,
   getMissionControlAdminKey,
@@ -15,7 +16,7 @@ import {
   incrWindowCounter,
   isSharedRedisConfigured,
 } from "../../../lib/server/shared-state-store";
-import { getConfiguredTotpSecret, isMfaRequired, verifyTotpCode } from "../../../lib/server/totp";
+import { getConfiguredTotpSecret, isMfaRequired, verifyTotpCodeAsync } from "../../../lib/server/totp";
 
 export const runtime = "nodejs";
 
@@ -29,16 +30,6 @@ function sharedUnlockFailKey(ip: string): string {
 }
 
 const failedAttemptsByIp = new Map<string, number[]>();
-
-function extractClientIp(request: Request): string {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const first = forwardedFor.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return realIp || "unknown";
-}
 
 function pruneWindow(timestamps: number[], nowMs: number): number[] {
   const cutoff = nowMs - RATE_LIMIT_WINDOW_MS;
@@ -178,7 +169,7 @@ export async function POST(request: Request) {
 
   if (isMfaRequired()) {
     const totpCode = typeof payload.totp_code === "string" ? payload.totp_code : "";
-    if (!verifyTotpCode(getConfiguredTotpSecret(), totpCode, { timestampMs: nowMs })) {
+    if (!(await verifyTotpCodeAsync(getConfiguredTotpSecret(), totpCode, { timestampMs: nowMs }))) {
       const limited = await recordFailureAndCheckSharedLimit(clientIp, nowMs, sharedEnabled);
       if (limited) return limited;
       return NextResponse.json(

@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 
 import { inferRequestedTargetLanguage } from "../../../lib/language";
 import { sanitizeUserText } from "../../../lib/security";
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import type { BuilderDiffLine, BuilderPreviewFile, BuilderPreviewResponse } from "../../../lib/types";
 
 export const runtime = "nodejs";
@@ -337,7 +337,7 @@ function buildSourceBundle(params: {
 }
 
 export async function POST(request: Request) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

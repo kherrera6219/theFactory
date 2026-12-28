@@ -7,7 +7,9 @@ import {
   generateTotpCode,
   isMfaRequired,
   verifyTotpCode,
+  verifyTotpCodeAsync,
 } from "./totp";
+import { clearLocalSharedStateForTest } from "./shared-state-store";
 
 // RFC 6238 Appendix B public test vector: ASCII "12345678901234567890"
 function toBase32(input: string): string {
@@ -40,7 +42,9 @@ describe("RFC 6238 TOTP helper", () => {
 
   afterEach(() => {
     clearUsedTotpSteps();
+    clearLocalSharedStateForTest();
     delete process.env.MISSION_CONTROL_TOTP_SECRET;
+    delete process.env.MISSION_CONTROL_REDIS_URL;
   });
 
   it("decodes valid RFC 4648 base32 secrets and rejects invalid input", () => {
@@ -123,5 +127,20 @@ describe("RFC 6238 TOTP helper", () => {
 
     process.env.MISSION_CONTROL_TOTP_SECRET = RFC6238_SECRET_BASE32;
     expect(isMfaRequired()).toBe(true);
+  });
+
+  it("blocks cross-replica TOTP replay via shared-state-store in verifyTotpCodeAsync", async () => {
+    const baseMs = 1_700_000_040_000;
+    const code = generateTotpCode(RFC6238_SECRET_BASE32, baseMs);
+
+    expect(await verifyTotpCodeAsync(RFC6238_SECRET_BASE32, code, { timestampMs: baseMs })).toBe(true);
+    // Simulate a second replica whose in-memory usedTotpSteps map is empty,
+    // while shared-state-store still holds the claimed replay key.
+    clearUsedTotpSteps();
+    expect(await verifyTotpCodeAsync(RFC6238_SECRET_BASE32, code, { timestampMs: baseMs })).toBe(false);
+    // Subsequent local check is now hydrated and rejected immediately too.
+    expect(await verifyTotpCodeAsync(RFC6238_SECRET_BASE32, code, { timestampMs: baseMs })).toBe(false);
+    // Invalid code returns false cleanly.
+    expect(await verifyTotpCodeAsync(RFC6238_SECRET_BASE32, "999999", { timestampMs: baseMs })).toBe(false);
   });
 });

@@ -105,6 +105,7 @@ export function LocaleSwitcher() {
   return (
     <select
       aria-label={t("locale.label")}
+      title={locale !== "en" ? t("locale.betaHint") : undefined}
       data-testid="locale-switcher"
       className="locale-switcher"
       value={locale}
@@ -114,7 +115,7 @@ export function LocaleSwitcher() {
     >
       {SUPPORTED_LOCALES.map((code) => (
         <option key={code} value={code} lang={code}>
-          {LOCALE_LABELS[code]}
+          {code === "en" ? LOCALE_LABELS[code] : `${LOCALE_LABELS[code]} (Beta)`}
         </option>
       ))}
     </select>

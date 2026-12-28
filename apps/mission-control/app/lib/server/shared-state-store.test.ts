@@ -11,6 +11,7 @@ import {
   incrWindowCounter,
   isSharedRedisConfigured,
   setExKey,
+  setNxExKey,
 } from "./shared-state-store";
 
 type MockRedisOptions = {
@@ -18,6 +19,7 @@ type MockRedisOptions = {
   expectedDb?: string;
   failTtl?: boolean;
   failSet?: boolean;
+  supportEval?: boolean;
   chunkedBulk?: boolean;
   store?: Map<string, string>;
   commands?: string[][];
@@ -58,13 +60,16 @@ async function startMockRedisServer(options: MockRedisOptions = {}): Promise<{
   port: number;
   store: Map<string, string>;
   commands: string[][];
+  getConnectionCount: () => number;
   close: () => Promise<void>;
 }> {
   const store = options.store ?? new Map<string, string>();
   const commands = options.commands ?? [];
   const ttls = new Map<string, number>();
+  let connectionCount = 0;
 
   const server = net.createServer((socket) => {
+    connectionCount += 1;
     let buffer: Buffer = Buffer.alloc(0);
     socket.on("data", (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
@@ -113,6 +118,22 @@ async function startMockRedisServer(options: MockRedisOptions = {}): Promise<{
           }
           continue;
         }
+        if (cmd === "EVAL") {
+          if (!options.supportEval) {
+            socket.write("-ERR unsupported command EVAL\r\n");
+            continue;
+          }
+          const key = args[3] ?? "";
+          const winSec = Number.parseInt(args[4] ?? "60", 10);
+          const next = (Number.parseInt(store.get(key) ?? "0", 10) || 0) + 1;
+          store.set(key, String(next));
+          if (next === 1) {
+            ttls.set(key, winSec);
+          }
+          const ttlVal = ttls.get(key) ?? winSec;
+          socket.write(`*2\r\n:${next}\r\n:${ttlVal}\r\n`);
+          continue;
+        }
         if (cmd === "SET") {
           if (options.failSet) {
             socket.write("-ERR readonly\r\n");
@@ -120,9 +141,16 @@ async function startMockRedisServer(options: MockRedisOptions = {}): Promise<{
           }
           const key = args[1] ?? "";
           const val = args[2] ?? "";
+          const upperOpts = args.slice(3).map((item) => item.toUpperCase());
+          const hasNx = upperOpts.includes("NX");
+          if (hasNx && store.has(key)) {
+            socket.write("$-1\r\n");
+            continue;
+          }
           store.set(key, val);
-          if (args[3]?.toUpperCase() === "EX" && args[4]) {
-            ttls.set(key, Number.parseInt(args[4], 10));
+          const exIdx = upperOpts.indexOf("EX");
+          if (exIdx !== -1 && args[3 + exIdx + 1]) {
+            ttls.set(key, Number.parseInt(args[3 + exIdx + 1], 10));
           }
           socket.write("+OK\r\n");
           continue;
@@ -156,6 +184,7 @@ async function startMockRedisServer(options: MockRedisOptions = {}): Promise<{
     port: address.port,
     store,
     commands,
+    getConnectionCount: () => connectionCount,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -169,6 +198,8 @@ describe("shared-state-store", () => {
     clearLocalSharedStateForTest();
     delete process.env.MISSION_CONTROL_REDIS_URL;
     delete process.env.REDIS_URL;
+    delete process.env.REDIS_CA_CERT;
+    delete process.env.REDIS_TLS_CA_CERT;
     (process.env as Record<string, string | undefined>).NODE_ENV = originalNodeEnv;
   });
 
@@ -336,5 +367,35 @@ describe("shared-state-store", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("reuses one pooled Redis connection across operations, runs atomic Lua EVAL incrWindowCounter, and supports SET NX EX", async () => {
+    const server = await startMockRedisServer({ supportEval: true });
+    try {
+      process.env.MISSION_CONTROL_REDIS_URL = `redis://127.0.0.1:${server.port}`;
+
+      const r1 = await incrWindowCounter("mc:lua:win", 120, 2);
+      const r2 = await incrWindowCounter("mc:lua:win", 120, 2);
+      const r3 = await incrWindowCounter("mc:lua:win", 120, 2);
+      expect(r1).toEqual({ count: 1, limited: false, retryAfterSec: 120, backend: "redis" });
+      expect(r2).toEqual({ count: 2, limited: false, retryAfterSec: 120, backend: "redis" });
+      expect(r3).toEqual({ count: 3, limited: true, retryAfterSec: 120, backend: "redis" });
+
+      expect(await setNxExKey("mc:totp:step1", "1", 90)).toBe(true);
+      expect(await setNxExKey("mc:totp:step1", "1", 90)).toBe(false);
+      expect(await setNxExKey("", "1", 90)).toBe(false);
+      expect(await setNxExKey("mc:totp:step1", "1", 0)).toBe(false);
+
+      // Pooled connection reused across all 5 commands!
+      expect(server.getConnectionCount()).toBe(1);
+      expect(server.commands.some((cmd) => cmd[0] === "EVAL")).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("supports setNxExKey in memory mode", async () => {
+    expect(await setNxExKey("mc:mem:nx", "1", 60)).toBe(true);
+    expect(await setNxExKey("mc:mem:nx", "1", 60)).toBe(false);
   });
 });

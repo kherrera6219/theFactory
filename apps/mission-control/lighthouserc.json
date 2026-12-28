@@ -20,7 +20,10 @@
       },
       "url": [
         "http://127.0.0.1:3000/",
-        "http://127.0.0.1:3000/missions"
+        "http://127.0.0.1:3000/chat",
+        "http://127.0.0.1:3000/missions",
+        "http://127.0.0.1:3000/missions/detail",
+        "http://127.0.0.1:3000/missions/output"
       ]
     },
     "assert": {

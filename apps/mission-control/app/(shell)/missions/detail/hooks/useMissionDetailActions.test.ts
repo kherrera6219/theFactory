@@ -139,44 +139,26 @@ describe("useMissionDetailActions", () => {
     };
   }
 
-  it("auto-redirects once to PM chat when a mission is blocked and needs user input", async () => {
+  it("does NOT auto-redirect to PM chat when a mission is blocked and needs user input", async () => {
     const blocked = makeBlockedMission();
     const h = setup({ mission: blocked, stayOnDetail: false });
     await h.mount();
 
-    expect(pushMock).toHaveBeenCalledWith(
-      "/chat?resolveBlockedMissionId=mission-1234567890",
-    );
+    // User keeps full navigation agency on /missions/detail — top CTA banner handles escalation.
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(h.get().blockInfo?.gate).toBe("Runtime Qc");
+    expect(h.get().qcResolution?.needsUserInput).toBe(true);
 
-    // Rerendering same blocked mission does not redirect again
+    // Rerendering same blocked mission still never hijacks navigation.
     await h.rerender({ mission: makeBlockedMission() });
-    expect(pushMock).toHaveBeenCalledTimes(1);
-
-    // Changing missionId resets guard, but existing sessionStorage marker blocks duplicate redirect
-    await h.rerender({ missionId: "other-id", mission: makeBlockedMission() });
-    expect(pushMock).toHaveBeenCalledTimes(1);
+    expect(pushMock).not.toHaveBeenCalled();
   });
 
-  it("skips auto-redirect when stayOnDetail is true and still redirects if sessionStorage fails", async () => {
+  it("keeps qcResolution and blockInfo reactive without touching sessionStorage or router", async () => {
     const h1 = setup({ mission: makeBlockedMission(), stayOnDetail: true });
     await h1.mount();
     expect(pushMock).not.toHaveBeenCalled();
-
-    await act(async () => {
-      root.unmount();
-    });
-    root = createRoot(container);
-
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new DOMException("SecurityError", "SecurityError");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("SecurityError", "SecurityError");
-    });
-
-    const h2 = setup({ mission: makeBlockedMission(), stayOnDetail: false });
-    await h2.mount();
-    expect(pushMock).toHaveBeenCalledTimes(1);
+    expect(h1.get().qcResolution?.diagnosisSummary).toBe("Type error in src/app.ts");
   });
 
   it("handles triggerAutoQcRepair success and error paths", async () => {
@@ -377,7 +359,7 @@ describe("useMissionDetailActions", () => {
     expect(h.get().spendPaused).toBe(false);
     expect(pushMock).not.toHaveBeenCalled();
 
-    // Transition from unblocked -> blocked triggers redirect
+    // Transition from unblocked -> blocked surfaces blockInfo without hijacking navigation
     await h.rerender({
       mission: makeBlockedMission({
         metadata: {
@@ -388,7 +370,8 @@ describe("useMissionDetailActions", () => {
         },
       }),
     });
-    expect(pushMock).toHaveBeenCalledTimes(1);
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(h.get().blockInfo?.gate).toBe("Runtime Qc");
 
     // spend_cap_hit === true triggers spendPaused
     await h.rerender({
