@@ -36,6 +36,11 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 
 | Variable | Sources | Example |
 |---|---|---|
+| `AGENT_MCP_SERVERS_JSON` | C O | Blank |
+| `DATA_CLASSIFICATION` | C O | `INTERNAL` |
+| `LOCAL_ONLY_LLM_ENFORCED` | C O P | `false` |
+| `MISSION_VAULT_ENCRYPTION_KEY` | E C | Withheld |
+| `SANDBOX_RUNNER_API_KEY` | E C O | Withheld |
 | `APPROVAL_HMAC_SECRET` | E C | Withheld |
 | `APPROVAL_TTL_SECONDS` | E C | `86400` |
 | `ARTIFACT_SIGNING_KEY_FILE` | E | Withheld |
@@ -88,12 +93,6 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | Variable | Sources | Example |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | E C P | Withheld |
-| `ANTHROPIC_API_KEY_ARCH` | E | Withheld |
-| `ANTHROPIC_API_KEY_GO` | E | Withheld |
-| `ANTHROPIC_API_KEY_JS` | E | Withheld |
-| `ANTHROPIC_API_KEY_PY` | E | Withheld |
-| `ANTHROPIC_API_KEY_RUST` | E | Withheld |
-| `ANTHROPIC_API_KEY_TS` | E | Withheld |
 | `ANTHROPIC_BASE_URL` | E C P V | Withheld |
 | `ANTHROPIC_MODEL` | E C | See source |
 | `ANTHROPIC_THINKING_BUDGET_TOKENS` | E C | `8192` |
@@ -125,11 +124,11 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `OPENAI_REASONING_EFFORT` | E C | `high` |
 | `OPENAI_TIMEOUT_SECONDS` | E C P | `180` |
 | `PII_GUARD_MODE` | E | See source |
-| `PROMPT_GUARD_BLOCK_ENABLED` | E P | `false` |
-| `PROMPT_GUARD_BLOCK_LEVEL` | E P | `high` |
+| `PROMPT_GUARD_BLOCK_ENABLED` | E C P | `false` |
+| `PROMPT_GUARD_BLOCK_LEVEL` | E C P | `high` |
 | `PROMPT_GUARD_MODE` | E | See source |
-| `PROMPT_INTEGRITY_ENFORCED` | E | `false` |
-| `PROVIDER_PREFLIGHT_REQUIRED` | O | — |
+| `PROMPT_INTEGRITY_ENFORCED` | E C | `false` |
+| `PROVIDER_PREFLIGHT_REQUIRED` | C O | — |
 | `RESEARCH_MODE` | E C O P | `offline` |
 | `STANDARDS_RESEARCH_ENABLED` | E C O | `true` |
 | `STANDARDS_WEB_RESEARCH_ENABLED` | E C O | `false` |
@@ -244,7 +243,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `MISSION_EQUIVALENCE_PYTHON_EXECUTION_ENABLED` | E C O | `false` |
 | `MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED` | E C O | Withheld |
 | `PORT_TWO_PHASE_ENABLED` | E C O | `true` |
-| `REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED` | O | — |
+| `REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED` | C O | — |
 | `RQCA_AGENT_ENABLED` | E C O | `true` |
 | `RQCA_ENFORCEMENT_ENABLED` | E C O | `true` |
 | `RQCA_TEST_COMMAND_TEMPLATE` | E O | Blank |
@@ -322,15 +321,15 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `AUDIT_SERVICE_API_KEY` | E C O | Withheld |
 | `AUDIT_WORKER_GROUP` | E | See source |
 | `AUDIT_WORKER_NAME` | E | See source |
-| `EXPANDED_ROLES_LLM_ENABLED` | O | — |
-| `EXPANDED_ROSTER_ENABLED` | O | — |
+| `EXPANDED_ROLES_LLM_ENABLED` | C O | — |
+| `EXPANDED_ROSTER_ENABLED` | C O | — |
 | `MAX_PARALLEL_SLICE_WORKERS` | E C O | `3` |
 | `POD_A_SERVICE_API_KEY` | E C O | Withheld |
 | `POD_B_SERVICE_API_KEY` | E C O | Withheld |
 | `POD_C_SERVICE_API_KEY` | E C O | Withheld |
 | `POD_DLQ_STREAM` | E | See source |
 | `POD_D_SERVICE_API_KEY` | E C O | Withheld |
-| `POD_E_LEGACY_ANALYSIS_ENABLED` | O | — |
+| `POD_E_LEGACY_ANALYSIS_ENABLED` | C O | — |
 | `POD_NAME` | E | Blank |
 | `POD_WORKER_GROUP` | E | See source |
 | `POD_WORKER_NAME` | E | See source |
@@ -379,7 +378,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `MISSION_CONSUMER_NAME` | E O | See source |
 | `MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS` | E | `4` |
 | `MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS` | E | `0.5` |
-| `MISSION_FALLBACK_POLICY` | O | — |
+| `MISSION_FALLBACK_POLICY` | C O | — |
 | `MISSION_FLOW_V2_ENABLED` | E C O | `true` |
 | `MISSION_OUTPUT_HOST_ROOT` | C | — |
 | `PM_AUTO_ACCEPT_DEFAULTS_ENABLED` | E C O | `true` |

@@ -285,7 +285,7 @@ def test_pod_audit_does_not_escalate_on_clean_pass(monkeypatch: pytest.MonkeyPat
 def test_12_model_catalog_and_tiered_presets() -> None:
     assert capabilities.get_model_capabilities("gemini", "gemini-helium").max_output_tokens == 65_536
     assert capabilities.get_model_capabilities("openai", "gpt-6.3-astra").context_window == 400_000
-    assert capabilities.get_model_capabilities("openai", "gpt-6.1-terrea").model == "gpt-6.1-terrea"
+    assert capabilities.get_model_capabilities("openai", "gpt-6.1-terrea").model == "gpt-6.1-terra"
     assert capabilities.get_model_capabilities("anthropic", "claude-fable-5-2").max_output_tokens == 32_768
     assert capabilities.get_model_capabilities("anthropic", "claude-haiku-5-5").max_output_tokens == 16_384
 

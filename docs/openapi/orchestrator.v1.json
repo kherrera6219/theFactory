@@ -7642,6 +7642,114 @@
         "summary": "Get Prompt Registry"
       }
     },
+    "/internal/prompt-registry/{prompt_id}/rollback": {
+      "post": {
+        "description": "Roll back the active version of a registered prompt asset.",
+        "operationId": "rollback_prompt_registry_version_internal_prompt_registry__prompt_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prompt_id",
+            "required": true,
+            "schema": {
+              "title": "Prompt Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-operator-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Operator-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rollback Prompt Registry Version Internal Prompt Registry  Prompt Id  Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Prompt Registry Version"
+      }
+    },
     "/internal/review-approvals": {
       "post": {
         "operationId": "create_review_approval_internal_review_approvals_post",
@@ -10069,7 +10177,7 @@
     },
     "/v1/compliance/dsar/export": {
       "get": {
-        "description": "Export a GDPR Art. 15/20 redacted data bundle for matching selectors.",
+        "description": "Export a GDPR Art. 15/20 data bundle for matching selectors (tenant-enforced).",
         "operationId": "dsar_export_endpoint_v1_compliance_dsar_export_get",
         "parameters": [
           {
@@ -10213,18 +10321,6 @@
             "required": true,
             "schema": {
               "title": "Mission Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "actor_id",
-            "required": false,
-            "schema": {
-              "default": "admin",
-              "maxLength": 128,
-              "minLength": 1,
-              "title": "Actor Id",
               "type": "string"
             }
           },

@@ -1,13 +1,24 @@
 # Documentation revision history
 
-Document version: 2026.12.27.2
+Document version: 2026.12.27.3
 Last updated: 2026-12-27
 Status: Generated
 Audience: Readers and maintainers
 
-Application **2.9.0** · Documentation **2026.12.27.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.0.0** · Documentation **2026.12.27.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.27.3 · Application 3.0.0
+
+Release v3.0.0: full-stack security, resilience, RAG, pipeline, Mission Control UX, and infrastructure remediation
+
+- TF-01-005 · 1.3.2 · theFactory
+- TF-11-006 · 1.2.2 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-19-001 · 1.0.1 · Per-Language Maturity Matrix
+- TF-23-003 · 1.0.3 · Environment variable index
+- TF-25-002 · 1.3.1 · Current Handoff
+- TF-25-003 · 1.3.1 · Changelog
 
 ## 2026.12.27.2 · Application 2.9.0
 
