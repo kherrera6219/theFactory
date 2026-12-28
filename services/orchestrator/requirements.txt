@@ -3,7 +3,7 @@ uvicorn==0.58.0
 jsonschema==4.26.0
 redis==8.2.1
 psycopg[binary,pool]==3.3.4
-psycopg-pool==3.3.1
+psycopg-pool==3.3.4
 prometheus-client==0.27.0
 opentelemetry-api==1.46.2
 opentelemetry-sdk==1.46.2
