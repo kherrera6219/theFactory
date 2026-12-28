@@ -314,13 +314,18 @@ export function RequirementReceiptsPane({
             : 0;
           const podEDialects = asStringArray(podE?.dialects);
           const podEUnsup = asStringArray(podE?.unsupported_constructs);
-          const valVerdict = typeof valReport?.verdict === 'string' ? valReport.verdict.toUpperCase() : null;
-          const valVerified = asNumberOrNull(valReport?.verified_count);
-          const valTotal = asNumberOrNull(valReport?.total_requirements);
+          // A legacy PASS can reflect keyword coverage. Keep the card consistent
+          // with the assertion-backed receipts displayed above.
+          const reportVerdict = typeof valReport?.verdict === 'string' ? valReport.verdict.toUpperCase() : null;
+          const valVerified = receipts.items.filter((item) => item.status === 'verified').length;
+          const valTotal = receipts.items.length;
+          const valVerdict = reportVerdict === 'PASS' && (!valTotal || valVerified !== valTotal)
+            ? 'REVIEW'
+            : reportVerdict;
           const valDigest = typeof valReport?.artifact_digest === 'string' ? valReport.artifact_digest.slice(0, 12) : null;
           const valStale = valReport?.stale_evidence_invalidated === true;
           const valUnverified = asStringArray(valReport?.unverified_mandatory);
-          const postEntries = postReports ? Object.entries(postReports) : [];
+          const postEntries = Object.entries(postReports ?? {}).filter(([id]) => id !== 'AGENT-60-VALIDATOR');
           const deltaEntries = deltaVerdicts ? Object.entries(deltaVerdicts) : [];
           return (
             <div data-testid="expanded-roster-validation-card" className="receipts-card--subtle">
@@ -329,7 +334,7 @@ export function RequirementReceiptsPane({
                 {valVerdict && (
                   <span className={`receipts-card-verdict ${verdictToneClass(valVerdict)}`}>
                     {valVerdict}
-                    {valVerified !== null && valTotal !== null ? ` · ${valVerified}/${valTotal} verified` : ''}
+                    {valTotal > 0 ? ` · ${valVerified}/${valTotal} verified` : ''}
                     {valDigest ? ` · ${valDigest}` : ''}
                   </span>
                 )}

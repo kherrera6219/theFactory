@@ -12,6 +12,7 @@ from orchestrator import llm_cost_ledger
 from orchestrator.baseline_verification import _wrap_workspace_test_command
 from orchestrator.equivalence_execution import _stage_equivalence_workspace
 from orchestrator.equivalence_verifier import attach_behavioural_report
+from orchestrator.expanded_roles import compute_artifact_digest
 from orchestrator.llm_delegation import providers
 from orchestrator.mission_flow_v2 import phases_runtime
 from orchestrator.models import MissionRecord, MissionState
@@ -134,17 +135,18 @@ async def test_cached_runtime_qc_rechecks_live_spend_and_fails_closed_on_ledger_
 
     monkeypatch.setattr(phases_runtime, "_pkg", lambda: _DummyPkg)
 
+    output = {"generated_code": "print('hello')", "filename": "solution.py", "language": "python"}
+    digest = compute_artifact_digest(output)
     base_meta = {
-        "generated_output": {
-            "generated_code": "print('hello')",
-            "filename": "solution.py",
-            "language": "python",
-        },
+        "generated_output": output,
+        "gap_analysis_report": {"passed": True, "verdict": "PASS", "artifact_digest": digest},
         "feature_contract": {
             "cost_estimate": {"likely_usd": 0.2, "cap_usd": 0.8},
             "on_spend_cap": "pause",
         },
         "runtime_qc_report": {
+            "artifact_digest": digest,
+            "passed": True,
             "verdict": "PASS",
             "execution_type": "subprocess",
             "source": "test",
@@ -202,6 +204,15 @@ async def test_cached_runtime_qc_rechecks_live_spend_and_fails_closed_on_ledger_
             app=app, settings=settings, mission=mission
         )
         assert ready3 is True
+        assert _r3 == base_meta["runtime_qc_report"]
+
+        # 4) A spend override cannot authorize a pass for an unknown code revision.
+        legacy = {**mission.metadata, "runtime_qc_report": dict(_r3)}
+        legacy["runtime_qc_report"].pop("artifact_digest")
+        assert await phases_runtime._handle_cached_runtime_qc(
+            settings=settings, mission=mission, metadata=legacy, cached_report=legacy["runtime_qc_report"],
+        ) is None
+        assert "runtime_qc_report" not in legacy
     finally:
         llm_cost_ledger.clear_mission_spend_policy("mission-a10-cached")
 

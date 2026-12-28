@@ -366,6 +366,31 @@ async def _evaluate_behavioural_equivalence_report(
     return report
 
 
+def _refresh_validation_after_recheck(
+    mission_id: str, metadata: dict[str, Any], settings: Any,
+) -> bool:
+    """Reconcile stored receipts when equivalence reruns on repair or resume."""
+    if not isinstance(metadata.get("requirement_validation_report"), dict):
+        return False
+    from ..expanded_roles import run_postbuild_verification_roles
+    from .runtime_postbuild_helpers import _apply_validator_postbuild_report
+
+    key = "AGENT-60-VALIDATOR"
+    result = run_postbuild_verification_roles(
+        mission_id=mission_id,
+        role_plan={"selected_roles": [key]},
+        generated_output=metadata.get("generated_output"),
+        metadata=metadata,
+    )[key]
+    previous = metadata.get("postbuild_specialty_reports")
+    if isinstance(previous, dict):
+        previous[key] = result
+    return _apply_validator_postbuild_report(
+        settings=settings, metadata=metadata, val_report=result,
+        build_tier=str(metadata.get("build_tier") or "full_v1").strip().lower(),
+    )
+
+
 async def _prepare_equivalence_report(
     *,
     app: Any,
@@ -393,6 +418,8 @@ async def _prepare_equivalence_report(
         mission=mission, metadata=metadata, settings=settings, report=report
     )
     metadata["equivalence_report"] = report
+    if _refresh_validation_after_recheck(mission.mission_id, metadata, settings):
+        report.update(blocking=True, passed=False, status="failed", blocked_by="requirement_validation")
     event_type = (
         "MISSION_EQUIVALENCE_BLOCKED"
         if report.get("blocking")

@@ -1,4 +1,4 @@
-"""lifecycle_recovery.py — Bootstrap recovery of in-flight lifecycle tasks on startup.
+"""Bootstrap recovery and periodic takeover after a replica loses a mission lease.
 
 On each orchestrator start, ``lifecycle_recovery_loop`` re-queues missions in
 every active transition state. The intentional CLARIFYING operator hold and
@@ -12,6 +12,7 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from .lifecycle_ownership import LEASE_SECONDS, can_resume, requires_redis
 from .models import MissionState
 from .runtime import ensure_runtime_ready, start_lifecycle_task
 
@@ -60,7 +61,9 @@ async def _recover_inflight_lifecycle_tasks(app: "FastAPI") -> bool:
             app.state.lifecycle_recovery_last_error = "protocol unavailable"
         return False
 
-    _ = redis_ready  # keep visible for diagnostics
+    if requires_redis(settings) and not redis_ready:
+        app.state.lifecycle_recovery_last_error = "redis unavailable"
+        return False
     missions = await asyncio.to_thread(
         storage.list_missions_in_states,
         settings,
@@ -70,6 +73,8 @@ async def _recover_inflight_lifecycle_tasks(app: "FastAPI") -> bool:
 
     recovered = 0
     for mission in missions:
+        if not can_resume(mission):
+            continue
         task = app.state.lifecycle_tasks.get(mission.mission_id)
         if task is not None and not task.done():
             continue
@@ -84,7 +89,12 @@ async def _recover_inflight_lifecycle_tasks(app: "FastAPI") -> bool:
     return True
 
 
-async def lifecycle_recovery_loop(app: "FastAPI") -> None:
+async def lifecycle_recovery_loop(app: "FastAPI", *, monitor: bool = False) -> None:
+    """Retry bootstrap, then look for orphaned work on Redis deployments.
+
+    The sweep lease limits scanning. The task itself owns the mission lease
+    until execution stops, including when a second replica starts later.
+    """
     from .app_lifecycle import run_lifecycle_recovery_sweep  # lazy
     from .main import LIFECYCLE_RECOVERY_RETRY_SECONDS  # lazy
 
@@ -97,7 +107,10 @@ async def lifecycle_recovery_loop(app: "FastAPI") -> None:
             else:
                 recovered = await _recover_inflight_lifecycle_tasks(app)
             if recovered:
-                return
+                if not monitor or getattr(app.state, "redis", None) is None:
+                    return
+                await asyncio.sleep(LEASE_SECONDS)
+                continue
         except asyncio.CancelledError:
             raise
         except Exception as exc:

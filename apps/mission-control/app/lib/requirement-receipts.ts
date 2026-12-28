@@ -47,6 +47,38 @@ function asStringArray(value: unknown): string[] {
   return value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
 }
 
+// Older reports marked keyword overlap plus a passing build as verified. Only a
+// named assertion tied to the exact requirement and report revision is proof.
+function requirementChecks(value: unknown, missionId: string | undefined) {
+  const checks = new Map<string, { failed: boolean; assertion?: string }>();
+  const report = asRecord(value);
+  const digest = report?.artifact_digest;
+  if (
+    !missionId || !report || !Array.isArray(report.matrix) ||
+    report.mission_id !== missionId ||
+    typeof digest !== "string" || !digest.trim()
+  ) return checks;
+
+  for (const raw of report.matrix) {
+    const row = asRecord(raw);
+    if (!row || row.artifact_digest !== digest || typeof row.requirement !== "string") continue;
+    const text = row.requirement.trim();
+    const assertion = asStringArray(row.evidence_sources)
+      .find((source) => source.startsWith("assertion:"))
+      ?.slice("assertion:".length).trim();
+    const prior = checks.get(text);
+    // Conflicting rows must never promote a failed or unverified requirement.
+    if (row.status === "failed" || prior?.failed) {
+      checks.set(text, { failed: true });
+    } else if (row.status === "verified" && assertion && (!prior || prior.assertion)) {
+      checks.set(text, { failed: false, assertion });
+    } else {
+      checks.set(text, { failed: false });
+    }
+  }
+  return checks;
+}
+
 export function buildRequirementReceipts(
   mission: MissionRecord | null,
   chainTrace: MissionChainTrace | null,
@@ -106,13 +138,14 @@ export function buildRequirementReceipts(
   const behaviouralObj = asRecord(
     (equivalenceReport as Record<string, unknown> | null)?.behavioural,
   );
-  const behaviouralState = String(
-    (equivalenceReport as Record<string, unknown> | null)?.behavioural_evidence_state ??
-      behaviouralObj?.status ??
-      "",
-  )
-    .trim()
-    .toLowerCase();
+  const behaviouralStatuses = [
+    (equivalenceReport as Record<string, unknown> | null)?.behavioural_evidence_state,
+    behaviouralObj?.status,
+  ].map((state) => String(state ?? "").trim().toLowerCase());
+  // A summary must not hide a failed comparison in the underlying report.
+  const behaviouralState = behaviouralStatuses.includes("failed")
+    ? "failed"
+    : behaviouralStatuses.find(Boolean);
   const equivalenceStatus = String(
     (equivalenceReport as Record<string, unknown> | null)?.status ?? "",
   )
@@ -139,7 +172,18 @@ export function buildRequirementReceipts(
     behaviouralGate = { label: "Pending", tone: "neutral" };
   }
 
-  const criteriaMet = new Set(asStringArray(deliverySummary?.criteria_met).map((c) => c.toLowerCase()));
+  const validation = asRecord(metadata?.requirement_validation_report);
+  const checks = requirementChecks(validation, mission?.mission_id);
+  // The trace and the mission may arrive at different times after a repair.
+  // A consistent row and matrix alone cannot establish the current revision.
+  const runtimeDigest = asRecord(runtimeQc)?.artifact_digest;
+  const missionDigest = asRecord(metadata?.runtime_qc_report)?.artifact_digest;
+  const behaviouralDigest = behaviouralObj?.artifact_digest;
+  const currentProof =
+    qcExecVerdict === "PASS" && qcVerdict === "PASS" && runtimeQc?.passed === true &&
+    typeof runtimeDigest === "string" && runtimeDigest === validation?.artifact_digest &&
+    (missionDigest === undefined || missionDigest === runtimeDigest) &&
+    (behaviouralDigest === undefined || behaviouralDigest === runtimeDigest);
   const criteriaUnmet = new Set(asStringArray(deliverySummary?.criteria_unmet).map((c) => c.toLowerCase()));
 
   const acceptanceList = asStringArray(featureContract?.acceptance_criteria);
@@ -148,22 +192,20 @@ export function buildRequirementReceipts(
   const seen = new Set<string>();
   const combined: Array<{ text: string; category: "acceptance" | "functional" }> = [];
   for (const text of acceptanceList) {
-    const key = text.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
+    if (!seen.has(text)) {
+      seen.add(text);
       combined.push({ text, category: "acceptance" });
     }
   }
   for (const text of functionalList) {
-    const key = text.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
+    if (!seen.has(text)) {
+      seen.add(text);
       combined.push({ text, category: "functional" });
     }
   }
 
   const items: RequirementReceiptItem[] = combined.map((entry, idx) => {
-    const norm = entry.text.toLowerCase();
+    const check = checks.get(entry.text);
     let status: ReceiptStatus;
     let evidence: string;
 
@@ -171,7 +213,7 @@ export function buildRequirementReceipts(
       status = "blocked";
       evidence = blockInfo?.reason ?? "Blocked by completion gate.";
     } else if (
-      criteriaUnmet.has(norm) ||
+      criteriaUnmet.has(entry.text.toLowerCase()) ||
       missionState === "FAILED" ||
       runtimeQcGate.tone === "critical" ||
       preservationGate.tone === "critical" ||
@@ -187,22 +229,26 @@ export function buildRequirementReceipts(
             : behaviouralGate.tone === "critical"
               ? "Behavioural equivalence failed."
               : "Marked unmet in delivery summary.");
-    } else if (
-      criteriaMet.has(norm) ||
-      (missionState === "COMPLETE" &&
-        (runtimeQcGate.tone === "healthy" || equivalencePassed))
-    ) {
+    } else if (check?.failed) {
+      status = "failed";
+      evidence = "Requirement validation failed for this revision.";
+    } else if (behaviouralState === "failed") {
+      status = "unverified";
+      evidence = "Advisory behavioural check failed. Review before accepting.";
+    } else if (runtimeQcGate.tone === "warning") {
+      status = "unverified";
+      evidence = runtimeQcGate.label;
+    } else if (check?.assertion && !currentProof) {
+      status = "unverified";
+      evidence = "The assertion and current runtime result do not confirm the same revision.";
+    } else if (check?.assertion && missionState === "COMPLETE") {
       status = "verified";
-      evidence =
-        runtimeQcGate.tone === "healthy"
-          ? `Runtime QC ${runtimeQcGate.label}`
-          : "Delivered and verified against contract.";
+      evidence = `Assertion ${check.assertion} passed.`;
     } else {
       status = "unverified";
-      evidence =
-        runtimeQcGate.tone === "warning"
-          ? runtimeQcGate.label
-          : "Automated requirement proof pending or advisory.";
+      evidence = check?.assertion
+        ? "Awaiting mission completion."
+        : "No passing assertion linked to this requirement for this revision.";
     }
 
     return {

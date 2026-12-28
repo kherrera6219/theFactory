@@ -296,7 +296,7 @@ def validate_vectors(
             "vector_id": f"cv-{len(vectors) + 1}",
             "kind": kind,
             "criterion_index": criterion_index,
-            "criterion": criteria[criterion_index][:300],
+            "criterion": criteria[criterion_index],
             "rationale": str(raw.get("rationale") or "")[:300],
         }
         if kind == "call":

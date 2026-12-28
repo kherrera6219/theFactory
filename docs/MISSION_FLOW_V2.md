@@ -1,7 +1,7 @@
 # Mission Flow v2 - Internals Reference
 
-Document version: 2026.12.23
-Last updated: 2026-12-23
+Document version: 2026.12.26
+Last updated: 2026-12-26
 Status: Canonical
 Audience: Developers, operators, maintainers and auditors
 
@@ -51,6 +51,8 @@ The legacy driver advances through `QUEUED`, `RUNNING`, `VERIFIED` and `COMPLETE
 
 The driver loads the persisted mission and finds the transition whose expected state matches the record. It skips earlier preparers. Each transition uses `storage.transition_mission_state` with an expected state. If another task has moved the mission, the write returns no record and this invocation stops. The state write and Redis publication are separate operations.
 
+On Redis deployments, [mission ownership](../services/orchestrator/orchestrator/lifecycle_ownership.py) covers the whole lifecycle task. Each owner renews a 30-second lease every 10 seconds. A worker that loses ownership cancels its task. A periodic recovery scan can pick up an orphan after the lease expires. The worker checks the primary database after acquisition and skips paused, blocked, internal and terminal work. Production and staging require Redis for ownership. Local development can use process-local ownership when Redis is absent.
+
 On restart, inspect the stored state and most recent events before resuming. An interrupted preparer may run again. A state check alone cannot guarantee exactly-once provider calls, external writes or delivery. For sliced builds, inspect the workspace revision, slice checkpoints, remaining budget and any recorded pause.
 
 ### Intake and clarification
@@ -81,6 +83,10 @@ The driver checks the following before the final state write. Some controls depe
 | 6 | Deployment readiness and delivery summary | The driver records deployment blockers and prepares the summary. Deployment readiness is advisory at this point. |
 
 A blocked mission can remain at `VERIFIED`. A QC decision request, spend pause and failed build require different responses. Resolve a decision through the PM handoff, review remaining funds for a budget pause, or correct the reported prerequisite before retrying. Repeating a blocked attempt without changing its inputs can incur more spend.
+
+**Requirement receipts.** The validator matches each contract assertion to the exact requirement text, mission and tested source revision. The digest includes the serialized source even when the manifest only lists filenames. A requirement needs at least one executed assertion, all of its assertions passing, and a qualifying runtime result on that revision. A failed comparison prevents a green receipt. Missing or skipped evidence stays unverified. Keyword overlap helps reviewers locate code but cannot establish correctness. Review uncovered acceptance criteria and functional requirements before accepting the export.
+
+**Gap checks.** A failed entrypoint or unresolved blocking finding keeps the mission from completing, including after a retry. The bounded repair receives diagnostics, affected file paths and relevant code. A candidate must pass runtime verification and repeat the applicable checks. Check the latest gap report, the revision tested and the preservation verdict before resuming.
 
 **Post-repair gate enforcement.** After a successful runtime repair, `_advance_verified_to_complete` forces fresh post-repair equivalence and security-compliance reports (`force_refresh=True` on `_prepare_security_compliance_report`) and enforces both readiness flags via `_record_verified_gate_block()`. If either gate fails, it quarantines the output, sets `completion_blocked=True` / `block_reason`, syncs Neo4j, and holds the mission at `VERIFIED`. Operators should still inspect the final reports, artifact digest, and whether each check was enforced, advisory, skipped, or not executed before approving delivery.
 

@@ -14,6 +14,7 @@ from shared_runtime.structured_logging import mission_log_context
 from . import build_artifacts as build_artifact_support
 from . import storage
 from .lifecycle_interface import get_lifecycle_engine
+from .lifecycle_ownership import run_owned_lifecycle
 from .mission_flow import (
     CEO_AGENT_ID,
     PM_AGENT_ID,
@@ -680,11 +681,12 @@ def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
     if task is not None and not task.done():
         return
 
-    new_task = asyncio.create_task(advance_mission_lifecycle(app, mission_id))
+    new_task = asyncio.create_task(run_owned_lifecycle(app, mission_id, advance_mission_lifecycle))
     lifecycle_tasks[mission_id] = new_task
 
     def _cleanup(done_task: asyncio.Task[Any]) -> None:
-        lifecycle_tasks.pop(mission_id, None)
+        if lifecycle_tasks.get(mission_id) is done_task:
+            lifecycle_tasks.pop(mission_id, None)
         is_done = getattr(done_task, "done", None)
         is_cancelled = getattr(done_task, "cancelled", None)
         get_exception = getattr(done_task, "exception", None)

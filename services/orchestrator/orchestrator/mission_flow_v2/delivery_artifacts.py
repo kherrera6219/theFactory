@@ -586,7 +586,12 @@ async def _run_contract_equivalence(
             dependencies=generated_output.get("dependencies"),
             docker_bin=str(getattr(settings, "docker_bin", "docker") or "docker"),
         )
-        return contract_report if isinstance(contract_report, dict) else None
+        if not isinstance(contract_report, dict):
+            return None
+        from ..expanded_roles import compute_artifact_digest
+
+        contract_report["artifact_digest"] = compute_artifact_digest(generated_output)
+        return contract_report
     except Exception as exc:  # noqa: BLE001 - verification must not fail a mission
         LOGGER.warning(
             "contract equivalence unavailable for %s: %s",

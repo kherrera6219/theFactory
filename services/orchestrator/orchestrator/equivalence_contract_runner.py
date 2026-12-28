@@ -197,6 +197,7 @@ async def _run_contract_vectors_loop(
                 "vector_id": vector.get("vector_id"),
                 "kind": vector.get("kind"),
                 "criterion_index": vector.get("criterion_index"),
+                "criterion": vector.get("criterion"),
                 "outcome": outcome,
                 "message": message[:400],
             }

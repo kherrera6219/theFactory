@@ -145,11 +145,15 @@ async def acquire_distributed_lease(
     owner_id: str,
     ttl_seconds: int = 30,
     require_redis: bool = False,
+    *,
+    issue_fence: bool = True,
 ) -> AsyncIterator[LeaseHandle]:
     """Acquire a non-blocking leader lease backed by Redis or bounded local lock fallback.
 
     When ``require_redis=True`` and Redis is unavailable or errors, fails closed
     by yielding ``LeaseHandle(..., acquired=False, mode="unavailable")``.
+    Ephemeral, high-cardinality locks that only use token-checked renewal
+    and release may set ``issue_fence=False`` to avoid permanent counter keys.
     """
     safe_name = _sanitize_lock_name(lock_name)
     token = f"{owner_id}:{uuid.uuid4().hex}"
@@ -177,7 +181,7 @@ async def acquire_distributed_lease(
         yield LeaseHandle(safe_name, owner_id, token, False, None, "redis")
         return
 
-    fencing_token = await _next_fencing_token(redis_client, safe_name)
+    fencing_token = await _next_fencing_token(redis_client, safe_name) if issue_fence else None
     try:
         yield LeaseHandle(safe_name, owner_id, token, True, fencing_token, "redis")
     finally:

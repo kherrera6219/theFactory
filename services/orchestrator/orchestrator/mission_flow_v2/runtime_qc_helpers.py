@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import inspect
 import logging
 from typing import Any
 
+from ..expanded_roles import compute_artifact_digest
 from ..mission_flow import append_chain_event, resolve_specialist_agent_id
 from ..rqca_agent import RQCA_HARNESS_VERSION
 from .base import _chain_event_exists, _setting_bool, _validate_agent_id
+from .runtime_gap import (
+    gap_blocks,
+    gap_repair_context,
+    passed_execution,
+    refresh_entrypoint,
+    repeat_candidate_checks,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,7 +113,7 @@ async def _persist_runtime_qc_skip(
             )
         except Exception as exc:
             LOGGER.warning("failed to persist runtime QC skip event for %s: %s", mission.mission_id, exc)
-    ready = not (
+    ready = not gap_blocks(metadata) and not (
         _setting_bool(settings, "rqca_enforcement_enabled", False)
         and reason == "RQCA disabled"
     )
@@ -476,7 +483,7 @@ def _run_gap_analysis_snapshot(
     raw_mc = metadata.get("mission_contract")
     raw_err = metadata.get("error_sweep_report")
     raw_ent = metadata.get("entrypoint_sweep_report")
-    return dict(
+    report = dict(
         run_post_build_gap_analysis(
             mission_id=mission_id,
             generated_output=generated_output if isinstance(generated_output, dict) else None,
@@ -488,6 +495,8 @@ def _run_gap_analysis_snapshot(
             entrypoint_sweep_report=raw_ent if isinstance(raw_ent, dict) else None,
         )
     )
+    report["artifact_digest"] = compute_artifact_digest(generated_output)
+    return report
 
 
 async def _maybe_run_gap_sweep_repair(
@@ -503,12 +512,12 @@ async def _maybe_run_gap_sweep_repair(
     vis_qc_report: dict[str, Any] | None,
     target_language: str,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    from ..file_tree import parse_file_tree
     from ..llm_delegation.config import current_phase_category
     from ..rqca_repair import merge_repaired_files
+    from .runtime_polish_helpers import _build_repair_candidate
 
     metadata["gap_sweep_repair_attempted"] = True
-    gap_orig_output = copy.deepcopy(generated_output)
+    metadata["gap_sweep_repair_rolled_back"] = True
     gap_current_code = str(generated_output.get("generated_code") or "")
     gap_specialist = _validate_agent_id(
         metadata.get("assigned_specialist_agent_id"),
@@ -523,12 +532,9 @@ async def _maybe_run_gap_sweep_repair(
                 **rt._mission_context(mission, metadata),
                 "feature_contract": metadata.get("feature_contract"),
                 "specialist_plan": metadata.get("specialist_plan"),
-                "gap_sweep_repair_context": {
-                    "blocking_gaps": list(gap_report.get("blocking_gaps") or [])[:12],
-                    "repair_target_files": gap_targets[:12],
-                    "error_sweep_report": metadata.get("error_sweep_report"),
-                    "entrypoint_sweep_report": metadata.get("entrypoint_sweep_report"),
-                },
+                "runtime_qc_repair_context": gap_repair_context(
+                    gap_report, generated_output, gap_targets
+                ),
             },
             specialist_agent_id=gap_specialist,
             mission_contract=_dict_or_empty(metadata.get("mission_contract")),
@@ -544,23 +550,16 @@ async def _maybe_run_gap_sweep_repair(
     if not (isinstance(gap_repaired, dict) and str(gap_repaired.get("generated_code") or "").strip()):
         return generated_output, execution, gap_report
 
-    orig_files = gap_orig_output.get("files")
+    orig_files = generated_output.get("files")
     gap_merged = merge_repaired_files(
         gap_current_code,
         str(gap_repaired.get("generated_code") or ""),
         original_files=orig_files if isinstance(orig_files, list) else None,
         fallback_target_path=gap_fallback,
     )
-    gap_candidate = dict(gap_orig_output)
-    gap_candidate["generated_code"] = gap_merged
-    gap_candidate["code"] = gap_merged
-    gap_candidate["code_length_chars"] = len(gap_merged)
-    gap_tree = parse_file_tree(gap_merged)
-    if gap_tree:
-        gap_candidate["files"] = [
-            {"path": item["path"], "content": item["content"]} for item in gap_tree
-        ]
-        gap_candidate["file_count"] = len(gap_tree)
+    if gap_merged == gap_current_code:
+        return generated_output, execution, gap_report
+    gap_candidate = _build_repair_candidate(generated_output, gap_merged)
     raw_tests = metadata.get("integration_tests")
     gap_recheck = await rt.run_runtime_qc(
         mission_id=mission.mission_id,
@@ -570,21 +569,37 @@ async def _maybe_run_gap_sweep_repair(
         language=target_language,
         settings=settings,
     )
-    if gap_recheck.get("verdict") == "FAIL":
-        metadata["generated_output"] = gap_orig_output
-        metadata["gap_sweep_repair_rolled_back"] = True
-        return gap_orig_output, execution, gap_report
+    if not passed_execution(gap_recheck):
+        return generated_output, execution, gap_report
 
-    metadata["generated_output"] = gap_candidate
-    metadata["gap_sweep_repair_rolled_back"] = False
-    gap_report = _run_gap_analysis_snapshot(
+    candidate_meta = {**metadata, "generated_output": gap_candidate}
+    if not await repeat_candidate_checks(
+        rt=rt, settings=settings, mission=mission, metadata=candidate_meta,
+        output=gap_candidate, execution=gap_recheck, visual=vis_qc_report,
+        language=target_language,
+    ):
+        return generated_output, execution, gap_report
+    fresh_visual = candidate_meta.get("visual_qc_report")
+    _record_chromium_error_sweep(candidate_meta, fresh_visual)
+    gap_recheck = {
+        **gap_recheck,
+        "artifact_digest": compute_artifact_digest(gap_candidate),
+        "repair_succeeded": True,
+        "gap_sweep_repaired": True,
+    }
+    refreshed = _run_gap_analysis_snapshot(
         mission_id=mission.mission_id,
         generated_output=gap_candidate,
-        metadata=metadata,
+        metadata=candidate_meta,
         execution=gap_recheck,
-        vis_qc_report=vis_qc_report,
+        vis_qc_report=fresh_visual,
     )
-    metadata["gap_analysis_report"] = gap_report
+    candidate_meta["gap_analysis_report"] = refreshed
+    if gap_blocks(candidate_meta):
+        return generated_output, execution, gap_report
+    metadata.update(candidate_meta)
+    metadata["gap_sweep_repair_rolled_back"] = False
+    gap_report = refreshed
     append_chain_event(
         metadata,
         event_type="MISSION_GAP_SWEEP_REPAIRED",
@@ -612,30 +627,14 @@ async def _run_post_qc_sweeps_and_gap_analysis(
     rt = _rt()
     raw_vis = metadata.get("visual_qc_report")
     vis_qc_report = raw_vis if isinstance(raw_vis, dict) else None
-    _record_chromium_error_sweep(metadata, vis_qc_report)
-
     try:
-        from ..entrypoint_sweep import run_non_ui_entrypoint_sweep
-        from ..visual_qc import _find_browser_page_in_output
-
-        if (
-            execution.get("verdict") == "PASS"
-            and isinstance(generated_output, dict)
-            and _find_browser_page_in_output(generated_output) is None
-            and _setting_bool(settings, "entrypoint_sweep_enabled", True)
-        ):
-            entry_sweep = await run_non_ui_entrypoint_sweep(
-                mission_id=mission.mission_id,
-                generated_output=generated_output,
-                language=target_language,
-                settings=settings,
+        metadata.pop("error_sweep_report", None)
+        _record_chromium_error_sweep(metadata, vis_qc_report)
+        if execution.get("verdict") == "PASS" and isinstance(generated_output, dict):
+            await refresh_entrypoint(
+                settings=settings, mission_id=mission.mission_id, metadata=metadata,
+                output=generated_output, language=target_language,
             )
-            if isinstance(entry_sweep, dict) and str(entry_sweep.get("verdict") or "").upper() != "SKIPPED":
-                metadata["entrypoint_sweep_report"] = entry_sweep
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.warning("non-UI entrypoint sweep failed for %s: %s", mission.mission_id, exc, exc_info=True)
-
-    try:
         gap_report = _run_gap_analysis_snapshot(
             mission_id=mission.mission_id,
             generated_output=generated_output,
@@ -645,11 +644,12 @@ async def _run_post_qc_sweeps_and_gap_analysis(
         )
         metadata["gap_analysis_report"] = gap_report
         if (
-            not gap_report.get("passed")
+            gap_report.get("verdict") == "FAIL"
+            and not gap_report.get("passed")
             and not metadata.get("gap_sweep_repair_attempted")
             and isinstance(generated_output, dict)
             and str(generated_output.get("generated_code") or "").strip()
-            and execution.get("verdict") == "PASS"
+            and passed_execution(execution)
         ):
             generated_output, execution, gap_report = await _maybe_run_gap_sweep_repair(
                 rt=rt,

@@ -115,6 +115,9 @@ The `full-dedicated-agents` Compose profile provides per-language isolated conta
 
 ## 3. Lifecycle Engine
 
+Hold the per-mission lease until execution stops, including on startup recovery. Preserve operator holds. When source changes, recompute the artifact digest using the executable bundle and file manifest. Never infer per-requirement verification from keyword overlap or a global pass. Keep blocking gap findings enforced on fresh and cached QC. See [Mission Flow v2](docs/MISSION_FLOW_V2.md) for the recovery and verification rules.
+
+
 | Engine | Status | Gate |
 |---|---|---|
 | Mission Flow v2 | **DEFAULT** | `MISSION_FLOW_V2_ENABLED=true` (default) |
