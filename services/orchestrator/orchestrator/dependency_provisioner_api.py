@@ -7,18 +7,45 @@ import logging
 import os
 import re
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
 
 from shared_runtime.http_errors import install_standard_error_handlers
+from shared_runtime.logging_config import configure_logging
+from shared_runtime.structured_logging import configure_structured_logging
+from shared_runtime.tracing import configure_tracing, start_linked_span
 
 from .dependency_provisioner_unpack import _safe_cache_key
 
+configure_logging("dependency-provisioner")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("dependency-provisioner")
 LOGGER = logging.getLogger(__name__)
+
+
+def _get_metric(name: str) -> Any:
+    return REGISTRY._names_to_collectors.get(name)
+
+
+PROVISIONER_REQUESTS_TOTAL = _get_metric("dependency_provisioner_requests_total") or Counter(
+    "dependency_provisioner_requests_total",
+    "Total dependency provisioning requests",
+    ("language", "status"),
+)
+PROVISIONER_DURATION_SECONDS = _get_metric(
+    "dependency_provisioner_request_duration_seconds"
+) or Histogram(
+    "dependency_provisioner_request_duration_seconds",
+    "Dependency provisioning request duration in seconds",
+    ("language",),
+)
 
 
 class ProvisionRequest(BaseModel):
@@ -82,6 +109,8 @@ _SAFE_LANG_MAP: dict[str, str] = {
     "javascript": "javascript",
     "typescript": "typescript",
     "java": "java",
+    "kotlin": "kotlin",
+    "scala": "scala",
     "csharp": "csharp",
     "go": "go",
     "rust": "rust",
@@ -95,16 +124,23 @@ def build_provisioner_app(
 ) -> tuple[FastAPI, Callable[..., Any], Callable[..., Any]]:
     """Build the standalone FastAPI microservice app delegating to *provision_fn*."""
     app = FastAPI(title="HGR dependency provisioner", docs_url=None, redoc_url=None)
-    install_standard_error_handlers(app, component="dependency-provisioner")
+    install_standard_error_handlers(app, component="dependency-provisioner", logger=LOGGER)
+    configure_tracing(app, service_name="dependency-provisioner", instrument_httpx=False)
 
     @app.get("/livez")
     async def livez() -> dict[str, bool]:
         return {"ok": True}
 
+    @app.get("/metrics")
+    async def metrics() -> Response:
+        return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
     @app.post("/internal/provision")
     async def provision_endpoint(
         payload: ProvisionRequest,
         authorization: str | None = Header(default=None),
+        traceparent: str | None = Header(default=None),
+        tracestate: str | None = Header(default=None),
     ) -> dict[str, Any]:
         _authorize(authorization)
         safe_ws_dir = _sanitize_provision_workspace_dir(payload.workspace_dir)
@@ -114,18 +150,41 @@ def build_provisioner_app(
             if (cleaned := re.sub(r"[^A-Za-z0-9._/:=@+,~-]", "", str(item).strip()))
         ]
         safe_lang = _SAFE_LANG_MAP.get(str(payload.language or "").strip().lower())
+        lang_label = safe_lang or "unknown"
+        carrier: dict[str, str] = {}
+        if traceparent:
+            carrier["traceparent"] = traceparent
+        if tracestate:
+            carrier["tracestate"] = tracestate
+        started = time.perf_counter()
+        status_label = "error"
         try:
-            return provision_fn(
-                safe_ws_dir,
-                mission_id=_safe_cache_key(payload.mission_id),
-                workspace_id=_safe_cache_key(payload.workspace_id) if payload.workspace_id else "",
-                language=safe_lang,
-                data_classification=payload.data_classification,
-                declared_dependencies=safe_deps,
-                execute_fetch=bool(payload.execute_fetch),
-            )
+            with start_linked_span(
+                "dependency_provisioner.provision",
+                carrier=carrier,
+                attributes={"provisioner.language": lang_label},
+            ):
+                result = provision_fn(
+                    safe_ws_dir,
+                    mission_id=_safe_cache_key(payload.mission_id),
+                    workspace_id=(
+                        _safe_cache_key(payload.workspace_id) if payload.workspace_id else ""
+                    ),
+                    language=safe_lang,
+                    data_classification=payload.data_classification,
+                    declared_dependencies=safe_deps,
+                    execute_fetch=bool(payload.execute_fetch),
+                )
+            status_label = "ok"
+            return result
         except FileNotFoundError as exc:
+            status_label = "not_found"
             LOGGER.warning("workspace directory not found during provisioning: %s", exc)
             raise HTTPException(status_code=404, detail="Workspace directory not found") from exc
+        finally:
+            PROVISIONER_REQUESTS_TOTAL.labels(language=lang_label, status=status_label).inc()
+            PROVISIONER_DURATION_SECONDS.labels(language=lang_label).observe(
+                time.perf_counter() - started
+            )
 
     return app, livez, provision_endpoint

@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import inspect
 import logging
+import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..audit_events import summarize_mapping
-from ..auth import AuthContext
+from ..auth import AuthContext, enforce_mission_tenant_access
 from ..models import (
     AgentActionEventUpsert,
     AuditReportUpsert,
@@ -42,11 +45,70 @@ def _internal() -> Any:
     return mod
 
 
+def _trusted_public_keys_pem() -> tuple[str, ...]:
+    """Load pinned trusted public keys from env/files when configured."""
+    keys: list[str] = []
+    inline = os.getenv("ARTIFACT_SIGNING_TRUSTED_PUBLIC_KEYS_PEM", "").strip()
+    if inline:
+        for block in inline.split("-----END PUBLIC KEY-----"):
+            cleaned = block.strip()
+            if "-----BEGIN PUBLIC KEY-----" in cleaned:
+                keys.append(cleaned + "\n-----END PUBLIC KEY-----\n")
+    key_path = os.getenv("ARTIFACT_SIGNING_PUBLIC_KEY_PATH", "").strip()
+    if key_path:
+        try:
+            content = Path(key_path).read_text(encoding="utf-8").strip()
+            if content:
+                keys.append(content)
+        except OSError as exc:
+            LOGGER.warning("failed reading trusted public key path %s: %s", key_path, exc)
+    return tuple(dict.fromkeys(k.strip() for k in keys if k.strip()))
+
+
+def _verify_signed_payload(
+    payload_data: Any,
+    signature_record: Any,
+    *,
+    settings: Any,
+) -> bool:
+    from shared_runtime.crypto_signing import verify_payload
+
+    trusted_keys = _trusted_public_keys_pem()
+    is_strict = str(getattr(settings, "environment", "")).strip().lower() in {
+        "production",
+        "prod",
+        "staging",
+    }
+    if trusted_keys:
+        params = inspect.signature(verify_payload).parameters
+        if "trusted_public_keys_pem" in params:
+            return bool(
+                verify_payload(
+                    payload_data,
+                    signature_record,
+                    trusted_public_keys_pem=trusted_keys,
+                )
+            )
+        record_pub = (
+            str(signature_record.get("public_key_pem") or "").strip()
+            if isinstance(signature_record, dict)
+            else ""
+        )
+        if not record_pub or not any(
+            hmac.compare_digest(record_pub, key) for key in trusted_keys
+        ):
+            return False
+    elif is_strict:
+        LOGGER.warning("no trusted public key configured in strict environment; rejecting self-signed payload")
+        return False
+    return bool(verify_payload(payload_data, signature_record))
+
+
 @router.post("/internal/audit-events")
 async def create_audit_event(
     request: Request,
     payload: AgentActionEventUpsert,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
@@ -54,6 +116,7 @@ async def create_audit_event(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, payload.mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     return (
         await internal.record_audit_event(
             app,
@@ -85,14 +148,15 @@ async def get_mission_audit_events(
     request: Request,
     mission_id: str,
     limit: int = Query(default=100, ge=1, le=1000),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     return await asyncio.to_thread(
         internal.storage.list_mission_agent_action_events,
         app.state.settings,
@@ -105,7 +169,7 @@ async def get_mission_audit_events(
 async def upsert_audit_report(
     request: Request,
     payload: AuditReportUpsert,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
@@ -113,6 +177,7 @@ async def upsert_audit_report(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, payload.mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
 
     created_at = (
         payload.created_at.isoformat()
@@ -122,17 +187,17 @@ async def upsert_audit_report(
 
     report_dict = payload.report
     if isinstance(report_dict, dict) and "signature_record" in report_dict:
-        from shared_runtime.crypto_signing import verify_payload
-
         signature_record = report_dict["signature_record"]
         payload_to_verify = {
             k: v for k, v in report_dict.items() if k != "signature_record"
         }
-        if not verify_payload(payload_to_verify, signature_record):
+        if not _verify_signed_payload(
+            payload_to_verify, signature_record, settings=app.state.settings
+        ):
             raise HTTPException(
                 status_code=422, detail="invalid digital signature on audit report"
             )
-    elif app.state.settings.environment == "production":
+    elif app.state.settings.environment in {"production", "prod", "staging"}:
         raise HTTPException(
             status_code=422,
             detail="digital signature is required in production environment",
@@ -335,14 +400,15 @@ async def get_audit_reports(
     request: Request,
     mission_id: str,
     limit: int = Query(default=50, ge=1, le=500),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     return await asyncio.to_thread(
         internal.storage.list_audit_reports, app.state.settings, mission_id, limit
     )
@@ -354,14 +420,15 @@ async def get_audit_artifacts(
     request: Request,
     mission_id: str,
     limit: int = Query(default=50, ge=1, le=500),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     if not app.state.settings.object_storage_enabled:
         return []
     try:
@@ -386,14 +453,15 @@ async def get_build_artifacts(
     request: Request,
     mission_id: str,
     limit: int = Query(default=50, ge=1, le=500),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[MissionBuildArtifactRecord]:
     import orchestrator.main as _main
 
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     records = await asyncio.to_thread(
         internal.storage.list_build_artifacts,
         app.state.settings,
@@ -409,7 +477,7 @@ async def get_build_artifact(
     request: Request,
     mission_id: str,
     artifact_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> Any:
     """Return the build artifact record.
 
@@ -424,7 +492,8 @@ async def get_build_artifact(
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     record = await asyncio.to_thread(
         internal.storage.get_build_artifact,
         app.state.settings,
@@ -465,10 +534,10 @@ async def get_build_artifact(
     ):
         verification = record["verification"]
         if "signature_record" in verification:
-            from shared_runtime.crypto_signing import verify_payload
-
-            verification["verified"] = verify_payload(
-                record["artifact_text"], verification["signature_record"]
+            verification["verified"] = _verify_signed_payload(
+                record["artifact_text"],
+                verification["signature_record"],
+                settings=app.state.settings,
             )
         elif verification.get("artifact_digest_sha256") or verification.get(
             "bundle_digest_sha256"

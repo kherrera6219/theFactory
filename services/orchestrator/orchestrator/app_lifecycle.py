@@ -12,7 +12,11 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 
-from shared_runtime.distributed_lock import LeaseHandle, acquire_distributed_lease
+from shared_runtime.distributed_lock import (
+    LeaseHandle,
+    acquire_distributed_lease,
+    renew_distributed_lease,
+)
 
 from . import milvus_store, neo4j_store, object_store, qdrant_store, storage
 from .data_plane_metrics import observe_optional_adapter_mirror_write
@@ -320,6 +324,43 @@ async def run_lifecycle_recovery_sweep(
         return await sweep_fn(app)
 
 
+async def _run_with_lease_renewal(
+    redis_client: Any,
+    lease: LeaseHandle,
+    work_coro: Awaitable[Any],
+    *,
+    ttl_seconds: int = 30,
+) -> Any:
+    """Run ``work_coro`` while periodically renewing ``lease`` in Redis."""
+    if lease.mode == "local" or redis_client is None:
+        return await work_coro
+
+    renew_interval = max(1.0, float(ttl_seconds) / 3.0)
+    work: asyncio.Task[Any] = asyncio.create_task(work_coro)  # type: ignore[arg-type]
+    try:
+        while not work.done():
+            done, _ = await asyncio.wait({work}, timeout=renew_interval)
+            if done:
+                break
+            try:
+                renewed = await asyncio.wait_for(
+                    renew_distributed_lease(redis_client, lease, ttl_seconds),
+                    timeout=renew_interval,
+                )
+            except (TimeoutError, Exception):
+                renewed = False
+            if not renewed:
+                LOGGER.warning("Lost background job lease %s; cancelling work", lease.name)
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                return None
+        return await work
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+
 async def knowledge_pack_worker_loop(app: FastAPI) -> None:
     """Periodically drain queued and retryable Knowledge Lake mirror jobs."""
     from .knowledge_pack_service import PostgresKnowledgePackStore  # noqa: PLC0415
@@ -335,8 +376,9 @@ async def knowledge_pack_worker_loop(app: FastAPI) -> None:
             await asyncio.sleep(interval)
             if not getattr(settings, "knowledge_packs_enabled", True):
                 continue
+            redis_client = getattr(app.state, "redis", None)
             async with acquire_distributed_lease(
-                getattr(app.state, "redis", None),
+                redis_client,
                 "knowledge-pack-worker",
                 owner_id=_replica_owner_id(),
                 ttl_seconds=30,
@@ -350,14 +392,19 @@ async def knowledge_pack_worker_loop(app: FastAPI) -> None:
                 _, db_ready = await ensure_runtime_ready(app)
                 if not db_ready:
                     continue
-                stats = await asyncio.to_thread(
-                    process_pending_jobs,
-                    PostgresKnowledgePackStore(),
-                    settings=settings,
-                    limit=25,
-                    worker_id="orchestrator-bg-worker",
+                stats = await _run_with_lease_renewal(
+                    redis_client,
+                    lease,
+                    asyncio.to_thread(
+                        process_pending_jobs,
+                        PostgresKnowledgePackStore(),
+                        settings=settings,
+                        limit=25,
+                        worker_id="orchestrator-bg-worker",
+                    ),
+                    ttl_seconds=30,
                 )
-                if stats.get("processed", 0) > 0:
+                if isinstance(stats, dict) and stats.get("processed", 0) > 0:
                     LOGGER.info("knowledge_pack_worker_loop processed batch: %s", stats)
         except asyncio.CancelledError:
             raise
@@ -375,8 +422,9 @@ async def knowledge_lake_refresh_loop(app: FastAPI) -> None:
             interval = getattr(settings, "knowledge_refresh_interval_seconds", 3600)
             await asyncio.sleep(interval)
 
+            redis_client = getattr(app.state, "redis", None)
             async with acquire_distributed_lease(
-                getattr(app.state, "redis", None),
+                redis_client,
                 "knowledge-lake-refresh",
                 owner_id=_replica_owner_id(),
                 ttl_seconds=30,
@@ -394,10 +442,15 @@ async def knowledge_lake_refresh_loop(app: FastAPI) -> None:
                 LOGGER.info(
                     "Starting background auto-refresh for knowledge lake bootstrap documents."
                 )
-                await run_fetch_phase(
-                    mission_id=_KNOWLEDGE_LAKE_ID,
-                    required_languages=list(SUPPORTED_LANGUAGES),
-                    settings=settings,
+                await _run_with_lease_renewal(
+                    redis_client,
+                    lease,
+                    run_fetch_phase(
+                        mission_id=_KNOWLEDGE_LAKE_ID,
+                        required_languages=list(SUPPORTED_LANGUAGES),
+                        settings=settings,
+                    ),
+                    ttl_seconds=30,
                 )
                 LOGGER.info(
                     "Background auto-refresh for knowledge lake bootstrap documents completed."
@@ -503,17 +556,22 @@ def mission_id_from_delta(content: dict[str, Any], message: dict[str, Any]) -> s
     return ""
 
 
+def _resolve_support_delta_kind(
+    *,
+    verification_method: str,
+    corr_id: str,
+    sender: str,
+) -> str | None:
+    for method_key, suffix in _SUPPORT_DELTA_METHODS:
+        if verification_method == method_key or corr_id.endswith(suffix):
+            return method_key
+    if sender and sender not in _POD_AUDITOR_IDS:
+        return verification_method or sender.lower().replace("-", "_")
+    return None
+
+
 async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -> None:
-    """Delta lane handler: record a pod-audit verdict so completion can gate on it.
-
-    This is what makes the Delta lane load bearing rather than telemetry. The
-    verdict is written onto the mission so ``_advance_verified_to_complete`` can
-    refuse COMPLETE without one -- meaning a *down* consumer blocks the mission
-    instead of letting it silently complete, which is the EDCP exit criterion.
-
-    Inert unless ``EVENT_DRIVEN_CONTROL_PLANE_ENABLED``: with the flag off the
-    message is consumed and dropped, so behaviour is byte-identical.
-    """
+    """Delta lane handler: record a pod-audit verdict via row-locked metadata merge."""
     settings = app.state.settings
     if not getattr(settings, "event_driven_control_plane_enabled", False):
         return
@@ -538,12 +596,6 @@ async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -
     raw_findings = content.get("findings")
     findings: dict[str, Any] = raw_findings if isinstance(raw_findings, dict) else {}
     corr_id = str(correlation.get("correlation_id") or "")
-    mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-    if mission is None:
-        LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
-        return
-
-    metadata = dict(mission.metadata) if isinstance(mission.metadata, dict) else {}
     verdict_record = {
         "audit_result": audit_result,
         "passed": audit_result in _DELTA_PASS_RESULTS,
@@ -553,32 +605,43 @@ async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -
         "consumed_at": datetime.now(UTC).isoformat(),
         "correlation_id": corr_id or None,
     }
-    # Keep non-pod-audit Support Ring & Pod E verdicts isolated so they never
-    # clobber the pod-audit DELTA_AUDIT_GATE_KEY used by EDCP-02a.
     sender = str(
         message.get("sender")
         or envelope.get("sender")
         or payload.get("sender")
         or ""
     ).strip().upper()
-    support_kind: str | None = None
-    for method_key, suffix in _SUPPORT_DELTA_METHODS:
-        if verification_method == method_key or corr_id.endswith(suffix):
-            support_kind = method_key
-            break
-    if support_kind is None and sender and sender not in _POD_AUDITOR_IDS:
-        support_kind = verification_method or sender.lower().replace("-", "_")
+    support_kind = _resolve_support_delta_kind(
+        verification_method=verification_method,
+        corr_id=corr_id,
+        sender=sender,
+    )
+
     if support_kind is not None:
-        support_verdicts = (
-            dict(metadata["support_delta_verdicts"])
-            if isinstance(metadata.get("support_delta_verdicts"), dict)
+        mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        if mission is None:
+            LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
+            return
+        existing_support = (
+            dict(mission.metadata["support_delta_verdicts"])
+            if isinstance(mission.metadata, dict)
+            and isinstance(mission.metadata.get("support_delta_verdicts"), dict)
             else {}
         )
-        support_verdicts[support_kind] = verdict_record
-        metadata["support_delta_verdicts"] = support_verdicts
+        existing_support[support_kind] = verdict_record
+        updates: dict[str, Any] = {"support_delta_verdicts": existing_support}
     else:
-        metadata[DELTA_AUDIT_GATE_KEY] = verdict_record
-    await asyncio.to_thread(storage.update_mission_metadata, settings, mission_id, metadata)
+        updates = {DELTA_AUDIT_GATE_KEY: verdict_record}
+
+    updated = await asyncio.to_thread(
+        storage.merge_mission_metadata_fields,
+        settings,
+        mission_id,
+        updates,
+    )
+    if updated is None:
+        LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
+        return
     LOGGER.info(
         "Delta audit verdict consumed: mission=%s kind=%s result=%s passed=%s",
         mission_id,
@@ -652,6 +715,9 @@ async def protocol_bus_consumer_loop(
                 await asyncio.sleep(2.0)
                 continue
 
+            from .broker_throttle import configure_throttle_redis  # noqa: PLC0415
+
+            configure_throttle_redis(redis_client)
             use_consumer_group = os.getenv(
                 "PROTOCOL_BUS_USE_CONSUMER_GROUP", "true"
             ).strip().lower() not in {"0", "false", "no", "off"}
@@ -664,7 +730,7 @@ async def protocol_bus_consumer_loop(
                 # to opt back into legacy XREAD mode.
                 use_consumer_group=use_consumer_group,
                 consumer_group="protocol-bus-orchestrator",
-                consumer_name=ORCHESTRATOR_BUS_AGENT_ID,
+                consumer_name=f"{ORCHESTRATOR_BUS_AGENT_ID}:{_replica_owner_id()}",
             )
             app.state.protocol_bus_consumer = consumer
             await consumer.start()
@@ -681,7 +747,12 @@ async def protocol_bus_consumer_loop(
             await asyncio.sleep(2.0)
 
 
-async def _cancel_and_await_task(task: Any, label: str) -> None:
+async def _cancel_and_await_task(
+    task: Any,
+    label: str,
+    *,
+    timeout_seconds: float = 5.0,
+) -> None:
     cancel = getattr(task, "cancel", None)
     if callable(cancel):
         try:
@@ -692,9 +763,66 @@ async def _cancel_and_await_task(task: Any, label: str) -> None:
         return
     try:
         with suppress(asyncio.CancelledError):
-            await task
+            await asyncio.wait_for(task, timeout=max(0.5, float(timeout_seconds)))
+    except TimeoutError:
+        LOGGER.warning("timed out waiting %.1fs for task %s to cancel", timeout_seconds, label)
     except Exception:
         LOGGER.warning("error awaiting cancelled task %s", label, exc_info=True)
+
+
+async def _drain_llm_background_tasks(*, timeout_seconds: float = 5.0) -> None:
+    try:
+        from .llm_delegation import config as llm_config  # noqa: PLC0415
+    except Exception:
+        return
+    drain_fn = getattr(llm_config, "drain_background_tasks", None)
+    if callable(drain_fn):
+        try:
+            await asyncio.wait_for(drain_fn(timeout=timeout_seconds), timeout=timeout_seconds + 1.0)
+        except Exception:
+            LOGGER.warning("draining llm_delegation background tasks timed out", exc_info=True)
+        return
+    bg_tasks = list(getattr(llm_config, "_BACKGROUND_TASKS", ()) or ())
+    awaitable_bg = [t for t in bg_tasks if hasattr(t, "__await__") and not getattr(t, "done", lambda: False)()]
+    if not awaitable_bg:
+        return
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*awaitable_bg, return_exceptions=True),
+            timeout=max(0.5, float(timeout_seconds)),
+        )
+    except TimeoutError:
+        for task in awaitable_bg:
+            cancel = getattr(task, "cancel", None)
+            if callable(cancel):
+                cancel()
+
+
+async def _cancel_lifecycle_tasks(app: FastAPI, *, grace_seconds: float) -> None:
+    lifecycle_tasks = getattr(app.state, "lifecycle_tasks", {})
+    awaitables: list[Any] = []
+    for task_id, task in list(lifecycle_tasks.items()):
+        cancel = getattr(task, "cancel", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                LOGGER.warning("failed to cancel lifecycle task %s", task_id, exc_info=True)
+        if hasattr(task, "__await__"):
+            awaitables.append(task)
+    if not awaitables:
+        return
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*awaitables, return_exceptions=True),
+            timeout=max(1.0, float(grace_seconds)),
+        )
+    except TimeoutError:
+        LOGGER.warning(
+            "shutdown grace window (%.1fs) elapsed with %d lifecycle task(s) still running",
+            grace_seconds,
+            sum(1 for t in awaitables if not getattr(t, "done", lambda: True)()),
+        )
 
 
 async def _close_app_resources(app: FastAPI) -> None:
@@ -715,41 +843,32 @@ async def _close_app_resources(app: FastAPI) -> None:
 
 
 async def shutdown_app_tasks(app: FastAPI) -> None:
-    """Cancel background lifespan tasks and close Redis/Postgres pools cleanly."""
+    """Bounded graceful shutdown: stop intake, drain lifecycle & background tasks, close pools."""
+    grace_seconds = max(
+        2.0,
+        float(os.getenv("ORCHESTRATOR_SHUTDOWN_GRACE_SECONDS", "20.0") or "20.0"),
+    )
     try:
+        # 1. Stop intake and self-heal first so no new work is accepted during drain.
         for task_attr in (
+            "consumer_task",
+            "self_heal_task",
             "lifecycle_recovery_task",
             "agent_heartbeat_task",
             "knowledge_refresh_task",
             "knowledge_pack_worker_task",
             "stale_consumer_reap_task",
             "protocol_bus_consumer_task",
-            "self_heal_task",
-            "consumer_task",
         ):
             task = getattr(app.state, task_attr, None)
             if task is not None:
-                await _cancel_and_await_task(task, task_attr)
+                await _cancel_and_await_task(task, task_attr, timeout_seconds=min(5.0, grace_seconds))
 
-        lifecycle_tasks = getattr(app.state, "lifecycle_tasks", {})
-        for task_id, task in list(lifecycle_tasks.items()):
-            cancel = getattr(task, "cancel", None)
-            if callable(cancel):
-                try:
-                    cancel()
-                except Exception:
-                    LOGGER.warning(
-                        "failed to cancel lifecycle task %s", task_id, exc_info=True
-                    )
-        for task_id, task in list(lifecycle_tasks.items()):
-            if not hasattr(task, "__await__"):
-                continue
-            try:
-                with suppress(asyncio.CancelledError):
-                    await task
-            except Exception:
-                LOGGER.warning(
-                    "error awaiting cancelled lifecycle task %s", task_id, exc_info=True
-                )
+        # 2. Cancel and await active lifecycle tasks within the bounded grace window.
+        await _cancel_lifecycle_tasks(app, grace_seconds=grace_seconds)
+
+        # 3. Drain fire-and-forget LLM cost-ledger background tasks before closing pools.
+        await _drain_llm_background_tasks(timeout_seconds=min(5.0, grace_seconds))
     finally:
+        # 4. Always close Redis and PostgreSQL pools even if a task timed out.
         await _close_app_resources(app)

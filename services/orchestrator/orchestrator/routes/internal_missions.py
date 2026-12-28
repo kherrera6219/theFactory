@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from ..audit_events import summarize_mapping
-from ..auth import AuthContext
+from ..auth import AuthContext, enforce_mission_tenant_access
 from ..models import MissionState, PodAssignmentUpsert
 from ._deps import INTERNAL_AUTH_DEP
 from .internal_helpers import _agent_id_from_metadata, _normalize_pm_mission_type
@@ -90,6 +90,7 @@ async def create_pm_feature_contract(
 ) -> dict[str, Any]:
     from ..aim_generator import generate_workspace_aim, load_workspace_aim
     from ..language_maturity import format_language_maturity_summary
+    from ..llm_delegation import config as llm_config
     from ..llm_delegation.config import current_vault_secrets
     from ..workspace import MissionWorkspace, WorkspaceError
     from ..workspace_indexer import (
@@ -149,6 +150,14 @@ async def create_pm_feature_contract(
 
     vault = payload.get("vault") or {}
     token_vault = current_vault_secrets.set(vault)
+    raw_classification = str(
+        payload.get("data_classification")
+        or payload.get("dataClassification")
+        or (conv_ctx.get("data_classification") if isinstance(conv_ctx, dict) else "")
+        or ""
+    ).strip()
+    cls_var = getattr(llm_config, "current_data_classification", None)
+    token_cls = cls_var.set(raw_classification) if cls_var is not None else None
     knowledge_scope = (
         str(payload.get("knowledge_scope") or "organization").strip() or "organization"
     )
@@ -173,6 +182,8 @@ async def create_pm_feature_contract(
             knowledge_snapshot_id=knowledge_snapshot_id,
         )
     finally:
+        if cls_var is not None and token_cls is not None:
+            cls_var.reset(token_cls)
         current_vault_secrets.reset(token_vault)
 
     try:
@@ -243,14 +254,15 @@ async def get_broker_provider_health(_: AuthContext = INTERNAL_AUTH_DEP) -> dict
 async def get_pod_assignment(
     request: Request,
     mission_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
     internal = _internal()
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     record = await asyncio.to_thread(
         internal.storage.get_pod_assignment, app.state.settings, mission_id
     )
@@ -266,7 +278,7 @@ async def get_chain_trace(
     event_limit: int = Query(default=200, ge=1, le=1000),
     logicnode_limit: int = Query(default=200, ge=1, le=2000),
     build_artifact_limit: int = Query(default=20, ge=1, le=200),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
@@ -274,6 +286,7 @@ async def get_chain_trace(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     assignment = await asyncio.to_thread(
         internal.storage.get_pod_assignment, app.state.settings, mission_id
     )
@@ -310,7 +323,7 @@ async def get_chain_trace(
 async def get_mission_testdata_manifest(
     request: Request,
     mission_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
@@ -318,6 +331,7 @@ async def get_mission_testdata_manifest(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     record = await asyncio.to_thread(
         internal.storage.get_testdata_manifest, app.state.settings, mission_id
     )
@@ -338,7 +352,7 @@ async def get_mission_testdata_manifest(
 async def get_mission_runtime_qc(
     request: Request,
     mission_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main
 
@@ -346,6 +360,7 @@ async def get_mission_runtime_qc(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     record = await asyncio.to_thread(
         internal.storage.get_runtime_qc_report, app.state.settings, mission_id
     )

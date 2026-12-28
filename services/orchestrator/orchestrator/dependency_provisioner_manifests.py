@@ -169,14 +169,17 @@ def validate_registry_url(
         return False, f"invalid registry URL scheme or host: {raw}"
     host = parsed.hostname.lower()
     allowed = {h.lower() for h in allowed_hosts}
+    mirror_host = ""
     if internal_mirror_url:
-        mirror_host = urllib.parse.urlparse(internal_mirror_url.strip()).hostname
-        if mirror_host:
-            allowed.add(mirror_host.lower())
+        raw_mirror_host = urllib.parse.urlparse(internal_mirror_url.strip()).hostname
+        if raw_mirror_host:
+            mirror_host = raw_mirror_host.lower()
+            allowed.add(mirror_host)
     if host not in allowed:
         return False, f"registry host {host!r} is not in ALLOWED_REGISTRIES"
-    if parsed.scheme == "http" and not internal_mirror_url:
-        # Public registries must use HTTPS; private mirrors may run plain HTTP in cluster.
+    if parsed.scheme == "http" and (not mirror_host or host != mirror_host):
+        # Public registries must always use HTTPS; plain HTTP is permitted only
+        # for the explicitly configured internal_mirror_url host.
         return False, f"public registry must use https: {raw}"
     return True, ""
 

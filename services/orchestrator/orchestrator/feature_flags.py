@@ -1,4 +1,4 @@
-"""Centralized read/inspect registry for boolean feature and enforcement flags."""
+"""Centralized read/inspect registry for boolean, enum/mode, and security feature flags."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ _FLAG_METADATA: dict[str, tuple[str, str]] = {
     "llm_safety_block_enabled": ("enforcement", "Block outbound LLM prompts on safety policy violations."),
     "requirement_validation_enforcement_enabled": ("enforcement", "Block delivery when requirement validation fails."),
     "provider_preflight_required": ("enforcement", "Fail closed when LLM provider preflight checks fail."),
+    "tenant_isolation_enabled": ("security", "Enforce strict fail-closed tenant ABAC isolation on missions and compliance routes."),
     "standards_research_enabled": ("features", "Generate domain standards dossiers prior to build."),
     "standards_web_research_enabled": ("features", "Allow external web lookup during standards research."),
     "documentation_pack_enabled": ("features", "Generate tier-matched documentation packs on delivery."),
@@ -52,11 +53,22 @@ _FLAG_METADATA: dict[str, tuple[str, str]] = {
     "protocol_bus_consumer_enabled": ("messaging", "Consume Protocol Bus envelopes in the orchestrator."),
 }
 
+_MODE_FLAG_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("environment", "security", "development", "Deployment environment (development, staging, production)."),
+    ("agent_service_key_mode", "security", "shared", "Agent key isolation mode (shared or strict)."),
+    ("mission_fallback_policy", "enforcement", "auto", "Fallback LLM policy on degraded output (auto, block, warn, allow)."),
+    ("research_mode", "security", "offline", "External research egress policy (offline, restricted, standard, enterprise)."),
+    ("topology_mode", "lifecycle", "condensed", "Worker topology mode (condensed, dedicated, full-dedicated)."),
+    ("langgraph_checkpointer", "lifecycle", "none", "LangGraph checkpoint backend (none, memory, postgres)."),
+    ("knowledge_embedding_provider", "knowledge", "gemini", "Embedding backend for Knowledge Lake vectors."),
+    ("agent_harness_enabled_roles", "features", "", "Comma-separated roles enabled for multi-turn AgentHarness."),
+)
+
 
 def _infer_category(name: str) -> str:
     if "enforcement" in name or name.endswith("_required"):
         return "enforcement"
-    if "security" in name or "tls" in name or "safety" in name:
+    if "security" in name or "tls" in name or "safety" in name or "tenant" in name:
         return "security"
     if name.startswith(("qdrant_", "milvus_", "neo4j_", "object_storage_")):
         return "storage"
@@ -75,8 +87,45 @@ def _iter_bool_flag_fields() -> list[dataclasses.Field[Any]]:
     return out
 
 
+def _build_mode_flags(active_settings: Settings) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for name, category, default, description in _MODE_FLAG_SPECS:
+        value = str(getattr(active_settings, name, default) or "")
+        items.append(
+            {
+                "name": name,
+                "env_var": name.upper(),
+                "category": category,
+                "description": description,
+                "default": default,
+                "value": value,
+                "type": "mode",
+            }
+        )
+    items.sort(key=lambda item: (str(item["category"]), str(item["name"])))
+    return items
+
+
+def _security_posture_summary(active_settings: Settings) -> dict[str, Any]:
+    return {
+        "environment": str(getattr(active_settings, "environment", "development")),
+        "agent_service_key_mode": str(getattr(active_settings, "agent_service_key_mode", "shared")),
+        "tenant_isolation_enabled": bool(getattr(active_settings, "tenant_isolation_enabled", False)),
+        "llm_safety_block_enabled": bool(getattr(active_settings, "llm_safety_block_enabled", False)),
+        "rqca_enforcement_enabled": bool(getattr(active_settings, "rqca_enforcement_enabled", True)),
+        "security_qc_enforcement_enabled": bool(getattr(active_settings, "security_qc_enforcement_enabled", False)),
+        "mission_security_compliance_enforcement_enabled": bool(
+            getattr(active_settings, "mission_security_compliance_enforcement_enabled", True)
+        ),
+        "sandbox_runner_api_key_configured": bool(
+            str(getattr(active_settings, "sandbox_runner_api_key", "") or "").strip()
+        ),
+        "research_mode": str(getattr(active_settings, "research_mode", "offline")),
+    }
+
+
 def list_feature_flags(settings: Settings | None = None) -> dict[str, Any]:
-    """Return all boolean feature and enforcement flags with metadata and live values."""
+    """Return all boolean, enum/mode, and security flags with metadata and live values."""
     active_settings = settings if settings is not None else load_settings()
     flags: list[dict[str, Any]] = []
     for field_info in _iter_bool_flag_fields():
@@ -96,21 +145,26 @@ def list_feature_flags(settings: Settings | None = None) -> dict[str, Any]:
             }
         )
     flags.sort(key=lambda item: (str(item["category"]), str(item["name"])))
+    mode_flags = _build_mode_flags(active_settings)
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "total_flags": len(flags),
         "enabled_count": sum(1 for item in flags if item["enabled"]),
         "enforcement_count": sum(1 for item in flags if item["category"] == "enforcement"),
+        "security_flag_count": sum(1 for item in flags if item["category"] == "security"),
         "flags": flags,
+        "mode_flags": mode_flags,
+        "security_posture": _security_posture_summary(active_settings),
     }
 
 
 def get_feature_flag(settings: Settings, name: str) -> dict[str, Any] | None:
-    """Return metadata and live state for a single boolean flag by name."""
+    """Return metadata and live state for a single boolean or mode flag by name."""
     target = str(name or "").strip().lower()
     if not target:
         return None
-    for item in list_feature_flags(settings)["flags"]:
+    snapshot = list_feature_flags(settings)
+    for item in (*snapshot["flags"], *snapshot["mode_flags"]):
         if item["name"] == target or item["env_var"].lower() == target:
             return dict(item)
     return None

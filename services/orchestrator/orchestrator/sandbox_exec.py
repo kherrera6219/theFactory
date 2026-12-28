@@ -34,13 +34,16 @@ import asyncio
 import json
 import logging
 import os
-import urllib.error
-import urllib.request
+import threading
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+
+import httpx
+
+from shared_runtime.tracing import inject_trace_headers
 
 from .sandbox_compose import _run_compose_in_sandbox_impl
 from .sandbox_paths import make_workspace_readable
@@ -83,6 +86,15 @@ _WORKSPACE_HOST_ROOT = os.getenv("SANDBOX_WORKSPACE_HOST_ROOT", "").strip()
 # Grace added to the wall-clock wait so Docker itself can start and tear down
 # before we treat the run as hung.
 _PROCESS_GRACE_SECONDS = 5.0
+
+# Hard streaming output cap per pipe (stdout / stderr) so hostile sandbox runs
+# cannot OOM-kill sandbox-runner or orchestrator via gigabytes of output.
+MAX_SANDBOX_OUTPUT_BYTES = 4 * 1024 * 1024
+_STREAM_CHUNK_BYTES = 65536
+_TRUNCATION_MARKER = b"\n[sandbox output truncated at 4 MiB]\n"
+
+_HTTP_CLIENT_LOCK = threading.Lock()
+_SANDBOX_HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
 
 # The single source of truth for sandbox hardening. Both RQCA and equivalence
 # execution build their command line from this list.
@@ -252,13 +264,46 @@ def sandbox_executor_url() -> str:
 
 
 def _sandbox_auth_header() -> str:
-    key = os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+    key = (
+        os.getenv("SANDBOX_RUNNER_API_KEY", "").strip()
+        or os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+    )
     return f"Bearer {key}" if key else ""
 
 
 def _sandbox_auth_headers() -> dict[str, str]:
     header = _sandbox_auth_header()
-    return {"Authorization": header} if header else {}
+    headers: dict[str, str] = {"Authorization": header} if header else {}
+    return inject_trace_headers(headers)
+
+
+def _get_sandbox_http_client() -> httpx.AsyncClient:
+    """Return a loop-scoped pooled ``httpx.AsyncClient`` for remote sandbox calls."""
+    loop_id = id(asyncio.get_running_loop())
+    with _HTTP_CLIENT_LOCK:
+        client = _SANDBOX_HTTP_CLIENTS.get(loop_id)
+        if client is not None and not client.is_closed:
+            return client
+        # Prune closed entries so short-lived event loops do not accumulate.
+        for key in [k for k, c in _SANDBOX_HTTP_CLIENTS.items() if c.is_closed]:
+            _SANDBOX_HTTP_CLIENTS.pop(key, None)
+        client = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            follow_redirects=False,
+            trust_env=False,
+        )
+        _SANDBOX_HTTP_CLIENTS[loop_id] = client
+        return client
+
+
+async def close_sandbox_http_clients() -> None:
+    """Close any pooled sandbox HTTP clients (shutdown/test helper)."""
+    with _HTTP_CLIENT_LOCK:
+        clients = list(_SANDBOX_HTTP_CLIENTS.values())
+        _SANDBOX_HTTP_CLIENTS.clear()
+    for client in clients:
+        if not client.is_closed:
+            await client.aclose()
 
 
 def _payload_int(value: object, default: int) -> int:
@@ -338,66 +383,78 @@ async def run_in_sandbox_remote(
         payload_dict["env_vars"] = {str(k): str(v) for k, v in env_vars.items()}
     if safe_runtime:
         payload_dict["runtime"] = safe_runtime
-    body = json.dumps(payload_dict).encode("utf-8")
-    request = urllib.request.Request(
-        f"{executor_url.rstrip('/')}/internal/sandbox/execute",
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            **_sandbox_auth_headers(),
-        },
-    )
+    headers = {
+        "Content-Type": "application/json",
+        **_sandbox_auth_headers(),
+    }
     http_timeout = float(timeout) + _PROCESS_GRACE_SECONDS + 5.0
-
-    def _post() -> SandboxResult:
-        try:
-            with urllib.request.urlopen(request, timeout=http_timeout) as response:  # nosec B310
-                payload = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            LOGGER.warning("sandbox executor HTTP %s: %s", exc.code, detail[:300])
-            return SandboxResult(
-                exit_code=-1,
-                stdout="",
-                stderr=f"sandbox executor HTTP {exc.code}: {detail[:300]}",
-                infrastructure_error=f"sandbox executor HTTP {exc.code}",
-                timed_out=False,
-                timeout_seconds=timeout,
-                memory_limit_mb=memory,
-                base_image=str(base_image),
-            )
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
-            LOGGER.warning("sandbox executor unreachable: %s", exc)
-            return SandboxResult(
-                exit_code=-1,
-                stdout="",
-                stderr=f"sandbox executor unreachable: {exc}",
-                infrastructure_error=f"sandbox executor unreachable: {type(exc).__name__}",
-                timed_out=False,
-                timeout_seconds=timeout,
-                memory_limit_mb=memory,
-                base_image=str(base_image),
-            )
-        if not isinstance(payload, dict):
-            return SandboxResult(
-                exit_code=-1,
-                stdout="",
-                stderr="sandbox executor returned a non-object payload",
-                infrastructure_error="sandbox executor returned a non-object payload",
-                timed_out=False,
-                timeout_seconds=timeout,
-                memory_limit_mb=memory,
-                base_image=str(base_image),
-            )
-        return result_from_payload(
-            payload,
-            fallback_image=str(base_image),
-            timeout=timeout,
-            memory=memory,
+    url = f"{executor_url.rstrip('/')}/internal/sandbox/execute"
+    try:
+        client = _get_sandbox_http_client()
+        response = await client.post(
+            url,
+            json=payload_dict,
+            headers=headers,
+            timeout=http_timeout,
         )
-
-    return await asyncio.to_thread(_post)
+    except asyncio.CancelledError:
+        raise
+    except (httpx.HTTPError, TimeoutError, OSError) as exc:
+        LOGGER.warning("sandbox executor unreachable: %s", exc)
+        return SandboxResult(
+            exit_code=-1,
+            stdout="",
+            stderr=f"sandbox executor unreachable: {exc}",
+            infrastructure_error=f"sandbox executor unreachable: {type(exc).__name__}",
+            timed_out=False,
+            timeout_seconds=timeout,
+            memory_limit_mb=memory,
+            base_image=str(base_image),
+        )
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        LOGGER.warning("sandbox executor HTTP %s: %s", response.status_code, detail)
+        return SandboxResult(
+            exit_code=-1,
+            stdout="",
+            stderr=f"sandbox executor HTTP {response.status_code}: {detail}",
+            infrastructure_error=f"sandbox executor HTTP {response.status_code}",
+            timed_out=False,
+            timeout_seconds=timeout,
+            memory_limit_mb=memory,
+            base_image=str(base_image),
+        )
+    try:
+        payload = response.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        LOGGER.warning("sandbox executor invalid JSON response: %s", exc)
+        return SandboxResult(
+            exit_code=-1,
+            stdout="",
+            stderr=f"sandbox executor invalid JSON: {exc}",
+            infrastructure_error=f"sandbox executor unreachable: {type(exc).__name__}",
+            timed_out=False,
+            timeout_seconds=timeout,
+            memory_limit_mb=memory,
+            base_image=str(base_image),
+        )
+    if not isinstance(payload, dict):
+        return SandboxResult(
+            exit_code=-1,
+            stdout="",
+            stderr="sandbox executor returned a non-object payload",
+            infrastructure_error="sandbox executor returned a non-object payload",
+            timed_out=False,
+            timeout_seconds=timeout,
+            memory_limit_mb=memory,
+            base_image=str(base_image),
+        )
+    return result_from_payload(
+        payload,
+        fallback_image=str(base_image),
+        timeout=timeout,
+        memory=memory,
+    )
 
 
 #: Images confirmed present on this daemon.
@@ -512,6 +569,59 @@ async def _cleanup_sandbox_process_and_container(
         )
 
 
+async def _read_stream_capped(stream: Any, max_bytes: int) -> bytes:
+    """Drain an async stream while keeping at most ``max_bytes`` buffered in RAM."""
+    if stream is None:
+        return b""
+    chunks: list[bytes] = []
+    retained = 0
+    truncated = False
+    while True:
+        chunk = await stream.read(_STREAM_CHUNK_BYTES)
+        if not chunk:
+            break
+        remaining = max_bytes - retained
+        if remaining > 0:
+            if len(chunk) <= remaining:
+                chunks.append(chunk)
+                retained += len(chunk)
+            else:
+                chunks.append(chunk[:remaining])
+                retained += remaining
+                truncated = True
+        else:
+            truncated = True
+    if truncated:
+        chunks.append(_TRUNCATION_MARKER)
+    return b"".join(chunks)
+
+
+async def _read_capped_process_output(
+    proc: asyncio.subprocess.Process,
+    *,
+    max_bytes: int = MAX_SANDBOX_OUTPUT_BYTES,
+) -> tuple[bytes, bytes]:
+    """Read stdout/stderr with a hard per-stream byte cap to prevent OOM."""
+    stdout_stream = getattr(proc, "stdout", None)
+    stderr_stream = getattr(proc, "stderr", None)
+    if callable(getattr(stdout_stream, "read", None)) and callable(
+        getattr(stderr_stream, "read", None)
+    ):
+        stdout_bytes, stderr_bytes = await asyncio.gather(
+            _read_stream_capped(stdout_stream, max_bytes),
+            _read_stream_capped(stderr_stream, max_bytes),
+        )
+        await proc.wait()
+        return stdout_bytes, stderr_bytes
+
+    stdout_bytes, stderr_bytes = await proc.communicate()
+    if len(stdout_bytes) > max_bytes:
+        stdout_bytes = stdout_bytes[:max_bytes] + _TRUNCATION_MARKER
+    if len(stderr_bytes) > max_bytes:
+        stderr_bytes = stderr_bytes[:max_bytes] + _TRUNCATION_MARKER
+    return stdout_bytes, stderr_bytes
+
+
 async def run_in_sandbox_local(
     *,
     docker_bin: str,
@@ -579,12 +689,18 @@ async def run_in_sandbox_local(
     )
     try:
         stdout_bytes, stderr_bytes = await asyncio.wait_for(
-            proc.communicate(), timeout=float(timeout) + _PROCESS_GRACE_SECONDS
+            _read_capped_process_output(proc, max_bytes=MAX_SANDBOX_OUTPUT_BYTES),
+            timeout=float(timeout) + _PROCESS_GRACE_SECONDS,
         )
     except asyncio.CancelledError:
-        await _cleanup_sandbox_process_and_container(
-            docker_bin, proc, container_name, reason="cancellation"
-        )
+        try:
+            await asyncio.shield(
+                _cleanup_sandbox_process_and_container(
+                    docker_bin, proc, container_name, reason="cancellation"
+                )
+            )
+        except asyncio.CancelledError:
+            pass
         raise
     except TimeoutError:
         await _cleanup_sandbox_process_and_container(
@@ -685,20 +801,16 @@ async def check_docker_available(docker_bin: str = "docker") -> bool:
     """Return whether a usable Docker daemon is reachable."""
     remote = sandbox_executor_url()
     if remote:
-        request = urllib.request.Request(
-            f"{remote}/internal/sandbox/health",
-            method="GET",
-            headers=_sandbox_auth_headers(),
-        )
-
-        def _probe() -> bool:
-            try:
-                with urllib.request.urlopen(request, timeout=10.0) as response:  # nosec B310
-                    return 200 <= int(response.status) < 300
-            except (urllib.error.URLError, TimeoutError, OSError):
-                return False
-
-        return await asyncio.to_thread(_probe)
+        try:
+            client = _get_sandbox_http_client()
+            response = await client.get(
+                f"{remote}/internal/sandbox/health",
+                headers=_sandbox_auth_headers(),
+                timeout=10.0,
+            )
+            return 200 <= int(response.status_code) < 300
+        except (httpx.HTTPError, TimeoutError, OSError):
+            return False
     proc: asyncio.subprocess.Process | None = None
     try:
         safe_bin = validate_docker_bin(docker_bin)
@@ -732,11 +844,13 @@ __all__ = [
     "DEFAULT_ALLOWED_IMAGE_PREFIXES",
     "DEFAULT_SECCOMP_PROFILE_RELPATH",
     "MAX_MEMORY_MB",
+    "MAX_SANDBOX_OUTPUT_BYTES",
     "MAX_TIMEOUT_SECONDS",
     "MIN_MEMORY_MB",
     "SANDBOX_BUILD_DIR",
     "SANDBOX_SECURITY_FLAGS",
     "SandboxResult",
+    "close_sandbox_http_clients",
     "_COMPOSE_MEM_RE",
     "_ENV_KEY_RE",
     "_FALSY_ENV_VALUES",

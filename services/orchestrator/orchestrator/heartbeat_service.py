@@ -256,6 +256,63 @@ async def _upsert_agent_heartbeat(
     return record
 
 
+_ALWAYS_ACTIVE_SUPPORT_CODES = frozenset(
+    {
+        "BROKER",
+        "ACCOUNTANT",
+        "SECURITY",
+        "IS",
+        "VC",
+        "COMPLIANCE",
+        "DEPABS",
+        "TESTDATA",
+        "RQCA",
+        "DESIGNER",
+        "AUDIO",
+    }
+)
+
+
+def _selected_roles_for_mission(mission: MissionRecord) -> set[str] | None:
+    meta = mission.metadata if isinstance(mission.metadata, dict) else {}
+    plan = meta.get("expanded_role_plan")
+    if not isinstance(plan, dict):
+        return None
+    raw_roles = plan.get("selected_roles")
+    if not isinstance(raw_roles, list):
+        return None
+    return {str(role).strip().upper() for role in raw_roles if str(role).strip()}
+
+
+def _related_missions_for_agent(
+    agent: Any,
+    *,
+    active_missions: list[MissionRecord],
+    active_ids: list[str],
+    verified_ids: list[str],
+    systems_ids: list[str],
+) -> list[str]:
+    if agent.category in {"interface", "executive"}:
+        return active_ids
+    if agent.short_code in {"TESTER", "DEPLOY"}:
+        return verified_ids
+    if agent.short_code == "HW":
+        return systems_ids
+    agent_id_upper = str(agent.agent_id).strip().upper()
+    is_core_support = (
+        agent.category == "support" and agent.short_code in _ALWAYS_ACTIVE_SUPPORT_CODES
+    )
+    matched: list[str] = []
+    for mission in active_missions:
+        selected = _selected_roles_for_mission(mission)
+        if selected is not None:
+            if agent_id_upper in selected:
+                matched.append(mission.mission_id)
+        elif is_core_support:
+            matched.append(mission.mission_id)
+    return sorted(set(matched))
+
+
 def _build_non_pod_heartbeat_payloads(
     *,
     runtime: dict[str, bool],
@@ -276,30 +333,26 @@ def _build_non_pod_heartbeat_payloads(
     verified_ids = sorted({mission.mission_id for mission in verified_missions})
 
     systems_languages = {"go", "rust", "c", "cpp", "zig"}
-    systems_ids: list[str] = []
-    for mission in active_missions:
-        normalized_language = normalize_language(mission.requested_target_language)
-        if normalized_language in systems_languages:
-            systems_ids.append(mission.mission_id)
-    systems_ids = sorted(set(systems_ids))
+    systems_ids = sorted(
+        {
+            mission.mission_id
+            for mission in active_missions
+            if normalize_language(mission.requested_target_language) in systems_languages
+        }
+    )
 
     payloads: list[AgentHeartbeatUpsert] = []
     for agent in AGENT_REGISTRY:
         if agent.category not in {"interface", "executive", "support", "legacy_analyst"}:
             continue
 
-        if agent.category in {"interface", "executive"}:
-            related = active_ids
-        elif agent.short_code == "TESTER":
-            related = verified_ids
-        elif agent.short_code == "DEPLOY":
-            # Deployment readiness runs as a mission leaves VERIFIED; finished
-            # missions are not queued work.
-            related = verified_ids
-        elif agent.short_code == "HW":
-            related = systems_ids
-        else:
-            related = active_ids
+        related = _related_missions_for_agent(
+            agent,
+            active_missions=active_missions,
+            active_ids=active_ids,
+            verified_ids=verified_ids,
+            systems_ids=systems_ids,
+        )
 
         queue_depth = len(related)
         state = _state_for_agent(
@@ -308,11 +361,14 @@ def _build_non_pod_heartbeat_payloads(
             queue_depth=queue_depth,
             runtime=runtime,
         )
-        workload_pct = _workload_for_agent(
-            category=agent.category,
-            state=state,
-            queue_depth=queue_depth,
-        )
+        if agent.category in {"support", "legacy_analyst"} and queue_depth == 0:
+            workload_pct = 0
+        else:
+            workload_pct = _workload_for_agent(
+                category=agent.category,
+                state=state,
+                queue_depth=queue_depth,
+            )
         is_synthesized = (
             getattr(agent, "runtime_class", "synthesized_heartbeat") == "synthesized_heartbeat"
         )

@@ -181,6 +181,7 @@ class Settings:
     dep_cache_root: str = ""
     worker_service_api_keys: tuple[str, ...] = ()
     tenant_isolation_enabled: bool = False
+    sandbox_runner_api_key: str = ""
 
     @property
     def migration_postgres_url(self) -> str:
@@ -250,6 +251,66 @@ def resolve_research_mode(mode: str | None, legacy_enabled: bool) -> str:
     return value if value in {"restricted", "standard", "enterprise"} else "offline"
 
 
+def _validate_strict_environment_guards(
+    *,
+    environment: str,
+    is_strict_env: bool,
+    agent_service_key_mode: str,
+    allow_shared_agent_key_in_prod: bool,
+    has_any_api_key: bool,
+    rqca_enforcement_enabled: bool,
+    llm_safety_block_enabled: bool,
+    object_storage_access_key: str,
+    object_storage_secret_key: str,
+) -> None:
+    """Fail closed on unsafe security/runtime configuration in production and staging."""
+    if not is_strict_env:
+        return
+    env_label = f"ENVIRONMENT={environment}"
+    if agent_service_key_mode != "strict":
+        if not allow_shared_agent_key_in_prod:
+            raise RuntimeError(
+                f"{env_label} requires AGENT_SERVICE_KEY_MODE=strict so each "
+                "agent authenticates with its own dedicated service key. Set "
+                "AGENT_SERVICE_KEY_MODE=strict (or explicitly set "
+                "ALLOW_SHARED_AGENT_KEY_IN_PROD=true as a break-glass override)."
+            )
+        logging.getLogger(__name__).warning(
+            "SECURITY: agent_service_key_mode=%s in %s via "
+            "ALLOW_SHARED_AGENT_KEY_IN_PROD=true break-glass override — all agents "
+            "share one identity. Set AGENT_SERVICE_KEY_MODE=strict.",
+            agent_service_key_mode,
+            environment,
+        )
+    if not has_any_api_key:
+        raise RuntimeError(
+            f"{env_label} requires at least one of "
+            "ORCHESTRATOR_ADMIN_API_KEY, ORCHESTRATOR_READONLY_API_KEY, "
+            "INTERNAL_SERVICE_API_KEY, or ORCHESTRATOR_API_KEYS to be set"
+        )
+    if not rqca_enforcement_enabled:
+        raise RuntimeError(
+            f"{env_label} requires RQCA_ENFORCEMENT_ENABLED=true — a "
+            "mission that fails its RQCA runtime QC check must not silently "
+            "proceed to delivery in production or staging."
+        )
+    if not llm_safety_block_enabled:
+        raise RuntimeError(
+            f"{env_label} requires LLM_SAFETY_BLOCK_ENABLED=true — outbound "
+            "LLM safety blocks must not be disabled in production or staging."
+        )
+    if (
+        object_storage_access_key in _DEFAULT_OBJECT_STORAGE_ACCESS_KEYS
+        or object_storage_secret_key in _DEFAULT_OBJECT_STORAGE_SECRET_KEYS
+        or object_storage_secret_key.startswith("CHANGE_ME")
+    ):
+        raise RuntimeError(
+            f"{env_label} must not use the default object-storage "
+            "credentials — set OBJECT_STORAGE_ACCESS_KEY and "
+            "OBJECT_STORAGE_SECRET_KEY to real production credentials."
+        )
+
+
 def load_settings() -> Settings:
     if Path("/app/schemas").exists() and Path("/app/protocol").exists():
         repo_root = Path("/app")
@@ -261,34 +322,13 @@ def load_settings() -> Settings:
     internal_key = os.getenv("INTERNAL_SERVICE_API_KEY", "")
     extra_keys = os.getenv("ORCHESTRATOR_API_KEYS", "")
     environment = os.getenv("ENVIRONMENT", "development").strip().lower() or "development"
-    is_production = environment == "production"
+    is_strict_env = environment in {"production", "prod", "staging"}
     agent_service_key_mode = (
         os.getenv("AGENT_SERVICE_KEY_MODE", "shared").strip().lower() or "shared"
     )
     allow_shared_agent_key_in_prod = _as_bool(
         os.getenv("ALLOW_SHARED_AGENT_KEY_IN_PROD"), False
     )
-    if is_production and agent_service_key_mode != "strict":
-        if not allow_shared_agent_key_in_prod:
-            raise RuntimeError(
-                "ENVIRONMENT=production requires AGENT_SERVICE_KEY_MODE=strict so each "
-                "agent authenticates with its own dedicated service key. Set "
-                "AGENT_SERVICE_KEY_MODE=strict (or explicitly set "
-                "ALLOW_SHARED_AGENT_KEY_IN_PROD=true as a break-glass override)."
-            )
-        logging.getLogger(__name__).warning(
-            "SECURITY: agent_service_key_mode=%s in production via "
-            "ALLOW_SHARED_AGENT_KEY_IN_PROD=true break-glass override — all agents "
-            "share one identity. Set AGENT_SERVICE_KEY_MODE=strict.",
-            agent_service_key_mode,
-        )
-    if is_production:
-        if not any([admin_key, readonly_key, internal_key, extra_keys.strip()]):
-            raise RuntimeError(
-                "ENVIRONMENT=production requires at least one of "
-                "ORCHESTRATOR_ADMIN_API_KEY, ORCHESTRATOR_READONLY_API_KEY, "
-                "INTERNAL_SERVICE_API_KEY, or ORCHESTRATOR_API_KEYS to be set"
-            )
 
     rqca_raw = os.getenv("RQCA_ENFORCEMENT_ENABLED")
     rqca_enforcement_enabled = _as_bool(rqca_raw, True)
@@ -298,40 +338,40 @@ def load_settings() -> Settings:
             "Compose / product default is true. This is an operator override.",
             rqca_raw,
         )
-    if is_production and not rqca_enforcement_enabled:
-        raise RuntimeError(
-            "ENVIRONMENT=production requires RQCA_ENFORCEMENT_ENABLED=true — a "
-            "mission that fails its RQCA runtime QC check must not silently "
-            "proceed to delivery in production."
-        )
+
+    llm_safety_raw = os.getenv("LLM_SAFETY_BLOCK_ENABLED")
+    llm_safety_block_enabled = _as_bool(llm_safety_raw, is_strict_env)
 
     object_storage_access_key = os.getenv("OBJECT_STORAGE_ACCESS_KEY", "")
     object_storage_secret_key = os.getenv("OBJECT_STORAGE_SECRET_KEY", "")
-    if is_production and (
-        object_storage_access_key in _DEFAULT_OBJECT_STORAGE_ACCESS_KEYS
-        or object_storage_secret_key in _DEFAULT_OBJECT_STORAGE_SECRET_KEYS
-        or object_storage_secret_key.startswith("CHANGE_ME")
-    ):
-        raise RuntimeError(
-            "ENVIRONMENT=production must not use the default object-storage "
-            "credentials — set OBJECT_STORAGE_ACCESS_KEY and "
-            "OBJECT_STORAGE_SECRET_KEY to real production credentials."
-        )
+
+    _validate_strict_environment_guards(
+        environment=environment,
+        is_strict_env=is_strict_env,
+        agent_service_key_mode=agent_service_key_mode,
+        allow_shared_agent_key_in_prod=allow_shared_agent_key_in_prod,
+        has_any_api_key=any([admin_key, readonly_key, internal_key, extra_keys.strip()]),
+        rqca_enforcement_enabled=rqca_enforcement_enabled,
+        llm_safety_block_enabled=llm_safety_block_enabled,
+        object_storage_access_key=object_storage_access_key,
+        object_storage_secret_key=object_storage_secret_key,
+    )
 
     # langgraph_fail_open lets the LangGraph engine fall back to the legacy path
-    # on error. Convenient in development, but in production a silent fallback can
-    # mask a broken graph, so default to fail-closed there. An explicit env var
-    # still wins in either direction.
-    _langgraph_fail_open_default = "false" if is_production else "true"
+    # on error. Convenient in development, but in production/staging a silent
+    # fallback can mask a broken graph, so default to fail-closed there. An
+    # explicit env var still wins in either direction.
+    _langgraph_fail_open_default = "false" if is_strict_env else "true"
     _langgraph_fail_open = _as_bool(
         os.getenv("LANGGRAPH_FAIL_OPEN", _langgraph_fail_open_default),
-        not is_production,
+        not is_strict_env,
     )
-    if is_production and _langgraph_fail_open:
+    if is_strict_env and _langgraph_fail_open:
         logging.getLogger(__name__).warning(
-            "LANGGRAPH_FAIL_OPEN=true in production — LangGraph errors will "
+            "LANGGRAPH_FAIL_OPEN=true in %s — LangGraph errors will "
             "silently fall back to the legacy engine instead of failing the "
-            "mission. Set LANGGRAPH_FAIL_OPEN=false for fail-closed behavior."
+            "mission. Set LANGGRAPH_FAIL_OPEN=false for fail-closed behavior.",
+            environment,
         )
 
     worker_service_api_keys = tuple(
@@ -551,9 +591,7 @@ def load_settings() -> Settings:
         port_two_phase_enabled=_as_bool(
             os.getenv("PORT_TWO_PHASE_ENABLED", "true"), True
         ),
-        llm_safety_block_enabled=_as_bool(
-            os.getenv("LLM_SAFETY_BLOCK_ENABLED", "false"), False
-        ),
+        llm_safety_block_enabled=llm_safety_block_enabled,
         knowledge_refresh_interval_seconds=max(
             10, int(os.getenv("KNOWLEDGE_REFRESH_INTERVAL_SECONDS", "3600"))
         ),
@@ -612,6 +650,7 @@ def load_settings() -> Settings:
         or os.getenv("SANDBOX_DEPS_ROOT", "").strip(),
         worker_service_api_keys=worker_service_api_keys,
         tenant_isolation_enabled=_as_bool(os.getenv("TENANT_ISOLATION_ENABLED"), False),
+        sandbox_runner_api_key=os.getenv("SANDBOX_RUNNER_API_KEY", "").strip(),
     )
 
 

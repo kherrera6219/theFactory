@@ -24,6 +24,8 @@ from typing import Any
 
 import httpx
 
+from shared_runtime.tracing import inject_trace_headers
+
 from .dependency_provisioner_api import (
     ProvisionRequest,
     _authorize,
@@ -31,6 +33,10 @@ from .dependency_provisioner_api import (
     _provisioner_url,
     _sanitize_provision_workspace_dir,
     build_provisioner_app,
+)
+from .dependency_provisioner_ecosystems import (
+    build_ecosystem_mirror_env,
+    validate_ecosystem_manifest_registries,
 )
 from .dependency_provisioner_manifests import (
     _ECOSYSTEM_BY_LANGUAGE,
@@ -327,6 +333,17 @@ def _prepare_sanitized_fetch(
         if npm_errors:
             warnings.extend(npm_errors)
             return True, manifest_arg, fetch_packages
+        return False, manifest_arg, fetch_packages
+
+    eco_errors = validate_ecosystem_manifest_registries(
+        ws,
+        inferred_lang,
+        internal_mirror_url=mirror,
+        regulated=regulated,
+    )
+    if eco_errors:
+        warnings.extend(eco_errors)
+        return True, manifest_arg, fetch_packages
     return False, manifest_arg, fetch_packages
 
 
@@ -357,6 +374,14 @@ def _build_fetch_cwd_and_env(
         clean_env["PIP_INDEX_URL"] = mirror
     elif mirror and inferred_lang in {"javascript", "typescript"}:
         clean_env["NPM_CONFIG_REGISTRY"] = mirror
+    elif mirror:
+        clean_env.update(
+            build_ecosystem_mirror_env(
+                language=inferred_lang,
+                mission_cache_dir=mission_cache_dir,
+                mirror=mirror,
+            )
+        )
     return fetch_cwd, clean_env
 
 
@@ -689,7 +714,7 @@ async def request_workspace_provisioning(
                         "declared_dependencies": dep_list,
                         "execute_fetch": bool(execute_fetch),
                     },
-                    headers={"Authorization": f"Bearer {api_key}"},
+                    headers=inject_trace_headers({"Authorization": f"Bearer {api_key}"}),
                 )
             if resp.status_code == 200:
                 data = resp.json()

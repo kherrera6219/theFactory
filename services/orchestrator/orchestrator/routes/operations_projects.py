@@ -17,16 +17,16 @@ from shared_runtime.pagination import (
 )
 
 from .. import audit_events, compliance_dsar, feature_flags, storage
-from ..auth import AuthContext, require_roles
+from ..auth import AuthContext, enforce_mission_tenant_access, require_roles
 from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, READ_AUTH_DEP, SETTINGS
 
 LOGGER = logging.getLogger(__name__)
 
 ADMIN_AUTH = require_roles(SETTINGS, {"admin"})
 ADMIN_AUTH_DEP = Depends(ADMIN_AUTH)
-COMPLIANCE_READ_AUTH = require_roles(SETTINGS, {"admin", "internal", "compliance_auditor"})
+COMPLIANCE_READ_AUTH = require_roles(SETTINGS, {"admin", "compliance_auditor"})
 COMPLIANCE_READ_AUTH_DEP = Depends(COMPLIANCE_READ_AUTH)
-COMPLIANCE_ERASE_AUTH = require_roles(SETTINGS, {"admin", "internal"})
+COMPLIANCE_ERASE_AUTH = require_roles(SETTINGS, {"admin"})
 COMPLIANCE_ERASE_AUTH_DEP = Depends(COMPLIANCE_ERASE_AUTH)
 
 router = APIRouter()
@@ -403,11 +403,87 @@ async def prune_audit(
     }
 
 
+_DSAR_MISSION_SCOPED_KEYS: tuple[str, ...] = (
+    "state_events",
+    "events",
+    "audit_reports",
+    "agent_action_events",
+    "llm_usage_events",
+    "knowledge",
+)
+_DSAR_PROJECT_SCOPED_KEYS: tuple[str, ...] = (
+    "project_decisions",
+    "project_accepted_versions",
+)
+
+
+def _extract_allowed_dsar_missions(
+    missions: list[Any],
+    tenant_id: str,
+) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    allowed_missions: list[dict[str, Any]] = []
+    allowed_ids: set[str] = set()
+    allowed_project_ids: set[str] = set()
+    for item in missions:
+        if not isinstance(item, dict):
+            continue
+        raw_meta = item.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        raw_t = meta.get("tenant_id")
+        if not (isinstance(raw_t, str) and raw_t.strip() == tenant_id):
+            continue
+        allowed_missions.append(item)
+        mid = item.get("mission_id")
+        if isinstance(mid, str) and mid.strip():
+            allowed_ids.add(mid.strip())
+        pid = item.get("project_id") or meta.get("project_id")
+        if isinstance(pid, str) and pid.strip():
+            allowed_project_ids.add(pid.strip())
+    return allowed_missions, allowed_ids, allowed_project_ids
+
+
+def _filter_dsar_export_for_tenant(
+    bundle: dict[str, Any],
+    *,
+    settings: Any,
+    auth: AuthContext,
+) -> dict[str, Any]:
+    if not getattr(settings, "tenant_isolation_enabled", False):
+        return bundle
+    if "admin" in auth.roles and not auth.tenant_id:
+        return bundle
+    if not auth.tenant_id:
+        raise HTTPException(status_code=403, detail="cross-tenant DSAR access denied")
+    missions = bundle.get("missions")
+    if not isinstance(missions, list):
+        return bundle
+    allowed_missions, allowed_ids, allowed_project_ids = _extract_allowed_dsar_missions(
+        missions, auth.tenant_id
+    )
+    filtered = dict(bundle)
+    filtered["missions"] = allowed_missions
+    for key in _DSAR_MISSION_SCOPED_KEYS:
+        rows = filtered.get(key)
+        if isinstance(rows, list):
+            filtered[key] = [
+                r for r in rows if isinstance(r, dict) and r.get("mission_id") in allowed_ids
+            ]
+    for key in _DSAR_PROJECT_SCOPED_KEYS:
+        rows = filtered.get(key)
+        if isinstance(rows, list):
+            filtered[key] = [
+                r
+                for r in rows
+                if isinstance(r, dict) and r.get("project_id") in allowed_project_ids
+            ]
+    return filtered
+
+
 @router.get("/v1/audit/verify")
 async def verify_audit_chain_endpoint(
     request: Request,
     project_id: str | None = Query(default=None, min_length=1, max_length=128),
-    _: AuthContext = COMPLIANCE_READ_AUTH_DEP,
+    _auth: AuthContext = COMPLIANCE_READ_AUTH_DEP,
 ) -> dict[str, Any]:
     """Verify SHA-256 hash-chain integrity across ``agent_action_events``."""
     import orchestrator.main as _main
@@ -415,6 +491,12 @@ async def verify_audit_chain_endpoint(
     safe_pid = _validate_route_id(project_id, "project_id") if project_id else None
     app = request.app
     await _main._ensure_db_ready(app)
+    if (
+        getattr(app.state.settings, "tenant_isolation_enabled", False)
+        and not ("admin" in _auth.roles and not _auth.tenant_id)
+        and not _auth.tenant_id
+    ):
+        raise HTTPException(status_code=403, detail="cross-tenant audit verification denied")
     return await asyncio.to_thread(
         audit_events.verify_audit_chain,
         app.state.settings,
@@ -428,15 +510,21 @@ async def dsar_export_endpoint(
     subject_id: str | None = Query(default=None, min_length=1, max_length=128),
     mission_id: str | None = Query(default=None, min_length=1, max_length=128),
     project_id: str | None = Query(default=None, min_length=1, max_length=128),
-    _: AuthContext = COMPLIANCE_READ_AUTH_DEP,
+    _auth: AuthContext = COMPLIANCE_READ_AUTH_DEP,
 ) -> dict[str, Any]:
-    """Export a GDPR Art. 15/20 redacted data bundle for matching selectors."""
+    """Export a GDPR Art. 15/20 data bundle for matching selectors (tenant-enforced)."""
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
+    if mission_id:
+        mission = await _main._fetch_existing_mission(app, _validate_route_id(mission_id, "mission_id"))
+        enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
+    elif getattr(app.state.settings, "tenant_isolation_enabled", False):
+        if not ("admin" in _auth.roles and not _auth.tenant_id) and not _auth.tenant_id:
+            raise HTTPException(status_code=403, detail="cross-tenant DSAR access denied")
     try:
-        return await asyncio.to_thread(
+        bundle = await asyncio.to_thread(
             compliance_dsar.export_subject_data,
             app.state.settings,
             subject_id=subject_id,
@@ -445,27 +533,33 @@ async def dsar_export_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _filter_dsar_export_for_tenant(bundle, settings=app.state.settings, auth=_auth)
 
 
 @router.delete("/v1/compliance/missions/{mission_id}")
 async def dsar_erase_mission_endpoint(
     request: Request,
     mission_id: str,
-    actor_id: str = Query(default="admin", min_length=1, max_length=128),
-    _: AuthContext = COMPLIANCE_ERASE_AUTH_DEP,
+    _auth: AuthContext = COMPLIANCE_ERASE_AUTH_DEP,
 ) -> dict[str, Any]:
     """Erase mission data across stores and write a tamper-evident tombstone event."""
     import orchestrator.main as _main
 
     safe_mid = _validate_route_id(mission_id, "mission_id")
-    safe_actor = _validate_route_id(actor_id, "actor_id")
     app = request.app
     await _main._ensure_db_ready(app)
+    mission = await asyncio.to_thread(storage.fetch_mission, app.state.settings, safe_mid)
+    if mission is not None:
+        enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
+    elif getattr(app.state.settings, "tenant_isolation_enabled", False):
+        if not ("admin" in _auth.roles and not _auth.tenant_id):
+            raise HTTPException(status_code=403, detail="cross-tenant mission erasure denied")
+    verified_actor = str(_auth.operator_id or "admin").strip() or "admin"
     return await asyncio.to_thread(
         compliance_dsar.erase_mission_data,
         app.state.settings,
         safe_mid,
-        actor_id=safe_actor,
+        actor_id=verified_actor,
     )
 
 

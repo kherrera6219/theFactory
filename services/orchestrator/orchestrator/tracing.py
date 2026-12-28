@@ -21,6 +21,9 @@ from shared_runtime.tracing import (
     _sampling_ratio,
     current_span_id,
     current_trace_id,
+    extract_trace_headers,
+    inject_trace_headers,
+    start_linked_span,
 )
 from shared_runtime.tracing import (
     configure_tracing as _shared_configure_tracing,
@@ -34,7 +37,7 @@ def configure_tracing(app: Any, *, service_name: str) -> bool:
     return _shared_configure_tracing(
         app,
         service_name=service_name,
-        instrument_httpx=False,
+        instrument_httpx=True,
         enabled=True,
     )
 
@@ -121,9 +124,12 @@ __all__ = [
     "current_span_id",
     "current_trace_id",
     "extract_envelope_trace_context",
+    "extract_trace_headers",
     "extract_w3c_trace_context",
     "inject_envelope_trace_context",
+    "inject_trace_headers",
     "inject_w3c_trace_context",
+    "start_linked_span",
     "trace_from_carrier",
     "trace_operation",
 ]
