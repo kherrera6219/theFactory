@@ -1,7 +1,7 @@
 # Testing & Quality Gates
 
-Document version: 2026.12.26
-Last updated: 2026-12-26
+Document version: 2026.12.28
+Last updated: 2026-12-28
 Status: Canonical  
 Audience: Operators, developers, maintainers, and auditors
 
@@ -32,12 +32,12 @@ Audience: Operators, developers, maintainers, and auditors
        │  (skip-safe when offline)    │  tests/chaos/, sustained load harness
        └──────────────────────────────┘
       ┌─────────────────────────────────┐
-      │  Frontend Unit Tests (Vitest)   │  642 tests (94 files) — API routes, hooks,
-      │  94.73% L / 83.92% B            │  Electron modules, i18n, vault, helpers
+      │  Frontend Unit Tests (Vitest)   │  688 tests (101 files) — API routes, hooks,
+      │  94.52% L / 84.40% B            │  Electron modules, i18n, vault, helpers
       └─────────────────────────────────┘
      ┌────────────────────────────────────────┐
-     │  Backend Unit & Service Tests (pytest) │  3,530 passed, 9 skipped — 93.42% L /
-     │  AST mutation gate >=80% (24/30)       │  82.48% B / 90.81% M (8/8 pkg, 82/82 mod)
+     │  Backend Unit & Service Tests (pytest) │  3,772 passed, 9 skipped — 93.20% L /
+     │  AST mutation gate >=80% (10 targets)  │  82.08% B / 90.59% M (8/8 pkg, 82/82 mod)
      └────────────────────────────────────────┘
 ```
 
@@ -114,12 +114,12 @@ Enforced by:
 
 A red suite invalidates the coverage number. `pytest` must exit 0.
 
-**Latest `v2.9.0` sweep (2026-12-26):** line **93.42%**, branch **82.48%**,
-mixed **90.81%** across **3,530 passed, 9 skipped** (`3,539` total), with
+**Latest `v3.0.0` sweep (2026-12-27):** line **93.20%**, branch **82.08%**,
+mixed **90.59%** across **3,772 passed, 9 skipped** (`3,781` total), with
 **0** production `.py` files below 80%, **8/8** package floors `>= 80%`, and
 **82/82** per-module floors `>= 80%`. Critical-module mutation resistance is
 guarded by the stdlib AST mutation gate (`scripts/run_mutation_check.py`,
-`>= 80%` — **24/30** killed). The checker **fails line <85% or branch <80% even
+`>= 80%` across **10** critical targets). The checker **fails line <85% or branch <80% even
 when mixed is above 85%** (`test_line_floor_fails_when_mixed_still_passes`).
 
 ### Core Module Gates
@@ -208,9 +208,9 @@ Mission Control enforces **`80/80/80/80`** Vitest coverage floors across
 and the keyboard/RTL/reduced-motion matrix, alongside **Lighthouse CI `>= 95`**
 desktop accessibility and best-practices gates (`apps/mission-control/lighthouserc.json`).
 
-### Vitest Unit Tests (642 tests across 94 test files)
+### Vitest Unit Tests (688 tests across 101 test files)
 
-Latest `v2.9.0` sweep: **94.73% lines / 83.92% branches / 93.35% statements / 97.32% functions**.
+Latest `v3.0.0` sweep: **94.52% lines / 84.40% branches / 93.23% statements / 96.18% functions**.
 Located in `apps/mission-control/` alongside components, hooks, and Electron helpers. Cover:
 - API client request/response handling, bounded `upstream-fetch.ts` timeouts, and status propagation (`404`/`500`/`503`)
 - SSE client connection, `AbortSignal` forwarding, bounded retry, and event parsing
@@ -235,7 +235,7 @@ Located in `apps/mission-control/e2e/`.
 
 ### AI Eval Regression
 
-The release baseline includes a focused AI regression gate for delegation and prompt-safety behavior:
+The release baseline includes a focused AI regression gate for delegation, prompt-safety, and deterministic 20-language behavioral cassette/replay checks (`tests/eval/test_llm_behavioral_cassettes.py`):
 
 ```bash
 make eval-ai
@@ -255,13 +255,14 @@ Default Setup (9 languages), and weekly OWASP ZAP DAST (`.github/workflows/dast.
 | Tool | Scope | Failure Condition |
 |------|-------|------------------|
 | **pip-audit** | Python dependency SCA | Any known CVE |
-| **Bandit** | Python SAST (`services`, `shared_runtime`, `scripts`) | Medium/high/critical severity findings (`0` in `v2.9.0`) |
-| **CodeQL** | Default Setup (9 languages) | Security/taint alerts (`1,773 → 0` target in `v2.9.0`) |
-| **Dependabot** | Ecosystem dependency alerts | **`0` open alerts** in `v2.9.0` |
+| **Bandit** | Python SAST (`services`, `shared_runtime`, `scripts`) | Medium/high/critical severity findings (`0` in `v3.0.0`) |
+| **CodeQL** | Default Setup (9 languages) | Security/taint alerts (**`0` open alerts** in `v3.0.0`) |
+| **Dependabot** | Ecosystem dependency alerts | **`0` open alerts** in `v3.0.0` |
+| **Security Advisories** | Private Vulnerability Reports / GHSA | **`0` open advisories** (`GHSA-f4wf-2j4g-3fh3` closed) |
 | **Trivy** | All **7** production service images (blocking + SARIF) & filesystem scan | Critical/high vulnerabilities (`0` alerts across 7 prod images; offline `sandbox-browser` OS SARIF routed to CI artifacts after upgrading to digest-pinned `playwright:v1.66.1-noble` + `esbuild@0.28.2` with runtime `npm`/`npx` removed) |
 | **gitleaks** | Full-history secret scanning | Any credential pattern found |
 | **OWASP ZAP DAST** | Weekly scheduled scan (`dast.yml`) | Dynamic security findings |
-| **Compliance Bundle** | `scripts/export_compliance_bundle.py` | SHA-256 manifest verification mismatch |
+| **Compliance Bundle** | `scripts/export_compliance_bundle.py` | ECDSA-signed SHA-256 manifest verification mismatch |
 
 ```bash
 # Run manually
@@ -289,7 +290,7 @@ make audit
 python scripts/production_review_audit.py
 ```
 
-Current `v2.9.0` baseline: **23/23 passing**. If any `CRITICAL` check fails, CI returns exit code 1.
+Current `v3.0.0` baseline: **23/23 passing**. If any `CRITICAL` check fails, CI returns exit code 1.
 
 The table below lists a representative subset of the gated checks; run the audit for the full enumeration.
 
@@ -362,9 +363,9 @@ powershell -ExecutionPolicy Bypass -File scripts/reliability_qualification.ps1 `
   threshold; API gateway retries `orchestrator unavailable` create attempts with
   `MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS` / `MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS`
 
-**Chaos, mutation & sustained load harnesses (`v2.9.0` Phase 6):**
+**Chaos, mutation & sustained load harnesses (`v2.9.0` Phase 6 / `v3.0.0` expansion):**
 - Chaos resilience suite: `pytest tests/chaos/test_chaos_resilience_matrix.py -q`
-- Stdlib AST mutation gate (`>= 80%`, `24/30`): `python scripts/run_mutation_check.py --min-score 80`
+- Stdlib AST mutation gate (`>= 80%`, **10** critical targets in `v3.0.0`): `python scripts/run_mutation_check.py --min-score 80`
 - Sustained load harness (`.github/workflows/load-test.yml`): `python scripts/run_sustained_load_test.py --in-process --output-json docs/evidence/sustained_load_latest.json`
 - Compliance bundle export & verify: `python scripts/export_compliance_bundle.py --output-dir reports/compliance-bundle --json` and `--verify`
 
@@ -392,13 +393,13 @@ signal to operators, reviewers, and future partners.
 
 | Stage | Steps |
 |-------|-------|
-| **Lint & Typing** | `ruff check services shared_runtime scripts tests` (`C901 <= 10` on prod) + `mypy` (`293` service/shared + `6` script files, `0` errors) |
-| **Backend Tests** | `pytest --cov --cov-fail-under=80` + `check_coverage_thresholds.py` (`85/80/85`, `8/8` packages, `82/82` modules `>= 80%`; **3,530** passed, `9` skipped) |
+| **Lint & Typing** | `ruff check services shared_runtime scripts tests` (`C901 <= 10` on prod) + `mypy` (`298` service/shared files, `0` errors) |
+| **Backend Tests** | `pytest --cov --cov-fail-under=80` + `check_coverage_thresholds.py` (`85/80/85`, `8/8` packages, `82/82` modules `>= 80%`; **3,772** passed, `9` skipped) |
 | **Production Audit** | `python scripts/production_review_audit.py` (**23/23** passing) |
 | **Docker Build & Trivy** | Build all service images; blocking Trivy + SARIF on all **7** production service images (offline `sandbox-browser` OS SARIF routed to CI artifacts) |
 | **Helm & OpenAPI Gates** | `scripts/validate_helm_chart.py` (PSS `restricted`/canary/ExternalSecrets) + `scripts/export_openapi.py --check` + `scripts/verify_openapi_contract.py` |
 | **Mission Control Lint** | `npm run lint` in `apps/mission-control` (ESLint `0` errors/warnings + `tsc --noEmit`) |
-| **Mission Control Unit Tests** | `npm run test` (Vitest, **642** tests / **94** files, `80/80/80/80` floors) |
+| **Mission Control Unit Tests** | `npm run test` (Vitest, **688** tests / **101** files, `80/80/80/80` floors) |
 | **Playwright Install** | `playwright install --with-deps chromium` |
 | **Mission Control E2E & A11y** | `npm run test:e2e` (Playwright, **49** tests incl. **18** WCAG 2.1 AA routes + keyboard/RTL/reduced-motion) + Lighthouse CI (`>= 95`) |
 | **Electron E2E Smoke** | Runs on PRs, `main` pushes, release tags, and manual dispatch |

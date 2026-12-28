@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.27.3
-Last updated: 2026-12-27
+Document version: 2026.12.28.1
+Last updated: 2026-12-28
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.0.0** · Documentation **2026.12.27.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.0.0** · Documentation **2026.12.28.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -87,9 +87,9 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-01-001 | [Product Overview](00_PRODUCT_OVERVIEW.md) | 1.0.0 | In Review | Product |
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
-| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.1 | In Review | Product |
+| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.2 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.3.2 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.3.3 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -256,7 +256,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-12-001 | [Testing & Quality Gates](TESTING_QUALITY_GATES.md) | 1.1.0 | In Review | QA |
+| TF-12-001 | [Testing & Quality Gates](TESTING_QUALITY_GATES.md) | 1.1.1 | In Review | QA |
 | TF-12-002 | [Runtime QC and Ephemeral Test Environments](RUNTIME_QC_AND_TEST_ENVIRONMENTS.md) | 1.0.0 | In Review | QA |
 | TF-12-003 | [Canary regression: `MISSION_BUILD_ARTIFACT_FAILED`](CANARY_BUILD_ARTIFACT_REGRESSION.md) | 1.0.0 | In Review | QA |
 | TF-12-004 | [First-install and release acceptance worksheet](engineering-drafts/QUALIFICATION.md) | 1.0.0 | Draft | QA |
@@ -293,7 +293,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-14-001 | [Sensitive Code Handling Policy](SENSITIVE_CODE_HANDLING_POLICY.md) | 1.0.0 | In Review | Security |
 | TF-14-002 | [Data Classification Policy](DATA_CLASSIFICATION_POLICY.md) | 1.0.0 | In Review | Security |
 | TF-14-003 | [Privacy Policy — theFactory (HolyGrail Multi-Agent Software Refinery)](PRIVACY_POLICY.md) | 1.1.1 | Draft | Security |
-| TF-14-004 | [Compliance Evidence Mapping](COMPLIANCE_EVIDENCE_MAPPING.md) | 1.2.0 | In Review | Security |
+| TF-14-004 | [Compliance Evidence Mapping](COMPLIANCE_EVIDENCE_MAPPING.md) | 1.2.1 | In Review | Security |
 | TF-14-005 | [theFactory — Local-First Compliance Plan (Outstanding Items Only)](LOCAL_FIRST_COMPLIANCE_PLAN.md) | 1.0.0 | Draft | Security |
 | TF-14-006 | [Trace source, credentials and artifacts through a mission](engineering-drafts/DATA_FLOWS.md) | 1.0.0 | Draft | Security |
 | TF-14-007 | [TF-D09 · Customer source flow](atlas/D09.md) | 1.0.0 | Draft | Engineering |
@@ -368,8 +368,8 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-20-001 | [Windows Installer and Desktop App](ELECTRON_INSTALLER.md) | 1.0.0 | In Review | Desktop |
-| TF-20-002 | [Step 06 — Building, Installing and Upgrading the Windows Desktop Application](setup/06-windows-desktop-build-and-install.md) | 1.0.0 | In Review | Desktop |
+| TF-20-001 | [Windows Installer and Desktop App](ELECTRON_INSTALLER.md) | 1.0.1 | In Review | Desktop |
+| TF-20-002 | [Step 06 — Building, Installing and Upgrading the Windows Desktop Application](setup/06-windows-desktop-build-and-install.md) | 1.0.1 | In Review | Desktop |
 | TF-20-003 | [TF-D33 · Windows desktop](atlas/D33.md) | 1.0.0 | Draft | Engineering |
 | TF-20-004 | [TF-D34 · Startup sequence](atlas/D34.md) | 1.0.0 | Draft | Engineering |
 

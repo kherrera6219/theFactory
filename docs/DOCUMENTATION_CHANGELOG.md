@@ -1,13 +1,24 @@
 # Documentation revision history
 
-Document version: 2026.12.27.3
-Last updated: 2026-12-27
+Document version: 2026.12.28.1
+Last updated: 2026-12-28
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.0.0** · Documentation **2026.12.27.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.0.0** · Documentation **2026.12.28.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.28.1 · Application 3.0.0
+
+Refresh README and canonical documentation for v3.0.0 (quality gates, compliance evidence, implementation status, and Windows desktop guides)
+
+- TF-01-003 · 1.0.2 · Implementation Status
+- TF-01-005 · 1.3.3 · theFactory
+- TF-12-001 · 1.1.1 · Testing & Quality Gates
+- TF-14-004 · 1.2.1 · Compliance Evidence Mapping
+- TF-20-001 · 1.0.1 · Windows Installer and Desktop App
+- TF-20-002 · 1.0.1 · Step 06 — Building, Installing and Upgrading the Windows Desktop Application
 
 ## 2026.12.27.3 · Application 3.0.0
 

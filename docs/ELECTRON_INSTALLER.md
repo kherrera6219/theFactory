@@ -1,13 +1,13 @@
 # Windows Installer and Desktop App
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.28
+Last updated: 2026-12-28
 Status: Reference
 Audience: Maintainers, release managers, operators
 
 [Document ID TF-20-001](MASTER_INDEX.md#section-20)
 
-The [current installation procedure](setup/06-windows-desktop-build-and-install.md) covers the v2.5.0 build. Earlier installer results below describe their original versions.
+The [current installation procedure](setup/06-windows-desktop-build-and-install.md) covers the v3.0.0 build. Earlier installer results below describe their original versions.
 
 `theFactory-MissionControl-Setup-<version>.exe` installs Mission Control as a
 normal Windows application. The factory itself -- orchestrator, gateway,
