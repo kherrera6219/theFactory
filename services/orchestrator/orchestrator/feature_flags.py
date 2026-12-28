@@ -51,6 +51,26 @@ _FLAG_METADATA: dict[str, tuple[str, str]] = {
     "knowledge_refresh_enabled": ("knowledge", "Enable periodic background Knowledge Lake refresh."),
     "knowledge_packs_enabled": ("knowledge", "Enable governed Knowledge Lake pack ingestion & retrieval."),
     "protocol_bus_consumer_enabled": ("messaging", "Consume Protocol Bus envelopes in the orchestrator."),
+    "local_git_binding_enabled": ("features", "Allow opt-in read-only local host Git mirror binding and branch push."),
+    "sprint_board_enabled": ("features", "Enable opt-in CEO/PM multi-mission Sprint Board workflows."),
+    "git_worktree_squads_enabled": ("features", "Enable isolated git worktree checkouts for parallel sprint missions."),
+    "merge_queue_enabled": ("features", "Enable AGENT-07-VC automated rebase and preservation-gate merge queue."),
+    "merge_queue_auto_enqueue_enabled": ("features", "Automatically enqueue verified sprint missions into the merge queue."),
+    "dep_cache_shared_by_manifest_enabled": ("sandbox", "Share provisioned dependency caches across worktrees by manifest digest."),
+    "multi_department_epics_enabled": ("features", "Enable contract-locked multi-department full-stack Epic orchestration."),
+    "epic_compose_e2e_enabled": ("qc", "Run multi-service sandbox_compose end-to-end verification on full-stack Epics."),
+    "mission_inline_diff_review_enabled": ("features", "Enable CTO inline PR diff review and surgical revision requests."),
+    "preview_inspector_recorder_enabled": ("features", "Enable Live Preview DOM element picker and visual workflow recorder."),
+    "agent_tools_edit_hunks_enabled": ("features", "Expose surgical workspace.edit_hunks tool in AgentHarness."),
+    "workspace_indexer_treesitter_enabled": ("features", "Enable 20-language tree-sitter structural indexing with AST/regex fallback."),
+    "agent_tools_sandbox_diagnostics_enabled": ("sandbox", "Expose incremental compiler/typecheck sandbox.diagnostics tool in AgentHarness."),
+    "project_deepwiki_enabled": ("features", "Enable local commit-pinned Engineering DeepWiki and Pod E Business-Rule Atlas."),
+    "deepwiki_llm_summaries_enabled": ("features", "Allow optional LLM narrative summaries for DeepWiki pages."),
+    "repo_agent_rules_ingestion_enabled": ("security", "Detect and stage sanitized target-repo AGENTS.md/CLAUDE.md rules for approval."),
+    "postmortem_playbook_drafts_enabled": ("knowledge", "Distill recurring repairs and CTO review patterns into staged project playbooks."),
+    "nightshift_scheduler_enabled": ("lifecycle", "Enable opt-in CFO-capped Night Shift background maintenance scheduler."),
+    "nightshift_yield_to_active_missions": ("lifecycle", "Pause Night Shift maintenance runs whenever daytime missions are active."),
+    "object_storage_local_fallback_enabled": ("storage", "Allow local filesystem artifact offload when SeaweedFS/S3 is disabled."),
 }
 
 _MODE_FLAG_SPECS: tuple[tuple[str, str, str, str], ...] = (
@@ -62,6 +82,7 @@ _MODE_FLAG_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("langgraph_checkpointer", "lifecycle", "none", "LangGraph checkpoint backend (none, memory, postgres)."),
     ("knowledge_embedding_provider", "knowledge", "gemini", "Embedding backend for Knowledge Lake vectors."),
     ("agent_harness_enabled_roles", "features", "", "Comma-separated roles enabled for multi-turn AgentHarness."),
+    ("nightshift_default_routing_mode", "features", "tier4_economy", "Default LLM routing mode for Night Shift maintenance runs (local_ollama, tier4_economy, tiered_standard)."),
 )
 
 

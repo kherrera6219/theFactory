@@ -572,22 +572,74 @@ def _validate_git_source(
     raise WorkspaceError(f"Workspace source path or URL does not exist: {raw!r}")
 
 
+def _parse_gitdir_pointer(ws_dir: Path, dot_git: Path) -> Path | None:
+    """Resolve ``info/exclude`` from a ``git worktree`` ``.git`` pointer file."""
+    try:
+        lines = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.lower().startswith("gitdir:"):
+            continue
+        raw_target = stripped.split(":", 1)[1].strip()
+        if not raw_target:
+            return None
+        target_path = Path(raw_target)
+        gitdir = (target_path if target_path.is_absolute() else (ws_dir / target_path)).resolve()
+        commondir_file = gitdir / "commondir"
+        if commondir_file.is_file():
+            raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+            if raw_common:
+                common_path = Path(raw_common)
+                common_dir = (
+                    common_path if common_path.is_absolute() else (gitdir / common_path)
+                ).resolve()
+                return common_dir / "info" / "exclude"
+        return gitdir / "info" / "exclude"
+    return None
+
+
+def _resolve_git_exclude_path(ws_dir: Path) -> Path:
+    """Resolve ``info/exclude`` for both standard ``.git/`` dirs and linked worktrees."""
+    dot_git = ws_dir / ".git"
+    if not dot_git.is_file():
+        return dot_git / "info" / "exclude"
+    with contextlib.suppress(WorkspaceError, OSError):
+        proc = _run_git(ws_dir, ["rev-parse", "--git-path", "info/exclude"], check=False)
+        raw_out = str(proc.stdout or "").strip()
+        if proc.returncode == 0 and raw_out:
+            candidate = Path(raw_out)
+            return (candidate if candidate.is_absolute() else (ws_dir / candidate)).resolve()
+    parsed = _parse_gitdir_pointer(ws_dir, dot_git)
+    if parsed is not None:
+        return parsed
+    raise WorkspaceError(f"Invalid git worktree pointer file: {dot_git}")
+
+
 def _write_git_exclude(ws_dir: Path) -> None:
-    exclude_path = ws_dir / ".git" / "info" / "exclude"
+    dot_git = ws_dir / ".git"
+    exclude_path = _resolve_git_exclude_path(ws_dir)
     exclude_path.parent.mkdir(parents=True, exist_ok=True)
-    existing = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
-    lines = existing.splitlines()
-    missing = [
-        entry
-        for entry in (WORKSPACE_META_FILENAME, f"{WORKSPACE_INTERNAL_DIR}/")
-        if entry not in lines
-    ]
-    if missing:
-        suffix = "\n" if existing and not existing.endswith("\n") else ""
-        exclude_path.write_text(
-            f"{existing}{suffix}" + "\n".join(missing) + "\n",
-            encoding="utf-8",
-        )
+    lock_cm = (
+        workspace_git_lock(exclude_path.parent)
+        if dot_git.is_file()
+        else contextlib.nullcontext()
+    )
+    with lock_cm:
+        existing = exclude_path.read_text(encoding="utf-8") if exclude_path.exists() else ""
+        lines = existing.splitlines()
+        missing = [
+            entry
+            for entry in (WORKSPACE_META_FILENAME, f"{WORKSPACE_INTERNAL_DIR}/")
+            if entry not in lines
+        ]
+        if missing:
+            suffix = "\n" if existing and not existing.endswith("\n") else ""
+            exclude_path.write_text(
+                f"{existing}{suffix}" + "\n".join(missing) + "\n",
+                encoding="utf-8",
+            )
 
 
 def _write_meta_file(ws_dir: Path, meta: dict[str, Any]) -> None:

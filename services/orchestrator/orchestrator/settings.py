@@ -182,6 +182,30 @@ class Settings:
     worker_service_api_keys: tuple[str, ...] = ()
     tenant_isolation_enabled: bool = False
     sandbox_runner_api_key: str = ""
+    # Pillars 1–7 additive local-first coding company flags (safe v3.0.0 defaults)
+    local_git_binding_enabled: bool = True
+    sprint_board_enabled: bool = False
+    git_worktree_squads_enabled: bool = False
+    sprint_max_parallel_missions: int = 2
+    merge_queue_enabled: bool = False
+    merge_queue_auto_enqueue_enabled: bool = False
+    dep_cache_shared_by_manifest_enabled: bool = False
+    multi_department_epics_enabled: bool = False
+    epic_compose_e2e_enabled: bool = False
+    mission_inline_diff_review_enabled: bool = True
+    preview_inspector_recorder_enabled: bool = True
+    agent_tools_edit_hunks_enabled: bool = True
+    workspace_indexer_treesitter_enabled: bool = True
+    agent_tools_sandbox_diagnostics_enabled: bool = True
+    project_deepwiki_enabled: bool = True
+    deepwiki_llm_summaries_enabled: bool = False
+    repo_agent_rules_ingestion_enabled: bool = True
+    postmortem_playbook_drafts_enabled: bool = True
+    nightshift_scheduler_enabled: bool = False
+    nightshift_tick_interval_seconds: int = 60
+    nightshift_default_routing_mode: str = "tier4_economy"
+    nightshift_yield_to_active_missions: bool = True
+    object_storage_local_fallback_enabled: bool = False
 
     @property
     def migration_postgres_url(self) -> str:
@@ -651,6 +675,72 @@ def load_settings() -> Settings:
         worker_service_api_keys=worker_service_api_keys,
         tenant_isolation_enabled=_as_bool(os.getenv("TENANT_ISOLATION_ENABLED"), False),
         sandbox_runner_api_key=os.getenv("SANDBOX_RUNNER_API_KEY", "").strip(),
+        local_git_binding_enabled=_as_bool(
+            os.getenv("LOCAL_GIT_BINDING_ENABLED", "true"), True
+        ),
+        sprint_board_enabled=_as_bool(os.getenv("SPRINT_BOARD_ENABLED", "false"), False),
+        git_worktree_squads_enabled=_as_bool(
+            os.getenv("GIT_WORKTREE_SQUADS_ENABLED", "false"), False
+        ),
+        sprint_max_parallel_missions=max(
+            1, min(4, int(os.getenv("SPRINT_MAX_PARALLEL_MISSIONS", "2")))
+        ),
+        merge_queue_enabled=_as_bool(os.getenv("MERGE_QUEUE_ENABLED", "false"), False),
+        merge_queue_auto_enqueue_enabled=_as_bool(
+            os.getenv("MERGE_QUEUE_AUTO_ENQUEUE_ENABLED", "false"), False
+        ),
+        dep_cache_shared_by_manifest_enabled=_as_bool(
+            os.getenv("DEP_CACHE_SHARED_BY_MANIFEST_ENABLED", "false"), False
+        ),
+        multi_department_epics_enabled=_as_bool(
+            os.getenv("MULTI_DEPARTMENT_EPICS_ENABLED", "false"), False
+        ),
+        epic_compose_e2e_enabled=_as_bool(
+            os.getenv("EPIC_COMPOSE_E2E_ENABLED", "false"), False
+        ),
+        mission_inline_diff_review_enabled=_as_bool(
+            os.getenv("MISSION_INLINE_DIFF_REVIEW_ENABLED", "true"), True
+        ),
+        preview_inspector_recorder_enabled=_as_bool(
+            os.getenv("PREVIEW_INSPECTOR_RECORDER_ENABLED", "true"), True
+        ),
+        agent_tools_edit_hunks_enabled=_as_bool(
+            os.getenv("AGENT_TOOLS_EDIT_HUNKS_ENABLED", "true"), True
+        ),
+        workspace_indexer_treesitter_enabled=_as_bool(
+            os.getenv("WORKSPACE_INDEXER_TREESITTER_ENABLED", "true"), True
+        ),
+        agent_tools_sandbox_diagnostics_enabled=_as_bool(
+            os.getenv("AGENT_TOOLS_SANDBOX_DIAGNOSTICS_ENABLED", "true"), True
+        ),
+        project_deepwiki_enabled=_as_bool(
+            os.getenv("PROJECT_DEEPWIKI_ENABLED", "true"), True
+        ),
+        deepwiki_llm_summaries_enabled=_as_bool(
+            os.getenv("DEEPWIKI_LLM_SUMMARIES_ENABLED", "false"), False
+        ),
+        repo_agent_rules_ingestion_enabled=_as_bool(
+            os.getenv("REPO_AGENT_RULES_INGESTION_ENABLED", "true"), True
+        ),
+        postmortem_playbook_drafts_enabled=_as_bool(
+            os.getenv("POSTMORTEM_PLAYBOOK_DRAFTS_ENABLED", "true"), True
+        ),
+        nightshift_scheduler_enabled=_as_bool(
+            os.getenv("NIGHTSHIFT_SCHEDULER_ENABLED", "false"), False
+        ),
+        nightshift_tick_interval_seconds=max(
+            10, int(os.getenv("NIGHTSHIFT_TICK_INTERVAL_SECONDS", "60"))
+        ),
+        nightshift_default_routing_mode=(
+            os.getenv("NIGHTSHIFT_DEFAULT_ROUTING_MODE", "tier4_economy").strip().lower()
+            or "tier4_economy"
+        ),
+        nightshift_yield_to_active_missions=_as_bool(
+            os.getenv("NIGHTSHIFT_YIELD_TO_ACTIVE_MISSIONS", "true"), True
+        ),
+        object_storage_local_fallback_enabled=_as_bool(
+            os.getenv("OBJECT_STORAGE_LOCAL_FALLBACK_ENABLED", "false"), False
+        ),
     )
 
 

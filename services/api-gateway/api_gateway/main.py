@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse, Response
 
 from api_gateway.routers.admin import (  # noqa: F401
     approve_knowledge_pack_proxy,
-    build_admin_router,
     create_gateway_diagnostics,
     erase_mission_compliance_proxy,
     export_dsar_data_proxy,
@@ -35,19 +34,13 @@ from api_gateway.routers.admin import (  # noqa: F401
     upload_knowledge_pack_proxy,
     verify_audit_chain_proxy,
 )
-from api_gateway.routers.builder import (  # noqa: F401
-    build_builder_router,
-    create_builder_preview,
-)
+from api_gateway.routers.builder import create_builder_preview  # noqa: F401
 from api_gateway.routers.mission_mutations import (  # noqa: F401
-    build_mission_mutations_router,
     create_mission,
     stream_state_events,
     update_mission_state,
 )
-from api_gateway.routers.missions import build_missions_router
-from api_gateway.routers.operations import build_operations_router
-from api_gateway.routers.system import build_system_router
+from api_gateway.routers.registry import register_gateway_routers
 from shared_runtime.http_errors import (
     build_http_error_response,
     install_standard_error_handlers,
@@ -60,41 +53,25 @@ from shared_runtime.structured_logging import (
     install_mission_log_context_middleware,
 )
 
-from .auth_helpers import (  # noqa: F401
-    caller_identity_headers as _caller_identity_headers,
-)
-from .auth_helpers import (  # noqa: F401
-    claim_includes_required_role as _claim_includes_required_role,
-)
-from .auth_helpers import (
-    classify_auth_failure_reason as _classify_auth_failure_reason,
-)
-from .auth_helpers import (
-    configured_cors_origins as _configured_cors_origins,
-)
+from .auth_helpers import caller_identity_headers as _caller_identity_headers  # noqa: F401
+from .auth_helpers import claim_includes_required_role as _claim_includes_required_role  # noqa: F401
+from .auth_helpers import classify_auth_failure_reason as _classify_auth_failure_reason
+from .auth_helpers import configured_cors_origins as _configured_cors_origins
 from .auth_helpers import decode_oidc_token as _decode_oidc_token  # noqa: F401
 from .auth_helpers import decode_oidc_token_async as _decode_oidc_token_async  # noqa: F401
-from .auth_helpers import (  # noqa: F401
-    ensure_bearer_not_revoked_async as _ensure_bearer_not_revoked_async,
-)
+from .auth_helpers import ensure_bearer_not_revoked_async as _ensure_bearer_not_revoked_async
 from .auth_helpers import extract_bearer_token as _extract_bearer_token  # noqa: F401
 from .auth_helpers import gateway_api_key_roles as _gateway_api_key_roles  # noqa: F401
 from .auth_helpers import match_gateway_api_key as _match_gateway_api_key  # noqa: F401
 from .auth_helpers import operator_header_from_auth as _operator_header_from_auth  # noqa: F401
 from .auth_helpers import require_admin_access as _require_admin_access  # noqa: F401
 from .auth_helpers import require_api_key_role as _require_api_key_role  # noqa: F401
-from .auth_helpers import (  # noqa: F401
-    require_compliance_read_access as _require_compliance_read_access,
-)
-from .auth_helpers import (  # noqa: F401
-    require_internal_service_api_key as _require_internal_service_api_key,
-)
+from .auth_helpers import require_compliance_read_access as _require_compliance_read_access  # noqa: F401
+from .auth_helpers import require_internal_service_api_key as _require_internal_service_api_key  # noqa: F401
 from .auth_helpers import require_mutation_access as _require_mutation_access  # noqa: F401
 from .auth_helpers import require_operator_access as _require_operator_access  # noqa: F401
 from .auth_helpers import require_reader_access as _require_reader_access  # noqa: F401
-from .auth_helpers import (  # noqa: F401
-    resolve_mutation_forward_headers as _resolve_mutation_forward_headers,
-)
+from .auth_helpers import resolve_mutation_forward_headers as _resolve_mutation_forward_headers  # noqa: F401
 from .auth_helpers import route_prefix as _route_prefix
 from .auth_helpers import tokens_from_claim_value as _tokens_from_claim_value  # noqa: F401
 from .auth_helpers import validate_startup_auth_config as _validate_startup_auth_config
@@ -102,9 +79,7 @@ from .idempotency import install_idempotency_middleware
 from .llm_preview_helpers import _GEMINI_3_MODEL_PATTERN  # noqa: F401
 from .llm_preview_helpers import anthropic_builder_preview as _anthropic_builder_preview  # noqa: F401
 from .llm_preview_helpers import build_builder_prompt as _build_builder_prompt  # noqa: F401
-from .llm_preview_helpers import (  # noqa: F401
-    build_offline_builder_preview as _build_offline_builder_preview,
-)
+from .llm_preview_helpers import build_offline_builder_preview as _build_offline_builder_preview  # noqa: F401
 from .llm_preview_helpers import collect_distinct_lines as _collect_distinct_lines  # noqa: F401
 from .llm_preview_helpers import dispatch_llm_preview as _dispatch_llm_preview  # noqa: F401
 from .llm_preview_helpers import extract_anthropic_text as _extract_anthropic_text  # noqa: F401
@@ -114,12 +89,8 @@ from .llm_preview_helpers import gemini_builder_preview as _gemini_builder_previ
 from .llm_preview_helpers import is_gemini_3_model as _is_gemini_3_model  # noqa: F401
 from .llm_preview_helpers import normalize_builder_text as _normalize_builder_text  # noqa: F401
 from .llm_preview_helpers import openai_builder_preview as _openai_builder_preview  # noqa: F401
-from .llm_preview_helpers import (  # noqa: F401
-    resolve_preview_model_route as _resolve_preview_model_route,
-)
-from .llm_preview_helpers import (  # noqa: F401
-    to_gemini_thinking_level as _to_gemini_thinking_level,
-)
+from .llm_preview_helpers import resolve_preview_model_route as _resolve_preview_model_route  # noqa: F401
+from .llm_preview_helpers import to_gemini_thinking_level as _to_gemini_thinking_level  # noqa: F401
 from .metrics import (  # noqa: F401
     AUTH_FAILURES_TOTAL,
     LIVE_STREAM_CONNECTIONS,
@@ -142,12 +113,8 @@ from .middleware import (  # noqa: F401
     build_mtls_ssl_context,
     validate_strict_oidc_claims,
 )
-from .mission_helpers import (  # noqa: F401
-    active_lifecycle_engine_name as _active_lifecycle_engine_name,
-)
-from .mission_helpers import (  # noqa: F401
-    apply_mission_classification as _apply_mission_classification,
-)
+from .mission_helpers import active_lifecycle_engine_name as _active_lifecycle_engine_name  # noqa: F401
+from .mission_helpers import apply_mission_classification as _apply_mission_classification  # noqa: F401
 from .mission_helpers import build_envelope as _build_envelope  # noqa: F401
 from .mission_helpers import derive_caller_scope as _derive_caller_scope  # noqa: F401
 from .mission_helpers import emit_intake_telemetry as _emit_intake_telemetry  # noqa: F401
@@ -162,28 +129,22 @@ from .mission_helpers import normalize_language as _normalize_language  # noqa: 
 from .mission_helpers import normalize_mission_metadata as _normalize_mission_metadata  # noqa: F401
 from .mission_helpers import normalize_project_id as _normalize_project_id  # noqa: F401
 from .mission_helpers import parse_date_time_value as _parse_date_time  # noqa: F401
-from .mission_helpers import (  # noqa: F401
-    prepare_initial_mission_payload as _prepare_initial_mission_payload,
-)
-from .mission_helpers import (  # noqa: F401
-    reconcile_idempotent_mission as _reconcile_idempotent_mission,
-)
+from .mission_helpers import prepare_initial_mission_payload as _prepare_initial_mission_payload  # noqa: F401
+from .mission_helpers import reconcile_idempotent_mission as _reconcile_idempotent_mission  # noqa: F401
 from .mission_helpers import request_hash as _request_hash  # noqa: F401
 from .mission_helpers import resolve_pod_manager_agent as _resolve_pod_manager_agent  # noqa: F401
 from .mission_helpers import resolve_project_id as _resolve_project_id  # noqa: F401
 from .mission_helpers import save_idempotency_record as _save_idempotency_record  # noqa: F401
-from .mission_helpers import (  # noqa: F401
-    should_block_prompt_input_scan as _should_block_prompt_input_scan,
-)
+from .mission_helpers import should_block_prompt_input_scan as _should_block_prompt_input_scan  # noqa: F401
 from .mission_helpers import validate_gateway_envelope as _validate_envelope  # noqa: F401
 from .openapi import OPENAPI_TAGS as _OPENAPI_TAGS
 from .openapi import PUBLIC_PATHS as _PUBLIC_PATHS  # noqa: F401
 from .openapi import build_custom_openapi
 from .openapi import openapi_tag_for_path as _openapi_tag_for_path  # noqa: F401
-from .proxy_helpers import (
+from .proxy_helpers import (  # noqa: F401
     _ACTIVE_PUBLIC_REQUEST,
     _PENDING_PAGINATION_HEADERS,
-    _STRUCTURED_ERROR_KEYS,  # noqa: F401
+    _STRUCTURED_ERROR_KEYS,
     InMemorySlidingWindowLimiter,
 )
 from .proxy_helpers import call_proxy_get_with_identity as _call_proxy_get_with_identity  # noqa: F401
@@ -193,11 +154,9 @@ from .proxy_helpers import check_rate_limit as _check_rate_limit
 from .proxy_helpers import client_identifier as _client_identifier
 from .proxy_helpers import create_internal_client as _create_internal_client  # noqa: F401
 from .proxy_helpers import create_shared_http_client as _create_shared_http_client
-from .proxy_helpers import dependency_status as _dependency_status
+from .proxy_helpers import dependency_status as _dependency_status  # noqa: F401
 from .proxy_helpers import extract_upstream_detail as _extract_upstream_detail  # noqa: F401
-from .proxy_helpers import (  # noqa: F401
-    is_internal_object_store_url as _is_internal_object_store_url,
-)
+from .proxy_helpers import is_internal_object_store_url as _is_internal_object_store_url  # noqa: F401
 from .proxy_helpers import proxy_delete_internal as _proxy_delete_internal  # noqa: F401
 from .proxy_helpers import proxy_get_internal as _proxy_get_internal  # noqa: F401
 from .proxy_helpers import proxy_patch_internal as _proxy_patch_internal  # noqa: F401
@@ -222,9 +181,7 @@ from .stream_helpers import is_stream_event_allowed as _is_stream_event_allowed 
 from .stream_helpers import parse_stream_json as _parse_stream_json  # noqa: F401
 from .stream_helpers import sse_event_block as _sse_event_block  # noqa: F401
 from .stream_helpers import state_stream_sse_generator as _state_stream_sse_generator_impl
-from .token_revocation import (  # noqa: F401
-    clear_local_revocations as _clear_local_revocations,
-)
+from .token_revocation import clear_local_revocations as _clear_local_revocations  # noqa: F401
 from .token_revocation import is_token_revoked as _is_token_revoked  # noqa: F401
 from .token_revocation import is_token_revoked_async as _is_token_revoked_async  # noqa: F401
 from .token_revocation import revoke_token_jti as _revoke_token_jti  # noqa: F401
@@ -955,22 +912,4 @@ def _health_payload(dependency_status: dict[str, bool]) -> dict[str, Any]:
     }
 
 
-async def _resolve_dependency_status() -> dict[str, bool]:
-    return await _dependency_status()
-
-
-def _resolve_health_payload(dependency_status: dict[str, bool]) -> dict[str, Any]:
-    return _health_payload(dependency_status)
-
-
-app.include_router(
-    build_system_router(
-        dependency_status_fn=_resolve_dependency_status,
-        health_payload_fn=_resolve_health_payload,
-    )
-)
-app.include_router(build_mission_mutations_router())
-app.include_router(build_missions_router())
-app.include_router(build_operations_router())
-app.include_router(build_builder_router())
-app.include_router(build_admin_router())
+register_gateway_routers(app)

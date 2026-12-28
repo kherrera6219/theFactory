@@ -709,6 +709,14 @@
         "TF-20-001": "1.0.1",
         "TF-20-002": "1.0.1"
       }
+    },
+    {
+      "release": "2026.12.28.2",
+      "application": "3.0.0",
+      "summary": "Stage 0: reserve additive Pillars 1-7 feature flags and environment variables in ENVIRONMENT.md",
+      "changes": {
+        "TF-23-003": "1.0.4"
+      }
     }
   ],
   "documents": {
@@ -2397,13 +2405,13 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "8cbb38a45efe1b776f70de997ef3fdceb35ffcae747af1af62495dd52caaba78",
-      "modified": "2026-12-27"
+      "sha256": "bea158b31af84c9148c46ae3d60076f76ee3cc89cf9fb1c1e2c8a77c4d9f4731",
+      "modified": "2026-12-28"
     },
     "TF-24-001": {
       "path": "docs/DESIGN_TRACEABILITY.md",

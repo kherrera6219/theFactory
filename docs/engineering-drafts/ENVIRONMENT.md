@@ -145,6 +145,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DB_NAME_TRACEABILITY_LEDGER` | E | See source |
 | `DB_POOL_MAX_SIZE` | E O | `10` |
 | `DB_POOL_MIN_SIZE` | E O | `1` |
+| `DEEPWIKI_LLM_SUMMARIES_ENABLED` | E O | `false` |
 | `DELIVERY_DIR` | E O | See source |
 | `FACTORY_DATA_ROOT` | E | See source |
 | `FACTORY_POSTGRES_CERTS` | C | - |
@@ -158,6 +159,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `KNOWLEDGE_PACKS_EXTRA_DIR` | C O | - |
 | `KNOWLEDGE_REFRESH_ENABLED` | E C O | `true` |
 | `KNOWLEDGE_REFRESH_INTERVAL_SECONDS` | E O | `3600` |
+| `LOCAL_GIT_BINDING_ENABLED` | E O | `true` |
 | `MIGRATION_POSTGRES_URL` | E O | Withheld |
 | `MILVUS_AUTH_ENABLED` | E C | `false` |
 | `MILVUS_COLLECTION` | E C O | See source |
@@ -186,6 +188,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `OBJECT_STORAGE_ENDPOINT` | E C O | Withheld |
 | `OBJECT_STORAGE_FORCE_PATH_STYLE` | E C O | `true` |
 | `OBJECT_STORAGE_LEGAL_HOLD_ON_FAIL` | E C O | `true` |
+| `OBJECT_STORAGE_LOCAL_FALLBACK_ENABLED` | E O | `false` |
 | `OBJECT_STORAGE_PREFIX` | E C O | See source |
 | `OBJECT_STORAGE_REGION` | E C O | See source |
 | `OBJECT_STORAGE_REQUIRE_TLS` | E C O | `false` |
@@ -203,6 +206,8 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `POSTGRES_PASSWORD` | E C | Withheld |
 | `POSTGRES_URL` | E O | Withheld |
 | `POSTGRES_USER` | E C | See source |
+| `POSTMORTEM_PLAYBOOK_DRAFTS_ENABLED` | E O | `true` |
+| `PROJECT_DEEPWIKI_ENABLED` | E O | `true` |
 | `QDRANT_API_KEY` | E C O | Withheld |
 | `QDRANT_COLLECTION` | E C O | See source |
 | `QDRANT_ENABLED` | E C O | `true` |
@@ -216,19 +221,24 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `REDIS_PASSWORD` | E C | Withheld |
 | `REDIS_URL` | E O | Withheld |
 | `REFINED_IR_STORE_PATH` | E | See source |
+| `REPO_AGENT_RULES_INGESTION_ENABLED` | E O | `true` |
+| `WORKSPACE_INDEXER_TREESITTER_ENABLED` | E O | `true` |
 | `WORKSPACE_ROOT` | E C O | See source |
 
 ## Testing, isolation and delivery
 
 | Variable | Sources | Example |
 |---|---|---|
+| `AGENT_TOOLS_SANDBOX_DIAGNOSTICS_ENABLED` | E O | `true` |
 | `AUDIO_DESIGN_ENABLED` | E C O | `true` |
 | `DEPABS_EXECUTION_ENABLED` | E C O | `false` |
 | `DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL` | E C O | Withheld |
 | `DEPENDENCY_PROVISIONER_URL` | E C O | Withheld |
 | `DEP_CACHE_ROOT` | E C O | Blank |
+| `DEP_CACHE_SHARED_BY_MANIFEST_ENABLED` | E O | `false` |
 | `DOCKER_BIN` | E C O | See source |
 | `DOCUMENTATION_PACK_ENABLED` | E C O | `true` |
+| `EPIC_COMPOSE_E2E_ENABLED` | E O | `false` |
 | `HW_TARGET_PROFILE` | E | Blank |
 | `LIVE_COMPOSE_FILE` | E | See source |
 | `LIVE_ENABLE_DISRUPTION_TESTS` | E | `false` |
@@ -243,6 +253,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `MISSION_EQUIVALENCE_PYTHON_EXECUTION_ENABLED` | E C O | `false` |
 | `MISSION_SECURITY_COMPLIANCE_ENFORCEMENT_ENABLED` | E C O | Withheld |
 | `PORT_TWO_PHASE_ENABLED` | E C O | `true` |
+| `PREVIEW_INSPECTOR_RECORDER_ENABLED` | E O | `true` |
 | `REQUIREMENT_VALIDATION_ENFORCEMENT_ENABLED` | C O | — |
 | `RQCA_AGENT_ENABLED` | E C O | `true` |
 | `RQCA_ENFORCEMENT_ENABLED` | E C O | `true` |
@@ -318,6 +329,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `AGENT_SERVICE_API_KEYS` | E O | Withheld |
 | `AGENT_SERVICE_KEY_FILE` | E | Withheld |
 | `AGENT_SERVICE_KEY_MODE` | E C O | Withheld |
+| `AGENT_TOOLS_EDIT_HUNKS_ENABLED` | E O | `true` |
 | `AUDIT_SERVICE_API_KEY` | E C O | Withheld |
 | `AUDIT_WORKER_GROUP` | E | See source |
 | `AUDIT_WORKER_NAME` | E | See source |
@@ -346,6 +358,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DEFAULT_EVENT_PRIORITY` | E O | See source |
 | `EVENT_DRIVEN_CONTROL_PLANE_ENABLED` | E C O | `false` |
 | `EVENT_SCHEMA_PATH` | E O | See source |
+| `GIT_WORKTREE_SQUADS_ENABLED` | E O | `false` |
 | `IDEMPOTENCY_TTL_SECONDS` | E | `86400` |
 | `INTAKE_DLQ_MAX_LEN` | E O | `1000` |
 | `INTAKE_DLQ_STREAM` | E O | See source |
@@ -374,17 +387,27 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `MCP_HOST_PORT` | E C | `8102` |
 | `MCP_MESSAGE_TTL_SECONDS` | E | `300` |
 | `MCP_PORT` | E | `8090` |
+| `MERGE_QUEUE_AUTO_ENQUEUE_ENABLED` | E O | `false` |
+| `MERGE_QUEUE_ENABLED` | E O | `false` |
 | `MISSION_CONSUMER_GROUP` | E O | See source |
 | `MISSION_CONSUMER_NAME` | E O | See source |
 | `MISSION_CREATE_UPSTREAM_MAX_ATTEMPTS` | E | `4` |
 | `MISSION_CREATE_UPSTREAM_RETRY_DELAY_SECONDS` | E | `0.5` |
 | `MISSION_FALLBACK_POLICY` | C O | — |
 | `MISSION_FLOW_V2_ENABLED` | E C O | `true` |
+| `MISSION_INLINE_DIFF_REVIEW_ENABLED` | E O | `true` |
 | `MISSION_OUTPUT_HOST_ROOT` | C | — |
+| `MULTI_DEPARTMENT_EPICS_ENABLED` | E O | `false` |
+| `NIGHTSHIFT_DEFAULT_ROUTING_MODE` | E O | `tier4_economy` |
+| `NIGHTSHIFT_SCHEDULER_ENABLED` | E O | `false` |
+| `NIGHTSHIFT_TICK_INTERVAL_SECONDS` | E O | `60` |
+| `NIGHTSHIFT_YIELD_TO_ACTIVE_MISSIONS` | E O | `true` |
 | `PM_AUTO_ACCEPT_DEFAULTS_ENABLED` | E C O | `true` |
 | `PROTOCOL_BUS_API_KEY` | E C O | Withheld |
 | `PROTOCOL_BUS_CONSUMER_ENABLED` | E C O | `true` |
 | `PROTOCOL_BUS_URL` | E C O | Withheld |
+| `SPRINT_BOARD_ENABLED` | E O | `false` |
+| `SPRINT_MAX_PARALLEL_MISSIONS` | E O | `2` |
 | `STALE_CONSUMER_IDLE_MS` | E O | `60000` |
 | `STALE_CONSUMER_REAP_INTERVAL_SECONDS` | E O | `60` |
 | `STATE_STREAM` | E O | See source |

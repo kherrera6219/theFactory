@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.28.1
+Document version: 2026.12.28.2
 Last updated: 2026-12-28
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.0.0** · Documentation **2026.12.28.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.0.0** · Documentation **2026.12.28.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.28.2 · Application 3.0.0
+
+Stage 0: reserve additive Pillars 1-7 feature flags and environment variables in ENVIRONMENT.md
+
+- TF-23-003 · 1.0.4 · Environment variable index
 
 ## 2026.12.28.1 · Application 3.0.0
 
