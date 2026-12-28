@@ -637,6 +637,7 @@ async def _ensure_specialty_briefs(
     pre_target_lang: str,
 ) -> None:
     from ..expanded_roles import generate_prebuild_specialty_briefs
+    from .base import _resolve_data_classification
 
     if not (role_plan.get("selected_roles") and not isinstance(metadata.get("specialty_briefs"), dict)):
         return
@@ -655,6 +656,8 @@ async def _ensure_specialty_briefs(
             _setting_bool(settings, "expanded_roles_llm_enabled", False)
             or exp_tier == "enterprise_grade"
         ),
+        source_code=str(metadata.get("source_code") or ""),
+        data_classification=_resolve_data_classification(mission, metadata),
     )
     if not briefs:
         return

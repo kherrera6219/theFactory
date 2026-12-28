@@ -10,13 +10,21 @@ from typing import Any
 from ..expanded_roles import compute_artifact_digest
 from ..mission_flow import append_chain_event, resolve_specialist_agent_id
 from ..rqca_agent import RQCA_HARNESS_VERSION
-from .base import _chain_event_exists, _setting_bool, _validate_agent_id
+from .base import (
+    _chain_event_exists,
+    _data_classification_scope,
+    _merge_or_update_metadata,
+    _resolve_data_classification,
+    _setting_bool,
+    _validate_agent_id,
+)
 from .runtime_gap import (
     gap_blocks,
     gap_repair_context,
     passed_execution,
     refresh_entrypoint,
     repeat_candidate_checks,
+    stale_revision,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -96,9 +104,16 @@ async def _persist_runtime_qc_skip(
             },
         )
     updated = await asyncio.to_thread(
-        rt._pkg().storage.update_mission_metadata,
+        _merge_or_update_metadata,
+        rt._pkg().storage,
         settings,
         mission.mission_id,
+        {
+            "runtime_qc_report": runtime_qc_report,
+            "chain_trace": metadata.get("chain_trace"),
+            "last_chain_event_type": metadata.get("last_chain_event_type"),
+            "last_chain_event_at": metadata.get("last_chain_event_at"),
+        },
         metadata,
     )
     if not skip_event_exists:
@@ -144,6 +159,104 @@ def _requalify_runtime_qc(metadata: dict[str, Any], stale: dict[str, Any]) -> No
     metadata.pop("testdata_manifest", None)
     if flattened:
         metadata.pop("integration_tests", None)
+
+
+def _register_runtime_spend_policy(mission_id: str, metadata: dict[str, Any]) -> None:
+    from ..llm_cost_ledger import register_mission_spend_policy
+
+    fc = _dict_or_empty(metadata.get("feature_contract"))
+    est = _dict_or_empty(fc.get("cost_estimate"))
+    saved = metadata.get("spend_cap")
+    cap = _resolve_effective_spend_cap_usd(metadata, fc, est, saved)
+    if cap is None:
+        return
+    override = isinstance(saved, dict) and saved.get("operator_override") is True
+    register_mission_spend_policy(
+        mission_id,
+        cap_usd=float(cap),
+        policy="continue" if override else _resolve_spend_policy(metadata, fc),
+        operator_override=override,
+    )
+
+
+def _invalidate_runtime_revision(metadata: dict[str, Any], cached: dict[str, Any]) -> None:
+    _requalify_runtime_qc(metadata, cached)
+    for key in (
+        "gap_analysis_report",
+        "error_sweep_report",
+        "entrypoint_sweep_report",
+        "visual_qc_report",
+        "preservation_report",
+    ):
+        metadata.pop(key, None)
+
+
+async def _handle_cached_runtime_qc(
+    *,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    cached_report: dict[str, Any],
+) -> tuple[Any, bool, dict[str, Any]] | None:
+    rt = _rt()
+    if stale_revision(metadata, cached_report):
+        _invalidate_runtime_revision(metadata, cached_report)
+        return None
+    if _cached_runtime_qc_is_stale(cached_report):
+        if _report_harness_version(cached_report) < RQCA_HARNESS_VERSION:
+            _requalify_runtime_qc(metadata, cached_report)
+        return None
+    cached_qc_assessment = _dict_or_empty(cached_report.get("qc_assessment"))
+    preservation = cached_report.get("preservation_report")
+    if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
+        cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
+        metadata["runtime_qc_report"] = cached_report
+        mission = await asyncio.to_thread(
+            _merge_or_update_metadata,
+            rt._pkg().storage,
+            settings,
+            mission.mission_id,
+            {"runtime_qc_report": cached_report},
+            metadata,
+        ) or mission
+        preservation = None
+    spend_state, spend_changed = await _refresh_spend_cap_state(
+        settings=settings, mission_id=mission.mission_id, metadata=metadata
+    )
+    if spend_changed:
+        mission = await asyncio.to_thread(
+            _merge_or_update_metadata,
+            rt._pkg().storage,
+            settings,
+            mission.mission_id,
+            {
+                "spend_cap": metadata.get("spend_cap"),
+                "spend_cap_hit": metadata.get("spend_cap_hit"),
+            },
+            metadata,
+        ) or mission
+    ready, _blocked, _paused = _evaluate_runtime_qc_gate(
+        enforcement_enabled=_setting_bool(settings, "rqca_enforcement_enabled", False),
+        qc_verdict=cached_qc_assessment.get("qc_verdict"),
+        preservation_report=preservation,
+        spend_state=spend_state,
+        spend_cap_hit=metadata.get("spend_cap_hit") is True,
+    )
+    if (
+        gap_blocks(metadata)
+        or metadata.get("post_repair_qc_blocked") is True
+        or metadata.get("security_qc_blocked") is True
+        or metadata.get("visual_qc_blocked") is True
+        or metadata.get("requirement_validation_blocked") is True
+    ):
+        ready = False
+    if ready and (
+        not cached_report.get("artifact_digest")
+        or not _dict_or_empty(metadata.get("gap_analysis_report")).get("artifact_digest")
+    ):
+        _invalidate_runtime_revision(metadata, cached_report)
+        return None
+    return mission, ready, cached_report
 
 
 def _baseline_policy(metadata: dict[str, Any]) -> str:
@@ -435,7 +548,11 @@ async def _ensure_workspace_dependencies_provisioned(
             mission_id=mission_id,
             workspace_id=ws.workspace_id,
             language=target_language,
-            data_classification=str(metadata.get("data_classification") or "TIER_1_INTERNAL"),
+            data_classification=str(
+                metadata.get("__data_classification__")
+                or metadata.get("data_classification")
+                or "TIER_1_INTERNAL"
+            ),
             declared_dependencies=[str(d) for d in declared_deps if str(d or "").strip()],
             execute_fetch=True,
             settings=settings,
@@ -527,20 +644,21 @@ async def _maybe_run_gap_sweep_repair(
     gap_fallback = gap_targets[0] if len(gap_targets) == 1 else None
     gap_tok = current_phase_category.set("gap_sweep_repair")
     try:
-        gap_repaired = await rt._pkg().generate_code_from_contract(
-            mission_context={
-                **rt._mission_context(mission, metadata),
-                "feature_contract": metadata.get("feature_contract"),
-                "specialist_plan": metadata.get("specialist_plan"),
-                "runtime_qc_repair_context": gap_repair_context(
-                    gap_report, generated_output, gap_targets
-                ),
-            },
-            specialist_agent_id=gap_specialist,
-            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
-            logicnodes=[],
-            target_language=target_language,
-        )
+        with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+            gap_repaired = await rt._pkg().generate_code_from_contract(
+                mission_context={
+                    **rt._mission_context(mission, metadata),
+                    "feature_contract": metadata.get("feature_contract"),
+                    "specialist_plan": metadata.get("specialist_plan"),
+                    "runtime_qc_repair_context": gap_repair_context(
+                        gap_report, generated_output, gap_targets
+                    ),
+                },
+                specialist_agent_id=gap_specialist,
+                mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+                logicnodes=[],
+                target_language=target_language,
+            )
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("gap/sweep repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
         gap_repaired = None

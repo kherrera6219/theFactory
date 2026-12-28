@@ -15,6 +15,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from .settings import resolve_research_mode
 
@@ -315,14 +316,38 @@ def _fallback_standards_dossier(
     }
 
 
+_UNTRUSTED_BLOCK_RE = re.compile(
+    r"<\s*untrusted_external_content\b[^>]*>\s*(?:\[SECURITY NOTE:[^\]]*\]\s*)?(.*?)\s*<\s*/\s*untrusted_external_content\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _strip_untrusted_wrapper(raw_text: str) -> str:
+    match = _UNTRUSTED_BLOCK_RE.search(raw_text or "")
+    return match.group(1) if match else str(raw_text or "")
+
+
+def _sanitize_reference_url(raw_url: Any, fallback_url: str = "") -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate:
+        parsed = urlparse(candidate)
+        if parsed.scheme.lower() == "https" and bool(parsed.netloc):
+            return candidate
+    if fallback_url:
+        fb_parsed = urlparse(fallback_url)
+        if fb_parsed.scheme.lower() == "https" and bool(fb_parsed.netloc):
+            return fallback_url
+    return ""
+
+
 async def _fetch_optional_web_references(
     standards: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Optionally fetch brief reference summaries via DNS-pinned research.fetch."""
     fetched: list[dict[str, str]] = []
     try:
-        from .agent_tools import _tool_research_fetch, wrap_untrusted_content
-        from .tools_types import ToolExecutionContext
+        from .agent_tools import _tool_research_fetch
+        from .tools_types import ToolExecutionContext, wrap_untrusted_content
 
         ctx = ToolExecutionContext(
             role="is_agent",
@@ -330,8 +355,8 @@ async def _fetch_optional_web_references(
             mission_id="standards-research",
         )
         for item in standards[:2]:
-            url = str(item.get("reference_url") or "").strip()
-            if not url.startswith("https://"):
+            url = _sanitize_reference_url(item.get("reference_url"))
+            if not url:
                 continue
             try:
                 res = await _tool_research_fetch({"url": url}, ctx)
@@ -339,14 +364,11 @@ async def _fetch_optional_web_references(
                 if not getattr(res, "is_error", False):
                     raw_text = str(getattr(res, "output_text", "") or "")
                 if raw_text:
-                    excerpt = (
-                        raw_text[:700]
-                        if "<untrusted_external_content" in raw_text
-                        else wrap_untrusted_content(
-                            raw_text[:500],
-                            source=url,
-                            kind="industry_standard_reference",
-                        )
+                    clean_body = _strip_untrusted_wrapper(raw_text)[:500]
+                    excerpt = wrap_untrusted_content(
+                        clean_body,
+                        source=url,
+                        kind="industry_standard_reference",
                     )
                     fetched.append({"standard_id": str(item["id"]), "url": url, "excerpt": excerpt})
             except Exception as exc:
@@ -354,6 +376,29 @@ async def _fetch_optional_web_references(
     except Exception:
         return []
     return fetched
+
+
+def _sanitize_llm_standards(
+    raw_standards: list[Any],
+    catalog_standards: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    catalog_urls = {
+        str(s.get("id") or "").strip(): str(s.get("reference_url") or "")
+        for s in catalog_standards
+        if isinstance(s, dict)
+    }
+    cleaned: list[dict[str, Any]] = []
+    for entry in raw_standards[:12]:
+        if not isinstance(entry, dict):
+            continue
+        item = dict(entry)
+        sid = str(item.get("id") or "").strip()
+        item["reference_url"] = _sanitize_reference_url(
+            item.get("reference_url"),
+            fallback_url=catalog_urls.get(sid, ""),
+        )
+        cleaned.append(item)
+    return cleaned
 
 
 async def generate_standards_dossier(
@@ -404,7 +449,14 @@ async def generate_standards_dossier(
             [{"id": s["id"], "name": s["name"], "controls": s["controls"]} for s in fallback["standards"]],
             ensure_ascii=True,
         )[:2400]
-        refs_excerpt = json.dumps(fetched_refs, ensure_ascii=True)[:1200] if fetched_refs else "none"
+        refs_excerpt = (
+            "\n".join(
+                f"[{ref.get('standard_id', 'STD')}] {ref.get('url', '')}\n{ref.get('excerpt', '')}"
+                for ref in fetched_refs[:2]
+            )
+            if fetched_refs
+            else "none"
+        )
         kl_context = ""
         if settings is not None:
             import asyncio
@@ -418,6 +470,14 @@ async def generate_standards_dossier(
                 query=f"{' '.join(resolved_scope.get('domains') or [])} {prompt[:160]}",
                 categories=["standards", "documentation"],
             )
+            if kl_context:
+                from .tools_types import wrap_untrusted_content
+
+                kl_context = wrap_untrusted_content(
+                    kl_context[:4000],
+                    source="knowledge_lake",
+                    kind="knowledge_context",
+                )
         llm_prompt = (
             (f"Knowledge Lake context:\n{kl_context}\n\n" if kl_context else "")
             +
@@ -446,20 +506,22 @@ async def generate_standards_dossier(
         finally:
             current_mission_id.reset(token)
         if isinstance(raw, dict) and isinstance(raw.get("standards"), list) and raw["standards"]:
-            return {
-                **fallback,
-                "summary": str(raw.get("summary") or fallback["summary"])[:500],
-                "standards": [s for s in raw["standards"][:12] if isinstance(s, dict)],
-                "mandatory_controls": [
-                    str(c)[:220]
-                    for c in (raw.get("mandatory_controls") or fallback["mandatory_controls"])[:16]
-                    if str(c).strip()
-                ],
-                "source": "llm",
-                "model_provider": used_provider or provider,
-                "model": used_model or model,
-                "generated_at": datetime.now(UTC).isoformat(),
-            }
+            sanitized_standards = _sanitize_llm_standards(raw["standards"], fallback["standards"])
+            if sanitized_standards:
+                return {
+                    **fallback,
+                    "summary": str(raw.get("summary") or fallback["summary"])[:500],
+                    "standards": sanitized_standards,
+                    "mandatory_controls": [
+                        str(c)[:220]
+                        for c in (raw.get("mandatory_controls") or fallback["mandatory_controls"])[:16]
+                        if str(c).strip()
+                    ],
+                    "source": "llm",
+                    "model_provider": used_provider or provider,
+                    "model": used_model or model,
+                    "generated_at": datetime.now(UTC).isoformat(),
+                }
     except Exception as exc:
         LOGGER.warning("AGENT-06-IS standards dossier fallback for %s: %s", mission_id, exc)
     return fallback

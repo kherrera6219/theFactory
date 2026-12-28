@@ -16,8 +16,42 @@ _COPYLEFT_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\bBUSL(?:-\d+(?:\.\d+)?)?\b", "BUSL"),
 )
 _MANIFEST_NAMES: frozenset[str] = frozenset(
-    {"package.json", "requirements.txt", "pyproject.toml", "cargo.toml", "go.mod", "pom.xml"}
+    {
+        "package.json",
+        "package-lock.json",
+        "requirements.txt",
+        "pyproject.toml",
+        "poetry.lock",
+        "cargo.toml",
+        "cargo.lock",
+        "go.mod",
+        "go.sum",
+        "pom.xml",
+    }
 )
+_KNOWN_COPYLEFT_PACKAGES: dict[str, str] = {
+    "pymupdf": "AGPL",
+    "fitz": "AGPL",
+    "mysqlclient": "GPL",
+    "pyqt5": "GPL",
+    "pyqt6": "GPL",
+    "scapy": "GPL",
+    "ansible": "GPL",
+    "unidecode": "GPL",
+    "tinymce": "GPL",
+    "ckeditor5": "GPL",
+    "itext": "AGPL",
+    "fftw": "GPL",
+    "fftw-src": "GPL",
+    "gsl": "GPL",
+    "github.com/minio/minio": "AGPL",
+    "github.com/grafana/grafana": "AGPL",
+    "github.com/mongodb/mongo": "SSPL",
+    "github.com/elastic/elasticsearch": "SSPL",
+    "github.com/cockroachdb/cockroach": "BUSL",
+    "github.com/hashicorp/vault": "BUSL",
+    "github.com/hashicorp/terraform": "BUSL",
+}
 
 
 def _extract_files_map(generated_output: dict[str, Any] | None) -> dict[str, str]:
@@ -82,6 +116,28 @@ def _append_missing_license(
         )
 
 
+def _check_known_copyleft_package(
+    conflicts: list[dict[str, str]],
+    *,
+    path: str,
+    pkg_name: str,
+) -> None:
+    norm = str(pkg_name or "").strip().lower()
+    if not norm:
+        return
+    lic = _KNOWN_COPYLEFT_PACKAGES.get(norm)
+    if lic is None:
+        return
+    conflicts.append(
+        {
+            "file": path,
+            "license": lic,
+            "severity": "high",
+            "reason": f"Known copyleft/restrictive package '{pkg_name}' ({lic}) detected in {path}",
+        }
+    )
+
+
 def _scan_package_json(
     path: str,
     content: str,
@@ -116,6 +172,7 @@ def _scan_package_json(
         if not isinstance(deps, dict):
             continue
         for dep_name, dep_ver in deps.items():
+            _check_known_copyleft_package(conflicts, path=path, pkg_name=str(dep_name))
             _append_copyleft_conflicts(
                 conflicts,
                 path=path,
@@ -124,6 +181,106 @@ def _scan_package_json(
                     f"Potentially restrictive dependency '{name}' ({hit}) in {path}"
                 ),
             )
+
+
+def _scan_package_lock_packages(
+    path: str,
+    packages: Any,
+    conflicts: list[dict[str, str]],
+) -> None:
+    if not isinstance(packages, dict):
+        return
+    for pkg_key, pkg_meta in packages.items():
+        if not isinstance(pkg_meta, dict):
+            continue
+        pkg_name = str(pkg_meta.get("name") or pkg_key.rsplit("node_modules/", 1)[-1]).strip()
+        if pkg_key:
+            _check_known_copyleft_package(conflicts, path=path, pkg_name=pkg_name)
+        pkg_lic = str(pkg_meta.get("license") or "").strip()
+        if pkg_lic:
+            _append_copyleft_conflicts(
+                conflicts,
+                path=path,
+                text=pkg_lic,
+                reason_fn=lambda hit, name=pkg_name or pkg_key: (
+                    f"Restrictive lockfile dependency '{name}' ({hit}) in {path}"
+                ),
+            )
+
+
+def _scan_package_lock_deps(
+    path: str,
+    deps: Any,
+    conflicts: list[dict[str, str]],
+) -> None:
+    if not isinstance(deps, dict):
+        return
+    for dep_name, dep_meta in deps.items():
+        _check_known_copyleft_package(conflicts, path=path, pkg_name=str(dep_name))
+        if isinstance(dep_meta, dict) and dep_meta.get("license"):
+            _append_copyleft_conflicts(
+                conflicts,
+                path=path,
+                text=str(dep_meta["license"]),
+                reason_fn=lambda hit, name=dep_name: (
+                    f"Restrictive lockfile dependency '{name}' ({hit}) in {path}"
+                ),
+            )
+
+
+def _scan_package_lock_json(
+    path: str,
+    content: str,
+    conflicts: list[dict[str, str]],
+) -> None:
+    try:
+        parsed = json.loads(content)
+    except ValueError:
+        return
+    if not isinstance(parsed, dict):
+        return
+    _scan_package_lock_packages(path, parsed.get("packages"), conflicts)
+    _scan_package_lock_deps(path, parsed.get("dependencies"), conflicts)
+
+
+def _scan_toml_lockfile(
+    path: str,
+    content: str,
+    conflicts: list[dict[str, str]],
+) -> None:
+    for match in re.finditer(r'(?im)^\s*name\s*=\s*"([^"]+)"', content):
+        pkg_name = match.group(1).strip()
+        _check_known_copyleft_package(conflicts, path=path, pkg_name=pkg_name)
+    for match in re.finditer(r'(?im)^\s*license\s*=\s*"([^"]+)"', content):
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=match.group(1),
+            reason_fn=lambda hit: f"Restrictive lockfile license '{hit}' in {path}",
+        )
+
+
+def _scan_go_sum(
+    path: str,
+    content: str,
+    conflicts: list[dict[str, str]],
+) -> None:
+    seen_mods: set[str] = set()
+    for raw_line in content.splitlines():
+        parts = raw_line.strip().split()
+        if not parts:
+            continue
+        mod = parts[0].strip()
+        if mod in seen_mods:
+            continue
+        seen_mods.add(mod)
+        _check_known_copyleft_package(conflicts, path=path, pkg_name=mod)
+        _append_copyleft_conflicts(
+            conflicts,
+            path=path,
+            text=mod,
+            reason_fn=lambda hit, m=mod: f"Restrictive Go module '{m}' ({hit}) in {path}",
+        )
 
 
 def _scan_toml_license(
@@ -192,6 +349,8 @@ def _scan_requirements_txt(
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
+        pkg_name = re.split(r"[=<>!~\[;\s]", line, maxsplit=1)[0].strip()
+        _check_known_copyleft_package(conflicts, path=path, pkg_name=pkg_name)
         _append_copyleft_conflicts(
             conflicts,
             path=path,
@@ -210,6 +369,8 @@ def _scan_manifest_file(
 ) -> None:
     if base == "package.json":
         _scan_package_json(path, content, tier, declared_licenses, conflicts)
+    elif base == "package-lock.json":
+        _scan_package_lock_json(path, content, conflicts)
     elif base == "pyproject.toml":
         _scan_toml_license(
             path,
@@ -228,6 +389,8 @@ def _scan_manifest_file(
             declared_licenses,
             conflicts,
         )
+    elif base in {"cargo.lock", "poetry.lock"}:
+        _scan_toml_lockfile(path, content, conflicts)
     elif base == "pom.xml":
         _scan_pom_xml(path, content, tier, declared_licenses, conflicts)
     elif base == "requirements.txt":
@@ -239,6 +402,8 @@ def _scan_manifest_file(
             text=content,
             reason_fn=lambda hit: f"Restrictive license marker '{hit}' found in {path}",
         )
+    elif base == "go.sum":
+        _scan_go_sum(path, content, conflicts)
 
 
 def scan_license_compliance(

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 from .agent_registry_helpers import (
+    EXECUTION_MODE_BY_AGENT_ID,
     LANGUAGE_ALIASES,
     ROLE_CONTRACTS_BY_AGENT_ID,
+    ExecutionMode,
     RoleContract,
+    default_execution_mode,
     normalize_language,
 )
 
@@ -24,6 +27,12 @@ class AgentDefinition:
     specialties: tuple[str, ...] = ()
     runtime_class: str = "synthesized_heartbeat"
     role_contract: RoleContract | None = None
+    execution_mode: Literal[
+        "llm_agent",
+        "llm_optional_brief",
+        "deterministic_analyzer",
+        "reserved_stub",
+    ] = "deterministic_analyzer"
 
     @property
     def pod_assignment(self) -> str:
@@ -46,6 +55,10 @@ class AgentDefinition:
         # Using object.__setattr__ because the dataclass is frozen.
         if self.category in {"specialist", "pod_manager", "pod_audit"}:
             object.__setattr__(self, "runtime_class", "shared_worker")
+        if self.execution_mode == "deterministic_analyzer":
+            derived = default_execution_mode(self.agent_id, self.category)
+            if derived != "deterministic_analyzer":
+                object.__setattr__(self, "execution_mode", derived)
 
 
 AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
@@ -828,9 +841,12 @@ AGENT_REGISTRY: Final[tuple[AgentDefinition, ...]] = (
 
 __all__ = [
     "AGENT_REGISTRY",
+    "EXECUTION_MODE_BY_AGENT_ID",
     "LANGUAGE_ALIASES",
     "ROLE_CONTRACTS_BY_AGENT_ID",
     "AgentDefinition",
+    "ExecutionMode",
     "RoleContract",
+    "default_execution_mode",
     "normalize_language",
 ]

@@ -220,3 +220,193 @@ def _corpus_text(
                 )[:6000]
             )
     return "\n".join(parts)
+
+
+_OUTPUT_SCHEMA_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    "architecture_blueprint.v1": (
+        "components",
+        "contracts",
+        "dependency_order",
+        "file_ownership",
+        "directives",
+    ),
+    "specialty_brief.v1": ("directives",),
+    "requirement_validation_report.v1": ("verdict", "matrix", "artifact_digest"),
+    "specialty_report.v1": ("status", "artifact_digest"),
+    "pod_e_legacy_analysis.v1": ("dialects", "dialect_reports", "read_only"),
+}
+
+
+def valid_registry_tool_names() -> frozenset[str]:
+    """Return all canonical ToolRegistry tool names across role profiles."""
+    from .tools_types import ROLE_ALLOWED_TOOLS
+
+    names: set[str] = set()
+    for tool_set in ROLE_ALLOWED_TOOLS.values():
+        names.update(tool_set)
+    return frozenset(names)
+
+
+def _input_present(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (dict, list, tuple, set)):
+        return bool(value)
+    return True
+
+
+def validate_role_contract_preconditions(
+    role_id: str,
+    available_inputs: dict[str, Any],
+    *,
+    budget_remaining_usd: float | None = None,
+) -> dict[str, Any]:
+    """Enforce RoleContract preconditions, tool allowlist validity, budget, and timeout."""
+    contract = ROLE_CONTRACTS.get(role_id)
+    if contract is None:
+        return {
+            "contract_found": False,
+            "ok": True,
+            "missing_inputs": [],
+            "invalid_tools": [],
+            "budget_ok": True,
+            "timeout_seconds": 90,
+            "budget_usd": 0.25,
+            "output_schema": "",
+        }
+    known_tools = valid_registry_tool_names()
+    missing_inputs = [
+        req for req in contract.required_inputs if not _input_present(available_inputs.get(req))
+    ]
+    invalid_tools = [tool for tool in contract.allowed_tools if tool not in known_tools]
+    budget_ok = (
+        budget_remaining_usd is None
+        or float(budget_remaining_usd) >= float(contract.budget_usd)
+    )
+    return {
+        "contract_found": True,
+        "ok": not missing_inputs and not invalid_tools and budget_ok,
+        "missing_inputs": missing_inputs,
+        "invalid_tools": invalid_tools,
+        "budget_ok": budget_ok,
+        "timeout_seconds": max(5, int(contract.timeout_seconds)),
+        "budget_usd": float(contract.budget_usd),
+        "output_schema": contract.output_schema,
+    }
+
+
+def _extract_deliverable_paths(feature_contract: dict[str, Any] | None) -> list[str]:
+    if not isinstance(feature_contract, dict):
+        return []
+    paths: list[str] = []
+    for item in feature_contract.get("deliverables") or []:
+        candidate = (
+            str(item.get("artifact_hint") or item.get("path") or item.get("name") or "").strip()
+            if isinstance(item, dict)
+            else str(item or "").strip()
+        )
+        if candidate and candidate not in paths:
+            paths.append(candidate)
+    return paths
+
+
+def build_architect_blueprint(
+    *,
+    reason: str,
+    target_language: str,
+    build_tier: str,
+    feature_contract: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build structured architecture_blueprint.v1 for AGENT-44-ARCHITECT."""
+    from datetime import UTC, datetime
+
+    fc = feature_contract if isinstance(feature_contract, dict) else {}
+    title = str(fc.get("title") or "Mission deliverable")
+    raw_slices = [s for s in (fc.get("slices") or []) if isinstance(s, dict)]
+    deliverables = _extract_deliverable_paths(fc)
+
+    components: list[dict[str, Any]] = []
+    file_ownership: dict[str, list[str]] = {}
+    dependency_order: list[str] = []
+    if raw_slices:
+        for idx, sl in enumerate(raw_slices, start=1):
+            comp_name = str(sl.get("id") or f"slice_{idx}").strip()
+            sl_files = [str(f).strip() for f in (sl.get("files") or []) if str(f).strip()]
+            components.append(
+                {
+                    "name": comp_name,
+                    "responsibility": str(sl.get("title") or sl.get("description") or comp_name)[:200],
+                    "files": sl_files,
+                    "depends_on": [str(d).strip() for d in (sl.get("depends_on") or []) if str(d).strip()],
+                }
+            )
+            file_ownership[comp_name] = sl_files
+            dependency_order.append(comp_name)
+    else:
+        components = [
+            {"name": "contracts", "responsibility": f"Shared domain types and interfaces for {title}", "files": deliverables[:1], "depends_on": []},
+            {"name": "core", "responsibility": f"Core business logic for {title}", "files": deliverables[1:2] or deliverables[:1], "depends_on": ["contracts"]},
+            {"name": "entrypoint", "responsibility": f"Adapters, UI/CLI wiring, and bootstrap for {title}", "files": deliverables[2:] or deliverables[-1:], "depends_on": ["contracts", "core"]},
+        ]
+        for comp in components:
+            file_ownership[str(comp["name"])] = list(comp["files"])
+            dependency_order.append(str(comp["name"]))
+
+    contracts: list[dict[str, Any]] = [
+        {
+            "name": "domain_types",
+            "owner": dependency_order[0] if dependency_order else "contracts",
+            "consumers": dependency_order[1:] or ["entrypoint"],
+            "invariants": [
+                "Export explicit typed interfaces before dependent modules are implemented.",
+                "Maintain disjoint file ownership per slice with zero circular imports.",
+            ],
+        }
+    ]
+    directives = [
+        f"Separate domain core, I/O adapters, and presentation/UI contracts for {title}.",
+        "Define shared types/schemas in Wave 0 with explicit disjoint file ownership per slice.",
+        "Keep modules cohesive (<450 lines per file) and avoid circular imports.",
+    ]
+    return {
+        "schema_version": "architecture_blueprint.v1",
+        "agent_id": "AGENT-44-ARCHITECT",
+        "source": "deterministic",
+        "activation_reason": reason,
+        "target_language": target_language,
+        "build_tier": build_tier,
+        "components": components,
+        "contracts": contracts,
+        "dependency_order": dependency_order,
+        "file_ownership": file_ownership,
+        "directives": directives,
+        "generated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def validate_role_contract_output(
+    role_id: str,
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Verify an expanded role's output conforms to its RoleContract output_schema."""
+    contract = ROLE_CONTRACTS.get(role_id)
+    if contract is None or not isinstance(payload, dict):
+        return {
+            "ok": isinstance(payload, dict),
+            "expected_schema": contract.output_schema if contract else "",
+            "actual_schema": str((payload or {}).get("schema_version") or "") if isinstance(payload, dict) else "",
+            "missing_fields": [],
+        }
+    expected = contract.output_schema
+    actual = str(payload.get("schema_version") or "")
+    required_fields = _OUTPUT_SCHEMA_REQUIRED_FIELDS.get(expected, ())
+    missing_fields = [field for field in required_fields if field not in payload]
+    schema_ok = actual == expected
+    return {
+        "ok": schema_ok and not missing_fields,
+        "expected_schema": expected,
+        "actual_schema": actual,
+        "missing_fields": missing_fields,
+    }

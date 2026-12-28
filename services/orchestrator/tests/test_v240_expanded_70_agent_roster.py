@@ -438,7 +438,12 @@ def test_support_delta_verdicts_isolated_from_edcp_pod_audit_gate(
         saved_meta.update(meta)
         return fake_mission
 
+    def _merge(_s: object, _mid: str, updates: dict[str, object]) -> object:
+        saved_meta.update(updates)
+        return fake_mission
+
     monkeypatch.setattr(storage_mod, "update_mission_metadata", _update)
+    monkeypatch.setattr(storage_mod, "merge_mission_metadata_fields", _merge)
     asyncio.run(
         main_mod._handle_delta_audit_verdict(
             {

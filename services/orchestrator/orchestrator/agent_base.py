@@ -354,7 +354,54 @@ class PodAuditAgent(BaseAgent):
 
     def execute(self, mission_id: str, payload: dict[str, Any]) -> AgentResult:
         self._logger.info("PodAuditAgent[%s].execute mission=%s", self.agent_id, mission_id)
-        logicnodes: list[Any] = payload.get("logicnodes", [])
+        has_logicnodes_key = "logicnodes" in payload
+        raw_logicnodes = payload.get("logicnodes")
+        upstream_error = str(payload.get("upstream_error") or "").strip()
+        mission_type = str(payload.get("mission_type") or "").strip().upper()
+        if upstream_error or not has_logicnodes_key or not isinstance(raw_logicnodes, list):
+            reason = (
+                f"upstream logicnodes fetch failed: {upstream_error}"
+                if upstream_error
+                else "missing upstream logicnodes data; cannot rubber-stamp PASS"
+            )
+            verdict_artifact = {
+                "type": "pod_audit_verdict",
+                "pod": self.pod,
+                "mission_id": mission_id,
+                "logicnode_count": 0,
+                "findings": [reason],
+                "verdict": "BLOCKED",
+            }
+            return self._make_result(
+                mission_id,
+                status="blocked",
+                artifacts=[verdict_artifact],
+                errors=[reason],
+            )
+
+        logicnodes: list[Any] = raw_logicnodes
+        if not logicnodes:
+            verdict = "UNSTATED" if mission_type in {"", "BUILD_NEW"} else "BLOCKED"
+            reason = (
+                "no LogicNodes provided for BUILD_NEW mission; verdict is UNSTATED"
+                if verdict == "UNSTATED"
+                else "empty LogicNodes list received; cannot certify PASS without evidence"
+            )
+            verdict_artifact = {
+                "type": "pod_audit_verdict",
+                "pod": self.pod,
+                "mission_id": mission_id,
+                "logicnode_count": 0,
+                "findings": [reason],
+                "verdict": verdict,
+            }
+            return self._make_result(
+                mission_id,
+                status="unstated" if verdict == "UNSTATED" else "blocked",
+                artifacts=[verdict_artifact],
+                errors=[] if verdict == "UNSTATED" else [reason],
+            )
+
         audit_findings: list[str] = []
         for node in logicnodes:
             if not isinstance(node, dict) or not node.get("node_id"):
@@ -371,20 +418,40 @@ class PodAuditAgent(BaseAgent):
         return self._make_result(mission_id, status=status, artifacts=[verdict_artifact])
 
     def validate(self, mission_id: str, artifacts: list[dict[str, Any]]) -> ValidationResult:
-        findings = []
+        findings: list[str] = []
         passed = True
+        blocking = False
         for artifact in artifacts:
-            if artifact.get("type") == "pod_audit_verdict" and artifact.get("verdict") == "FAIL":
+            if artifact.get("type") != "pod_audit_verdict":
+                continue
+            verdict = str(artifact.get("verdict") or "").upper()
+            if verdict in {"FAIL", "BLOCKED"}:
+                findings.extend(artifact.get("findings", []))
+                passed = False
+                blocking = True
+            elif verdict == "UNSTATED":
                 findings.extend(artifact.get("findings", []))
                 passed = False
         return self._make_validation(
-            mission_id, passed=passed, findings=findings, blocking=not passed
+            mission_id, passed=passed, findings=findings, blocking=blocking
         )
 
     def report(
         self, mission_id: str, result: AgentResult, validation: ValidationResult
     ) -> AgentReport:
-        verdict = "PASS" if validation.passed else "FAIL"
+        artifact_verdicts = [
+            str(a.get("verdict") or "").upper()
+            for a in result.artifacts
+            if a.get("type") == "pod_audit_verdict"
+        ]
+        if "BLOCKED" in artifact_verdicts:
+            verdict = "BLOCKED"
+        elif "FAIL" in artifact_verdicts:
+            verdict = "FAIL"
+        elif "UNSTATED" in artifact_verdicts:
+            verdict = "UNSTATED"
+        else:
+            verdict = "PASS" if validation.passed else "FAIL"
         logicnode_count = sum(
             a.get("logicnode_count", 0)
             for a in result.artifacts

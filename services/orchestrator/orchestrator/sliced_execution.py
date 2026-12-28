@@ -182,7 +182,14 @@ async def _run_parallel_wave_codegen(
                 "wave_index": wave_idx,
             },
         )
-    await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+    await asyncio.to_thread(
+        _persist_metadata_sync,
+        storage_module,
+        settings,
+        mission_id,
+        metadata,
+        ("slice_wave_progress", "chain_events"),
+    )
 
     context_packs: dict[str, dict[str, Any]] = {}
     for s in wave:
@@ -214,6 +221,9 @@ async def _run_parallel_wave_codegen(
         *(_worker(i, spec) for i, spec in enumerate(wave)),
         return_exceptions=True,
     )
+    for outcome in raw_outcomes:
+        if isinstance(outcome, asyncio.CancelledError):
+            raise outcome
     wave_results: dict[str, tuple[dict[str, str], float]] = {}
     for spec, outcome in zip(wave, raw_outcomes, strict=True):
         sid = str(spec.get("id") or "")
@@ -405,7 +415,14 @@ async def _evaluate_and_record_wave_gate(
                 wave_idx,
                 exc,
             )
-    await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+    await asyncio.to_thread(
+        _persist_metadata_sync,
+        storage_module,
+        settings,
+        mission_id,
+        metadata,
+        ("slice_wave_gates", "chain_events"),
+    )
 
 
 async def _finalize_parallel_wave(
@@ -463,7 +480,14 @@ async def _finalize_parallel_wave(
             )
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug("Beta wave dispatch skipped for %s wave %s: %s", mission_id, wave_idx, type(exc).__name__)
-    await asyncio.to_thread(_persist_metadata_sync, storage_module, settings, mission_id, metadata)
+    await asyncio.to_thread(
+        _persist_metadata_sync,
+        storage_module,
+        settings,
+        mission_id,
+        metadata,
+        ("slice_wave_progress", "chain_events"),
+    )
 
 
 async def _execute_single_slice(

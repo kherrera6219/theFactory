@@ -135,14 +135,35 @@ from .sandbox_exec import (
 #     at run time.
 #   * HOME is not writable, so toolchains that scribble into it (go, ghc,
 #     kotlinc, julia, R, zig) need it pointed at /tmp explicitly.
+_PINNED_OFFICIAL_IMAGE_DIGESTS: dict[str, str] = {
+    "python:3.11-slim": "python:3.11-slim@sha256:9a7765b36773a37061455b332f18e265e7f58f6fea9c419a550d2a8b0e9db834",
+    "node:20-slim": "node:20-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0",
+    "ruby:3.3-slim": "ruby:3.3-slim@sha256:235852a5d3529a82660db16a96a8fb0360674bda461c2a031ade70a390da2039",
+    "php:8.3-cli": "php:8.3-cli@sha256:ea7f9ff498ef56523495d718934df94fec07e96b59c6ad9dd895e7be8b0afcd1",
+    "r-base:4.4.1": "r-base:4.4.1@sha256:e7032f2f6fd273ee944a717b436bc66d1a89b1b90a9bbcaafcf1318d68a7d8b2",
+    "julia:1.10": "julia:1.10@sha256:e9e18c42a943e051fbb863e5145e4f09f641da463b67b662d8b924829d0c9390",
+    "gcc:13-bookworm": "gcc:13-bookworm@sha256:8b415224ed9c921155ad877fe7439d5437c0679915e383cc25c7d3ccc7590866",
+    "rust:1.78-slim-bookworm": "rust:1.78-slim-bookworm@sha256:0fea967628dc796a2b9d1d57ddb3af3b3f0a35b6c8c0e23690dbe0ceb71a2dc9",
+    "golang:1.22-bookworm": "golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a253",
+    "haskell:9.6-slim": "haskell:9.6-slim@sha256:3abe1175a5466fe760ed90937b32b42be340281b6707dace6d5addea2148d05e",
+    "eclipse-temurin:21-jdk": "eclipse-temurin:21-jdk@sha256:efd34b940f2d5a621605c8531c2afb7759c936b6c2ef637a69aa3bf3e1e789d1",
+}
+
+
+def _resolve_pinned_base_image(image: str) -> str:
+    clean = str(image or "").strip()
+    return _PINNED_OFFICIAL_IMAGE_DIGESTS.get(clean, clean)
+
+
 _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
     # -- interpreted ---------------------------------------------------------
     "python": {
         "base_image": "python:3.11-slim",
+        "pinned_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"],
         "run_command": "python /workspace/{filename}",
     },
     "javascript": {
-        "base_image": "node:20-slim",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["node:20-slim"],
         "run_command": "node /workspace/{filename}",
     },
     "typescript": {
@@ -152,11 +173,11 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "ruby": {
-        "base_image": "ruby:3.3-slim",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["ruby:3.3-slim"],
         "run_command": "ruby /workspace/{filename}",
     },
     "php": {
-        "base_image": "php:8.3-cli",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["php:8.3-cli"],
         "run_command": (
             "grep -qF '<?php' /workspace/{filename} "
             "&& php -l /workspace/{filename} > /dev/null "
@@ -164,11 +185,11 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "r": {
-        "base_image": "r-base:4.4.1",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["r-base:4.4.1"],
         "run_command": "env HOME=/tmp Rscript /workspace/{filename}",
     },
     "julia": {
-        "base_image": "julia:1.10",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["julia:1.10"],
         "run_command": (
             "env HOME=/tmp JULIA_DEPOT_PATH=/tmp/.julia julia /workspace/{filename}"
         ),
@@ -188,7 +209,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
     },
     # -- compiled ------------------------------------------------------------
     "c": {
-        "base_image": "gcc:13-bookworm",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["gcc:13-bookworm"],
         "run_command": (
             'srcs="/workspace/{filename}"; '
             'for f in /workspace/*.c; do [ -f "$f" ] || continue; '
@@ -200,7 +221,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "cpp": {
-        "base_image": "gcc:13-bookworm",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["gcc:13-bookworm"],
         "run_command": (
             'srcs="/workspace/{filename}"; '
             'for f in /workspace/*.cpp /workspace/*.cc /workspace/*.cxx; do '
@@ -213,7 +234,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "c++": {
-        "base_image": "gcc:13-bookworm",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["gcc:13-bookworm"],
         "run_command": (
             'srcs="/workspace/{filename}"; '
             'for f in /workspace/*.cpp /workspace/*.cc /workspace/*.cxx; do '
@@ -226,11 +247,11 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "rust": {
-        "base_image": "rust:1.78-slim-bookworm",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["rust:1.78-slim-bookworm"],
         "run_command": "rustc /workspace/{filename} -o /tmp/a.out && /tmp/a.out",
     },
     "go": {
-        "base_image": "golang:1.22-bookworm",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["golang:1.22-bookworm"],
         "run_command": (
             "env HOME=/tmp GOCACHE=/tmp/gocache "
             "go build -o /tmp/a.out /workspace/{filename} && /tmp/a.out"
@@ -244,7 +265,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
         ),
     },
     "haskell": {
-        "base_image": "haskell:9.6-slim",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["haskell:9.6-slim"],
         "run_command": (
             "env HOME=/tmp ghc -v0 -i/workspace -outputdir /tmp -o /tmp/a.out /workspace/{filename} "
             "&& /tmp/a.out"
@@ -252,7 +273,7 @@ _LANGUAGE_RUNTIMES: dict[str, dict[str, Any]] = {
     },
     # -- JVM: the entry class is the filename stem ---------------------------
     "java": {
-        "base_image": "eclipse-temurin:21-jdk",
+        "base_image": _PINNED_OFFICIAL_IMAGE_DIGESTS["eclipse-temurin:21-jdk"],
         "run_command": "javac -d /tmp /workspace/{filename} && java -cp /tmp {stem}",
     },
     "kotlin": {
@@ -675,8 +696,12 @@ async def _run_single_container_execution(
     )
     full_command = f"sh /workspace/install.sh && {invoked}" if install_commands else invoked
     sandbox_kwargs: dict[str, Any] = {
-        "docker_bin": docker_bin, "workspace_dir": tmpdir, "base_image": base_image,
-        "command": full_command, "timeout_seconds": timeout, "memory_mb": memory_mb,
+        "docker_bin": docker_bin,
+        "workspace_dir": tmpdir,
+        "base_image": _resolve_pinned_base_image(base_image),
+        "command": full_command,
+        "timeout_seconds": timeout,
+        "memory_mb": memory_mb,
     }
     prov_manifest = testdata_manifest.get("provisioning_manifest")
     if isinstance(prov_manifest, Mapping):

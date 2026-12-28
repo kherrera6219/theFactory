@@ -53,6 +53,7 @@ class _SlicedRunState:
     mission_codegen_thinking_level: str
     last_slice_output: dict[str, Any] = field(default_factory=dict)
     all_slice_files: dict[str, str] = field(default_factory=dict)
+    state_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 async def _persist_live_execution(
@@ -92,11 +93,12 @@ async def _persist_live_execution(
         "avg_seconds_per_file": round(avg_s_per_file, 1) if avg_s_per_file else None,
         "estimated_remaining_seconds": est_rem,
     }
-    state.metadata["live_execution"] = live_exec
-    patch: dict[str, Any] = {"live_execution": live_exec}
-    if "file_promotion_states" in state.metadata:
-        patch["file_promotion_states"] = state.metadata["file_promotion_states"]
-        patch["file_promotion_summary"] = state.metadata["file_promotion_summary"]
+    async with state.state_lock:
+        state.metadata["live_execution"] = live_exec
+        patch: dict[str, Any] = {"live_execution": live_exec}
+        if "file_promotion_states" in state.metadata:
+            patch["file_promotion_states"] = dict(state.metadata["file_promotion_states"])
+            patch["file_promotion_summary"] = dict(state.metadata["file_promotion_summary"])
     try:
         await asyncio.to_thread(
             state.pb._pkg().storage.merge_mission_metadata_fields,
@@ -259,6 +261,39 @@ def _collect_recovery_files(
     return needed
 
 
+def _norm_slice_path(path: str) -> str:
+    return str(path or "").strip().replace("\\", "/").lstrip("/")
+
+
+def _merge_recovered_file_entries(
+    *,
+    mission_id: str,
+    file_path: str,
+    slice_files: list[str],
+    file_parsed: dict[str, str],
+    parsed: dict[str, str],
+    metadata: dict[str, Any],
+) -> None:
+    allowed_map = {_norm_slice_path(p): p for p in slice_files if _norm_slice_path(p)}
+    for raw_path, content in file_parsed.items():
+        if len(file_parsed) == 1:
+            parsed[file_path] = content
+            continue
+        norm = _norm_slice_path(raw_path)
+        if norm in allowed_map:
+            parsed[allowed_map[norm]] = content
+        else:
+            LOGGER.warning(
+                "mission %s recovery rejected undeclared path %r outside slice_files %s",
+                mission_id,
+                raw_path,
+                slice_files,
+            )
+            rejected = metadata.setdefault("rejected_undeclared_slice_paths", [])
+            if isinstance(rejected, list) and raw_path not in rejected:
+                rejected.append(raw_path)
+
+
 async def _recover_slice_files(
     state: _SlicedRunState,
     *,
@@ -300,16 +335,19 @@ async def _recover_slice_files(
         async with sem:
             async with rec_lock:
                 in_flight.append(file_path)
-                await _persist_live_execution(
-                    state,
-                    slice_spec=slice_spec,
-                    files_total=total_files,
-                    files_completed=max(0, completed_count),
-                    current_files=list(in_flight),
-                    mode=mode,
-                    active_workers=max(1, len(in_flight)),
-                    retry_count=len(files_needing_recovery),
-                )
+                prior_snapshot = dict(parsed)
+                snapshot_in_flight = list(in_flight)
+                snapshot_completed = max(0, completed_count)
+            await _persist_live_execution(
+                state,
+                slice_spec=slice_spec,
+                files_total=total_files,
+                files_completed=snapshot_completed,
+                current_files=snapshot_in_flight,
+                mode=mode,
+                active_workers=max(1, len(snapshot_in_flight)),
+                retry_count=len(files_needing_recovery),
+            )
             try:
                 others = [f for f in slice_files if f != file_path]
                 reason = (
@@ -333,35 +371,43 @@ async def _recover_slice_files(
                     file_spec,
                     context_pack,
                     metadata,
-                    prior_files=parsed,
+                    prior_files=prior_snapshot,
                     task_kind=(
                         recovery_task_kind
                         or ("repair" if file_path in gate["truncated_files"] else "retry")
                     ),
                 )
                 async with rec_lock:
-                    if file_output:
-                        state.last_slice_output = file_output
-                    for path, content in file_parsed.items():
-                        key = file_path if len(file_parsed) == 1 else path
-                        parsed[key] = content
-                    record_file_promotion_states(
-                        metadata, {file_path: "generated"} if file_path in parsed else {}
-                    )
+                    async with state.state_lock:
+                        if file_output:
+                            state.last_slice_output = file_output
+                        _merge_recovered_file_entries(
+                            mission_id=state.mission_id,
+                            file_path=file_path,
+                            slice_files=slice_files,
+                            file_parsed=file_parsed,
+                            parsed=parsed,
+                            metadata=metadata,
+                        )
+                        record_file_promotion_states(
+                            metadata, {file_path: "generated"} if file_path in parsed else {}
+                        )
                     completed_count += 1
                     elapsed = max(0.1, time.monotonic() - t_start)
-                    await _persist_live_execution(
-                        state,
-                        slice_spec=slice_spec,
-                        files_total=total_files,
-                        files_completed=min(total_files, completed_count),
-                        current_files=[p for p in in_flight if p != file_path],
-                        mode=mode,
-                        active_workers=max(1, len(in_flight) - 1),
-                        retry_count=len(files_needing_recovery),
-                        last_file=file_path,
-                        avg_s_per_file=elapsed / max(1, completed_count),
-                    )
+                    remaining_in_flight = [p for p in in_flight if p != file_path]
+                    cur_completed = min(total_files, completed_count)
+                await _persist_live_execution(
+                    state,
+                    slice_spec=slice_spec,
+                    files_total=total_files,
+                    files_completed=cur_completed,
+                    current_files=remaining_in_flight,
+                    mode=mode,
+                    active_workers=max(1, len(remaining_in_flight)),
+                    retry_count=len(files_needing_recovery),
+                    last_file=file_path,
+                    avg_s_per_file=elapsed / max(1, cur_completed),
+                )
             finally:
                 async with rec_lock:
                     if file_path in in_flight:
@@ -369,12 +415,13 @@ async def _recover_slice_files(
 
     await asyncio.gather(*(_recover_one(fp) for fp in files_needing_recovery))
     if parsed:
-        state.last_slice_output = {
-            **state.last_slice_output,
-            "per_file_retry": True,
-            "recovery_workers": recovery_workers,
-            "file_count": len(parsed),
-        }
+        async with state.state_lock:
+            state.last_slice_output = {
+                **state.last_slice_output,
+                "per_file_retry": True,
+                "recovery_workers": recovery_workers,
+                "file_count": len(parsed),
+            }
 
 
 async def _record_slice_gate_action(
@@ -485,8 +532,10 @@ async def _run_single_slice_codegen(
         )
         record_file_promotion_states(metadata, gate["file_states"])
 
-    metadata.setdefault("slice_quality_gates", []).append(gate)
-    state.all_slice_files.update(parsed)
+    async with state.state_lock:
+        metadata.setdefault("slice_quality_gates", []).append(gate)
+        state.all_slice_files.update(parsed)
+        last_output_snapshot = dict(state.last_slice_output)
     await _persist_live_execution(
         state,
         slice_spec=slice_spec,
@@ -499,7 +548,7 @@ async def _run_single_slice_codegen(
         avg_s_per_file=(time.monotonic() - t_start) / max(1, len(parsed)),
     )
     await _record_slice_gate_action(state, metadata=metadata, gate=gate)
-    return {"files": parsed, "output": state.last_slice_output}
+    return {"files": parsed, "output": last_output_snapshot}
 
 
 async def _assemble_final_sliced_output(

@@ -12,6 +12,7 @@ from ..models import MissionState
 from .base import (
     _chain_event_exists,
     _mission_context,
+    _resolve_data_classification,
     _restate_chain_event,
     record_agent_activation,
 )
@@ -332,11 +333,25 @@ async def _maybe_refine_with_specialist_harness(
     generated_output: dict[str, Any],
 ) -> dict[str, Any]:
     from ..agent_harness import is_role_harness_enabled, run_activation
+    from ..llm_delegation.config import current_vault_secrets
     from ..workspace import workspace_from_mission_metadata
 
     if not is_role_harness_enabled(settings, "specialist", specialist_agent_id, metadata):
         return generated_output
     ws = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
+    active_slice = metadata.get("active_slice")
+    raw_slice_files = (
+        active_slice.get("files")
+        if isinstance(active_slice, dict) and isinstance(active_slice.get("files"), list)
+        else (normalized_plan.get("deliverables") if isinstance(normalized_plan, dict) else None)
+    )
+    resolved_slice_files = (
+        [str(f).strip() for f in raw_slice_files if str(f or "").strip()]
+        if isinstance(raw_slice_files, list)
+        else None
+    ) or None
+    raw_vault = current_vault_secrets.get()
+    vault_secrets = dict(raw_vault) if isinstance(raw_vault, dict) and raw_vault else None
     harness_result = await run_activation(
         role="specialist",
         agent_id=specialist_agent_id,
@@ -353,11 +368,10 @@ async def _maybe_refine_with_specialist_harness(
         settings=settings,
         mission_id=mission_id,
         mission_metadata=metadata,
-        data_classification=str(
-            getattr(mission.data_classification, "value", mission.data_classification)
-            or "TIER_1_INTERNAL"
-        ),
+        data_classification=_resolve_data_classification(mission, metadata),
         target_language=target_lang,
+        slice_files=resolved_slice_files,
+        vault_secrets=vault_secrets,
     )
     if ws is not None and harness_result.modified_files:
         updated_bundle = await asyncio.to_thread(ws.build_source_bundle_excerpt)

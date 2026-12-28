@@ -17,6 +17,9 @@ from .expanded_roles_contracts import (
     POD_E_ANALYST_BY_DIALECT,
     POSTBUILD_ROLE_IDS,
     PREBUILD_SPECIALTY_ROLE_IDS,
+    build_architect_blueprint,
+    validate_role_contract_output,
+    validate_role_contract_preconditions,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -58,7 +61,10 @@ def run_pod_e_legacy_analysis(
                 ],
             }
         )
-    return {
+    precheck = validate_role_contract_preconditions(
+        "AGENT-61-PODE-MGR", {"source_code": source_code or file_paths}
+    )
+    report: dict[str, Any] = {
         "schema_version": "pod_e_legacy_analysis.v1",
         "mission_id": mission_id,
         "manager_agent_id": "AGENT-61-PODE-MGR",
@@ -81,6 +87,12 @@ def run_pod_e_legacy_analysis(
         },
         "analyzed_at": datetime.now(UTC).isoformat(),
     }
+    report["role_contract_enforced"] = True
+    report["contract_validation"] = {
+        "preconditions": precheck,
+        "output": validate_role_contract_output("AGENT-61-PODE-MGR", report),
+    }
+    return report
 
 
 def _deterministic_brief_for_role(
@@ -91,13 +103,14 @@ def _deterministic_brief_for_role(
     build_tier: str,
     feature_contract: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    title = str((feature_contract or {}).get("title") or "Mission deliverable")
+    if role_id == "AGENT-44-ARCHITECT":
+        return build_architect_blueprint(
+            reason=reason,
+            target_language=target_language,
+            build_tier=build_tier,
+            feature_contract=feature_contract,
+        )
     templates: dict[str, list[str]] = {
-        "AGENT-44-ARCHITECT": [
-            f"Separate domain core, I/O adapters, and presentation/UI contracts for {title}.",
-            "Define shared types/schemas in Wave 0 with explicit disjoint file ownership per slice.",
-            "Keep modules cohesive (<450 lines per file) and avoid circular imports.",
-        ],
         "AGENT-45-DATABASE": [
             "Enforce explicit primary keys, foreign keys, unique constraints, and CHECK constraints.",
             "Use parameterized queries and explicit transaction boundaries for multi-row mutations.",
@@ -154,6 +167,139 @@ def _deterministic_brief_for_role(
     }
 
 
+def _merge_llm_brief_response(
+    rid: str,
+    det: dict[str, Any],
+    raw: dict[str, Any],
+    used_provider: str | None,
+    used_model: str | None,
+) -> dict[str, Any] | None:
+    raw_directives = raw.get("directives")
+    directives = (
+        [str(d)[:240] for d in raw_directives[:6] if str(d).strip()]
+        if isinstance(raw_directives, list)
+        else []
+    )
+    if not directives:
+        return None
+    merged: dict[str, Any] = {
+        **det,
+        "source": "llm",
+        "model_provider": used_provider,
+        "model": used_model,
+        "directives": directives,
+    }
+    if rid == "AGENT-44-ARCHITECT":
+        if isinstance(raw.get("components"), list) and raw["components"]:
+            merged["components"] = raw["components"][:20]
+        if isinstance(raw.get("contracts"), list) and raw["contracts"]:
+            merged["contracts"] = raw["contracts"][:20]
+        if isinstance(raw.get("dependency_order"), list) and raw["dependency_order"]:
+            merged["dependency_order"] = [str(x)[:120] for x in raw["dependency_order"][:20]]
+        if isinstance(raw.get("file_ownership"), dict) and raw["file_ownership"]:
+            merged["file_ownership"] = {
+                str(k)[:120]: [str(f)[:200] for f in v[:30]]
+                for k, v in raw["file_ownership"].items()
+                if isinstance(v, list)
+            }
+    return merged
+
+
+def _build_prebuild_llm_prompt(
+    rid: str,
+    *,
+    target_language: str,
+    build_tier: str,
+    reason: Any,
+    contract_json: str,
+    prompt: str,
+) -> str:
+    if rid == "AGENT-44-ARCHITECT":
+        schema_hint = (
+            '{"components": [{"name": "string", "responsibility": "string", "files": ["path"]}], '
+            '"contracts": [{"name": "string", "owner": "string", "consumers": ["string"]}], '
+            '"dependency_order": ["component_name"], '
+            '"file_ownership": {"component_name": ["path"]}, '
+            '"directives": ["3-5 concrete testable rules"]}'
+        )
+    else:
+        schema_hint = '{"directives": ["3-5 concrete testable rules"]}'
+    return (
+        f"You are {rid}. Produce a concise pre-build engineering brief.\n"
+        f"Return ONLY JSON: {schema_hint}.\n"
+        f"Target language: {target_language} | Build tier: {build_tier}\n"
+        f"Activation reason: {reason}\n"
+        f"Contract: {contract_json}\n"
+        f"Request excerpt: {str(prompt or '')[:1000]}\n"
+    )
+
+
+async def _invoke_prebuild_role_llm(
+    *,
+    rid: str,
+    mission_id: str,
+    det: dict[str, Any],
+    precheck: dict[str, Any],
+    prompt: str,
+    target_language: str,
+    build_tier: str,
+    reason: Any,
+    feature_contract: dict[str, Any] | None,
+    data_classification: str | None,
+) -> dict[str, Any]:
+    from . import llm_delegation
+    from .llm_delegation import config as llm_config
+    from .llm_delegation.providers import _call_with_agent_system
+
+    rec = dict(llm_delegation._agent_recommendation(rid))
+    if data_classification:
+        rec["data_classification"] = data_classification
+        rec["__data_classification__"] = data_classification
+    contract_json = json.dumps(
+        {
+            "title": (feature_contract or {}).get("title"),
+            "summary": (feature_contract or {}).get("summary"),
+            "reqs": (feature_contract or {}).get("functional_requirements"),
+        },
+        ensure_ascii=True,
+        default=str,
+    )[:1800]
+    llm_prompt = _build_prebuild_llm_prompt(
+        rid,
+        target_language=target_language,
+        build_tier=build_tier,
+        reason=reason,
+        contract_json=contract_json,
+        prompt=prompt,
+    )
+    mtok = llm_config.current_mission_id.set(mission_id)
+    ptok = llm_config.current_phase_category.set("expanded_prebuild")
+    dc_var = getattr(llm_config, "current_data_classification", None)
+    dctok = dc_var.set(data_classification) if (dc_var is not None and data_classification) else None
+    try:
+        raw, used_provider, used_model, _route = await asyncio.wait_for(
+            _call_with_agent_system(
+                recommendation=rec,
+                prompt=llm_prompt,
+                call_context=f"expanded_role {rid}",
+                agent_id=rid,
+            ),
+            timeout=float(precheck["timeout_seconds"]),
+        )
+    finally:
+        if dctok is not None and dc_var is not None:
+            dc_var.reset(dctok)
+        llm_config.current_phase_category.reset(ptok)
+        llm_config.current_mission_id.reset(mtok)
+    if isinstance(raw, dict):
+        merged = _merge_llm_brief_response(rid, det, raw, used_provider, used_model)
+        if merged is not None:
+            out_check = validate_role_contract_output(rid, merged)
+            if out_check["ok"]:
+                return merged
+    return det
+
+
 async def generate_prebuild_specialty_briefs(
     *,
     mission_id: str,
@@ -163,8 +309,11 @@ async def generate_prebuild_specialty_briefs(
     build_tier: str,
     feature_contract: dict[str, Any] | None = None,
     use_llm: bool = False,
+    source_code: str = "",
+    budget_remaining_usd: float | None = None,
+    data_classification: str | None = None,
 ) -> dict[str, Any]:
-    """Generate compact pre-build briefs strictly for selected roles."""
+    """Generate compact pre-build briefs strictly for selected roles with RoleContract enforcement."""
     selected = [
         rid
         for rid in (role_plan.get("selected_roles") or [])
@@ -173,9 +322,19 @@ async def generate_prebuild_specialty_briefs(
     if not selected:
         return {}
     reasons = role_plan.get("activation_reasons") or {}
+    available_inputs = {
+        "prompt": prompt,
+        "feature_contract": feature_contract,
+        "source_code": source_code,
+    }
     briefs: dict[str, Any] = {}
 
     async def _build_one(rid: str) -> tuple[str, dict[str, Any]]:
+        precheck = validate_role_contract_preconditions(
+            rid,
+            available_inputs,
+            budget_remaining_usd=budget_remaining_usd,
+        )
         det = _deterministic_brief_for_role(
             rid,
             reason=str(reasons.get(rid) or "selected"),
@@ -183,54 +342,29 @@ async def generate_prebuild_specialty_briefs(
             build_tier=build_tier,
             feature_contract=feature_contract,
         )
-        if not use_llm:
-            return rid, det
-        try:
-            from . import llm_delegation
-            from .llm_delegation.config import current_mission_id, current_phase_category
-            from .llm_delegation.providers import _call_with_agent_system
-
-            rec = llm_delegation._agent_recommendation(rid)
-            contract_json = json.dumps(
-                {
-                    "title": (feature_contract or {}).get("title"),
-                    "summary": (feature_contract or {}).get("summary"),
-                    "reqs": (feature_contract or {}).get("functional_requirements"),
-                },
-                ensure_ascii=True,
-                default=str,
-            )[:1800]
-            llm_prompt = (
-                f"You are {rid}. Produce a concise pre-build engineering brief.\n"
-                f"Return ONLY JSON: {{\"directives\": [\"3-5 concrete testable rules\"]}}.\n"
-                f"Target language: {target_language} | Build tier: {build_tier}\n"
-                f"Activation reason: {reasons.get(rid)}\n"
-                f"Contract: {contract_json}\n"
-                f"Request excerpt: {str(prompt or '')[:1000]}\n"
-            )
-            mtok = current_mission_id.set(mission_id)
-            ptok = current_phase_category.set("expanded_prebuild")
+        brief = det
+        if use_llm and precheck["budget_ok"] and not precheck["invalid_tools"]:
             try:
-                raw, used_provider, used_model, _route = await _call_with_agent_system(
-                    recommendation=rec,
-                    prompt=llm_prompt,
-                    call_context=f"expanded_role {rid}",
-                    agent_id=rid,
+                brief = await _invoke_prebuild_role_llm(
+                    rid=rid,
+                    mission_id=mission_id,
+                    det=det,
+                    precheck=precheck,
+                    prompt=prompt,
+                    target_language=target_language,
+                    build_tier=build_tier,
+                    reason=reasons.get(rid),
+                    feature_contract=feature_contract,
+                    data_classification=data_classification,
                 )
-            finally:
-                current_phase_category.reset(ptok)
-                current_mission_id.reset(mtok)
-            if isinstance(raw, dict) and isinstance(raw.get("directives"), list) and raw["directives"]:
-                return rid, {
-                    **det,
-                    "source": "llm",
-                    "model_provider": used_provider,
-                    "model": used_model,
-                    "directives": [str(d)[:240] for d in raw["directives"][:6] if str(d).strip()],
-                }
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("expanded role %s LLM brief fell back to deterministic: %s", rid, exc)
-        return rid, det
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("expanded role %s LLM brief fell back to deterministic: %s", rid, exc)
+        brief["role_contract_enforced"] = True
+        brief["contract_validation"] = {
+            "preconditions": precheck,
+            "output": validate_role_contract_output(rid, brief),
+        }
+        return rid, brief
 
     results = await asyncio.gather(*(_build_one(rid) for rid in selected))
     for rid, brief in results:
@@ -255,6 +389,9 @@ def format_expanded_briefs_for_prompt(mission_context: dict[str, Any] | None) ->
             if directives:
                 joined = "; ".join(str(d)[:180] for d in directives[:4])
                 lines.append(f"- {rid}: {joined}")
+            if rid == "AGENT-44-ARCHITECT" and entry.get("dependency_order"):
+                order = " -> ".join(str(c)[:60] for c in (entry.get("dependency_order") or [])[:8])
+                lines.append(f"  * Architecture Dependency Order: {order}")
     if isinstance(pod_e, dict) and pod_e.get("dialects"):
         unsupported = pod_e.get("unsupported_constructs") or []
         lines.append(
@@ -430,6 +567,8 @@ def run_independent_requirement_validation(
     visual_qc_report: dict[str, Any] | None = None,
     previous_validation: dict[str, Any] | None = None,
     behavioural_report: dict[str, Any] | None = None,
+    build_tier: str = "full_v1",
+    enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     """Build AGENT-60-VALIDATOR's digest-bound requirement-to-evidence matrix."""
     digest = compute_artifact_digest(generated_output)
@@ -441,9 +580,18 @@ def run_independent_requirement_validation(
 
     fc = feature_contract if isinstance(feature_contract, dict) else {}
     mc = mission_contract if isinstance(mission_contract, dict) else {}
+    rqc = runtime_qc_report if isinstance(runtime_qc_report, dict) else {}
+    precheck = validate_role_contract_preconditions(
+        "AGENT-60-VALIDATOR",
+        {
+            "feature_contract": fc or mc,
+            "generated_output": generated_output,
+            "runtime_qc_report": rqc,
+        },
+    )
     reqs_clean = _requirements(fc, mc)
     if not reqs_clean:
-        return {
+        empty_report: dict[str, Any] = {
             "schema_version": "requirement_validation_report.v1",
             "mission_id": mission_id,
             "agent_id": "AGENT-60-VALIDATOR",
@@ -459,9 +607,14 @@ def run_independent_requirement_validation(
             "matrix": [],
             "validated_at": datetime.now(UTC).isoformat(),
         }
+        empty_report["role_contract_enforced"] = True
+        empty_report["contract_validation"] = {
+            "preconditions": precheck,
+            "output": validate_role_contract_output("AGENT-60-VALIDATOR", empty_report),
+        }
+        return empty_report
 
     impl_lower, _ = _split_impl_and_test_corpus(generated_output)
-    rqc = runtime_qc_report if isinstance(runtime_qc_report, dict) else {}
     sqc_verdict = str((security_qc_report or {}).get("verdict") or "").upper()
     vqc_verdict = str((visual_qc_report or {}).get("verdict") or "").upper()
 
@@ -489,8 +642,17 @@ def run_independent_requirement_validation(
         )
 
     has_failed = any(row["status"] == "failed" for row in matrix)
-    verdict = "FAIL" if has_failed else ("WARN" if unverified_mandatory else "PASS")
-    return {
+    strict_enforced = (
+        str(build_tier or "").strip().lower() == "enterprise_grade"
+        or bool(enforcement_enabled)
+    )
+    if has_failed or (strict_enforced and bool(unverified_mandatory)):
+        verdict = "FAIL"
+    elif unverified_mandatory:
+        verdict = "WARN"
+    else:
+        verdict = "PASS"
+    report: dict[str, Any] = {
         "schema_version": "requirement_validation_report.v1",
         "mission_id": mission_id,
         "agent_id": "AGENT-60-VALIDATOR",
@@ -499,12 +661,19 @@ def run_independent_requirement_validation(
         "verdict": verdict,
         "passed": verdict == "PASS",
         "blocking": verdict == "FAIL",
+        "strict_enforcement_active": strict_enforced,
         "total_requirements": len(matrix),
         "verified_count": sum(1 for row in matrix if row["status"] == "verified"),
         "unverified_mandatory": unverified_mandatory,
         "matrix": matrix,
         "validated_at": datetime.now(UTC).isoformat(),
     }
+    report["role_contract_enforced"] = True
+    report["contract_validation"] = {
+        "preconditions": precheck,
+        "output": validate_role_contract_output("AGENT-60-VALIDATOR", report),
+    }
+    return report
 
 
 def _report_data_migration(corpus: str, digest: str) -> dict[str, Any]:
@@ -665,8 +834,10 @@ def run_postbuild_verification_roles(
     role_plan: dict[str, Any],
     generated_output: dict[str, Any] | None,
     metadata: dict[str, Any],
+    build_tier: str | None = None,
+    enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
-    """Run selected Phase 1/3/5 post-build verification roles deterministically."""
+    """Run selected Phase 1/3/5 post-build verification roles deterministically with RoleContract checks."""
     selected = {rid for rid in (role_plan.get("selected_roles") or []) if rid in POSTBUILD_ROLE_IDS}
     if not selected:
         return {}
@@ -675,6 +846,14 @@ def run_postbuild_verification_roles(
     corpus = "\n".join(content for _path, content in files)
     docs_pack = _opt_dict(metadata, "documentation_pack") or {}
     gen_paths = docs_pack.get("generated_paths") or []
+    effective_tier = str(build_tier or metadata.get("build_tier") or "full_v1").strip().lower()
+    available_inputs = {
+        "generated_output": generated_output,
+        "feature_contract": _opt_dict(metadata, "feature_contract"),
+        "pod_audit_verdicts": _opt_dict(metadata, "pod_audit_verdicts"),
+        "documentation_pack": docs_pack,
+        "runtime_qc_report": _opt_dict(metadata, "runtime_qc_report"),
+    }
     builders: dict[str, Any] = {
         "AGENT-47-DATA-MIGRATION": lambda: _report_data_migration(corpus, digest),
         "AGENT-49-PERFORMANCE": lambda: _report_performance(corpus, digest),
@@ -696,6 +875,20 @@ def run_postbuild_verification_roles(
             visual_qc_report=_opt_dict(metadata, "visual_qc_report"),
             previous_validation=_opt_dict(metadata, "requirement_validation_report"),
             behavioural_report=_opt_dict(_opt_dict(metadata, "equivalence_report") or {}, "behavioural"),
+            build_tier=effective_tier,
+            enforcement_enabled=enforcement_enabled,
         ),
     }
-    return {rid: builders[rid]() for rid in builders if rid in selected}
+    reports: dict[str, Any] = {}
+    for rid in builders:
+        if rid not in selected:
+            continue
+        doc = builders[rid]()
+        if isinstance(doc, dict) and not doc.get("role_contract_enforced"):
+            doc["role_contract_enforced"] = True
+            doc["contract_validation"] = {
+                "preconditions": validate_role_contract_preconditions(rid, available_inputs),
+                "output": validate_role_contract_output(rid, doc),
+            }
+        reports[rid] = doc
+    return reports

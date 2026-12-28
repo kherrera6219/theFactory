@@ -4,6 +4,8 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -247,7 +249,62 @@ def _pod_key_for_manager(agent_id: str) -> str:
     return pod_map.get(pod_name, pod_name.replace(" ", "") or "pod")
 
 
+def _resolve_data_classification(
+    mission: Any, metadata: dict[str, Any] | None = None
+) -> str:
+    """Resolve effective data classification from metadata, mission, or charter."""
+    meta = metadata if isinstance(metadata, dict) else {}
+    charter = meta.get("mission_charter")
+    charter_dict = charter if isinstance(charter, dict) else {}
+    raw_mission_dc = getattr(mission, "data_classification", None)
+    mission_dc = getattr(raw_mission_dc, "value", raw_mission_dc)
+    for candidate in (
+        meta.get("__data_classification__"),
+        meta.get("data_classification"),
+        mission_dc,
+        charter_dict.get("data_classification"),
+    ):
+        text = str(candidate or "").strip()
+        if text:
+            return text.upper()
+    return "TIER_1_INTERNAL"
+
+
+@contextmanager
+def _data_classification_scope(data_classification: str) -> Iterator[None]:
+    """Bind ``llm_delegation.config.current_data_classification`` when available."""
+    from ..llm_delegation import config as llm_config
+
+    dc_var = getattr(llm_config, "current_data_classification", None)
+    if dc_var is None:
+        yield
+        return
+    token = dc_var.set(str(data_classification or "TIER_1_INTERNAL").strip().upper())
+    try:
+        yield
+    finally:
+        dc_var.reset(token)
+
+
+def _merge_or_update_metadata(
+    storage_mod: Any,
+    settings: Any,
+    mission_id: str,
+    patch: dict[str, Any],
+    full_metadata: dict[str, Any],
+) -> Any:
+    """Use row-locked ``merge_mission_metadata_fields`` when available, else full update."""
+    merger = getattr(storage_mod, "merge_mission_metadata_fields", None)
+    if callable(merger) and patch:
+        return merger(settings, mission_id, patch)
+    updater = getattr(storage_mod, "update_mission_metadata", None)
+    if callable(updater):
+        return updater(settings, mission_id, full_metadata)
+    return None
+
+
 def _mission_context(mission: Any, metadata: dict[str, Any]) -> dict[str, Any]:
+    data_classification = _resolve_data_classification(mission, metadata)
     return {
         "mission_id": mission.mission_id,
         "prompt": mission.prompt,
@@ -255,6 +312,8 @@ def _mission_context(mission: Any, metadata: dict[str, Any]) -> dict[str, Any]:
         "source": metadata.get("source"),
         "routing_version": metadata.get("routing_version"),
         "routing_enforced": metadata.get("routing_enforced"),
+        "data_classification": data_classification,
+        "__data_classification__": data_classification,
     }
 
 

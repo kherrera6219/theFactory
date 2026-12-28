@@ -21,6 +21,8 @@ from .expanded_roles_contracts import (
     ROLE_CONTRACTS,
     _corpus_text,
     detect_legacy_source_dialects,
+    validate_role_contract_output,
+    validate_role_contract_preconditions,
 )
 from .expanded_roles_execution import (
     _iter_output_files,  # noqa: F401  (re-exported for callers/tests)
@@ -229,4 +231,6 @@ __all__ = [
     "run_independent_requirement_validation",
     "run_pod_e_legacy_analysis",
     "run_postbuild_verification_roles",
+    "validate_role_contract_output",
+    "validate_role_contract_preconditions",
 ]

@@ -13,6 +13,9 @@ from ..models import MissionState
 from .base import (
     RUNTIME_PHASES,
     _chain_event_exists,
+    _data_classification_scope,
+    _merge_or_update_metadata,
+    _resolve_data_classification,
     _setting_bool,
 )
 from .phases_build import (
@@ -538,7 +541,17 @@ async def _assess_deploy_readiness(settings: Any, mission: Any, mission_id: str)
             },
         )
     await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata, settings, mission_id, deploy_meta
+        _merge_or_update_metadata,
+        _pkg().storage,
+        settings,
+        mission_id,
+        {
+            "deploy_readiness": deploy_readiness,
+            "chain_trace": deploy_meta.get("chain_trace"),
+            "last_chain_event_type": deploy_meta.get("last_chain_event_type"),
+            "last_chain_event_at": deploy_meta.get("last_chain_event_at"),
+        },
+        deploy_meta,
     )
     if not deploy_readiness.get("ready", True):
         LOGGER.info(
@@ -814,20 +827,22 @@ async def advance_mission_lifecycle_v2(
         mission = await asyncio.to_thread(_pkg().storage.fetch_mission, settings, mission_id)
         if mission is None:
             return
-        for expected_state, new_state, event_type in _pending_v2_transitions(mission.state):
-            if not await _run_v2_transition_step(
-                app=app,
-                settings=settings,
-                validator=validator,
-                emit_state_event_fn=emit_state_event_fn,
-                mission_id=mission_id,
-                completion_check_fn=completion_check_fn,
-                stage_preparers=stage_preparers,
-                expected_state=expected_state,
-                new_state=new_state,
-                event_type=event_type,
-            ):
-                return
+        dc = _resolve_data_classification(mission, getattr(mission, "metadata", None))
+        with _data_classification_scope(dc):
+            for expected_state, new_state, event_type in _pending_v2_transitions(mission.state):
+                if not await _run_v2_transition_step(
+                    app=app,
+                    settings=settings,
+                    validator=validator,
+                    emit_state_event_fn=emit_state_event_fn,
+                    mission_id=mission_id,
+                    completion_check_fn=completion_check_fn,
+                    stage_preparers=stage_preparers,
+                    expected_state=expected_state,
+                    new_state=new_state,
+                    event_type=event_type,
+                ):
+                    return
     finally:
         _llm_current_mission_id.reset(_t1)
         _llm_current_settings.reset(_t2)

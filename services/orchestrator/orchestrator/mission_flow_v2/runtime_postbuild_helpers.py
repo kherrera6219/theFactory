@@ -14,8 +14,11 @@ from ..dependency_absorption import (
 from ..mission_flow import append_chain_event, with_chain_defaults
 from .base import (
     _chain_event_exists,
+    _data_classification_scope,
     _extension_for_language,
+    _merge_or_update_metadata,
     _record_artifact,
+    _resolve_data_classification,
     _setting_bool,
 )
 from .runtime_qc_helpers import _mark_operator_decisions_consumed
@@ -241,14 +244,20 @@ def _apply_validator_postbuild_report(
     val_report: dict[str, Any],
     build_tier: str,
 ) -> bool:
+    strict_enforced = bool(
+        str(build_tier or "").strip().lower() == "enterprise_grade"
+        or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
+    )
+    unverified_mandatory = val_report.get("unverified_mandatory") or []
+    if strict_enforced and unverified_mandatory:
+        val_report["verdict"] = "FAIL"
+        val_report["passed"] = False
+        val_report["blocking"] = True
     metadata["requirement_validation_report"] = val_report
     val_verdict = str(val_report.get("verdict") or "WARN").upper()
     validation_blocked = bool(
         (val_report.get("blocking") is True or val_verdict == "FAIL")
-        and (
-            build_tier == "enterprise_grade"
-            or _setting_bool(settings, "requirement_validation_enforcement_enabled", False)
-        )
+        and strict_enforced
     )
     val_report["blocking"] = validation_blocked
     metadata["requirement_validation_blocked"] = validation_blocked
@@ -430,6 +439,10 @@ async def _run_postbuild_expanded_roles(
         role_plan=expanded_plan,
         generated_output=generated_output if isinstance(generated_output, dict) else None,
         metadata=metadata,
+        build_tier=build_tier,
+        enforcement_enabled=_setting_bool(
+            settings, "requirement_validation_enforcement_enabled", False
+        ),
     )
     if not post_reports:
         return updated, False
@@ -507,16 +520,17 @@ async def _build_and_persist_qc_escalation(
     try:
         esc_tok = current_phase_category.set("qc_escalation")
         try:
-            escalation = await escalation_fn(
-                mission_id=mission.mission_id,
-                gate=escalation_gate,
-                dossier=escalation_dossier,
-                research=metadata.get("runtime_qc_research")
-                if isinstance(metadata.get("runtime_qc_research"), dict)
-                else None,
-                feature_contract=feature,
-                attempts_run=int(execution.get("repair_attempts") or 0),
-            )
+            with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+                escalation = await escalation_fn(
+                    mission_id=mission.mission_id,
+                    gate=escalation_gate,
+                    dossier=escalation_dossier,
+                    research=metadata.get("runtime_qc_research")
+                    if isinstance(metadata.get("runtime_qc_research"), dict)
+                    else None,
+                    feature_contract=feature,
+                    attempts_run=int(execution.get("repair_attempts") or 0),
+                )
         finally:
             current_phase_category.reset(esc_tok)
     except Exception as exc:
@@ -526,9 +540,14 @@ async def _build_and_persist_qc_escalation(
         metadata["qc_blocker_resolution"] = escalation
         _mark_operator_decisions_consumed(metadata)
         updated = await asyncio.to_thread(
-            rt._pkg().storage.update_mission_metadata,
+            _merge_or_update_metadata,
+            rt._pkg().storage,
             settings,
             mission.mission_id,
+            {
+                "qc_blocker_resolution": escalation,
+                "qc_operator_decisions": metadata.get("qc_operator_decisions"),
+            },
             metadata,
         ) or updated
     return updated

@@ -37,8 +37,10 @@ from ..security_compliance import (
 )
 from .base import (
     _chain_event_exists,
+    _data_classification_scope,
     _mission_context,
     _record_artifact,
+    _resolve_data_classification,
     _setting_bool,
 )
 from .delivery_artifacts import (  # noqa: F401
@@ -135,23 +137,24 @@ async def _prepare_delivery_summary(
         mission.mission_id,
         50,
     )
-    delivery_summary = await _pkg().generate_pm_delivery_summary(
-        mission_context=mission_context,
-        generated_output=generated_output,
-        build_artifacts=build_artifacts,
-        feature_contract=metadata.get("feature_contract") or {},
-        mission_contract=mission_contract,
-        runtime_qc_report=(
-            metadata.get("runtime_qc_report")
-            if isinstance(metadata.get("runtime_qc_report"), dict)
-            else None
-        ),
-        preservation_report=(
-            metadata.get("preservation_report")
-            if isinstance(metadata.get("preservation_report"), dict)
-            else None
-        ),
-    )
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        delivery_summary = await _pkg().generate_pm_delivery_summary(
+            mission_context=mission_context,
+            generated_output=generated_output,
+            build_artifacts=build_artifacts,
+            feature_contract=metadata.get("feature_contract") or {},
+            mission_contract=mission_contract,
+            runtime_qc_report=(
+                metadata.get("runtime_qc_report")
+                if isinstance(metadata.get("runtime_qc_report"), dict)
+                else None
+            ),
+            preservation_report=(
+                metadata.get("preservation_report")
+                if isinstance(metadata.get("preservation_report"), dict)
+                else None
+            ),
+        )
     is_degraded = (
         bool(metadata.get("generation_degraded"))
         or str((generated_output or {}).get("source") or "").strip().lower() == "fallback"
@@ -193,18 +196,19 @@ async def _prepare_delivery_summary(
         output_mode=output_mode,
         language=language,
     )
-    await _run_concurrent_delivery_analyses(
-        app=app,
-        mission=mission,
-        metadata=metadata,
-        mission_context=mission_context,
-        generated_output=generated_output,
-        mission_contract=mission_contract,
-        delivery_summary=delivery_summary,
-        build_tier=build_tier,
-        license_scan=license_scan,
-        boundary_vectors=boundary_vectors,
-    )
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        await _run_concurrent_delivery_analyses(
+            app=app,
+            mission=mission,
+            metadata=metadata,
+            mission_context=mission_context,
+            generated_output=generated_output,
+            mission_contract=mission_contract,
+            delivery_summary=delivery_summary,
+            build_tier=build_tier,
+            license_scan=license_scan,
+            boundary_vectors=boundary_vectors,
+        )
     await _record_delivery_cost_and_clarification(
         app=app,
         settings=settings,

@@ -474,6 +474,14 @@ async def generate_visual_design_brief(
                 query=f"ux design visual {prompt[:160]}",
                 categories=["qc_repair_lesson", "documentation"],
             )
+            if kl_context:
+                from .tools_types import wrap_untrusted_content
+
+                kl_context = wrap_untrusted_content(
+                    kl_context[:4000],
+                    source="knowledge_lake",
+                    kind="knowledge_context",
+                )
         llm_prompt = (
             (f"Knowledge Lake context:\n{kl_context}\n\n" if kl_context else "")
             + "You are AGENT-42-DESIGNER, Principal UI/UX, User Journey, Graphics & Visual QC Lead.\n"

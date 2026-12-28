@@ -34,6 +34,7 @@ _TRACEBACK_RE = re.compile(
 
 _PY_ENTRYPOINTS = ("main.py", "cli.py", "app.py", "src/main.py", "src/cli.py", "__main__.py")
 _NODE_ENTRYPOINTS = ("index.js", "cli.js", "src/index.js", "bin/cli.js")
+_TS_ENTRYPOINTS = ("index.ts", "cli.ts", "main.ts", "src/index.ts", "src/cli.ts", "src/main.ts", "bin/cli.ts")
 
 
 def _extract_files_map(generated_output: dict[str, Any] | None) -> dict[str, str]:
@@ -69,8 +70,7 @@ def _detect_python_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] |
             cmd = (
                 f"python3 -m py_compile {quoted} && "
                 f"(if grep -qE 'argparse|click|typer|__main__' {quoted}; then "
-                f"timeout 10 python3 {quoted} --help >/dev/null 2>&1 || "
-                f"python3 -c \"import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())\" {quoted}; "
+                f"timeout 10 python3 {quoted} --help; "
                 f"fi)"
             )
             return entry, cmd
@@ -83,6 +83,18 @@ def _detect_node_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | N
             entry = norm_to_orig[cand]
             return entry, f"node --check {shlex.quote(entry)}"
     return None
+
+
+def _detect_typescript_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
+    for cand in _TS_ENTRYPOINTS:
+        if cand in norm_to_orig:
+            entry = norm_to_orig[cand]
+            cmd = (
+                "/node_modules/.bin/tsc --noEmit --target es2022 --module esnext "
+                f"--moduleResolution bundler --skipLibCheck {shlex.quote(entry)}"
+            )
+            return entry, cmd
+    return _detect_node_entrypoint(norm_to_orig)
 
 
 def _detect_go_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] | None:
@@ -112,8 +124,8 @@ def detect_non_ui_entrypoint(files: dict[str, str], language: str) -> tuple[str,
         "py": _detect_python_entrypoint,
         "javascript": _detect_node_entrypoint,
         "js": _detect_node_entrypoint,
-        "typescript": _detect_node_entrypoint,
-        "ts": _detect_node_entrypoint,
+        "typescript": _detect_typescript_entrypoint,
+        "ts": _detect_typescript_entrypoint,
         "go": _detect_go_entrypoint,
         "golang": _detect_go_entrypoint,
         "rust": _detect_rust_entrypoint,
@@ -123,16 +135,23 @@ def detect_non_ui_entrypoint(files: dict[str, str], language: str) -> tuple[str,
     return detector(norm_to_orig) if detector is not None else None
 
 
+def _rust_sandbox_image() -> str:
+    from .rqca_agent import _LANGUAGE_RUNTIMES
+
+    runtime = _LANGUAGE_RUNTIMES.get("rust") or {}
+    return str(runtime.get("base_image") or "rust:1.78-slim-bookworm")
+
+
 def _resolve_sandbox_image(language: str, settings: Any) -> str:
     lang = str(language or "").strip().lower()
     if lang in {"python", "py"}:
-        return str(getattr(settings, "sandbox_python_image", "") or "thefactory/sandbox-python:1")
+        return str(getattr(settings, "sandbox_python_image", "") or "thefactory/sandbox-test-python:1")
     if lang in {"javascript", "js", "typescript", "ts"}:
-        return str(getattr(settings, "sandbox_node_image", "") or "thefactory/sandbox-node:1")
+        return str(getattr(settings, "sandbox_node_image", "") or "thefactory/sandbox-test-node:1")
     if lang in {"go", "golang"}:
-        return str(getattr(settings, "sandbox_go_image", "") or "thefactory/sandbox-go:1")
+        return str(getattr(settings, "sandbox_go_image", "") or "thefactory/sandbox-test-go:1")
     if lang in {"rust", "rs"}:
-        return str(getattr(settings, "sandbox_rust_image", "") or "thefactory/sandbox-rust:1")
+        return str(getattr(settings, "sandbox_rust_image", "") or _rust_sandbox_image())
     return ""
 
 

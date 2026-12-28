@@ -239,9 +239,21 @@ def _append_slice_event(
         )
 
 
-def _persist_metadata_sync(storage_module: Any, settings: Any, mission_id: str, meta: dict[str, Any]) -> None:
+def _persist_metadata_sync(
+    storage_module: Any,
+    settings: Any,
+    mission_id: str,
+    meta: dict[str, Any],
+    partial_keys: tuple[str, ...] | None = None,
+) -> None:
     if storage_module is None or settings is None:
         return
+    merger = getattr(storage_module, "merge_mission_metadata_fields", None)
+    if callable(merger) and partial_keys:
+        patch = {k: meta[k] for k in partial_keys if k in meta}
+        if patch:
+            merger(settings, mission_id, patch)
+            return
     updater = getattr(storage_module, "update_mission_metadata", None)
     if callable(updater):
         updater(settings, mission_id, meta)

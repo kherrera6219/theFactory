@@ -325,6 +325,14 @@ async def generate_security_architecture_spec(
                 query=f"security crypto {prompt[:160]}",
                 categories=["security_spec", "qc_repair_lesson", "standards"],
             )
+            if kl_context:
+                from .tools_types import wrap_untrusted_content
+
+                kl_context = wrap_untrusted_content(
+                    kl_context[:4000],
+                    source="knowledge_lake",
+                    kind="knowledge_context",
+                )
         llm_prompt = (
             (f"Knowledge Lake security lessons:\n{kl_context}\n\n" if kl_context else "")
             + "You are AGENT-05-SECURITY, Principal Security & Cryptography Architect.\n"
@@ -474,12 +482,16 @@ def _resolve_security_verdict(
     findings: list[dict[str, str]],
     llm_unsafe: bool,
     llm_review_status: str,
+    *,
+    enforcement_enabled: bool = False,
 ) -> tuple[str, int]:
     high_critical = sum(
         1 for f in findings if str(f.get("severity")).upper() in {"HIGH", "CRITICAL"}
     )
     has_medium = any(str(f.get("severity")).upper() == "MEDIUM" for f in findings)
     if high_critical > 0 or llm_unsafe:
+        return "FAIL", high_critical
+    if llm_review_status == "ERROR" and enforcement_enabled:
         return "FAIL", high_critical
     if has_medium or llm_review_status == "ERROR":
         return "WARN", high_critical
@@ -535,6 +547,7 @@ async def run_security_qc_audit(
     standards_dossier: dict[str, Any] | None = None,
     mission_context: dict[str, Any] | None = None,
     mission_contract: dict[str, Any] | None = None,
+    enforcement_enabled: bool = False,
 ) -> dict[str, Any]:
     """Run static crypto/security checks + AGENT-05-SECURITY review."""
     static_res = static_security_crypto_audit(
@@ -564,7 +577,10 @@ async def run_security_qc_audit(
     ]
     llm_unsafe = _merge_llm_security_findings(llm_analysis, findings, remediation_actions)
     verdict, high_critical = _resolve_security_verdict(
-        findings, llm_unsafe, llm_review_status
+        findings,
+        llm_unsafe,
+        llm_review_status,
+        enforcement_enabled=enforcement_enabled,
     )
 
     if llm_review_status == "OK":
@@ -581,7 +597,7 @@ async def run_security_qc_audit(
         "source": source,
         "verdict": verdict,
         "passed": verdict != "FAIL",
-        "needs_security_repair": verdict == "FAIL",
+        "needs_security_repair": bool(high_critical > 0 or llm_unsafe),
         "high_critical_count": high_critical,
         "findings": findings[:25],
         "remediation_actions": remediation_actions[:10],
