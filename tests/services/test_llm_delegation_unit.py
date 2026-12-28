@@ -1229,6 +1229,8 @@ def test_call_with_recommendation_skips_cross_provider_fallback_when_pinned(monk
     # different fallback provider — this prevents doomed calls to a misconfigured
     # secondary (e.g. gemini-mode -> OpenAI gpt-5.5) and the resulting breaker storm.
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(llm_delegation, "OPENAI_API_KEY", "")
     llm_delegation.reset_circuit_breakers()
     calls: list[str] = []
 

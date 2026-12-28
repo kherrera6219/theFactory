@@ -244,3 +244,115 @@ def test_prod_hmac_requirement_routing_bound_mac_and_schema_version_allowlist(
             json=tampered,
         )
         assert bad_resp.status_code == 401
+
+
+def test_mcp_server_helper_edge_cases_for_100pct_coverage(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from protocol_bus import mcp_server as mcp
+
+    # _close_redis_client: sync close and async close fallbacks
+    closed: list[str] = []
+
+    class _SyncClose:
+        def close(self) -> None:
+            closed.append("sync")
+
+    class _AsyncClose:
+        async def close(self) -> None:
+            closed.append("async")
+
+    asyncio.run(mcp._close_redis_client(_SyncClose()))
+    asyncio.run(mcp._close_redis_client(_AsyncClose()))
+    assert closed == ["sync", "async"]
+
+    # _get_or_reconnect_redis: close raises + redis module is None
+    class _BrokenRedis:
+        async def ping(self) -> bool:
+            raise RuntimeError("down")
+
+        async def aclose(self) -> None:
+            raise RuntimeError("close failed")
+
+    fake_app = SimpleNamespace(state=SimpleNamespace(redis=_BrokenRedis(), redis_ready=False))
+    monkeypatch.setattr(mcp, "redis", None)
+    assert asyncio.run(mcp._get_or_reconnect_redis(fake_app)) is None
+
+    # _read_bounded_body: invalid Content-Length, empty stream chunk, non-stream body ok & over-limit
+    bad_cl_req = SimpleNamespace(headers={"content-length": "not-an-int"})
+    with pytest.raises(HTTPException) as exc_cl:
+        asyncio.run(mcp._read_bounded_body(bad_cl_req, 100))
+    assert exc_cl.value.status_code == 400
+
+    async def _empty_and_data():
+        yield b""
+        yield b"ok"
+
+    stream_req = SimpleNamespace(headers={}, stream=_empty_and_data)
+    assert asyncio.run(mcp._read_bounded_body(stream_req, 100)) == b"ok"
+
+    async def _stream_too_big():
+        yield b"x" * 150
+
+    with pytest.raises(HTTPException) as exc_stream_big:
+        asyncio.run(mcp._read_bounded_body(SimpleNamespace(headers={}, stream=_stream_too_big), 100))
+    assert exc_stream_big.value.status_code == 413
+
+    async def _body_ok() -> bytes:
+        return b"abc"
+
+    async def _body_big() -> bytes:
+        return b"x" * 200
+
+    assert asyncio.run(mcp._read_bounded_body(SimpleNamespace(headers={}, body=_body_ok), 100)) == b"abc"
+    with pytest.raises(HTTPException) as exc_big:
+        asyncio.run(mcp._read_bounded_body(SimpleNamespace(headers={}, body=_body_big), 100))
+    assert exc_big.value.status_code == 413
+
+    # _parse_send_request > MAX_MESSAGE_BYTES
+    with pytest.raises(HTTPException) as exc_parse:
+        mcp._parse_send_request(b"x" * (mcp.MAX_MESSAGE_BYTES + 1))
+    assert exc_parse.value.status_code == 413
+
+    # _canonical_recipient_for_hmac
+    assert mcp._canonical_recipient_for_hmac(None) is None
+    assert mcp._canonical_recipient_for_hmac(["b", "a", " "]) == "a,b"
+    assert mcp._canonical_recipient_for_hmac(" agent-1 ") == "agent-1"
+
+    # _cleanup_replay_and_dedup: no delete attr + delete raises
+    asyncio.run(mcp._cleanup_replay_and_dedup(SimpleNamespace(), "cid-1"))
+
+    class _FailDelete:
+        async def delete(self, _key: str) -> int:
+            raise RuntimeError("redis err")
+
+    asyncio.run(mcp._cleanup_replay_and_dedup(_FailDelete(), "cid-2"))
+
+    # _publish_to_channels: publish failure + DLQ write failure
+    class _FailPublishAndDlq:
+        async def xadd(self, *_args: Any, **_kwargs: Any) -> str:
+            raise RuntimeError("xadd fail")
+
+    payload = mcp.SendMessageRequest(
+        protocol="delta",
+        sender="AGENT-02-CEO",
+        recipient="AGENT-03-BROKER",
+        payload={"k": "v"},
+    )
+    with pytest.raises(HTTPException) as exc_pub:
+        asyncio.run(
+            mcp._publish_message(
+                _FailPublishAndDlq(),
+                ["protocol:delta:AGENT-03-BROKER"],
+                "{}",
+                payload,
+                {"k": "v"},
+                {"protocol": "delta"},
+                use_pipeline=False,
+                correlation_id="",
+            )
+        )
+    assert exc_pub.value.status_code == 503
+

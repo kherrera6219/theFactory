@@ -1352,3 +1352,47 @@ def test_protocol_bus_consumer_cursor_advance_and_poison_dlq() -> None:
     assert consumer._reclaim_cursors["protocol:delta:broadcast"] == "10-0"
     assert acked == ["10-0"]
     assert len(dlq_entries) == 1
+
+
+def test_sandbox_runner_timestamp_parsing_reaper_loop_and_lifespan(monkeypatch) -> None:
+    from orchestrator import sandbox_runner
+
+    assert sandbox_runner._parse_docker_created_at("") is None
+    assert sandbox_runner._parse_docker_created_at("2026-12-27T21:40:00Z") is not None
+    assert sandbox_runner._parse_docker_created_at("2026-12-27T21:40:00") is not None
+    assert sandbox_runner._parse_docker_created_at("2026-12-27 21:40:00 +0000 UTC") is not None
+    assert sandbox_runner._parse_docker_created_at("2026-12-27 21:40:00") is not None
+    assert sandbox_runner._parse_docker_created_at("not-a-timestamp") is None
+    assert sandbox_runner._parse_docker_created_at("bad date with three parts") is None
+
+    # Exercise _orphan_reaper_loop exception handling + cancellation
+    orig_sleep = asyncio.sleep
+    calls = 0
+
+    async def _fake_sleep(_s: float) -> None:
+        nonlocal calls
+        calls += 1
+        if calls >= 2:
+            raise asyncio.CancelledError
+
+    async def _boom() -> int:
+        raise RuntimeError("docker unavailable")
+
+    monkeypatch.setattr(sandbox_runner.asyncio, "sleep", _fake_sleep)
+    monkeypatch.setattr(sandbox_runner, "reap_orphan_sandbox_containers", _boom)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(sandbox_runner._orphan_reaper_loop())
+
+    # Exercise _lifespan with reaper enabled
+    async def _run_lifespan() -> None:
+        monkeypatch.setenv("SANDBOX_ORPHAN_REAPER_ENABLED", "true")
+
+        async def _slow_sleep(_s: float) -> None:
+            await orig_sleep(10.0)
+
+        monkeypatch.setattr(sandbox_runner.asyncio, "sleep", _slow_sleep)
+        async with sandbox_runner._lifespan(sandbox_runner.app):
+            await orig_sleep(0)
+
+    asyncio.run(_run_lifespan())
+

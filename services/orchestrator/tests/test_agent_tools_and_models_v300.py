@@ -377,3 +377,28 @@ def test_tools_hardening_roles_schemas_egress_mcp_and_harness_fallback(
     assert slow_res.status == "budget_exhausted"
     assert "max_wall_seconds" in str(slow_res.budget_reason)
     _ = monkeypatch, SimpleNamespace, ToolCall
+
+
+def test_agent_integrations_fallback_and_tier_edges(monkeypatch) -> None:
+    from orchestrator import agent_integrations
+
+    # Cover anthropic fallback branch & local/existing fallback early returns
+    assert agent_integrations.claude_tiered_model_for_agent("AGENT-UNKNOWN-99") == "claude-opus-5-5"
+    assert agent_integrations.tiered_model_for_agent("anthropic", "AGENT-UNKNOWN-99") == "claude-opus-5-5"
+
+    # Cover _parse_vault_agent_routes non-dict JSON & invalid JSON
+    assert agent_integrations._parse_vault_agent_routes({"agent_routes_json": "[1, 2]"}) == {}
+    assert agent_integrations._parse_vault_agent_routes({"agent_routes_json": "{bad"}) == {}
+
+    # Cover _attach_cross_provider_fallback early returns
+    monkeypatch.setenv("LOCAL_ONLY_LLM_ENFORCED", "true")
+    rec_local = {"provider": "gemini", "model": "gemini-4-neon"}
+    assert agent_integrations._attach_cross_provider_fallback(rec_local, "AGENT-14-PYTHON", {"openai_api_key": "k"}) is rec_local
+    monkeypatch.delenv("LOCAL_ONLY_LLM_ENFORCED", raising=False)
+
+    rec_ollama = {"provider": "ollama", "model": "llama3"}
+    assert agent_integrations._attach_cross_provider_fallback(rec_ollama, "AGENT-14-PYTHON", {"openai_api_key": "k"}) is rec_ollama
+
+    rec_existing = {"provider": "gemini", "model": "gemini-4-neon", "fallback_provider": "openai", "fallback_model": "gpt-6.2-sol"}
+    assert agent_integrations._attach_cross_provider_fallback(rec_existing, "AGENT-14-PYTHON", {"anthropic_api_key": "k"}) is rec_existing
+
