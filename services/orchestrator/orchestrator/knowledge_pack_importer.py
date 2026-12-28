@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -445,6 +446,28 @@ def _find_excluded_unlisted(pack_path: Path, listed_norm_paths: set[str]) -> lis
     return sorted(excluded)
 
 
+def _check_review_due_freshness(pack_id: str, editorial: dict[str, str]) -> tuple[bool, list[str]]:
+    """Warn when a pack's ``editorial.review_due`` date is in the past."""
+    from datetime import UTC, date, datetime
+
+    raw_due = str(editorial.get("review_due") or "").strip()
+    if not raw_due:
+        return False, []
+    try:
+        due_date = date.fromisoformat(raw_due[:10])
+    except ValueError:
+        return False, [f"Invalid review_due date format: {raw_due!r}"]
+    today = datetime.now(UTC).date()
+    if due_date < today:
+        warning = (
+            f"Knowledge pack '{pack_id}' review_due ({due_date.isoformat()}) "
+            f"is past due (today={today.isoformat()})"
+        )
+        logging.getLogger(__name__).warning("%s", warning)
+        return True, [warning]
+    return False, []
+
+
 def preview_pack(
     pack_dir: str | Path,
     *,
@@ -500,6 +523,7 @@ def preview_pack(
         "review_due": str(manifest.get("review_due") or "").strip(),
         "declared_status": release_status,
     }
+    review_overdue, freshness_warnings = _check_review_due_freshness(pack_id, editorial)
     valid = not errors
     candidate_digest = (
         _compute_candidate_digest(pack_id=pack_id, version=version, editorial=editorial, documents=documents)
@@ -512,6 +536,8 @@ def preview_pack(
         "release_status": release_status,
         "approved": False,
         "editorial": editorial,
+        "review_overdue": review_overdue,
+        "freshness_warnings": freshness_warnings,
         "candidate_digest": candidate_digest,
         "base_generation": int(base_generation),
         "eligible_count": len(documents),

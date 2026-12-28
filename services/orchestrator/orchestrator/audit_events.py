@@ -15,6 +15,8 @@ from .settings import Settings
 from .tracing import current_span_id, current_trace_id
 
 LOGGER = logging.getLogger(__name__)
+_AUDIT_VERIFY_BATCH_SIZE = 2000
+_CHAIN_PRUNE_ANCHOR_EVENT = "CHAIN_PRUNE_ANCHOR"
 
 
 def _is_regulated_mission(mission: MissionRecord) -> bool:
@@ -30,11 +32,40 @@ def _is_regulated_mission(mission: MissionRecord) -> bool:
     return False
 
 
+def _verify_anchor_event_row(
+    event: dict[str, Any],
+    expected_prev: str | None,
+) -> dict[str, Any] | None:
+    """Validate a ``CHAIN_PRUNE_ANCHOR`` checkpoint row."""
+    anchor_digest = str(event.get("event_digest_sha256") or "").strip()
+    if not anchor_digest:
+        return {
+            "event_id": event["event_id"],
+            "project_id": event["project_id"],
+            "reason": "invalid_prune_anchor",
+            "expected_prev_digest": expected_prev,
+            "stored_prev_digest": event.get("prev_event_digest_sha256"),
+        }
+    stored_prev = event.get("prev_event_digest_sha256")
+    if expected_prev is not None and stored_prev is not None and stored_prev != expected_prev:
+        return {
+            "event_id": event["event_id"],
+            "project_id": event["project_id"],
+            "reason": "prev_digest_mismatch",
+            "expected_prev_digest": expected_prev,
+            "stored_prev_digest": stored_prev,
+        }
+    return None
+
+
 def _verify_single_event_row(
     event: dict[str, Any],
     expected_prev: str | None,
 ) -> dict[str, Any] | None:
     """Validate one event's chain link and SHA-256 digest; return anomaly dict or None."""
+    if str(event.get("event_type") or "") == _CHAIN_PRUNE_ANCHOR_EVENT:
+        return _verify_anchor_event_row(event, expected_prev)
+
     stored_prev = event.get("prev_event_digest_sha256")
     if stored_prev != expected_prev:
         return {
@@ -91,11 +122,27 @@ def _verify_single_event_row(
     return None
 
 
+def _iter_cursor_rows(cur: Any, *, batch_size: int = _AUDIT_VERIFY_BATCH_SIZE) -> Any:
+    """Stream rows in bounded batches when cursor supports ``fetchmany``."""
+    fetchmany = getattr(cur, "fetchmany", None)
+    if callable(fetchmany):
+        while True:
+            batch = fetchmany(batch_size)
+            if not batch:
+                break
+            yield from batch
+        return
+    rows = cur.fetchall() or []
+    yield from rows
+
+
 def verify_audit_chain(
     settings: Settings,
     project_id: str | None = None,
+    *,
+    batch_size: int = _AUDIT_VERIFY_BATCH_SIZE,
 ) -> dict[str, Any]:
-    """Recompute SHA-256 hash chains across ``agent_action_events``."""
+    """Recompute SHA-256 hash chains across ``agent_action_events`` in bounded batches."""
     _ = settings
     columns = (
         "event_id, project_id, mission_id, agent_id, service_name, event_type, "
@@ -104,6 +151,11 @@ def verify_audit_chain(
         "payload_summary_json, content_sha256, blob_ref, "
         "prev_event_digest_sha256, event_digest_sha256, created_at"
     )
+    last_digest_by_project: dict[str, str | None] = {}
+    broken_events: list[dict[str, Any]] = []
+    checked_count = 0
+    safe_batch = max(1, int(batch_size or _AUDIT_VERIFY_BATCH_SIZE))
+
     with storage.get_connection() as conn:
         with conn.cursor() as cur:
             if project_id:
@@ -118,20 +170,15 @@ def verify_audit_chain(
                     f"SELECT {columns} FROM agent_action_events "  # noqa: S608  # nosec B608
                     "ORDER BY project_id ASC, created_at ASC, event_id ASC"
                 )
-            rows = cur.fetchall() or []
-
-    last_digest_by_project: dict[str, str | None] = {}
-    broken_events: list[dict[str, Any]] = []
-    checked_count = 0
-    for row in rows:
-        event = storage_agents._row_to_agent_action_event(row)
-        pid = event["project_id"]
-        expected_prev = last_digest_by_project.get(pid)
-        issue = _verify_single_event_row(event, expected_prev)
-        if issue is not None:
-            broken_events.append(issue)
-        last_digest_by_project[pid] = str(event["event_digest_sha256"])
-        checked_count += 1
+            for row in _iter_cursor_rows(cur, batch_size=safe_batch):
+                event = storage_agents._row_to_agent_action_event(row)
+                pid = event["project_id"]
+                expected_prev = last_digest_by_project.get(pid)
+                issue = _verify_single_event_row(event, expected_prev)
+                if issue is not None:
+                    broken_events.append(issue)
+                last_digest_by_project[pid] = str(event["event_digest_sha256"])
+                checked_count += 1
 
     return {
         "valid": len(broken_events) == 0,
@@ -264,18 +311,34 @@ async def record_support_agent_action(
 ) -> dict[str, Any] | None:
     """Persist a Support Ring action into digest-chained ``agent_action_events``.
 
-    Unit-test safe: returns ``None`` cleanly when ``app`` / ``settings`` is
-    absent or PostgreSQL is unreachable, never breaking mission execution.
+    Fails closed (re-raises) for ``TIER_3_REGULATED`` missions. For
+    non-regulated missions, returns ``None`` cleanly when ``app`` / ``settings``
+    is absent or PostgreSQL is unreachable so non-regulated builds continue.
     """
     state = getattr(app, "state", None)
     settings = getattr(state, "settings", None)
     if app is None or settings is None:
         return None
+    resolved_mission = mission
+    if resolved_mission is None:
+        try:
+            resolved_mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug(
+                "support agent audit mission lookup skipped (%s/%s for %s): %s",
+                agent_id,
+                event_type,
+                mission_id,
+                type(exc).__name__,
+            )
+            return None
+    if resolved_mission is None:
+        return None
     try:
         return await record_audit_event(
             app,
             mission_id=mission_id,
-            mission=mission,
+            mission=resolved_mission,
             agent_id=agent_id,
             service_name="orchestrator",
             event_type=event_type,
@@ -285,6 +348,8 @@ async def record_support_agent_action(
             payload_summary=payload_summary or {},
         )
     except Exception as exc:  # noqa: BLE001
+        if _is_regulated_mission(resolved_mission):
+            raise
         LOGGER.debug(
             "support agent audit event skipped (%s/%s for %s): %s",
             agent_id,

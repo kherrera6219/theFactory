@@ -15,170 +15,16 @@ Implements Build Step 4 of ``knowledge/INGESTION_DESIGN.md`` (``KL-09``, ``KL-14
 from __future__ import annotations
 
 import logging
-import threading
-import time
-from collections import OrderedDict
+import time  # noqa: F401 - re-exported for clock monkeypatching in tests
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from .knowledge_lake import reciprocal_rank_fusion
+from .knowledge_pack_caches import EmbeddingReuseCache, ScopedResultCache
 from .knowledge_pack_service import KnowledgePackService, KnowledgePackStore
 
 LOGGER = logging.getLogger(__name__)
-
-
-@dataclass
-class EmbeddingReuseCache:
-    """Thread-safe bounded LRU+TTL cache preventing duplicate paid embedding calls."""
-
-    maxsize: int = 1024
-    ttl_seconds: float = 3600.0
-    _vectors: OrderedDict[tuple[str, str, str, str, str], tuple[float, list[float]]] = field(
-        default_factory=OrderedDict
-    )
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    hits: int = 0
-    misses: int = 0
-
-    @staticmethod
-    def key_for(
-        *,
-        scope: str,
-        owner: str,
-        normalized_sha256: str,
-        provider: str,
-        model: str,
-    ) -> tuple[str, str, str, str, str]:
-        return (
-            str(scope or "organization"),
-            str(owner or "default"),
-            str(normalized_sha256 or ""),
-            str(provider or "none"),
-            str(model or "default"),
-        )
-
-    def _evict_expired(self, now: float) -> None:
-        if self.ttl_seconds <= 0:
-            self._vectors.clear()
-            return
-        cutoff = now - self.ttl_seconds
-        expired = [k for k, (ts, _vec) in self._vectors.items() if ts <= cutoff]
-        for key in expired:
-            self._vectors.pop(key, None)
-
-    def get(self, key: tuple[str, str, str, str, str]) -> list[float] | None:
-        now = time.monotonic()
-        with self._lock:
-            entry = self._vectors.get(key)
-            if entry is None:
-                self.misses += 1
-                return None
-            ts, vec = entry
-            if self.ttl_seconds <= 0 or (now - ts) >= self.ttl_seconds:
-                self._vectors.pop(key, None)
-                self.misses += 1
-                return None
-            self._vectors.move_to_end(key)
-            self.hits += 1
-            return list(vec)
-
-    def put(self, key: tuple[str, str, str, str, str], vector: list[float]) -> None:
-        now = time.monotonic()
-        with self._lock:
-            self._evict_expired(now)
-            if self.maxsize <= 0:
-                self._vectors.clear()
-                return
-            self._vectors[key] = (now, list(vector))
-            self._vectors.move_to_end(key)
-            while len(self._vectors) > self.maxsize:
-                self._vectors.popitem(last=False)
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._vectors)
-
-    @staticmethod
-    def format_key(key: tuple[str, str, str, str, str]) -> str:
-        return "|".join(key)
-
-
-@dataclass
-class ScopedResultCache:
-    """Bounded LRU+TTL cache of ranked logical doc IDs keyed by auth epoch and scope."""
-
-    maxsize: int = 1024
-    ttl_seconds: float = 3600.0
-    _entries: OrderedDict[tuple[Any, ...], tuple[float, int, list[str]]] = field(
-        default_factory=OrderedDict
-    )
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    @staticmethod
-    def build_key(
-        *,
-        auth_epoch: int,
-        snapshot_id: str | None,
-        scope: str,
-        owner: str,
-        agent_id: str | None,
-        query: str,
-        language: str,
-        index_profile: str = "default",
-    ) -> tuple[Any, ...]:
-        return (
-            int(auth_epoch),
-            str(snapshot_id or "active"),
-            str(scope),
-            str(owner),
-            str(agent_id or ""),
-            str(query).strip().lower(),
-            str(language or "general").strip().lower(),
-            str(index_profile or "default"),
-        )
-
-    def _evict_expired(self, now: float) -> None:
-        if self.ttl_seconds <= 0:
-            self._entries.clear()
-            return
-        cutoff = now - self.ttl_seconds
-        expired = [k for k, (ts, _epoch, _ids) in self._entries.items() if ts <= cutoff]
-        for key in expired:
-            self._entries.pop(key, None)
-
-    def get(self, key: tuple[Any, ...], *, current_auth_epoch: int) -> list[str] | None:
-        now = time.monotonic()
-        with self._lock:
-            row = self._entries.get(key)
-            if not row:
-                return None
-            ts, cached_epoch, doc_ids = row
-            if self.ttl_seconds <= 0 or (now - ts) >= self.ttl_seconds:
-                self._entries.pop(key, None)
-                return None
-            if cached_epoch != int(current_auth_epoch):
-                self._entries.pop(key, None)
-                return None
-            self._entries.move_to_end(key)
-            return list(doc_ids)
-
-    def put(self, key: tuple[Any, ...], *, auth_epoch: int, doc_ids: list[str]) -> None:
-        now = time.monotonic()
-        with self._lock:
-            self._evict_expired(now)
-            if self.maxsize <= 0:
-                self._entries.clear()
-                return
-            self._entries[key] = (now, int(auth_epoch), list(doc_ids))
-            self._entries.move_to_end(key)
-            while len(self._entries) > self.maxsize:
-                self._entries.popitem(last=False)
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._entries)
 
 
 def _default_embed_sync(
@@ -223,23 +69,53 @@ def _semantic_provider_enabled(settings: Any) -> bool:
     return provider in {"gemini", "openai"}
 
 
-def _default_qdrant_upsert(settings: Any, doc: dict[str, Any], vector: list[float]) -> bool:
+def _build_pack_vector_payload(
+    doc: dict[str, Any],
+    *,
+    text: str,
+    chunk: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "language": doc.get("language", "general"),
+        "library": doc.get("library", ""),
+        "kind": "knowledge_pack",
+        "scope": doc.get("scope", "organization"),
+        "owner": doc.get("owner", "default"),
+        "pack_key": doc["pack_key"],
+        "logical_doc_id": doc["logical_doc_id"],
+        "doc_version_id": doc["doc_version_id"],
+        "revision_id": doc.get("revision_id") or "",
+        "normalized_sha256": doc["normalized_sha256"],
+        "title": doc.get("title", ""),
+        "source": doc.get("source", ""),
+        "url": doc.get("url", ""),
+        "agents": doc.get("agents", []),
+        "deliverable": doc.get("deliverable", ""),
+        "summary": doc.get("summary", ""),
+        "combined_text": text,
+    }
+    if chunk is not None:
+        payload["chunk_id"] = str(chunk.get("chunk_id") or "")
+        payload["section_path"] = str(chunk.get("section_path") or "")
+        payload["chunk_seq"] = int(chunk.get("seq") or 0)
+    return payload
+
+
+def _default_qdrant_upsert(
+    settings: Any,
+    doc: dict[str, Any],
+    vector: list[float],
+    *,
+    chunk: dict[str, Any] | None = None,
+) -> bool:
     if settings is None:
         return False
     from . import qdrant_store
 
     mission_id = f"pack:{doc['pack_key']}"
-    knowledge_id = doc["doc_version_id"]
-    payload = {
-        "language": doc.get("language", "general"),
-        "library": doc.get("library", ""),
-        "kind": "knowledge_pack",
-        "pack_key": doc["pack_key"],
-        "logical_doc_id": doc["logical_doc_id"],
-        "doc_version_id": knowledge_id,
-        "normalized_sha256": doc["normalized_sha256"],
-        "combined_text": doc["full_text"],
-    }
+    knowledge_id = str(chunk["chunk_id"]) if chunk and chunk.get("chunk_id") else doc["doc_version_id"]
+    text = str(chunk.get("chunk_text") or "") if chunk is not None else str(doc.get("full_text") or "")
+    payload = _build_pack_vector_payload(doc, text=text, chunk=chunk)
     qdrant_store.upsert_knowledge(
         settings,
         mission_id,
@@ -251,23 +127,21 @@ def _default_qdrant_upsert(settings: Any, doc: dict[str, Any], vector: list[floa
     return bool(qdrant_store.point_exists(settings, mission_id, knowledge_id))
 
 
-def _default_milvus_upsert(settings: Any, doc: dict[str, Any], vector: list[float]) -> bool:
+def _default_milvus_upsert(
+    settings: Any,
+    doc: dict[str, Any],
+    vector: list[float],
+    *,
+    chunk: dict[str, Any] | None = None,
+) -> bool:
     if settings is None:
         return False
     from . import milvus_store
 
     mission_id = f"pack:{doc['pack_key']}"
-    knowledge_id = doc["doc_version_id"]
-    payload = {
-        "language": doc.get("language", "general"),
-        "library": doc.get("library", ""),
-        "kind": "knowledge_pack",
-        "pack_key": doc["pack_key"],
-        "logical_doc_id": doc["logical_doc_id"],
-        "doc_version_id": knowledge_id,
-        "normalized_sha256": doc["normalized_sha256"],
-        "combined_text": doc["full_text"],
-    }
+    knowledge_id = str(chunk["chunk_id"]) if chunk and chunk.get("chunk_id") else doc["doc_version_id"]
+    text = str(chunk.get("chunk_text") or "") if chunk is not None else str(doc.get("full_text") or "")
+    payload = _build_pack_vector_payload(doc, text=text, chunk=chunk)
     milvus_store.upsert_knowledge(
         settings,
         mission_id,
@@ -305,11 +179,18 @@ def _build_default_qdrant_search(
         return None
     from . import qdrant_store
 
-    def _search(query: str, _scope: str, _owner: str, top_k: int) -> list[dict[str, Any]]:
+    def _search(query: str, scope: str, owner: str, top_k: int) -> list[dict[str, Any]]:
         vec = _default_embed_sync(query, settings, task_type="RETRIEVAL_QUERY")
         if not vec:
             return []
-        records = qdrant_store.search_knowledge(settings, vec, top_k=top_k)
+        records = qdrant_store.search_knowledge(
+            settings,
+            vec,
+            scope=scope,
+            owner=owner,
+            kind="knowledge_pack",
+            top_k=top_k,
+        )
         return _map_vector_hits(records)
 
     return _search
@@ -322,11 +203,18 @@ def _build_default_milvus_search(
         return None
     from . import milvus_store
 
-    def _search(query: str, _scope: str, _owner: str, top_k: int) -> list[dict[str, Any]]:
+    def _search(query: str, scope: str, owner: str, top_k: int) -> list[dict[str, Any]]:
         vec = _default_embed_sync(query, settings, task_type="RETRIEVAL_QUERY")
         if not vec:
             return []
-        records = milvus_store.search_knowledge(settings, vec, top_k=top_k)
+        records = milvus_store.search_knowledge(
+            settings,
+            vec,
+            scope=scope,
+            owner=owner,
+            kind="knowledge_pack",
+            top_k=top_k,
+        )
         return _map_vector_hits(records)
 
     return _search
@@ -414,8 +302,131 @@ def _execute_simple_mirror_job(
             stats["verified"] += 1
         else:
             stats["skipped"] += 1
+            _record_job_failure(
+                store,
+                job,
+                RuntimeError("mirror_write_skipped"),
+                max_retries=max_retries,
+                stats=stats,
+            )
     except Exception as exc:  # noqa: BLE001
         _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
+
+
+def _mirror_chunks_to_vector_store(
+    chunks: list[dict[str, Any]],
+    doc: dict[str, Any],
+    target: str,
+    *,
+    settings: Any,
+    cache: EmbeddingReuseCache,
+    provider: str,
+    model: str,
+    stats: dict[str, int],
+) -> tuple[bool, str | None]:
+    last_cache_key: str | None = None
+    upsert_fn = _default_qdrant_upsert if target == "qdrant" else _default_milvus_upsert
+    for chunk in chunks:
+        chunk_text = str(chunk.get("chunk_text") or "").strip()
+        if not chunk_text:
+            continue
+        digest = str(chunk.get("text_digest") or doc["normalized_sha256"])
+        ckey = cache.key_for(
+            scope=str(doc["scope"]),
+            owner=str(doc["owner"]),
+            normalized_sha256=digest,
+            provider=provider,
+            model=model,
+        )
+        last_cache_key = cache.format_key(ckey)
+        vec = cache.get(ckey)
+        if vec is not None:
+            stats["embedding_cache_hits"] += 1
+        else:
+            vec = _default_embed_sync(chunk_text, settings, doc=doc)
+            if vec is None:
+                return False, last_cache_key
+            stats["embedding_calls"] += 1
+            cache.put(ckey, vec)
+        if not upsert_fn(settings, doc, vec, chunk=chunk):
+            return False, last_cache_key
+    return True, last_cache_key
+
+
+def _run_chunk_mirror_job(
+    store: KnowledgePackStore,
+    job: dict[str, Any],
+    doc: dict[str, Any],
+    target: str,
+    chunks: list[dict[str, Any]],
+    *,
+    settings: Any,
+    cache: EmbeddingReuseCache,
+    provider: str,
+    model: str,
+    max_retries: int,
+    stats: dict[str, int],
+) -> None:
+    try:
+        ok, ckey_str = _mirror_chunks_to_vector_store(
+            chunks, doc, target, settings=settings, cache=cache,
+            provider=provider, model=model, stats=stats,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
+        return
+    if ok:
+        store.update_job_state(
+            str(job["job_id"]),
+            state="verified",
+            verified_digest=str(doc["normalized_sha256"]),
+            embedding_cache_key=ckey_str,
+        )
+        stats["verified"] += 1
+        return
+    stats["skipped"] += 1
+    _record_job_failure(
+        store, job, RuntimeError("chunk_mirror_skipped"),
+        max_retries=max_retries, stats=stats, embedding_cache_key=ckey_str,
+    )
+
+
+def _resolve_doc_vector_for_mirror(
+    store: KnowledgePackStore,
+    job: dict[str, Any],
+    doc: dict[str, Any],
+    cache_key: tuple[str, str, str, str, str],
+    *,
+    settings: Any,
+    cache: EmbeddingReuseCache,
+    embed_fn: Callable[[str], list[float] | None] | None,
+    max_retries: int,
+    stats: dict[str, int],
+) -> list[float] | None:
+    vector = cache.get(cache_key)
+    if vector is not None:
+        stats["embedding_cache_hits"] += 1
+        return vector
+    try:
+        vector = (
+            embed_fn(str(doc["full_text"]))
+            if embed_fn is not None
+            else _default_embed_sync(str(doc["full_text"]), settings, doc=doc)
+        )
+        if embed_fn is not None or vector is not None:
+            stats["embedding_calls"] += 1
+    except Exception as exc:  # noqa: BLE001
+        _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
+        return None
+    if vector is None:
+        stats["skipped"] += 1
+        _record_job_failure(
+            store, job, RuntimeError("embedding_unavailable"),
+            max_retries=max_retries, stats=stats, embedding_cache_key=cache.format_key(cache_key),
+        )
+        return None
+    cache.put(cache_key, vector)
+    return vector
 
 
 def _execute_vector_mirror_job(
@@ -434,6 +445,21 @@ def _execute_vector_mirror_job(
     max_retries: int,
     stats: dict[str, int],
 ) -> None:
+    if (
+        embed_fn is None
+        and qdrant_upsert is None
+        and milvus_upsert is None
+        and callable(getattr(store, "list_document_chunks", None))
+    ):
+        chunks = store.list_document_chunks(str(doc["doc_version_id"]))  # type: ignore[attr-defined]
+        if chunks:
+            _run_chunk_mirror_job(
+                store, job, doc, target, chunks,
+                settings=settings, cache=cache, provider=provider,
+                model=model, max_retries=max_retries, stats=stats,
+            )
+            return
+
     cache_key = cache.key_for(
         scope=str(doc["scope"]),
         owner=str(doc["owner"]),
@@ -441,25 +467,13 @@ def _execute_vector_mirror_job(
         provider=provider,
         model=model,
     )
-    vector = cache.get(cache_key)
-    if vector is not None:
-        stats["embedding_cache_hits"] += 1
-    else:
-        try:
-            vector = (
-                embed_fn(str(doc["full_text"]))
-                if embed_fn is not None
-                else _default_embed_sync(str(doc["full_text"]), settings, doc=doc)
-            )
-            if embed_fn is not None or vector is not None:
-                stats["embedding_calls"] += 1
-        except Exception as exc:  # noqa: BLE001
-            _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats)
-            return
-        if vector is None:
-            stats["skipped"] += 1
-            return
-        cache.put(cache_key, vector)
+    vector = _resolve_doc_vector_for_mirror(
+        store, job, doc, cache_key,
+        settings=settings, cache=cache, embed_fn=embed_fn,
+        max_retries=max_retries, stats=stats,
+    )
+    if vector is None:
+        return
 
     try:
         if target == "qdrant":
@@ -474,8 +488,12 @@ def _execute_vector_mirror_job(
                 embedding_cache_key=cache.format_key(cache_key),
             )
             stats["verified"] += 1
-        else:
-            stats["skipped"] += 1
+            return
+        stats["skipped"] += 1
+        _record_job_failure(
+            store, job, RuntimeError("mirror_write_skipped"),
+            max_retries=max_retries, stats=stats, embedding_cache_key=cache.format_key(cache_key),
+        )
     except Exception as exc:  # noqa: BLE001
         _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats, embedding_cache_key=cache.format_key(cache_key))
 
@@ -691,6 +709,47 @@ def _rehydrate_cached_docs(
     ][:top_k]
 
 
+def _resolve_scope_auth_epoch(
+    store: KnowledgePackStore,
+    *,
+    scope: str,
+    owner: str,
+    eligible_docs: list[dict[str, Any]] | None = None,
+) -> int:
+    epoch_fn = getattr(store, "get_scope_auth_epoch", None)
+    if callable(epoch_fn):
+        return int(epoch_fn(scope=scope, owner=owner) or 0)
+    if eligible_docs is not None:
+        return _scope_auth_epoch(store, eligible_docs)
+    return 0
+
+
+def _try_rehydrate_cache_hit(
+    service: KnowledgePackService,
+    *,
+    cached_ids: list[str],
+    scope: str,
+    owner: str,
+    snapshot_id: str | None,
+    top_k: int,
+) -> tuple[list[dict[str, Any]], int]:
+    fetch_by_ids = getattr(service.store, "get_documents_by_logical_ids", None)
+    if callable(fetch_by_ids):
+        docs = fetch_by_ids(
+            scope=scope,
+            owner=owner,
+            logical_ids=cached_ids,
+            snapshot_id=snapshot_id,
+        )
+        by_id = {str(d["logical_doc_id"]): d for d in docs}
+        return _rehydrate_cached_docs(cached_ids, by_id, top_k), len(docs)
+    eligible_docs = service.store.list_eligible_documents(
+        scope=scope, owner=owner, snapshot_id=snapshot_id
+    )
+    by_id = {str(d["logical_doc_id"]): d for d in eligible_docs}
+    return _rehydrate_cached_docs(cached_ids, by_id, top_k), len(eligible_docs)
+
+
 def hybrid_query_packs(
     service: KnowledgePackService,
     *,
@@ -722,12 +781,9 @@ def hybrid_query_packs(
             "results": [],
         }
 
-    eligible_docs = service.store.list_eligible_documents(scope=scope, owner=owner, snapshot_id=snapshot_id)
-    eligible_by_id = {str(d["logical_doc_id"]): d for d in eligible_docs}
-    eligible_by_vid = {str(d["doc_version_id"]): d for d in eligible_docs}
-    current_epoch = _scope_auth_epoch(service.store, eligible_docs)
-
+    # Check ScopedResultCache BEFORE loading the full PostgreSQL corpus.
     cache_key: tuple[Any, ...] | None = None
+    current_epoch = _resolve_scope_auth_epoch(service.store, scope=scope, owner=owner)
     if result_cache is not None:
         cache_key = result_cache.build_key(
             auth_epoch=current_epoch, snapshot_id=snapshot_id, scope=scope, owner=owner,
@@ -735,12 +791,31 @@ def hybrid_query_packs(
         )
         cached_ids = result_cache.get(cache_key, current_auth_epoch=current_epoch)
         if cached_ids is not None:
+            rehydrated, eligible_count = _try_rehydrate_cache_hit(
+                service,
+                cached_ids=cached_ids,
+                scope=scope,
+                owner=owner,
+                snapshot_id=snapshot_id,
+                top_k=top_k,
+            )
             return {
                 "query": query, "scope": scope, "owner": owner, "language": language,
-                "snapshot_id": snapshot_id, "eligible_doc_count": len(eligible_docs),
+                "snapshot_id": snapshot_id, "eligible_doc_count": eligible_count,
                 "backend_used": "cache", "cache_hit": True,
-                "results": _rehydrate_cached_docs(cached_ids, eligible_by_id, top_k),
+                "results": rehydrated,
             }
+
+    eligible_docs = service.store.list_eligible_documents(scope=scope, owner=owner, snapshot_id=snapshot_id)
+    eligible_by_id = {str(d["logical_doc_id"]): d for d in eligible_docs}
+    eligible_by_vid = {str(d["doc_version_id"]): d for d in eligible_docs}
+    if current_epoch == 0:
+        current_epoch = _scope_auth_epoch(service.store, eligible_docs)
+        if result_cache is not None:
+            cache_key = result_cache.build_key(
+                auth_epoch=current_epoch, snapshot_id=snapshot_id, scope=scope, owner=owner,
+                agent_id=agent_id, query=query, language=language,
+            )
 
     lex_resp = service.query(
         query, scope=scope, owner=owner, language=language,

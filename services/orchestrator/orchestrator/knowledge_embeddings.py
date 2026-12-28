@@ -5,11 +5,14 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+from shared_runtime.pii_guard import redact_pii
 
 LOGGER = logging.getLogger(__name__)
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
@@ -23,10 +26,49 @@ def _on_background_task_done(task: asyncio.Task[Any]) -> None:
     if exc is not None:
         LOGGER.debug("embedding cost ledger background task failed: %s", exc)
 
+
 DEFAULT_EMBEDDING_PROVIDER = "deterministic"
 DEFAULT_EMBEDDING_MODEL = "deterministic-hash-v1"
 OPENAI_EMBEDDING_MODEL = "text-embedding-3-large"
 GEMINI_EMBEDDING_MODEL = "gemini-embedding-2"
+
+
+def _is_truthy_env(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_local_only_enforced(
+    settings: Any,
+    *,
+    content: dict[str, Any] | None = None,
+    data_classification: str | None = None,
+) -> bool:
+    """Return True when TIER_3_REGULATED / LOCAL_ONLY_LLM_ENFORCED blocks external APIs."""
+    if _is_truthy_env("LOCAL_ONLY_LLM_ENFORCED"):
+        return True
+    if getattr(settings, "local_only_llm_enforced", False):
+        return True
+    candidates: list[Any] = [
+        data_classification,
+        os.getenv("DATA_CLASSIFICATION", ""),
+        getattr(settings, "data_classification", None),
+    ]
+    if isinstance(content, dict):
+        candidates.append(content.get("data_classification"))
+        candidates.append(content.get("__data_classification__"))
+    try:
+        from .llm_delegation import config as llm_config
+
+        ctx_var = getattr(llm_config, "current_data_classification", None)
+        if ctx_var is not None:
+            candidates.append(ctx_var.get(None))
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("current_data_classification lookup skipped: %s", exc)
+    for raw in candidates:
+        val = getattr(raw, "value", raw)
+        if str(val or "").strip().upper() == "TIER_3_REGULATED":
+            return True
+    return False
 
 
 def embedding_config(settings: Any, *, vector_size: int) -> dict[str, Any]:
@@ -91,39 +133,58 @@ def vector_for_content(
     content: dict[str, Any],
     vector_size: int,
     task_type: str = "RETRIEVAL_DOCUMENT",
-) -> list[float]:
+    data_classification: str | None = None,
+) -> list[float] | None:
+    """Return an embedding vector for *content*, or ``None`` on external provider failure.
+
+    Never silently substitutes SHA-256 hash noise when ``provider`` is
+    ``"gemini"`` or ``"openai"``. Blocks external API calls under
+    ``TIER_3_REGULATED`` / ``LOCAL_ONLY_LLM_ENFORCED`` and redacts PII before
+    outbound embedding requests.
+    """
     config = embedding_config(settings, vector_size=vector_size)
-    text = _content_text(content)
-    if config["provider"] == "openai":
-        vector = _openai_embedding(settings, text=text, dimensions=vector_size)
-        _record_embedding_usage(
-            settings,
-            mission_id,
-            config["provider"],
-            config["model"],
-            text,
-            vector is not None,
+    provider = config["provider"]
+    if provider == "deterministic":
+        return _deterministic_vector(
+            mission_id=mission_id,
+            knowledge_id=knowledge_id,
+            content=content,
+            vector_size=vector_size,
         )
-        if vector is not None:
-            return _fit_dimensions(vector, vector_size)
-    if config["provider"] == "gemini":
-        vector = _gemini_embedding(settings, text=text, dimensions=vector_size, task_type=task_type)
-        _record_embedding_usage(
-            settings,
+
+    if _is_local_only_enforced(
+        settings, content=content, data_classification=data_classification
+    ):
+        LOGGER.warning(
+            "blocked external %s embedding call for %s/%s under TIER_3_REGULATED / local-only lock",
+            provider,
             mission_id,
-            config["provider"],
-            config["model"],
-            text,
-            vector is not None,
+            knowledge_id,
         )
-        if vector is not None:
-            return _fit_dimensions(vector, vector_size)
-    return _deterministic_vector(
-        mission_id=mission_id,
-        knowledge_id=knowledge_id,
-        content=content,
-        vector_size=vector_size,
+        return None
+
+    raw_text = _content_text(content)
+    safe_text, _ = redact_pii(raw_text)
+    if provider == "openai":
+        vector = _openai_embedding(settings, text=safe_text, dimensions=vector_size)
+    elif provider == "gemini":
+        vector = _gemini_embedding(
+            settings, text=safe_text, dimensions=vector_size, task_type=task_type
+        )
+    else:
+        return None
+
+    _record_embedding_usage(
+        settings,
+        mission_id,
+        provider,
+        config["model"],
+        safe_text,
+        vector is not None,
     )
+    if vector is None:
+        return None
+    return _fit_dimensions(vector, vector_size)
 
 
 def payload_embedding_metadata(settings: Any, *, vector_size: int) -> dict[str, Any]:
@@ -150,7 +211,21 @@ def _content_text(content: dict[str, Any]) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"))
 
 
+def _parse_float_vector(raw: Any) -> list[float] | None:
+    if not isinstance(raw, list) or not raw:
+        return None
+    vector: list[float] = []
+    for item in raw:
+        try:
+            vector.append(float(item))
+        except (TypeError, ValueError):
+            return None
+    return vector or None
+
+
 def _openai_embedding(settings: Any, *, text: str, dimensions: int) -> list[float] | None:
+    if _is_local_only_enforced(settings):
+        return None
     api_key = (
         str(getattr(settings, "knowledge_embedding_api_key", "") or "").strip()
         or os.getenv("OPENAI_API_KEY", "").strip()
@@ -164,12 +239,13 @@ def _openai_embedding(settings: Any, *, text: str, dimensions: int) -> list[floa
     if not _valid_http_base(base_url):
         return None
 
+    safe_text, _ = redact_pii(text)
     model = str(
         getattr(settings, "knowledge_embedding_model", "") or OPENAI_EMBEDDING_MODEL
     ).strip()
     payload = {
         "model": model,
-        "input": text,
+        "input": safe_text,
         "dimensions": dimensions,
     }
     request = Request(
@@ -193,24 +269,16 @@ def _openai_embedding(settings: Any, *, text: str, dimensions: int) -> list[floa
         return None
 
     data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, list) or not data:
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
         return None
-    first = data[0]
-    if not isinstance(first, dict) or not isinstance(first.get("embedding"), list):
-        return None
-    vector = []
-    for item in first["embedding"]:
-        try:
-            vector.append(float(item))
-        except (TypeError, ValueError):
-            return None
-    return vector or None
-
+    return _parse_float_vector(data[0].get("embedding"))
 
 
 def _gemini_embedding(
     settings: Any, *, text: str, dimensions: int, task_type: str = "RETRIEVAL_DOCUMENT"
 ) -> list[float] | None:
+    if _is_local_only_enforced(settings):
+        return None
     api_key = (
         str(getattr(settings, "knowledge_embedding_api_key", "") or "").strip()
         or os.getenv("GEMINI_API_KEY", "").strip()
@@ -226,21 +294,26 @@ def _gemini_embedding(
     ).rstrip("/")
     if not _valid_http_base(base_url):
         return None
+    safe_text, _ = redact_pii(text)
     model = str(
         getattr(settings, "knowledge_embedding_model", "") or GEMINI_EMBEDDING_MODEL
     ).strip()
     payload: dict[str, Any] = {
         "model": model,
-        "content": {"parts": [{"text": text}]},
+        "content": {"parts": [{"text": safe_text}]},
         "task_type": task_type,
     }
     if dimensions and dimensions != 768:
         payload["output_dimensionality"] = dimensions
-    url = f"{base_url}/models/{model}:embedContent?key={api_key}"
+    url = f"{base_url}/models/{model}:embedContent"
     request = Request(
         url,
         data=json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
     timeout = max(
@@ -255,16 +328,7 @@ def _gemini_embedding(
     embedding = body.get("embedding") if isinstance(body, dict) else None
     if not isinstance(embedding, dict):
         return None
-    values = embedding.get("values")
-    if not isinstance(values, list) or not values:
-        return None
-    vector = []
-    for item in values:
-        try:
-            vector.append(float(item))
-        except (TypeError, ValueError):
-            return None
-    return vector or None
+    return _parse_float_vector(embedding.get("values"))
 
 
 def _valid_http_base(base_url: str) -> bool:
@@ -272,11 +336,18 @@ def _valid_http_base(base_url: str) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
+def _l2_normalize(vector: list[float]) -> list[float]:
+    norm = math.sqrt(sum(v * v for v in vector))
+    if norm <= 0.0 or not math.isfinite(norm):
+        return vector
+    return [v / norm for v in vector]
+
+
 def _fit_dimensions(vector: list[float], vector_size: int) -> list[float]:
     if len(vector) == vector_size:
         return vector
     if len(vector) > vector_size:
-        return vector[:vector_size]
+        return _l2_normalize(vector[:vector_size])
     return [*vector, *([0.0] * (vector_size - len(vector)))]
 
 

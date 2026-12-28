@@ -401,6 +401,19 @@ class InMemoryKnowledgePackStore:
         doc.update({"revoked": True, "revoked_at": now, "revoke_reason": reason})
         revoked_doc_ids.add(doc_version_id)
 
+    def _is_doc_shared_in_other_live_revision(
+        self, doc_version_id: str, excluded_revision_id: str
+    ) -> bool:
+        for other_rev_id, members in self.memberships.items():
+            if other_rev_id == excluded_revision_id:
+                continue
+            other_rev = self.revisions.get(other_rev_id)
+            if not other_rev or other_rev.get("state") == "revoked":
+                continue
+            if any(m["doc_version_id"] == doc_version_id for m in members):
+                return True
+        return False
+
     def _mark_revision_revoked(
         self,
         revision_id: str,
@@ -415,10 +428,13 @@ class InMemoryKnowledgePackStore:
             raise NotFoundError(f"Revision '{revision_id}' not found")
         rev.update({"state": "revoked", "revoked_by": operator_id, "revoked_at": now, "revoke_reason": reason})
         for mem in self.memberships.get(revision_id, []):
-            d = self.documents.get(mem["doc_version_id"])
+            dvid = mem["doc_version_id"]
+            if self._is_doc_shared_in_other_live_revision(dvid, revision_id):
+                continue
+            d = self.documents.get(dvid)
             if d:
                 d.update({"revoked": True, "revoked_at": now, "revoke_reason": reason})
-                revoked_doc_ids.add(mem["doc_version_id"])
+                revoked_doc_ids.add(dvid)
 
     def _flag_affected_snapshots(
         self,
@@ -533,7 +549,13 @@ class InMemoryKnowledgePackStore:
                 docs: list[dict[str, Any]] = []
                 for pkey, rev_id in (snap.get("pack_revisions_json") or {}).items():
                     pack = self.packs.get(pkey)
-                    if pack and pack["scope"] == scope and pack["owner"] == owner:
+                    rev = self.revisions.get(rev_id)
+                    if (
+                        pack
+                        and pack["scope"] == scope
+                        and pack["owner"] == owner
+                        and (rev is None or rev.get("state") != "revoked")
+                    ):
                         docs.extend(self._active_docs_for_revision(rev_id))
                 return docs
 
@@ -546,6 +568,67 @@ class InMemoryKnowledgePackStore:
                 if rev_id and rev and rev["state"] == "published":
                     docs.extend(self._active_docs_for_revision(rev_id))
             return docs
+
+    def get_scope_auth_epoch(self, *, scope: str, owner: str) -> int:
+        with self._lock:
+            epoch = 0
+            for pack in self.packs.values():
+                if pack["scope"] == scope and pack["owner"] == owner:
+                    epoch = max(epoch, int(pack.get("auth_epoch") or 1))
+            return epoch
+
+    def _matching_docs_for_revision(self, rev_id: str, wanted: set[str]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for m in self.memberships.get(rev_id, []):
+            if str(m.get("logical_doc_id") or "") not in wanted:
+                continue
+            d = self.documents.get(m["doc_version_id"])
+            if d and not d.get("revoked"):
+                out.append({**dict(d), "revision_id": rev_id})
+        return out
+
+    def get_documents_by_logical_ids(
+        self,
+        *,
+        scope: str,
+        owner: str,
+        logical_ids: list[str],
+        snapshot_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        wanted = {str(item) for item in logical_ids if str(item or "").strip()}
+        if not wanted:
+            return []
+        with self._lock:
+            if snapshot_id:
+                snap = self.snapshots.get(snapshot_id)
+                if not snap or snap["scope"] != scope or snap["owner"] != owner:
+                    return []
+                docs: list[dict[str, Any]] = []
+                for pkey, rev_id in (snap.get("pack_revisions_json") or {}).items():
+                    pack = self.packs.get(pkey)
+                    rev = self.revisions.get(rev_id)
+                    if (
+                        pack
+                        and pack["scope"] == scope
+                        and pack["owner"] == owner
+                        and (rev is None or rev.get("state") != "revoked")
+                    ):
+                        docs.extend(self._matching_docs_for_revision(rev_id, wanted))
+                return docs
+
+            docs = []
+            for pack in self.packs.values():
+                if pack["scope"] != scope or pack["owner"] != owner:
+                    continue
+                rev_id = pack.get("active_revision_id")
+                rev = self.revisions.get(rev_id) if rev_id else None
+                if rev_id and rev and rev["state"] == "published":
+                    docs.extend(self._matching_docs_for_revision(rev_id, wanted))
+            return docs
+
+    def list_document_chunks(self, doc_version_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(c) for c in self.chunks.get(doc_version_id, [])]
 
     def resume_pending_jobs(self, *, revision_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:

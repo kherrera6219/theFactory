@@ -9,7 +9,14 @@ from typing import Any
 
 from .models import AgentActionEventRecord
 from .settings import Settings
-from .storage_core import _json_to_dict, _json_to_list, _to_datetime, _to_iso, get_connection
+from .storage_core import (
+    _json_to_dict,
+    _json_to_list,
+    _to_datetime,
+    _to_iso,
+    get_connection,
+    safe_pg_json_dumps,
+)
 
 
 def upsert_agent_heartbeat(
@@ -85,8 +92,8 @@ def upsert_agent_heartbeat(
                     normalized_state,
                     normalized_queue_depth,
                     normalized_workload,
-                    json.dumps(normalized_mission_ids),
-                    json.dumps(metadata),
+                    safe_pg_json_dumps(normalized_mission_ids),
+                    safe_pg_json_dumps(metadata),
                     last_heartbeat,
                 ),
             )
@@ -117,7 +124,7 @@ def upsert_agent_heartbeat(
                         agent_id,
                         previous_state,
                         normalized_state,
-                        json.dumps(
+                        safe_pg_json_dumps(
                             {
                                 "queue_depth": normalized_queue_depth,
                                 "workload_pct": normalized_workload,
@@ -466,7 +473,7 @@ def insert_agent_action_event(settings: Settings, record: AgentActionEventRecord
                     normalized.started_at,
                     normalized.ended_at,
                     normalized.duration_ms,
-                    json.dumps(_normalize_payload_summary(normalized.payload_summary)),
+                    safe_pg_json_dumps(_normalize_payload_summary(normalized.payload_summary)),
                     content_sha256,
                     normalized.blob_ref,
                     prev_digest,

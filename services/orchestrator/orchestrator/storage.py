@@ -55,6 +55,7 @@ from .storage_core import (
     init_connection_pool,
 )
 from .storage_logicnodes import (
+    get_knowledge,
     list_knowledge,
     list_logicnodes,
     list_recent_logicnodes,
@@ -73,6 +74,7 @@ from .storage_missions import (
     list_mission_events,
     list_missions,
     list_missions_in_states,
+    list_missions_summary,
     list_recent_mission_events,
     merge_mission_metadata_fields,
     mission_state_counts,
@@ -132,6 +134,7 @@ __all__ = [
     "list_legacy_vaults",
     "scrub_mission_vaults",
     "list_missions",
+    "list_missions_summary",
     "list_missions_in_states",
     "insert_mission_event",
     "list_mission_events",
@@ -172,6 +175,7 @@ __all__ = [
     "list_recent_logicnodes",
     "upsert_knowledge",
     "upsert_knowledge_batch",
+    "get_knowledge",
     "list_knowledge",
     # artifacts
     "upsert_audit_report",

@@ -59,32 +59,48 @@ def _usable_hits(response: Any) -> list[dict[str, Any]]:
 
 
 def _format_full_playbook(doc: dict[str, Any]) -> str:
+    from .tools_types import wrap_untrusted_content
+
     rev = str(doc.get("revision_id") or "unpinned")
     doc_id = str(doc.get("id") or "")
+    pack_key = str(doc.get("pack_key") or "knowledge_pack")
     source = str(doc.get("source") or "")
     url = str(doc.get("url") or "")
     body = str(doc.get("full_text") or "").strip()
-    return (
+    raw_block = (
         f"### [{doc_id}] (rev={rev})\n"
         f"Source: {source} ({url})\n\n"
-        f"{body}\n"
+        f"{body}"
     )
+    return wrap_untrusted_content(
+        raw_block,
+        source=f"knowledge_pack:{pack_key}:{doc_id}",
+        kind="knowledge_pack",
+    ) + "\n"
 
 
 def _format_summary_playbook(doc: dict[str, Any]) -> str:
+    from .tools_types import wrap_untrusted_content
+
     rev = str(doc.get("revision_id") or "unpinned")
     doc_id = str(doc.get("id") or "")
+    pack_key = str(doc.get("pack_key") or "knowledge_pack")
     title = str(doc.get("title") or doc_id)
     summary = str(doc.get("summary") or "").strip()
     deliverable = str(doc.get("deliverable") or "").strip()
     source = str(doc.get("source") or "")
     url = str(doc.get("url") or "")
-    return (
+    raw_block = (
         f"### [{doc_id}] {title} [SUMMARY ONLY — full text deferred] (rev={rev})\n"
         f"Deliverable: {deliverable}\n"
         f"Summary: {summary}\n"
-        f"Source: {source} ({url})\n"
+        f"Source: {source} ({url})"
     )
+    return wrap_untrusted_content(
+        raw_block,
+        source=f"knowledge_pack:{pack_key}:{doc_id}",
+        kind="knowledge_pack",
+    ) + "\n"
 
 
 def _resolve_default_service() -> KnowledgePackService | None:
@@ -211,6 +227,66 @@ def _pack_hits_into_budget(
     return selected, omitted_ids, header + "\n".join(blocks) + "\n", used_tokens
 
 
+def _query_planning_packs(
+    svc: KnowledgePackService,
+    *,
+    query: str,
+    scope: str,
+    owner: str,
+    language: str,
+    agent_id: str | None,
+    top_k: int,
+    snapshot_id: str | None,
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Query packs via hybrid Qdrant/Milvus+lexical search with lexical fallback."""
+    from .knowledge_pack_worker import (
+        _build_default_milvus_search,
+        _build_default_qdrant_search,
+        hybrid_query_packs,
+    )
+
+    resolved_settings = settings
+    if resolved_settings is None:
+        try:
+            from .settings import load_settings
+
+            resolved_settings = load_settings()
+        except Exception:  # noqa: BLE001
+            resolved_settings = None
+
+    try:
+        return hybrid_query_packs(
+            svc,
+            query=query,
+            scope=scope,
+            owner=owner,
+            language=language,
+            agent_id=agent_id,
+            top_k=top_k,
+            snapshot_id=snapshot_id,
+            qdrant_search=_build_default_qdrant_search(resolved_settings),
+            milvus_search=_build_default_milvus_search(resolved_settings),
+            qdrant_available=bool(getattr(resolved_settings, "qdrant_enabled", False))
+            if resolved_settings
+            else False,
+            milvus_available=bool(getattr(resolved_settings, "milvus_enabled", False))
+            if resolved_settings
+            else False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("knowledge_pack_planning hybrid fallback to lexical: %s", exc)
+        return svc.query(
+            query,
+            scope=scope,
+            owner=owner,
+            language=language,
+            agent_id=agent_id,
+            top_k=top_k,
+            snapshot_id=snapshot_id,
+        )
+
+
 def assemble_planning_knowledge_context(
     *,
     query: str,
@@ -229,6 +305,7 @@ def assemble_planning_knowledge_context(
     mission_id: str | None = None,
     project_id: str | None = None,
     service: KnowledgePackService | None = None,
+    settings: Any = None,
     top_k: int = 6,
 ) -> dict[str, Any]:
     """Retrieve and pack whole playbooks (or intact summaries) within token budget."""
@@ -266,14 +343,16 @@ def assemble_planning_knowledge_context(
         owner=owner,
     )
     try:
-        resp = svc.query(
-            query,
+        resp = _query_planning_packs(
+            svc,
+            query=query,
             scope=scope,
             owner=owner,
             language=language,
             agent_id=agent_id,
             top_k=top_k,
             snapshot_id=active_snapshot_id,
+            settings=settings,
         )
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("knowledge_pack_planning query skipped: %s", exc)
