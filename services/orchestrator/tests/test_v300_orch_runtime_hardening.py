@@ -961,12 +961,14 @@ def test_workspace_git_env_and_lock_and_deploy_exporter_hardening(
     with pytest.raises(workspace_git.WorkspaceSecurityError):
         workspace_git._enforce_local_import_root(outside)
 
-    # workspace_git_lock creates and cleans up lock file cleanly
+    # workspace_git_lock creates lock outside the workspace tree (never staged/exported) and cleans up
     ws_dir = tmp_path / "ws"
     ws_dir.mkdir()
+    lock_path = workspace_git._workspace_lock_path(ws_dir)
     with workspace_git.workspace_git_lock(ws_dir):
-        assert (ws_dir / ".thefactory_git.lock").exists()
-    assert not (ws_dir / ".thefactory_git.lock").exists()
+        assert lock_path.exists()
+        assert list(ws_dir.iterdir()) == []
+    assert not lock_path.exists()
 
     # deploy_exporter Helm chart, GHA workflow, and Dockerfiles are hardened
     chart_bytes = deploy_exporter.generate_helm_chart_archive("mission-v3", {"title": "Hardened App"})

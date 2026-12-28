@@ -14,12 +14,31 @@ pod_worker_main = importlib.import_module("pod_worker.main")
 
 
 class FakeWorkerRedis:
-    def __init__(self, entries, *, xadd_error: Exception | None = None):
+    def __init__(
+        self,
+        entries,
+        *,
+        xadd_error: Exception | None = None,
+        delivery_count: int | None = None,
+    ):
         self.entries = entries
         self.acked: list[str] = []
         self.dlq_writes: list[dict] = []
         self.read_calls = 0
         self._xadd_error = xadd_error
+        if delivery_count is not None:
+            self.xpending_range = self._xpending_range
+            self._delivery_count = delivery_count
+
+    async def _xpending_range(self, **kwargs):
+        return [
+            {
+                "message_id": kwargs["min"],
+                "consumer": "pod-worker-1",
+                "time_since_delivered": 1000,
+                "times_delivered": self._delivery_count,
+            }
+        ]
 
     async def xreadgroup(self, **kwargs):
         self.read_calls += 1
@@ -59,13 +78,9 @@ def test_consumer_acknowledges_invalid_message() -> None:
     assert redis_client.acked == ["1-0"]
 
 
-def test_consumer_dlqs_and_acks_message_on_unexpected_runtime_failure(monkeypatch) -> None:
-    # Regression: an exception outside the four explicitly-handled types used
-    # to be neither acknowledged nor DLQ'd. Since nothing in this consumer
-    # loop ever XCLAIMs/XAUTOCLAIMs pending entries, that permanently
-    # orphaned the message in the consumer group's PEL -- never processed
-    # again, never visible in the DLQ, no operator signal beyond one log
-    # line. It must now land in the DLQ and be acknowledged.
+def test_consumer_leaves_transient_failure_unacked_before_max_deliveries(monkeypatch) -> None:
+    # v3.0.0: a transient runtime failure must NOT be dead-lettered on its
+    # first delivery. It stays pending (un-ACKed) so XAUTOCLAIM can retry it.
     async def _raise_runtime_error(redis_obj, payload):
         raise RuntimeError("transient failure")
 
@@ -76,7 +91,33 @@ def test_consumer_dlqs_and_acks_message_on_unexpected_runtime_failure(monkeypatc
         "envelope": json.dumps({"topic": "cluster.assigned.podA"}),
         "payload": json.dumps({"event_type": "MISSION_RUNNING", "mission_id": "mission-1"}),
     }
-    redis_client = FakeWorkerRedis(entries=[("1-0", fields)])
+    redis_client = FakeWorkerRedis(entries=[("1-0", fields)], delivery_count=4)
+    app = _build_app(redis_client)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(pod_worker_main._consumer_loop(app))
+
+    assert app.state.errors == 1
+    assert redis_client.acked == []
+    assert redis_client.dlq_writes == []
+
+
+def test_consumer_dlqs_and_acks_message_on_unexpected_runtime_failure(monkeypatch) -> None:
+    # Regression: an exception outside the explicitly-handled types used to be
+    # neither acknowledged nor DLQ'd, orphaning the message in the PEL. Once
+    # the entry reaches POD_WORKER_MAX_DELIVERIES (5) it must land in the DLQ
+    # and be acknowledged.
+    async def _raise_runtime_error(redis_obj, payload):
+        raise RuntimeError("transient failure")
+
+    monkeypatch.setattr(pod_worker_main, "_validate_envelope", lambda envelope: None)
+    monkeypatch.setattr(pod_worker_main, "_handle_running_mission", _raise_runtime_error)
+
+    fields = {
+        "envelope": json.dumps({"topic": "cluster.assigned.podA"}),
+        "payload": json.dumps({"event_type": "MISSION_RUNNING", "mission_id": "mission-1"}),
+    }
+    redis_client = FakeWorkerRedis(entries=[("1-0", fields)], delivery_count=5)
     app = _build_app(redis_client)
 
     with pytest.raises(asyncio.CancelledError):
@@ -107,7 +148,7 @@ def test_consumer_keeps_message_unacked_when_dlq_write_fails(monkeypatch) -> Non
         "payload": json.dumps({"event_type": "MISSION_RUNNING", "mission_id": "mission-1"}),
     }
     redis_client = FakeWorkerRedis(
-        entries=[("1-0", fields)], xadd_error=ConnectionError("redis blip")
+        entries=[("1-0", fields)], xadd_error=ConnectionError("redis blip"), delivery_count=5
     )
     app = _build_app(redis_client)
 

@@ -362,7 +362,9 @@ async def test_pm_prompt_and_mission_charter_with_slices_and_baseline_policy(
 
     validate_mission_charter_schema(charter)
     strict_schema = json.loads(
-        (REPO_ROOT / "schemas" / "mission_charter.v1.schema.json").read_text(encoding="utf-8")
+        # v3.0.0: the duplicate ``mission_charter.v1.schema.json`` was consolidated
+        # into the single canonical ``mission_charter.v1.json`` schema.
+        (REPO_ROOT / "schemas" / "mission_charter.v1.json").read_text(encoding="utf-8")
     )
     jsonschema.Draft202012Validator.check_schema(strict_schema)
     for prop in ("slices", "baseline_policy", "target_versions", "recommended_target_language"):

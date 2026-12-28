@@ -155,6 +155,11 @@ def test_phase1_record_support_agent_action_safe_without_app(monkeypatch) -> Non
         return {"event_id": "evt-1"}
 
     monkeypatch.setattr(audit_events, "record_audit_event", _fake_record)
+    monkeypatch.setattr(
+        audit_events.storage,
+        "fetch_mission",
+        lambda _s, mid: SimpleNamespace(mission_id=mid, metadata={}),
+    )
     fake_app = SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace()))
     res = asyncio.run(
         audit_events.record_support_agent_action(
@@ -232,12 +237,14 @@ def test_phase2_delta_handler_isolates_support_verdicts(monkeypatch) -> None:
 
     monkeypatch.setattr(storage_mod, "fetch_mission", lambda _s, _mid: fake_mission)
 
-    def _update(_s: Any, _mid: str, meta: dict[str, Any]) -> Any:
+    def _merge(_s: Any, _mid: str, updates: dict[str, Any]) -> Any:
+        merged = {**fake_mission.metadata, **updates}
+        fake_mission.metadata = merged
         saved_meta.clear()
-        saved_meta.update(meta)
+        saved_meta.update(merged)
         return fake_mission
 
-    monkeypatch.setattr(storage_mod, "update_mission_metadata", _update)
+    monkeypatch.setattr(storage_mod, "merge_mission_metadata_fields", _merge)
     asyncio.run(
         main_mod._handle_delta_audit_verdict(
             {

@@ -181,8 +181,10 @@ def test_base_compose_cpus_stop_grace_period_and_healthchecks() -> None:
         assert float(spec["cpus"]) > 0
 
     for name in APP_AND_WORKER_SERVICES:
-        assert services[name].get("stop_grace_period") == "30s", (
-            f"service '{name}' missing stop_grace_period: 30s"
+        # v3.0.0: orchestrator gets 60s to drain lifecycle tasks gracefully.
+        expected_grace = "60s" if name == "orchestrator" else "30s"
+        assert services[name].get("stop_grace_period") == expected_grace, (
+            f"service '{name}' missing stop_grace_period: {expected_grace}"
         )
 
     for name in ("qdrant", "milvus", "jaeger"):
@@ -206,7 +208,9 @@ def test_prod_compose_preserves_cert_vars_info_logging_and_api_url() -> None:
             assert env["LOG_LEVEL"] == "INFO", f"prod service '{name}' LOG_LEVEL must be INFO"
 
     mc_env = services["mission-control"].get("environment") or {}
-    assert mc_env.get("NEXT_PUBLIC_API_BASE_URL") == "${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}"
+    # v3.0.0: production requires an explicit API Gateway origin (no localhost default).
+    assert mc_env.get("NEXT_PUBLIC_API_BASE_URL", "").startswith("${NEXT_PUBLIC_API_BASE_URL:?")
+    assert "localhost" not in mc_env["NEXT_PUBLIC_API_BASE_URL"]
 
 
 def test_helm_chart_structure_and_security_posture() -> None:

@@ -717,10 +717,12 @@ def test_register_mcp_tools_rejects_traversal_and_streams_capped_trust_env_false
             )
 
     seen_trust_env: list[bool | None] = []
+    seen_client_kwargs: list[dict] = []
     chunks_yielded = 0
 
     class _FakeMcpResp:
         encoding = "utf-8"
+        status_code = 200
 
         async def __aenter__(self):
             return self
@@ -740,6 +742,7 @@ def test_register_mcp_tools_rejects_traversal_and_streams_capped_trust_env_false
     class _FakeMcpClient:
         def __init__(self, **kwargs):
             seen_trust_env.append(kwargs.get("trust_env"))
+            seen_client_kwargs.append(kwargs)
 
         async def __aenter__(self):
             return self
@@ -751,6 +754,14 @@ def test_register_mcp_tools_rejects_traversal_and_streams_capped_trust_env_false
             return _FakeMcpResp()
 
     monkeypatch.setattr(agent_tools.httpx, "AsyncClient", _FakeMcpClient)
+    # v3.0.0: MCP endpoints are DNS-validated and pinned like research.fetch.
+    resolved_hosts: list[str] = []
+
+    def _fake_resolve(url: str) -> tuple[bool, str, str | None]:
+        resolved_hosts.append(url)
+        return True, "", "93.184.216.34"
+
+    monkeypatch.setattr(agent_tools, "_resolve_and_validate_fetch_target", _fake_resolve)
     names = agent_tools.register_mcp_tools(
         registry,
         servers=[
@@ -777,6 +788,9 @@ def test_register_mcp_tools_rejects_traversal_and_streams_capped_trust_env_false
     )
     assert res.is_error is False
     assert seen_trust_env == [False]
+    assert seen_client_kwargs[0]["follow_redirects"] is False
+    assert isinstance(seen_client_kwargs[0]["transport"], agent_tools._PinnedTransport)
+    assert resolved_hosts == ["https://mcp.example.internal/tools/search_docs.v1"]
     assert chunks_yielded == 4  # 4 * 20_000 >= 64_000 cap, stopped immediately
     assert 'kind="mcp_tool_output"' in res.output_text
 
@@ -916,30 +930,23 @@ def test_sandbox_exec_runtime_and_seccomp_validation_branches(
 def test_sandbox_exec_remote_error_and_payload_branches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import io
-    import urllib.error
+    import httpx
 
     captured_payloads: list[dict] = []
+    outcomes: list[object] = []
 
-    class _Resp:
-        def __init__(self, raw: bytes) -> None:
-            self._raw = raw
+    class _FakeClient:
+        async def post(self, _url, **kwargs):
+            captured_payloads.append(kwargs["json"])
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_a):
-            return False
-
-        def read(self) -> bytes:
-            return self._raw
-
-    def _capture_non_dict(req, timeout=None):
-        _ = timeout
-        captured_payloads.append(json.loads(req.data.decode("utf-8")))
-        return _Resp(b'["not", "a", "dict"]')
-
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _capture_non_dict)
+    # v3.0.0: remote sandbox calls use the pooled async httpx client.
+    monkeypatch.setattr(sandbox_exec, "_get_sandbox_http_client", lambda: _FakeClient())
+    req = httpx.Request("POST", "http://runner:8099/internal/sandbox/execute")
+    outcomes.append(httpx.Response(200, content=b'["not", "a", "dict"]', request=req))
     res_non_dict = asyncio.run(
         sandbox_exec.run_in_sandbox_remote(
             executor_url="http://runner:8099",
@@ -956,17 +963,7 @@ def test_sandbox_exec_remote_error_and_payload_branches(
     assert captured_payloads[0]["env_vars"] == {"FOO": "bar"}
     assert captured_payloads[0]["runtime"] == "runc"
 
-    def _http_err(_req, timeout=None):
-        _ = timeout
-        raise urllib.error.HTTPError(
-            "http://runner:8099/internal/sandbox/execute",
-            502,
-            "Bad Gateway",
-            hdrs=None,  # type: ignore[arg-type]
-            fp=io.BytesIO(b"upstream failure"),
-        )
-
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _http_err)
+    outcomes.append(httpx.Response(502, content=b"upstream failure", request=req))
     res_http = asyncio.run(
         sandbox_exec.run_in_sandbox_remote(
             executor_url="http://runner:8099",
@@ -976,12 +973,21 @@ def test_sandbox_exec_remote_error_and_payload_branches(
         )
     )
     assert res_http.infrastructure_error == "sandbox executor HTTP 502"
+    assert "upstream failure" in res_http.stderr
 
-    def _url_err(_req, timeout=None):
-        _ = timeout
-        raise urllib.error.URLError("connection refused")
+    outcomes.append(httpx.Response(200, content=b"not-json", request=req))
+    res_bad_json = asyncio.run(
+        sandbox_exec.run_in_sandbox_remote(
+            executor_url="http://runner:8099",
+            workspace_dir=tmp_path,
+            base_image="python:3.12-slim",
+            command="echo hi",
+        )
+    )
+    assert res_bad_json.infrastructure_error is not None
+    assert "invalid JSON" in res_bad_json.stderr
 
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _url_err)
+    outcomes.append(httpx.ConnectError("connection refused"))
     res_url = asyncio.run(
         sandbox_exec.run_in_sandbox_remote(
             executor_url="http://runner:8099",
@@ -991,7 +997,7 @@ def test_sandbox_exec_remote_error_and_payload_branches(
         )
     )
     assert res_url.infrastructure_error is not None
-    assert "URLError" in res_url.infrastructure_error
+    assert "ConnectError" in res_url.infrastructure_error
 
 
 def test_sandbox_exec_image_and_cleanup_error_branches(
@@ -1212,11 +1218,11 @@ def test_sandbox_exec_compose_validation_and_timeout_cleanup_branches(
     # check_docker_available remote failure + local timeout cleanup failures + generic exception
     monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://runner:8099")
 
-    def _remote_down(_req, timeout=None):
-        _ = timeout
-        raise OSError("down")
+    class _DownClient:
+        async def get(self, *_a, **_k):
+            raise OSError("down")
 
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _remote_down)
+    monkeypatch.setattr(sandbox_exec, "_get_sandbox_http_client", lambda: _DownClient())
     assert asyncio.run(sandbox_exec.check_docker_available()) is False
 
     monkeypatch.delenv("SANDBOX_EXECUTOR_URL", raising=False)

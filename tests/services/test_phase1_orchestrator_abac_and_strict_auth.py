@@ -68,6 +68,7 @@ def _make_mission(
 def _base_prod_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORCHESTRATOR_ADMIN_API_KEY", "admin-key-with-entropy-1234")
     monkeypatch.setenv("RQCA_ENFORCEMENT_ENABLED", "true")
+    monkeypatch.setenv("LLM_SAFETY_BLOCK_ENABLED", "true")
     monkeypatch.setenv("OBJECT_STORAGE_ACCESS_KEY", "a-real-production-access-key")
     monkeypatch.setenv("OBJECT_STORAGE_SECRET_KEY", "a-real-production-secret")
 
@@ -160,11 +161,26 @@ def test_enforce_mission_tenant_access_disabled_is_noop() -> None:
 def test_enforce_mission_tenant_access_enabled_cases() -> None:
     settings = _make_settings(tenant_isolation_enabled=True)
 
-    # Missing/empty metadata or tenant_id -> no-op
+    # v3.0.0: missing/empty metadata or tenant_id fails closed for non-admins
     read_no_tenant = AuthContext(api_key="k", roles={"read"})
-    enforce_mission_tenant_access(settings, read_no_tenant, None)
-    enforce_mission_tenant_access(settings, read_no_tenant, {})
-    enforce_mission_tenant_access(settings, read_no_tenant, {"tenant_id": "   "})
+    scoped_internal = AuthContext(api_key="k", roles={"internal"}, tenant_id="tenant-a")
+    for caller in (read_no_tenant, scoped_internal):
+        for metadata in (None, {}, {"tenant_id": "   "}):
+            with pytest.raises(HTTPException) as exc_untagged:
+                enforce_mission_tenant_access(settings, caller, metadata)
+            assert exc_untagged.value.status_code == 403
+            assert "tenant_id is missing" in str(exc_untagged.value.detail)
+
+    # Unscoped global admin may still access untagged missions
+    global_admin = AuthContext(api_key="k", roles={"admin"}, tenant_id=None)
+    for metadata in (None, {}, {"tenant_id": "   "}):
+        enforce_mission_tenant_access(settings, global_admin, metadata)
+
+    # Tenant-scoped admin is not exempt for untagged missions
+    with pytest.raises(HTTPException):
+        enforce_mission_tenant_access(
+            settings, AuthContext(api_key="k", roles={"admin"}, tenant_id="tenant-b"), {}
+        )
 
     # Same-tenant allow
     enforce_mission_tenant_access(
@@ -268,10 +284,10 @@ def _build_operations_app(settings: Settings) -> FastAPI:
     app.include_router(operations_projects.router)
     app.dependency_overrides[operations_projects.ADMIN_AUTH] = require_roles(settings, {"admin"})
     app.dependency_overrides[operations_projects.COMPLIANCE_READ_AUTH] = require_roles(
-        settings, {"admin", "internal", "compliance_auditor"}
+        settings, {"admin", "compliance_auditor"}
     )
     app.dependency_overrides[operations_projects.COMPLIANCE_ERASE_AUTH] = require_roles(
-        settings, {"admin", "internal"}
+        settings, {"admin"}
     )
     return app
 
@@ -306,6 +322,7 @@ def test_operations_projects_compliance_rbac_matrix(monkeypatch: pytest.MonkeyPa
         compliance_dsar, "erase_mission_data", lambda _s, mid, actor_id: {"erased": mid, "actor_id": actor_id}
     )
     monkeypatch.setattr(storage, "prune_audit_tables", lambda _s, _days: [{"table": "audit", "rows_deleted": 0}])
+    monkeypatch.setattr(storage, "fetch_mission", lambda _s, _mid: None)
 
     client = TestClient(_build_operations_app(_make_settings()))
 
@@ -322,8 +339,13 @@ def test_operations_projects_compliance_rbac_matrix(monkeypatch: pytest.MonkeyPa
         client.post("/v1/maintenance/prune-audit", headers={"x-api-key": "auditor-key"}).status_code == 403
     )
 
-    # internal: erase allowed; prune denied (403)
-    assert client.delete("/v1/compliance/missions/m-1", headers={"x-api-key": "internal-key"}).status_code == 200
+    # internal (v3.0.0): compliance read, erase and prune all denied (403)
+    assert client.get("/v1/audit/verify", headers={"x-api-key": "internal-key"}).status_code == 403
+    assert (
+        client.get("/v1/compliance/dsar/export?subject_id=s1", headers={"x-api-key": "internal-key"}).status_code
+        == 403
+    )
+    assert client.delete("/v1/compliance/missions/m-1", headers={"x-api-key": "internal-key"}).status_code == 403
     assert client.post("/v1/maintenance/prune-audit", headers={"x-api-key": "internal-key"}).status_code == 403
 
     # read: denied on all 4
@@ -335,7 +357,19 @@ def test_operations_projects_compliance_rbac_matrix(monkeypatch: pytest.MonkeyPa
     # admin: allowed on all 4
     assert client.get("/v1/audit/verify", headers={"x-api-key": "admin-key"}).status_code == 200
     assert client.get("/v1/compliance/dsar/export?subject_id=s1", headers={"x-api-key": "admin-key"}).status_code == 200
-    assert client.delete("/v1/compliance/missions/m-1", headers={"x-api-key": "admin-key"}).status_code == 200
+    erase = client.delete("/v1/compliance/missions/m-1", headers={"x-api-key": "admin-key"})
+    assert erase.status_code == 200
+    # DSAR actor is bound to verified auth (operator_id or "admin"), not a query param
+    assert erase.json()["actor_id"] == "admin"
+    spoofed = client.delete(
+        "/v1/compliance/missions/m-1?actor_id=mallory", headers={"x-api-key": "admin-key"}
+    )
+    assert spoofed.json()["actor_id"] == "admin"
+    with_operator = client.delete(
+        "/v1/compliance/missions/m-1",
+        headers={"x-api-key": "admin-key", "x-operator-id": "alice@org"},
+    )
+    assert with_operator.json()["actor_id"] == "alice@org"
     assert client.post("/v1/maintenance/prune-audit", headers={"x-api-key": "admin-key"}).status_code == 200
 
 

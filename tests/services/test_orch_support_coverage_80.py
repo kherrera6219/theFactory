@@ -378,7 +378,8 @@ def test_deploy_exporter_all_generators_and_manifests(monkeypatch: pytest.Monkey
 
     # Deploy scaffold across Python / Node Vite / Node start / Node plain / Go / Rust / other
     py_scaf = deploy_exporter.generate_deploy_scaffold(mission_id="m", language="python", generated_output={"filename": "app.py"})
-    assert "FROM python:3.12-slim" in py_scaf["files"]["Dockerfile"]
+    assert "FROM python:3.12.8-slim-bookworm" in py_scaf["files"]["Dockerfile"]
+    assert "USER 10001:10001" in py_scaf["files"]["Dockerfile"]
     vite_scaf = deploy_exporter.generate_deploy_scaffold(
         mission_id="m",
         language="typescript",
@@ -396,9 +397,9 @@ def test_deploy_exporter_all_generators_and_manifests(monkeypatch: pytest.Monkey
     assert 'CMD ["npm", "run", "build"]' in node_build
     node_unflat = deploy_exporter._build_node_dockerfile("# l\n", "src_main.js", {"src/main.js": ""})
     assert 'src/main.js' in node_unflat
-    assert "golang:1.23-alpine" in deploy_exporter._build_dockerfile(language="go", entrypoint="main.go", hw_profile=None)
-    assert "rust:1.82-slim" in deploy_exporter._build_dockerfile(language="rust", entrypoint="main.rs", hw_profile=None)
-    assert "alpine:3.20" in deploy_exporter._build_dockerfile(language="fortran", entrypoint="a.f90", hw_profile=None)
+    assert "golang:1.23.4-alpine3.20" in deploy_exporter._build_dockerfile(language="go", entrypoint="main.go", hw_profile=None)
+    assert "rust:1.82.0-slim-bookworm" in deploy_exporter._build_dockerfile(language="rust", entrypoint="main.rs", hw_profile=None)
+    assert "alpine:3.20.3" in deploy_exporter._build_dockerfile(language="fortran", entrypoint="a.f90", hw_profile=None)
 
 
 # ---------------------------------------------------------------------------

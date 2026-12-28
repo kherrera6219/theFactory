@@ -134,7 +134,7 @@ def test_polyglot_js_ts_behavioural_and_contract_equivalence(monkeypatch) -> Non
     )
     assert contract_report["status"] == "passed"
     assert contract_report["equivalence_vectors_passed"] == 1
-    assert calls[-1]["base_image"] == "node:20-slim"
+    assert calls[-1]["base_image"].startswith("node:20-slim@sha256:")
 
 
 def test_treesitter_extractor_strips_commented_declarations_and_recovers_types() -> None:

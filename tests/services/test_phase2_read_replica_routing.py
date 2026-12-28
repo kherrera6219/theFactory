@@ -273,6 +273,32 @@ def test_get_read_connection_uses_replica_when_active_else_primary(
             pass
 
 
+def test_get_read_connection_falls_back_to_primary_when_replica_borrow_fails() -> None:
+    class _BrokenReplicaConn(_FakeConn):
+        def __enter__(self) -> _FakeConn:
+            raise ConnectionError("replica down")
+
+    primary_conn = _FakeConn(_FakeCursor(), label="primary")
+    primary_pool = _FakePool(primary_conn)
+    replica_pool = _FakePool(_BrokenReplicaConn(_FakeCursor(), label="replica"))
+    storage_core._pool = primary_pool
+    storage_core._read_pool = replica_pool
+
+    with storage_core.get_read_connection() as conn:
+        assert conn is primary_conn
+    assert replica_pool.borrow_count == 1
+    assert primary_pool.borrow_count == 1
+    assert primary_conn.returned_to_pool is True
+
+    # Exceptions raised inside the body on a healthy replica still propagate.
+    healthy_replica = _FakeConn(_FakeCursor(), label="replica")
+    storage_core._read_pool = _FakePool(healthy_replica)
+    with pytest.raises(ValueError, match="body failure"):
+        with storage_core.get_read_connection():
+            raise ValueError("body failure")
+    assert healthy_replica.returned_to_pool is True
+
+
 def test_close_connection_pool_closes_both_pools_even_on_read_close_error() -> None:
     primary_pool = _FakePool(_FakeConn(_FakeCursor()))
     replica_pool = _FakePool(_FakeConn(_FakeCursor()), close_error=RuntimeError("boom"))
@@ -375,7 +401,9 @@ def test_storage_missions_routes_reads_to_replica_and_writes_and_fetch_to_primar
 
     # Read-only list/analytics queries hit _read_pool.
     assert len(storage_missions.list_missions(cfg, 10)) == 1
+    # v3.0.0: lifecycle-recovery state scans always hit primary (no replica lag).
     assert len(storage_missions.list_missions_in_states(cfg, [MissionState.queued], 5)) == 1
+    assert primary_pool.borrow_count == 1
     assert storage_missions.count_missions(cfg) == 3
 
     read_cur._fetchall_val = [("QUEUED", 2)]
@@ -388,8 +416,8 @@ def test_storage_missions_routes_reads_to_replica_and_writes_and_fetch_to_primar
     assert len(storage_missions.list_mission_events(cfg, "m-1", 10)) == 1
     assert len(storage_missions.list_recent_mission_events(cfg, 10)) == 1
 
-    assert read_pool.borrow_count == 7
-    assert primary_pool.borrow_count == 0
+    assert read_pool.borrow_count == 6
+    assert primary_pool.borrow_count == 1
 
     # Single-mission fetch and all writes stay on primary _pool.
     assert storage_missions.fetch_mission(cfg, "m-1") is not None
@@ -411,8 +439,8 @@ def test_storage_missions_routes_reads_to_replica_and_writes_and_fetch_to_primar
         cfg, "m-1", MissionState.running, MissionState.running, "CHECKPOINT"
     )
 
-    assert primary_pool.borrow_count == 5
-    assert read_pool.borrow_count == 7
+    assert primary_pool.borrow_count == 6
+    assert read_pool.borrow_count == 6
 
 
 def test_storage_missions_preserves_get_connection_monkeypatch_without_replica(

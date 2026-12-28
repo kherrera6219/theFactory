@@ -19,6 +19,7 @@ def _base_env(monkeypatch) -> None:
     # environment.
     monkeypatch.setenv("ORCHESTRATOR_ADMIN_API_KEY", "admin-key-with-entropy-1234")
     monkeypatch.setenv("RQCA_ENFORCEMENT_ENABLED", "true")
+    monkeypatch.setenv("LLM_SAFETY_BLOCK_ENABLED", "true")
     monkeypatch.setenv("OBJECT_STORAGE_ACCESS_KEY", "a-real-production-access-key")
     monkeypatch.setenv("OBJECT_STORAGE_SECRET_KEY", "a-real-production-secret")
 

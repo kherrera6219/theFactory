@@ -424,7 +424,7 @@ def test_new_enterprise_proxy_routes_rbac_and_pagination_forwarding(
         "DELETE",
         "/v1/compliance/missions/m-1",
         None,
-        {"x-operator-id": "gateway-admin"},
+        {"x-operator-id": "gateway-admin", "x-caller-roles": "admin,mutate,read"},
     )
 
     # Feature flags endpoint accessible to reader/operator

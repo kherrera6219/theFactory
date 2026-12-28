@@ -553,7 +553,10 @@ def test_app_lifecycle_sigma_delta_rho_and_consumer_loop() -> None:
         created_at="2026-01-01T00:00:00Z",
         metadata={},
     )
-    with patch.object(app_lifecycle.storage, "fetch_mission", return_value=None):
+    with (
+        patch.object(app_lifecycle.storage, "fetch_mission", return_value=None),
+        patch.object(app_lifecycle.storage, "merge_mission_metadata_fields", return_value=None),
+    ):
         asyncio.run(
             app_lifecycle.handle_delta_audit_verdict(
                 {"payload": {"content": {"findings": {"mission_id": "missing"}}}},
@@ -565,8 +568,8 @@ def test_app_lifecycle_sigma_delta_rho_and_consumer_loop() -> None:
         patch.object(app_lifecycle.storage, "fetch_mission", return_value=mission),
         patch.object(
             app_lifecycle.storage,
-            "update_mission_metadata",
-            side_effect=lambda _s, _m, md: updated.append(md),
+            "merge_mission_metadata_fields",
+            side_effect=lambda _s, _m, md: updated.append(md) or mission,
         ),
     ):
         asyncio.run(

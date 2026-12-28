@@ -890,33 +890,33 @@ def test_internal_missions_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     # pod assignment, chain trace, testdata, runtime qc
     monkeypatch.setattr(internal_facade.storage, "get_pod_assignment", lambda *_a: None)
     with pytest.raises(HTTPException):
-        asyncio.run(internal_missions.get_pod_assignment(req, "m-1", _=auth))
+        asyncio.run(internal_missions.get_pod_assignment(req, "m-1", _auth=auth))
     monkeypatch.setattr(internal_facade.storage, "get_pod_assignment", lambda *_a: {"pod_name": "pod_a"})
-    assert asyncio.run(internal_missions.get_pod_assignment(req, "m-1", _=auth)) == {"pod_name": "pod_a"}
+    assert asyncio.run(internal_missions.get_pod_assignment(req, "m-1", _auth=auth)) == {"pod_name": "pod_a"}
 
     monkeypatch.setattr(internal_facade.storage, "list_logicnodes", lambda *_a: [])
     monkeypatch.setattr(internal_facade.storage, "list_mission_events", lambda *_a: [])
     monkeypatch.setattr(internal_facade.storage, "list_build_artifacts", lambda *_a: [])
     monkeypatch.setattr(internal_facade, "_build_mission_chain_trace", lambda **_kw: {"trace": True})
-    assert asyncio.run(internal_missions.get_chain_trace(req, "m-1", _=auth)) == {"trace": True}
+    assert asyncio.run(internal_missions.get_chain_trace(req, "m-1", _auth=auth)) == {"trace": True}
 
     monkeypatch.setattr(internal_facade.storage, "get_testdata_manifest", lambda *_a: None)
     with pytest.raises(HTTPException):
-        asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _=auth))
+        asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _auth=auth))
     monkeypatch.setattr(internal_facade.storage, "get_testdata_manifest", lambda *_a: {"m": 1})
-    assert asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _=auth)) == {"m": 1}
+    assert asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _auth=auth)) == {"m": 1}
 
     monkeypatch.setattr(internal_facade.storage, "get_runtime_qc_report", lambda *_a: None)
     with pytest.raises(HTTPException):
-        asyncio.run(internal_missions.get_mission_runtime_qc(req, "m-1", _=auth))
+        asyncio.run(internal_missions.get_mission_runtime_qc(req, "m-1", _auth=auth))
     monkeypatch.setattr(
         main_mod,
         "_fetch_existing_mission",
         AsyncMock(return_value=_make_mission(metadata={"runtime_qc_report": {"verdict": "PASS"}, "testdata_manifest": {"x": 1}})),
     )
     monkeypatch.setattr(internal_facade.storage, "get_testdata_manifest", lambda *_a: None)
-    assert asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _=auth))["source"] == "mission_metadata"
-    assert asyncio.run(internal_missions.get_mission_runtime_qc(req, "m-1", _=auth))["source"] == "mission_metadata"
+    assert asyncio.run(internal_missions.get_mission_testdata_manifest(req, "m-1", _auth=auth))["source"] == "mission_metadata"
+    assert asyncio.run(internal_missions.get_mission_runtime_qc(req, "m-1", _auth=auth))["source"] == "mission_metadata"
 
     # refined-ir
     with pytest.raises(HTTPException):
@@ -1029,6 +1029,8 @@ def test_internal_admin_routes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ARTIFACT_SIGNING_TRUSTED_PUBLIC_KEYS_PEM", raising=False)
+    monkeypatch.delenv("ARTIFACT_SIGNING_PUBLIC_KEY_PATH", raising=False)
     main_mod = _patch_main(monkeypatch)
     auth = _make_auth()
     cfg = SimpleNamespace(environment="development", neo4j_enabled=True, object_storage_enabled=True)
@@ -1046,13 +1048,13 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
                 started_at=datetime.now(UTC),
                 ended_at=datetime.now(UTC),
             ),
-            _=auth,
+            _auth=auth,
         )
     )
     assert ev_res == {"event_id": "e1"}
 
     monkeypatch.setattr(internal_facade.storage, "list_mission_agent_action_events", lambda *_a: [{"e": 1}])
-    assert asyncio.run(internal_audits.get_mission_audit_events(req, "m-1", _=auth)) == [{"e": 1}]
+    assert asyncio.run(internal_audits.get_mission_audit_events(req, "m-1", _auth=auth)) == [{"e": 1}]
 
     # audit reports: invalid sig, prod unsigned, mirror ok, legal hold, generic mirror error
     monkeypatch.setattr(internal_facade.storage, "upsert_audit_report", lambda *_a: {"audit_id": "aud-1"})
@@ -1069,7 +1071,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
                     status="PASS",
                     report={"signature_record": {"sig": "bad"}},
                 ),
-                _=auth,
+                _auth=auth,
             )
         )
     assert exc422.value.status_code == 422
@@ -1080,7 +1082,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
             internal_audits.upsert_audit_report(
                 prod_req,
                 AuditReportUpsert(mission_id="m-1", audit_id="aud-1", status="PASS", report={}),
-                _=auth,
+                _auth=auth,
             )
         )
     assert exc_prod.value.status_code == 422
@@ -1089,7 +1091,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         internal_audits.upsert_audit_report(
             req,
             AuditReportUpsert(mission_id="m-1", audit_id="aud-1", status="PASS", report={"ok": True}),
-            _=auth,
+            _auth=auth,
         )
     )
     assert res_rep["object_storage_mirror"]["stored"] is True
@@ -1103,7 +1105,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         internal_audits.upsert_audit_report(
             req,
             AuditReportUpsert(mission_id="m-1", audit_id="aud-1", status="PASS", report={"ok": True}),
-            _=auth,
+            _auth=auth,
         )
     )
     assert res_lh["object_storage_mirror"]["legal_hold_refused"] is True
@@ -1117,7 +1119,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         internal_audits.upsert_audit_report(
             req,
             AuditReportUpsert(mission_id="m-1", audit_id="aud-1", status="PASS", report={"ok": True}),
-            _=auth,
+            _auth=auth,
         )
     )
     assert res_err["object_storage_mirror"]["stored"] is False
@@ -1167,35 +1169,35 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # audit reports/artifacts & build artifacts
     monkeypatch.setattr(internal_facade.storage, "list_audit_reports", lambda *_a: [{"id": "r1"}])
-    assert asyncio.run(internal_audits.get_audit_reports(req, "m-1", _=auth)) == [{"id": "r1"}]
+    assert asyncio.run(internal_audits.get_audit_reports(req, "m-1", _auth=auth)) == [{"id": "r1"}]
 
-    assert asyncio.run(internal_audits.get_audit_artifacts(prod_req, "m-1", _=auth)) == []
+    assert asyncio.run(internal_audits.get_audit_artifacts(prod_req, "m-1", _auth=auth)) == []
     monkeypatch.setattr(internal_facade.object_store, "list_audit_artifacts", lambda *_a: [{"k": "v"}])
-    assert asyncio.run(internal_audits.get_audit_artifacts(req, "m-1", _=auth)) == [{"k": "v"}]
+    assert asyncio.run(internal_audits.get_audit_artifacts(req, "m-1", _auth=auth)) == [{"k": "v"}]
     monkeypatch.setattr(
         internal_facade.object_store,
         "list_audit_artifacts",
         MagicMock(side_effect=RuntimeError("down")),
     )
-    assert asyncio.run(internal_audits.get_audit_artifacts(req, "m-1", _=auth)) == []
+    assert asyncio.run(internal_audits.get_audit_artifacts(req, "m-1", _auth=auth)) == []
 
     monkeypatch.setattr(internal_facade.storage, "list_build_artifacts", lambda *_a: [_artifact_record()])
-    assert len(asyncio.run(internal_audits.get_build_artifacts(req, "m-1", _=auth))) == 1
+    assert len(asyncio.run(internal_audits.get_build_artifacts(req, "m-1", _auth=auth))) == 1
 
     monkeypatch.setattr(internal_facade.storage, "get_build_artifact", lambda *_a: None)
     with pytest.raises(HTTPException):
-        asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _=auth))
+        asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _auth=auth))
 
     s3_rec = _artifact_record(storage_backend="s3", storage_ref="missions/m-1/a1")
     monkeypatch.setattr(internal_facade.storage, "get_build_artifact", lambda *_a: s3_rec)
     with patch("orchestrator.object_store.get_presigned_url", return_value="https://example.test/obj"):
-        redir = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _=auth))
+        redir = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _auth=auth))
     assert redir.status_code == 302
     with (
         patch("orchestrator.object_store.get_presigned_url", side_effect=RuntimeError("boto")),
         pytest.raises(HTTPException) as exc502,
     ):
-        asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _=auth))
+        asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _auth=auth))
     assert exc502.value.status_code == 502
 
     digest = hashlib.sha256(b"payload").hexdigest()
@@ -1204,7 +1206,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         "get_build_artifact",
         lambda *_a: _artifact_record(text="payload", verification={"bundle_digest_sha256": digest}),
     )
-    rec_digest = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _=auth))
+    rec_digest = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _auth=auth))
     assert rec_digest.verification["verified"] is True
 
     monkeypatch.setattr(
@@ -1213,7 +1215,7 @@ def test_internal_audits_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda *_a: _artifact_record(text="payload", verification={"signature_record": {"s": "1"}}),
     )
     with patch("shared_runtime.crypto_signing.verify_payload", return_value=True):
-        rec_sig = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _=auth))
+        rec_sig = asyncio.run(internal_audits.get_build_artifact(req, "m-1", "a1", _auth=auth))
     assert rec_sig.verification["verified"] is True
 
 
@@ -1241,9 +1243,22 @@ def test_knowledge_packs_routes_and_errors(monkeypatch: pytest.MonkeyPatch) -> N
     )
     built = knowledge_packs._build_service(req_extra)
     assert len(built.extra_catalog_dirs) == 1
-    assert knowledge_packs._actor_id(SimpleNamespace(subject="bob"), req_extra) == "alicesmith@org"
+    # v3.0.0: verified auth claims always win over the x-operator-id header;
+    # the header is honored only for trusted internal/admin callers.
+    assert knowledge_packs._actor_id(SimpleNamespace(subject="bob"), req_extra) == "bob"
     assert knowledge_packs._actor_id(SimpleNamespace(subject="bob"), None) == "bob"
     assert knowledge_packs._actor_id(_make_auth(), None) == "operator"
+    assert knowledge_packs._actor_id(_make_auth(), req_extra) == "alicesmith@org"
+    assert (
+        knowledge_packs._actor_id(AuthContext(api_key="k", roles={"read"}), req_extra)
+        == "operator"
+    )
+    assert (
+        knowledge_packs._actor_id(
+            AuthContext(api_key="k", roles={"admin"}, operator_id="carol@org"), req_extra
+        )
+        == "carol@org"
+    )
 
     assert knowledge_packs._handle_domain_error(NotFoundError("missing")).status_code == 404
     assert knowledge_packs._handle_domain_error(

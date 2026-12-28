@@ -119,9 +119,15 @@ def test_export_and_verify_clean_bundle_with_honest_db_skip(
     assert "bundle_manifest.json" not in listed_paths
     assert "production_audit.json" in listed_paths
 
-    verify_result = bundle.verify_compliance_bundle(out_dir)
+    # v3.0.0: a skipped DB audit chain fails closed unless explicitly allowed.
+    strict_result = bundle.verify_compliance_bundle(out_dir)
+    assert strict_result["ok"] is False
+    assert any("--allow-skipped-db" in err for err in strict_result["errors"])
+
+    verify_result = bundle.verify_compliance_bundle(out_dir, allow_skipped_db=True)
     assert verify_result["ok"] is True
     assert verify_result["errors"] == []
+    assert verify_result["signature_verified"] is True
     assert verify_result["checked_artifacts"] == len(manifest["artifacts"])
 
 
@@ -243,16 +249,22 @@ def test_cli_export_and_verify_exit_codes(
     _stub_collectors(monkeypatch)
     monkeypatch.setattr(bundle, "REPO_ROOT", repo)
 
-    assert bundle.main(["--output-dir", str(out_dir), "--json"]) == 0
+    assert bundle.main(["--output-dir", str(out_dir), "--json", "--allow-skipped-db"]) == 0
     exported = json.loads(capsys.readouterr().out)
     assert exported["ok"] is True
     assert exported["controls_summary"]["audit_chain"]["status"] == "skipped"
+    assert exported["verification"]["signature_verified"] is True
 
-    assert bundle.main(["--verify", str(out_dir), "--json"]) == 0
+    # v3.0.0: without --allow-skipped-db a skipped DB audit chain fails closed.
+    assert bundle.main(["--verify", str(out_dir), "--json"]) == 1
+    strict = json.loads(capsys.readouterr().out)
+    assert strict["ok"] is False
+
+    assert bundle.main(["--verify", str(out_dir), "--json", "--allow-skipped-db"]) == 0
     verified = json.loads(capsys.readouterr().out)
     assert verified["ok"] is True
 
     (out_dir / "extra.log").write_text("oops", encoding="utf-8")
-    assert bundle.main(["--verify", str(out_dir), "--json"]) == 1
+    assert bundle.main(["--verify", str(out_dir), "--json", "--allow-skipped-db"]) == 1
     failed = json.loads(capsys.readouterr().out)
     assert failed["ok"] is False

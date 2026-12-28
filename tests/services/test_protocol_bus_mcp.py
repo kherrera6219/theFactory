@@ -331,8 +331,13 @@ def test_send_message_rejects_invalid_api_key() -> None:
 
 
 def test_send_message_rejects_when_redis_unavailable() -> None:
+    # v3.0.0: redis_ready=False is no longer sticky -- the bus re-probes the
+    # client and lazily reconnects. Only a genuinely unreachable Redis (ping
+    # fails and reconnect fails) yields 503.
+    redis_client = FakeRedis()
+    redis_client.raise_on_ping = RuntimeError("down")
     with TestClient(app) as client:
-        app.state.redis = FakeRedis()
+        app.state.redis = redis_client
         app.state.redis_ready = False
         response = client.post(
             "/send",
@@ -340,6 +345,20 @@ def test_send_message_rejects_when_redis_unavailable() -> None:
             json=_alpha_payload(),
         )
     assert response.status_code == 503
+
+
+def test_send_message_recovers_when_redis_ping_succeeds_after_not_ready() -> None:
+    redis_client = FakeRedis()
+    with TestClient(app) as client:
+        app.state.redis = redis_client
+        app.state.redis_ready = False
+        response = client.post(
+            "/send",
+            headers={"x-agent-id": "AGENT-02-CEO", "x-api-key": mcp_main.MCP_API_KEY},
+            json=_alpha_payload(),
+        )
+        assert app.state.redis_ready is True
+    assert response.status_code == 200
 
 
 def test_send_message_publish_failure_writes_dlq() -> None:
@@ -756,6 +775,8 @@ def test_protocol_bus_module_import_accepts_explicit_api_key_without_warning(mon
     real_import = builtins.__import__
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("MCP_API_KEY", "stable-test-key")
+    # v3.0.0: production startup requires per-agent HMAC signing.
+    monkeypatch.setenv("AGENT_HMAC_SIGNING_ENABLED", "true")
     sys.modules.pop(module_name, None)
 
     class _DummyMetric:

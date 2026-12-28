@@ -25,8 +25,26 @@ def _base_env(monkeypatch) -> None:
     monkeypatch.setenv("ORCHESTRATOR_ADMIN_API_KEY", "admin-key-with-entropy-1234")
     monkeypatch.setenv("AGENT_SERVICE_KEY_MODE", "strict")
     monkeypatch.setenv("RQCA_ENFORCEMENT_ENABLED", "true")
+    # v3.0.0: production/staging also require outbound LLM safety blocks.
+    monkeypatch.setenv("LLM_SAFETY_BLOCK_ENABLED", "true")
     monkeypatch.setenv("OBJECT_STORAGE_ACCESS_KEY", "a-real-production-access-key")
     monkeypatch.setenv("OBJECT_STORAGE_SECRET_KEY", "a-real-production-secret")
+
+
+def test_llm_safety_block_disabled_in_production_raises(monkeypatch) -> None:
+    _base_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("LLM_SAFETY_BLOCK_ENABLED", "false")
+    with pytest.raises(RuntimeError, match="LLM_SAFETY_BLOCK_ENABLED=true"):
+        load_settings()
+
+
+def test_staging_is_guarded_like_production(monkeypatch) -> None:
+    _base_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setenv("RQCA_ENFORCEMENT_ENABLED", "false")
+    with pytest.raises(RuntimeError, match="ENVIRONMENT=staging requires RQCA"):
+        load_settings()
 
 
 def test_rqca_enforcement_defaults_to_true_in_development(monkeypatch) -> None:

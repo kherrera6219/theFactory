@@ -69,6 +69,11 @@ def test_sliced_brownfield_codegen_preserves_full_workspace_bundle(
         "update_mission_metadata",
         lambda *a, **kw: {"mission_id": "m-slice-full"},
     )
+    monkeypatch.setattr(
+        phases_build._pkg().storage,
+        "merge_mission_metadata_fields",
+        lambda *a, **kw: {"mission_id": "m-slice-full"},
+    )
     monkeypatch.setattr(phases_build, "ensure_mission_workspace", lambda *a, **kw: ws, raising=False)
     import orchestrator.workspace as ws_mod
 

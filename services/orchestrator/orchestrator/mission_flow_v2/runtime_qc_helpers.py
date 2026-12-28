@@ -103,17 +103,20 @@ async def _persist_runtime_qc_skip(
                 "source": runtime_qc_report["source"],
             },
         )
+    patch: dict[str, Any] = {
+        "runtime_qc_report": runtime_qc_report,
+        "chain_trace": metadata.get("chain_trace"),
+        "last_chain_event_type": metadata.get("last_chain_event_type"),
+        "last_chain_event_at": metadata.get("last_chain_event_at"),
+    }
+    if "testdata_manifest" in metadata:
+        patch["testdata_manifest"] = metadata["testdata_manifest"]
     updated = await asyncio.to_thread(
         _merge_or_update_metadata,
         rt._pkg().storage,
         settings,
         mission.mission_id,
-        {
-            "runtime_qc_report": runtime_qc_report,
-            "chain_trace": metadata.get("chain_trace"),
-            "last_chain_event_type": metadata.get("last_chain_event_type"),
-            "last_chain_event_at": metadata.get("last_chain_event_at"),
-        },
+        patch,
         metadata,
     )
     if not skip_event_exists:
