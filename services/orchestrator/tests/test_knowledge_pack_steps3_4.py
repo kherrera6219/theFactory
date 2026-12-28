@@ -387,7 +387,9 @@ def test_gap_kl01_qdrant_and_milvus_accept_precomputed_vectors() -> None:
             vector=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
         )
         upserted = fake_client.upsert.call_args.kwargs["data"][0]["vector"]
-        assert upserted == [0.1, 0.2, 0.3, 0.4]
+        import math
+        assert len(upserted) == 4
+        assert math.isclose(math.sqrt(sum(v * v for v in upserted)), 1.0, rel_tol=1e-6)
         assert milvus_store.point_exists(m_settings, "pack:p1", "doc-v1") is True
 
 

@@ -237,10 +237,12 @@ class _PostgresKnowledgePackQueriesMixin:
                         FROM knowledge_snapshots s
                         CROSS JOIN LATERAL jsonb_each_text(s.pack_revisions_json) AS kv(key, value)
                         JOIN knowledge_packs p ON p.pack_key = kv.key
+                        JOIN knowledge_revisions r ON r.revision_id = kv.value
                         JOIN knowledge_memberships m ON m.revision_id = kv.value
                         JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
                         WHERE s.snapshot_id = %s AND s.scope = %s AND s.owner = %s
-                          AND p.scope = %s AND p.owner = %s AND d.revoked = FALSE
+                          AND p.scope = %s AND p.owner = %s
+                          AND r.state <> 'revoked' AND d.revoked = FALSE
                         """,
                         (snapshot_id, scope, owner, scope, owner),
                     )
@@ -327,11 +329,13 @@ class _PostgresKnowledgePackQueriesMixin:
                         FROM knowledge_snapshots s
                         CROSS JOIN LATERAL jsonb_each_text(s.pack_revisions_json) AS kv(key, value)
                         JOIN knowledge_packs p ON p.pack_key = kv.key
+                        JOIN knowledge_revisions r ON r.revision_id = kv.value
                         JOIN knowledge_memberships m ON m.revision_id = kv.value
                         JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
                         JOIN knowledge_chunks c ON c.doc_version_id = d.doc_version_id
                         WHERE s.snapshot_id = %s AND s.scope = %s AND s.owner = %s
-                          AND p.scope = %s AND p.owner = %s AND d.revoked = FALSE
+                          AND p.scope = %s AND p.owner = %s
+                          AND r.state <> 'revoked' AND d.revoked = FALSE
                           AND c.search_tsv @@ websearch_to_tsquery('english', %s)
                         GROUP BY d.doc_version_id, d.pack_key, kv.value, d.logical_doc_id,
                                  d.library, d.language, d.title, d.summary, d.deliverable,
@@ -380,6 +384,120 @@ class _PostgresKnowledgePackQueriesMixin:
                 "agents": _json_to_list(r[11]),
                 "full_text": r[12],
                 "normalized_sha256": r[13],
+            }
+            for r in rows
+        ]
+
+    def get_scope_auth_epoch(self, *, scope: str, owner: str) -> int:
+        """Return max auth_epoch for ``(scope, owner)`` without loading documents."""
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT COALESCE(MAX(auth_epoch), 0)
+                    FROM knowledge_packs
+                    WHERE scope = %s AND owner = %s
+                    """,
+                    (scope, owner),
+                )
+                row = cur.fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def get_documents_by_logical_ids(
+        self,
+        *,
+        scope: str,
+        owner: str,
+        logical_ids: list[str],
+        snapshot_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Rehydrate only specific eligible documents by ``logical_doc_id``."""
+        ids = [str(item) for item in logical_ids if str(item or "").strip()]
+        if not ids:
+            return []
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                if snapshot_id:
+                    cur.execute(
+                        """
+                        SELECT d.doc_version_id, d.pack_key, kv.value, d.logical_doc_id,
+                               d.library, d.language, d.title, d.summary, d.deliverable,
+                               d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        FROM knowledge_snapshots s
+                        CROSS JOIN LATERAL jsonb_each_text(s.pack_revisions_json) AS kv(key, value)
+                        JOIN knowledge_packs p ON p.pack_key = kv.key
+                        JOIN knowledge_revisions r ON r.revision_id = kv.value
+                        JOIN knowledge_memberships m ON m.revision_id = kv.value
+                        JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
+                        WHERE s.snapshot_id = %s AND s.scope = %s AND s.owner = %s
+                          AND p.scope = %s AND p.owner = %s
+                          AND r.state <> 'revoked' AND d.revoked = FALSE
+                          AND d.logical_doc_id = ANY(%s)
+                        """,
+                        (snapshot_id, scope, owner, scope, owner, ids),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT d.doc_version_id, d.pack_key, p.active_revision_id, d.logical_doc_id,
+                               d.library, d.language, d.title, d.summary, d.deliverable,
+                               d.source, d.url, d.agents_json, d.full_text, d.normalized_sha256
+                        FROM knowledge_packs p
+                        JOIN knowledge_revisions r ON r.revision_id = p.active_revision_id
+                        JOIN knowledge_memberships m ON m.revision_id = p.active_revision_id
+                        JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
+                        WHERE p.scope = %s AND p.owner = %s
+                          AND r.state = 'published' AND d.revoked = FALSE
+                          AND d.logical_doc_id = ANY(%s)
+                        """,
+                        (scope, owner, ids),
+                    )
+                rows = cur.fetchall()
+        return [
+            {
+                "doc_version_id": r[0],
+                "pack_key": r[1],
+                "revision_id": r[2],
+                "logical_doc_id": r[3],
+                "library": r[4],
+                "language": r[5],
+                "title": r[6],
+                "summary": r[7],
+                "deliverable": r[8],
+                "source": r[9],
+                "url": r[10],
+                "agents": _json_to_list(r[11]),
+                "full_text": r[12],
+                "normalized_sha256": r[13],
+            }
+            for r in rows
+        ]
+
+    def list_document_chunks(self, doc_version_id: str) -> list[dict[str, Any]]:
+        """Return ordered V015 ``knowledge_chunks`` for one document version."""
+        with _get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT chunk_id, doc_version_id, section_path, seq,
+                           char_start, char_end, text_digest, chunk_text
+                    FROM knowledge_chunks
+                    WHERE doc_version_id = %s
+                    ORDER BY seq ASC
+                    """,
+                    (doc_version_id,),
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "chunk_id": r[0],
+                "doc_version_id": r[1],
+                "section_path": r[2],
+                "seq": int(r[3]),
+                "char_start": int(r[4]),
+                "char_end": int(r[5]),
+                "text_digest": r[6],
+                "chunk_text": r[7],
             }
             for r in rows
         ]

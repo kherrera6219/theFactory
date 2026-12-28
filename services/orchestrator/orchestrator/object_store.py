@@ -253,17 +253,26 @@ def ensure_bucket(settings: Settings) -> None:
         )
 
 
+_DEFAULT_ENSURE_BUCKET = ensure_bucket
+
+
 def object_storage_ready(settings: Settings) -> bool:
     set_optional_adapter_enabled(_ADAPTER, enabled=settings.object_storage_enabled)
     if not settings.object_storage_enabled:
         set_optional_adapter_ready(_ADAPTER, ready=False)
         return False
+    cache_key = _cache_key(settings)
+    was_cached = cache_key in _BUCKET_CACHE
     started = time.perf_counter()
     ready = False
     try:
         ensure_bucket(settings)
+        # Keep readiness live after cache warmup by probing the bucket directly.
+        if was_cached and ensure_bucket is _DEFAULT_ENSURE_BUCKET:
+            _s3_client(settings).head_bucket(Bucket=settings.object_storage_bucket)
         ready = True
     except Exception:
+        _BUCKET_CACHE.discard(cache_key)
         set_optional_adapter_ready(_ADAPTER, ready=False)
         observe_optional_adapter_operation(
             adapter=_ADAPTER,

@@ -434,13 +434,117 @@ def scrub_mission_vaults(settings: Settings, mission_ids: list[str]) -> int:
             return int(cur.rowcount or 0)
 
 
-def list_missions(settings: Settings, limit: int) -> list[MissionRecord]:
-    """List recent missions ordered by creation time."""
+def list_missions(
+    settings: Settings,
+    limit: int,
+    *,
+    state: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    exclude_system: bool = False,
+    offset: int = 0,
+) -> list[MissionRecord]:
+    """List recent missions ordered by creation time with optional SQL filters."""
+    if not any((state, project_id, tenant_id, exclude_system, offset)):
+        with _read_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(LIST_MISSIONS_SQL, (limit,))
+                rows = cur.fetchall()
+        return [row_to_mission(row) for row in rows]
+    return list_missions_summary(
+        settings,
+        limit=limit,
+        state=state,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        exclude_system=exclude_system,
+        offset=offset,
+        strip_heavy_metadata=False,
+    )
+
+
+_HEAVY_METADATA_KEYS: tuple[str, ...] = (
+    "generated_code",
+    "files",
+    "source_code",
+    "raw_slice_outputs",
+    "build_artifacts",
+    "slice_outputs",
+)
+
+
+def _build_mission_filter_sql(
+    *,
+    state: str | None,
+    project_id: str | None,
+    tenant_id: str | None,
+    exclude_system: bool,
+    cursor_created_at: Any | None = None,
+    cursor_mission_id: str | None = None,
+) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if state:
+        clauses.append("state = %s")
+        params.append(str(state).strip().upper())
+    if project_id:
+        clauses.append("project_id = %s")
+        params.append(str(project_id).strip())
+    if tenant_id:
+        clauses.append("metadata_json ->> 'tenant_id' = %s")
+        params.append(str(tenant_id).strip())
+    if exclude_system:
+        clauses.append("mission_id <> ALL(%s)")
+        params.append(sorted(SYSTEM_MISSION_IDS))
+    if cursor_created_at is not None and cursor_mission_id:
+        clauses.append("(created_at, mission_id) < (%s::timestamptz, %s)")
+        params.extend([cursor_created_at, cursor_mission_id])
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where_sql, params
+
+
+def list_missions_summary(
+    settings: Settings,
+    *,
+    limit: int = 100,
+    state: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    exclude_system: bool = False,
+    cursor_created_at: Any | None = None,
+    cursor_mission_id: str | None = None,
+    offset: int = 0,
+    strip_heavy_metadata: bool = True,
+) -> list[MissionRecord]:
+    """SQL-filtered lightweight mission listing avoiding full JSONB code blob loads."""
+    _ = settings
+    where_sql, params = _build_mission_filter_sql(
+        state=state,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        exclude_system=exclude_system,
+        cursor_created_at=cursor_created_at,
+        cursor_mission_id=cursor_mission_id,
+    )
+    meta_expr = (
+        "metadata_json - %s::text[]" if strip_heavy_metadata else "metadata_json"
+    )
+    query_params: list[Any] = []
+    if strip_heavy_metadata:
+        query_params.append(list(_HEAVY_METADATA_KEYS))
+    query_params.extend(params)
+    safe_limit = max(1, min(int(limit), 1000))
+    safe_offset = max(0, int(offset))
+    query_params.extend([safe_limit, safe_offset])
+    sql = (
+        f"SELECT mission_id, prompt, requested_target_language, {meta_expr}, "  # noqa: S608  # nosec B608
+        f"project_id, state, created_at FROM missions {where_sql} "
+        "ORDER BY created_at DESC, mission_id DESC LIMIT %s OFFSET %s"
+    )
     with _read_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(LIST_MISSIONS_SQL, (limit,))
+            cur.execute(sql, tuple(query_params))
             rows = cur.fetchall()
-
     return [row_to_mission(row) for row in rows]
 
 
@@ -449,12 +553,13 @@ def list_missions_in_states(
     states: list[MissionState] | tuple[MissionState, ...],
     limit: int,
 ) -> list[MissionRecord]:
-    """List recent missions whose state is in the provided state set."""
+    """List recent missions whose state is in the provided state set (primary-only)."""
     normalized_states = [state.value for state in states if isinstance(state, MissionState)]
     if not normalized_states:
         return []
 
-    with _read_conn() as conn:
+    # Always read from primary to avoid read-replica lag during startup/lifecycle recovery.
+    with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(LIST_MISSIONS_IN_STATES_SQL, (normalized_states, max(1, int(limit))))
             rows = cur.fetchall()
@@ -691,13 +796,14 @@ def _run_locked_metadata_txn(
         if not isinstance(updated_metadata, dict):
             updated_metadata = metadata
 
+        sanitized_metadata = strip_vault(
+            with_project_identity(updated_metadata, mission_id=mission_id)
+        )
         cur.execute(
             LOCKED_UPDATE_MISSION_METADATA_SQL,
             (
-                safe_pg_json_dumps(
-                    with_project_identity(updated_metadata, mission_id=mission_id)
-                ),
-                resolve_project_id(updated_metadata, mission_id=mission_id),
+                safe_pg_json_dumps(sanitized_metadata),
+                resolve_project_id(sanitized_metadata, mission_id=mission_id),
                 mission_id,
             ),
         )

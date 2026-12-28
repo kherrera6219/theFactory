@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from typing import Any
 
@@ -22,7 +21,7 @@ from .knowledge_pack_catalog import (
 )
 from .knowledge_pack_pg_queries import _get_connection, _PostgresKnowledgePackQueriesMixin
 from .knowledge_pack_search import chunk_document_text
-from .storage_core import _to_iso
+from .storage_core import _to_iso, safe_pg_json_dumps
 
 
 class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
@@ -85,7 +84,7 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                             report["candidate_digest"],
                             parent_rev,
                             POLICY_VERSION,
-                            json.dumps(report.get("editorial") or {}),
+                            safe_pg_json_dumps(report.get("editorial") or {}),
                         ),
                     )
                     for idx, doc in enumerate(report["documents"]):
@@ -117,12 +116,12 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                                 doc["deliverable"],
                                 doc["source"],
                                 doc["url"],
-                                json.dumps(doc["agents"]),
+                                safe_pg_json_dumps(doc["agents"]),
                                 int(doc["raw_bytes"]),
                                 doc["raw_sha256"],
                                 doc["normalized_sha256"],
                                 doc["text"],
-                                json.dumps({"agent_numbers": list(doc.get("agent_numbers") or [])}),
+                                safe_pg_json_dumps({"agent_numbers": list(doc.get("agent_numbers") or [])}),
                             ),
                         )
                         cur.execute(
@@ -167,7 +166,7 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                             )
                             VALUES (%s, %s, %s, %s::jsonb, %s)
                             """,
-                            (rev_id, doc["id"], canonical_dvid, json.dumps(doc["agents"]), idx),
+                            (rev_id, doc["id"], canonical_dvid, safe_pg_json_dumps(doc["agents"]), idx),
                         )
                     counts = {
                         "eligible": report["eligible_count"],
@@ -195,8 +194,8 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                             int(expected_generation),
                             operator_id,
                             rev_id,
-                            json.dumps(counts),
-                            json.dumps(report.get("diff") or {}),
+                            safe_pg_json_dumps(counts),
+                            safe_pg_json_dumps(report.get("diff") or {}),
                         ),
                     )
         saved = self.get_import(import_id)
@@ -505,10 +504,19 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                             UPDATE knowledge_documents d
                             SET revoked = TRUE, revoked_at = NOW(), revoke_reason = %s
                             FROM knowledge_memberships m
-                            WHERE m.revision_id = %s AND m.doc_version_id = d.doc_version_id
+                            WHERE m.revision_id = %s
+                              AND m.doc_version_id = d.doc_version_id
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM knowledge_memberships m2
+                                  JOIN knowledge_revisions r2 ON r2.revision_id = m2.revision_id
+                                  WHERE m2.doc_version_id = d.doc_version_id
+                                    AND m2.revision_id <> %s
+                                    AND r2.state <> 'revoked'
+                              )
                             RETURNING d.doc_version_id
                             """,
-                            (reason, revision_id),
+                            (reason, revision_id, revision_id),
                         )
                         revoked_ids.extend(r[0] for r in cur.fetchall())
                     cur.execute(
@@ -555,7 +563,7 @@ class PostgresKnowledgePackStore(_PostgresKnowledgePackQueriesMixin):
                         VALUES (%s, %s, %s, %s, %s, %s::jsonb)
                         RETURNING created_at, updated_at
                         """,
-                        (snap_id, mission_id, project_id, scope, owner, json.dumps(pinned)),
+                        (snap_id, mission_id, project_id, scope, owner, safe_pg_json_dumps(pinned)),
                     )
                     ts = cur.fetchone()
         return {

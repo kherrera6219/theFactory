@@ -208,12 +208,26 @@ def get_connection() -> Iterator[Any]:
 
 @contextmanager
 def get_read_connection() -> Iterator[Any]:
-    """Borrow a connection from the read-replica pool when open, else primary."""
+    """Borrow a connection from the read-replica pool when open, falling back to primary."""
     pool = _read_pool
     if pool is not None:
-        with pool.connection() as conn:
-            yield conn
-        return
+        cm = pool.connection()
+        try:
+            conn = cm.__enter__()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "read-replica pool connection failed (%s); falling back to primary pool",
+                type(exc).__name__,
+            )
+        else:
+            try:
+                yield conn
+            except BaseException as body_exc:
+                if not cm.__exit__(type(body_exc), body_exc, body_exc.__traceback__):
+                    raise
+            else:
+                cm.__exit__(None, None, None)
+            return
     with get_connection() as conn:
         yield conn
 
@@ -308,11 +322,21 @@ _DIAGNOSTIC_TABLES: tuple[str, ...] = (
     "mission_audit_reports",
     "review_approvals",
     "mission_runtime_qc",
+    "mission_testdata_manifests",
     "mission_state_events",
+    "agent_runtime_events",
     "agent_action_events",
     "llm_usage_events",
     "projects",
     "project_work_items",
+    "project_decisions",
+    "project_accepted_versions",
+    "knowledge_packs",
+    "knowledge_revisions",
+    "knowledge_documents",
+    "knowledge_chunks",
+    "knowledge_jobs",
+    "knowledge_snapshots",
 )
 
 
@@ -361,7 +385,7 @@ def _load_default_migration_meta() -> tuple[str, int]:
             return scripts[-1].version, len(scripts)
     except Exception as exc:
         logger.debug("failed to load migration scripts for diagnostics: %s", exc)
-    return "011", 11
+    return "017", 17
 
 
 def _query_table_diagnostics(

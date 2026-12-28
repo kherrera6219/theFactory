@@ -1,12 +1,11 @@
 """storage_logicnodes.py — LogicNode and knowledge-fragment persistence."""
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
 from .settings import Settings
-from .storage_core import _json_to_dict, _to_iso, get_connection
+from .storage_core import _json_to_dict, _to_iso, get_connection, safe_pg_json_dumps
 
 LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +29,7 @@ def upsert_logicnode(
                     created_at = EXCLUDED.created_at
                 RETURNING mission_id, node_id, node_json, created_at
                 """,
-                (mission_id, node_id, json.dumps(node), created_at),
+                (mission_id, node_id, safe_pg_json_dumps(node), created_at),
             )
             row = cur.fetchone()
 
@@ -45,6 +44,7 @@ def upsert_logicnode(
     if settings.neo4j_enabled:
         try:
             from . import neo4j_store
+
             neo4j_store.upsert_logicnode(
                 settings, mission_id, node_id, node, created_at
             )
@@ -77,7 +77,7 @@ def upsert_logicnodes_batch(
         (
             mission_id,
             node["node_id"],
-            json.dumps(node["node"]),
+            safe_pg_json_dumps(node["node"]),
             node["created_at"],
         )
         for node in nodes
@@ -168,7 +168,7 @@ def upsert_knowledge(
                     created_at = EXCLUDED.created_at
                 RETURNING mission_id, knowledge_id, content_json, created_at
                 """,
-                (mission_id, knowledge_id, json.dumps(content), created_at),
+                (mission_id, knowledge_id, safe_pg_json_dumps(content), created_at),
             )
             row = cur.fetchone()
 
@@ -201,7 +201,7 @@ def upsert_knowledge_batch(
         (
             mission_id,
             item["knowledge_id"],
-            json.dumps(item["content"]),
+            safe_pg_json_dumps(item["content"]),
             item["created_at"],
         )
         for item in items
@@ -218,6 +218,35 @@ def upsert_knowledge_batch(
             params,
         )
         return int(cur.rowcount)
+
+
+def get_knowledge(
+    settings: Settings,
+    mission_id: str,
+    knowledge_id: str,
+) -> dict[str, Any] | None:
+    """Fetch one exact knowledge fragment by ``(mission_id, knowledge_id)``."""
+    _ = settings
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT mission_id, knowledge_id, content_json, created_at
+                FROM mission_knowledge
+                WHERE mission_id = %s AND knowledge_id = %s
+                LIMIT 1
+                """,
+                (mission_id, knowledge_id),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None
+    return {
+        "mission_id": row[0],
+        "knowledge_id": row[1],
+        "content": _json_to_dict(row[2]),
+        "created_at": _to_iso(row[3]),
+    }
 
 
 def list_knowledge(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:

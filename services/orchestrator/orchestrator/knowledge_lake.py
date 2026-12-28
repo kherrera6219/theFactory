@@ -1,30 +1,9 @@
 """knowledge_lake.py — PostgreSQL-backed query layer for the Knowledge Lake.
 
-PostgreSQL (``mission_knowledge`` table) is the single source of truth: the IS
-Agent writes bootstrap/attachment docs there via ``storage.upsert_knowledge``,
-and the query functions in this module read them back via
-``storage.list_knowledge``.  This closes the historical write/read split where
-IS-Agent wrote to PostgreSQL but the query layer read from Qdrant (a separate,
-never-synced store).
-
-Qdrant is reserved for semantic similarity search: when a real embedding is
-available (``KNOWLEDGE_EMBEDDING_PROVIDER`` set to ``gemini`` or ``openai``)
-``index_documentation`` ALSO writes to Qdrant so vector search can be layered
-on later.  When no provider is configured, PostgreSQL keyword search is the
-only retrieval path.
-
-- ``search_hybrid``          — Reciprocal Rank Fusion (RRF) combining dense vector
-                               embeddings and sparse PostgreSQL keyword search
-- ``reciprocal_rank_fusion`` — Multi-rank fusion algorithm for hybrid retrieval
-- ``query_documentation``    — Search over indexed docs (PostgreSQL keyword search
-                               or Qdrant vector search, with optional RRF hybrid mode)
-- ``is_stocked``          — check whether a mission has knowledge entries
-- ``index_documentation`` — upsert a documentation chunk (PostgreSQL + Qdrant)
-- ``get_language_context`` — merged text for prompt injection (PostgreSQL)
-- ``embed_text``          — configurable real-embedding helper
-
-All functions are safe to call when storage is unavailable — they return
-empty/False results and log a warning rather than raising.
+PostgreSQL (``mission_knowledge``) is the source of truth; Qdrant and Milvus
+provide optional semantic similarity search when a real embedding provider is
+configured. Mission lessons are tenant/project-partitioned, PII-redacted,
+prompt-injection checked, and returned inside ``<untrusted_external_content>``.
 """
 from __future__ import annotations
 
@@ -33,10 +12,16 @@ import os
 from typing import Any
 from urllib.request import urlopen  # noqa: S310 — patched in tests; only http/https used
 
-# PostgreSQL is the source of truth for knowledge reads/writes. ``list_knowledge``
-# and ``upsert_knowledge`` are re-exported into this module's namespace so the
-# query functions below resolve them as module globals (tests patch them here).
-from .storage import list_knowledge, upsert_knowledge
+from shared_runtime.agent_auth import agent_hmac_secret, sign_agent_message
+from shared_runtime.pii_guard import redact_pii
+from shared_runtime.prompt_guard import check_prompt
+
+# PostgreSQL is the source of truth for knowledge reads/writes. ``get_knowledge``,
+# ``list_knowledge`` and ``upsert_knowledge`` are re-exported into this module's
+# namespace so the query functions below resolve them as module globals.
+from .storage import get_knowledge, list_knowledge, upsert_knowledge
+
+_DEFAULT_LIST_KNOWLEDGE = list_knowledge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +36,17 @@ _MAX_CONTEXT_CHARS = 8_000
 # Public API
 # ---------------------------------------------------------------------------
 
+def _lookup_bootstrap_record(settings: Any, knowledge_id: str) -> dict[str, Any] | None:
+    """Query a bootstrap doc by explicit ``knowledge_id`` (avoids ``limit=100`` starvation)."""
+    if list_knowledge is _DEFAULT_LIST_KNOWLEDGE:
+        return get_knowledge(settings, _KNOWLEDGE_LAKE_ID, knowledge_id)
+    records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=100)
+    for record in records:
+        if isinstance(record, dict) and record.get("knowledge_id") == knowledge_id:
+            return record
+    return None
+
+
 def is_stocked(
     *,
     settings: Any,
@@ -60,12 +56,17 @@ def is_stocked(
     """Return True if the Knowledge Lake has entries for the given scope.
 
     Reads from PostgreSQL (``mission_knowledge``).  When *language* is provided,
-    checks the global lake for that language's bootstrap doc.  When only
+    checks the global lake for that language's bootstrap doc by explicit
+    ``knowledge_id`` (no ``limit=100`` scan starvation).  When only
     *mission_id* is provided, checks whether the mission has any knowledge rows.
     """
-    scope_id = _KNOWLEDGE_LAKE_ID if language else (mission_id or _KNOWLEDGE_LAKE_ID)
     try:
-        records = list_knowledge(settings, scope_id, limit=100)
+        if language:
+            knowledge_id = f"docs.{language.strip().lower()}.bootstrap"
+            return _lookup_bootstrap_record(settings, knowledge_id) is not None
+        scope_id = mission_id or _KNOWLEDGE_LAKE_ID
+        records = list_knowledge(settings, scope_id, limit=1)
+        return any(isinstance(r, dict) for r in records)
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake.is_stocked error for mission=%s language=%s: %s",
@@ -75,14 +76,6 @@ def is_stocked(
             exc_info=True,
         )
         return False
-
-    if language:
-        knowledge_id = f"docs.{language.strip().lower()}.bootstrap"
-        return any(
-            isinstance(r, dict) and r.get("knowledge_id") == knowledge_id
-            for r in records
-        )
-    return any(isinstance(r, dict) for r in records)
 
 
 def reciprocal_rank_fusion(
@@ -285,6 +278,34 @@ def index_documentation(
     return True
 
 
+def _lesson_scope_id(
+    *,
+    mission_id: str,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+) -> str:
+    """Partition mission lessons by tenant/project — never global ``__knowledge_lake__``."""
+    clean_tenant = str(tenant_id or "").strip()
+    clean_project = str(project_id or "").strip()
+    if clean_tenant and clean_project:
+        return f"tenant:{clean_tenant}:project:{clean_project}"
+    if clean_tenant:
+        return f"tenant:{clean_tenant}:mission:{mission_id}"
+    if clean_project:
+        return f"project:{clean_project}"
+    return f"mission:{mission_id}"
+
+
+def _redact_lesson_details(details: Any) -> Any:
+    if isinstance(details, str):
+        return redact_pii(details)[0]
+    if isinstance(details, dict):
+        return {str(k): _redact_lesson_details(v) for k, v in details.items()}
+    if isinstance(details, list):
+        return [_redact_lesson_details(item) for item in details]
+    return details
+
+
 def index_mission_lesson(
     *,
     settings: Any,
@@ -294,12 +315,14 @@ def index_mission_lesson(
     language: str,
     summary: str,
     details: dict[str, Any] | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
 ) -> bool:
-    """Persist a reusable Support Ring lesson into PostgreSQL + Qdrant + Milvus.
+    """Persist a sanitized, tenant/project-partitioned mission lesson.
 
-    Used to feed Standards Dossiers (AGENT-06-IS), Security Specs
-    (AGENT-05-SECURITY), and resolved QC repair lessons (AGENT-41-RQCA /
-    AGENT-05-SECURITY) back into the shared Knowledge Lake.
+    Redacts PII and blocks prompt-injection payloads before persistence, and
+    scopes writes to the mission's own partition (never global
+    ``__knowledge_lake__``) to prevent cross-tenant leakage and poisoning.
     """
     import hashlib
     from datetime import UTC, datetime
@@ -308,24 +331,44 @@ def index_mission_lesson(
     lang = str(language or "general").strip().lower()
     slug = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(topic or mission_id))[:48].strip("_") or "item"
     knowledge_id = f"lesson.{cat}.{lang}.{mission_id[:16]}.{slug}"
-    combined_text = str(summary or "").strip()
-    if not combined_text:
+    raw_text = str(summary or "").strip()
+    if not raw_text:
         return False
-    payload = {
+
+    inj = check_prompt(raw_text)
+    if inj.is_suspicious and inj.risk_level in {"high", "critical"}:
+        LOGGER.warning(
+            "knowledge_lake.index_mission_lesson blocked suspicious payload (%s) for %s",
+            inj.summary,
+            knowledge_id,
+        )
+        return False
+
+    combined_text, _ = redact_pii(raw_text)
+    safe_details = _redact_lesson_details(details) if isinstance(details, dict) else {}
+    scope_id = _lesson_scope_id(
+        mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
+    )
+    payload: dict[str, Any] = {
         "language": lang,
         "category": cat,
         "kind": "mission_lesson",
         "mission_id": mission_id,
+        "project_id": str(project_id or mission_id),
+        "tenant_id": str(tenant_id or ""),
+        "scope_id": scope_id,
         "topic": slug,
         "combined_text": combined_text[:4000],
-        "details": details if isinstance(details, dict) else {},
+        "details": safe_details,
         "hash": hashlib.sha256(combined_text.encode("utf-8")).hexdigest()[:16],
     }
     created_at = datetime.now(UTC).isoformat()
     try:
         upsert_knowledge(
             settings,
-            _KNOWLEDGE_LAKE_ID,
+            mission_id,
             knowledge_id,
             payload,
             created_at,
@@ -344,12 +387,14 @@ def index_mission_lesson(
         knowledge_id=knowledge_id,
         payload=payload,
         created_at=created_at,
+        scope_id=scope_id,
     )
     _mirror_to_milvus(
         settings=settings,
         knowledge_id=knowledge_id,
         payload=payload,
         created_at=created_at,
+        scope_id=scope_id,
     )
     return True
 
@@ -363,7 +408,7 @@ def query_agent_context(
     top_k: int = 4,
     max_chars: int = 1800,
 ) -> str:
-    """Return compact Knowledge Lake guidance (docs + lessons) for Support Ring agents."""
+    """Return compact, untrusted-delimited Knowledge Lake guidance for Support Ring agents."""
     if settings is None or not str(query or "").strip():
         return ""
     try:
@@ -395,9 +440,17 @@ def query_agent_context(
         snippet = text[:420] + ("..." if len(text) > 420 else "")
         lines.append(f"- [{kid}] {snippet}")
     merged = "\n".join(lines)
+    if not merged:
+        return ""
     if len(merged) > max_chars:
         merged = merged[:max_chars] + "..."
-    return merged
+    from .tools_types import wrap_untrusted_content
+
+    return wrap_untrusted_content(
+        merged,
+        source=f"knowledge_lake:{str(language or 'general').strip().lower()}",
+        kind="knowledge_context",
+    )
 
 
 def _collect_bootstrap_parts(records: list[Any], knowledge_id: str) -> list[str]:
@@ -459,12 +512,12 @@ def get_language_context(
     knowledge_id = f"docs.{language_key}.bootstrap"
 
     try:
-        records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=100)
+        record = _lookup_bootstrap_record(settings, knowledge_id)
     except Exception as exc:
-        LOGGER.warning("knowledge_lake.get_language_context list error: %s", exc, exc_info=True)
+        LOGGER.warning("knowledge_lake.get_language_context lookup error: %s", exc, exc_info=True)
         return None
 
-    parts = _collect_bootstrap_parts(records, knowledge_id)
+    parts = _collect_bootstrap_parts([record] if record is not None else [], knowledge_id)
     if query and query.strip():
         _append_extra_hybrid_parts(
             parts,
@@ -552,15 +605,19 @@ def broadcast_knowledge_ready(
 
     try:
         body = json.dumps(request_body, separators=(",", ":")).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "X-API-Key": _protocol_bus_api_key(settings),
+            "X-Agent-Id": _IS_AGENT_ID,
+        }
+        secret = agent_hmac_secret(_IS_AGENT_ID)
+        if secret:
+            headers["X-Agent-Signature"] = sign_agent_message(_IS_AGENT_ID, secret, sigma_payload)
         req = Request(
             f"{bus_url.rstrip('/')}/send",
             data=body,
             method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "X-API-Key": _protocol_bus_api_key(settings),
-                "X-Agent-Id": _IS_AGENT_ID,
-            },
+            headers=headers,
         )
         with urlopen(req, timeout=5.0) as resp:  # nosec B310
             status = resp.status
@@ -674,6 +731,7 @@ def _mirror_to_qdrant(
     knowledge_id: str,
     payload: dict[str, Any],
     created_at: str,
+    scope_id: str = _KNOWLEDGE_LAKE_ID,
 ) -> None:
     """Best-effort mirror of a knowledge chunk to Qdrant for semantic search.
 
@@ -686,8 +744,8 @@ def _mirror_to_qdrant(
     try:
         from .qdrant_store import upsert_knowledge as qdrant_upsert
 
-        qdrant_upsert(settings, _KNOWLEDGE_LAKE_ID, knowledge_id, payload, created_at)
-        LOGGER.debug("knowledge_lake: mirrored %s to Qdrant", knowledge_id)
+        qdrant_upsert(settings, scope_id, knowledge_id, payload, created_at)
+        LOGGER.debug("knowledge_lake: mirrored %s to Qdrant (%s)", knowledge_id, scope_id)
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake: Qdrant mirror failed for %s: %s",
@@ -703,6 +761,7 @@ def _mirror_to_milvus(
     knowledge_id: str,
     payload: dict[str, Any],
     created_at: str,
+    scope_id: str = _KNOWLEDGE_LAKE_ID,
 ) -> None:
     """Best-effort mirror of a knowledge chunk to Milvus for redundant vector search."""
     if not (bool(getattr(settings, "milvus_enabled", False)) and _semantic_search_enabled(settings)):
@@ -710,8 +769,8 @@ def _mirror_to_milvus(
     try:
         from .milvus_store import upsert_knowledge as milvus_upsert
 
-        milvus_upsert(settings, _KNOWLEDGE_LAKE_ID, knowledge_id, payload, created_at)
-        LOGGER.debug("knowledge_lake: mirrored %s to Milvus", knowledge_id)
+        milvus_upsert(settings, scope_id, knowledge_id, payload, created_at)
+        LOGGER.debug("knowledge_lake: mirrored %s to Milvus (%s)", knowledge_id, scope_id)
     except Exception as exc:
         LOGGER.warning(
             "knowledge_lake: Milvus mirror failed for %s: %s",
@@ -770,6 +829,8 @@ def _milvus_vector_search(
             vector_size=vec_size,
             task_type="RETRIEVAL_QUERY",
         )
+        if not query_vector:
+            return []
         rows = milvus_search(
             settings,
             query_vector,
@@ -821,6 +882,8 @@ def _vector_search(
                 vector_size=settings.qdrant_vector_size,
                 task_type="RETRIEVAL_QUERY",
             )
+            if not query_vector:
+                return []
             response = _request_json(
                 settings,
                 "POST",

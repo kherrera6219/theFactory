@@ -321,17 +321,33 @@ def upsert_logicnode(
             },
         )
 
-        # Create DEPENDS_ON edges: dep_node -[:DEPENDS_ON]-> this_node
-        for dep_id in dependencies:
+        # Prune stale DEPENDS_ON edges that are no longer declared for this node.
+        _execute_cypher(
+            settings,
+            "MATCH (dep:LogicNode {mission_id: $mission_id})-[rel:DEPENDS_ON]->"
+            "(this:LogicNode {mission_id: $mission_id, node_id: $node_id}) "
+            "WHERE NOT dep.node_id IN $dependencies "
+            "DELETE rel",
+            {
+                "mission_id": mission_id,
+                "node_id": node_id,
+                "dependencies": dependencies,
+            },
+        )
+
+        # Upsert current DEPENDS_ON edges in one batched Cypher call:
+        # dep_node -[:DEPENDS_ON]-> this_node
+        if dependencies:
             _execute_cypher(
                 settings,
-                "MERGE (dep:LogicNode {mission_id: $mission_id, node_id: $dep_id}) "
-                "ON CREATE SET dep.mission_id = $mission_id, dep.node_id = $dep_id "
+                "UNWIND $dependencies AS dep_id "
+                "MERGE (dep:LogicNode {mission_id: $mission_id, node_id: dep_id}) "
+                "ON CREATE SET dep.mission_id = $mission_id, dep.node_id = dep_id "
                 "MERGE (this:LogicNode {mission_id: $mission_id, node_id: $node_id}) "
                 "MERGE (dep)-[:DEPENDS_ON]->(this)",
                 {
                     "mission_id": mission_id,
-                    "dep_id": dep_id,
+                    "dependencies": dependencies,
                     "node_id": node_id,
                 },
             )
@@ -363,7 +379,7 @@ def list_logicnodes_by_depth(
         rows = _query_rows(
             settings,
             "MATCH (m:Mission {mission_id: $mission_id})-[:HAS_LOGICNODE]->(l:LogicNode) "
-            "OPTIONAL MATCH path = (l)-[:DEPENDS_ON*]->(dep:LogicNode) "
+            "OPTIONAL MATCH path = (l)-[:DEPENDS_ON*1..32]->(dep:LogicNode) "
             "WITH l, coalesce(max(length(path)), 0) AS depth "
             "RETURN l.node_id AS node_id, l.node_json AS node_json, depth "
             "ORDER BY depth DESC "

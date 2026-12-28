@@ -1,14 +1,19 @@
 """storage_projects.py — Project continuity bus: projects, handoff, work ledger."""
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from .project_identity import normalize_project_id, resolve_project_id
 from .settings import Settings
-from .storage_core import _json_to_dict, _json_to_list, _to_iso, get_connection
+from .storage_core import (
+    _json_to_dict,
+    _json_to_list,
+    _to_iso,
+    get_connection,
+    safe_pg_json_dumps,
+)
 
 ALLOWED_WORK_STATUSES = frozenset({"open", "in_progress", "blocked", "done"})
 ALLOWED_DECISION_STATUSES = frozenset(
@@ -61,8 +66,8 @@ def upsert_project(
                     name,
                     source,
                     status,
-                    json.dumps(plan_authority),
-                    json.dumps(metadata),
+                    safe_pg_json_dumps(plan_authority),
+                    safe_pg_json_dumps(metadata),
                 ),
             )
             row = cur.fetchone()
@@ -140,12 +145,12 @@ def upsert_project_handoff(
                     pid,
                     current_phase,
                     next_action,
-                    json.dumps(blockers),
+                    safe_pg_json_dumps(blockers),
                     last_mission_id,
                     int(plan_revision) if plan_revision is not None else 0,
                     plan_summary,
-                    json.dumps(authority),
-                    json.dumps(evidence_refs),
+                    safe_pg_json_dumps(authority),
+                    safe_pg_json_dumps(evidence_refs),
                 ),
             )
             row = cur.fetchone()
@@ -225,7 +230,7 @@ def upsert_work_item(
                     mission_id,
                     int(sort_order),
                     evidence_ref,
-                    json.dumps(metadata),
+                    safe_pg_json_dumps(metadata),
                 ),
             )
             row = cur.fetchone()
@@ -438,7 +443,7 @@ def upsert_project_decision(
                     effective_revision,
                     safe_status,
                     prior_id,
-                    json.dumps(meta),
+                    safe_pg_json_dumps(meta),
                 ),
             )
             row = cur.fetchone()
@@ -669,10 +674,10 @@ def record_accepted_version(
                     bundle_digest,
                     sow_digest,
                     bool(promote_current),
-                    json.dumps(code_json),
-                    json.dumps(data_json),
-                    json.dumps(ext_json),
-                    json.dumps(meta),
+                    safe_pg_json_dumps(code_json),
+                    safe_pg_json_dumps(data_json),
+                    safe_pg_json_dumps(ext_json),
+                    safe_pg_json_dumps(meta),
                     str(accepted_by or "operator").strip()[:160],
                 ),
             )

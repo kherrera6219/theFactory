@@ -89,14 +89,50 @@ def _handle_domain_error(exc: Exception) -> Exception:
 
 
 def _actor_id(auth: AuthContext | Any, request: Request | None = None) -> str:
-    if request is not None:
+    """Derive actor identity from verified auth claims (never spoofable header override)."""
+    for attr in ("subject", "operator_id", "actor"):
+        val = getattr(auth, attr, None)
+        if isinstance(val, str) and val.strip():
+            cleaned = _SAFE_OPERATOR_RE.sub("", val.strip())[:128].strip()
+            if cleaned:
+                return cleaned
+    roles = getattr(auth, "roles", None) or set()
+    if request is not None and ({"internal", "admin"} & set(roles)):
         raw = str(request.headers.get("x-operator-id") or "").strip()
         if raw:
             cleaned = _SAFE_OPERATOR_RE.sub("", raw)[:128].strip()
             if cleaned:
                 return cleaned
-    subject = getattr(auth, "subject", None) or getattr(auth, "actor", None)
-    return str(subject or "operator").strip() or "operator"
+    return "operator"
+
+
+def _build_scope_authorizer(auth: AuthContext | Any, settings: Any) -> Any:
+    """Build a scope/owner authorizer bound to ``auth.tenant_id``, ``roles``, and ``scopes``."""
+    roles = set(getattr(auth, "roles", None) or ())
+    tenant_id = str(getattr(auth, "tenant_id", "") or "").strip()
+    scopes = {str(s).strip() for s in (getattr(auth, "scopes", None) or ()) if str(s).strip()}
+    tenant_isolation = bool(getattr(settings, "tenant_isolation_enabled", False)) if settings else False
+
+    def _authorize(scope: str, owner: str) -> bool:
+        clean_scope = str(scope or "").strip()
+        clean_owner = str(owner or "").strip()
+        if "admin" in roles and not tenant_id:
+            return True
+        if scopes and (
+            "knowledge:*" in scopes
+            or f"knowledge:{clean_scope}:*" in scopes
+            or f"knowledge:{clean_scope}:{clean_owner}" in scopes
+        ):
+            return True
+        if tenant_id:
+            if clean_scope == "organization" and clean_owner == "default":
+                return True
+            return clean_owner == tenant_id or clean_owner.startswith(f"{tenant_id}:")
+        if tenant_isolation:
+            return clean_scope == "organization" and clean_owner == "default"
+        return True
+
+    return _authorize
 
 
 class PreviewRequest(BaseModel):
@@ -239,7 +275,7 @@ def publish_knowledge_pack(
 def query_knowledge_packs(
     body: QueryRequest,
     request: Request,
-    _auth: AuthContext = INTERNAL_AUTH_DEP,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     from ..knowledge_pack_worker import (
         _build_default_milvus_search,
@@ -249,8 +285,11 @@ def query_knowledge_packs(
 
     settings = getattr(request.app.state, "settings", None)
     service = _build_service(request)
+    authorize_fn = _build_scope_authorizer(auth, settings)
     try:
         if body.review_import_id:
+            if not authorize_fn(body.scope, body.owner):
+                raise HTTPException(status_code=403, detail="cross-tenant knowledge pack access denied")
             return service.query(
                 body.query,
                 scope=body.scope,
@@ -275,7 +314,10 @@ def query_knowledge_packs(
             qdrant_available=bool(getattr(settings, "qdrant_enabled", False)) if settings else False,
             milvus_available=bool(getattr(settings, "milvus_enabled", False)) if settings else False,
             result_cache=_RESULT_CACHE,
+            authorize_fn=authorize_fn,
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise _handle_domain_error(exc) from exc
 
