@@ -196,3 +196,60 @@ def test_workspace_list_symbols_knowledge_and_sandbox_wrap_untrusted_outputs() -
     assert 'kind="sandbox_output"' in sr_res.output_text
     assert "[/untrusted_external_content]" in sr_res.output_text
     assert 'kind="sandbox_output"' in st_res.output_text
+
+
+def test_multiline_pem_private_key_is_completely_redacted() -> None:
+    pem = (
+        "prefix\n"
+        "-----BEGIN RSA PRIVATE KEY-----\n"
+        "MIIEpAIBAAKCAQEA1234567890abcdefSECRETBODYLINE1\n"
+        "SECRETBODYLINE2xyz9876543210==\n"
+        "-----END RSA PRIVATE KEY-----\n"
+        "suffix"
+    )
+    violations = check_outbound_prompt(pem, "pem_multiline_test")
+    assert any("pem_private_key" in v for v in violations)
+    sanitized = sanitize_outbound_prompt(pem)
+    assert "SECRETBODYLINE1" not in sanitized
+    assert "SECRETBODYLINE2" not in sanitized
+    assert "END RSA PRIVATE KEY" not in sanitized
+    assert "[REDACTED]" in sanitized
+    assert "prefix" in sanitized and "suffix" in sanitized
+
+
+def test_adapter_outbound_scrubbing_covers_gemini_parts_and_openai_tool_outputs() -> None:
+    from services.orchestrator.orchestrator.llm_delegation.adapters_base import (
+        _sanitize_messages_for_outbound,
+    )
+
+    secret = "sk-proj-abcdefghijklmnopqrstuvwxyz123456"
+    gemini_msgs = [
+        {
+            "role": "user",
+            "parts": [
+                {
+                    "functionResponse": {
+                        "name": "workspace.read",
+                        "response": {"result": f"KEY={secret} SSN=123-45-6789"},
+                    }
+                }
+            ],
+        }
+    ]
+    clean_gem, ok_gem = _sanitize_messages_for_outbound(gemini_msgs, "gemini_tool_out")
+    assert ok_gem is True
+    gem_res = clean_gem[0]["parts"][0]["functionResponse"]["response"]["result"]
+    assert secret not in gem_res
+    assert "123-45-6789" not in gem_res
+
+    openai_msgs = [
+        {
+            "type": "function_call_output",
+            "call_id": "call_1",
+            "output": f"token={secret} email=alice@example.com",
+        }
+    ]
+    clean_oai, ok_oai = _sanitize_messages_for_outbound(openai_msgs, "openai_tool_out")
+    assert ok_oai is True
+    assert secret not in clean_oai[0]["output"]
+    assert "alice@example.com" not in clean_oai[0]["output"]

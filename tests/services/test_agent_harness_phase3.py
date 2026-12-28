@@ -85,9 +85,10 @@ def test_model_capability_registry_and_preflight_confirmation() -> None:
     assert gem.confirmed_by_preflight is False
 
     assert oai.supports_tools is True
+    assert oai.model == "gpt-6.1-terra"
     assert oai.supports_native_code_execution is True
     assert ant.supports_thinking is True
-    assert ant.model == "claude-ops-5.5"
+    assert ant.model == "claude-opus-5-5"
     assert loc.supports_tools is True
     assert loc.supports_native_web_search is False
     assert loc.supports_thinking is False

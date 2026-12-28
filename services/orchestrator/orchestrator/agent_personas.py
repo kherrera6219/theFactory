@@ -337,6 +337,16 @@ def _master_instruction(
     )
 
 
+def _resolve_context_window(llm_recommendation: dict[str, Any]) -> int:
+    provider = str(llm_recommendation.get("provider") or "").strip().lower()
+    model = str(llm_recommendation.get("model") or "").strip()
+    if not provider:
+        return 1_000_000
+    from .llm_delegation.capabilities import get_model_capabilities  # noqa: PLC0415
+
+    return int(get_model_capabilities(provider, model or None).context_window)
+
+
 def build_agent_persona_profile(
     agent: AgentDefinition,
     *,
@@ -360,7 +370,7 @@ def build_agent_persona_profile(
         "api_configuration": {
             "api_key_env_var": _api_key_env_var(agent),
             "api_slot_id": f"{agent.agent_id}-API-KEY",
-            "context_window_tokens": 1_000_000,
+            "context_window_tokens": _resolve_context_window(llm_recommendation),
             "cached_content": _cache_hints_for_agent(agent),
             "model_routing": _model_routing(llm_recommendation),
         },
@@ -369,9 +379,19 @@ def build_agent_persona_profile(
     }
 
 
-def build_agent_system_prompt(agent: AgentDefinition) -> str:
+def build_agent_system_prompt(
+    agent: AgentDefinition,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> str:
     """Build the compact persona prompt used as the LLM system channel."""
-    profile = build_agent_persona_profile(agent, protocols=[], llm_recommendation={}, data_systems=[])
+    llm_rec: dict[str, Any] = {}
+    if provider:
+        llm_rec["provider"] = str(provider).strip().lower()
+    if model:
+        llm_rec["model"] = str(model).strip()
+    profile = build_agent_persona_profile(agent, protocols=[], llm_recommendation=llm_rec, data_systems=[])
     job_role = profile["job_role"]
     lines = [
         str(profile["master_instruction"]),

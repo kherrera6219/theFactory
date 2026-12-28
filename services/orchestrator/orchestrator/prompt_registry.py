@@ -26,6 +26,8 @@ PROMPT_ASSETS_DIR = Path(__file__).resolve().parent / "prompt_assets"
 PROMPT_MANIFEST_PATH = PROMPT_ASSETS_DIR / "manifest.json"
 
 _REGISTRY: dict[str, "PromptAsset"] = {}
+_VERSIONS: dict[str, dict[str, "PromptAsset"]] = {}
+_VERSION_HISTORY: dict[str, list[str]] = {}
 
 
 @dataclass(frozen=True)
@@ -64,16 +66,87 @@ class PromptAsset:
 
 
 def register(asset: PromptAsset) -> None:
-    """Register a prompt asset. Overwrites any previous asset with the same ID."""
+    """Register a prompt asset version and promote it as the active version."""
+    versions = _VERSIONS.setdefault(asset.prompt_id, {})
+    versions[asset.version] = asset
+    history = _VERSION_HISTORY.setdefault(asset.prompt_id, [])
+    if not history or history[-1] != asset.version:
+        history.append(asset.version)
     _REGISTRY[asset.prompt_id] = asset
     LOGGER.debug("Registered prompt asset %s v%s", asset.prompt_id, asset.version)
 
 
-def get(prompt_id: str) -> PromptAsset:
-    """Return a registered prompt asset by ID. Raises KeyError if not found."""
+def get(prompt_id: str, version: str | None = None) -> PromptAsset:
+    """Return a registered prompt asset by ID and optional version."""
+    if version is not None:
+        ver_map = _VERSIONS.get(prompt_id)
+        if not ver_map or version not in ver_map:
+            raise KeyError(
+                f"Prompt asset version not registered: {prompt_id!r} v{version!r}"
+            )
+        return ver_map[version]
     if prompt_id not in _REGISTRY:
         raise KeyError(f"Prompt asset not registered: {prompt_id!r}")
     return _REGISTRY[prompt_id]
+
+
+def list_prompt_versions(prompt_id: str) -> list[dict[str, Any]]:
+    """Return all registered versions for *prompt_id* with active marker."""
+    ver_map = _VERSIONS.get(prompt_id)
+    if not ver_map:
+        return []
+    active = _REGISTRY.get(prompt_id)
+    active_ver = active.version if active is not None else None
+    records: list[dict[str, Any]] = []
+    for ver, asset in ver_map.items():
+        rec = asset.to_record()
+        rec["active"] = ver == active_ver
+        records.append(rec)
+    return records
+
+
+def rollback_prompt_version(
+    prompt_id: str,
+    target_version: str | None = None,
+) -> PromptAsset:
+    """Roll back the active version of *prompt_id* to *target_version* or prior version."""
+    ver_map = _VERSIONS.get(prompt_id)
+    if not ver_map or prompt_id not in _REGISTRY:
+        raise KeyError(f"Prompt asset not registered: {prompt_id!r}")
+    current = _REGISTRY[prompt_id]
+    if target_version is not None:
+        if target_version not in ver_map:
+            raise KeyError(
+                f"Target version {target_version!r} not found for prompt {prompt_id!r}"
+            )
+        chosen = ver_map[target_version]
+    else:
+        history = _VERSION_HISTORY.get(prompt_id, [])
+        prior_versions = [v for v in history if v != current.version and v in ver_map]
+        if not prior_versions:
+            raise ValueError(
+                f"No previous version available to roll back prompt {prompt_id!r}"
+            )
+        chosen = ver_map[prior_versions[-1]]
+    _REGISTRY[prompt_id] = chosen
+    history = _VERSION_HISTORY.setdefault(prompt_id, [])
+    if not history or history[-1] != chosen.version:
+        history.append(chosen.version)
+    LOGGER.info(
+        "Rolled back prompt asset %s from v%s to v%s (sha256: %s…)",
+        prompt_id,
+        current.version,
+        chosen.version,
+        chosen.sha256[:12],
+    )
+    return chosen
+
+
+def ensure_prompt_assets_loaded(directory: Path | None = None) -> int:
+    """Lazily load prompt assets from disk when the registry is empty."""
+    if _REGISTRY:
+        return len(_REGISTRY)
+    return load_prompt_assets(directory)
 
 
 def list_prompts() -> list[dict[str, Any]]:

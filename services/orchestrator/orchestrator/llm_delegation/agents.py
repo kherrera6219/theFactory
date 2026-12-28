@@ -11,7 +11,12 @@ from .text import _clean_text
 
 LOGGER = logging.getLogger(__name__)
 
-def _system_prompt_for_agent(agent_id: str) -> str | None:
+def _system_prompt_for_agent(
+    agent_id: str,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> str | None:
     """Return a persona-grounded system prompt for an agent."""
     normalized_agent_id = _clean_text(agent_id, max_length=32).upper()
     try:
@@ -25,7 +30,7 @@ def _system_prompt_for_agent(agent_id: str) -> str | None:
         )
         if agent is None:
             return None
-        return build_agent_system_prompt(agent)
+        return build_agent_system_prompt(agent, provider=provider, model=model)
     except Exception:
         LOGGER.warning("failed to build system prompt for %s", normalized_agent_id, exc_info=True)
         return None

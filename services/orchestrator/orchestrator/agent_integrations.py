@@ -83,14 +83,14 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
     },
     "openai_exec": {
         "provider": "openai",
-        "model": "gpt-6.1-terrea",
+        "model": "gpt-6.1-terra",
         "mode": "thinking",
         "reasoning_effort": "high",
         "reason": "Best fit for deep orchestration and multi-step planning.",
     },
     "openai_instant_ops": {
         "provider": "openai",
-        "model": "gpt-6.1-terrea",
+        "model": "gpt-6.1-terra",
         "mode": "thinking",
         "reasoning_effort": "low",
         "reason": (
@@ -100,21 +100,21 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
     },
     "openai_codegen": {
         "provider": "openai",
-        "model": "gpt-6.1-terrea",
+        "model": "gpt-6.1-terra",
         "mode": "thinking",
         "reasoning_effort": "xhigh",
         "reason": "Best fit for long-horizon coding and agentic code changes.",
     },
     "openai_deep_audit": {
         "provider": "openai",
-        "model": "gpt-6.1-terrea",
+        "model": "gpt-6.1-terra",
         "mode": "thinking",
         "reasoning_effort": "xhigh",
         "reason": "Highest-quality analysis for policy, security, and correctness audits.",
     },
     "openai_audit": {
         "provider": "openai",
-        "model": "gpt-6.1-terrea",
+        "model": "gpt-6.1-terra",
         "mode": "thinking",
         "reasoning_effort": "high",
         "reason": "Strong quality with efficient latency for routine code and quality validation.",
@@ -125,7 +125,7 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "mode": "thinking",
         "thinking_level": "low",
         "fallback_provider": "openai",
-        "fallback_model": "gpt-6.1-terrea",
+        "fallback_model": "gpt-6.1-terra",
         "reason": "Gemini 4 Hydrogen — best throughput for high-volume operational and routing traffic.",
     },
     "gemini_ops_balanced": {
@@ -134,7 +134,7 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "mode": "thinking",
         "thinking_level": "medium",
         "fallback_provider": "openai",
-        "fallback_model": "gpt-6.1-terrea",
+        "fallback_model": "gpt-6.1-terra",
         "reason": "Gemini 4 Hydrogen — fast structured delivery and release coordination.",
     },
     "gemini_stem": {
@@ -143,7 +143,7 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "mode": "thinking",
         "thinking_level": "high",
         "fallback_provider": "openai",
-        "fallback_model": "gpt-6.1-terrea",
+        "fallback_model": "gpt-6.1-terra",
         "reason": "Gemini 4 Neon — strong technical and mathematical reasoning with 65K output headroom.",
     },
     "gemini_knowledge": {
@@ -152,7 +152,7 @@ _LLM_PROFILES: Final[dict[str, dict[str, Any]]] = {
         "mode": "thinking",
         "thinking_level": "medium",
         "fallback_provider": "openai",
-        "fallback_model": "gpt-6.1-terrea",
+        "fallback_model": "gpt-6.1-terra",
         "reason": "Gemini 4 Hydrogen — fast 1M-context knowledge indexing, retrieval, and synthesis.",
     },
 }
@@ -687,6 +687,82 @@ def _resolve_global_vault_override(agent_id: str, vault: dict[str, Any]) -> dict
     return None
 
 
+def _attach_cross_provider_fallback(
+    rec: dict[str, Any],
+    agent_id: str,
+    vault: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach a cross-provider fallback when an alternate provider key is configured."""
+    import os
+
+    if os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return rec
+    primary = str(rec.get("provider") or "").strip().lower()
+    if primary in {"ollama", "vllm", "local"}:
+        return rec
+    existing_fb = str(rec.get("fallback_provider") or "").strip().lower()
+    if existing_fb and existing_fb != primary:
+        return rec
+    key_map = {
+        "openai": bool(vault.get("openai_api_key") or os.getenv("OPENAI_API_KEY", "").strip()),
+        "anthropic": bool(vault.get("anthropic_api_key") or os.getenv("ANTHROPIC_API_KEY", "").strip()),
+        "gemini": bool(
+            vault.get("gemini_api_key")
+            or vault.get("google_api_key")
+            or os.getenv("GEMINI_API_KEY", "").strip()
+        ),
+    }
+    for backup in ("openai", "anthropic", "gemini"):
+        if backup != primary and key_map.get(backup):
+            rec["fallback_provider"] = backup
+            rec["fallback_model"] = tiered_model_for_agent(backup, agent_id)
+            return rec
+    return rec
+
+
+def _build_anthropic_env_recommendation(agent_id: str) -> dict[str, Any]:
+    import os
+
+    tier_key = _tier_key_for_agent(agent_id)
+    env_model = os.getenv("ANTHROPIC_MODEL", "").strip()
+    model = (
+        env_model
+        if env_model and env_model.lower() not in _CLAUDE_TIERED_SENTINELS
+        else claude_tiered_model_for_agent(agent_id)
+    )
+    level = "low" if tier_key == "economy" else ("medium" if tier_key == "production" else "high")
+    return {
+        "provider": "anthropic",
+        "model": model,
+        "mode": "thinking",
+        "thinking_level": level,
+        "fallback_provider": "anthropic",
+        "fallback_model": "claude-opus-5-5" if model != "claude-opus-5-5" else "claude-haiku-5-5",
+        "profile": f"claude_tiered_{tier_key}",
+        "rank": "primary",
+        "reason": f"Anthropic Claude routing assigned {model} for {agent_id}.",
+    }
+
+
+def _build_local_env_recommendation(llm_provider: str, agent_id: str) -> dict[str, Any]:
+    import os
+
+    resolved_provider = "vllm" if llm_provider == "vllm" else "ollama"
+    model = (
+        os.getenv("VLLM_MODEL", "").strip()
+        if resolved_provider == "vllm"
+        else os.getenv("OLLAMA_MODEL", "").strip()
+    ) or os.getenv("OLLAMA_MODEL", "").strip() or "qwen2.5-coder:7b"
+    return {
+        "provider": resolved_provider,
+        "model": model,
+        "mode": "local",
+        "profile": f"local_{resolved_provider}",
+        "rank": "primary",
+        "reason": f"Local {resolved_provider} routing assigned {model} for {agent_id}.",
+    }
+
+
 def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     import os
 
@@ -697,10 +773,22 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     except Exception:
         vault = {}
     if override := (_resolve_agent_vault_override(agent.agent_id, vault) or _resolve_global_vault_override(agent.agent_id, vault)):
-        return override
+        return _attach_cross_provider_fallback(override, agent.agent_id, vault)
     openai_key = vault.get("openai_api_key") or os.getenv("OPENAI_API_KEY", "").strip()
     gemini_key = vault.get("gemini_api_key") or os.getenv("GEMINI_API_KEY", "").strip()
+    anthropic_key = vault.get("anthropic_api_key") or os.getenv("ANTHROPIC_API_KEY", "").strip()
     llm_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if llm_provider in {"ollama", "vllm", "local"}:
+        return _build_local_env_recommendation(llm_provider, agent.agent_id)
+    if llm_provider == "anthropic" or (
+        llm_provider not in {"gemini", "openai"}
+        and bool(anthropic_key)
+        and not bool(gemini_key)
+        and not bool(openai_key)
+    ):
+        return _attach_cross_provider_fallback(
+            _build_anthropic_env_recommendation(agent.agent_id), agent.agent_id, vault
+        )
     use_openai = llm_provider == "openai" or (llm_provider != "gemini" and bool(openai_key) and not bool(gemini_key))
     if use_openai:
         pk = _AGENT_LLM_PROFILE_MAP.get(agent.agent_id, "openai_exec")
@@ -716,9 +804,14 @@ def _llm_recommendation_for_agent(agent: AgentDefinition) -> dict[str, Any]:
     if openai_model and recommendation.get("fallback_provider") == "openai":
         recommendation["fallback_model"] = openai_model
     gemini_model = os.getenv("GEMINI_MODEL", "").strip()
-    if gemini_model and recommendation.get("provider") == "gemini" and gemini_model.lower() not in _GEMINI_TIERED_SENTINELS:
+    if (
+        gemini_model
+        and recommendation.get("provider") == "gemini"
+        and gemini_model.lower() not in _GEMINI_TIERED_SENTINELS
+        and gemini_model.lower() not in _LEGACY_GEMINI_TIERED_ALIASES
+    ):
         recommendation["model"] = gemini_model
-    return recommendation
+    return _attach_cross_provider_fallback(recommendation, agent.agent_id, vault)
 
 
 def build_agent_integration_record(agent: AgentDefinition) -> dict[str, Any]:

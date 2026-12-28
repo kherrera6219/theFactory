@@ -8,6 +8,7 @@ import fnmatch
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from .rqca_agent import (
@@ -139,6 +140,10 @@ async def _tool_workspace_read(
     )
 
 
+_MAX_SEARCH_REGEX_LEN = 256
+_SEARCH_WALL_DEADLINE_SECONDS = 5.0
+
+
 def _search_file_lines(
     rel_path: str,
     text: str,
@@ -146,10 +151,13 @@ def _search_file_lines(
     query_lower: str,
     compiled: re.Pattern[str] | None,
     remaining: int,
+    deadline: float | None = None,
 ) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     is_doc = _is_untrusted_doc_path(rel_path)
     for lineno, line in enumerate(text.splitlines(), start=1):
+        if deadline is not None and lineno % 64 == 0 and time.monotonic() >= deadline:
+            break
         hit = bool(compiled.search(line)) if compiled else (query_lower in line.lower())
         if not hit:
             continue
@@ -177,6 +185,13 @@ async def _tool_workspace_search(
     glob_pattern = str(args.get("path_glob") or "").strip()
     max_matches = max(1, min(100, int(args.get("max_matches") or 40)))
     use_regex = bool(args.get("is_regex", False))
+    if use_regex and len(query) > _MAX_SEARCH_REGEX_LEN:
+        return ToolResult(
+            call_id,
+            "workspace.search",
+            f"Regex query exceeds max length of {_MAX_SEARCH_REGEX_LEN} characters.",
+            is_error=True,
+        )
     try:
         compiled = re.compile(query, re.IGNORECASE) if use_regex else None
     except re.error as exc:
@@ -187,28 +202,35 @@ async def _tool_workspace_search(
     entries = await asyncio.to_thread(ctx.workspace.list_files)
     matches: list[dict[str, Any]] = []
     query_lower = query.lower()
+    deadline = time.monotonic() + _SEARCH_WALL_DEADLINE_SECONDS
     for entry in entries:
+        if time.monotonic() >= deadline:
+            break
         rel_path = str(entry.get("path") or "")
         if glob_pattern and not fnmatch.fnmatch(rel_path, glob_pattern):
             continue
         try:
             text = await asyncio.to_thread(ctx.workspace.read_file, rel_path)
-        except Exception as exc:  # noqa: BLE001
+            file_hits = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _search_file_lines,
+                    rel_path,
+                    text,
+                    query_lower=query_lower,
+                    compiled=compiled,
+                    remaining=max_matches - len(matches),
+                    deadline=deadline,
+                ),
+                timeout=max(0.1, deadline - time.monotonic()),
+            )
+        except (TimeoutError, Exception) as exc:  # noqa: BLE001
             LOGGER.debug(
-                "Skipping unreadable workspace file %s during search: %s",
+                "Skipping workspace file %s during search: %s",
                 rel_path,
                 exc,
             )
             continue
-        matches.extend(
-            _search_file_lines(
-                rel_path,
-                text,
-                query_lower=query_lower,
-                compiled=compiled,
-                remaining=max_matches - len(matches),
-            )
-        )
+        matches.extend(file_hits)
         if len(matches) >= max_matches:
             break
 
@@ -284,7 +306,7 @@ async def _tool_workspace_symbols(
                 exc,
             )
             continue
-        symbols.extend(_extract_symbols_from_text(rel_path, text))
+        symbols.extend(await asyncio.to_thread(_extract_symbols_from_text, rel_path, text))
     payload_json = json.dumps({"symbols": symbols[:200]}, indent=2)
     return ToolResult(
         call_id,
@@ -328,7 +350,15 @@ async def _tool_workspace_propose_change(
         return ToolResult(
             call_id, "workspace.propose_change", "No workspace bound.", is_error=True
         )
-    file_map = _collect_proposed_changes(args)
+    try:
+        file_map = _collect_proposed_changes(args)
+    except (WorkspaceError, ValueError) as exc:
+        return ToolResult(
+            call_id,
+            "workspace.propose_change",
+            f"Workspace write rejected: {exc}",
+            is_error=True,
+        )
     if not file_map:
         return ToolResult(
             call_id,
@@ -338,7 +368,15 @@ async def _tool_workspace_propose_change(
         )
 
     if ctx.slice_files:
-        allowed_set = {validate_workspace_rel_path(p) for p in ctx.slice_files}
+        try:
+            allowed_set = {validate_workspace_rel_path(p) for p in ctx.slice_files}
+        except (WorkspaceError, ValueError) as exc:
+            return ToolResult(
+                call_id,
+                "workspace.propose_change",
+                f"Workspace write rejected: {exc}",
+                is_error=True,
+            )
         disallowed = [p for p in file_map if p not in allowed_set]
         if disallowed:
             return ToolResult(

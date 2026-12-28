@@ -38,7 +38,14 @@ from .llm_delegation.adapters import (
     get_provider_adapter,
 )
 from .llm_delegation.agents import _agent_recommendation, _system_prompt_for_agent
-from .llm_safety import sanitize_outbound_prompt
+from .llm_delegation.config import (
+    current_agent_id,
+    current_mission_id,
+    current_settings,
+    reset_current_data_classification,
+    set_current_data_classification,
+)
+from .llm_safety import get_blocking_inbound_flags, sanitize_outbound_prompt
 from .mission_flow_v2.base import record_agent_activation
 from .workspace import MissionWorkspace
 
@@ -179,24 +186,42 @@ def _estimate_message_tokens(messages: list[dict[str, Any]]) -> int:
     return max(1, len(serialized) // 4)
 
 
+def _truncate_oversized_messages(
+    messages: list[dict[str, Any]], max_msg_chars: int
+) -> list[dict[str, Any]]:
+    trimmed: list[dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            trimmed.append(msg)
+            continue
+        content = msg.get("content")
+        if isinstance(content, str) and len(content) > max_msg_chars:
+            cloned = copy.deepcopy(msg)
+            cloned["content"] = content[:max_msg_chars] + "\n...[truncated to preserve context headroom]"
+            trimmed.append(cloned)
+        else:
+            trimmed.append(msg)
+    return trimmed
+
+
 def _compact_messages_if_needed(
     messages: list[dict[str, Any]],
     *,
     context_window: int,
     max_ratio: float = 0.75,
 ) -> list[dict[str, Any]]:
-    """Compact older tool-result turns when approaching the model context window."""
-    if len(messages) <= 4:
-        return messages
+    """Compact older tool-result turns or oversized single messages to fit context_window."""
     token_budget = max(1024, int(context_window * max_ratio))
     if _estimate_message_tokens(messages) <= token_budget:
         return messages
+    if len(messages) <= 4:
+        return _truncate_oversized_messages(messages, max(2048, token_budget * 3))
 
     preserved_head = messages[:1]
     preserved_tail = messages[-3:]
     middle = messages[1:-3]
     if not middle:
-        return messages
+        return _truncate_oversized_messages(messages, max(2048, token_budget * 3))
 
     summary_lines: list[str] = []
     for item in middle:
@@ -366,6 +391,7 @@ async def _execute_turn_tool_calls(
     tool_calls: list[Any],
     executed_tool_ids: set[str],
     limits: ActivationBudget,
+    t0: float,
     result: ActivationResult,
     active_registry: ToolRegistry,
     tool_ctx: ToolExecutionContext,
@@ -385,7 +411,18 @@ async def _execute_turn_tool_calls(
             return payloads, awaiting_user, f"max_tool_calls exceeded ({result.tool_calls_count} >= {limits.max_tool_calls})"
         if tc.name in {"sandbox.run", "sandbox.run_tests"} and result.sandbox_runs_count >= limits.max_sandbox_runs:
             return payloads, awaiting_user, f"max_sandbox_runs exceeded ({result.sandbox_runs_count} >= {limits.max_sandbox_runs})"
-        res = await active_registry.execute(tool_call_id=tc.id, name=tc.name, arguments=tc.arguments, ctx=tool_ctx)
+        remaining = limits.max_wall_seconds - (time.monotonic() - t0)
+        if remaining <= 0:
+            return payloads, awaiting_user, f"max_wall_seconds exceeded ({limits.max_wall_seconds}s)"
+        try:
+            res = await asyncio.wait_for(
+                active_registry.execute(
+                    tool_call_id=tc.id, name=tc.name, arguments=tc.arguments, ctx=tool_ctx
+                ),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            return payloads, awaiting_user, f"max_wall_seconds exceeded during tool {tc.name}"
         executed_tool_ids.add(tc.id)
         result.tool_calls_count += 1
         if res.is_sandbox:
@@ -413,6 +450,83 @@ async def _evaluate_completion_check(
     return (bool(verdict[0]), str(verdict[1] or "")) if isinstance(verdict, tuple) else (bool(verdict), "")
 
 
+async def _send_with_fallback_and_deadline(
+    *,
+    active_adapter: ProviderAdapter,
+    fallback_adapter: ProviderAdapter | None,
+    messages: list[dict[str, Any]],
+    allowed_tools: list[Any],
+    allowed_native: list[str],
+    thinking: dict[str, Any] | bool | None,
+    response_schema: dict[str, Any] | None,
+    system_prompt: str,
+    call_context: str,
+    remaining_seconds: float,
+) -> tuple[AssistantTurn | None, ProviderAdapter, bool]:
+    """Invoke primary adapter (and optional fallback) bounded by remaining_seconds."""
+    if remaining_seconds <= 0:
+        return None, active_adapter, True
+    try:
+        turn = await asyncio.wait_for(
+            active_adapter.send(
+                messages, tools=allowed_tools, native_tools=allowed_native, thinking=thinking,
+                response_schema=response_schema, system_prompt=system_prompt,
+                call_context=call_context,
+            ),
+            timeout=remaining_seconds,
+        )
+    except TimeoutError:
+        return None, active_adapter, True
+    if turn is not None or fallback_adapter is None:
+        return turn, active_adapter, False
+    try:
+        fb_turn = await asyncio.wait_for(
+            fallback_adapter.send(
+                messages, tools=allowed_tools, native_tools=allowed_native, thinking=thinking,
+                response_schema=response_schema, system_prompt=system_prompt,
+                call_context=f"{call_context} (fallback)",
+            ),
+            timeout=max(0.1, remaining_seconds),
+        )
+    except TimeoutError:
+        return None, fallback_adapter, True
+    return fb_turn, fallback_adapter if fb_turn is not None else active_adapter, False
+
+
+async def _apply_turn_accounting(
+    *,
+    turn: AssistantTurn,
+    used_adapter: ProviderAdapter,
+    result: ActivationResult,
+    seen_citation_urls: set[str],
+    citations_accum: list[dict[str, Any]],
+    settings: Any,
+    target_language: str,
+    mission_id: str,
+) -> bool:
+    """Update usage/cost/citations for *turn*; return True if blocked by inbound safety."""
+    result.provider, result.model = used_adapter.provider, used_adapter.model
+    in_tok, out_tok = int(turn.usage.input_tokens or 0), int(turn.usage.output_tokens or 0)
+    think_tok = int(turn.usage.thinking_tokens or 0)
+    result.total_input_tokens += in_tok
+    result.total_output_tokens += out_tok
+    turn_cost, pricing_known = _estimate_cost(
+        turn.provider, turn.model, in_tok, out_tok, thinking_tokens=think_tok
+    )
+    if pricing_known and turn_cost is not None:
+        result.estimated_cost_usd += float(turn_cost)
+    if turn.stop_reason == "safety_blocked" or get_blocking_inbound_flags(turn.safety_flags):
+        result.status, result.budget_reason = "failed", "inbound_safety_blocked"
+        return True
+    if turn.text:
+        result.final_text = turn.text
+    if new_cites := _record_turn_citations(turn, seen_citation_urls, citations_accum):
+        await _stock_citations_to_knowledge(
+            new_cites, settings=settings, language=target_language, mission_id=mission_id
+        )
+    return False
+
+
 async def _run_activation_turn(
     *,
     turn_idx: int,
@@ -422,6 +536,7 @@ async def _run_activation_turn(
     messages: list[dict[str, Any]],
     turns: list[dict[str, Any]],
     active_adapter: ProviderAdapter,
+    fallback_adapter: ProviderAdapter | None,
     active_registry: ToolRegistry,
     tool_ctx: ToolExecutionContext,
     allowed_tools: list[Any],
@@ -441,8 +556,9 @@ async def _run_activation_turn(
     flush_state: Callable[[], Any],
 ) -> tuple[list[dict[str, Any]], int, bool]:
     """Run one harness turn; return ``(messages, turn_idx, should_stop)``."""
+    elapsed_now = time.monotonic() - t0
     reason = _budget_exceeded_reason(
-        budget=limits, elapsed_seconds=time.monotonic() - t0, turn_idx=turn_idx,
+        budget=limits, elapsed_seconds=elapsed_now, turn_idx=turn_idx,
         total_tokens=result.total_tokens, estimated_cost=result.estimated_cost_usd,
         tool_calls_count=result.tool_calls_count, sandbox_runs_count=result.sandbox_runs_count,
     )
@@ -450,25 +566,31 @@ async def _run_activation_turn(
         result.status, result.budget_reason = "budget_exhausted", reason
         return messages, turn_idx, True
     messages = _compact_messages_if_needed(messages, context_window=active_adapter.capabilities.context_window)
-    turn: AssistantTurn | None = await active_adapter.send(
-        messages, tools=allowed_tools, native_tools=allowed_native, thinking=thinking,
-        response_schema=response_schema, system_prompt=system_prompt,
+    turn, used_adapter, timed_out = await _send_with_fallback_and_deadline(
+        active_adapter=active_adapter,
+        fallback_adapter=fallback_adapter,
+        messages=messages,
+        allowed_tools=allowed_tools,
+        allowed_native=allowed_native,
+        thinking=thinking,
+        response_schema=response_schema,
+        system_prompt=system_prompt,
         call_context=f"harness:{canon_role}:{stage}",
+        remaining_seconds=limits.max_wall_seconds - elapsed_now,
     )
+    if timed_out:
+        result.status, result.budget_reason = "budget_exhausted", f"max_wall_seconds exceeded ({limits.max_wall_seconds}s)"
+        return messages, turn_idx, True
     if turn is None:
         result.status, result.budget_reason = "failed", "provider_unavailable"
         return messages, turn_idx, True
     turn_idx += 1
-    in_tok, out_tok = int(turn.usage.input_tokens or 0), int(turn.usage.output_tokens or 0)
-    result.total_input_tokens += in_tok
-    result.total_output_tokens += out_tok
-    turn_cost, pricing_known = _estimate_cost(turn.provider, turn.model, in_tok, out_tok)
-    if pricing_known and turn_cost is not None:
-        result.estimated_cost_usd += float(turn_cost)
-    if turn.text:
-        result.final_text = turn.text
-    if new_cites := _record_turn_citations(turn, seen_citation_urls, citations_accum):
-        await _stock_citations_to_knowledge(new_cites, settings=settings, language=target_language, mission_id=mission_id)
+    if await _apply_turn_accounting(
+        turn=turn, used_adapter=used_adapter, result=result,
+        seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
+        settings=settings, target_language=target_language, mission_id=mission_id,
+    ):
+        return messages, turn_idx, True
     turn_record: dict[str, Any] = {
         "turn_index": turn_idx, "stop_reason": turn.stop_reason, "text": turn.text,
         "usage": turn.usage.to_dict(), "tool_calls": [tc.to_dict() for tc in turn.tool_calls],
@@ -478,18 +600,18 @@ async def _run_activation_turn(
     if not turn.tool_calls:
         stop = await _handle_terminal_turn(
             turn=turn, turn_record=turn_record, turns=turns, messages=messages,
-            active_adapter=active_adapter, limits=limits, t0=t0, turn_idx=turn_idx,
+            active_adapter=used_adapter, limits=limits, t0=t0, turn_idx=turn_idx,
             result=result, completion_check=completion_check, flush_state=flush_state,
         )
         return messages, turn_idx, stop
     executed_payloads, awaiting_user, budget_hit = await _execute_turn_tool_calls(
-        tool_calls=turn.tool_calls, executed_tool_ids=executed_tool_ids, limits=limits,
+        tool_calls=turn.tool_calls, executed_tool_ids=executed_tool_ids, limits=limits, t0=t0,
         result=result, active_registry=active_registry, tool_ctx=tool_ctx, turn_record=turn_record,
     )
     turns.append(turn_record)
-    messages.append(active_adapter.build_assistant_message(turn))
+    messages.append(used_adapter.build_assistant_message(turn))
     if executed_payloads:
-        messages.extend(active_adapter.build_tool_results_messages(turn, executed_payloads))
+        messages.extend(used_adapter.build_tool_results_messages(turn, executed_payloads))
     if budget_hit is not None:
         result.status, result.budget_reason = "budget_exhausted", budget_hit
         return messages, turn_idx, True
@@ -533,6 +655,26 @@ async def _handle_terminal_turn(
     return False
 
 
+def _resolve_fallback_adapter(
+    *,
+    explicit_adapter: ProviderAdapter | None,
+    explicit_fallback: ProviderAdapter | None,
+    active_adapter: ProviderAdapter,
+    rec: dict[str, Any],
+) -> ProviderAdapter | None:
+    if explicit_fallback is not None:
+        return explicit_fallback
+    if explicit_adapter is not None:
+        return None
+    fb_prov = str(rec.get("fallback_provider") or "").strip().lower()
+    fb_model = str(rec.get("fallback_model") or "").strip()
+    if not fb_prov or not fb_model:
+        return None
+    if fb_prov == active_adapter.provider and fb_model == active_adapter.model:
+        return None
+    return get_provider_adapter(fb_prov, fb_model)
+
+
 async def run_activation(
     *,
     role: str,
@@ -548,6 +690,7 @@ async def run_activation(
     target_language: str = "python",
     budget: ActivationBudget | None = None,
     adapter: ProviderAdapter | None = None,
+    fallback_adapter: ProviderAdapter | None = None,
     registry: ToolRegistry | None = None,
     completion_check: Callable[[ActivationResult], Any] | None = None,
     requested_native_tools: list[str] | None = None,
@@ -568,6 +711,12 @@ async def run_activation(
     active_adapter = adapter or get_provider_adapter(
         str(rec.get("provider") or "gemini").strip().lower(),
         str(rec.get("model") or "gemini-4-neon").strip(),
+    )
+    resolved_fallback = _resolve_fallback_adapter(
+        explicit_adapter=adapter,
+        explicit_fallback=fallback_adapter,
+        active_adapter=active_adapter,
+        rec=rec,
     )
     active_registry = registry or ToolRegistry()
     if allowed_mcp_servers and (mcp_servers := load_mcp_server_configs(settings)):
@@ -607,8 +756,8 @@ async def run_activation(
         result.duration_ms = (time.monotonic() - t0) * 1000.0
         if workspace is not None:
             try:
-                result.modified_files = workspace.modified_files("baseline")
-                result.head_commit = workspace.current_head()
+                result.modified_files = await asyncio.to_thread(workspace.modified_files, "baseline")
+                result.head_commit = await asyncio.to_thread(workspace.current_head)
             except Exception as exc:
                 LOGGER.debug("failed to snapshot workspace state during flush: %s", exc)
         _persist_into_metadata(mission_metadata, result)
@@ -617,22 +766,33 @@ async def run_activation(
             if inspect.isawaitable(maybe_coro):
                 await maybe_coro
 
-    turn_idx = result.resumed_from_turn
-    should_stop = False
-    while not should_stop:
-        messages, turn_idx, should_stop = await _run_activation_turn(
-            turn_idx=turn_idx, t0=t0, limits=limits, result=result, messages=messages, turns=turns,
-            active_adapter=active_adapter, active_registry=active_registry, tool_ctx=tool_ctx,
-            allowed_tools=allowed_tools, allowed_native=allowed_native, thinking=thinking,
-            response_schema=response_schema, system_prompt=system_prompt, canon_role=canon_role,
-            stage=stage, settings=settings, target_language=target_language, mission_id=mission_id,
-            seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
-            executed_tool_ids=executed_tool_ids, completion_check=completion_check,
-            flush_state=_flush_state,
-        )
+    agent_tok = current_agent_id.set(agent_id)
+    mid_tok = current_mission_id.set(mission_id or current_mission_id.get())
+    settings_tok = current_settings.set(settings if settings is not None else current_settings.get())
+    cls_tok = set_current_data_classification(data_classification)
+    try:
+        turn_idx = result.resumed_from_turn
+        should_stop = False
+        while not should_stop:
+            messages, turn_idx, should_stop = await _run_activation_turn(
+                turn_idx=turn_idx, t0=t0, limits=limits, result=result, messages=messages, turns=turns,
+                active_adapter=active_adapter, fallback_adapter=resolved_fallback,
+                active_registry=active_registry, tool_ctx=tool_ctx,
+                allowed_tools=allowed_tools, allowed_native=allowed_native, thinking=thinking,
+                response_schema=response_schema, system_prompt=system_prompt, canon_role=canon_role,
+                stage=stage, settings=settings, target_language=target_language, mission_id=mission_id,
+                seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
+                executed_tool_ids=executed_tool_ids, completion_check=completion_check,
+                flush_state=_flush_state,
+            )
 
-    await _flush_state()
-    return result
+        await _flush_state()
+        return result
+    finally:
+        reset_current_data_classification(cls_tok)
+        current_settings.reset(settings_tok)
+        current_mission_id.reset(mid_tok)
+        current_agent_id.reset(agent_tok)
 
 
 def extract_mission_activations(mission: Any) -> list[dict[str, Any]]:

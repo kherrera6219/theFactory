@@ -236,8 +236,15 @@ def _render_neighbors_section(context_pack: dict[str, Any]) -> str:
     return "\n".join(n_lines)
 
 
-def render_context_pack_for_prompt(context_pack: dict[str, Any]) -> str:
-    """Format a specialist context pack preserving complete target/slice file bodies."""
+_DEFAULT_MAX_CONTEXT_PACK_CHARS = 400_000
+
+
+def render_context_pack_for_prompt(
+    context_pack: dict[str, Any],
+    *,
+    max_total_chars: int = _DEFAULT_MAX_CONTEXT_PACK_CHARS,
+) -> str:
+    """Format a specialist context pack preserving complete target/slice file bodies within ceiling."""
     if not isinstance(context_pack, dict):
         return ""
     sections = [
@@ -247,11 +254,26 @@ def render_context_pack_for_prompt(context_pack: dict[str, Any]) -> str:
     ]
     target_files = context_pack.get("target_files") or []
     if target_files:
+        budget = max(4096, int(max_total_chars))
+        used = sum(len(s) for s in sections if s)
         blocks = ["Imported project source (complete file contents; rewrite or extend these files in place):"]
         for entry in target_files:
-            if isinstance(entry, dict):
-                path = str(entry.get("path") or Path("inline_source.txt"))
-                blocks.append(f"## FILE {path}\n{str(entry.get('content') or '').rstrip()}\n")
+            if not isinstance(entry, dict):
+                continue
+            path = str(entry.get("path") or Path("inline_source.txt"))
+            body = str(entry.get("content") or "").rstrip()
+            remaining = budget - used
+            if remaining <= 256:
+                blocks.append(f"## FILE {path}\n[omitted: context pack budget ({budget} chars) reached]\n")
+                continue
+            if len(body) > remaining:
+                body = (
+                    body[: max(256, remaining - 96)]
+                    + f"\n...[truncated from {len(body)} chars to fit context pack budget]"
+                )
+            block_text = f"## FILE {path}\n{body}\n"
+            used += len(block_text)
+            blocks.append(block_text)
         sections.append("\n".join(blocks))
     non_empty = [part for part in sections if part.strip()]
     return "\n\n".join(non_empty) + ("\n" if non_empty else "")

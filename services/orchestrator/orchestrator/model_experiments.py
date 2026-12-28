@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import statistics
 import uuid
 from datetime import UTC, datetime
@@ -50,6 +51,80 @@ def _filter_comparable_observations(
     return comparable_obs, excluded_by_policy_count, non_comparable_count
 
 
+def _wilson_score_interval(
+    successes: int, n: int, z: float = 1.96
+) -> tuple[float, float, float]:
+    """Compute Wilson score confidence interval (low, high, half_width)."""
+    if n <= 0:
+        return 0.0, 1.0, 0.5
+    p = max(0.0, min(1.0, successes / n))
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = (p + z2 / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n)) / denom
+    low = max(0.0, round(center - half, 4))
+    high = min(1.0, round(center + half, 4))
+    return low, high, round(half, 4)
+
+
+def _exact_binomial_two_sided_p(k: int, n: int) -> float:
+    """Exact two-sided binomial p-value for H0: p = 0.5 (used by McNemar test)."""
+    if n <= 0:
+        return 1.0
+    tail_k = min(k, n - k)
+    tail_prob = sum(math.comb(n, i) for i in range(tail_k + 1)) / (2.0**n)
+    return min(1.0, round(2.0 * tail_prob, 6))
+
+
+def _paired_significance_check(
+    best_runs: list[dict[str, Any]],
+    rival_runs: list[dict[str, Any]],
+    *,
+    objective: str,
+) -> dict[str, Any]:
+    """Run paired McNemar pass/fail test + paired objective consistency check."""
+    def _key(obs: dict[str, Any]) -> tuple[str, str, float]:
+        return (
+            str(obs.get("task_id") or "").strip(),
+            str(obs.get("project_snapshot") or "").strip(),
+            round(float(obs.get("budget_cap_usd") or 0.0), 4),
+        )
+
+    best_map = {_key(r): r for r in best_runs}
+    rival_map = {_key(r): r for r in rival_runs}
+    shared_keys = sorted(set(best_map) & set(rival_map))
+    best_only_pass = 0
+    rival_only_pass = 0
+    obj_wins = 0
+    obj_losses = 0
+    metric_key = "duration_ms" if objective == "latency" else "cost_usd"
+    for k in shared_keys:
+        b_obs, r_obs = best_map[k], rival_map[k]
+        b_pass, r_pass = bool(b_obs.get("verified_passed")), bool(r_obs.get("verified_passed"))
+        if b_pass and not r_pass:
+            best_only_pass += 1
+        elif r_pass and not b_pass:
+            rival_only_pass += 1
+        b_val = float(b_obs.get(metric_key) or 0.0)
+        r_val = float(r_obs.get(metric_key) or 0.0)
+        if b_val < r_val:
+            obj_wins += 1
+        elif b_val > r_val:
+            obj_losses += 1
+    discordant = best_only_pass + rival_only_pass
+    mcnemar_p = _exact_binomial_two_sided_p(best_only_pass, discordant)
+    compared = obj_wins + obj_losses
+    win_rate = round(obj_wins / compared, 4) if compared > 0 else 0.5
+    return {
+        "paired_tasks": len(shared_keys),
+        "best_only_pass": best_only_pass,
+        "rival_only_pass": rival_only_pass,
+        "mcnemar_p_value": mcnemar_p,
+        "objective_win_rate": win_rate,
+        "quality_regression": bool(rival_only_pass > best_only_pass and mcnemar_p < 0.05),
+    }
+
+
 def _summarize_model_runs(
     model: str,
     runs: list[dict[str, Any]],
@@ -64,10 +139,10 @@ def _summarize_model_runs(
     cost_per_verified = round(total_cost / verified_count, 6) if verified_count else None
     latencies = [float(r.get("duration_ms") or 0.0) for r in runs]
     median_latency = round(statistics.median(latencies), 2) if latencies else 0.0
-    uncertainty = round(1.96 * ((success_rate * (1.0 - success_rate) / max(n, 1)) ** 0.5), 4)
+    ci_low, ci_high, uncertainty = _wilson_score_interval(verified_count, n)
 
     suppressed_reason = ""
-    if n < min_samples:
+    if n < max(1, int(min_samples)):
         suppressed_reason = "thin_sample_suppressed"
     elif success_rate < quality_floor:
         suppressed_reason = "below_quality_floor"
@@ -79,6 +154,7 @@ def _summarize_model_runs(
         "verified_success_rate": success_rate,
         "cost_per_verified_outcome": cost_per_verified,
         "median_latency_ms": median_latency,
+        "confidence_interval": [ci_low, ci_high],
         "uncertainty_margin": uncertainty,
         "suppressed": bool(suppressed_reason),
         "suppressed_reason": suppressed_reason,
@@ -95,26 +171,40 @@ def _objective_score(item: dict[str, Any], objective: str) -> float:
 def _select_recommended_model(
     eligible: list[dict[str, Any]],
     model_summaries: list[dict[str, Any]],
+    by_model: dict[str, list[dict[str, Any]]],
     *,
     objective: str,
     default_model: str | None,
-) -> tuple[str | None, str]:
+) -> tuple[str | None, str, dict[str, Any] | None]:
     if not eligible:
-        return None, "insufficient_evidence"
+        return None, "insufficient_evidence", None
     eligible.sort(key=lambda item: _objective_score(item, objective))
     best = eligible[0]
     best_score = _objective_score(best, objective)
+    paired_sig: dict[str, Any] | None = None
     if len(eligible) >= 2:
-        second_score = _objective_score(eligible[1], objective)
+        second = eligible[1]
+        second_score = _objective_score(second, objective)
         if abs(second_score - best_score) / max(abs(best_score), 1e-6) <= 0.02:
             best["suppressed_reason"] = "tie_within_margin"
-            return None, "tie"
+            return None, "tie", None
+        paired_sig = _paired_significance_check(
+            by_model.get(str(best["model"]), []),
+            by_model.get(str(second["model"]), []),
+            objective=objective,
+        )
+        if paired_sig["quality_regression"]:
+            best["suppressed_reason"] = "paired_quality_regression"
+            return None, "quality_regression", paired_sig
+        if paired_sig["paired_tasks"] > 0 and paired_sig["objective_win_rate"] <= 0.5:
+            best["suppressed_reason"] = "inconclusive_paired_diff"
+            return None, "tie", paired_sig
     if default_model:
         default_entry = next((m for m in model_summaries if m["model"] == default_model), None)
         if default_entry and not default_entry["suppressed"]:
             if best_score >= _objective_score(default_entry, objective):
-                return None, "keep_default"
-    return str(best["model"]), "adopted"
+                return None, "keep_default", paired_sig
+    return str(best["model"]), "adopted", paired_sig
 
 
 def evaluate_holdout_experiments(
@@ -123,10 +213,11 @@ def evaluate_holdout_experiments(
     quality_floor: float = 0.8,
     objective: str = "cost_per_verified",
     allowed_providers: set[str] | list[str] | None = None,
-    min_samples: int = 3,
+    min_samples: int = 5,
     default_model: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate paired holdout runs; filter disallowed providers, suppress ties/thin samples, keep manual control (F19)."""
+    effective_min_samples = max(1, int(min_samples))
     comparable_obs, excluded_by_policy_count, non_comparable_count = (
         _filter_comparable_observations(observations, allowed_providers)
     )
@@ -139,26 +230,29 @@ def evaluate_holdout_experiments(
             model,
             runs,
             quality_floor=quality_floor,
-            min_samples=min_samples,
+            min_samples=effective_min_samples,
         )
         for model, runs in sorted(by_model.items())
     ]
     eligible = [entry for entry in model_summaries if not entry["suppressed"]]
-    recommended_model, recommendation_status = _select_recommended_model(
+    recommended_model, recommendation_status, paired_significance = _select_recommended_model(
         eligible,
         model_summaries,
+        by_model,
         objective=objective,
         default_model=default_model,
     )
 
     return {
-        "schema_version": "holdout_evaluation.v1",
+        "schema_version": "holdout_evaluation.v2",
         "quality_floor": quality_floor,
+        "min_samples": effective_min_samples,
         "objective": objective,
         "excluded_by_policy_count": excluded_by_policy_count,
         "non_comparable_count": non_comparable_count,
         "recommendation_status": recommendation_status,
         "recommended_model": recommended_model,
+        "paired_significance": paired_significance,
         "manual_selection_retained": True,
         "models": model_summaries,
         "evaluated_at": _utc_now(),

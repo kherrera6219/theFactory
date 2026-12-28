@@ -8,6 +8,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from .config import bind_prompt_asset_metadata
 from .fallbacks import (
     _fallback_compliance_assessment,
     _fallback_pod_audit_verdict,
@@ -119,6 +120,7 @@ async def generate_security_analysis(
     unavailable so the gating phase is never blocked by provider outages.
     """
     ga = _facade()
+    bind_prompt_asset_metadata("security_threat_analysis.v1")
     recommendation = ga._pkg()._agent_recommendation("AGENT-05-SECURITY")
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()
@@ -445,6 +447,7 @@ async def generate_pod_audit_verdict(
 ) -> dict[str, Any]:
     """Ask the appropriate pod QC/Audit agent to verdict the pod's output."""
     ga = _facade()
+    bind_prompt_asset_metadata("pod_audit_verdict.v1")
     audit_agent_id = _POD_AUDIT_AGENTS_BY_LOWER.get(pod_name.strip().lower(), _DEFAULT_AUDIT_AGENT)
     recommendation = ga._pkg()._agent_recommendation(audit_agent_id)
     provider = str(recommendation.get("provider", "gemini")).strip().lower()

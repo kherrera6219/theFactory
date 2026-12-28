@@ -7,6 +7,8 @@ import contextlib
 import contextvars
 import inspect
 import logging
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -22,6 +24,53 @@ from .config import (
 )
 
 LOGGER = logging.getLogger(__name__)
+_MAX_RETRY_AFTER_SECONDS = 60.0
+_ORIG_ASYNC_CLIENT = httpx.AsyncClient
+_SHARED_HTTP_CLIENT: httpx.AsyncClient | None = None
+_SHARED_HTTP_CLIENT_LOOP: asyncio.AbstractEventLoop | None = None
+
+
+def _get_shared_http_client() -> httpx.AsyncClient:
+    """Return a shared pooled AsyncClient bound to the current running event loop."""
+    global _SHARED_HTTP_CLIENT, _SHARED_HTTP_CLIENT_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if (
+        _SHARED_HTTP_CLIENT is None
+        or _SHARED_HTTP_CLIENT.is_closed
+        or _SHARED_HTTP_CLIENT_LOOP is not loop
+    ):
+        _SHARED_HTTP_CLIENT = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=30),
+        )
+        _SHARED_HTTP_CLIENT_LOOP = loop
+    return _SHARED_HTTP_CLIENT
+
+
+async def close_shared_http_client() -> None:
+    """Close and clear the shared pooled LLM AsyncClient."""
+    global _SHARED_HTTP_CLIENT, _SHARED_HTTP_CLIENT_LOOP
+    client = _SHARED_HTTP_CLIENT
+    _SHARED_HTTP_CLIENT = None
+    _SHARED_HTTP_CLIENT_LOOP = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+def reset_shared_http_client() -> None:
+    """Synchronously reset the shared pooled client reference (for tests)."""
+    global _SHARED_HTTP_CLIENT, _SHARED_HTTP_CLIENT_LOOP
+    _SHARED_HTTP_CLIENT = None
+    _SHARED_HTTP_CLIENT_LOOP = None
+
+
+# Set when a provider call returned None due to local policy/config (missing
+# key, spend cap, terminal mission, safety block) rather than a provider outage.
+_LAST_NON_PROVIDER_FAILURE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "llm_last_non_provider_failure", default=""
+)
 
 # Ordered severity for prompt-injection risk levels (OWASP LLM01).
 _PROMPT_RISK_PRIORITY = {"low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -102,12 +151,21 @@ def check_user_input(text: str, call_context: str) -> bool:
 def _retry_delay_for_response(response: httpx.Response, default_delay: float) -> float:
     retry_after = response.headers.get("Retry-After")
     if retry_after is None:
-        return default_delay
+        return min(_MAX_RETRY_AFTER_SECONDS, max(0.0, float(default_delay)))
+    raw = str(retry_after).strip()
+    parsed_delay: float | None = None
     try:
-        parsed_delay = float(retry_after)
+        parsed_delay = float(raw)
     except ValueError:
-        return default_delay
-    return max(default_delay, parsed_delay)
+        with contextlib.suppress(TypeError, ValueError, OverflowError):
+            dt = parsedate_to_datetime(raw)
+            if dt is not None:
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                parsed_delay = max(0.0, (dt - datetime.now(UTC)).total_seconds())
+    if parsed_delay is None:
+        return min(_MAX_RETRY_AFTER_SECONDS, max(0.0, float(default_delay)))
+    return min(_MAX_RETRY_AFTER_SECONDS, max(float(default_delay), parsed_delay))
 
 
 async def _send_rho_traffic_control(
@@ -205,6 +263,92 @@ def _accepts_kwarg(func: Any, name: str) -> bool:
     )
 
 
+async def _post_attempts(
+    client: Any,
+    *,
+    url: str,
+    json_payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+    call_context: str,
+    params: dict[str, str] | None,
+    pass_timeout: bool,
+) -> httpx.Response | None:
+    prov = _providers_mod()
+    pkg = prov._pkg()
+    max_retries = pkg._LLM_MAX_RETRIES
+    base_delay = pkg._LLM_RETRY_BASE_SECONDS
+    for attempt in range(1, max_retries + 1):
+        jittered_delay = compute_backoff_with_jitter(attempt - 1, base=base_delay, cap=30.0)
+        try:
+            post_kwargs: dict[str, Any] = {
+                "json": json_payload,
+                "headers": headers,
+                "params": params,
+            }
+            if pass_timeout:
+                post_kwargs["timeout"] = timeout
+            response: httpx.Response = await client.post(url, **post_kwargs)
+            if response.status_code == 429 and (quota_reason := _hard_quota_reason(response)):
+                LOGGER.warning(
+                    "%s refused: provider account quota exhausted (%s); not retrying",
+                    call_context,
+                    quota_reason,
+                )
+                _LAST_QUOTA_EXHAUSTED.set(quota_reason)
+                return response
+            if response.status_code == 429 or response.status_code >= 500:
+                if response.status_code == 429:
+                    await prov._send_rho_traffic_control(
+                        rate_limit_action="retry_backoff",
+                        agent_target=current_agent_id.get() or "unknown",
+                        metadata={
+                            "call_context": call_context,
+                            "status_code": response.status_code,
+                            "attempt": attempt,
+                        },
+                    )
+                if attempt < max_retries:
+                    retry_delay = _retry_delay_for_response(response, jittered_delay)
+                    LOGGER.warning(
+                        "%s attempt %d/%d returned %s — retrying in %.1fs",
+                        call_context,
+                        attempt,
+                        max_retries,
+                        response.status_code,
+                        retry_delay,
+                    )
+                    await pkg.asyncio.sleep(retry_delay)
+                    continue
+            return response
+        except _RETRYABLE_HTTP_ERRORS as exc:
+            error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            if isinstance(exc, pkg.httpx.ReadTimeout):
+                LOGGER.warning(
+                    "%s timed out after %.0fs waiting for the response (%s); "
+                    "not retrying an identical request",
+                    call_context,
+                    timeout,
+                    error_label,
+                )
+                return None
+            if attempt < max_retries:
+                LOGGER.warning(
+                    "%s attempt %d/%d network error (%s) — retrying in %.1fs",
+                    call_context,
+                    attempt,
+                    max_retries,
+                    error_label,
+                    jittered_delay,
+                )
+                await pkg.asyncio.sleep(jittered_delay)
+            else:
+                LOGGER.warning(
+                    "%s all %d attempts failed: %s", call_context, max_retries, error_label
+                )
+    return None
+
+
 async def _post_with_retry(
     url: str,
     *,
@@ -214,90 +358,28 @@ async def _post_with_retry(
     call_context: str,
     params: dict[str, str] | None = None,
 ) -> httpx.Response | None:
-    """POST *url* with exponential-backoff retry on transient failures.
-
-    Returns the response on success (any status code), or ``None`` after all
-    retry attempts are exhausted.  The caller is responsible for checking the
-    status code and treating non-2xx as an error.
-    """
+    """POST *url* with exponential-backoff retry on transient failures using a pooled client."""
     prov = _providers_mod()
     pkg = prov._pkg()
-    max_retries = pkg._LLM_MAX_RETRIES
-    base_delay = pkg._LLM_RETRY_BASE_SECONDS
+    if pkg.httpx.AsyncClient is _ORIG_ASYNC_CLIENT:
+        return await _post_attempts(
+            _get_shared_http_client(),
+            url=url,
+            json_payload=json_payload,
+            headers=headers,
+            timeout=timeout,
+            call_context=call_context,
+            params=params,
+            pass_timeout=True,
+        )
     async with pkg.httpx.AsyncClient(timeout=timeout) as client:
-        for attempt in range(1, max_retries + 1):
-            jittered_delay = compute_backoff_with_jitter(attempt - 1, base=base_delay, cap=30.0)
-            try:
-                response: httpx.Response = await client.post(
-                    url, json=json_payload, headers=headers, params=params
-                )
-                if response.status_code == 429 and (
-                    quota_reason := _hard_quota_reason(response)
-                ):
-                    # The account is out of money: no retry can succeed.
-                    LOGGER.warning(
-                        "%s refused: provider account quota exhausted (%s); not retrying",
-                        call_context,
-                        quota_reason,
-                    )
-                    _LAST_QUOTA_EXHAUSTED.set(quota_reason)
-                    return response
-                # Retry on 429 and 5xx responses only.
-                if response.status_code == 429 or response.status_code >= 500:
-                    if response.status_code == 429:
-                        # PBLA-04: a 429 is the canonical traffic-control signal —
-                        # emit it on the Rho lane (fire-and-forget telemetry).
-                        await prov._send_rho_traffic_control(
-                            rate_limit_action="retry_backoff",
-                            agent_target=current_agent_id.get() or "unknown",
-                            metadata={
-                                "call_context": call_context,
-                                "status_code": response.status_code,
-                                "attempt": attempt,
-                            },
-                        )
-                    if attempt < max_retries:
-                        retry_delay = _retry_delay_for_response(response, jittered_delay)
-                        LOGGER.warning(
-                            "%s attempt %d/%d returned %s — retrying in %.1fs",
-                            call_context,
-                            attempt,
-                            max_retries,
-                            response.status_code,
-                            retry_delay,
-                        )
-                        await pkg.asyncio.sleep(retry_delay)
-                        continue
-                return response
-            except _RETRYABLE_HTTP_ERRORS as exc:
-                # str() of an httpx timeout is empty, which logged "network error ()"
-                # and hid that every attempt was a timeout. Always name the type.
-                error_label = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-                if isinstance(exc, pkg.httpx.ReadTimeout):
-                    # The provider accepted the request but did not finish within
-                    # the timeout. Re-sending the identical request takes just as
-                    # long, so retrying only multiplies the wait (12 x 180 s on
-                    # 2026-11-23). Connect/pool timeouts are still retried.
-                    LOGGER.warning(
-                        "%s timed out after %.0fs waiting for the response (%s); "
-                        "not retrying an identical request",
-                        call_context,
-                        timeout,
-                        error_label,
-                    )
-                    return None
-                if attempt < max_retries:
-                    LOGGER.warning(
-                        "%s attempt %d/%d network error (%s) — retrying in %.1fs",
-                        call_context,
-                        attempt,
-                        max_retries,
-                        error_label,
-                        jittered_delay,
-                    )
-                    await pkg.asyncio.sleep(jittered_delay)
-                else:
-                    LOGGER.warning(
-                        "%s all %d attempts failed: %s", call_context, max_retries, error_label
-                    )
-    return None
+        return await _post_attempts(
+            client,
+            url=url,
+            json_payload=json_payload,
+            headers=headers,
+            timeout=timeout,
+            call_context=call_context,
+            params=params,
+            pass_timeout=False,
+        )

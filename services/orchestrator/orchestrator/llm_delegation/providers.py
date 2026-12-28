@@ -54,8 +54,11 @@ from .config import (
     LLM_SAFETY_BLOCK_ENABLED,
     _record_usage_event,
     current_agent_id,
+    current_data_classification,
     current_mission_id,
+    current_prompt_metadata,
     current_settings,
+    current_vault_secrets,
 )
 from .config import (
     OLLAMA_BASE_URL as OLLAMA_BASE_URL,
@@ -81,6 +84,7 @@ from .health import (
     record_failure,
     record_quota_exhausted,
     record_success,
+    release_half_open_probe,
 )
 from .providers_clients import (
     _call_anthropic as _call_anthropic,
@@ -131,6 +135,7 @@ from .providers_http import (
     _HARD_QUOTA_MARKERS as _HARD_QUOTA_MARKERS,
 )
 from .providers_http import (
+    _LAST_NON_PROVIDER_FAILURE,
     _LAST_QUOTA_EXHAUSTED,
     _LAST_REPLY_TRUNCATED,
     _accepts_kwarg,
@@ -182,6 +187,7 @@ def _is_local_only_enforced(
     if getattr(active_settings, "local_only_llm_enforced", False) is True:
         return True
     candidates = [
+        current_data_classification.get(),
         (recommendation or {}).get("data_classification"),
         (recommendation or {}).get("__data_classification__"),
         getattr(active_settings, "data_classification", None),
@@ -226,7 +232,12 @@ def _pkg() -> Any:
 
 
 async def _reserve_mission_spend_if_needed(
-    normalized: str, model: str, prompt: str, max_tokens: int | None, call_context: str
+    normalized: str,
+    model: str,
+    prompt: str,
+    max_tokens: int | None,
+    call_context: str,
+    system_prompt: str | None = None,
 ) -> tuple[bool, str, str]:
     """Return ``(allowed, reservation_mission_id, reservation_id)``."""
     if normalized in {"ollama", "vllm", "local"}:
@@ -237,6 +248,7 @@ async def _reserve_mission_spend_if_needed(
     from .config import is_mission_terminal
 
     if is_mission_terminal(active_mission_id):
+        _LAST_NON_PROVIDER_FAILURE.set("mission_terminal")
         LOGGER.warning(
             "%s aborted %s/%s call because mission %s is terminal",
             call_context, _safe_provider_log_name(normalized), model, active_mission_id,
@@ -250,13 +262,20 @@ async def _reserve_mission_spend_if_needed(
 
     if not has_mission_spend_policy(active_mission_id):
         return True, "", ""
-    est_usd = estimate_call_cost_usd(provider=normalized, model=model, prompt=prompt, max_tokens=max_tokens)
+    est_usd = estimate_call_cost_usd(
+        provider=normalized,
+        model=model,
+        prompt=prompt,
+        max_tokens=max_tokens,
+        system_prompt=system_prompt,
+    )
     candidate_res_id = str(uuid.uuid4())
     allowed, reason = await try_reserve_mission_spend(
         settings=current_settings.get(), mission_id=active_mission_id,
         estimated_usd=est_usd, reservation_id=candidate_res_id,
     )
     if not allowed:
+        _LAST_NON_PROVIDER_FAILURE.set(str(reason or "spend_blocked"))
         LOGGER.warning(
             "%s blocked %s/%s call for mission %s (%s)",
             call_context, _safe_provider_log_name(normalized), model, active_mission_id, reason,
@@ -304,6 +323,42 @@ async def _finalize_provider_call(
         LOGGER.warning("failed to record llm request metric", exc_info=True)
 
 
+def _fit_prompt_to_context_window(
+    *,
+    provider: str,
+    model: str,
+    prompt: str,
+    system_prompt: str | None,
+    max_tokens: int | None,
+    call_context: str,
+) -> str:
+    """Guard against exceeding model context windows before provider dispatch."""
+    from .capabilities import get_model_capabilities
+
+    caps = get_model_capabilities(provider, model)
+    window = max(4096, int(caps.context_window or 32_768))
+    reserve = min(window // 4, int(max_tokens or min(8192, caps.max_output_tokens or 4096)))
+    available_input_tokens = max(1024, window - reserve)
+    sys_tokens = len(system_prompt or "") // 4
+    prompt_tokens = len(prompt or "") // 4
+    if sys_tokens + prompt_tokens <= available_input_tokens:
+        return prompt
+    remaining_prompt_chars = max(2048, (available_input_tokens - sys_tokens) * 4)
+    LOGGER.warning(
+        "%s prompt+system (~%d tokens) exceeds %s/%s context window (%d); bounding prompt to %d chars",
+        call_context,
+        sys_tokens + prompt_tokens,
+        _safe_provider_log_name(provider),
+        caps.model,
+        window,
+        remaining_prompt_chars,
+    )
+    if len(prompt) <= remaining_prompt_chars:
+        return prompt
+    notice = "\n\n[NOTE: Prompt trimmed to fit model context window.]"
+    return prompt[: max(512, remaining_prompt_chars - len(notice))] + notice
+
+
 async def _call_provider(
     *,
     provider: str,
@@ -315,8 +370,16 @@ async def _call_provider(
 ) -> dict[str, Any] | None:
     normalized = provider.strip().lower()
     _enforce_local_only_policy(normalized, call_context=call_context)
+    prompt = _fit_prompt_to_context_window(
+        provider=normalized,
+        model=model,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        max_tokens=max_tokens,
+        call_context=call_context,
+    )
     allowed, reservation_mission_id, reservation_id = await _reserve_mission_spend_if_needed(
-        normalized, model, prompt, max_tokens, call_context
+        normalized, model, prompt, max_tokens, call_context, system_prompt=system_prompt
     )
     if not allowed:
         return None
@@ -377,18 +440,33 @@ def _extract_response_text(value: Any, *, max_chars: int = 200_000) -> str:
     return "\n".join(parts)
 
 
-def _scan_inbound_safety(parsed: dict[str, Any], call_context: str) -> list[str]:
-    """Scan model response text for injection indicators and attach metadata."""
-    from ..llm_safety import check_inbound_response  # noqa: PLC0415
+def _scan_inbound_safety(parsed: dict[str, Any], call_context: str) -> tuple[list[str], bool]:
+    """Scan model response text for injection indicators; return (flags, should_block)."""
+    from ..llm_safety import check_inbound_response, get_blocking_inbound_flags  # noqa: PLC0415
 
     text = _extract_response_text(parsed)
     if not text:
-        return []
+        return [], False
     flags = check_inbound_response(text, call_context)
     if flags:
         LOGGER.warning("LLM safety inbound flags [%s]: %s", call_context, flags)
         parsed["__inbound_safety_flags__"] = flags
-    return flags
+        blocking = get_blocking_inbound_flags(flags)
+        if blocking and LLM_SAFETY_BLOCK_ENABLED:
+            LOGGER.warning("LLM safety inbound BLOCK [%s]: %s", call_context, blocking)
+            return flags, True
+    return flags, False
+
+
+def _consume_prompt_metadata(recommendation: dict[str, Any]) -> dict[str, str] | None:
+    prompt_meta = current_prompt_metadata.get()
+    if isinstance(prompt_meta, dict) and prompt_meta.get("prompt_id"):
+        meta_copy = dict(prompt_meta)
+        current_prompt_metadata.set(None)
+        if isinstance(recommendation, dict):
+            recommendation["__prompt_metadata__"] = meta_copy
+        return meta_copy
+    return None
 
 
 def _record_parsed_usage(
@@ -399,6 +477,7 @@ def _record_parsed_usage(
     model: str,
     route: str,
 ) -> None:
+    prompt_meta = _consume_prompt_metadata(recommendation)
     usage_kwargs: dict[str, Any] = {}
     think = int(parsed.pop("__thinking_tokens__", 0) or 0)
     dur = int(parsed.pop("__duration_ms__", 0) or 0)
@@ -412,6 +491,8 @@ def _record_parsed_usage(
         usage_kwargs["cached_input_tokens"] = cached
     if _accepts_kwarg(_record_usage_event, "cache_write_tokens"):
         usage_kwargs["cache_write_tokens"] = cwrite
+    if prompt_meta and _accepts_kwarg(_record_usage_event, "prompt_metadata"):
+        usage_kwargs["prompt_metadata"] = prompt_meta
     _record_usage_event(
         getattr(recommendation, "__settings__", None),
         str(recommendation.get("__mission_id__", "") or ""),
@@ -426,6 +507,21 @@ def _record_parsed_usage(
     )
 
 
+def _provider_has_configured_key(provider: str) -> bool:
+    norm = str(provider or "").strip().lower()
+    if norm in _LOCAL_LLM_PROVIDERS:
+        return True
+    vault = current_vault_secrets.get() or {}
+    pkg = _pkg()
+    if norm == "gemini":
+        return bool(vault.get("gemini_api_key") or vault.get("google_api_key") or getattr(pkg, "GEMINI_API_KEY", "") or os.getenv("GEMINI_API_KEY", "").strip())
+    if norm in {"openai", "chatgpt"}:
+        return bool(vault.get("openai_api_key") or getattr(pkg, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "").strip())
+    if norm == "anthropic":
+        return bool(vault.get("anthropic_api_key") or getattr(pkg, "ANTHROPIC_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY", "").strip())
+    return False
+
+
 def _should_skip_fallback(
     provider: str, model: str, fallback_provider: str, fallback_model: str, call_context: str
 ) -> bool:
@@ -437,7 +533,10 @@ def _should_skip_fallback(
     if explicit_provider in {"", "auto"}:
         explicit_provider = ""
     if explicit_provider and fallback_provider != explicit_provider:
-        return True
+        # Allow cross-provider failover when a backup provider key is configured
+        # and local-only enforcement is not active.
+        if _is_local_only_enforced() or not _provider_has_configured_key(fallback_provider):
+            return True
     if is_circuit_open(fallback_provider):
         LOGGER.warning(
             "%s skipping fallback provider %s — circuit breaker open",
@@ -450,13 +549,45 @@ def _should_skip_fallback(
 def _record_primary_failure(provider: str, call_context: str) -> None:
     if _LAST_QUOTA_EXHAUSTED.get():
         record_quota_exhausted(provider, _LAST_QUOTA_EXHAUSTED.get())
+    elif non_provider_reason := _LAST_NON_PROVIDER_FAILURE.get():
+        release_half_open_probe(provider)
+        LOGGER.info(
+            "%s skipped/blocked (%s); not counted as a provider failure",
+            call_context,
+            non_provider_reason,
+        )
     elif _LAST_REPLY_TRUNCATED.get():
+        release_half_open_probe(provider)
         LOGGER.warning(
             "%s reply was truncated at the provider's output cap; not counted as a provider failure",
             call_context,
         )
     else:
         record_failure(provider)
+
+
+def _sanitize_outbound_text_channel(
+    text: str, *, call_context: str, channel: str
+) -> tuple[str, bool]:
+    from ..llm_safety import check_outbound_prompt, sanitize_outbound_prompt  # noqa: PLC0415
+
+    if LLM_SAFETY_BLOCK_ENABLED:
+        if raw_violations := check_outbound_prompt(text, f"{call_context}:{channel}"):
+            LOGGER.warning("LLM safety outbound violations [%s:%s]: %s", call_context, channel, raw_violations)
+            return "", False
+    redacted, pii_matches = redact_pii(text)
+    if pii_matches:
+        LOGGER.info(
+            "PII redaction active for %s (%s): %d matches scrubbed",
+            call_context, channel, len(pii_matches),
+        )
+        text = redacted
+    if violations := check_outbound_prompt(text, f"{call_context}:{channel}"):
+        LOGGER.warning("LLM safety outbound violations [%s:%s]: %s", call_context, channel, violations)
+        if LLM_SAFETY_BLOCK_ENABLED:
+            return "", False
+        text = sanitize_outbound_prompt(text)
+    return text, True
 
 
 async def _invoke_provider_route(
@@ -470,7 +601,10 @@ async def _invoke_provider_route(
 ) -> dict[str, Any] | None:
     call_provider = _pkg()._call_provider
     kwargs: dict[str, Any] = {
-        "provider": route_provider, "model": route_model, "prompt": prompt, "call_context": route_context,
+        "provider": route_provider,
+        "model": route_model,
+        "prompt": prompt,
+        "call_context": route_context,
     }
     if _accepts_kwarg(call_provider, "system_prompt"):
         kwargs["system_prompt"] = system_prompt
@@ -478,6 +612,67 @@ async def _invoke_provider_route(
         kwargs["max_tokens"] = max_tokens
     res = await call_provider(**kwargs)
     return res if isinstance(res, dict) else None
+
+
+def _sanitize_outbound_channels(
+    prompt: str, system_prompt: str | None, call_context: str
+) -> tuple[str, str | None, bool]:
+    prompt, prompt_ok = _sanitize_outbound_text_channel(
+        prompt, call_context=call_context, channel="prompt"
+    )
+    if not prompt_ok:
+        return "", system_prompt, False
+    if system_prompt:
+        clean_sys, sys_ok = _sanitize_outbound_text_channel(
+            system_prompt, call_context=call_context, channel="system_prompt"
+        )
+        if not sys_ok:
+            return prompt, None, False
+        return prompt, clean_sys, True
+    return prompt, system_prompt, True
+
+
+async def _attempt_route_call(
+    *,
+    recommendation: dict[str, Any],
+    route_provider: str,
+    route_model: str,
+    prompt: str,
+    system_prompt: str | None,
+    max_tokens: int | None,
+    call_context: str,
+    route_label: str,
+) -> tuple[dict[str, Any] | None, str]:
+    """Execute one route attempt with guaranteed half-open probe release on cancel/abort."""
+    _LAST_QUOTA_EXHAUSTED.set("")
+    _LAST_NON_PROVIDER_FAILURE.set("")
+    _LAST_REPLY_TRUNCATED.set(False)
+    settled = False
+    try:
+        parsed = await _invoke_provider_route(
+            route_provider=route_provider,
+            route_model=route_model,
+            prompt=prompt,
+            route_context=call_context,
+            system_prompt=system_prompt,
+            max_tokens=max_tokens,
+        )
+        if isinstance(parsed, dict):
+            record_success(route_provider)
+            settled = True
+            _, should_block = _scan_inbound_safety(parsed, call_context)
+            if should_block:
+                return None, "blocked_inbound_safety"
+            _record_parsed_usage(
+                recommendation, parsed, provider=route_provider, model=route_model, route=route_label
+            )
+            return parsed, route_label
+        _record_primary_failure(route_provider, call_context)
+        settled = True
+        return None, route_label
+    finally:
+        if not settled:
+            release_half_open_probe(route_provider)
 
 
 async def _call_with_recommendation(
@@ -493,33 +688,29 @@ async def _call_with_recommendation(
     local_only = _enforce_local_only_policy(
         provider, recommendation=recommendation, call_context=call_context
     )
-    redacted_prompt, pii_matches = redact_pii(prompt)
-    if pii_matches:
-        LOGGER.info("PII redaction active for %s: %d matches scrubbed", call_context, len(pii_matches))
-        prompt = redacted_prompt
-
-    from ..llm_safety import check_outbound_prompt, sanitize_outbound_prompt  # noqa: PLC0415
-
-    if _safety_violations := check_outbound_prompt(prompt, call_context):
-        LOGGER.warning("LLM safety outbound violations [%s]: %s", call_context, _safety_violations)
-        if LLM_SAFETY_BLOCK_ENABLED:
-            return None, provider, model, "blocked_safety"
-        prompt = sanitize_outbound_prompt(prompt)  # noqa: PLW2901
+    prompt, system_prompt, safe_ok = _sanitize_outbound_channels(
+        prompt, system_prompt, call_context
+    )
+    if not safe_ok:
+        return None, provider, model, "blocked_safety"
 
     if is_circuit_open(provider):
         LOGGER.warning("%s skipping provider %s — circuit breaker open", call_context, _safe_provider_log_name(provider))
     else:
-        _LAST_QUOTA_EXHAUSTED.set("")
-        parsed = await _invoke_provider_route(
-            route_provider=provider, route_model=model, prompt=prompt,
-            route_context=call_context, system_prompt=system_prompt, max_tokens=max_tokens,
+        parsed, status = await _attempt_route_call(
+            recommendation=recommendation,
+            route_provider=provider,
+            route_model=model,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            max_tokens=max_tokens,
+            call_context=call_context,
+            route_label="primary",
         )
+        if status == "blocked_inbound_safety":
+            return None, provider, model, "blocked_inbound_safety"
         if isinstance(parsed, dict):
-            record_success(provider)
-            _scan_inbound_safety(parsed, call_context)
-            _record_parsed_usage(recommendation, parsed, provider=provider, model=model, route="primary")
             return parsed, provider, model, "primary"
-        _record_primary_failure(provider, call_context)
 
     if local_only:
         raise LocalOnlyPolicyError(
@@ -532,20 +723,20 @@ async def _call_with_recommendation(
     fallback_model = str(recommendation.get("fallback_model", "")).strip()
     if _should_skip_fallback(provider, model, fallback_provider, fallback_model, call_context):
         return None, provider, model, "primary"
-    _LAST_QUOTA_EXHAUSTED.set("")
-    fallback = await _invoke_provider_route(
-        route_provider=fallback_provider, route_model=fallback_model, prompt=prompt,
-        route_context=f"{call_context} (fallback)", system_prompt=system_prompt, max_tokens=max_tokens,
+    fallback, fb_status = await _attempt_route_call(
+        recommendation=recommendation,
+        route_provider=fallback_provider,
+        route_model=fallback_model,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        max_tokens=max_tokens,
+        call_context=f"{call_context} (fallback)",
+        route_label="fallback",
     )
+    if fb_status == "blocked_inbound_safety":
+        return None, fallback_provider, fallback_model, "blocked_inbound_safety"
     if isinstance(fallback, dict):
-        record_success(fallback_provider)
-        _scan_inbound_safety(fallback, f"{call_context} (fallback)")
-        _record_parsed_usage(recommendation, fallback, provider=fallback_provider, model=fallback_model, route="fallback")
         return fallback, fallback_provider, fallback_model, "fallback"
-    if _LAST_QUOTA_EXHAUSTED.get():
-        record_quota_exhausted(fallback_provider, _LAST_QUOTA_EXHAUSTED.get())
-    else:
-        record_failure(fallback_provider)
     return None, provider, model, "primary"
 
 
@@ -568,7 +759,13 @@ async def _call_with_agent_system(
             "call_context": call_context,
         }
         if _accepts_kwarg(call_with_recommendation, "system_prompt"):
-            base_sys = _system_prompt_for_agent(agent_id) or ""
+            rec_provider = str(recommendation.get("provider") or "").strip().lower() or None
+            rec_model = str(recommendation.get("model") or "").strip() or None
+            base_sys = (
+                _system_prompt_for_agent(agent_id, provider=rec_provider, model=rec_model)
+                if _accepts_kwarg(_system_prompt_for_agent, "provider")
+                else _system_prompt_for_agent(agent_id)
+            ) or ""
             extra_sys = str(extra_system_prompt or "").strip()
             combined_sys = f"{base_sys}\n\n{extra_sys}".strip() if extra_sys else base_sys
             kwargs["system_prompt"] = combined_sys or None

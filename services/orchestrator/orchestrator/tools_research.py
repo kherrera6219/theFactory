@@ -20,6 +20,7 @@ from .tools_types import (
     _SUPPORT_DELEGATION_ROLES,
     ToolExecutionContext,
     ToolResult,
+    is_egress_blocked,
     normalize_agent_role,
     wrap_untrusted_content,
 )
@@ -256,58 +257,73 @@ async def _tool_knowledge_save(
     )
 
 
+async def _read_response_bytes_capped(resp: Any) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in resp.aiter_bytes():
+        remaining = _MAX_FETCH_BYTES - total
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        total += min(len(chunk), remaining)
+        if total >= _MAX_FETCH_BYTES:
+            break
+    return b"".join(chunks).decode(resp.encoding or "utf-8", errors="replace")
+
+
+async def _fetch_via_pinned_http(url: str) -> tuple[int, str, str, str | None]:
+    """Return ``(status, content_type, body_text, error_message)``."""
+    facade = _agent_tools()
+    safe, reason, resolved_ip = facade._resolve_and_validate_fetch_target(url)
+    if not safe:
+        return 0, "", "", reason
+    transport = facade._PinnedTransport(
+        hostname=str(urlparse(url).hostname or ""),
+        pinned_ip=str(resolved_ip),
+    )
+    try:
+        async with facade.httpx.AsyncClient(
+            timeout=10.0,
+            follow_redirects=False,
+            trust_env=False,
+            transport=transport,
+        ) as client:
+            async with client.stream(
+                "GET",
+                url,
+                headers={"User-Agent": "theFactory-AgentHarness/1.0"},
+            ) as resp:
+                status = int(resp.status_code)
+                ctype = str(resp.headers.get("content-type") or "text/plain")
+                text = await _read_response_bytes_capped(resp) if 200 <= status < 300 else ""
+                return status, ctype, text, None
+    except Exception as exc:
+        return 0, "", "", f"Fetch failed for {url}: {exc}"
+
+
 async def _tool_research_fetch(
     args: dict[str, Any],
     ctx: ToolExecutionContext,
 ) -> ToolResult:
     call_id = str(args.get("_call_id") or "")
+    blocked, block_reason = is_egress_blocked(ctx.data_classification, ctx.settings)
+    if blocked:
+        return ToolResult(call_id, "research.fetch", block_reason, is_error=True)
     url = str(args.get("url") or "").strip()
     if ctx.fetch_handler is not None:
         status, ctype, text = await ctx.fetch_handler(url)
     else:
-        facade = _agent_tools()
-        safe, reason, resolved_ip = facade._resolve_and_validate_fetch_target(url)
-        if not safe:
-            return ToolResult(call_id, "research.fetch", reason, is_error=True)
-        transport = facade._PinnedTransport(
-            hostname=str(urlparse(url).hostname or ""),
-            pinned_ip=str(resolved_ip),
-        )
-        try:
-            async with facade.httpx.AsyncClient(
-                timeout=10.0,
-                follow_redirects=False,
-                trust_env=False,
-                transport=transport,
-            ) as client:
-                async with client.stream(
-                    "GET",
-                    url,
-                    headers={"User-Agent": "theFactory-AgentHarness/1.0"},
-                ) as resp:
-                    status = int(resp.status_code)
-                    ctype = str(resp.headers.get("content-type") or "text/plain")
-                    if status < 400:
-                        chunks: list[bytes] = []
-                        total = 0
-                        async for chunk in resp.aiter_bytes():
-                            remaining = _MAX_FETCH_BYTES - total
-                            if remaining <= 0:
-                                break
-                            chunks.append(chunk[:remaining])
-                            total += min(len(chunk), remaining)
-                            if total >= _MAX_FETCH_BYTES:
-                                break
-                        text = b"".join(chunks).decode(
-                            resp.encoding or "utf-8", errors="replace"
-                        )
-                    else:
-                        text = ""
-        except Exception as exc:
-            return ToolResult(
-                call_id, "research.fetch", f"Fetch failed for {url}: {exc}", is_error=True
-            )
+        status, ctype, text, err = await _fetch_via_pinned_http(url)
+        if err is not None:
+            return ToolResult(call_id, "research.fetch", err, is_error=True)
 
+    if 300 <= status < 400:
+        return ToolResult(
+            call_id,
+            "research.fetch",
+            f"HTTP {status} redirect refused for {url}",
+            is_error=True,
+        )
     if status >= 400:
         return ToolResult(
             call_id,
