@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .config import bind_prompt_asset_metadata
 from .text import (
     _clean_prompt_with_truncation_notice,
     _clean_text,
@@ -101,6 +102,7 @@ def _build_mission_contract_prompt(
     recommended_provider: str,
     recommended_model: str,
 ) -> str:
+    bind_prompt_asset_metadata("ceo_mission_contract.v1")
     safe_prompt, _prompt_truncated, _orig_chars = _clean_prompt_with_truncation_notice(
         prompt, max_length=64_000
     )
@@ -250,6 +252,7 @@ def _build_pod_group_standard_prompt(
     recommended_model: str,
     source_code: str | None = None,
 ) -> str:
+    bind_prompt_asset_metadata("pod_group_standard.v1")
     safe_nodes = [
         _clean_text(json.dumps(record, sort_keys=True), max_length=420)
         for record in logicnodes[:40]

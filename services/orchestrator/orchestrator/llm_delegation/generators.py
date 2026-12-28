@@ -180,8 +180,9 @@ async def generate_pm_feature_contract(
         raw_prior = conversation_context.get("prior_cost")
         if isinstance(raw_prior, dict):
             prior_cost = raw_prior
+    source_excerpt = str(source_code or "")[:8000]
     if not _pkg().check_user_input(
-        f"{prompt}\n{attachment_text}\n{context_text[:4000]}",
+        f"{prompt}\n{attachment_text}\n{context_text[:4000]}\n{source_excerpt}",
         "pm feature contract",
     ):
         from ..sow_store import attach_cost_estimate

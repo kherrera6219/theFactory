@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..mission_flow import CEO_AGENT_ID
+from .config import bind_prompt_asset_metadata
 from .fallbacks import _fallback_vc_commit_strategy
 from .text import _clean_text, _string_list
 
@@ -86,6 +87,7 @@ async def generate_pm_delivery_summary(
     preservation_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """PM Agent produces a final delivery summary for completed missions."""
+    bind_prompt_asset_metadata("pm_delivery_summary.v1")
     ga = _facade()
     recommendation = ga._pkg()._agent_recommendation("AGENT-01-PM")
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
@@ -247,6 +249,7 @@ async def generate_master_logic_stream(
         }
 
     ga = _facade()
+    bind_prompt_asset_metadata("master_logic_stream.v1")
     max_fusion_nodes = int(getattr(ga, "MAX_FUSION_NODES", MAX_FUSION_NODES))
     recommendation = ga._pkg()._ceo_recommendation()
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
@@ -377,6 +380,7 @@ async def generate_vc_commit_strategy(
     message, branch name, PR summary, and rollback plan.
     """
     ga = _facade()
+    bind_prompt_asset_metadata("vc_commit_strategy.v1")
     recommendation = ga._pkg()._agent_recommendation("AGENT-07-VC")
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()

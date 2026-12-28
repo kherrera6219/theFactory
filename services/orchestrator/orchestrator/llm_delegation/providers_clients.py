@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any
 
+from .capabilities import _canonical_model_name
 from .config import (
     ANTHROPIC_BASE_URL,
     ANTHROPIC_TIMEOUT_SECONDS,
@@ -14,8 +16,9 @@ from .config import (
     OLLAMA_TIMEOUT_SECONDS,
     OPENAI_BASE_URL,
     OPENAI_TIMEOUT_SECONDS,
+    current_thinking_level,
 )
-from .providers_http import _timeout_for_call
+from .providers_http import _LAST_NON_PROVIDER_FAILURE, _timeout_for_call
 from .text import (
     _extract_anthropic_text,
     _extract_decision_payload,
@@ -59,12 +62,19 @@ def _build_openai_input_messages(
     return messages
 
 
+def _resolve_openai_reasoning_effort() -> str:
+    raw = (current_thinking_level.get() or os.getenv("OPENAI_REASONING_EFFORT", "") or "high").strip().lower()
+    mapping = {"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "high"}
+    return mapping.get(raw, "high")
+
+
 async def _call_openai(
     model: str,
     prompt: str,
     *,
     call_context: str,
     system_prompt: str | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     from .config import current_vault_secrets
 
@@ -73,12 +83,16 @@ async def _call_openai(
     vault_map = current_vault_secrets.get() or {}
     openai_api_key = vault_map.get("openai_api_key") or pkg.OPENAI_API_KEY
     if not openai_api_key:
+        _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
         return None
+    canonical_model = _canonical_model_name("openai", model)
     payload: dict[str, Any] = {
-        "model": model,
+        "model": canonical_model,
         "input": _build_openai_input_messages(prompt, system_prompt),
-        "reasoning": {"effort": "high"},
+        "reasoning": {"effort": _resolve_openai_reasoning_effort()},
     }
+    if max_tokens is not None:
+        payload["max_output_tokens"] = max(1, int(max_tokens))
     headers = {"Authorization": f"Bearer {openai_api_key}"}
     base_url = str(getattr(prov, "OPENAI_BASE_URL", OPENAI_BASE_URL))
     timeout = float(getattr(prov, "OPENAI_TIMEOUT_SECONDS", OPENAI_TIMEOUT_SECONDS))
@@ -199,6 +213,21 @@ async def _call_ollama(
     }
 
 
+def _resolve_anthropic_thinking_budget(eff_max_tokens: int) -> int | None:
+    level = (current_thinking_level.get() or "").strip().lower()
+    if level in {"medium", "high"}:
+        return 4096 if level == "high" else 2048
+    env_mode = os.getenv("ANTHROPIC_THINKING_MODE", "").strip().lower()
+    if env_mode in {"1", "true", "yes", "enabled", "on"}:
+        try:
+            budget = max(1024, int(os.getenv("ANTHROPIC_THINKING_BUDGET_TOKENS", "2048")))
+        except ValueError:
+            budget = 2048
+        if eff_max_tokens > budget:
+            return budget
+    return None
+
+
 async def _call_anthropic(
     model: str,
     prompt: str,
@@ -207,11 +236,6 @@ async def _call_anthropic(
     system_prompt: str | None = None,
     max_tokens: int = 900,
 ) -> dict[str, Any] | None:
-    # Per-mission vault keys set by runtime.py from the Mission Control vault take
-    # precedence over the process-level .env keys. This is what lets operators
-    # manage provider keys entirely from the Settings page (required for the
-    # packaged Windows app, where editing .env is not an option). Read the
-    # ContextVar directly from .config so it works regardless of package exports.
     from .config import current_vault_secrets
 
     prov = _providers_mod()
@@ -219,24 +243,21 @@ async def _call_anthropic(
     vault_map = current_vault_secrets.get() or {}
     anthropic_api_key = vault_map.get("anthropic_api_key") or pkg.ANTHROPIC_API_KEY
     if not anthropic_api_key:
+        _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
         return None
-    # S4-01: Prompt cache optimization — mark the system prompt and first user
-    # turn as ephemeral cache breakpoints for high-frequency CEO/PM calls.
-    # The anthropic-beta header enables the prompt-caching feature.
-    user_content: list[dict[str, Any]] | str
-    if len(prompt) > 1024:
-        # Only cache large prompts; small ones don't benefit enough to justify
-        # the cache-write token overhead.
-        user_content = [
-            {"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}
-        ]
-    else:
-        user_content = prompt
+    canonical_model = _canonical_model_name("anthropic", model)
+    # Keep ephemeral prompt caching strictly on the stable system prompt,
+    # never on dynamic per-call user turns (which otherwise incur 1.25x write surcharge).
+    eff_max_tokens = max(1, int(max_tokens))
     payload: dict[str, Any] = {
-        "model": model,
-        "max_tokens": max(1, int(max_tokens)),
-        "messages": [{"role": "user", "content": user_content}],
+        "model": canonical_model,
+        "max_tokens": eff_max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
     }
+    thinking_budget = _resolve_anthropic_thinking_budget(eff_max_tokens)
+    if thinking_budget is not None:
+        payload["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+        payload["max_tokens"] = max(eff_max_tokens, thinking_budget + 2048)
     if system_prompt:
         payload["system"] = [
             {"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}

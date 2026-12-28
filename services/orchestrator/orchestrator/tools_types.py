@@ -23,9 +23,51 @@ _HOSTED_CODE_TOOLS = frozenset({"code_execution", "code_interpreter"})
 _HOSTED_NETWORK_TOOLS = frozenset({"google_search", "web_search", "url_context"})
 
 
+_RESTRICTED_CLASSIFICATIONS = frozenset(
+    {"TIER_3_REGULATED", "TIER_3_RESTRICTED", "RESTRICTED", "SECRET"}
+)
+_TRUTHY_FLAGS = frozenset({"1", "true", "yes", "on"})
+
+
+def is_egress_blocked(
+    data_classification: str | None = None,
+    settings: Any = None,
+) -> tuple[bool, str]:
+    """Return (blocked, reason) when external HTTP/MCP egress is forbidden by policy."""
+    if os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in _TRUTHY_FLAGS:
+        return True, "External network egress blocked: LOCAL_ONLY_LLM_ENFORCED is enabled."
+    if getattr(settings, "local_only_llm_enforced", False) is True:
+        return True, "External network egress blocked: local_only_llm_enforced is enabled."
+    from .llm_delegation.config import current_data_classification  # noqa: PLC0415
+
+    candidates = (
+        data_classification,
+        current_data_classification.get(),
+        getattr(settings, "data_classification", None),
+        os.getenv("DATA_CLASSIFICATION", ""),
+    )
+    for raw in candidates:
+        val = getattr(raw, "value", raw)
+        if str(val or "").strip().upper() in _RESTRICTED_CLASSIFICATIONS:
+            return (
+                True,
+                f"External network egress blocked for data classification {str(val).strip().upper()}.",
+            )
+    from .settings import resolve_research_mode  # noqa: PLC0415
+
+    raw_mode = str(
+        getattr(settings, "research_mode", "") or os.getenv("RESEARCH_MODE", "")
+    ).strip()
+    if raw_mode and resolve_research_mode(raw_mode, legacy_enabled=False) == "offline":
+        return True, "External network egress blocked: RESEARCH_MODE is set to offline."
+    return False, ""
+
+
 def normalize_agent_role(role: str | None) -> str:
-    """Map role synonyms onto canonical permission keys."""
-    raw = str(role or "specialist").strip().lower().replace("-", "_")
+    """Map role synonyms onto canonical permission keys, failing closed to 'readonly'."""
+    raw = str(role or "").strip().lower().replace("-", "_")
+    if not raw:
+        return "readonly"
     aliases = {
         "auditor": "pod_auditor",
         "pod_manager": "pod_lead",
@@ -34,8 +76,11 @@ def normalize_agent_role(role: str | None) -> str:
         "knowledge": "is_agent",
         "rqca": "tester",
         "ceo": "coordinator",
+        "pode": "legacy_analyst",
+        "pod_e": "legacy_analyst",
+        "legacy": "legacy_analyst",
     }
-    return aliases.get(raw, raw or "specialist")
+    return aliases.get(raw, raw)
 
 
 ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
@@ -133,6 +178,16 @@ ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
             "ask.user",
         }
     ),
+    "legacy_analyst": frozenset(
+        {
+            "workspace.list",
+            "workspace.read",
+            "workspace.search",
+            "workspace.symbols",
+            "knowledge.search",
+        }
+    ),
+    "readonly": frozenset(),
 }
 
 

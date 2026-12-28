@@ -19,6 +19,7 @@ from .adapters_base import (
     _safe_json_dict,
 )
 from .config import current_vault_secrets
+from .providers_http import _LAST_NON_PROVIDER_FAILURE
 from .text import _extract_anthropic_text, _extract_openai_text
 
 LOGGER = logging.getLogger(__name__)
@@ -210,6 +211,7 @@ class AnthropicAdapter(ProviderAdapter):
         del response_schema, stream
         api_key = self._resolve_api_key()
         if not api_key:
+            _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
             return None
         pkg = _adapters_mod()._pkg()
         payload, beta_flags = self._build_anthropic_payload(
@@ -470,6 +472,7 @@ class OpenAIAdapter(ProviderAdapter):
         del stream
         api_key = self._resolve_api_key()
         if not api_key:
+            _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
             return None
         pkg = _adapters_mod()._pkg()
         payload = self._build_openai_payload(

@@ -16,7 +16,7 @@ Verified official provider API specifications (checked 2026-11-13):
     `{"type": "code_execution_20250825", "name": "code_execution"}`.
   * Thinking: `thinking: {"type": "enabled", "budget_tokens": N}`. Assistant `thinking`
     (with `signature`) and `redacted_thinking` blocks MUST be preserved intact on replay.
-- OpenAI (`gpt-6.1-terrea` / `POST /v1/responses`, plus Chat Completions compatibility):
+- OpenAI (`gpt-6.1-terra` / `POST /v1/responses`, plus Chat Completions compatibility):
   * Auth: `Authorization: Bearer <key>`.
   * Client tools: `tools: [{"type": "function", "name", "description", "parameters"}]`.
   * Hosted tools: `{"type": "web_search"}`,

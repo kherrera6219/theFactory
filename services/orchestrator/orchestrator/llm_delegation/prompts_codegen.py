@@ -6,6 +6,8 @@ import json
 from typing import Any
 
 from ..hw_agent import build_hw_context_block
+from ..tools_types import wrap_untrusted_content
+from .config import bind_prompt_asset_metadata
 from .text import (
     _clean_text,
     _format_knowledge_context,
@@ -137,6 +139,18 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
         return "", []
     manifest = repair_ctx.get("file_tree_manifest")
     tree_manifest = manifest if isinstance(manifest, list) else []
+    raw_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
+    raw_stdout = str(repair_ctx.get("stdout_preview") or "")[:6000]
+    wrapped_stderr = (
+        wrap_untrusted_content(raw_stderr, source="repair_stderr", kind="sandbox_output")
+        if raw_stderr.strip()
+        else ""
+    )
+    wrapped_stdout = (
+        wrap_untrusted_content(raw_stdout, source="repair_stdout", kind="sandbox_output")
+        if raw_stdout.strip()
+        else ""
+    )
     block = (
         f"\nRuntime QC Self-Repair Context (Attempt {repair_ctx.get('attempt', 1)}/{repair_ctx.get('max_attempts', 2)} — your "
         "previous generated code failed verification; fix every compiler, "
@@ -146,8 +160,8 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
         f"- Command: {str(repair_ctx.get('command') or '')}\n"
         f"- Exit code: {repair_ctx.get('exit_code')}\n"
         f"{_format_repair_extra_meta(repair_ctx)}"
-        f"- Stderr: {str(repair_ctx.get('stderr_preview') or '')[:4000]}\n"
-        f"- Stdout: {str(repair_ctx.get('stdout_preview') or '')[:6000]}\n"
+        f"- Stderr:\n{wrapped_stderr}\n"
+        f"- Stdout:\n{wrapped_stdout}\n"
         f"- Previous code:\n{str(repair_ctx.get('previous_code') or '')[:260_000]}\n\n"
     )
     return block, tree_manifest
@@ -171,16 +185,35 @@ def _format_context_pack_blocks(
         else:
             imported_excerpt = "\n" + render_context_pack_for_prompt(context_pack)
     if imported_source.strip() and len(imported_source) <= 32_000:
+        wrapped_repo = wrap_untrusted_content(
+            imported_source, source="imported_source", kind="brownfield_source"
+        )
         stable_repo_block += (
             "\nImported project source (baseline repository — rewrite target files in place; "
-            f"do not replace the tree with one invented file):\n{imported_source}\n"
+            f"do not replace the tree with one invented file):\n{wrapped_repo}\n"
         )
     elif imported_source.strip() and not imported_excerpt:
+        wrapped_repo = wrap_untrusted_content(
+            imported_source, source="imported_source", kind="brownfield_source"
+        )
         imported_excerpt = (
             "\nImported project source (rewrite these files; do not replace the tree "
-            f"with one invented file):\n{imported_source}\n"
+            f"with one invented file):\n{wrapped_repo}\n"
         )
     return stable_repo_block, imported_excerpt
+
+
+_MAX_SLICE_WRITTEN_FILE_CHARS = 12_000
+
+
+def _format_written_slice_file(path: Any, content: Any) -> str:
+    text = str(content or "")
+    if len(text) > _MAX_SLICE_WRITTEN_FILE_CHARS:
+        text = (
+            text[:_MAX_SLICE_WRITTEN_FILE_CHARS]
+            + f"\n...[truncated from {len(text)} chars to {_MAX_SLICE_WRITTEN_FILE_CHARS}]"
+        )
+    return f"## FILE {_clean_text(str(path), max_length=160)}\n{text}"
 
 
 def _format_active_slice_block(active_slice: Any, mission_context: dict[str, Any]) -> str:
@@ -193,7 +226,7 @@ def _format_active_slice_block(active_slice: Any, mission_context: dict[str, Any
     if isinstance(written := mission_context.get("slice_files_already_written"), dict) and written:
         written_block = (
             "Files already written for this slice (stay consistent with them; do NOT output them again):\n"
-            + "\n".join(f"## FILE {_clean_text(str(p), max_length=160)}\n{str(c)[:20000]}" for p, c in written.items())
+            + "\n".join(_format_written_slice_file(p, c) for p, c in written.items())
             + "\n\n"
         )
     if isinstance(earlier := mission_context.get("files_from_earlier_slices"), dict) and earlier:
@@ -326,6 +359,7 @@ def _build_codegen_prompt_parts(
     recommended_model: str,
 ) -> tuple[str, str]:
     """Return ``(stable_mission_prefix, dynamic_task_prompt)`` for prefix caching."""
+    bind_prompt_asset_metadata("specialist_codegen.v1")
     feature_contract = _as_dict(mission_context.get("feature_contract"))
     specialist_plan = _as_dict(mission_context.get("specialist_plan"))
     contract_summary = _clean_text(
@@ -341,15 +375,29 @@ def _build_codegen_prompt_parts(
         f"- {_clean_text(item.get('domain'), max_length=64)}.{_clean_text(item.get('concept'), max_length=64)}: {_clean_text(item.get('intent'), max_length=500)}"
         for item in (mission_contract.get("logicnode_requirements") or [])[:16] if isinstance(item, dict)
     ]
-    sow_context_block = _format_sow_sections(mission_contract, feature_contract, specialist_plan)
+    raw_sow_block = _format_sow_sections(mission_contract, feature_contract, specialist_plan)
+    sow_context_block = (
+        wrap_untrusted_content(raw_sow_block.strip(), source="sow_contract", kind="sow_spec") + "\n\n"
+        if raw_sow_block.strip()
+        else ""
+    )
     logicnode_lines = [
         _clean_text(json.dumps(node, sort_keys=True), max_length=220)
         for node in logicnodes[:12] if isinstance(node, dict)
     ]
     risk_context = _format_upstream_risks(mission_context)
-    knowledge_context = _format_knowledge_context(mission_context.get("knowledge_context"))
+    raw_knowledge_ctx = _format_knowledge_context(mission_context.get("knowledge_context"))
+    knowledge_context = (
+        wrap_untrusted_content(raw_knowledge_ctx.strip(), source="knowledge_context", kind="knowledge_lake") + "\n\n"
+        if raw_knowledge_ctx.strip()
+        else ""
+    )
     raw_pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
-    knowledge_pack_block = f"{raw_pack_block}\n\n" if raw_pack_block else ""
+    knowledge_pack_block = (
+        wrap_untrusted_content(raw_pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
+        if raw_pack_block
+        else ""
+    )
     hw_context = build_hw_context_block(
         mission_type=str(mission_context.get("mission_type") or "BUILD_NEW"),
         language=target_language,

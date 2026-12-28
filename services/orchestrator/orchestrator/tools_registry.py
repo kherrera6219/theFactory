@@ -10,6 +10,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlparse
 
 import jsonschema
 
@@ -29,6 +30,7 @@ from .tools_types import (
     ToolExecutionContext,
     ToolResult,
     ToolSpec,
+    is_egress_blocked,
     normalize_agent_role,
     wrap_untrusted_content,
 )
@@ -53,13 +55,14 @@ def _agent_tools() -> Any:
 
 
 def _builtin_tool_specs() -> list[ToolSpec]:
-    return [
+    specs = [
         ToolSpec(
             ToolDefinition(
                 name="workspace.list",
                 description="List tracked files in the mission git workspace.",
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": {
                         "subdirectory": {"type": "string"},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 500},
@@ -76,6 +79,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["path"],
                     "properties": {
                         "path": {"type": "string"},
@@ -93,6 +97,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 description="Search across mission workspace files for a substring or regex.",
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["query"],
                     "properties": {
                         "query": {"type": "string"},
@@ -112,6 +117,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": {
                         "path": {"type": "string"},
                     },
@@ -128,11 +134,13 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": {
                         "changes": {
                             "type": "array",
                             "items": {
                                 "type": "object",
+                                "additionalProperties": False,
                                 "required": ["path", "content"],
                                 "properties": {
                                     "path": {"type": "string"},
@@ -158,6 +166,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "properties": {
                         "command": {"type": "string"},
                         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
@@ -173,6 +182,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 description="Run a read-only validation command in the hardened sandbox.",
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["command"],
                     "properties": {
                         "command": {"type": "string"},
@@ -191,6 +201,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["query"],
                     "properties": {
                         "query": {"type": "string"},
@@ -210,6 +221,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["title", "content"],
                     "properties": {
                         "title": {"type": "string"},
@@ -231,6 +243,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["url"],
                     "properties": {
                         "url": {"type": "string"},
@@ -245,6 +258,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 description="Raise a scope or requirement question to the PM Agent.",
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["question"],
                     "properties": {
                         "question": {"type": "string"},
@@ -259,6 +273,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 description="Request operator clarification and pause until answered.",
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["question"],
                     "properties": {
                         "question": {"type": "string"},
@@ -277,6 +292,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
                 ),
                 parameters={
                     "type": "object",
+                    "additionalProperties": False,
                     "required": ["role", "goal"],
                     "properties": {
                         "role": {"type": "string"},
@@ -288,6 +304,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
             _tool_delegate,
         ),
     ]
+    return specs
 
 
 def load_mcp_server_configs(settings: Any = None) -> list[MCPServerConfig]:
@@ -349,8 +366,10 @@ class ToolRegistry:
         allowed = role_map.get(canon, frozenset())
         if tool_name in allowed:
             return True
-        if spec.is_mcp and canon in {"specialist", "pod_lead", "is_agent", "pm"}:
-            return True
+        if spec.is_mcp:
+            if spec.is_mutating:
+                return canon in {"specialist", "tester"}
+            return canon in {"specialist", "pod_lead", "is_agent", "pm"}
         return False
 
     def definitions_for_role(self, role: str) -> list[ToolDefinition]:
@@ -396,6 +415,30 @@ class ToolRegistry:
             return res
 
         clean_args = copy.deepcopy(arguments) if isinstance(arguments, dict) else {}
+        declared_props = spec.definition.parameters.get("properties") or {}
+        if ("_json_parse_error" in clean_args) or (
+            "_raw" in clean_args and "_raw" not in declared_props
+        ):
+            elapsed = (asyncio.get_event_loop().time() - t0) * 1000.0
+            res = ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                output_text=(
+                    f"Argument validation error for {name}: malformed JSON arguments"
+                ),
+                is_error=True,
+                duration_ms=elapsed,
+            )
+            ctx.audit_events.append(
+                {
+                    "tool_name": name,
+                    "role": ctx.canonical_role,
+                    "agent_id": ctx.agent_id,
+                    "status": "INVALID_ARGS",
+                    "tool_call_id": tool_call_id,
+                }
+            )
+            return res
         try:
             jsonschema.validate(instance=clean_args, schema=spec.definition.parameters)
         except jsonschema.ValidationError as exc:
@@ -476,17 +519,32 @@ async def _invoke_mcp_transport(
 ) -> str:
     if transport_fn is not None:
         return await transport_fn(server, tool_name, args, headers)
+    target_url = f"{server.endpoint.rstrip('/')}/tools/{tool_name}"
+    parsed = urlparse(target_url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"MCP endpoint must use https:// (got {parsed.scheme!r})")
     facade = _agent_tools()
+    safe, reason, resolved_ip = facade._resolve_and_validate_fetch_target(target_url)
+    if not safe:
+        raise PermissionError(reason)
+    transport = facade._PinnedTransport(
+        hostname=str(parsed.hostname or ""),
+        pinned_ip=str(resolved_ip),
+    )
     async with facade.httpx.AsyncClient(
         timeout=server.timeout_seconds,
+        follow_redirects=False,
         trust_env=False,
+        transport=transport,
     ) as client:
         async with client.stream(
             "POST",
-            f"{server.endpoint.rstrip('/')}/tools/{tool_name}",
+            target_url,
             json={"arguments": args},
             headers=headers,
         ) as resp:
+            if 300 <= int(resp.status_code) < 400:
+                raise PermissionError(f"HTTP {resp.status_code} redirect refused for MCP endpoint")
             resp.raise_for_status()
             return await _read_mcp_stream_capped(resp)
 
@@ -497,6 +555,7 @@ def _make_mcp_tool_handler(
     raw_tool_name: str,
     full_name: str,
     headers: dict[str, str],
+    is_mutating: bool = False,
     transport_fn: Callable[
         [MCPServerConfig, str, dict[str, Any], dict[str, str]], Awaitable[str]
     ]
@@ -504,9 +563,12 @@ def _make_mcp_tool_handler(
 ) -> Callable[[dict[str, Any], ToolExecutionContext], Awaitable[ToolResult]]:
     async def _mcp_handler(
         args: dict[str, Any],
-        _ctx: ToolExecutionContext,
+        ctx: ToolExecutionContext,
     ) -> ToolResult:
         call_id = str(args.pop("_call_id", "") or "")
+        blocked, block_reason = is_egress_blocked(ctx.data_classification, ctx.settings)
+        if blocked:
+            return ToolResult(call_id, full_name, block_reason, is_error=True)
         if not _MCP_TOOL_NAME_RE.fullmatch(raw_tool_name) or ".." in raw_tool_name:
             return ToolResult(
                 call_id,
@@ -539,6 +601,7 @@ def _make_mcp_tool_handler(
                 "tool": raw_tool_name,
                 "text": wrapped,
             },
+            is_mutating=is_mutating,
         )
 
     return _mcp_handler
@@ -570,11 +633,13 @@ def _register_server_mcp_tools(
             if isinstance(params, dict)
             else {"type": "object", "properties": {}}
         )
+        tool_mutating = bool(tool_meta.get("is_mutating", False))
         handler = _make_mcp_tool_handler(
             server=server,
             raw_tool_name=raw_tool_name,
             full_name=full_name,
             headers=headers,
+            is_mutating=tool_mutating,
             transport_fn=transport_fn,
         )
         registry.register(
@@ -588,6 +653,7 @@ def _register_server_mcp_tools(
                     parameters=schema,
                 ),
                 handler,
+                is_mutating=tool_mutating,
                 is_mcp=True,
             )
         )

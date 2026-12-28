@@ -20,7 +20,10 @@ _OUTBOUND_BLOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("aws_access_key",   re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("google_api_key",   re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("slack_token",      re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("pem_private_key",  re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
+    ("pem_private_key",  re.compile(
+        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
+        r"(?:[\s\S]*?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----)?"
+    )),
     ("jwt_token",        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
     ("github_token_ghp", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
     ("github_pat",       re.compile(r"github_pat_[A-Za-z0-9_]{20,}", re.IGNORECASE)),
@@ -71,6 +74,11 @@ def check_outbound_prompt(prompt: str, call_context: str) -> list[str]:
     return violations
 
 
+_BLOCKING_INBOUND_FLAGS: frozenset[str] = frozenset(
+    {"tool_hijack", "exfil_directive", "delimiter_escape"}
+)
+
+
 def check_inbound_response(text: str, call_context: str) -> list[str]:
     """Return a list of safety flag descriptions found in model response text."""
     flags: list[str] = []
@@ -80,6 +88,17 @@ def check_inbound_response(text: str, call_context: str) -> list[str]:
                 f"inbound_safety:{name} detected in response from {call_context!r}"
             )
     return flags
+
+
+def get_blocking_inbound_flags(flags: list[str]) -> list[str]:
+    """Return inbound flags that indicate active tool hijack, exfil, or delimiter escape."""
+    blocking: list[str] = []
+    for flag in flags:
+        for name in _BLOCKING_INBOUND_FLAGS:
+            if f"inbound_safety:{name}" in flag:
+                blocking.append(flag)
+                break
+    return blocking
 
 
 def sanitize_outbound_prompt(prompt: str) -> str:

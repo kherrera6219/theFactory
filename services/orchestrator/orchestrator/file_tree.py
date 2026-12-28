@@ -7,6 +7,7 @@ callers must still apply containment checks before writing to disk.
 
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import re
@@ -16,6 +17,7 @@ LOGGER = logging.getLogger(__name__)
 
 FILE_MARKER = re.compile(r"^## FILE:?\s+(.+)$", re.MULTILINE)
 _REDACTED_PLACEHOLDER_MARKER = "[REDACTED-"
+_CONTENT_CEILING_MARKER = "[CONTENT_CEILING_EXCEEDED:"
 _MAX_FILES = 250
 _MAX_PATH = 240
 # Raised from 200k to 2M chars to eliminate silent mid-expression truncation of
@@ -24,18 +26,22 @@ _MAX_CONTENT_CHARS = 2_000_000
 
 
 def _apply_content_ceiling(path: str, content: str) -> str:
-    """Guard against runaway blobs without silently damaging normal source files."""
+    """Cap and explicitly flag runaway blobs exceeding the 2 MB safety ceiling."""
     if len(content) > _MAX_CONTENT_CHARS:
         LOGGER.error(
-            "file_tree: content exceeded safety ceiling for %s (%d chars > %d); refusing silent cut",
+            "file_tree: content exceeded safety ceiling for %s (%d chars > %d); capping with explicit marker",
             path,
             len(content),
             _MAX_CONTENT_CHARS,
         )
+        notice = (
+            f"\n{_CONTENT_CEILING_MARKER} truncated from {len(content)} to {_MAX_CONTENT_CHARS} chars]"
+        )
+        return content[: max(0, _MAX_CONTENT_CHARS - len(notice))] + notice
     return content
 
 
-_BRACE_LANG_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php")
+_BRACE_LANG_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".zig")
 _TRUNCATION_MARKER_RE = re.compile(
     r"(?:\.\.\.\s*\[truncated\]|\[truncated\s+at\s+\d+)",
     re.IGNORECASE,
@@ -204,6 +210,14 @@ def _check_brace_source_completeness(stripped: str) -> list[str]:
     )
 
 
+def _check_python_completeness(stripped: str) -> list[str]:
+    try:
+        ast.parse(stripped)
+    except SyntaxError as exc:
+        return [f"python_syntax_error:{exc.msg or 'invalid syntax'}:L{exc.lineno or 0}"]
+    return []
+
+
 def detect_truncated_source(path: str, content: str) -> list[str]:
     """Deterministic zero-token check for truncated or structurally broken source files."""
     issues: list[str] = []
@@ -213,10 +227,14 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
         return ["empty_file"]
     if _REDACTED_PLACEHOLDER_MARKER in text:
         issues.append("contains_redacted_placeholder")
+    if _CONTENT_CEILING_MARKER in text or len(text) > _MAX_CONTENT_CHARS:
+        issues.append("content_ceiling_exceeded")
     if _TRUNCATION_MARKER_RE.search(text):
         issues.append("contains_truncation_marker")
     lower_path = str(path or "").lower()
-    if lower_path.endswith((".html", ".htm")):
+    if lower_path.endswith(".py"):
+        issues.extend(_check_python_completeness(stripped))
+    elif lower_path.endswith((".html", ".htm")):
         issues.extend(_check_html_completeness(stripped))
     elif lower_path.endswith(".css"):
         issues.extend(_check_css_completeness(stripped))

@@ -226,11 +226,47 @@ _CAPABILITY_CATALOG: dict[tuple[str, str], ModelCapabilities] = {
     ),
     (
         "openai",
-        "gpt-6.1-terrea",
+        "gpt-4o-mini",
     ): ModelCapabilities(
         provider="openai",
-        model="gpt-6.1-terrea",
-        context_window=400_000,
+        model="gpt-4o-mini",
+        context_window=128_000,
+        max_output_tokens=16_384,
+        supports_tools=True,
+        supports_parallel_tools=True,
+        supports_native_web_search=False,
+        supports_url_fetch=False,
+        supports_native_code_execution=False,
+        supports_vision=True,
+        supports_structured_output=True,
+        supports_thinking=False,
+        supports_caching=True,
+    ),
+    (
+        "openai",
+        "o3",
+    ): ModelCapabilities(
+        provider="openai",
+        model="o3",
+        context_window=200_000,
+        max_output_tokens=32_768,
+        supports_tools=True,
+        supports_parallel_tools=True,
+        supports_native_web_search=True,
+        supports_url_fetch=False,
+        supports_native_code_execution=True,
+        supports_vision=True,
+        supports_structured_output=True,
+        supports_thinking=True,
+        supports_caching=True,
+    ),
+    (
+        "openai",
+        "o4-mini",
+    ): ModelCapabilities(
+        provider="openai",
+        model="o4-mini",
+        context_window=200_000,
         max_output_tokens=32_768,
         supports_tools=True,
         supports_parallel_tools=True,
@@ -391,7 +427,7 @@ _CAPABILITY_CATALOG: dict[tuple[str, str], ModelCapabilities] = {
 _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "gemini": "gemini-4-neon",
     "google": "gemini-4-neon",
-    "openai": "gpt-6.1-terrea",
+    "openai": "gpt-6.1-terra",
     "anthropic": "claude-opus-5-5",
     "claude": "claude-opus-5-5",
     "ollama": "qwen2.5-coder:7b",
@@ -407,6 +443,7 @@ _MODEL_ALIASES: dict[tuple[str, str], str] = {
     ("openai", "gpt-6.1-terrea"): "gpt-6.1-terra",
     ("openai", "openai-tiered"): "gpt-6.2-sol",
     ("gemini", "gemini-4-tiered"): "gemini-4-neon",
+    ("gemini", "gemini-4-argon"): "gemini-4-neon",
     ("gemini", "gemini-helium"): "gemini-4-helium",
 }
 
@@ -423,10 +460,11 @@ def _normalize_provider_name(provider: str | None) -> str:
 
 
 def _canonical_model_name(provider: str, model: str | None) -> str:
+    norm_provider = _normalize_provider_name(provider)
     raw = str(model or "").strip()
     if not raw:
-        return _PROVIDER_DEFAULT_MODELS.get(provider, "gpt-6.1-terrea")
-    alias = _MODEL_ALIASES.get((provider, raw.lower()))
+        return _PROVIDER_DEFAULT_MODELS.get(norm_provider, "gpt-6.1-terra")
+    alias = _MODEL_ALIASES.get((norm_provider, raw.lower()))
     return alias or raw
 
 
@@ -440,30 +478,30 @@ def get_model_capabilities(
     norm_provider = _normalize_provider_name(provider)
     requested_model = str(model or "").strip() or _PROVIDER_DEFAULT_MODELS.get(
         norm_provider,
-        "gpt-6.1-terrea",
+        "gpt-6.1-terra",
     )
     canonical = _canonical_model_name(norm_provider, requested_model)
     lookup_provider = "ollama" if norm_provider == "vllm" else norm_provider
 
     entry = _CAPABILITY_CATALOG.get((lookup_provider, canonical))
     if entry is None:
-        # Prefix match on versioned model identifiers.
+        # Longest-prefix-only match on versioned model identifiers.
         lower_canon = canonical.lower()
+        best_match: tuple[int, ModelCapabilities] | None = None
         for (cat_provider, cat_model), candidate in _CAPABILITY_CATALOG.items():
-            if cat_provider == lookup_provider and (
-                lower_canon.startswith(cat_model.lower())
-                or cat_model.lower().startswith(lower_canon)
-            ):
-                entry = candidate
-                break
+            if cat_provider == lookup_provider and lower_canon.startswith(cat_model.lower()):
+                if best_match is None or len(cat_model) > best_match[0]:
+                    best_match = (len(cat_model), candidate)
+        if best_match is not None:
+            entry = best_match[1]
 
     if entry is None:
-        default_model = _PROVIDER_DEFAULT_MODELS.get(lookup_provider, "gpt-6.1-terrea")
+        default_model = _PROVIDER_DEFAULT_MODELS.get(lookup_provider, "gpt-6.1-terra")
         entry = _CAPABILITY_CATALOG.get(
             (lookup_provider, default_model),
             ModelCapabilities(
                 provider=norm_provider,
-                model=requested_model,
+                model=canonical,
                 context_window=32_768,
                 max_output_tokens=4_096,
                 supports_tools=True,
@@ -480,7 +518,7 @@ def get_model_capabilities(
     return replace(
         entry,
         provider=norm_provider,
-        model=requested_model,
+        model=canonical,
         confirmed_by_preflight=confirmed,
     )
 

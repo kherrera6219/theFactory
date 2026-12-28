@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .config import bind_prompt_asset_metadata
 from .fallbacks import _fallback_integration_tests
 from .text import _clean_code, _clean_text, _string_list
 
@@ -248,6 +249,7 @@ async def generate_integration_tests(
     manifest of test cases.  Falls back to a stub test when LLM is unavailable.
     """
     ga = _facade()
+    bind_prompt_asset_metadata("integration_tests.v1")
     recommendation = ga._pkg()._agent_recommendation("AGENT-10-TESTER")
     provider = str(recommendation.get("provider", "gemini")).strip().lower()
     model = str(recommendation.get("model", "gemini-4-neon")).strip()

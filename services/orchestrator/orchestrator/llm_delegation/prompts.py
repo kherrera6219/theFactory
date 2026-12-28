@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..tools_types import wrap_untrusted_content
+from .config import bind_prompt_asset_metadata
 from .prompts_codegen import (  # noqa: F401
     _build_codegen_prompt,
     _build_codegen_prompt_parts,
@@ -30,6 +32,7 @@ def _build_prompt(
     recommended_provider: str,
     recommended_model: str,
 ) -> str:
+    bind_prompt_asset_metadata("ceo_delegation.v1")
     mission_type = str(mission_context.get("mission_type") or "BUILD_NEW").strip().upper()
     language = str(mission_context.get("requested_target_language") or "auto").strip().lower()
     feature_contract = mission_context.get("feature_contract")
@@ -124,7 +127,11 @@ def _build_prompt(
         )
 
     pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
-    knowledge_note = f"\n{pack_block}\n" if pack_block else ""
+    knowledge_note = (
+        "\n" + wrap_untrusted_content(pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n"
+        if pack_block
+        else ""
+    )
 
     return (
         "You are AGENT-02-CEO in a strict chain-of-command runtime. Act as a strategic executive.\n"
@@ -200,16 +207,29 @@ def _build_pod_manager_prompt(
     )
 
 
+_MAX_SINGLE_ATTACHMENT_CHARS = 32_000
+_MAX_TOTAL_ATTACHMENT_CHARS = 96_000
+
+
 def _format_pm_attachments(attachments: list[dict[str, Any]] | None) -> str:
     if not attachments:
         return ""
     lines = ["Attached Reference Documents:"]
+    remaining_budget = _MAX_TOTAL_ATTACHMENT_CHARS
     for att in attachments:
-        lines.append(f"- {att.get('filename')} (Type: {att.get('content_type')}, Purpose: {att.get('purpose')})")
+        if not isinstance(att, dict):
+            continue
+        fname = str(att.get("filename") or "attachment")
+        lines.append(f"- {fname} (Type: {att.get('content_type')}, Purpose: {att.get('purpose')})")
         extracted = str(att.get("content") or "").strip()
-        if extracted:
-            suffix = f"\n...[truncated from {len(extracted)} chars]" if len(extracted) > 32000 else ""
-            lines.append(f"\n## Attached Document: {att.get('filename')}\n{extracted[:32000]}{suffix}")
+        if extracted and remaining_budget > 0:
+            allowed = min(_MAX_SINGLE_ATTACHMENT_CHARS, remaining_budget)
+            snippet = extracted[:allowed]
+            if len(extracted) > allowed:
+                snippet += f"\n...[truncated from {len(extracted)} chars]"
+            remaining_budget = max(0, remaining_budget - len(snippet))
+            wrapped = wrap_untrusted_content(snippet, source=fname, kind="attachment")
+            lines.append(f"\n## Attached Document: {fname}\n{wrapped}")
     return "\n".join(lines) + "\n\n"
 
 
@@ -230,7 +250,15 @@ def _format_pm_aim_and_chunks(
             f"### {ch.get('path')} ({ch.get('symbol_name')}, L{ch.get('start_line')}-{ch.get('end_line')})\n{str(ch.get('text') or '')[:2000]}"
             for ch in workspace_chunks[:8] if isinstance(ch, dict)
         ]
-        chunks_context = "\n" + "\n\n".join(chunk_lines) + "\n\n"
+        chunks_context = (
+            "\n"
+            + wrap_untrusted_content(
+                "\n\n".join(chunk_lines),
+                source="workspace_chunks",
+                kind="workspace_code",
+            )
+            + "\n\n"
+        )
     return aim_context, chunks_context
 
 
@@ -253,6 +281,7 @@ def _build_pm_feature_contract_prompt(
     language_maturity_summary: str | None = None,
     knowledge_pack_block: str = "",
 ) -> str:
+    bind_prompt_asset_metadata("pm_feature_contract.v1")
     safe_prompt, _prompt_truncated, _orig_chars = _clean_prompt_with_truncation_notice(
         prompt, max_length=64_000
     )
@@ -268,10 +297,21 @@ def _build_pm_feature_contract_prompt(
         "Global Style & Team Directives:\n" + "".join(f"- {d}\n" for d in global_style_directives) + "\n"
         if global_style_directives else ""
     )
-    source_code_context = f"\n\nAttached Workspace Files & Diagrams:\n{source_code}\n\n" if source_code else ""
+    source_code_context = (
+        "\n\nAttached Workspace Files & Diagrams:\n"
+        + wrap_untrusted_content(source_code, source="attached_workspace_source", kind="imported_source")
+        + "\n\n"
+        if source_code
+        else ""
+    )
     aim_context, chunks_context = _format_pm_aim_and_chunks(workspace_aim, workspace_chunks)
     maturity_context = f"\n{language_maturity_summary.strip()}\n\n" if language_maturity_summary else ""
-    pack_context = f"\n{knowledge_pack_block.strip()}\n\n" if str(knowledge_pack_block or "").strip() else ""
+    raw_pack = str(knowledge_pack_block or "").strip()
+    pack_context = (
+        "\n" + wrap_untrusted_content(raw_pack, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
+        if raw_pack
+        else ""
+    )
     conversation_context_text = (
         "\nConversation context JSON (authoritative for this chat session):\n"
         f"{_clean_text(json.dumps(conversation_context, sort_keys=True), max_length=16000, preserve_newlines=True)}\n\n"

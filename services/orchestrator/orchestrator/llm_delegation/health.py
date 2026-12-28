@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from collections import defaultdict
@@ -22,17 +23,81 @@ _provider_health_samples: dict[str, list[dict[str, Any]]] = defaultdict(list)
 # When a provider returns enough consecutive non-retryable failures, the
 # circuit "opens" and callers skip it (routing straight to the fallback
 # provider) until a cooldown elapses. After the cooldown the circuit is
-# "half-open": a single probe call is allowed through (concurrent callers
-# stay blocked until the probe settles) and a success closes it again,
-# while a failure re-opens it. This stops every agent from hammering a dead
-# provider once telemetry shows it is down.
+# "half-open": a single probe call is allowed through with a hard deadline
+# (concurrent callers stay blocked until the probe settles or expires) and a
+# success closes it again, while a failure re-opens it.
 # ---------------------------------------------------------------------------
-CIRCUIT_OPEN_THRESHOLD = 5  # consecutive failures before opening
-CIRCUIT_OPEN_SECONDS = 60.0  # time to stay open before half-open probe
+CIRCUIT_OPEN_THRESHOLD = max(1, int(os.getenv("CIRCUIT_FAILURE_THRESHOLD", "5")))
+CIRCUIT_OPEN_SECONDS = max(1.0, float(os.getenv("CIRCUIT_RECOVERY_SECONDS", "60.0")))
+HALF_OPEN_PROBE_SECONDS = 60.0
 
 _provider_failures: dict[str, int] = {}
 _provider_open_until: dict[str, float] = {}
+_provider_half_open_deadlines: dict[str, float] = {}
 _provider_half_open_in_flight: set[str] = set()
+_circuit_redis_client: Any = None
+_CIRCUIT_REDIS_PREFIX = "factory:cb:"
+
+
+def configure_circuit_breaker_redis(redis_client: Any | None) -> None:
+    """Attach (or detach) an optional sync Redis client for shared circuit state."""
+    global _circuit_redis_client
+    with _CIRCUIT_LOCK:
+        _circuit_redis_client = redis_client
+
+
+def _redis_write_open_until(provider_name: str, open_until: float, ttl_seconds: float) -> None:
+    client = _circuit_redis_client
+    if client is None:
+        return
+    try:
+        ttl = max(1, int(ttl_seconds))
+        client.set(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}", f"{open_until:.3f}", ex=ttl)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Circuit breaker Redis write skipped for %s: %s", provider_name, exc)
+
+
+def _redis_clear_open_until(provider_name: str) -> None:
+    client = _circuit_redis_client
+    if client is None:
+        return
+    try:
+        client.delete(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}")
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Circuit breaker Redis clear skipped for %s: %s", provider_name, exc)
+
+
+def _redis_read_open_until(provider_name: str) -> float | None:
+    client = _circuit_redis_client
+    if client is None:
+        return None
+    try:
+        raw = client.get(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}")
+        if raw is None:
+            return None
+        return float(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Circuit breaker Redis read skipped for %s: %s", provider_name, exc)
+        return None
+
+
+def _prune_expired_half_open_locked(provider_name: str, timestamp: float) -> None:
+    deadline = _provider_half_open_deadlines.get(provider_name)
+    if deadline is not None and timestamp >= deadline:
+        _provider_half_open_deadlines.pop(provider_name, None)
+        _provider_half_open_in_flight.discard(provider_name)
+
+
+def _clear_half_open_locked(provider_name: str) -> None:
+    _provider_half_open_deadlines.pop(provider_name, None)
+    _provider_half_open_in_flight.discard(provider_name)
+
+
+def release_half_open_probe(provider: str) -> None:
+    """Release any in-flight half-open probe slot without counting as a failure."""
+    provider_name = _normalize_provider(provider)
+    with _CIRCUIT_LOCK:
+        _clear_half_open_locked(provider_name)
 
 
 _LOGGABLE_PROVIDERS: dict[str, str] = {
@@ -54,22 +119,28 @@ def is_circuit_open(provider: str, now: float | None = None) -> bool:
     """Return True when *provider*'s circuit is open and calls should be skipped.
 
     Once the cooldown window elapses the circuit transitions to half-open and
-    permits a single probe call; concurrent callers receive ``True`` until that
-    probe calls :func:`record_success` or :func:`record_failure`.
+    permits a single probe call bounded by ``HALF_OPEN_PROBE_SECONDS``.
     """
     provider_name = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
+    remote_open_until = _redis_read_open_until(provider_name)
     with _CIRCUIT_LOCK:
-        if provider_name in _provider_half_open_in_flight:
+        _prune_expired_half_open_locked(provider_name, timestamp)
+        if remote_open_until is not None and remote_open_until > _provider_open_until.get(
+            provider_name, 0.0
+        ):
+            _provider_open_until[provider_name] = remote_open_until
+        if provider_name in _provider_half_open_deadlines:
             return True
         open_until = _provider_open_until.get(provider_name)
         if open_until is None:
             return False
         if timestamp < open_until:
             return True
-        # Cooldown elapsed → half-open: admit exactly one probe call.
+        # Cooldown elapsed -> half-open: admit exactly one probe call with deadline.
         _provider_open_until.pop(provider_name, None)
         _provider_failures[provider_name] = 0
+        _provider_half_open_deadlines[provider_name] = timestamp + HALF_OPEN_PROBE_SECONDS
         _provider_half_open_in_flight.add(provider_name)
         return False
 
@@ -78,20 +149,24 @@ def record_failure(provider: str, now: float | None = None) -> None:
     """Record a non-retryable failure for *provider*; open the circuit at threshold."""
     provider_name = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
+    opened_until: float | None = None
     with _CIRCUIT_LOCK:
-        was_half_open = provider_name in _provider_half_open_in_flight
-        _provider_half_open_in_flight.discard(provider_name)
+        was_half_open = provider_name in _provider_half_open_deadlines
+        _clear_half_open_locked(provider_name)
         failures = _provider_failures.get(provider_name, 0) + 1
         if was_half_open:
             failures = max(failures, CIRCUIT_OPEN_THRESHOLD)
         _provider_failures[provider_name] = failures
         if failures >= CIRCUIT_OPEN_THRESHOLD:
-            _provider_open_until[provider_name] = timestamp + CIRCUIT_OPEN_SECONDS
+            opened_until = timestamp + CIRCUIT_OPEN_SECONDS
+            _provider_open_until[provider_name] = opened_until
             LOGGER.warning(
                 "Circuit breaker OPEN for provider %s (%d consecutive failures)",
                 _LOGGABLE_PROVIDERS.get(provider_name, "unknown"),
                 failures,
             )
+    if opened_until is not None:
+        _redis_write_open_until(provider_name, opened_until, CIRCUIT_OPEN_SECONDS)
 
 
 def record_success(provider: str) -> None:
@@ -101,7 +176,8 @@ def record_success(provider: str) -> None:
         _provider_failures[provider_name] = 0
         _provider_open_until.pop(provider_name, None)
         _provider_quota_detail.pop(provider_name, None)
-        _provider_half_open_in_flight.discard(provider_name)
+        _clear_half_open_locked(provider_name)
+    _redis_clear_open_until(provider_name)
 
 
 # A provider account out of money (a monthly spend cap, no credit) refuses every
@@ -121,14 +197,13 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
     """Open *provider*'s circuit at once, for longer, and remember why."""
     key = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
+    opened_until = timestamp + QUOTA_OPEN_SECONDS
     with _CIRCUIT_LOCK:
-        _provider_half_open_in_flight.discard(key)
-        _provider_open_until[key] = timestamp + QUOTA_OPEN_SECONDS
+        _clear_half_open_locked(key)
+        _provider_open_until[key] = opened_until
         _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
         _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
-    # The provider's message is kept for the mission failure reason but never
-    # logged: a provider error body can echo request details. The provider is
-    # logged as a fixed label, not the caller's string, for the same reason.
+    _redis_write_open_until(key, opened_until, QUOTA_OPEN_SECONDS)
     LOGGER.warning(
         "Circuit breaker OPEN for provider %s: account quota exhausted",
         _QUOTA_LOG_LABELS.get(key, "other"),
@@ -152,7 +227,8 @@ def get_circuit_state(provider: str, now: float | None = None) -> str:
     key = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
     with _CIRCUIT_LOCK:
-        if key in _provider_half_open_in_flight:
+        _prune_expired_half_open_locked(key, timestamp)
+        if key in _provider_half_open_deadlines:
             return "half_open"
         open_until = _provider_open_until.get(key)
         if open_until is None:
@@ -166,6 +242,7 @@ def reset_circuit_breakers() -> None:
         _provider_failures.clear()
         _provider_open_until.clear()
         _provider_quota_detail.clear()
+        _provider_half_open_deadlines.clear()
         _provider_half_open_in_flight.clear()
 
 
@@ -265,15 +342,26 @@ def get_provider_preflight_status() -> dict:
 
 
 def _probe_specs() -> list[tuple[str, str, str, dict[str, str]]]:
-    import os
+    from .config import current_vault_secrets
 
-    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
-    openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
-    anthropic_key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    vault = current_vault_secrets.get() or {}
+    gemini_key = (
+        str(vault.get("gemini_api_key") or vault.get("google_api_key") or "").strip()
+        or (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    )
+    openai_key = (
+        str(vault.get("openai_api_key") or "").strip()
+        or (os.getenv("OPENAI_API_KEY") or "").strip()
+    )
+    anthropic_key = (
+        str(vault.get("anthropic_api_key") or "").strip()
+        or (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    )
 
-    gemini_base = os.getenv(
-        "GEMINI_API_BASE",
-        "https://generativelanguage.googleapis.com/v1beta",
+    gemini_base = (
+        os.getenv("GEMINI_BASE_URL")
+        or os.getenv("GEMINI_API_BASE")
+        or "https://generativelanguage.googleapis.com/v1beta"
     ).rstrip("/")
     openai_base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     anthropic_base = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1").rstrip("/")

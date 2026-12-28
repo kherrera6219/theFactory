@@ -17,9 +17,30 @@ import weakref
 from datetime import UTC, datetime
 from typing import Any
 
-from .storage_core import db_connect
+from . import storage_core
+from .storage_core import db_connect, get_connection, get_read_connection
 
 LOGGER = logging.getLogger(__name__)
+PRICING_TABLE_UPDATED_AT = "2026-12-26"
+_ORIG_DB_CONNECT = db_connect
+
+
+def _open_write_conn(settings: Any) -> Any:
+    """Use pooled get_connection() when initialized; honor db_connect monkeypatches."""
+    if db_connect is not _ORIG_DB_CONNECT:
+        return db_connect(settings)
+    if storage_core._pool is not None:
+        return get_connection()
+    return db_connect(settings)
+
+
+def _open_read_conn(settings: Any) -> Any:
+    """Use pooled get_read_connection() when initialized; honor db_connect monkeypatches."""
+    if db_connect is not _ORIG_DB_CONNECT:
+        return db_connect(settings)
+    if storage_core._read_pool is not None or storage_core._pool is not None:
+        return get_read_connection()
+    return db_connect(settings)
 
 # ---------------------------------------------------------------------------
 # Pricing table — USD per 1 000 tokens (input, output)
@@ -82,13 +103,17 @@ _CACHE_MULTIPLIERS: dict[str, tuple[float, float]] = {
 
 
 def _lookup_rate(provider: str, model: str) -> tuple[float, float] | None:
-    rates = _PRICING.get(provider.lower(), {})
-    if model in rates:
-        return rates[model]
+    rates = _PRICING.get(str(provider or "").strip().lower(), {})
+    norm_model = str(model or "").strip()
+    if norm_model in rates:
+        return rates[norm_model]
+    lower_model = norm_model.lower()
+    best_match: tuple[int, tuple[float, float]] | None = None
     for key, rate in rates.items():
-        if model.startswith(key) or key.startswith(model):
-            return rate
-    return None
+        if lower_model.startswith(key.lower()):
+            if best_match is None or len(key) > best_match[0]:
+                best_match = (len(key), rate)
+    return best_match[1] if best_match is not None else None
 
 
 def estimate_cost_with_cache_breakdown(
@@ -97,10 +122,11 @@ def estimate_cost_with_cache_breakdown(
     input_tokens: int,
     output_tokens: int,
     *,
+    thinking_tokens: int = 0,
     cached_input_tokens: int = 0,
     cache_write_tokens: int = 0,
 ) -> dict[str, Any]:
-    """Compute cache-aware cost, uncached baseline cost, and savings in USD."""
+    """Compute cache-aware and thinking-token-aware cost, baseline, and savings in USD."""
     rate = _lookup_rate(provider, model)
     if rate is None:
         return {
@@ -114,30 +140,33 @@ def estimate_cost_with_cache_breakdown(
     read_mult, write_mult = _CACHE_MULTIPLIERS.get(norm_provider, (1.0, 1.0))
     inp = max(0, int(input_tokens or 0))
     out = max(0, int(output_tokens or 0))
+    # Gemini reports thoughtsTokenCount separately from candidatesTokenCount,
+    # billed at the output token rate.
+    think = max(0, int(thinking_tokens or 0)) if norm_provider == "gemini" else 0
+    billable_out = out + think
     cached_read = max(0, int(cached_input_tokens or 0))
     cache_write = max(0, int(cache_write_tokens or 0))
 
     if norm_provider == "anthropic":
-        # Anthropic reports input_tokens as uncached base input; cached reads
-        # and cache writes are reported separately and are additive.
         cost = (
             inp * input_rate
             + cached_read * input_rate * read_mult
             + cache_write * input_rate * write_mult
-            + out * output_rate
+            + billable_out * output_rate
         ) / 1000.0
-        uncached_cost = ((inp + cached_read + cache_write) * input_rate + out * output_rate) / 1000.0
+        uncached_cost = (
+            (inp + cached_read + cache_write) * input_rate + billable_out * output_rate
+        ) / 1000.0
     else:
-        # Gemini and OpenAI report cached tokens as a subset of input_tokens.
         effective_cached = min(cached_read, inp)
         uncached_in = max(0, inp - effective_cached)
         cost = (
             uncached_in * input_rate
             + effective_cached * input_rate * read_mult
             + cache_write * input_rate * write_mult
-            + out * output_rate
+            + billable_out * output_rate
         ) / 1000.0
-        uncached_cost = (inp * input_rate + out * output_rate) / 1000.0
+        uncached_cost = (inp * input_rate + billable_out * output_rate) / 1000.0
 
     savings = max(0.0, uncached_cost - cost)
     return {
@@ -154,6 +183,7 @@ def _estimate_cost(
     input_tokens: int,
     output_tokens: int,
     *,
+    thinking_tokens: int = 0,
     cached_input_tokens: int = 0,
     cache_write_tokens: int = 0,
 ) -> tuple[float | None, bool]:
@@ -163,104 +193,59 @@ def _estimate_cost(
         model,
         input_tokens,
         output_tokens,
+        thinking_tokens=thinking_tokens,
         cached_input_tokens=cached_input_tokens,
         cache_write_tokens=cache_write_tokens,
     )
     return breakdown["cost_usd"], bool(breakdown["pricing_known"])
 
 
+_INSERT_BASE_COLS = (
+    "mission_id, agent_id, provider, model, input_tokens, output_tokens, total_tokens, "
+    "estimated_cost_usd, pricing_known, call_succeeded, routing_source, created_at"
+)
+_INSERT_V013_COLS = f"{_INSERT_BASE_COLS}, thinking_tokens, duration_ms, phase_category, reasoning_effort"
+_INSERT_V014_COLS = f"{_INSERT_V013_COLS}, cached_input_tokens, cache_write_tokens, uncached_cost_usd"
+
+
 def _insert_usage_sync(
-    settings: Any,
-    mission_id: str,
-    agent_id: str,
-    provider: str,
-    model: str,
-    input_tokens: int,
-    output_tokens: int,
-    total: int,
-    cost: float | None,
-    pricing_known: bool,
-    call_succeeded: bool,
-    routing_source: str | None,
-    created_at: datetime,
-    thinking_tokens: int = 0,
-    duration_ms: int = 0,
-    phase_category: str = "general",
-    reasoning_effort: str | None = None,
-    cached_input_tokens: int = 0,
-    cache_write_tokens: int = 0,
+    settings: Any, mission_id: str, agent_id: str, provider: str, model: str,
+    input_tokens: int, output_tokens: int, total: int, cost: float | None,
+    pricing_known: bool, call_succeeded: bool, routing_source: str | None,
+    created_at: datetime, thinking_tokens: int = 0, duration_ms: int = 0,
+    phase_category: str = "general", reasoning_effort: str | None = None,
+    cached_input_tokens: int = 0, cache_write_tokens: int = 0,
     uncached_cost: float | None = None,
 ) -> None:
-    """Synchronous DB write — called via asyncio.to_thread.
-
-    Falls back gracefully through V014 -> V013 -> pre-V013 column lists if a
-    migration has not yet been applied to a running database.
-    """
-    with db_connect(settings) as conn:
+    """Synchronous DB write with V014 -> V013 -> base schema fallback."""
+    base_params = (
+        mission_id, agent_id, provider, model, input_tokens, output_tokens, total,
+        cost, pricing_known, call_succeeded, routing_source, created_at,
+    )
+    v013_params = base_params + (
+        int(thinking_tokens or 0), int(duration_ms or 0),
+        str(phase_category or "general"), reasoning_effort,
+    )
+    v014_params = v013_params + (
+        int(cached_input_tokens or 0), int(cache_write_tokens or 0), uncached_cost,
+    )
+    variants = (
+        (_INSERT_V014_COLS, v014_params),
+        (_INSERT_V013_COLS, v013_params),
+        (_INSERT_BASE_COLS, base_params),
+    )
+    with _open_write_conn(settings) as conn:
         with conn.cursor() as cur:
-            try:
-                cur.execute(
-                    """
-                    INSERT INTO llm_usage_events
-                        (mission_id, agent_id, provider, model,
-                         input_tokens, output_tokens, total_tokens,
-                         estimated_cost_usd, pricing_known,
-                         call_succeeded, routing_source, created_at,
-                         thinking_tokens, duration_ms, phase_category, reasoning_effort,
-                         cached_input_tokens, cache_write_tokens, uncached_cost_usd)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                    """,
-                    (
-                        mission_id, agent_id, provider, model,
-                        input_tokens, output_tokens, total,
-                        cost, pricing_known,
-                        call_succeeded, routing_source, created_at,
-                        int(thinking_tokens or 0), int(duration_ms or 0),
-                        str(phase_category or "general"), reasoning_effort,
-                        int(cached_input_tokens or 0), int(cache_write_tokens or 0),
-                        uncached_cost,
-                    ),
-                )
-            except Exception:  # noqa: BLE001
-                conn.rollback()
+            for idx, (cols, params) in enumerate(variants):
+                placeholders = ",".join(["%s"] * len(params))
+                sql = f"INSERT INTO llm_usage_events ({cols}) VALUES ({placeholders})"
                 try:
-                    cur.execute(
-                        """
-                        INSERT INTO llm_usage_events
-                            (mission_id, agent_id, provider, model,
-                             input_tokens, output_tokens, total_tokens,
-                             estimated_cost_usd, pricing_known,
-                             call_succeeded, routing_source, created_at,
-                             thinking_tokens, duration_ms, phase_category, reasoning_effort)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                        """,
-                        (
-                            mission_id, agent_id, provider, model,
-                            input_tokens, output_tokens, total,
-                            cost, pricing_known,
-                            call_succeeded, routing_source, created_at,
-                            int(thinking_tokens or 0), int(duration_ms or 0),
-                            str(phase_category or "general"), reasoning_effort,
-                        ),
-                    )
+                    cur.execute(sql, params)
+                    return
                 except Exception:  # noqa: BLE001
+                    if idx == len(variants) - 1:
+                        raise
                     conn.rollback()
-                    cur.execute(
-                        """
-                        INSERT INTO llm_usage_events
-                            (mission_id, agent_id, provider, model,
-                             input_tokens, output_tokens, total_tokens,
-                             estimated_cost_usd, pricing_known,
-                             call_succeeded, routing_source, created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                        """,
-                        (
-                            mission_id, agent_id, provider, model,
-                            input_tokens, output_tokens, total,
-                            cost, pricing_known,
-                            call_succeeded, routing_source, created_at,
-                        ),
-                    )
 
 
 async def record_llm_usage(
@@ -283,12 +268,15 @@ async def record_llm_usage(
 ) -> None:
     """Persist one LLM call event. Never raises — cost tracking must not break mission flow."""
     try:
-        total = input_tokens + output_tokens
+        total = input_tokens + output_tokens + (
+            int(thinking_tokens or 0) if str(provider or "").strip().lower() == "gemini" else 0
+        )
         breakdown = estimate_cost_with_cache_breakdown(
             provider,
             model,
             input_tokens,
             output_tokens,
+            thinking_tokens=thinking_tokens,
             cached_input_tokens=cached_input_tokens,
             cache_write_tokens=cache_write_tokens,
         )
@@ -336,83 +324,75 @@ async def record_llm_usage(
             model,
             exc,
         )
+        try:
+            from .llm_delegation.metrics import record_ledger_write_failure  # noqa: PLC0415
+
+            record_ledger_write_failure()
+        except Exception:  # noqa: BLE001
+            LOGGER.debug("failed to increment ledger failure metric", exc_info=True)
+
+
+_SELECT_BASE_EXPR = (
+    "agent_id, provider, model, SUM(input_tokens)::int AS input_tokens, "
+    "SUM(output_tokens)::int AS output_tokens, SUM(total_tokens)::int AS total_tokens, "
+    "SUM(estimated_cost_usd) AS cost_usd, BOOL_AND(pricing_known) AS pricing_known, "
+    "COUNT(*)::int AS call_count"
+)
+_SELECT_V013_EXPR = (
+    f"{_SELECT_BASE_EXPR}, COALESCE(SUM(thinking_tokens), 0)::int AS thinking_tokens, "
+    "COALESCE(SUM(duration_ms), 0)::int AS duration_ms"
+)
+_SELECT_V014_EXPR = (
+    f"{_SELECT_V013_EXPR}, COALESCE(SUM(cached_input_tokens), 0)::int AS cached_input_tokens, "
+    "COALESCE(SUM(cache_write_tokens), 0)::int AS cache_write_tokens, "
+    "SUM(COALESCE(uncached_cost_usd, estimated_cost_usd)) AS uncached_cost_usd"
+)
 
 
 def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
-    """Synchronous DB read — called via asyncio.to_thread."""
-    with db_connect(settings) as conn:
+    """Synchronous DB read with V014 -> V013 -> base schema fallback."""
+    variants = (_SELECT_V014_EXPR, _SELECT_V013_EXPR, _SELECT_BASE_EXPR)
+    with _open_read_conn(settings) as conn:
         with conn.cursor() as cur:
-            try:
-                cur.execute(
-                    """
-                    SELECT
-                        agent_id, provider, model,
-                        SUM(input_tokens)::int                  AS input_tokens,
-                        SUM(output_tokens)::int                 AS output_tokens,
-                        SUM(total_tokens)::int                  AS total_tokens,
-                        SUM(estimated_cost_usd)                 AS cost_usd,
-                        BOOL_AND(pricing_known)                 AS pricing_known,
-                        COUNT(*)::int                           AS call_count,
-                        COALESCE(SUM(thinking_tokens), 0)::int  AS thinking_tokens,
-                        COALESCE(SUM(duration_ms), 0)::int      AS duration_ms,
-                        COALESCE(SUM(cached_input_tokens), 0)::int AS cached_input_tokens,
-                        COALESCE(SUM(cache_write_tokens), 0)::int  AS cache_write_tokens,
-                        SUM(COALESCE(uncached_cost_usd, estimated_cost_usd)) AS uncached_cost_usd
-                    FROM llm_usage_events
-                    WHERE mission_id = %s
-                    GROUP BY agent_id, provider, model
-                    ORDER BY SUM(total_tokens) DESC
-                    """,
-                    (mission_id,),
+            for idx, expr in enumerate(variants):
+                sql = (
+                    f"SELECT {expr} FROM llm_usage_events WHERE mission_id = %s "
+                    "GROUP BY agent_id, provider, model ORDER BY SUM(total_tokens) DESC"
                 )
-                return list(cur.fetchall())
-            except Exception:  # noqa: BLE001
-                conn.rollback()
                 try:
-                    cur.execute(
-                        """
-                        SELECT
-                            agent_id, provider, model,
-                            SUM(input_tokens)::int            AS input_tokens,
-                            SUM(output_tokens)::int           AS output_tokens,
-                            SUM(total_tokens)::int            AS total_tokens,
-                            SUM(estimated_cost_usd)           AS cost_usd,
-                            BOOL_AND(pricing_known)           AS pricing_known,
-                            COUNT(*)::int                     AS call_count,
-                            COALESCE(SUM(thinking_tokens), 0)::int AS thinking_tokens,
-                            COALESCE(SUM(duration_ms), 0)::int     AS duration_ms
-                        FROM llm_usage_events
-                        WHERE mission_id = %s
-                        GROUP BY agent_id, provider, model
-                        ORDER BY SUM(total_tokens) DESC
-                        """,
-                        (mission_id,),
-                    )
+                    cur.execute(sql, (mission_id,))
                     return list(cur.fetchall())
                 except Exception:  # noqa: BLE001
+                    if idx == len(variants) - 1:
+                        raise
                     conn.rollback()
-                    cur.execute(
-                        """
-                        SELECT
-                            agent_id, provider, model,
-                            SUM(input_tokens)::int   AS input_tokens,
-                            SUM(output_tokens)::int  AS output_tokens,
-                            SUM(total_tokens)::int   AS total_tokens,
-                            SUM(estimated_cost_usd)  AS cost_usd,
-                            BOOL_AND(pricing_known)  AS pricing_known,
-                            COUNT(*)::int            AS call_count
-                        FROM llm_usage_events
-                        WHERE mission_id = %s
-                        GROUP BY agent_id, provider, model
-                        ORDER BY SUM(total_tokens) DESC
-                        """,
-                        (mission_id,),
-                    )
-                    return list(cur.fetchall())
+    return []
+
+
+def _fetch_mission_spend_total_sync(settings: Any, mission_id: str) -> float | None:
+    """Single-query SUM(estimated_cost_usd) for fast atomic spend reservations."""
+    with _open_read_conn(settings) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(estimated_cost_usd), 0.0),
+                       COALESCE(BOOL_AND(pricing_known), TRUE)
+                FROM llm_usage_events
+                WHERE mission_id = %s
+                """,
+                (mission_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return 0.0
+            total_cost, all_known = row[0], row[1]
+            if all_known is False:
+                return None
+            return float(total_cost or 0.0)
 
 
 def _fetch_routing_sources_sync(settings: Any, mission_id: str) -> list[str]:
-    with db_connect(settings) as conn:
+    with _open_read_conn(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -427,7 +407,7 @@ def _fetch_routing_sources_sync(settings: Any, mission_id: str) -> list[str]:
 
 
 def _fetch_activation_rows_sync(settings: Any, mission_id: str) -> list[dict[str, Any]]:
-    with db_connect(settings) as conn:
+    with _open_read_conn(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -511,6 +491,11 @@ def _accumulate_usage_row(
         ("cache_write", cache_wr), ("calls", calls),
     ):
         totals[k] += v or 0
+    totals["cache_denom"] += (
+        (inp or 0) + (cached_inp or 0)
+        if str(provider or "").strip().lower() == "anthropic"
+        else (inp or 0)
+    )
     if not pricing_known:
         totals["unknown_pricing"] += 1
         totals["cost"] = totals["uncached_cost"] = None
@@ -560,14 +545,13 @@ async def get_mission_token_usage(
     by_provider: dict[str, dict[str, Any]] = {}
     totals: dict[str, Any] = {
         "input": 0, "output": 0, "tokens": 0, "thinking": 0, "duration_ms": 0,
-        "cached_input": 0, "cache_write": 0, "calls": 0, "unknown_pricing": 0,
-        "cost": 0.0, "uncached_cost": 0.0,
+        "cached_input": 0, "cache_write": 0, "cache_denom": 0,
+        "calls": 0, "unknown_pricing": 0, "cost": 0.0, "uncached_cost": 0.0,
     }
     for row in rows:
         _accumulate_usage_row(row, by_agent, by_provider, totals)
 
-    has_anthropic = any(str(r.get("provider") or "").lower() == "anthropic" for r in by_agent)
-    cache_denom = totals["input"] + totals["cached_input"] if has_anthropic else totals["input"]
+    cache_denom = int(totals["cache_denom"])
     cache_hit_pct = round((totals["cached_input"] / cache_denom) * 100.0, 2) if cache_denom > 0 else 0.0
     total_cost, total_uncached_cost = totals["cost"], totals["uncached_cost"]
     cache_savings_usd = (
@@ -601,27 +585,35 @@ async def get_mission_token_usage(
 # Atomic per-mission spend reservation guard (A10)
 # ---------------------------------------------------------------------------
 
-_SPEND_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+_ORIG_GET_MISSION_TOKEN_USAGE = get_mission_token_usage
+
+_SPEND_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
 )
-_FALLBACK_SPEND_LOCK: asyncio.Lock | None = None
+_FALLBACK_SPEND_LOCKS: dict[str, asyncio.Lock] = {}
 _INFLIGHT_RESERVATIONS: dict[str, dict[str, float]] = {}
 _MISSION_SPEND_POLICIES: dict[str, dict[str, Any]] = {}
 
 
-def _get_spend_lock() -> asyncio.Lock:
-    """Return a loop-scoped asyncio.Lock so parallel tests across event loops never collide."""
-    global _FALLBACK_SPEND_LOCK
+def _get_spend_lock(mission_id: str = "__global__") -> asyncio.Lock:
+    """Return a loop- and mission-scoped asyncio.Lock (eliminating cross-mission contention)."""
+    key = str(mission_id or "__global__").strip() or "__global__"
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        if _FALLBACK_SPEND_LOCK is None:
-            _FALLBACK_SPEND_LOCK = asyncio.Lock()
-        return _FALLBACK_SPEND_LOCK
-    lock = _SPEND_LOCKS.get(loop)
+        lock = _FALLBACK_SPEND_LOCKS.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            _FALLBACK_SPEND_LOCKS[key] = lock
+        return lock
+    loop_locks = _SPEND_LOCKS.get(loop)
+    if loop_locks is None:
+        loop_locks = {}
+        _SPEND_LOCKS[loop] = loop_locks
+    lock = loop_locks.get(key)
     if lock is None:
         lock = asyncio.Lock()
-        _SPEND_LOCKS[loop] = lock
+        loop_locks[key] = lock
     return lock
 
 
@@ -650,6 +642,14 @@ def clear_mission_spend_policy(mission_id: str) -> None:
         return
     _MISSION_SPEND_POLICIES.pop(mid, None)
     _INFLIGHT_RESERVATIONS.pop(mid, None)
+    _FALLBACK_SPEND_LOCKS.pop(mid, None)
+    try:
+        loop = asyncio.get_running_loop()
+        loop_locks = _SPEND_LOCKS.get(loop)
+        if loop_locks is not None:
+            loop_locks.pop(mid, None)
+    except RuntimeError:
+        pass
 
 
 def has_mission_spend_policy(mission_id: str) -> bool:
@@ -676,14 +676,38 @@ def estimate_call_cost_usd(
     model: str,
     prompt: str,
     max_tokens: int | None = None,
+    system_prompt: str | None = None,
+    thinking_tokens: int = 0,
 ) -> float:
-    """Conservatively estimate call cost before dispatch for budget reservation."""
-    approx_input = max(1, len(prompt or "") // 4)
+    """Conservatively estimate call cost before dispatch (including system_prompt & thinking)."""
+    total_chars = len(prompt or "") + len(system_prompt or "")
+    approx_input = max(1, total_chars // 4)
     approx_output = max(1, int(max_tokens)) if max_tokens is not None else 4096
-    cost, pricing_known = _estimate_cost(provider, model, approx_input, approx_output)
+    norm_provider = str(provider or "").strip().lower()
+    est_thinking = int(thinking_tokens or 0)
+    if est_thinking <= 0 and norm_provider == "gemini":
+        est_thinking = approx_output // 2
+    cost, pricing_known = _estimate_cost(
+        provider,
+        model,
+        approx_input,
+        approx_output,
+        thinking_tokens=est_thinking,
+    )
     if pricing_known and cost is not None:
         return float(cost)
     return 0.02
+
+
+async def _fetch_actual_mission_spend(settings: Any, mid: str) -> float | None:
+    if get_mission_token_usage is _ORIG_GET_MISSION_TOKEN_USAGE:
+        return await asyncio.to_thread(_fetch_mission_spend_total_sync, settings, mid)
+    if "raise_on_error" in inspect.signature(get_mission_token_usage).parameters:
+        usage = await get_mission_token_usage(settings=settings, mission_id=mid, raise_on_error=True)
+    else:
+        usage = await get_mission_token_usage(settings=settings, mission_id=mid)
+    raw = usage.get("estimated_cost_usd") if isinstance(usage, dict) else None
+    return float(raw) if raw is not None else None
 
 
 async def try_reserve_mission_spend(
@@ -704,8 +728,7 @@ async def try_reserve_mission_spend(
     if cap_usd is None or operator_override or policy == "continue":
         return True, "ok"
 
-    async with _get_spend_lock():
-        # Re-read under lock in case policy updated concurrently
+    async with _get_spend_lock(mid):
         latest_policy = _MISSION_SPEND_POLICIES.get(mid) or policy_info
         latest_cap = latest_policy.get("cap_usd")
         if (
@@ -715,15 +738,9 @@ async def try_reserve_mission_spend(
         ):
             return True, "ok"
         try:
-            if "raise_on_error" in inspect.signature(get_mission_token_usage).parameters:
-                usage = await get_mission_token_usage(
-                    settings=settings, mission_id=mid, raise_on_error=True
-                )
-            else:
-                usage = await get_mission_token_usage(settings=settings, mission_id=mid)
+            actual = await _fetch_actual_mission_spend(settings, mid)
         except Exception:  # noqa: BLE001
             return False, "ledger_unavailable"
-        actual = usage.get("estimated_cost_usd") if isinstance(usage, dict) else None
         if actual is None:
             return False, "ledger_unavailable"
         inflight_map = _INFLIGHT_RESERVATIONS.setdefault(mid, {})
@@ -745,7 +762,7 @@ async def release_mission_spend_reservation(mission_id: str, reservation_id: str
     mid = str(mission_id or "").strip()
     if not mid:
         return
-    async with _get_spend_lock():
+    async with _get_spend_lock(mid):
         inflight_map = _INFLIGHT_RESERVATIONS.get(mid)
         if not inflight_map:
             return

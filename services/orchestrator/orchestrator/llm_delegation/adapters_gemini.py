@@ -19,6 +19,7 @@ from .adapters_base import (
     _safe_json_dict,
 )
 from .config import _GEMINI_THINKING_LEVEL, current_vault_secrets
+from .providers_http import _LAST_NON_PROVIDER_FAILURE
 from .text import _extract_gemini_text
 
 LOGGER = logging.getLogger(__name__)
@@ -225,6 +226,7 @@ class GeminiAdapter(ProviderAdapter):
         del stream
         api_key = self._resolve_api_key()
         if not api_key:
+            _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
             return None
         pkg = _adapters_mod()._pkg()
         payload = self._build_gemini_payload(

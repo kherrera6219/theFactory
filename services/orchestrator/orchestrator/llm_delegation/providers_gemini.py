@@ -10,6 +10,7 @@ import re
 import time
 from typing import Any
 
+from .capabilities import _canonical_model_name
 from .config import (
     _GEMINI_THINKING_LEVEL,
     GEMINI_BASE_URL,
@@ -20,6 +21,7 @@ from .config import (
 )
 from .providers_http import (
     _CODEGEN_MAX_CONTINUATIONS,
+    _LAST_NON_PROVIDER_FAILURE,
     _LAST_REPLY_TRUNCATED,
     _TRUNCATED_FINISH_REASONS,
     _timeout_for_call,
@@ -37,6 +39,50 @@ _GEMINI_EXPLICIT_CACHE_UNSUPPORTED: dict[tuple[str, str], float] = {}
 _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS: set[str] = set()
 _GEMINI_CACHE_LOCKS: dict[tuple[str, str, str], asyncio.Lock] = {}
 _GEMINI_MAX_EXPLICIT_CACHES = 64
+_GEMINI_MAX_UNSUPPORTED_ENTRIES = 256
+_GEMINI_KEY_FINGERPRINT_CACHE: dict[str, str] = {}
+
+
+def _prune_gemini_cache_bookkeeping(now: float) -> None:
+    expired_unsupported = [
+        k for k, until in _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.items() if until <= now
+    ]
+    for k in expired_unsupported:
+        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.pop(k, None)
+    if len(_GEMINI_EXPLICIT_CACHE_UNSUPPORTED) > _GEMINI_MAX_UNSUPPORTED_ENTRIES:
+        oldest = sorted(
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.items(), key=lambda item: item[1]
+        )[: len(_GEMINI_EXPLICIT_CACHE_UNSUPPORTED) - _GEMINI_MAX_UNSUPPORTED_ENTRIES]
+        for k, _ in oldest:
+            _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.pop(k, None)
+    if len(_GEMINI_CACHE_LOCKS) > _GEMINI_MAX_EXPLICIT_CACHES * 2:
+        stale_locks = [
+            k
+            for k, lock in list(_GEMINI_CACHE_LOCKS.items())
+            if k not in _GEMINI_EXPLICIT_CACHES and not lock.locked()
+        ]
+        for lock_key in stale_locks[: len(_GEMINI_CACHE_LOCKS) - _GEMINI_MAX_EXPLICIT_CACHES]:
+            _GEMINI_CACHE_LOCKS.pop(lock_key, None)
+
+
+async def _delete_gemini_explicit_cache(
+    *,
+    pkg: Any,
+    base_url: str,
+    cache_name: str,
+    gemini_api_key: str,
+    timeout: float,
+) -> None:
+    if not cache_name.startswith("cachedContents/"):
+        return
+    try:
+        async with pkg.httpx.AsyncClient(timeout=min(15.0, timeout)) as client:
+            await client.delete(
+                f"{base_url.rstrip('/')}/{cache_name}",
+                headers={"x-goog-api-key": gemini_api_key},
+            )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("Best-effort Gemini cache DELETE skipped for %s: %s", cache_name, exc)
 
 
 def _providers_mod() -> Any:
@@ -51,6 +97,7 @@ def reset_gemini_explicit_caches() -> None:
     _GEMINI_EXPLICIT_CACHE_UNSUPPORTED.clear()
     _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS.clear()
     _GEMINI_CACHE_LOCKS.clear()
+    _GEMINI_KEY_FINGERPRINT_CACHE.clear()
 
 
 def _gemini_raw_text(body: dict[str, Any]) -> tuple[str, str | None]:
@@ -168,6 +215,18 @@ def _gemini_key_fingerprint(gemini_api_key: str) -> str:
     ).hex()[:8]
 
 
+async def _gemini_key_fingerprint_async(gemini_api_key: str) -> str:
+    """Offload PBKDF2-SHA256 derivation off the event loop on first cache miss."""
+    cached = _GEMINI_KEY_FINGERPRINT_CACHE.get(gemini_api_key)
+    if cached is not None:
+        return cached
+    fp = await asyncio.to_thread(_gemini_key_fingerprint, gemini_api_key)
+    if len(_GEMINI_KEY_FINGERPRINT_CACHE) >= 64:
+        _GEMINI_KEY_FINGERPRINT_CACHE.pop(next(iter(_GEMINI_KEY_FINGERPRINT_CACHE)), None)
+    _GEMINI_KEY_FINGERPRINT_CACHE[gemini_api_key] = fp
+    return fp
+
+
 async def _get_or_create_gemini_explicit_cache(
     *,
     model: str,
@@ -181,7 +240,8 @@ async def _get_or_create_gemini_explicit_cache(
     ttl_seconds = int(getattr(prov, "GEMINI_EXPLICIT_CACHE_TTL_SECONDS", GEMINI_EXPLICIT_CACHE_TTL_SECONDS))
     base_url = str(getattr(prov, "GEMINI_BASE_URL", GEMINI_BASE_URL))
     gemini_timeout = float(getattr(prov, "GEMINI_TIMEOUT_SECONDS", GEMINI_TIMEOUT_SECONDS))
-    key_fingerprint = _gemini_key_fingerprint(gemini_api_key)
+    _prune_gemini_cache_bookkeeping(time.monotonic())
+    key_fingerprint = await _gemini_key_fingerprint_async(gemini_api_key)
     cache_key = (model, prefix_sha, key_fingerprint)
     unsupported_key = (model, prefix_sha)
 
@@ -219,15 +279,27 @@ async def _get_or_create_gemini_explicit_cache(
             )
             _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
             return None
+        evicted_name = ""
         if len(_GEMINI_EXPLICIT_CACHES) >= _GEMINI_MAX_EXPLICIT_CACHES:
             oldest_key = min(
                 _GEMINI_EXPLICIT_CACHES, key=lambda k: _GEMINI_EXPLICIT_CACHES[k][1]
             )
-            _GEMINI_EXPLICIT_CACHES.pop(oldest_key, None)
+            evicted = _GEMINI_EXPLICIT_CACHES.pop(oldest_key, None)
+            _GEMINI_CACHE_LOCKS.pop(oldest_key, None)
+            if evicted:
+                evicted_name = evicted[0]
         _GEMINI_EXPLICIT_CACHES[cache_key] = (
             cache_name,
             time.monotonic() + max(60, ttl_seconds - 60),
         )
+        if evicted_name:
+            await _delete_gemini_explicit_cache(
+                pkg=prov._pkg(),
+                base_url=base_url,
+                cache_name=evicted_name,
+                gemini_api_key=gemini_api_key,
+                timeout=gemini_timeout,
+            )
         LOGGER.info(
             "%s gemini explicit cache created: name=%s model=%s prefix_sha=%s "
             "chars=%d usage=%s",
@@ -304,28 +376,39 @@ def _parse_gemini_prompt_parts(prompt: str) -> list[dict[str, Any]]:
 
 
 def _build_gemini_generation_config(
-    *, model: str, is_codegen: bool, thinking_level: str, grounding_requested: bool
+    *,
+    model: str,
+    is_codegen: bool,
+    thinking_level: str,
+    grounding_requested: bool,
+    max_tokens: int | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
     from .capabilities import get_model_capabilities
+    from .config import (
+        LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+        LLM_CODEGEN_THINKING_LEVEL,
+        current_thinking_level,
+    )
 
+    model_caps = get_model_capabilities("gemini", model)
+    valid_levels = {"minimal", "low", "medium", "high"}
+    override_thinking = (current_thinking_level.get() or "").strip().lower()
     if not is_codegen:
-        cfg: dict[str, Any] = {"thinkingConfig": {"thinkingLevel": thinking_level}}
+        eff_thinking = override_thinking if override_thinking in valid_levels else thinking_level
+        cfg: dict[str, Any] = {"thinkingConfig": {"thinkingLevel": eff_thinking}}
+        if max_tokens is not None:
+            cap_limit = int(model_caps.max_output_tokens or max_tokens)
+            cfg["maxOutputTokens"] = min(max(1, int(max_tokens)), cap_limit)
     else:
-        from .config import (
-            LLM_CODEGEN_MAX_OUTPUT_TOKENS,
-            LLM_CODEGEN_THINKING_LEVEL,
-            current_thinking_level,
-        )
-
-        model_caps = get_model_capabilities("gemini", model)
+        desired_max = int(max_tokens) if max_tokens is not None else int(LLM_CODEGEN_MAX_OUTPUT_TOKENS)
         max_output_tokens = min(
-            int(LLM_CODEGEN_MAX_OUTPUT_TOKENS),
+            max(1, desired_max),
             int(model_caps.max_output_tokens or LLM_CODEGEN_MAX_OUTPUT_TOKENS),
         )
-        effective_thinking = (current_thinking_level.get() or LLM_CODEGEN_THINKING_LEVEL).strip().lower()
-        if effective_thinking not in {"minimal", "low", "medium", "high"}:
-            effective_thinking = LLM_CODEGEN_THINKING_LEVEL
-        cfg = {"thinkingConfig": {"thinkingLevel": effective_thinking}, "maxOutputTokens": max_output_tokens}
+        eff_thinking = (
+            override_thinking if override_thinking in valid_levels else LLM_CODEGEN_THINKING_LEVEL
+        )
+        cfg = {"thinkingConfig": {"thinkingLevel": eff_thinking}, "maxOutputTokens": max_output_tokens}
     tools: list[dict[str, Any]] | None = [{"google_search": {}}] if grounding_requested else None
     return cfg, tools
 
@@ -508,12 +591,13 @@ async def _build_gemini_request_payload(
     thinking_level: str,
     prefix_sha: str,
     prefix_chars: int,
+    max_tokens: int | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], str | None, tuple[str, str, str] | None]:
     gemini_parts = _parse_gemini_prompt_parts(prompt)
     explicit_cache_name: str | None = None
     explicit_cache_key: tuple[str, str, str] | None = None
     if is_codegen and system_prompt and not grounding_requested and cache_enabled and prefix_chars >= cache_min_chars:
-        key_fp = _gemini_key_fingerprint(gemini_api_key)
+        key_fp = await _gemini_key_fingerprint_async(gemini_api_key)
         explicit_cache_key = (model, prefix_sha, key_fp)
         explicit_cache_name = await prov._get_or_create_gemini_explicit_cache(
             model=model, system_prompt=system_prompt, prefix_sha=prefix_sha,
@@ -525,7 +609,11 @@ async def _build_gemini_request_payload(
     elif system_prompt:
         payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
     gen_cfg, tools = _build_gemini_generation_config(
-        model=model, is_codegen=is_codegen, thinking_level=thinking_level, grounding_requested=grounding_requested
+        model=model,
+        is_codegen=is_codegen,
+        thinking_level=thinking_level,
+        grounding_requested=grounding_requested,
+        max_tokens=max_tokens,
     )
     payload["generationConfig"] = gen_cfg
     if tools is not None:
@@ -555,6 +643,7 @@ async def _call_gemini(
     *,
     call_context: str,
     system_prompt: str | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     from .config import current_vault_secrets, grounding_allowed
 
@@ -567,8 +656,10 @@ async def _call_gemini(
     thinking_level = str(getattr(prov, "_GEMINI_THINKING_LEVEL", _GEMINI_THINKING_LEVEL))
     if str(model or "").strip().lower() in {"", "auto", "tiered", "gemini-4-tiered"}:
         model = "gemini-4-neon"
+    model = _canonical_model_name("gemini", model)
     gemini_api_key = (current_vault_secrets.get() or {}).get("gemini_api_key") or pkg.GEMINI_API_KEY
     if not gemini_api_key:
+        _LAST_NON_PROVIDER_FAILURE.set("missing_api_key")
         return None
     is_codegen = "codegen" in str(call_context or "").lower()
     grounding_requested = grounding_allowed()
@@ -578,7 +669,7 @@ async def _call_gemini(
         prov=prov, model=model, prompt=prompt, system_prompt=system_prompt, gemini_api_key=gemini_api_key,
         call_context=call_context, is_codegen=is_codegen, grounding_requested=grounding_requested,
         cache_enabled=cache_enabled, cache_min_chars=cache_min_chars, thinking_level=thinking_level,
-        prefix_sha=prefix_sha, prefix_chars=prefix_chars,
+        prefix_sha=prefix_sha, prefix_chars=prefix_chars, max_tokens=max_tokens,
     )
     response = await _post_gemini_with_cache_fallback(
         pkg=pkg, base_url=base_url, model=model, payload=payload, system_prompt=system_prompt,

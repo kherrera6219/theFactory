@@ -15,14 +15,18 @@ from .capabilities import ModelCapabilities, get_model_capabilities
 from .config import (
     _record_usage_event,
     current_agent_id,
+    current_mission_id,
     current_settings,
 )
 from .health import (
     _record_provider_health,
     is_circuit_open,
     record_failure,
+    record_quota_exhausted,
     record_success,
+    release_half_open_probe,
 )
+from .providers_http import _LAST_NON_PROVIDER_FAILURE, _LAST_QUOTA_EXHAUSTED
 
 LOGGER = logging.getLogger(__name__)
 
@@ -157,16 +161,48 @@ def _scrub_outbound_text(text: str, call_context: str) -> tuple[str, bool]:
     if not text:
         return "", True
     pkg = _adapters_mod()._pkg()
-    cleaned, _ = redact_pii(text)
+    block_enabled = bool(getattr(pkg, "LLM_SAFETY_BLOCK_ENABLED", False))
     from ..llm_safety import check_outbound_prompt, sanitize_outbound_prompt  # noqa: PLC0415
 
+    if block_enabled:
+        if raw_violations := check_outbound_prompt(text, call_context):
+            LOGGER.warning("LLM safety outbound violations [%s]: %s", call_context, raw_violations)
+            return "", False
+    cleaned, _ = redact_pii(text)
     violations = check_outbound_prompt(cleaned, call_context)
     if violations:
         LOGGER.warning("LLM safety outbound violations [%s]: %s", call_context, violations)
-        if bool(getattr(pkg, "LLM_SAFETY_BLOCK_ENABLED", False)):
+        if block_enabled:
             return "", False
         cleaned = sanitize_outbound_prompt(cleaned)
     return cleaned, True
+
+
+def _scrub_nested_outbound(
+    value: Any, call_context: str, *, depth: int = 0
+) -> tuple[Any, bool]:
+    """Recursively scrub strings in nested provider payloads (Gemini parts, OpenAI outputs)."""
+    if depth > 12:
+        return value, True
+    if isinstance(value, str):
+        return _scrub_outbound_text(value, call_context)
+    if isinstance(value, list):
+        out_list: list[Any] = []
+        for item in value:
+            cleaned, ok = _scrub_nested_outbound(item, call_context, depth=depth + 1)
+            if not ok:
+                return [], False
+            out_list.append(cleaned)
+        return out_list, True
+    if isinstance(value, dict):
+        out_dict: dict[str, Any] = {}
+        for k, v in value.items():
+            cleaned, ok = _scrub_nested_outbound(v, call_context, depth=depth + 1)
+            if not ok:
+                return {}, False
+            out_dict[k] = cleaned
+        return out_dict, True
+    return value, True
 
 
 def _sanitize_content_blocks(
@@ -184,8 +220,38 @@ def _sanitize_content_blocks(
             if not allowed:
                 return [], False
             b_copy[key] = clean_val
+        elif key and isinstance(b_copy.get(key), (list, dict)):
+            clean_nested, allowed = _scrub_nested_outbound(b_copy[key], call_context)
+            if not allowed:
+                return [], False
+            b_copy[key] = clean_nested
         new_blocks.append(b_copy)
     return new_blocks, True
+
+
+def _sanitize_single_message(
+    msg: dict[str, Any], call_context: str
+) -> tuple[dict[str, Any], bool]:
+    cloned = copy.deepcopy(msg)
+    content = cloned.get("content")
+    if isinstance(content, str):
+        clean_text, ok = _scrub_outbound_text(content, call_context)
+        if not ok:
+            return {}, False
+        cloned["content"] = clean_text
+    elif isinstance(content, list):
+        clean_blocks, ok = _sanitize_content_blocks(content, call_context)
+        if not ok:
+            return {}, False
+        cloned["content"] = clean_blocks
+    # Scrub Gemini parts/functionResponse and OpenAI function_call_output/responses_output
+    for nested_key in ("parts", "output", "responses_output"):
+        if nested_key in cloned and cloned[nested_key] is not None:
+            clean_val, ok = _scrub_nested_outbound(cloned[nested_key], call_context)
+            if not ok:
+                return {}, False
+            cloned[nested_key] = clean_val
+    return cloned, True
 
 
 def _sanitize_messages_for_outbound(
@@ -196,29 +262,18 @@ def _sanitize_messages_for_outbound(
     for msg in messages:
         if not isinstance(msg, dict):
             continue
-        cloned = copy.deepcopy(msg)
-        content = cloned.get("content")
-        if isinstance(content, str):
-            clean_text, allowed = _scrub_outbound_text(content, call_context)
-        elif isinstance(content, list):
-            clean_blocks, allowed = _sanitize_content_blocks(content, call_context)
-            if not allowed:
-                return [], False
-            cloned["content"] = clean_blocks
-            sanitized.append(cloned)
-            continue
-        else:
-            sanitized.append(cloned)
-            continue
-        if not allowed:
+        cleaned, ok = _sanitize_single_message(msg, call_context)
+        if not ok:
             return [], False
-        cloned["content"] = clean_text
-        sanitized.append(cloned)
+        sanitized.append(cleaned)
     return sanitized, True
 
 
 def _flag_inbound_turn_safety(turn: AssistantTurn, call_context: str) -> None:
-    from ..llm_safety import check_inbound_response  # noqa: PLC0415
+    from ..llm_safety import (  # noqa: PLC0415
+        check_inbound_response,
+        get_blocking_inbound_flags,
+    )
 
     scan_parts = [turn.text] if turn.text else []
     for tc in turn.tool_calls:
@@ -231,6 +286,14 @@ def _flag_inbound_turn_safety(turn: AssistantTurn, call_context: str) -> None:
     if inbound_flags := check_inbound_response("\n".join(scan_parts), call_context):
         LOGGER.warning("LLM safety inbound flags [%s]: %s", call_context, inbound_flags)
         turn.safety_flags = inbound_flags
+        if blocking := get_blocking_inbound_flags(inbound_flags):
+            LOGGER.warning(
+                "LLM safety blocking hijacked turn/tool calls [%s]: %s",
+                call_context,
+                blocking,
+            )
+            turn.tool_calls = []
+            turn.stop_reason = "safety_blocked"
 
 
 def _record_turn_telemetry(
@@ -269,8 +332,8 @@ def _record_turn_telemetry(
     usage = turn.usage if turn is not None else TokenUsage()
     rec_usage(
         current_settings.get(),
-        None,
-        None,
+        current_mission_id.get(),
+        current_agent_id.get(),
         provider,
         model,
         usage.input_tokens,
@@ -313,6 +376,67 @@ class ProviderAdapter:
     ) -> AssistantTurn | None:
         raise NotImplementedError
 
+    def _settle_circuit_outcome(self, turn: AssistantTurn | None, call_context: str) -> None:
+        adp = _adapters_mod()
+        rec_success = getattr(adp, "record_success", record_success)
+        rec_failure = getattr(adp, "record_failure", record_failure)
+        if turn is not None:
+            _flag_inbound_turn_safety(turn, call_context)
+            rec_success(self.provider)
+            return
+        if quota_reason := _LAST_QUOTA_EXHAUSTED.get():
+            record_quota_exhausted(self.provider, quota_reason)
+        elif _LAST_NON_PROVIDER_FAILURE.get():
+            release_half_open_probe(self.provider)
+        else:
+            rec_failure(self.provider)
+
+    async def _preflight_send(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        system_prompt: str | None,
+        max_output_tokens: int | None,
+        call_context: str,
+    ) -> tuple[bool, str | None, list[dict[str, Any]], str, str]:
+        from .providers import (  # noqa: PLC0415
+            _enforce_local_only_policy,
+            _reserve_mission_spend_if_needed,
+        )
+
+        _enforce_local_only_policy(self.provider, call_context=call_context)
+        clean_system = system_prompt
+        if clean_system:
+            clean_system, sys_ok = _scrub_outbound_text(clean_system, call_context)
+            if not sys_ok:
+                return False, None, [], "", ""
+        clean_messages, msgs_ok = _sanitize_messages_for_outbound(messages, call_context)
+        if not msgs_ok:
+            return False, None, [], "", ""
+        serialized_prompt = json.dumps(clean_messages, default=str)
+        allowed, res_mid, res_id = await _reserve_mission_spend_if_needed(
+            self.provider,
+            self.model,
+            serialized_prompt,
+            max_output_tokens,
+            call_context,
+            system_prompt=clean_system,
+        )
+        if not allowed:
+            return False, None, [], "", ""
+        return True, clean_system, clean_messages, res_mid, res_id
+
+    @staticmethod
+    async def _release_spend_reservation(res_mid: str, res_id: str) -> None:
+        if not (res_mid and res_id):
+            return
+        try:
+            from ..llm_cost_ledger import release_mission_spend_reservation  # noqa: PLC0415
+
+            await release_mission_spend_reservation(res_mid, res_id)
+        except Exception:
+            LOGGER.warning("failed to release adapter spend reservation", exc_info=True)
+
     async def send(
         self,
         messages: list[dict[str, Any]],
@@ -328,68 +452,62 @@ class ProviderAdapter:
         call_context: str = "agent_harness",
     ) -> AssistantTurn | None:
         """Send a multi-turn conversation payload and return an ``AssistantTurn``."""
+        ok, clean_system, clean_messages, res_mid, res_id = await self._preflight_send(
+            messages,
+            system_prompt=system_prompt,
+            max_output_tokens=max_output_tokens,
+            call_context=call_context,
+        )
+        if not ok:
+            return None
+
         adp = _adapters_mod()
         circuit_open = getattr(adp, "is_circuit_open", is_circuit_open)
-        rec_success = getattr(adp, "record_success", record_success)
-        rec_failure = getattr(adp, "record_failure", record_failure)
         rec_telemetry = getattr(adp, "_record_turn_telemetry", _record_turn_telemetry)
 
         if circuit_open(self.provider):
-            LOGGER.warning(
-                "%s skipping provider — circuit breaker open",
-                call_context,
-            )
+            LOGGER.warning("%s skipping provider — circuit breaker open", call_context)
+            await self._release_spend_reservation(res_mid, res_id)
             return None
 
-        clean_system = system_prompt
-        if clean_system:
-            clean_system, sys_ok = _scrub_outbound_text(clean_system, call_context)
-            if not sys_ok:
-                return None
-
-        clean_messages, msgs_ok = _sanitize_messages_for_outbound(messages, call_context)
-        if not msgs_ok:
-            return None
-
+        _LAST_QUOTA_EXHAUSTED.set("")
+        _LAST_NON_PROVIDER_FAILURE.set("")
         t0 = time.monotonic()
         turn: AssistantTurn | None = None
+        settled = False
         try:
-            turn = await self._invoke(
-                clean_messages,
-                tools=list(tools or []),
-                native_tools=list(native_tools or []),
-                tool_choice=tool_choice,
-                max_output_tokens=max_output_tokens,
-                thinking=thinking,
-                response_schema=response_schema,
-                stream=stream,
-                system_prompt=clean_system,
-                call_context=call_context,
-            )
-        except Exception as exc:
-            LOGGER.warning(
-                "%s adapter invoke failed: %s",
-                call_context,
-                type(exc).__name__,
-            )
-            turn = None
+            try:
+                turn = await self._invoke(
+                    clean_messages,
+                    tools=list(tools or []),
+                    native_tools=list(native_tools or []),
+                    tool_choice=tool_choice,
+                    max_output_tokens=max_output_tokens,
+                    thinking=thinking,
+                    response_schema=response_schema,
+                    stream=stream,
+                    system_prompt=clean_system,
+                    call_context=call_context,
+                )
+            except Exception as exc:
+                LOGGER.warning("%s adapter invoke failed: %s", call_context, type(exc).__name__)
+                turn = None
 
-        elapsed = max(0.0, time.monotonic() - t0)
-        elapsed = max(0.0, time.monotonic() - t0)
-        if turn is not None:
-            _flag_inbound_turn_safety(turn, call_context)
-            rec_success(self.provider)
-        else:
-            rec_failure(self.provider)
-
-        rec_telemetry(
-            provider=self.provider,
-            model=self.model,
-            elapsed_seconds=elapsed,
-            turn=turn,
-            route=f"adapter:{self.provider}",
-        )
-        return turn
+            elapsed = max(0.0, time.monotonic() - t0)
+            self._settle_circuit_outcome(turn, call_context)
+            settled = True
+            rec_telemetry(
+                provider=self.provider,
+                model=self.model,
+                elapsed_seconds=elapsed,
+                turn=turn,
+                route=f"adapter:{self.provider}",
+            )
+            return turn
+        finally:
+            if not settled:
+                release_half_open_probe(self.provider)
+            await self._release_spend_reservation(res_mid, res_id)
 
     def build_assistant_message(self, turn: AssistantTurn) -> dict[str, Any]:
         """Convert an ``AssistantTurn`` into a replayable assistant history message."""

@@ -39,7 +39,11 @@ LLM_REQUEST_DURATION_SECONDS = (
 LLM_TOKENS_TOTAL = _get_metric("factory_llm_tokens_total") or Counter(
     "factory_llm_tokens_total",
     "Total LLM tokens used",
-    ("provider", "model", "token_type"),  # prompt | completion
+    (
+        "provider",
+        "model",
+        "token_type",
+    ),  # prompt | completion | thinking | cached_input | cache_write
 )
 
 LLM_ESTIMATED_COST_USD_TOTAL = (
@@ -50,6 +54,22 @@ LLM_ESTIMATED_COST_USD_TOTAL = (
         ("provider", "model"),
     )
 )
+
+LLM_COST_LEDGER_WRITE_FAILURES_TOTAL = (
+    _get_metric("factory_llm_cost_ledger_write_failures_total")
+    or Counter(
+        "factory_llm_cost_ledger_write_failures_total",
+        "Total failed LLM cost ledger persistence attempts",
+    )
+)
+
+
+def record_ledger_write_failure() -> None:
+    """Increment the cost-ledger persistence failure counter. Never raises."""
+    try:
+        LLM_COST_LEDGER_WRITE_FAILURES_TOTAL.inc()
+    except Exception:  # noqa: BLE001
+        LOGGER.warning("failed to increment cost ledger failure metric", exc_info=True)
 
 
 def record_llm_request(
@@ -82,24 +102,39 @@ def record_llm_usage(
     model: str,
     input_tokens: int,
     output_tokens: int,
+    thinking_tokens: int = 0,
+    cached_input_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> None:
-    """Record token counts and estimated cost for one LLM call. Never raises."""
+    """Record token counts and cache/thinking-aware estimated cost. Never raises."""
     try:
         prov = provider or "unknown"
         mod = model or "unknown"
-        if input_tokens:
-            LLM_TOKENS_TOTAL.labels(
-                provider=prov, model=mod, token_type="prompt"
-            ).inc(input_tokens)
-        if output_tokens:
-            LLM_TOKENS_TOTAL.labels(
-                provider=prov, model=mod, token_type="completion"
-            ).inc(output_tokens)
+        for token_type, count in (
+            ("prompt", input_tokens),
+            ("completion", output_tokens),
+            ("thinking", thinking_tokens),
+            ("cached_input", cached_input_tokens),
+            ("cache_write", cache_write_tokens),
+        ):
+            if count:
+                LLM_TOKENS_TOTAL.labels(
+                    provider=prov, model=mod, token_type=token_type
+                ).inc(int(count))
 
-        from ..llm_cost_ledger import _estimate_cost
+        from ..llm_cost_ledger import estimate_cost_with_cache_breakdown
 
-        cost, pricing_known = _estimate_cost(provider, model, input_tokens, output_tokens)
-        if pricing_known and cost:
-            LLM_ESTIMATED_COST_USD_TOTAL.labels(provider=prov, model=mod).inc(cost)
+        breakdown = estimate_cost_with_cache_breakdown(
+            provider,
+            model,
+            input_tokens,
+            output_tokens,
+            thinking_tokens=thinking_tokens,
+            cached_input_tokens=cached_input_tokens,
+            cache_write_tokens=cache_write_tokens,
+        )
+        cost = breakdown.get("cost_usd")
+        if breakdown.get("pricing_known") and cost:
+            LLM_ESTIMATED_COST_USD_TOTAL.labels(provider=prov, model=mod).inc(float(cost))
     except Exception:  # noqa: BLE001
         LOGGER.warning("failed to record llm usage metric", exc_info=True)
