@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { isAuthorizedVaultRequest } from "./auth";
+import { isAuthorizedVaultRequestAsync } from "./auth";
 import { parseJsonObject, readTrimmedString } from "../../lib/server/request-validation";
 import {
   deleteVaultSlot,
@@ -40,7 +40,7 @@ function vaultErrorResponse(
 }
 
 export async function GET(request: Request) {
-  if (!isAuthorizedVaultRequest(request)) {
+  if (!(await isAuthorizedVaultRequestAsync(request))) {
     return unauthorizedVaultResponse();
   }
   try {
@@ -51,7 +51,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isAuthorizedVaultRequest(request)) {
+  if (!(await isAuthorizedVaultRequestAsync(request))) {
     return unauthorizedVaultResponse();
   }
   try {
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  if (!isAuthorizedVaultRequest(request)) {
+  if (!(await isAuthorizedVaultRequestAsync(request))) {
     return unauthorizedVaultResponse();
   }
   try {
@@ -102,7 +102,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!isAuthorizedVaultRequest(request)) {
+  if (!(await isAuthorizedVaultRequestAsync(request))) {
     return unauthorizedVaultResponse();
   }
   try {

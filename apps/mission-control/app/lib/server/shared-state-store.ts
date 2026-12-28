@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import net from "node:net";
 import tls from "node:tls";
 
@@ -5,6 +6,13 @@ const DEFAULT_REDIS_PORT = 6379;
 const REDIS_SOCKET_TIMEOUT_MS = 1_500;
 const MAX_MEMORY_KEYS = 10_000;
 const PROD_FALLBACK_WARN_INTERVAL_MS = 60_000;
+
+const INCR_WINDOW_LUA = [
+  "local count = redis.call('INCR', KEYS[1])",
+  "if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end",
+  "local ttl = redis.call('TTL', KEYS[1])",
+  "return {count, ttl}",
+].join("\n");
 
 export type SharedStateBackend = "redis" | "memory";
 
@@ -22,7 +30,49 @@ type ParsedRedisConfig = {
   username: string | null;
   password: string | null;
   db: number;
+  caCert: string | null;
 };
+
+const cachedCaCertByPath = new Map<string, string>();
+
+function loadConfiguredRedisCaCert(): string | null {
+  const raw =
+    process.env.REDIS_CA_CERT?.trim() ||
+    process.env.REDIS_TLS_CA_CERT?.trim() ||
+    "";
+  if (!raw) {
+    return null;
+  }
+  if (raw.includes("-----BEGIN CERTIFICATE-----")) {
+    return raw;
+  }
+  const cached = cachedCaCertByPath.get(raw);
+  if (cached !== undefined) {
+    return cached;
+  }
+  try {
+    const content = fs.readFileSync(/* turbopackIgnore: true */ raw, "utf8");
+    if (content.trim().length > 0) {
+      cachedCaCertByPath.set(raw, content);
+      return content;
+    }
+  } catch {
+    // Fall through — TLS will either verify against system CAs or fail and degrade.
+  }
+  return null;
+}
+
+function redisConfigKey(config: ParsedRedisConfig): string {
+  return [
+    config.useTls ? "rediss" : "redis",
+    config.username ?? "",
+    config.password ?? "",
+    config.host,
+    String(config.port),
+    String(config.db),
+    config.caCert ? String(config.caCert.length) : "0",
+  ].join("|");
+}
 
 type MemoryEntry = {
   value: string;
@@ -98,6 +148,7 @@ function parseRedisConfig(rawUrl: string): ParsedRedisConfig | null {
     username,
     password,
     db,
+    caCert: parsed.protocol === "rediss:" ? loadConfiguredRedisCaCert() : null,
   };
 }
 
@@ -162,7 +213,7 @@ function parseRespValue(buffer: Buffer, offset = 0): RespParseResult {
     return { complete: true, value: line, bytesConsumed: nextOffset - offset };
   }
   if (prefix === "-") {
-    throw new RespProtocolError("Redis server returned an error response.");
+    throw new RespProtocolError(line || "Redis server returned an error response.");
   }
   if (prefix === ":") {
     const parsedInt = Number.parseInt(line, 10);
@@ -225,12 +276,16 @@ class RedisConnection {
           host: config.host,
           port: config.port,
           servername: config.host,
+          ...(config.caCert ? { ca: config.caCert } : {}),
         })
       : net.createConnection({
           host: config.host,
           port: config.port,
         });
     this.socket.setTimeout(REDIS_SOCKET_TIMEOUT_MS);
+    if (typeof this.socket.unref === "function") {
+      this.socket.unref();
+    }
     this.socket.on("data", (chunk: Buffer | string) => {
       const chunkBuf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       this.buffer = this.buffer.length === 0 ? chunkBuf : Buffer.concat([this.buffer, chunkBuf]);
@@ -249,6 +304,10 @@ class RedisConnection {
     });
   }
 
+  isHealthy(): boolean {
+    return !this.closed && this.fatalError === null && !this.socket.destroyed;
+  }
+
   private flushPending(): void {
     if (!this.pending) {
       return;
@@ -257,7 +316,20 @@ class RedisConnection {
     try {
       parsed = parseRespValue(this.buffer, 0);
     } catch (err) {
-      this.fail(err instanceof Error ? err : new RespProtocolError("RESP2 parse failed."));
+      const respErr = err instanceof Error ? err : new RespProtocolError("RESP2 parse failed.");
+      // RESP error replies ("-ERR ...") leave the stream framed cleanly; reject
+      // the single pending command without destroying the pooled connection.
+      if (respErr instanceof RespProtocolError && this.buffer.length > 0 && this.buffer[0] === 0x2d) {
+        const lineEnd = this.buffer.indexOf("\r\n");
+        if (lineEnd !== -1) {
+          this.buffer = this.buffer.subarray(lineEnd + 2);
+          const waiter = this.pending;
+          this.pending = null;
+          waiter.reject(respErr);
+          return;
+        }
+      }
+      this.fail(respErr);
       return;
     }
     if (!parsed.complete) {
@@ -282,8 +354,8 @@ class RedisConnection {
   }
 
   send(args: readonly string[]): Promise<RespValue> {
-    if (this.fatalError) {
-      return Promise.reject(this.fatalError);
+    if (this.fatalError || this.closed || this.socket.destroyed) {
+      return Promise.reject(this.fatalError ?? new Error("redis_connection_closed"));
     }
     return new Promise<RespValue>((resolve, reject) => {
       this.pending = { resolve, reject };
@@ -304,25 +376,86 @@ class RedisConnection {
   }
 }
 
+type PooledRedisClient = {
+  key: string;
+  conn: RedisConnection;
+  authenticated: boolean;
+  queue: Promise<unknown>;
+};
+
+let pooledRedisClient: PooledRedisClient | null = null;
+
+function destroyPooledRedisClient(): void {
+  if (!pooledRedisClient) {
+    return;
+  }
+  const current = pooledRedisClient;
+  pooledRedisClient = null;
+  current.conn.close();
+}
+
+async function ensurePooledConnection(config: ParsedRedisConfig): Promise<PooledRedisClient> {
+  const key = redisConfigKey(config);
+  if (pooledRedisClient && pooledRedisClient.key === key && pooledRedisClient.conn.isHealthy()) {
+    return pooledRedisClient;
+  }
+  destroyPooledRedisClient();
+  const client: PooledRedisClient = {
+    key,
+    conn: new RedisConnection(config),
+    authenticated: false,
+    queue: Promise.resolve(),
+  };
+  pooledRedisClient = client;
+  return client;
+}
+
 async function withRedis<T>(
   config: ParsedRedisConfig,
   operation: (conn: RedisConnection) => Promise<T>,
 ): Promise<T> {
-  const conn = new RedisConnection(config);
-  try {
-    if (config.password !== null) {
-      if (config.username !== null) {
-        await conn.send(["AUTH", config.username, config.password]);
-      } else {
-        await conn.send(["AUTH", config.password]);
+  const runOnce = async (): Promise<T> => {
+    const client = await ensurePooledConnection(config);
+    const task = client.queue.then(async () => {
+      if (!client.conn.isHealthy()) {
+        throw new Error("redis_connection_closed");
       }
+      if (!client.authenticated) {
+        if (config.password !== null) {
+          if (config.username !== null) {
+            await client.conn.send(["AUTH", config.username, config.password]);
+          } else {
+            await client.conn.send(["AUTH", config.password]);
+          }
+        }
+        if (config.db > 0) {
+          await client.conn.send(["SELECT", String(config.db)]);
+        }
+        client.authenticated = true;
+      }
+      return operation(client.conn);
+    });
+    client.queue = task.catch(() => undefined);
+    return task;
+  };
+
+  try {
+    return await runOnce();
+  } catch (error) {
+    // If a stale pooled socket closed between commands, reconnect once cleanly.
+    const isSocketReset =
+      error instanceof Error &&
+      !(error instanceof RespProtocolError) &&
+      (error.message === "redis_connection_closed" ||
+        ("code" in error && (error as { code?: string }).code === "EPIPE"));
+    if (isSocketReset) {
+      destroyPooledRedisClient();
+      return runOnce();
     }
-    if (config.db > 0) {
-      await conn.send(["SELECT", String(config.db)]);
+    if (!(error instanceof RespProtocolError)) {
+      destroyPooledRedisClient();
     }
-    return await operation(conn);
-  } finally {
-    conn.close();
+    throw error;
   }
 }
 
@@ -408,6 +541,32 @@ export function getSharedStateMode(): SharedStateBackend {
   return isSharedRedisConfigured() ? "redis" : "memory";
 }
 
+function memorySetNxEx(
+  key: string,
+  value: string,
+  ttlSec: number,
+  nowMs = Date.now(),
+): boolean {
+  const existing = memoryStore.get(key);
+  if (existing && existing.expiresAtMs > nowMs) {
+    return false;
+  }
+  memorySetEx(key, value, ttlSec, nowMs);
+  return true;
+}
+
+function isEvalUnsupportedError(error: unknown): boolean {
+  if (!(error instanceof RespProtocolError)) {
+    return false;
+  }
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes("unsupported command") ||
+    msg.includes("unknown command") ||
+    msg.includes("noscript")
+  );
+}
+
 export async function incrWindowCounter(
   key: string,
   windowSec: number,
@@ -421,6 +580,41 @@ export async function incrWindowCounter(
   }
   try {
     return await withRedis(config, async (conn) => {
+      try {
+        const evalReply = await conn.send([
+          "EVAL",
+          INCR_WINDOW_LUA,
+          "1",
+          key,
+          String(safeWindowSec),
+        ]);
+        if (Array.isArray(evalReply) && evalReply.length >= 2) {
+          const count =
+            typeof evalReply[0] === "number"
+              ? evalReply[0]
+              : Number.parseInt(String(evalReply[0]), 10);
+          const ttlRaw =
+            typeof evalReply[1] === "number"
+              ? evalReply[1]
+              : Number.parseInt(String(evalReply[1]), 10);
+          if (!Number.isFinite(count) || count < 1) {
+            throw new RespProtocolError("Unexpected EVAL INCR response.");
+          }
+          const retryAfterSec =
+            Number.isFinite(ttlRaw) && ttlRaw > 0 ? ttlRaw : safeWindowSec;
+          return {
+            count,
+            limited: count > safeMaxLimit,
+            retryAfterSec,
+            backend: "redis" as const,
+          };
+        }
+      } catch (evalErr) {
+        if (!isEvalUnsupportedError(evalErr)) {
+          throw evalErr;
+        }
+      }
+
       const incrReply = await conn.send(["INCR", key]);
       const count = typeof incrReply === "number" ? incrReply : Number.parseInt(String(incrReply), 10);
       if (!Number.isFinite(count) || count < 1) {
@@ -450,6 +644,26 @@ export async function incrWindowCounter(
   } catch (err) {
     logProdFallbackWarning(sanitizeErrorReason(err));
     return memoryIncrWindow(key, safeWindowSec, safeMaxLimit);
+  }
+}
+
+export async function setNxExKey(key: string, value: string, ttlSec: number): Promise<boolean> {
+  const safeTtlSec = Math.floor(ttlSec);
+  if (!key || !Number.isFinite(safeTtlSec) || safeTtlSec <= 0) {
+    return false;
+  }
+  const config = parseRedisConfig(getRawRedisUrl());
+  if (!config) {
+    return memorySetNxEx(key, value, safeTtlSec);
+  }
+  try {
+    return await withRedis(config, async (conn) => {
+      const reply = await conn.send(["SET", key, value, "EX", String(safeTtlSec), "NX"]);
+      return reply === "OK";
+    });
+  } catch (err) {
+    logProdFallbackWarning(sanitizeErrorReason(err));
+    return memorySetNxEx(key, value, safeTtlSec);
   }
 }
 
@@ -513,6 +727,8 @@ export async function deleteKey(key: string): Promise<void> {
 }
 
 export function clearLocalSharedStateForTest(): void {
+  destroyPooledRedisClient();
+  cachedCaCertByPath.clear();
   memoryStore.clear();
   lastMemoryPruneMs = -1;
   lastProdFallbackWarnMs = 0;

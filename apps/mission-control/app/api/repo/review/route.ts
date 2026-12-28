@@ -1,4 +1,4 @@
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { badRequest, formString, isUploadedArchive } from "../upload";
 import {
   handleFormDataWorkspaceReview,
@@ -9,7 +9,7 @@ import { handleZipArchiveReview } from "./zip-review";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

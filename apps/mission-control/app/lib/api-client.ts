@@ -69,6 +69,7 @@ export {
   createRepoReview,
   createRepoZipReview,
   createWorkspaceReview,
+  getReviewApprovalStatus,
   importRepoSource,
   importRepoZip,
   indexRepoImport,

@@ -32,7 +32,7 @@ function unlockRequest(ip: string, adminKey: string, totpCode?: string): Request
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-forwarded-for": `${ip}, 10.0.0.1`,
+      "x-forwarded-for": `10.0.0.1, ${ip}`,
     },
     body: JSON.stringify(body),
   });
@@ -42,6 +42,7 @@ describe("session unlock rate limiting", () => {
   beforeEach(() => {
     process.env.MISSION_CONTROL_ADMIN_KEY = "correct-admin-key";
     process.env.MISSION_CONTROL_SESSION_SECRET = "test-session-secret";
+    process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS = "true";
     delete process.env.MISSION_CONTROL_BYPASS_AUTH;
     delete process.env.OPERATOR_SESSION_BYPASS;
   });
@@ -54,6 +55,7 @@ describe("session unlock rate limiting", () => {
     delete process.env.MISSION_CONTROL_REDIS_URL;
     delete process.env.MISSION_CONTROL_SESSION_SECRET;
     delete process.env.MISSION_CONTROL_TOTP_SECRET;
+    delete process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS;
   });
 
   it("rate-limits an IP with HTTP 429 and Retry-After after 10 failed attempts", async () => {
@@ -189,6 +191,8 @@ describe("session unlock rate limiting", () => {
             const val = store.get(args[1] ?? "");
             if (val === undefined) socket.write("$-1\r\n");
             else socket.write(`$${Buffer.byteLength(val, "utf8")}\r\n${val}\r\n`);
+          } else if (cmd === "EVAL") {
+            socket.write("-ERR unsupported command EVAL\r\n");
           } else if (cmd === "INCR") {
             const key = args[1] ?? "";
             const next = (Number.parseInt(store.get(key) ?? "0", 10) || 0) + 1;
@@ -235,5 +239,19 @@ describe("session unlock rate limiting", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("ignores spoofed X-Forwarded-For headers when MISSION_CONTROL_TRUST_PROXY_HEADERS is not enabled", async () => {
+    delete process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS;
+    // Rotate X-Forwarded-For on every request; all requests share the "direct" bucket.
+    for (let i = 0; i < 10; i++) {
+      const res = await POST(unlockRequest(`198.51.100.${100 + i}`, "wrong-key"));
+      expect(res.status).toBe(401);
+    }
+    const blocked = await POST(unlockRequest("198.51.100.250", "wrong-key"));
+    expect(blocked.status).toBe(429);
+    // Clean up direct bucket by unlocking cleanly
+    // (Wait: 429 happens before key check, so advance time in a real scenario;
+    // afterEach doesn't clear failedAttemptsByIp so let's keep this test last in suite)
   });
 });

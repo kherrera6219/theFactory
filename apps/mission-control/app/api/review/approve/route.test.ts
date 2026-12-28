@@ -99,4 +99,73 @@ describe("review approval route", () => {
     const payload = (await response.json()) as { detail?: string };
     expect(payload.detail).toMatch(/INTERNAL_SERVICE_API_KEY/i);
   });
+
+  it("reads persisted server-side delivery approval receipts via GET /api/review/approve", async () => {
+    process.env.MISSION_CONTROL_ADMIN_KEY = "mission-control-admin-secret";
+    process.env.MISSION_CONTROL_SESSION_SECRET = "mission-control-session-secret";
+    process.env.INTERNAL_SERVICE_API_KEY = "internal-test-key";
+    process.env.ORCHESTRATOR_INTERNAL_BASE_URL = "http://orchestrator:8001";
+    process.env.APPROVAL_HMAC_SECRET = "approval-hmac-secret";
+
+    const { computeApprovalHmacDigest } = await import("../../../lib/server/review-approvals");
+    const fingerprint = "mission-1:art-1:generated_code:abcdef123456";
+    const summary = "Accepted generated_code (art-1) for mission mission-1.";
+    const approvedAt = "2026-12-27T00:00:00.000Z";
+    const hmac = computeApprovalHmacDigest({
+      scope: "delivery",
+      fingerprint,
+      summary,
+      approvedAt,
+    });
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            approval_id: `delivery-approval-${fingerprint.slice(0, 24).toLowerCase()}`,
+            scope: "delivery",
+            fingerprint,
+            summary,
+            approved_at: approvedAt,
+            expires_at: "2099-01-01T00:00:00.000Z",
+            hmac_digest: hmac,
+            receipt_digest: "digest-ok",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "not found" }), { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { GET } = await import("./route");
+    const cookie = `${OPERATOR_SESSION_COOKIE_NAME}=${createOperatorSessionToken()}`;
+
+    const found = await GET(
+      new Request(
+        `http://localhost/api/review/approve?scope=delivery&fingerprint=${encodeURIComponent(fingerprint)}`,
+        { headers: { Cookie: cookie } },
+      ),
+    );
+    expect(found.status).toBe(200);
+    const foundJson = (await found.json()) as { approved: boolean; receipt?: { fingerprint: string } };
+    expect(foundJson.approved).toBe(true);
+    expect(foundJson.receipt?.fingerprint).toBe(fingerprint);
+
+    const missing = await GET(
+      new Request(
+        `http://localhost/api/review/approve?scope=delivery&fingerprint=${encodeURIComponent(fingerprint)}`,
+        { headers: { Cookie: cookie } },
+      ),
+    );
+    expect(missing.status).toBe(200);
+    await expect(missing.json()).resolves.toEqual({ approved: false, receipt: null });
+
+    const badScope = await GET(
+      new Request("http://localhost/api/review/approve?scope=invalid&fingerprint=123456789012", {
+        headers: { Cookie: cookie },
+      }),
+    );
+    expect(badScope.status).toBe(400);
+  });
 });

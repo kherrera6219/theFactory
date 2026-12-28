@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import {
   canOpenLocalWindowsShell,
   folderExists,
@@ -14,7 +14,7 @@ import {
 
 export const runtime = "nodejs";
 export async function POST(request: NextRequest) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

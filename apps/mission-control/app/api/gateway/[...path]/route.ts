@@ -1,6 +1,20 @@
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import { isUpstreamTimeoutError } from "../../../lib/server/upstream-fetch";
 import { getMissionVaultContext, getVaultSecret } from "../../../lib/server/vault";
+
+function isLocalDevKeySelfHealAllowed(): boolean {
+  const env = process.env.ENVIRONMENT?.trim().toLowerCase();
+  const appEnv = process.env.APP_ENV?.trim().toLowerCase();
+  const factoryEnv = process.env.FACTORY_ENV?.trim().toLowerCase();
+  const runtimeEnv = process.env.NEXT_PUBLIC_RUNTIME_ENV?.trim().toLowerCase();
+  return (
+    process.env.NODE_ENV !== "production" &&
+    env !== "production" &&
+    appEnv !== "production" &&
+    factoryEnv !== "production" &&
+    runtimeEnv !== "production"
+  );
+}
 
 const DEFAULT_GATEWAY_BASE = "http://127.0.0.1:8100";
 const gatewayBase = (process.env.MISSION_API_BASE_URL ?? DEFAULT_GATEWAY_BASE).trim();
@@ -57,7 +71,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   // any caller able to reach this Next.js server could create/list/modify
   // missions with no Mission Control session, since the route injects the
   // operator/internal API key itself regardless of caller identity.
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }
@@ -162,30 +176,24 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       signal: buildUpstreamSignal(),
     });
 
-    // Self-heal: if the gateway rejected a stale operator key from the local
-    // vault (401/403), retry once with the internal service key, which is always
-    // valid in local mode. Prevents a leftover OPERATOR-API-KEY from silently
-    // breaking the operations/databases views after backend keys rotate.
+    // Self-heal strictly on HTTP 401 (never 403 Forbidden!) in explicit
+    // non-production local-dev mode so an operator-role 403 is NEVER escalated
+    // to INTERNAL_SERVICE_API_KEY or ORCHESTRATOR_ADMIN_API_KEY.
     if (
       injectedStaleableOperatorKey &&
-      (upstream.status === 401 || upstream.status === 403) &&
-      (INTERNAL_SERVICE_API_KEY || (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim())
+      upstream.status === 401 &&
+      isLocalDevKeySelfHealAllowed() &&
+      INTERNAL_SERVICE_API_KEY
     ) {
       const retryHeaders = new Headers(headers);
-      const isAdminRoute = Array.isArray(path) && path[0] === "v1" && path[1] === "maintenance";
-      const adminApiKey = (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim();
-      const fallbackKey =
-        isAdminRoute && adminApiKey ? adminApiKey : INTERNAL_SERVICE_API_KEY;
-      if (fallbackKey) {
-        retryHeaders.set("x-api-key", fallbackKey);
-        upstream = await fetch(resolvedUrl, {
-          method,
-          headers: retryHeaders,
-          body: requestBody,
-          cache: "no-store",
-          signal: buildUpstreamSignal(),
-        });
-      }
+      retryHeaders.set("x-api-key", INTERNAL_SERVICE_API_KEY);
+      upstream = await fetch(resolvedUrl, {
+        method,
+        headers: retryHeaders,
+        body: requestBody,
+        cache: "no-store",
+        signal: buildUpstreamSignal(),
+      });
     }
 
     // Forward the upstream response verbatim, preserving its HTTP status code

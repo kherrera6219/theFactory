@@ -55,12 +55,31 @@ export {
 
 let memoryFallbackWarned = false;
 
+function isProductionVaultRuntime(): boolean {
+  const environment = process.env.ENVIRONMENT?.trim().toLowerCase();
+  const appEnv = process.env.APP_ENV?.trim().toLowerCase();
+  const factoryEnv = process.env.FACTORY_ENV?.trim().toLowerCase();
+  const runtimeEnv = process.env.NEXT_PUBLIC_RUNTIME_ENV?.trim().toLowerCase();
+  return (
+    process.env.NODE_ENV === "production" ||
+    environment === "production" ||
+    appEnv === "production" ||
+    factoryEnv === "production" ||
+    runtimeEnv === "production"
+  );
+}
+
 function getVaultBackend(): VaultBackend {
   if (hasHashicorpVaultConfig()) {
     return "hashicorp-vault";
   }
   if (isValidEncryptionKey(VAULT_ENCRYPTION_KEY)) {
     return "local-encrypted";
+  }
+  if (isProductionVaultRuntime()) {
+    throw new VaultUnavailableError(
+      "Mission Control vault cannot degrade to volatile in-memory storage in production. Configure HashiCorp Vault or a 64-hex MISSION_CONTROL_ADMIN_KEY.",
+    );
   }
   if (!memoryFallbackWarned && process.env.NODE_ENV !== "test" && !process.env.VITEST) {
     memoryFallbackWarned = true;

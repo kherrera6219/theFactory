@@ -23,12 +23,14 @@ describe("POST /api/security/csp-report", () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS = "true";
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     warnSpy.mockRestore();
+    delete process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS;
   });
 
   it("accepts legacy application/csp-report, strips query/fragment, and returns 204", async () => {
@@ -188,5 +190,26 @@ describe("POST /api/security/csp-report", () => {
       makeCspRequest(JSON.stringify({ "csp-report": { "blocked-uri": "self" } }), { ip }),
     );
     expect(afterWindow.status).toBe(204);
+  });
+
+  it("ignores spoofed X-Forwarded-For headers when MISSION_CONTROL_TRUST_PROXY_HEADERS is unset", async () => {
+    delete process.env.MISSION_CONTROL_TRUST_PROXY_HEADERS;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T04:00:00.000Z"));
+
+    for (let i = 0; i < 60; i++) {
+      const res = await POST(
+        makeCspRequest(JSON.stringify({ "csp-report": { "blocked-uri": "self" } }), {
+          ip: `203.0.113.${i + 1}`,
+        }),
+      );
+      expect(res.status).toBe(204);
+    }
+    const blocked = await POST(
+      makeCspRequest(JSON.stringify({ "csp-report": { "blocked-uri": "self" } }), {
+        ip: "198.51.100.222",
+      }),
+    );
+    expect(blocked.status).toBe(429);
   });
 });

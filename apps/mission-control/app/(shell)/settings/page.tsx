@@ -7,9 +7,12 @@ import {
   electronGenerateDiagnostics,
 } from "../../lib/electron-bridge";
 
+import { ErrorRecoveryCard } from "../../components/error-recovery-card";
+import { useLocale } from "../../components/locale-provider";
 import { OperatorUnlockForm } from "../../components/operator-unlock-form";
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
+import { SkeletonLoader } from "../../components/skeleton-loader";
 import { SystemMessage } from "../../components/status";
 import {
   createDiagnosticBundle,
@@ -56,6 +59,7 @@ function isOfflineOrTimeoutError(reason: unknown): boolean {
 }
 
 export default function SettingsPage() {
+  const { t } = useLocale();
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState<string | null>(null);
   const [maintenanceError, setMaintenanceError] = useState<string | null>(null);
@@ -420,7 +424,7 @@ export default function SettingsPage() {
     slotOperation.current++;
     const row = rows.find((candidate) => candidate.slotId === slotId);
     setSelectedSlotId(slotId);
-    setSelectedModel(modelOptionFor(row?.model).model);
+    setSelectedModel(modelOptionFor(row?.model, row?.provider).model);
     setSlotMessage(null);
     setSlotError(null);
     setSlotSecretInput("");
@@ -436,9 +440,9 @@ export default function SettingsPage() {
     <div className="page shell-page">
       <PageHeader
         compact
-        eyebrow="Settings"
-        title="Local Runtime and Integrations"
-        description="Configure API endpoints, execution limits, and local integration credentials for enterprise operations."
+        eyebrow={t("settings.eyebrow")}
+        title={t("settings.title")}
+        description={t("settings.description")}
       />
 
       {orchestratorOffline && (
@@ -448,9 +452,18 @@ export default function SettingsPage() {
       )}
 
       {integrationsError && (
-        <SystemMessage tone="critical" title="Unable to load live runtime data">
-          {integrationsError}
-        </SystemMessage>
+        <ErrorRecoveryCard
+          headingLevel="h2"
+          title={t("settings.integrationsUnavailable")}
+          message={integrationsError}
+          whatYouCanDo="Check that the local runtime gateway is running and retry loading integration status."
+          onRetry={() => void loadVaultAndAgents()}
+          retryLabel={t("common.retry")}
+        />
+      )}
+
+      {!vaultLoaded && (
+        <SkeletonLoader variant="panel" lines={3} label={t("settings.loadingVault")} />
       )}
 
       <OperatorUnlockForm />

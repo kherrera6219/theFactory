@@ -5,7 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 
 import { ErrorBoundary } from "../../../components/error-boundary";
+import { useLocale } from "../../../components/locale-provider";
 import { PageHeader } from "../../../components/page-header";
+import { SkeletonLoader } from "../../../components/skeleton-loader";
 import { completionBlockReason, missionDisplayState } from "../../../lib/mission-status";
 import { MissionDetailTabs } from "./components/MissionDetailTabs";
 import { MissionHeaderTitle } from "./components/MissionHeaderTitle";
@@ -17,6 +19,7 @@ import { useMissionDetailStream } from "./hooks/useMissionDetailStream";
 import { MissionProgressPanel } from "./panels";
 
 function MissionDetailPageContent() {
+  const { t } = useLocale();
   const searchParams = useSearchParams();
   const missionId = searchParams.get("id") ?? "";
   const stayOnDetail = searchParams.get("stay") === "1";
@@ -95,7 +98,7 @@ function MissionDetailPageContent() {
   return (
     <div className="page shell-page">
       <PageHeader
-        eyebrow="Mission Detail"
+        eyebrow={t("missionDetail.eyebrow")}
         title={
           mission ? (
             <MissionHeaderTitle
@@ -110,7 +113,7 @@ function MissionDetailPageContent() {
               saveName={saveName}
             />
           ) : (
-            "Mission Detail"
+            t("missionDetail.title")
           )
         }
         description={
@@ -121,19 +124,19 @@ function MissionDetailPageContent() {
                   ? `Blocked by ${block.gate.toLowerCase()}: ${block.reason}`
                   : `Status ${missionDisplayState(mission)}. Phases, agents, artifacts, and events for this mission.`;
               })()
-            : "Loading mission diagnostics."
+            : t("missionDetail.loading")
         }
         actions={
           <div className="inline-actions">
             <Link href="/missions" className="secondary-button shell-link-button">
-              Back to Missions
+              {t("missionDetail.backToMissions")}
             </Link>
             {mission && (
               <Link
                 href={`/chat?continueMissionId=${encodeURIComponent(mission.mission_id)}`}
                 className="secondary-button shell-link-button"
               >
-                Continue with PM
+                {t("missionDetail.continueWithPm")}
               </Link>
             )}
             <button
@@ -144,7 +147,7 @@ function MissionDetailPageContent() {
               onClick={() => void loadDetails({ manual: true })}
               title="Refresh mission status, file progress, and token spend now"
             >
-              {refreshing ? "Refreshing…" : "Refresh"}
+              {refreshing ? t("missionDetail.refreshing") : t("missionDetail.refresh")}
             </button>
             {/* A finished mission has nothing to pause or cancel: show its state
                 instead of disabled controls that still looked clickable. */}
@@ -156,14 +159,14 @@ function MissionDetailPageContent() {
                   title="Toggle live refresh without affecting backend execution"
                   onClick={pauseMonitor}
                 >
-                  {pausedMonitor ? "Resume Monitor" : "Pause Monitor"}
+                  {pausedMonitor ? t("missionDetail.resumeMonitor") : t("missionDetail.pauseMonitor")}
                 </button>
                 <button
                   type="button"
                   className="danger-button"
                   onClick={() => void cancelMission()}
                 >
-                  Cancel Mission
+                  {t("missionDetail.cancelMission")}
                 </button>
               </>
             )}
@@ -183,7 +186,12 @@ function MissionDetailPageContent() {
         qcResolution={qcResolution}
         resolvingQc={resolvingQc}
         triggerAutoQcRepair={triggerAutoQcRepair}
+        onRetryLoad={() => void loadDetails({ manual: true })}
       />
+
+      {loading && !mission && !error ? (
+        <SkeletonLoader variant="panel" lines={4} label={t("missionDetail.loading")} />
+      ) : null}
 
       <ErrorBoundary>
         <MissionProgressPanel
@@ -250,8 +258,8 @@ export default function MissionDetailPage() {
   return (
     <Suspense
       fallback={
-        <div className="panel-loading-state">
-          <p>Loading mission details...</p>
+        <div className="page shell-page">
+          <SkeletonLoader variant="panel" lines={4} label="Loading mission details..." />
         </div>
       }
     >

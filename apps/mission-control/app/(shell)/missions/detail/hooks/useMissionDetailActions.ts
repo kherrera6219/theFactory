@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import { useConfirm } from "../../../../components/dialog-provider";
 import {
@@ -20,23 +19,19 @@ import type { MissionRecord } from "../../../../lib/types";
 
 export interface UseMissionDetailActionsParams {
   missionId: string;
-  stayOnDetail: boolean;
+  stayOnDetail?: boolean;
   mission: MissionRecord | null;
   setMission: React.Dispatch<React.SetStateAction<MissionRecord | null>>;
   loadDetails: (opts?: { manual?: boolean }) => Promise<void>;
 }
 
 export function useMissionDetailActions({
-  missionId,
-  stayOnDetail,
   mission,
   setMission,
   loadDetails,
 }: UseMissionDetailActionsParams) {
-  const router = useRouter();
   const confirm = useConfirm();
   const mountedRef = useRef(true);
-  const wasBlockedRef = useRef<boolean | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   const [actionError, setActionError] = useState<string | null>(null);
@@ -67,48 +62,6 @@ export function useMissionDetailActions({
     [mission],
   );
   const qcResolution = useMemo(() => getQcBlockerResolution(mission), [mission]);
-
-  useEffect(() => {
-    wasBlockedRef.current = null;
-  }, [missionId]);
-
-  useEffect(() => {
-    if (!mission || stayOnDetail || !qcResolution || !qcResolution.needsUserInput) {
-      if (mission) {
-        wasBlockedRef.current = Boolean(blockInfo);
-      }
-      return;
-    }
-    const prevBlocked = wasBlockedRef.current;
-    wasBlockedRef.current = true;
-    // Redirect automatically to PM Chat when an operator is watching a live mission
-    // transition into a QC block requiring input (or just landed on a freshly blocked one).
-    if (prevBlocked === true) {
-      return;
-    }
-    if (typeof window !== "undefined") {
-      const markerKey = `qc-chat-redirect:${mission.mission_id}:${qcResolution.generatedAt ?? qcResolution.diagnosisSummary.slice(0, 48)}`;
-      let alreadyRedirected = false;
-      try {
-        alreadyRedirected = Boolean(window.sessionStorage.getItem(markerKey));
-      } catch {
-        alreadyRedirected = false;
-      }
-      if (alreadyRedirected) {
-        return;
-      }
-      if (prevBlocked === false || mission.metadata?.qc_blocker_resolution) {
-        try {
-          window.sessionStorage.setItem(markerKey, "1");
-        } catch {
-          // Storage unavailable (private mode/quota); still navigate to chat.
-        }
-        router.push(
-          `/chat?resolveBlockedMissionId=${encodeURIComponent(mission.mission_id)}`,
-        );
-      }
-    }
-  }, [blockInfo, mission, qcResolution, router, stayOnDetail]);
 
   const triggerAutoQcRepair = useCallback(async () => {
     if (!mission || resolvingQc) return;

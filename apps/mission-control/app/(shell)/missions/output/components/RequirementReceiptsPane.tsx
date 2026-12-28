@@ -3,6 +3,8 @@
 import React from 'react';
 import Link from 'next/link';
 
+import { useLocale } from '../../../../components/locale-provider';
+import { SkeletonLoader } from '../../../../components/skeleton-loader';
 import {
   buildRequirementReceipts,
   extractGapAndSweepSummary,
@@ -155,6 +157,7 @@ export function RequirementReceiptsPane({
   chainTrace,
   loading = false,
 }: RequirementReceiptsPaneProps) {
+  const { t } = useLocale();
   const receipts = buildRequirementReceipts(mission, chainTrace);
   const experience = extractVisualAudioSummary(mission);
   const governance = extractGovernanceSummary(mission);
@@ -162,16 +165,18 @@ export function RequirementReceiptsPane({
 
   if (loading && !mission && !chainTrace) {
     return (
-      <section aria-label="Requirement receipts" data-testid="requirement-receipts-pane" className="receipts-pane">
-        <div className="receipts-pane-header">Requirement Receipts</div>
-        <p className="receipts-empty--padded">Loading requirement receipts...</p>
+      <section aria-label={t('output.receiptsTitle')} data-testid="requirement-receipts-pane" className="receipts-pane">
+        <div className="receipts-pane-header">{t('output.receiptsTitle')}</div>
+        <div className="receipts-pane-body">
+          <SkeletonLoader variant="list" lines={3} label={t('output.receiptsLoading')} />
+        </div>
       </section>
     );
   }
 
   return (
-    <section aria-label="Requirement receipts" data-testid="requirement-receipts-pane" className="receipts-pane">
-      <div className="receipts-pane-header">Requirement Receipts</div>
+    <section aria-label={t('output.receiptsTitle')} data-testid="requirement-receipts-pane" className="receipts-pane">
+      <div className="receipts-pane-header">{t('output.receiptsTitle')}</div>
       <div className="receipts-pane-body">
         <div className="receipts-chip-row">
           <span className={`receipts-chip ${TONE_CLASS[receipts.gates.runtimeQc.tone]}`}>

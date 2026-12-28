@@ -61,11 +61,35 @@ function logsDir(): string {
   return dir;
 }
 
+const MAX_LOG_BYTES = 10 * 1024 * 1024;
+const MAX_LOG_BACKUPS = 3;
+
+function rotateLogFileIfNeeded(logFilePath: string): void {
+  try {
+    if (!fs.existsSync(logFilePath)) return;
+    const stats = fs.statSync(logFilePath);
+    if (stats.size < MAX_LOG_BYTES) return;
+    for (let idx = MAX_LOG_BACKUPS; idx >= 1; idx -= 1) {
+      const src = idx === 1 ? logFilePath : `${logFilePath}.${idx - 1}`;
+      const dst = `${logFilePath}.${idx}`;
+      if (!fs.existsSync(src)) continue;
+      if (idx === MAX_LOG_BACKUPS && fs.existsSync(dst)) {
+        fs.rmSync(dst, { force: true });
+      }
+      fs.renameSync(src, dst);
+    }
+  } catch {
+    // Best-effort log rotation; never fail startup or runtime logging.
+  }
+}
+
 function logLine(line: string): void {
   const stamped = `${new Date().toISOString()} ${line}`;
   console.log(stamped);
   try {
-    fs.appendFileSync(path.join(logsDir(), "factory.log"), stamped + "\n", "utf-8");
+    const logPath = path.join(logsDir(), "factory.log");
+    rotateLogFileIfNeeded(logPath);
+    fs.appendFileSync(logPath, stamped + "\n", "utf-8");
   } catch {
     // Logging must never break startup.
   }
@@ -146,6 +170,7 @@ async function openMainWindow(): Promise<void> {
 
 let openingMainWindow: Promise<void> | null = null;
 let healthPollInFlight = false;
+let healthPollTimer: ReturnType<typeof setInterval> | null = null;
 
 function focusMainWindow(route?: string): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -218,7 +243,7 @@ app.whenReady().then(async () => {
     } else {
       statusWindow.hide();
     }
-    setInterval(() => {
+    healthPollTimer = setInterval(() => {
       if (healthPollInFlight) return;
       healthPollInFlight = true;
       void backend.pollHealth().finally(() => {
@@ -234,6 +259,7 @@ app.whenReady().then(async () => {
     getMainWindow: () => mainWindow,
     getStatusWindow: () => statusWindow.getWindow(),
     openLogs,
+    getAllowedOrigin: () => activeAppUrl,
   });
 });
 
@@ -265,6 +291,10 @@ app.on("child-process-gone", (_event, details) => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  if (healthPollTimer) {
+    clearInterval(healthPollTimer);
+    healthPollTimer = null;
+  }
   embeddedServer.stop();
   tray?.destroy();
 });

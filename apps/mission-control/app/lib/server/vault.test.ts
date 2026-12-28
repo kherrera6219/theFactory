@@ -26,6 +26,10 @@ describe("vault backend", () => {
     delete process.env.VAULT_ENFORCE_SLOT_TTL;
     delete process.env.MISSION_CONTROL_ADMIN_KEY;
     delete process.env.VAULT_DATA_PATH;
+    delete process.env.ENVIRONMENT;
+    delete process.env.APP_ENV;
+    delete process.env.FACTORY_ENV;
+    delete process.env.NEXT_PUBLIC_RUNTIME_ENV;
   });
 
   afterEach(() => {
@@ -694,5 +698,138 @@ describe("vault backend", () => {
     await expect(vault.deleteVaultSlot("KEEP-SLOT")).rejects.toThrow(
       "Vault delete failed with status 400.",
     );
+  });
+
+  it("fails closed with VaultUnavailableError in production when neither HashiCorp Vault nor a 64-hex key is configured", async () => {
+    process.env.ENVIRONMENT = "production";
+    process.env.MISSION_CONTROL_ADMIN_KEY = "not-a-64-hex-key";
+
+    const vault = await importVaultModule();
+    await expect(vault.listVaultSlots()).rejects.toBeInstanceOf(vault.VaultUnavailableError);
+    await expect(
+      vault.upsertVaultSlot("OPENAI-API-KEY", "openai", "sk-test-123456"),
+    ).rejects.toBeInstanceOf(vault.VaultUnavailableError);
+  });
+
+  it("normalizes legacy gpt-6.1-terrea and gpt-5.6 to gpt-6.1-terra", async () => {
+    const vault = await importVaultModule();
+    const saved = await vault.upsertVaultSlot(
+      "OPENAI-API-KEY",
+      "openai",
+      "sk-test-123456",
+      "gpt-6.1-terrea",
+    );
+    expect(saved.model).toBe("gpt-6.1-terra");
+
+    const migrated = await vault.upsertVaultSlot(
+      "AGENT-01-PM-API-KEY",
+      "openai",
+      "sk-test-123456",
+      "gpt-5.6",
+    );
+    expect(migrated.model).toBe("gpt-6.1-terra");
+  });
+
+  it("binds slotId as AES-GCM AAD and blocks ciphertext slot-swapping while reading legacy pre-AAD blobs", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { encryptSecret, decryptSecret } = await import("./vault-crypto");
+    const key = "a".repeat(64);
+    const tempFile = join(tmpdir(), `vault-aad-${Date.now()}.json`);
+    process.env.MISSION_CONTROL_ADMIN_KEY = key;
+    process.env.VAULT_DATA_PATH = tempFile;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    try {
+      // Legacy pre-AAD ciphertext (no aadBound flag) still decrypts with slotId passed
+      const legacyBlob = encryptSecret("sk-legacy-no-aad-9999", key);
+      expect(legacyBlob.aadBound).toBeUndefined();
+      expect(decryptSecret(legacyBlob, key, "OPENAI-API-KEY")).toBe("sk-legacy-no-aad-9999");
+
+      // New AAD-bound ciphertext decrypts for matching slotId, throws on mismatched slotId
+      const boundBlob = encryptSecret("sk-bound-secret-8888", key, "OPENAI-API-KEY");
+      expect(boundBlob.aadBound).toBe(true);
+      expect(decryptSecret(boundBlob, key, "OPENAI-API-KEY")).toBe("sk-bound-secret-8888");
+      expect(() => decryptSecret(boundBlob, key, "ANTHROPIC-API-KEY")).toThrow();
+
+      // Swapping an AAD-bound entry to another slot key in vault.json fails closed
+      const vault = await importVaultModule();
+      await vault.upsertVaultSlot("OPENAI-API-KEY", "openai", "sk-real-openai-12345");
+      const disk = JSON.parse(readFileSync(tempFile, "utf8")) as {
+        version: number;
+        entries: Record<string, Record<string, unknown>>;
+      };
+      disk.entries["ANTHROPIC-API-KEY"] = {
+        ...disk.entries["OPENAI-API-KEY"],
+        slotId: "ANTHROPIC-API-KEY",
+        provider: "anthropic",
+      };
+      writeFileSync(tempFile, JSON.stringify(disk, null, 2), "utf8");
+
+      const reloaded = await importVaultModule();
+      expect(await reloaded.getVaultSecret("OPENAI-API-KEY")).toBe("sk-real-openai-12345");
+      expect(await reloaded.getVaultSecret("ANTHROPIC-API-KEY")).toBeNull();
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      if (existsSync(tempFile)) rmSync(tempFile);
+    }
+  });
+
+  it("deduplicates concurrent AppRole logins and retries once on 403 token revocation", async () => {
+    process.env.VAULT_ADDR = "http://vault:8200";
+    process.env.VAULT_ROLE_ID = "role-dedup";
+    process.env.VAULT_SECRET_ID = "secret-dedup";
+
+    let loginCalls = 0;
+    let revokedFirstToken = false;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+
+      if (url.endsWith("/v1/auth/approle/login")) {
+        loginCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return new Response(
+          JSON.stringify({ auth: { client_token: `approle-tok-${loginCalls}`, lease_duration: 600 } }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      // First GET after token-1 gets 403 -> triggers single refresh to approle-tok-2
+      if (headers["X-Vault-Token"] === "approle-tok-1" && revokedFirstToken) {
+        return new Response("permission denied (revoked)", { status: 403 });
+      }
+
+      return new Response(
+        JSON.stringify({
+          data: {
+            data: {
+              provider: "openai",
+              secret: "sk-refreshed-123456",
+              created_at: "2026-12-20T00:00:00.000Z",
+              updated_at: "2026-12-20T00:00:00.000Z",
+              expires_at: "2027-06-20T00:00:00.000Z",
+              ttl_seconds: 86400,
+            },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const vault = await importVaultModule();
+    // Concurrent reads should share a single AppRole login
+    const [s1, s2, s3] = await Promise.all([
+      vault.getVaultSecret("OPENAI-API-KEY"),
+      vault.getVaultSecret("OPENAI-API-KEY"),
+      vault.getVaultSecret("OPENAI-API-KEY"),
+    ]);
+    expect([s1, s2, s3]).toEqual(["sk-refreshed-123456", "sk-refreshed-123456", "sk-refreshed-123456"]);
+    expect(loginCalls).toBe(1);
+
+    // Revoke token-1 -> single 403 refresh retry succeeds with approle-tok-2
+    revokedFirstToken = true;
+    expect(await vault.getVaultSecret("OPENAI-API-KEY")).toBe("sk-refreshed-123456");
+    expect(loginCalls).toBe(2);
   });
 });

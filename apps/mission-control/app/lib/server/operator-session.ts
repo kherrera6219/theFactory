@@ -257,10 +257,13 @@ export function getMissionControlAdminKey(): string {
 }
 
 function isProductionRuntimeForBypass(): boolean {
+  const environment = process.env.ENVIRONMENT?.trim().toLowerCase();
   const runtimeEnv = process.env.NEXT_PUBLIC_RUNTIME_ENV?.trim().toLowerCase();
   const appEnv = process.env.APP_ENV?.trim().toLowerCase();
   const factoryEnv = process.env.FACTORY_ENV?.trim().toLowerCase();
   return (
+    process.env.NODE_ENV === "production" ||
+    environment === "production" ||
     runtimeEnv === "production" ||
     appEnv === "production" ||
     factoryEnv === "production" ||
@@ -332,9 +335,29 @@ export function getOperatorSessionFromCookieValue(
   return parsePayload(cookieValue);
 }
 
+export async function getOperatorSessionFromCookieValueAsync(
+  cookieValue: string | undefined,
+): Promise<OperatorSessionPayload | null> {
+  const session = getOperatorSessionFromCookieValue(cookieValue);
+  if (!session) {
+    return null;
+  }
+  if (await isOperatorSessionRevokedAsync(session.sid)) {
+    return null;
+  }
+  return session;
+}
+
 export function getOperatorSessionFromRequest(request: Request): OperatorSessionPayload | null {
   const cookies = parseCookieHeader(request.headers.get("cookie"));
   return getOperatorSessionFromCookieValue(cookies[OPERATOR_SESSION_COOKIE_NAME]);
+}
+
+export async function getOperatorSessionFromRequestAsync(
+  request: Request,
+): Promise<OperatorSessionPayload | null> {
+  const cookies = parseCookieHeader(request.headers.get("cookie"));
+  return getOperatorSessionFromCookieValueAsync(cookies[OPERATOR_SESSION_COOKIE_NAME]);
 }
 
 export function getDesktopAuthToken(): string {
@@ -356,6 +379,12 @@ export function hasOperatorSession(request: Request): boolean {
   return getOperatorSessionFromRequest(request) !== null;
 }
 
+export async function hasOperatorSessionAsync(request: Request): Promise<boolean> {
+  if (isOperatorSessionBypassed()) return true;
+  if (hasValidDesktopAuthHeader(request)) return true;
+  return (await getOperatorSessionFromRequestAsync(request)) !== null;
+}
+
 export function operatorSessionUnauthorizedResponse(): NextResponse {
   if (!isOperatorSessionConfigured()) {
     return NextResponse.json(
@@ -371,6 +400,15 @@ export function operatorSessionUnauthorizedResponse(): NextResponse {
 
 export function requireOperatorRequestSession(request: Request): NextResponse | null {
   if (hasOperatorSession(request)) {
+    return null;
+  }
+  return operatorSessionUnauthorizedResponse();
+}
+
+export async function requireOperatorRequestSessionAsync(
+  request: Request,
+): Promise<NextResponse | null> {
+  if (await hasOperatorSessionAsync(request)) {
     return null;
   }
   return operatorSessionUnauthorizedResponse();

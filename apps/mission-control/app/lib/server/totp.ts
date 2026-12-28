@@ -1,5 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
+import { setNxExKey } from "./shared-state-store";
+
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BASE32_LOOKUP = new Map<string, number>();
 for (let index = 0; index < BASE32_ALPHABET.length; index++) {
@@ -135,15 +137,17 @@ export function generateTotpCode(
   return computeTotpForStep(key, step, digits);
 }
 
-/**
- * Verify an RFC 6238 HMAC-SHA1 TOTP code with ±window step skew (default ±1),
- * constant-time comparison, and bounded single-use replay prevention.
- */
-export function verifyTotpCode(
+function findMatchedTotpStep(
   secret: string,
   candidateCode: string,
   options: VerifyTotpOptions = {},
-): boolean {
+): {
+  matchedStep: number;
+  replayKey: string;
+  expiresAtMs: number;
+  ttlSec: number;
+  timestampMs: number;
+} | null {
   const digits = options.digits ?? DEFAULT_DIGITS;
   const stepSeconds = options.stepSeconds ?? DEFAULT_STEP_SECONDS;
   const windowSteps = options.window ?? DEFAULT_WINDOW_STEPS;
@@ -151,12 +155,12 @@ export function verifyTotpCode(
 
   const normalizedCode = candidateCode.trim();
   if (normalizedCode.length !== digits || !/^\d+$/.test(normalizedCode)) {
-    return false;
+    return null;
   }
 
   const key = decodeBase32(secret);
   if (!key) {
-    return false;
+    return null;
   }
 
   pruneUsedTotpSteps(timestampMs);
@@ -177,18 +181,67 @@ export function verifyTotpCode(
   }
 
   if (matchedStep === null) {
-    return false;
+    return null;
   }
 
   const replayKey = `${secretHash}:${matchedStep}`;
-  const existingExpiry = usedTotpSteps.get(replayKey);
-  if (existingExpiry !== undefined && existingExpiry > timestampMs) {
+  // Keep the step marked used until its entire acceptance window has elapsed.
+  const expiresAtMs = (matchedStep + windowSteps + 1) * stepSeconds * 1000;
+  const ttlSec = Math.max(1, Math.ceil((expiresAtMs - timestampMs) / 1000));
+  return { matchedStep, replayKey, expiresAtMs, ttlSec, timestampMs };
+}
+
+/**
+ * Verify an RFC 6238 HMAC-SHA1 TOTP code with ±window step skew (default ±1),
+ * constant-time comparison, and bounded single-use replay prevention.
+ */
+export function verifyTotpCode(
+  secret: string,
+  candidateCode: string,
+  options: VerifyTotpOptions = {},
+): boolean {
+  const match = findMatchedTotpStep(secret, candidateCode, options);
+  if (!match) {
     return false;
   }
 
-  // Keep the step marked used until its entire acceptance window has elapsed.
-  const expiresAtMs = (matchedStep + windowSteps + 1) * stepSeconds * 1000;
-  usedTotpSteps.delete(replayKey);
-  usedTotpSteps.set(replayKey, expiresAtMs);
+  const existingExpiry = usedTotpSteps.get(match.replayKey);
+  if (existingExpiry !== undefined && existingExpiry > match.timestampMs) {
+    return false;
+  }
+
+  usedTotpSteps.delete(match.replayKey);
+  usedTotpSteps.set(match.replayKey, match.expiresAtMs);
+  return true;
+}
+
+/**
+ * Distributed RFC 6238 TOTP verification backed by `shared-state-store`
+ * (Redis `SET ... NX EX` across replicas, with automatic memory fallback).
+ */
+export async function verifyTotpCodeAsync(
+  secret: string,
+  candidateCode: string,
+  options: VerifyTotpOptions = {},
+): Promise<boolean> {
+  const match = findMatchedTotpStep(secret, candidateCode, options);
+  if (!match) {
+    return false;
+  }
+
+  const existingExpiry = usedTotpSteps.get(match.replayKey);
+  if (existingExpiry !== undefined && existingExpiry > match.timestampMs) {
+    return false;
+  }
+
+  const claimed = await setNxExKey(`mc:totp:used:${match.replayKey}`, "1", match.ttlSec);
+  if (!claimed) {
+    usedTotpSteps.delete(match.replayKey);
+    usedTotpSteps.set(match.replayKey, match.expiresAtMs);
+    return false;
+  }
+
+  usedTotpSteps.delete(match.replayKey);
+  usedTotpSteps.set(match.replayKey, match.expiresAtMs);
   return true;
 }

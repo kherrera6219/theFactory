@@ -11,11 +11,16 @@ import { ArtifactMetaPane } from './components/ArtifactMetaPane';
 import { ComparisonReplayPane } from './components/ComparisonReplayPane';
 import { LivePreviewPane } from './components/LivePreviewPane';
 import { RequirementReceiptsPane } from './components/RequirementReceiptsPane';
+import { ErrorRecoveryCard } from '../../../components/error-recovery-card';
+import { useLocale } from '../../../components/locale-provider';
+import { SkeletonLoader } from '../../../components/skeleton-loader';
 import { EmptyState, SystemMessage } from '../../../components/status';
 import {
   approveReviewArtifact,
   getMissionOutputFolderStatus,
+  getReviewApprovalStatus,
   openMissionOutputFolder,
+  openMissionOutputInVsCode,
   startMissionPreview,
   stopMissionPreview,
   type MissionOutputFolderStatus,
@@ -29,6 +34,7 @@ import { copyToClipboard } from '../../../lib/clipboard';
  * Route: /missions/output?id={missionId}
  */
 function OutputPageContent() {
+  const { t } = useLocale();
   const searchParams = useSearchParams();
   const missionId = searchParams.get('id') ?? '';
 
@@ -108,18 +114,45 @@ function OutputPageContent() {
       setAccepted(false);
       return;
     }
-    const key = `mission-control:accepted-delivery:${revisionFingerprint}`;
-    const stored = localStorage.getItem(key);
-    if (!stored) {
-      setAccepted(false);
-      return;
-    }
-    try {
-      const parsed = JSON.parse(stored) as { fingerprint?: unknown };
-      setAccepted(parsed.fingerprint === revisionFingerprint);
-    } catch {
-      setAccepted(false);
-    }
+    let cancelled = false;
+    const storageKey = `mission-control:accepted-delivery:${revisionFingerprint}`;
+
+    const readLocalFallback = (): boolean => {
+      try {
+        const stored = localStorage.getItem(storageKey);
+        if (!stored) return false;
+        const parsed = JSON.parse(stored) as { fingerprint?: unknown };
+        return parsed.fingerprint === revisionFingerprint;
+      } catch {
+        return false;
+      }
+    };
+
+    getReviewApprovalStatus('delivery', revisionFingerprint)
+      .then((status) => {
+        if (cancelled) return;
+        if (status.approved) {
+          setAccepted(true);
+          if (status.receipt) {
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(status.receipt));
+            } catch {
+              // Storage unavailable; server state remains authoritative.
+            }
+          }
+        } else {
+          setAccepted(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAccepted(readLocalFallback());
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [missionId, revisionFingerprint]);
 
   const handleAccept = useCallback(async () => {
@@ -223,6 +256,13 @@ function OutputPageContent() {
     });
   }, [missionId]);
 
+  const handleOpenVsCode = useCallback(() => {
+    if (!missionId) return;
+    void openMissionOutputInVsCode(missionId).catch((err) => {
+      setPreviewError(err instanceof Error ? err.message : 'Unable to open output folder in VS Code.');
+    });
+  }, [missionId]);
+
   if (!missionId) {
     return (
       <div className="page shell-page">
@@ -243,8 +283,14 @@ function OutputPageContent() {
 
   if (error) {
     return (
-      <div className="panel-error-state" role="alert">
-        <p>{error}</p>
+      <div className="page shell-page">
+        <ErrorRecoveryCard
+          headingLevel="h1"
+          title={t('output.loadFailed')}
+          message={error}
+          whatYouCanDo="Ensure the mission exists and the local runtime gateway is reachable, then reload this page."
+          onReload={() => window.location.reload()}
+        />
       </div>
     );
   }
@@ -292,6 +338,7 @@ function OutputPageContent() {
           session={previewSession}
           onStop={() => void handleTogglePreview()}
           onOpenFolder={folderStatus?.canOpenFolder ? handleOpenFolder : undefined}
+          onOpenVsCode={folderStatus?.canOpenVsCode ? handleOpenVsCode : undefined}
         />
       )}
 
@@ -365,7 +412,13 @@ function OutputPageContent() {
 
 export default function OutputPage() {
   return (
-    <Suspense fallback={<div className="panel-loading-state"><p>Loading output viewer...</p></div>}>
+    <Suspense
+      fallback={
+        <div className="page shell-page">
+          <SkeletonLoader variant="panel" lines={4} label="Loading output viewer..." />
+        </div>
+      }
+    >
       <OutputPageContent />
     </Suspense>
   );

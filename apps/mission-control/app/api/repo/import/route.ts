@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { requireOperatorRequestSession } from "../../../lib/server/operator-session";
+import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
 import {
   fetchUpstreamWithTimeout,
   HEAVY_UPSTREAM_TIMEOUT_MS,
@@ -169,7 +169,7 @@ async function createBackendWorkspace(
 }
 
 export async function POST(request: Request) {
-  const unauthorized = requireOperatorRequestSession(request);
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
   if (unauthorized) {
     return unauthorized;
   }

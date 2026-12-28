@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const handleMock = vi.fn();
@@ -15,7 +19,9 @@ import {
   GITHUB_LATEST_RELEASE_API_URL,
   checkLatestRelease,
   compareSemver,
+  parseChecksumsManifest,
   setupUpdater,
+  verifyReleaseSha256,
 } from "./updater";
 
 function jsonResponse(
@@ -217,5 +223,45 @@ describe("setupUpdater", () => {
       ([channel]) => channel === IPC_CHANNELS.UPDATER_GET_VERSION,
     )?.[1] as (() => string) | undefined;
     expect(versionHandler?.()).toBe("2.6.0");
+  });
+});
+
+describe("parseChecksumsManifest and verifyReleaseSha256", () => {
+  it("parses SHA256SUMS manifests and verifies installer SHA-256 digests", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tf-updater-sha-"));
+    const installerPath = path.join(tmpDir, "theFactory-MissionControl-Setup-3.0.0.exe");
+    const payload = Buffer.from("installer-binary-payload-v3.0.0", "utf8");
+    fs.writeFileSync(installerPath, payload);
+    const expected = createHash("sha256").update(payload).digest("hex");
+
+    try {
+      const manifest = [
+        "# Release checksums",
+        `${expected}  *theFactory-MissionControl-Setup-3.0.0.exe`,
+        `${"0".repeat(64)}  other-file.zip`,
+      ].join("\n");
+
+      expect(
+        parseChecksumsManifest(manifest, "theFactory-MissionControl-Setup-3.0.0.exe"),
+      ).toBe(expected);
+      expect(parseChecksumsManifest(manifest, "missing.exe")).toBeNull();
+      expect(parseChecksumsManifest("", "theFactory-MissionControl-Setup-3.0.0.exe")).toBeNull();
+
+      const validResult = await verifyReleaseSha256(installerPath, expected.toUpperCase());
+      expect(validResult).toEqual({
+        valid: true,
+        actualSha256: expected,
+        expectedSha256: expected,
+      });
+
+      const mismatchResult = await verifyReleaseSha256(installerPath, "f".repeat(64));
+      expect(mismatchResult.valid).toBe(false);
+
+      await expect(verifyReleaseSha256(installerPath, "not-a-sha256")).rejects.toThrow(
+        /64 hexadecimal/i,
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

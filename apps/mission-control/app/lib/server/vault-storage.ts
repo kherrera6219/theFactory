@@ -68,7 +68,7 @@ function readLocalVaultSnapshot(): LocalVaultSnapshot {
 
   for (const [slotId, entry] of Object.entries(data.entries ?? {})) {
     try {
-      const secret = decryptSecret(entry.secret, VAULT_ENCRYPTION_KEY);
+      const secret = decryptSecret(entry.secret, VAULT_ENCRYPTION_KEY, slotId);
       const provider = normalizeProvider(String(entry.provider ?? "operator"));
       const model = normalizeModel(entry.model, provider);
       entries.set(slotId, { ...entry, provider, model, secret });
@@ -90,7 +90,7 @@ function writeLocalVaultFile(
 ): void {
   const entries: Record<string, VaultFileEntry> = { ...preserved };
   for (const [slotId, entry] of memory) {
-    entries[slotId] = { ...entry, secret: encryptSecret(entry.secret, VAULT_ENCRYPTION_KEY) };
+    entries[slotId] = { ...entry, secret: encryptSecret(entry.secret, VAULT_ENCRYPTION_KEY, slotId) };
   }
   const dir = dirname(/* turbopackIgnore: true */ VAULT_DATA_FILE);
   if (!existsSync(/* turbopackIgnore: true */ dir)) {

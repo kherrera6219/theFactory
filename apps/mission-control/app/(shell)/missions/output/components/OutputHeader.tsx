@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { useLocale } from '../../../../components/locale-provider';
 import { missionApiUrl } from '../../../../lib/api-client';
 import {
   completionBlockReason,
@@ -51,7 +52,8 @@ export function OutputHeader({
   canOpenFolder = false,
   onOpenFolder,
 }: OutputHeaderProps) {
-  const displayName = mission ? missionTitle(mission) : 'Mission Output';
+  const { t } = useLocale();
+  const displayName = mission ? missionTitle(mission) : t('output.title');
 
   const blocked = mission ? isCompletionBlocked(mission) : false;
   const blockReason = mission ? completionBlockReason(mission) : null;
@@ -79,7 +81,7 @@ export function OutputHeader({
           className="secondary-button shell-link-button nowrap"
           aria-label="Back to mission detail"
         >
-          ← Back
+          {t('output.back')}
         </Link>
         <h1 className="output-header-title">{displayName}</h1>
         {stateLabel && (
@@ -96,7 +98,7 @@ export function OutputHeader({
       {/* Right: actions */}
       <div className="inline-actions">
         {accepted ? (
-          <span className="output-accepted-badge">✓ Accepted</span>
+          <span className="output-accepted-badge">{t('output.accepted')}</span>
         ) : (
           <button
             type="button"
@@ -111,7 +113,7 @@ export function OutputHeader({
                   : undefined
             }
           >
-            {accepting ? 'Accepting...' : 'Accept Code'}
+            {accepting ? t('output.accepting') : t('output.acceptCode')}
           </button>
         )}
         {canPreview && onTogglePreview && (
@@ -122,7 +124,11 @@ export function OutputHeader({
             disabled={previewLoading}
             aria-label={previewActive ? 'Stop live app preview' : 'Preview generated app'}
           >
-            {previewLoading ? 'Starting...' : previewActive ? 'Stop Preview' : 'Preview App'}
+            {previewLoading
+              ? t('output.startingPreview')
+              : previewActive
+                ? t('output.stopPreview')
+                : t('output.previewApp')}
           </button>
         )}
         {canOpenFolder && onOpenFolder && (
@@ -132,7 +138,7 @@ export function OutputHeader({
             onClick={onOpenFolder}
             aria-label="Open output folder in Explorer"
           >
-            Open Folder
+            {t('output.openFolder')}
           </button>
         )}
         {generatedCodeArtifact && (
@@ -182,7 +188,7 @@ export function OutputHeader({
             onClick={onCopy}
             aria-label="Copy code to clipboard"
           >
-            {copied ? '✓ Copied' : 'Copy'}
+            {copied ? t('output.copied') : t('output.copy')}
           </button>
         )}
       </div>

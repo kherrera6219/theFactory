@@ -19,8 +19,18 @@ describe("proxy per-request nonce CSP", () => {
     expect(scriptDirective).toBe("script-src 'self' 'nonce-abc123nonce==' 'strict-dynamic'");
     expect(scriptDirective).not.toContain("'unsafe-inline'");
     expect(scriptDirective).not.toContain("'unsafe-eval'");
+    const connectDirective = csp
+      .split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("connect-src "));
+    expect(connectDirective).toBe("connect-src 'self'");
+    expect(connectDirective).not.toContain("localhost");
+    expect(connectDirective).not.toContain("127.0.0.1");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
+
+    const devCsp = buildAppCsp("abc123nonce==", false);
+    expect(devCsp).toContain("connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*");
   });
 
   it("attaches a unique per-request nonce CSP to non-preview responses", () => {

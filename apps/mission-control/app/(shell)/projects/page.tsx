@@ -3,8 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
+import { ErrorRecoveryCard } from "../../components/error-recovery-card";
+import { useLocale } from "../../components/locale-provider";
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
+import { SkeletonLoader } from "../../components/skeleton-loader";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { listOperationsProjects, listProjectAuditEvents } from "../../lib/api-client";
 import { formatDateTime, humanizeState } from "../../lib/format";
@@ -32,6 +35,7 @@ function projectStatusTone(status: string): "healthy" | "warning" | "critical" |
 }
 
 export default function ProjectsPage() {
+  const { t } = useLocale();
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [auditEvents, setAuditEvents] = useState<OperationsAuditEventRecord[]>([]);
@@ -207,25 +211,21 @@ export default function ProjectsPage() {
     <div className="page shell-page">
       <PageHeader
         compact
-        eyebrow="Projects"
-        title="Projects and Templates"
-        description="Manage active refinery projects, resume paused workstreams, and launch standardized template workflows."
+        eyebrow={t("projects.eyebrow")}
+        title={t("projects.title")}
+        description={t("projects.description")}
       />
 
       <Panel title="Project Portfolio">
-        {loading && <p className="muted">Building portfolio from mission metadata...</p>}
+        {loading && <SkeletonLoader variant="list" lines={3} label={t("projects.loadingPortfolio")} />}
         {error && (
-          <SystemMessage
-            tone="critical"
-            title="Project portfolio is unavailable"
-            action={
-              <Link href="/settings" className="secondary-button shell-link-button">
-                Configure Runtime
-              </Link>
-            }
-          >
-            {error} Project signals are derived from mission metadata and will populate when the runtime is live.
-          </SystemMessage>
+          <ErrorRecoveryCard
+            headingLevel="h2"
+            title={t("projects.unavailable")}
+            message={error}
+            whatYouCanDo="Project signals are derived from mission metadata and will populate when the runtime is live."
+            onReload={() => window.location.reload()}
+          />
         )}
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable). */}
         <div className="table-wrap" role="region" tabIndex={0} aria-label="Scrollable project portfolio table">
@@ -278,7 +278,7 @@ export default function ProjectsPage() {
       <Panel
         title={selectedProject ? `Audit Timeline: ${selectedProject.project_name ?? selectedProject.project_id}` : "Audit Timeline"}
       >
-        {auditLoading && <p className="muted">Loading project audit trail...</p>}
+        {auditLoading && <SkeletonLoader variant="list" lines={3} label={t("projects.loadingAudit")} />}
         {auditError && (
           <SystemMessage tone="critical" title="Audit timeline is unavailable">
             {auditError}

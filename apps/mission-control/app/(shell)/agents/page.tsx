@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
+import { ErrorRecoveryCard } from "../../components/error-recovery-card";
+import { useLocale } from "../../components/locale-provider";
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
-import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
+import { SkeletonLoader } from "../../components/skeleton-loader";
+import { EmptyState, StatusBadge } from "../../components/status";
 import {
   getOperationsAgents,
   missionStateStreamUrl,
@@ -55,6 +58,7 @@ function inferEventLevel(eventType: string): AgentLogLevel {
 }
 
 export default function AgentsPage() {
+  const { t } = useLocale();
   const [viewMode, setViewMode] = useState<"runtime" | "conceptual">("runtime");
   const [tierFilter, setTierFilter] = useState<string>("ALL");
   const [podFilter, setPodFilter] = useState<string>("ALL");
@@ -324,9 +328,9 @@ export default function AgentsPage() {
     <div className="page shell-page">
       <PageHeader
         compact
-        eyebrow="Agents"
-        title="Agent Runtime Control Grid"
-        description="Track the active agent topology, runtime health, and mission workload distribution."
+        eyebrow={t("agents.eyebrow")}
+        title={t("agents.title")}
+        description={t("agents.description")}
       />
 
       <Panel title="Filters">
@@ -385,17 +389,14 @@ export default function AgentsPage() {
 
       <Panel title="Runtime Dependencies">
         {error && (
-          <SystemMessage
-            tone="critical"
-            title="Agent telemetry is unavailable"
-            action={
-              <Link href="/settings" className="secondary-button shell-link-button">
-                Configure in Settings →
-              </Link>
-            }
-          >
-            {error} Ensure the backend gateway is running and API keys are configured.
-          </SystemMessage>
+          <ErrorRecoveryCard
+            headingLevel="h2"
+            title={t("agents.unavailable")}
+            message={error}
+            whatYouCanDo="Ensure the backend gateway is running and API keys are configured in Settings, then retry."
+            onRetry={() => void load()}
+            retryLabel={t("common.retry")}
+          />
         )}
         {!error && snapshot && (
           <div role="alert" aria-live="polite">
@@ -482,7 +483,7 @@ export default function AgentsPage() {
 
       {/* Suppress snapshot + distribution panels entirely when telemetry is unavailable */}
       {!error && <Panel title="Agent and Mission Snapshot">
-        {loading && <p className="muted">Loading pod workload summary...</p>}
+        {loading && <SkeletonLoader variant="list" lines={3} label={t("agents.loadingSnapshot")} />}
         {!loading && snapshot && (
           <ul className="summary-list">
             <li>
