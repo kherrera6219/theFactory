@@ -1,0 +1,117 @@
+{{- if .Values.dependencyProvisioner.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" . }}-dependency-provisioner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dependency-provisioner
+spec:
+  replicas: {{ .Values.dependencyProvisioner.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: dependency-provisioner
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: dependency-provisioner
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.dependencyProvisioner.uid }}
+        runAsGroup: {{ .Values.dependencyProvisioner.uid }}
+        fsGroup: {{ .Values.dependencyProvisioner.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dependency-provisioner
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.dependencyProvisioner.imageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - uvicorn
+            - orchestrator.dependency_provisioner:app
+            - --host
+            - "0.0.0.0"
+            - --port
+            - {{ .Values.dependencyProvisioner.port | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.dependencyProvisioner.port }}
+              protocol: TCP
+          env:
+            {{- range $key, $val := .Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- range $key, $val := .Values.dependencyProvisioner.env }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: dep-cache
+              mountPath: /dep-cache
+          resources:
+            {{- toYaml .Values.dependencyProvisioner.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.dependencyProvisioner.tmpSizeLimit | default "512Mi" }}
+        - name: dep-cache
+          emptyDir:
+            sizeLimit: {{ .Values.dependencyProvisioner.depCacheSizeLimit | default "2Gi" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" . }}-dependency-provisioner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dependency-provisioner
+spec:
+  type: {{ .Values.dependencyProvisioner.service.type }}
+  selector:
+    {{- include "thefactory.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: dependency-provisioner
+  ports:
+    - name: http
+      port: {{ .Values.dependencyProvisioner.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

@@ -9,9 +9,15 @@ metadata:
     app.kubernetes.io/component: api-gateway
 spec:
   scaleTargetRef:
+    {{- if .Values.progressiveDelivery.canary.enabled }}
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    name: {{ include "thefactory.fullname" . }}-api-gateway-rollout
+    {{- else }}
     apiVersion: apps/v1
     kind: Deployment
     name: {{ include "thefactory.fullname" . }}-api-gateway
+    {{- end }}
   minReplicas: {{ .Values.apiGateway.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.apiGateway.autoscaling.maxReplicas }}
   metrics:

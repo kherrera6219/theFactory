@@ -37,14 +37,15 @@ services:
       - /docker-entrypoint-init-tls.sh
     volumes:
       - ./postgres/entrypoint.prod.sh:/docker-entrypoint-init-tls.sh:ro
-      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/postgresql.prod.conf:/etc/postgresql/postgresql.conf:ro
       - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
       - ${FACTORY_POSTGRES_CERTS:-./.local/postgres-certs}:/run/postgres-certs:ro
       - postgres-data:/var/lib/postgresql/data
+      - postgres-wal-archive:/var/lib/postgresql/wal-archive
 
   pgbouncer:
     environment:
-      CLIENT_TLS_SSLMODE: "${PGBOUNCER_CLIENT_TLS_SSLMODE:-prefer}"
+      CLIENT_TLS_SSLMODE: "${PGBOUNCER_CLIENT_TLS_SSLMODE:-verify-ca}"
       CLIENT_TLS_CA_FILE: /run/postgres-certs/ca.crt
       CLIENT_TLS_CERT_FILE: /run/postgres-certs/server.crt
       CLIENT_TLS_KEY_FILE: /run/postgres-certs/server.key
@@ -71,6 +72,7 @@ services:
 
   api-gateway:
     environment:
+      ENVIRONMENT: production
       # No default fallback in production — the base compose file's
       # localhost:3100 dev default must never be used as a production CORS
       # origin. Set to the real Mission Control origin(s), comma-separated.
@@ -79,6 +81,7 @@ services:
       AUTH_MODE: oidc
       API_RATE_LIMIT_PER_MINUTE: 60
       OIDC_ENFORCE_OPERATOR_ROUTES: "true"
+      OIDC_STRICT_CLAIMS: "true"
       # Restrict algorithms to asymmetric only in prod. HS256 is never accepted
       # when a JWKS is configured — blocks alg-confusion attacks.
       OIDC_ALLOWED_ALGORITHMS: "RS256"
@@ -93,6 +96,7 @@ services:
       # Sample 10% of traces in prod to bound Jaeger volume / storage.
       OTEL_SAMPLING_RATIO: "0.1"
       # --- internal mTLS ---
+      ORCHESTRATOR_URL: "${ORCHESTRATOR_URL:-https://orchestrator:8001}"
       INTERNAL_MTLS_ENABLED: "${INTERNAL_MTLS_ENABLED:-true}"
       INTERNAL_MTLS_CA_CERT: /run/internal-certs/ca.crt
       INTERNAL_MTLS_CLIENT_CERT: /run/internal-certs/client.crt
@@ -101,6 +105,21 @@ services:
       - ${FACTORY_INTERNAL_CERTS:-./.local/internal-certs}:/run/internal-certs:ro
 
   orchestrator:
+    command:
+      - uvicorn
+      - orchestrator.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+      - --ssl-certfile
+      - /run/internal-certs/server.crt
+      - --ssl-keyfile
+      - /run/internal-certs/server.key
+      - --ssl-ca-certs
+      - /run/internal-certs/ca.crt
+      - --ssl-cert-reqs
+      - "2"
     environment:
       ENVIRONMENT: production
       ARTIFACT_SIGNING_KEY_SOURCE: mounted
@@ -110,6 +129,13 @@ services:
       # if this is left as "shared" while ENVIRONMENT=production.
       AGENT_SERVICE_KEY_MODE: strict
       TENANT_ISOLATION_ENABLED: "${TENANT_ISOLATION_ENABLED:-true}"
+      # --- internal mTLS ---
+      INTERNAL_MTLS_ENABLED: "${INTERNAL_MTLS_ENABLED:-true}"
+      INTERNAL_MTLS_CA_CERT: /run/internal-certs/ca.crt
+      INTERNAL_MTLS_CLIENT_CERT: /run/internal-certs/client.crt
+      INTERNAL_MTLS_CLIENT_KEY: /run/internal-certs/client.key
+      # --- PostgreSQL TLS to PgBouncer (verify-full) ---
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set explicitly in production}@pgbouncer:${PGBOUNCER_PORT:-5432}/${POSTGRES_DB:-ulr}?sslmode=verify-full&sslrootcert=/run/postgres-certs/ca.crt
       # --- Lifecycle engine settings (Mission Flow v2 is canonical; LangGraph is superseded) ---
       MISSION_FLOW_V2_ENABLED: "true"
       LANGGRAPH_ENABLED: "false"
@@ -129,9 +155,10 @@ services:
       QDRANT_API_KEY: ${QDRANT_API_KEY:?QDRANT_API_KEY must be set explicitly in production}
       MILVUS_TOKEN: ${MILVUS_TOKEN:?MILVUS_TOKEN must be set explicitly in production}
       # --- Phase 2 security features ---
-      PROMPT_GUARD_MODE: block
+      PROMPT_GUARD_BLOCK_ENABLED: "true"
       PII_GUARD_MODE: redact
-      LLM_SAFETY_BLOCK_ENABLED: "${LLM_SAFETY_BLOCK_ENABLED:-true}"
+      LLM_SAFETY_BLOCK_ENABLED: "true"
+      PROMPT_INTEGRITY_ENFORCED: "true"
       # --- observability ---
       LOG_LEVEL: INFO
       LOG_FORMAT: json
@@ -139,6 +166,19 @@ services:
       OTEL_SAMPLING_RATIO: "0.1"
     volumes:
       - ${ARTIFACT_SIGNING_KEY_FILE:-./.local/secrets/artifact-signing-key.pem}:/run/factory-secrets/artifact-signing-key.pem:ro
+      - ${FACTORY_INTERNAL_CERTS:-./.local/internal-certs}:/run/internal-certs:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='/run/internal-certs/ca.crt'); ctx.load_cert_chain('/run/internal-certs/client.crt','/run/internal-certs/client.key'); urllib.request.urlopen('https://localhost:8001/livez', context=ctx, timeout=8).read()",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
 
   # Published ports default to 127.0.0.1 in the base compose file. Internal
   # service-to-service traffic uses the Docker bridge network and does not rely
@@ -149,6 +189,7 @@ services:
       MCP_BACKPRESSURE_LIMIT: "5000"
       # Longer dedup TTL in prod (10 minutes) — prevents replay across retries
       MCP_DEDUP_TTL_SECONDS: "600"
+      AGENT_HMAC_SIGNING_ENABLED: "true"
       LOG_LEVEL: INFO
       LOG_FORMAT: json
       STRUCTURED_JSON_LOGS: "true"
@@ -242,7 +283,9 @@ services:
 
   mission-control:
     environment:
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
+      ENVIRONMENT: production
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?NEXT_PUBLIC_API_BASE_URL must be set explicitly to the production API Gateway origin}
+      ORCHESTRATOR_INTERNAL_BASE_URL: "${ORCHESTRATOR_INTERNAL_BASE_URL:-https://orchestrator:8001}"
       NEXT_PUBLIC_RUNTIME_ENV: production
       # Phase 2 — HMAC-signed approvals (secret must be set in .env for prod)
       APPROVAL_TTL_SECONDS: "86400"
@@ -251,3 +294,6 @@ services:
       OPERATOR_SESSION_BYPASS: "false"
       # Require session cookies to be sent over HTTPS only in production.
       MISSION_CONTROL_SESSION_SECURE: "true"
+
+volumes:
+  postgres-wal-archive:

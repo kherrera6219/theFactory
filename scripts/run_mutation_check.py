@@ -1,14 +1,16 @@
 """Stdlib-only deterministic AST mutation check for critical security/resilience modules.
 
-Generates guard/boundary mutants in memory, isolates each mutant via a temporary
-``sitecustomize.py`` ``sys.meta_path`` finder (never modifying working-tree files
-or shadowing sibling package imports), executes focused pytest targets with a
-bounded timeout, and reports per-module and aggregate mutation scores.
+Generates guard, arithmetic, and boundary mutants in memory, isolates each
+mutant via a temporary ``sitecustomize.py`` ``sys.meta_path`` finder (never
+modifying working-tree files or shadowing sibling package imports), executes
+focused pytest targets with a bounded timeout, and reports per-module and
+aggregate mutation scores.
 
 Timeout accounting policy:
     Timed-out mutant runs are tracked explicitly under ``timeout`` and excluded
-    from the ``score_pct`` denominator (``scored_total = killed + survived``) so
-    infrastructure slowness neither inflates nor hides real test gaps.
+    from the ``score_pct`` denominator (``scored_total = killed + survived``),
+    AND exceeding ``max_timeout_ratio`` fails the gate so pervasive timeouts
+    cannot mask untested code.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ Outcome = Literal["killed", "survived", "timeout"]
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_MIN_SCORE = 80.0
 DEFAULT_MAX_MUTANTS_PER_FILE = 8
+DEFAULT_MAX_TIMEOUT_RATIO = 0.25
 LOGGER_ROOT_NAMES = frozenset({"LOGGER", "logger"})
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +75,42 @@ DEFAULT_TARGETS: tuple[MutationTarget, ...] = (
             "tests/services/test_phase1_orchestrator_abac_and_strict_auth.py",
         ),
     ),
+    MutationTarget(
+        module_name="orchestrator.llm_safety",
+        relative_path="services/orchestrator/orchestrator/llm_safety.py",
+        test_files=(
+            "tests/eval/test_safety_evals.py",
+            "tests/eval/test_llm_adversarial_safety.py",
+        ),
+    ),
+    MutationTarget(
+        module_name="shared_runtime.pii_guard",
+        relative_path="shared_runtime/pii_guard.py",
+        test_files=("tests/services/test_pii_guard.py",),
+    ),
+    MutationTarget(
+        module_name="orchestrator.sandbox_validators",
+        relative_path="services/orchestrator/orchestrator/sandbox_validators.py",
+        test_files=(
+            "tests/services/test_sandbox_hardening_aplus.py",
+            "tests/services/test_sandbox_workspace_containment.py",
+            "services/orchestrator/tests/test_sandbox_hardening.py",
+        ),
+    ),
+    MutationTarget(
+        module_name="orchestrator.llm_cost_ledger",
+        relative_path="services/orchestrator/orchestrator/llm_cost_ledger.py",
+        test_files=("tests/services/test_llm_cost_ledger_unit.py",),
+    ),
+    MutationTarget(
+        module_name="orchestrator.cross_file_check",
+        relative_path="services/orchestrator/orchestrator/cross_file_check.py",
+        test_files=(
+            "tests/services/test_cross_file_check.py",
+            "tests/services/test_qc_blocker_research_and_escalation.py",
+            "services/orchestrator/tests/test_post_build_gap_and_sweep.py",
+        ),
+    ),
 )
 
 _COMPARE_OP_SWAPS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str, str]] = {
@@ -85,6 +124,13 @@ _COMPARE_OP_SWAPS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str, str]] = {
     ast.IsNot: (ast.Is, "cmp_isnot_is", "is not -> is"),
     ast.In: (ast.NotIn, "cmp_in_notin", "in -> not in"),
     ast.NotIn: (ast.In, "cmp_notin_in", "not in -> in"),
+}
+
+_ARITH_OP_SWAPS: dict[type[ast.operator], tuple[type[ast.operator], str, str]] = {
+    ast.Add: (ast.Sub, "arith_add_sub", "+ -> -"),
+    ast.Sub: (ast.Add, "arith_sub_add", "- -> +"),
+    ast.Mult: (ast.FloorDiv, "arith_mul_floordiv", "* -> //"),
+    ast.FloorDiv: (ast.Mult, "arith_floordiv_mul", "// -> *"),
 }
 
 
@@ -154,6 +200,9 @@ class MutationSummary:
     score_pct: float
     passed: bool
     modules: tuple[ModuleReport, ...]
+    max_timeout_ratio: float = DEFAULT_MAX_TIMEOUT_RATIO
+    timeout_ratio: float = 0.0
+    timeout_limit_exceeded: bool = False
 
 
 def _is_type_checking_expr(expr: ast.expr) -> bool:
@@ -175,6 +224,14 @@ def _is_logger_call(node: ast.AST) -> bool:
     if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
         return False
     return _root_name(node.func.value) in LOGGER_ROOT_NAMES
+
+
+def _is_non_numeric_constant(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes, bool, type(None)))
+
+
+def _is_numeric_boundary_int(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool)
 
 
 def _docstring_expr_ids(tree: ast.Module) -> set[int]:
@@ -294,6 +351,23 @@ class _SiteCollector:
                 spec = _COMPARE_OP_SWAPS.get(type(op))
                 if spec is not None:
                     self._add(node, op_index=idx, operator=spec[1], description=spec[2])
+            for idx, comp in enumerate(node.comparators):
+                if _is_numeric_boundary_int(comp):
+                    assert isinstance(comp, ast.Constant) and isinstance(comp.value, int)
+                    self._add(
+                        node,
+                        op_index=idx,
+                        operator="boundary_int_inc",
+                        description=f"{comp.value} -> {comp.value + 1}",
+                    )
+        elif isinstance(node, ast.BinOp):
+            arith_spec = _ARITH_OP_SWAPS.get(type(node.op))
+            if (
+                arith_spec is not None
+                and not _is_non_numeric_constant(node.left)
+                and not _is_non_numeric_constant(node.right)
+            ):
+                self._add(node, operator=arith_spec[1], description=arith_spec[2])
         elif isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.And):
                 self._add(node, operator="bool_and_or", description="and -> or")
@@ -341,10 +415,23 @@ def _apply_remove_not(tree: ast.AST, target: ast.UnaryOp) -> bool:
 
 def _mutate_node(tree: ast.AST, node: ast.AST, site: _MutationSite) -> bool:
     if isinstance(node, ast.Compare) and site.op_index is not None:
+        if site.operator == "boundary_int_inc":
+            comp = node.comparators[site.op_index]
+            if _is_numeric_boundary_int(comp):
+                assert isinstance(comp, ast.Constant) and isinstance(comp.value, int)
+                comp.value = comp.value + 1
+                return True
+            return False
         swap = _COMPARE_OP_SWAPS.get(type(node.ops[site.op_index]))
         if swap is None:
             return False
         node.ops[site.op_index] = swap[0]()
+        return True
+    if isinstance(node, ast.BinOp):
+        arith_swap = _ARITH_OP_SWAPS.get(type(node.op))
+        if arith_swap is None:
+            return False
+        node.op = arith_swap[0]()
         return True
     if isinstance(node, ast.BoolOp):
         node.op = ast.Or() if isinstance(node.op, ast.And) else ast.And()
@@ -358,7 +445,7 @@ def _mutate_node(tree: ast.AST, node: ast.AST, site: _MutationSite) -> bool:
 
 
 def generate_mutants(source: str, max_mutants: int = DEFAULT_MAX_MUTANTS_PER_FILE) -> list[MutantSpec]:
-    """Generate deterministic AST mutants for guard and boundary expressions."""
+    """Generate deterministic AST mutants for guard, arithmetic, and boundary expressions."""
     if max_mutants <= 0:
         return []
     tree = ast.parse(source)
@@ -386,17 +473,18 @@ def generate_mutants(source: str, max_mutants: int = DEFAULT_MAX_MUTANTS_PER_FIL
 
 
 def build_sitecustomize_source(target_module_name: str, mutant_file: Path) -> str:
-    """Return ``sitecustomize.py`` redirecting only ``target_module_name``."""
+    """Return ``sitecustomize.py`` redirecting only ``target_module_name`` (and qualified aliases)."""
     return (
         "from __future__ import annotations\n"
         "import importlib.abc\n"
         "import importlib.util\n"
         "import sys\n"
         f"_TARGET_MODULE = {target_module_name!r}\n"
+        f"_TARGET_SUFFIX = '.' + _TARGET_MODULE\n"
         f"_MUTANT_FILE = {str(mutant_file.resolve())!r}\n"
         "class _SingleModuleMutantFinder(importlib.abc.MetaPathFinder):\n"
         "    def find_spec(self, fullname, path, target=None):\n"
-        "        if fullname != _TARGET_MODULE:\n"
+        "        if fullname != _TARGET_MODULE and not fullname.endswith(_TARGET_SUFFIX):\n"
         "            return None\n"
         "        return importlib.util.spec_from_file_location(fullname, _MUTANT_FILE)\n"
         "sys.meta_path.insert(0, _SingleModuleMutantFinder())\n"
@@ -530,6 +618,7 @@ def summarize_results(
     *,
     min_score: float,
     max_mutants_per_file: int,
+    max_timeout_ratio: float = DEFAULT_MAX_TIMEOUT_RATIO,
 ) -> MutationSummary:
     """Aggregate per-module mutation reports into an overall summary."""
     killed = sum(m.killed for m in module_reports)
@@ -538,7 +627,14 @@ def summarize_results(
     total = sum(m.total for m in module_reports)
     scored_total = killed + survived
     score_pct = compute_score_pct(killed, survived)
-    passed = total > 0 and scored_total > 0 and score_pct >= min_score
+    timeout_ratio = round(timeout / total, 4) if total > 0 else 0.0
+    timeout_limit_exceeded = total > 0 and (timeout / total) > max_timeout_ratio
+    passed = (
+        total > 0
+        and scored_total > 0
+        and score_pct >= min_score
+        and not timeout_limit_exceeded
+    )
     return MutationSummary(
         min_score=min_score,
         max_mutants_per_file=max_mutants_per_file,
@@ -551,6 +647,9 @@ def summarize_results(
         score_pct=score_pct,
         passed=passed,
         modules=tuple(module_reports),
+        max_timeout_ratio=max_timeout_ratio,
+        timeout_ratio=timeout_ratio,
+        timeout_limit_exceeded=timeout_limit_exceeded,
     )
 
 
@@ -589,6 +688,11 @@ def format_text_report(summary: MutationSummary) -> str:
                 )
     agg_suffix = f" (timeouts={summary.timeout}, total={summary.total})" if summary.timeout else ""
     status = "PASS" if summary.passed else "FAIL"
+    if summary.timeout_limit_exceeded:
+        agg_suffix += (
+            f" [TIMEOUT_LIMIT_EXCEEDED: {summary.timeout_ratio:.1%} > "
+            f"{summary.max_timeout_ratio:.1%}]"
+        )
     lines.append(
         f"Aggregate: {summary.killed}/{summary.scored_total} = {summary.score_pct:.1f}%"
         f"{agg_suffix} [min={summary.min_score:.1f}%] -> {status}"
@@ -608,6 +712,7 @@ def run_mutation_suite(
     min_score: float = DEFAULT_MIN_SCORE,
     max_mutants_per_file: int = DEFAULT_MAX_MUTANTS_PER_FILE,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    max_timeout_ratio: float = DEFAULT_MAX_TIMEOUT_RATIO,
 ) -> MutationSummary:
     """Run mutation checks across ``targets`` and return the aggregate summary."""
     module_reports: list[ModuleReport] = []
@@ -624,6 +729,7 @@ def run_mutation_suite(
         module_reports,
         min_score=min_score,
         max_mutants_per_file=max_mutants_per_file,
+        max_timeout_ratio=max_timeout_ratio,
     )
 
 
@@ -656,6 +762,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Per-mutant pytest execution timeout in seconds.",
     )
     parser.add_argument(
+        "--max-timeout-ratio",
+        type=float,
+        default=DEFAULT_MAX_TIMEOUT_RATIO,
+        help="Maximum fraction of timed-out mutants allowed before failing the gate (default 0.25).",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit structured JSON report instead of concise text summary.",
@@ -670,7 +782,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint returning 0 iff aggregate score meets ``--min-score``."""
+    """CLI entrypoint returning 0 iff aggregate score meets ``--min-score`` and timeout ratio."""
     args = build_parser().parse_args(argv)
     selected_targets = filter_targets(DEFAULT_TARGETS, args.targets)
     summary = run_mutation_suite(
@@ -679,6 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         min_score=args.min_score,
         max_mutants_per_file=args.max_mutants_per_file,
         timeout_seconds=args.timeout_seconds,
+        max_timeout_ratio=args.max_timeout_ratio,
     )
     rendered = build_json_report(summary) if args.json else format_text_report(summary)
     if args.output is not None:

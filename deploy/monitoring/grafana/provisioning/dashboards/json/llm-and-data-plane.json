@@ -252,6 +252,92 @@
       },
       "fieldConfig": {
         "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 24
+      },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "sum by (provider, model) (increase(factory_llm_estimated_cost_usd_total[1h]))",
+          "legendFormat": "{{provider}} / {{model}} (USD/1h)",
+          "refId": "A"
+        }
+      ],
+      "title": "LLM Estimated Cost (USD / 1h)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "max": 1,
+          "min": 0,
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 24
+      },
+      "id": 9,
+      "targets": [
+        {
+          "expr": "sum by (provider) (rate(factory_llm_tokens_total{token_type=\"cached_input\"}[5m])) / clamp_min(sum by (provider) (rate(factory_llm_tokens_total{token_type=~\"prompt|cached_input\"}[5m])), 1)",
+          "legendFormat": "{{provider}} cache hit ratio",
+          "refId": "A"
+        }
+      ],
+      "title": "LLM Prompt Cache Savings Ratio",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 24
+      },
+      "id": 10,
+      "targets": [
+        {
+          "expr": "sum by (agent_id, reason) (rate(llm_fallback_total[5m]))",
+          "legendFormat": "{{agent_id}} ({{reason}})",
+          "refId": "A"
+        }
+      ],
+      "title": "LLM Fallback Rate",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
           "max": 1,
           "min": 0,
           "thresholds": {
@@ -275,9 +361,9 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 32
       },
-      "id": 8,
+      "id": 11,
       "targets": [
         {
           "expr": "up",

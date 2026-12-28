@@ -64,11 +64,9 @@ RUN apt-get update \
     && mkdir -p /data/knowledge-packs \
     && chown -R appuser:appuser /app /data/knowledge-packs
 USER appuser
-# Liveness probe: /health returns 200 whenever the process is serving, even if
-# an optional service (Qdrant/Neo4j/object storage) is unavailable. Container
-# health must reflect process liveness, not full readiness — /readyz (which
-# also gates on optional services and consumer startup) is used by orchestration
-# readiness probes, not as the restart/dependency signal.
+# Liveness probe: /livez returns 200 as soon as the process is serving and
+# performs zero blocking probes against DBs or optional stores. /readyz is used
+# by orchestration readiness probes, not as the container restart signal.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')" || exit 1
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8001/livez', timeout=4).read()" || exit 1
 CMD ["uvicorn", "orchestrator.main:app", "--host", "0.0.0.0", "--port", "8001"]

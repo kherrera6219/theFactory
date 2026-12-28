@@ -18,8 +18,11 @@ import re
 import sys
 import tokenize
 import tomllib
+import typing
 from io import StringIO
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -279,4 +282,92 @@ def test_network_none_only_in_sandbox_exec() -> None:
                 code_hits.add(_rel(path))
     assert code_hits == {allowed}, (
         f"Expected '--network=none' code literal only in {allowed!r}, found {sorted(code_hits)}"
+    )
+
+
+def _extract_mission_event_literals(orchestrator_root: Path) -> dict[str, list[str]]:
+    """Collect string literals emitted directly into mission_state_events."""
+    emitted: dict[str, list[str]] = collections.defaultdict(list)
+    event_sinks = frozenset(
+        {
+            "insert_mission_event",
+            "_record_verified_gate_block",
+            "_record_mission_event",
+            "_emit_mission_event",
+        }
+    )
+    for path in sorted(orchestrator_root.rglob("*.py")):
+        if _EXCLUDED_PARTS & set(path.parts):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn_name = (
+                node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else (node.func.id if isinstance(node.func, ast.Name) else "")
+            )
+            is_to_thread_insert = (
+                fn_name == "to_thread"
+                and bool(node.args)
+                and isinstance(node.args[0], ast.Attribute)
+                and node.args[0].attr == "insert_mission_event"
+            )
+            if fn_name not in event_sinks and not is_to_thread_insert:
+                continue
+            for arg in (*node.args, *(kw.value for kw in node.keywords)):
+                if (
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and arg.value.startswith(("MISSION_", "AGENT_"))
+                ):
+                    emitted[arg.value].append(f"{_rel(path)}:{node.lineno}")
+    return dict(emitted)
+
+
+def test_protocol_topics_yaml_covers_agent_integrations() -> None:
+    """protocol/topics.yaml must cover every publish/consume topic in agent_integrations.py."""
+    orch_dir = str(REPO_ROOT / "services" / "orchestrator")
+    if orch_dir not in sys.path:
+        sys.path.insert(0, orch_dir)
+    from orchestrator.agent_integrations import _topic_bindings_for_agent
+    from orchestrator.agent_registry import AGENT_REGISTRY
+
+    topics_path = REPO_ROOT / "protocol" / "topics.yaml"
+    topics_doc = yaml.safe_load(topics_path.read_text(encoding="utf-8"))
+    catalog_topics = set(topics_doc.get("topics") or [])
+    assert catalog_topics, "protocol/topics.yaml must declare non-empty topics list"
+
+    declared_topics: set[str] = set()
+    for agent in AGENT_REGISTRY:
+        bindings = _topic_bindings_for_agent(agent)
+        declared_topics.update(bindings.get("publish", ()))
+        declared_topics.update(bindings.get("consume", ()))
+
+    missing = sorted(declared_topics - catalog_topics)
+    assert not missing, (
+        f"Topics declared in agent_integrations.py missing from protocol/topics.yaml: {missing}"
+    )
+
+
+def test_event_type_covers_emitted_mission_event_literals() -> None:
+    """orchestrator.models.EventType must cover all emitted mission_state_events literals."""
+    orch_dir = str(REPO_ROOT / "services" / "orchestrator")
+    if orch_dir not in sys.path:
+        sys.path.insert(0, orch_dir)
+    from orchestrator.models import EventType
+
+    allowed_events = set(typing.get_args(EventType))
+    assert allowed_events, "EventType Literal must be non-empty"
+
+    emitted = _extract_mission_event_literals(SERVICE_PACKAGE_ROOTS["orchestrator"])
+    assert emitted, "Expected at least one emitted mission event literal in orchestrator"
+    missing = {
+        event_name: locations
+        for event_name, locations in sorted(emitted.items())
+        if event_name not in allowed_events
+    }
+    assert not missing, (
+        f"Emitted mission event literal(s) missing from orchestrator.models.EventType: {missing}"
     )

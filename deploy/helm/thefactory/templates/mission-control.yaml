@@ -50,7 +50,7 @@ spec:
             - name: MISSION_API_BASE_URL
               value: http://{{ include "thefactory.fullname" . }}-api-gateway:{{ .Values.apiGateway.port }}
             - name: ORCHESTRATOR_INTERNAL_BASE_URL
-              value: http://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
+              value: {{ ternary "https" "http" .Values.mtls.enabled }}://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
             {{- range $key, $val := .Values.missionControl.env }}
             - name: {{ $key }}
               value: {{ $val | quote }}
@@ -61,7 +61,7 @@ spec:
                 optional: false
           livenessProbe:
             httpGet:
-              path: /
+              path: /api/health
               port: http
             initialDelaySeconds: 20
             periodSeconds: 15
@@ -69,7 +69,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /
+              path: /api/health
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
@@ -80,13 +80,20 @@ spec:
               mountPath: /tmp
             - name: next-cache
               mountPath: /app/.next/cache
+            - name: vault-data
+              mountPath: /home/node/.thefactory
           resources:
             {{- toYaml .Values.missionControl.resources | nindent 12 }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.missionControl.tmpSizeLimit | default "256Mi" }}
         - name: next-cache
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.missionControl.nextCacheSizeLimit | default "512Mi" }}
+        - name: vault-data
+          emptyDir:
+            sizeLimit: {{ .Values.missionControl.vaultDataSizeLimit | default "64Mi" }}
 ---
 apiVersion: v1
 kind: Service

@@ -6,7 +6,7 @@ fullnameOverride: ""
 
 image:
   registry: ghcr.io/kherrera6219
-  tag: v2.8.0
+  tag: v2.9.0
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -52,6 +52,54 @@ externalSecrets:
       remoteRef:
         key: secret/data/thefactory/runtime
         property: MILVUS_TOKEN
+    - secretKey: RATE_LIMIT_HMAC_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: RATE_LIMIT_HMAC_KEY
+    - secretKey: OIDC_ISSUER_URL
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: OIDC_ISSUER_URL
+    - secretKey: OIDC_AUDIENCE
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: OIDC_AUDIENCE
+    - secretKey: GEMINI_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: GEMINI_API_KEY
+    - secretKey: OPENAI_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: OPENAI_API_KEY
+    - secretKey: ANTHROPIC_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: ANTHROPIC_API_KEY
+    - secretKey: AGENT_SERVICE_API_KEYS
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: AGENT_SERVICE_API_KEYS
+    - secretKey: MCP_API_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: MCP_API_KEY
+    - secretKey: MISSION_CONTROL_ADMIN_KEY
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: MISSION_CONTROL_ADMIN_KEY
+    - secretKey: MISSION_CONTROL_SESSION_SECRET
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: MISSION_CONTROL_SESSION_SECRET
+    - secretKey: APPROVAL_HMAC_SECRET
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: APPROVAL_HMAC_SECRET
+    - secretKey: NEO4J_PASSWORD
+      remoteRef:
+        key: secret/data/thefactory/runtime
+        property: NEO4J_PASSWORD
 
 progressiveDelivery:
   canary:
@@ -113,10 +161,12 @@ apiGateway:
   env:
     AUTH_MODE: oidc
     OIDC_ENFORCE_OPERATOR_ROUTES: "true"
+    OIDC_STRICT_CLAIMS: "true"
     OIDC_ALLOWED_ALGORITHMS: RS256
     PII_GUARD_MODE: redact
     PROMPT_GUARD_MODE: block
     API_RATE_LIMIT_PER_MINUTE: "60"
+  tmpSizeLimit: 256Mi
   resources:
     requests:
       cpu: 250m
@@ -138,6 +188,7 @@ orchestrator:
   imageRepository: thefactory-orchestrator
   port: 8001
   uid: 10001
+  terminationGracePeriodSeconds: 60
   service:
     type: ClusterIP
     port: 8001
@@ -147,7 +198,21 @@ orchestrator:
     MISSION_FLOW_V2_ENABLED: "true"
     OBJECT_STORAGE_REQUIRE_TLS: "true"
     PII_GUARD_MODE: redact
-    PROMPT_GUARD_MODE: block
+    PROMPT_GUARD_BLOCK_ENABLED: "true"
+    LLM_SAFETY_BLOCK_ENABLED: "true"
+    PROMPT_INTEGRITY_ENFORCED: "true"
+    KNOWLEDGE_PACKS_EXTRA_DIR: "/data/knowledge-packs"
+  persistence:
+    tmpSizeLimit: 512Mi
+    output:
+      existingClaim: ""
+      sizeLimit: 2Gi
+    sandboxWorkspace:
+      existingClaim: ""
+      sizeLimit: 4Gi
+    knowledgePacks:
+      existingClaim: ""
+      sizeLimit: 1Gi
   resources:
     requests:
       cpu: 500m
@@ -173,9 +238,13 @@ missionControl:
     type: ClusterIP
     port: 3000
   env:
+    ENVIRONMENT: production
     NEXT_PUBLIC_RUNTIME_ENV: production
     OPERATOR_SESSION_BYPASS: "false"
     MISSION_CONTROL_SESSION_SECURE: "true"
+  tmpSizeLimit: 256Mi
+  nextCacheSizeLimit: 512Mi
+  vaultDataSizeLimit: 64Mi
   resources:
     requests:
       cpu: 250m
@@ -191,10 +260,105 @@ missionControl:
     maxReplicas: 5
     targetCPUUtilizationPercentage: 70
 
+sandboxRunner:
+  enabled: true
+  replicaCount: 1
+  imageRepository: thefactory-orchestrator
+  port: 8020
+  uid: 10001
+  service:
+    type: ClusterIP
+    port: 8020
+  env:
+    SANDBOX_RUNNER_MODE: "true"
+    SANDBOX_SECCOMP_ENABLED: "true"
+    SANDBOX_ALLOW_IMAGE_PULL: "false"
+    SANDBOX_WORKSPACE_ROOT: "/sandbox-workspace"
+    SANDBOX_DEPS_ROOT: "/dep-cache"
+  tmpSizeLimit: 256Mi
+  workspaceSizeLimit: 4Gi
+  depCacheSizeLimit: 2Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+dependencyProvisioner:
+  enabled: true
+  replicaCount: 1
+  imageRepository: thefactory-orchestrator
+  port: 8025
+  uid: 10001
+  service:
+    type: ClusterIP
+    port: 8025
+  env:
+    HOME: "/tmp"
+    PIP_CACHE_DIR: "/tmp/pip-cache"
+    DEP_CACHE_ROOT: "/dep-cache"
+  tmpSizeLimit: 512Mi
+  depCacheSizeLimit: 2Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+protocolBusMcp:
+  enabled: true
+  replicaCount: 2
+  imageRepository: thefactory-protocol-bus-mcp
+  port: 8090
+  uid: 10001
+  service:
+    type: ClusterIP
+    port: 8090
+  env:
+    MCP_PORT: "8090"
+    MAX_STREAM_LEN: "20000"
+    MAX_MESSAGE_BYTES: "1048576"
+    MCP_BACKPRESSURE_LIMIT: "5000"
+    MCP_DEDUP_TTL_SECONDS: "600"
+    AGENT_HMAC_SIGNING_ENABLED: "true"
+  tmpSizeLimit: 128Mi
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 750m
+      memory: 768Mi
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+auditRetention:
+  enabled: true
+  schedule: "0 3 * * *"
+  retentionDays: 90
+  imageRepository: thefactory-orchestrator
+  uid: 10001
+  tmpSizeLimit: 128Mi
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
 workers:
   podWorkerImageRepository: thefactory-pod-worker
   auditWorkerImageRepository: thefactory-audit-worker
   uid: 10001
+  tmpSizeLimit: 256Mi
   podWorkers:
     - name: pod-a-worker
       podName: podA

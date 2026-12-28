@@ -77,3 +77,19 @@ spec:
       {{- include "thefactory.selectorLabels" . | nindent 6 }}
       app.kubernetes.io/component: {{ .Values.workers.auditWorker.name }}
 {{- end }}
+{{- if and .Values.protocolBusMcp.enabled .Values.protocolBusMcp.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "thefactory.fullname" . }}-protocol-bus-mcp
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: protocol-bus-mcp
+spec:
+  minAvailable: {{ .Values.protocolBusMcp.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: protocol-bus-mcp
+{{- end }}

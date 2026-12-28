@@ -3,6 +3,7 @@
 # 2026 best practice: all secrets should be rotatable with a single script
 # Usage: bash scripts/rotate_secrets.sh [--dry-run]
 set -euo pipefail
+umask 077
 
 DRY_RUN=false
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
@@ -46,6 +47,17 @@ check_no_real_secrets_in_env_example() {
     log_info ".env.example is clean — all values are placeholders."
 }
 
+set_env_value() {
+    local file="$1"
+    local key="$2"
+    local val="$3"
+    if grep -q "^${key}=" "$file"; then
+        sed -i "s|^${key}=.*|${key}=${val}|" "$file"
+        return 0
+    fi
+    return 1
+}
+
 rotate_env_file() {
     local env_file="${1:-.env}"
     if [[ ! -f "$env_file" ]]; then
@@ -55,14 +67,25 @@ rotate_env_file() {
     log_info "Rotating secrets in $env_file..."
     local backup="${env_file}.bak.$(date +%Y%m%d_%H%M%S)"
     cp "$env_file" "$backup"
-    log_info "Backup saved to $backup"
+    chmod 600 "$backup"
+    log_info "Backup saved to $backup (mode 0600)"
 
     local rotatable_keys=(
         "REDIS_PASSWORD"
         "POSTGRES_PASSWORD"
+        "NEO4J_PASSWORD"
+        "QDRANT_API_KEY"
+        "OBJECT_STORAGE_SECRET_KEY"
         "INTERNAL_SERVICE_API_KEY"
+        "SANDBOX_RUNNER_API_KEY"
+        "MISSION_VAULT_ENCRYPTION_KEY"
         "ORCHESTRATOR_ADMIN_API_KEY"
         "ORCHESTRATOR_READONLY_API_KEY"
+        "MISSION_CONTROL_ADMIN_KEY"
+        "MISSION_CONTROL_SESSION_SECRET"
+        "APPROVAL_HMAC_SECRET"
+        "RATE_LIMIT_HMAC_KEY"
+        "MCP_API_KEY"
         "VAULT_ADMIN_KEY"
         "POD_A_SERVICE_API_KEY"
         "POD_B_SERVICE_API_KEY"
@@ -75,6 +98,9 @@ rotate_env_file() {
         for key in "${rotatable_keys[@]}"; do
             log_info "[DRY-RUN] Would rotate: $key"
         done
+        log_info "[DRY-RUN] Would rotate configured non-empty AGENT_*_SERVICE_API_KEY entries"
+        log_info "[DRY-RUN] Would synchronize PROTOCOL_BUS_API_KEY with MCP_API_KEY"
+        log_info "[DRY-RUN] Would update SECRET_ROTATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         return
     fi
 
@@ -84,20 +110,50 @@ rotate_env_file() {
     # services actually read with a mix of old and new secrets.
     local scratch
     scratch="$(mktemp "${env_file}.rotate.XXXXXX")"
+    chmod 600 "$scratch"
     cp "$env_file" "$scratch"
+    chmod 600 "$scratch"
 
+    local new_mcp_key=""
     for key in "${rotatable_keys[@]}"; do
         new_val=$(generate_key)
-        if grep -q "^${key}=" "$scratch"; then
-            sed -i "s|^${key}=.*|${key}=${new_val}|" "$scratch"
+        if set_env_value "$scratch" "$key" "$new_val"; then
             log_info "Rotated: $key"
+            if [[ "$key" == "MCP_API_KEY" ]]; then
+                new_mcp_key="$new_val"
+            fi
         else
             log_warn "Key not found in $env_file: $key"
         fi
     done
 
+    if [[ -n "$new_mcp_key" ]] && grep -q "^PROTOCOL_BUS_API_KEY=" "$scratch"; then
+        set_env_value "$scratch" "PROTOCOL_BUS_API_KEY" "$new_mcp_key"
+        log_info "Synchronized: PROTOCOL_BUS_API_KEY with MCP_API_KEY"
+    fi
+
+    # Rotate any non-empty per-agent service keys configured in .env
+    while IFS='=' read -r agent_key agent_val; do
+        if [[ "$agent_key" =~ ^AGENT_[A-Z0-9_]+_SERVICE_API_KEY$ ]] && [[ -n "${agent_val// }" ]]; then
+            new_val=$(generate_key)
+            set_env_value "$scratch" "$agent_key" "$new_val"
+            log_info "Rotated: $agent_key"
+        fi
+    done < "$env_file"
+
+    local rotated_at
+    rotated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if set_env_value "$scratch" "SECRET_ROTATED_AT" "$rotated_at"; then
+        log_info "Updated: SECRET_ROTATED_AT=$rotated_at"
+    else
+        printf '\nSECRET_ROTATED_AT=%s\n' "$rotated_at" >> "$scratch"
+        log_info "Recorded: SECRET_ROTATED_AT=$rotated_at"
+    fi
+
     mv "$scratch" "$env_file"
+    chmod 600 "$env_file"
     log_info "Secret rotation complete. Restart all services after updating: docker compose restart"
+    log_warn "Note: if VAULT_ADMIN_KEY or MISSION_CONTROL_ADMIN_KEY changed, re-encrypt local vault slots."
     log_warn "Delete backup after confirming services are healthy: rm $backup"
 }
 

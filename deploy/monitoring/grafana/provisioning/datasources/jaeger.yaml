@@ -8,3 +8,12 @@ datasources:
     url: http://jaeger:16686
     isDefault: false
     editable: true
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: true
+        query: '{service=~".+"} | trace_id="$${__trace.traceId}"'
