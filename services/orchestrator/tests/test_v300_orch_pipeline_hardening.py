@@ -740,3 +740,36 @@ def test_misc_edge_cases_entrypoint_standards_and_base_helpers() -> None:
     assert merged_calls == [{"k": 1}]
     assert updated_calls == [{"k": 1, "all": 2}]
 
+
+@pytest.mark.asyncio
+async def test_persist_runtime_qc_skip_preserves_testdata_manifest_in_merge_patch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_patch: dict[str, Any] = {}
+
+    def _merge(_settings: Any, _mission_id: str, patch: dict[str, Any]) -> Any:
+        captured_patch.update(patch)
+        return SimpleNamespace(mission_id=_mission_id, metadata=dict(patch))
+
+    monkeypatch.setattr(
+        "orchestrator.mission_flow_v2.phases_runtime._pkg",
+        lambda: SimpleNamespace(
+            storage=SimpleNamespace(
+                merge_mission_metadata_fields=_merge,
+                insert_mission_event=lambda *_a, **_k: None,
+            )
+        ),
+    )
+    manifest = {"schema_version": "testdata_manifest.v1", "base_image": "python:3.11-slim"}
+    meta: dict[str, Any] = {"testdata_manifest": manifest, "chain_trace": []}
+    mission = SimpleNamespace(mission_id="m-skip-td", state="VERIFIED")
+    await runtime_qc_helpers._persist_runtime_qc_skip(
+        settings=SimpleNamespace(rqca_enforcement_enabled=False),
+        mission=mission,
+        metadata=meta,
+        reason="RQCA disabled",
+    )
+    assert captured_patch["testdata_manifest"] == manifest
+    assert captured_patch["runtime_qc_report"]["verdict"] == "SKIPPED"
+
+

@@ -419,8 +419,12 @@ def test_consumer_loop_skips_publish_when_post_audit_returns_false(monkeypatch) 
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(audit_worker_main._consumer_loop(app))
 
-    assert app.state.processed == 3
+    # v3.0.0: a failed audit persist leaves the entry un-ACKed (for redelivery /
+    # XAUTOCLAIM) and un-counted; only the no-audit MISSION_COMPLETE event is
+    # processed and acknowledged.
+    assert app.state.processed == 1
     assert app.state.errors == 0
+    assert redis_client.xack_calls == [("missions.state", "audit-workers", "3-0")]
     assert published == []
 
 

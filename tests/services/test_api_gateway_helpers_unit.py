@@ -412,7 +412,11 @@ def test_persist_mission_upstream_retries_transient_orchestrator_unavailable(
     assert result["mission_id"] == "mission-retry"
     assert [call[0] for call in calls] == ["/missions", "/missions", "/missions"]
     assert {call[1]["mission_id"] for call in calls} == {"mission-retry"}
-    assert sleeps == [0.25, 0.25]
+    # v3.0.0: full-jitter exponential backoff -> delay for retry n is in
+    # [0, base * 2**(n-1)] (capped at 10s).
+    assert len(sleeps) == 2
+    assert 0.0 <= sleeps[0] <= 0.25
+    assert 0.0 <= sleeps[1] <= 0.5
 
 
 def test_persist_mission_upstream_exhausts_transient_retries(monkeypatch) -> None:

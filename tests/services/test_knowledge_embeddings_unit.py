@@ -46,7 +46,8 @@ def test_embedding_config_defaults_to_gemini() -> None:
     assert config["dimensions"] == 64
 
 
-def test_vector_for_content_is_stable_without_provider_key(monkeypatch) -> None:
+def test_vector_for_content_returns_none_without_provider_key(monkeypatch) -> None:
+    """v3.0.0: no SHA-256 hash-noise fallback when an external provider is unavailable."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     settings = _settings(
         knowledge_embedding_provider="openai",
@@ -68,8 +69,23 @@ def test_vector_for_content_is_stable_without_provider_key(monkeypatch) -> None:
         vector_size=8,
     )
 
+    assert first is None
+    assert second is None
+
+
+def test_deterministic_provider_is_stable() -> None:
+    settings = _settings(knowledge_embedding_provider="deterministic")
+    kwargs = dict(
+        mission_id="mission-1",
+        knowledge_id="knowledge-1",
+        content={"combined_text": "hello"},
+        vector_size=8,
+    )
+    first = knowledge_embeddings.vector_for_content(settings, **kwargs)
+    second = knowledge_embeddings.vector_for_content(settings, **kwargs)
+
     assert first == second
-    assert len(first) == 8
+    assert first is not None and len(first) == 8
 
 
 def test_openai_embedding_uses_dimensions_and_vector(monkeypatch) -> None:
@@ -191,9 +207,13 @@ def test_gemini_task_type_forwarded_to_api(monkeypatch) -> None:
 
 
 def test_knowledge_embedding_api_key_overrides_gemini_env(monkeypatch) -> None:
-    """KNOWLEDGE_EMBEDDING_API_KEY takes precedence over GEMINI_API_KEY."""
+    """KNOWLEDGE_EMBEDDING_API_KEY takes precedence over GEMINI_API_KEY.
+
+    v3.0.0: the key travels in the ``x-goog-api-key`` header, never the URL.
+    """
     monkeypatch.setenv("GEMINI_API_KEY", "global-gemini-key")
     captured_urls: list[str] = []
+    captured_keys: list[str] = []
 
     class _FakeResponse:
         def __enter__(self):
@@ -207,6 +227,8 @@ def test_knowledge_embedding_api_key_overrides_gemini_env(monkeypatch) -> None:
 
     def _fake_urlopen(request, timeout: float):
         captured_urls.append(request.full_url)
+        headers = {k.lower(): v for k, v in request.header_items()}
+        captured_keys.append(headers.get("x-goog-api-key", ""))
         return _FakeResponse()
 
     monkeypatch.setattr(knowledge_embeddings, "urlopen", _fake_urlopen)
@@ -222,7 +244,9 @@ def test_knowledge_embedding_api_key_overrides_gemini_env(monkeypatch) -> None:
     )
 
     assert len(captured_urls) == 1
-    assert "dedicated-key" in captured_urls[0]
+    assert captured_keys == ["dedicated-key"]
+    assert "key=" not in captured_urls[0]
+    assert "dedicated-key" not in captured_urls[0]
     assert "global-gemini-key" not in captured_urls[0]
 
 

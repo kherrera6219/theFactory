@@ -683,7 +683,7 @@ def test_operations_projects_new_compliance_and_flag_routes(
         audit_events, "verify_audit_chain", lambda _s, pid: {"valid": True, "project_id": pid}
     )
     assert asyncio.run(
-        operations_projects.verify_audit_chain_endpoint(req, project_id="proj-1", _=auth)
+        operations_projects.verify_audit_chain_endpoint(req, project_id="proj-1", _auth=auth)
     ) == {"valid": True, "project_id": "proj-1"}
 
     monkeypatch.setattr(
@@ -691,16 +691,23 @@ def test_operations_projects_new_compliance_and_flag_routes(
     )
     assert asyncio.run(
         operations_projects.dsar_export_endpoint(
-            req, subject_id="sub-1", mission_id=None, project_id=None, _=auth
+            req, subject_id="sub-1", mission_id=None, project_id=None, _auth=auth
         )
     )["selectors"]["subject_id"] == "sub-1"
 
     monkeypatch.setattr(
         compliance_dsar, "erase_mission_data", lambda _s, mid, actor_id: {"mission_id": mid, "actor_id": actor_id}
     )
+    monkeypatch.setattr(storage, "fetch_mission", lambda _s, _mid: None)
+    # v3.0.0: the DSAR actor is bound to the verified operator identity, not a
+    # caller-supplied query parameter.
+    operator_auth = AuthContext(api_key="k", roles={"admin"}, operator_id="dpo")
     assert asyncio.run(
-        operations_projects.dsar_erase_mission_endpoint(req, "m-1", actor_id="dpo", _=auth)
+        operations_projects.dsar_erase_mission_endpoint(req, "m-1", _auth=operator_auth)
     ) == {"mission_id": "m-1", "actor_id": "dpo"}
+    assert asyncio.run(
+        operations_projects.dsar_erase_mission_endpoint(req, "m-1", _auth=auth)
+    ) == {"mission_id": "m-1", "actor_id": "admin"}
 
     flags = asyncio.run(operations_projects.get_operations_feature_flags(req, _=auth))
     assert flags["total_flags"] > 20

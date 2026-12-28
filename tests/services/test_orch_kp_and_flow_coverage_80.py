@@ -489,6 +489,7 @@ def test_knowledge_pack_worker_default_helpers_and_fallbacks(monkeypatch: pytest
         store=SimpleNamespace(
             list_eligible_documents=lambda **_kw: [doc],
             get_pack=lambda _k: {"auth_epoch": 1},
+            get_scope_auth_epoch=lambda **_kw: 1,
         ),
         query=lambda *_a, **_kw: {"results": [{"id": "L1", "doc_version_id": "dv1", "pack_key": "pk", "score": 1.0}]},
     )

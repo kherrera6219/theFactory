@@ -292,8 +292,12 @@ def test_readyz_covers_optional_dependency_failures(monkeypatch) -> None:
 
         client = TestClient(app)
         response = client.get("/readyz")
-        assert response.status_code == 503
-        assert response.json()["detail"]["qdrant_ready"] is False
+        # v3.0.0: optional mirror stores never fail readiness; they are
+        # reported as degraded telemetry instead of a 503.
+        assert response.status_code == 200
+        body = response.json()
+        assert body["qdrant_ready"] is False
+        assert body["degraded_optional_stores"] == ["qdrant"]
     finally:
         app.state.settings = original_settings
         app.state.consumer_task = original_consumer_task

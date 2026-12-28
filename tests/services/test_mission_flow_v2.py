@@ -486,6 +486,25 @@ def _make_mission(
     return mission
 
 
+def _make_merge_fields(
+    mission: Any, sink: list[dict[str, Any]] | None = None
+) -> Any:
+    """Fake row-locked ``storage.merge_mission_metadata_fields`` (shallow merge)."""
+
+    def merge_mission_metadata_fields(
+        _settings: Any, _mission_id: str, updates: dict[str, Any]
+    ) -> Any:
+        current = mission.metadata if isinstance(mission.metadata, dict) else {}
+        merged = dict(current)
+        merged.update(updates)
+        mission.metadata = merged
+        if sink is not None:
+            sink.append(merged)
+        return mission
+
+    return merge_mission_metadata_fields
+
+
 def _make_stateful_storage(mission: MagicMock) -> tuple[dict[str, Any], Any, Any, Any, Any]:
     transition_log: list[tuple[str, str, str]] = []
     event_log: list[str] = []
@@ -623,6 +642,7 @@ async def test_prepare_pm_intake_blocks_on_pending_repo_index() -> None:
     with patch("orchestrator.mission_flow_v2.storage") as mock_storage:
         mock_storage.fetch_mission = fetch_mission
         mock_storage.update_mission_metadata = update_metadata
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         with patch(
             "orchestrator.mission_flow_v2.generate_pm_feature_contract",
             AsyncMock(),
@@ -808,6 +828,7 @@ async def test_prepare_pm_intake_high_ambiguity_enters_clarifying() -> None:
     with patch("orchestrator.mission_flow_v2.storage") as mock_storage:
         mock_storage.fetch_mission = fetch_mission
         mock_storage.update_mission_metadata = update_metadata
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         mock_storage.transition_mission_state = transition_mission_state
         with patch(
             "orchestrator.mission_flow_v2.generate_pm_feature_contract",
@@ -1961,6 +1982,7 @@ async def test_prepare_pm_intake_clarification_emits_warning_when_event_emit_fai
             lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
             or mission
         )
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         mock_storage.transition_mission_state = MagicMock(return_value=clarifying_record)
         with patch.object(
             orchestrator_mission_flow_v2,
@@ -2324,6 +2346,7 @@ async def test_prepare_runtime_qc_skips_when_generated_output_missing() -> None:
             lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
             or mission
         )
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         mock_storage.insert_mission_event = (
             lambda _settings, _mission_id, _previous, _new, event_type: inserted_events.append(
                 event_type
@@ -2613,6 +2636,7 @@ async def test_prepare_runtime_qc_generates_manifest_then_skips_when_rqca_disabl
             raise RuntimeError("testdata store down")
 
         mock_storage.insert_testdata_manifest = _insert_manifest_fail
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         mock_storage.insert_mission_event = (
             lambda _settings, _mission_id, _previous, _new, event_type: inserted_events.append(
                 event_type
@@ -2660,6 +2684,7 @@ async def test_prepare_runtime_qc_skip_blocks_when_enforcement_on_and_agent_off(
             lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
             or mission
         )
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(mission)
         mock_storage.insert_mission_event = MagicMock()
         updated, ready, report = await orchestrator_mission_flow_v2_runtime._prepare_runtime_qc(
             app=_make_app_state(),
@@ -3017,6 +3042,9 @@ async def test_advance_verified_to_complete_records_deploy_readiness_and_deliver
         mock_storage.list_build_artifacts = lambda _settings, _mission_id, _limit: []
         mock_storage.update_mission_metadata = (
             lambda _settings, _mission_id, metadata: updated_metadata.append(metadata) or mission
+        )
+        mock_storage.merge_mission_metadata_fields = _make_merge_fields(
+            mission, updated_metadata
         )
         with patch.object(
             orchestrator_mission_flow_v2_lifecycle,
@@ -4202,12 +4230,14 @@ def test_delta_handler_reads_producer_payload_not_nested_content(monkeypatch) ->
     def _fetch(_settings, _mission_id):
         return _Mission()
 
-    def _update(_settings, mission_id, metadata):
+    def _merge(_settings, mission_id, updates):
+        # Delta verdicts are now recorded via the row-locked field merge.
         stored["mission_id"] = mission_id
-        stored["metadata"] = metadata
+        stored["metadata"] = {**_Mission.metadata, **updates}
+        return _Mission()
 
     monkeypatch.setattr("orchestrator.storage.fetch_mission", _fetch)
-    monkeypatch.setattr("orchestrator.storage.update_mission_metadata", _update)
+    monkeypatch.setattr("orchestrator.storage.merge_mission_metadata_fields", _merge)
 
     asyncio.run(
         orchestrator_main._handle_delta_audit_verdict(

@@ -188,6 +188,11 @@ def test_multi_turn_self_repair_succeeds_on_second_attempt(monkeypatch) -> None:
         "update_mission_metadata",
         lambda _s, _m_id, meta: metadata.update(meta) or _DummyMission(),
     )
+    monkeypatch.setattr(
+        mission_flow_v2.storage,
+        "merge_mission_metadata_fields",
+        lambda _s, _m_id, patch: metadata.update(patch) or _DummyMission(),
+    )
     settings = SimpleNamespace(
         rqca_agent_enabled=True,
         rqca_enforcement_enabled=True,
@@ -288,6 +293,11 @@ def test_multi_turn_self_repair_stops_early_on_duplicate_error_signature(monkeyp
         mission_flow_v2.storage,
         "update_mission_metadata",
         lambda _s, _m_id, meta: metadata.update(meta) or _DummyMission(),
+    )
+    monkeypatch.setattr(
+        mission_flow_v2.storage,
+        "merge_mission_metadata_fields",
+        lambda _s, _m_id, patch: metadata.update(patch) or _DummyMission(),
     )
     settings = SimpleNamespace(
         rqca_agent_enabled=True,
@@ -415,6 +425,11 @@ def test_prepare_runtime_qc_rolls_back_repaired_artifacts_when_repair_does_not_p
         mission_flow_v2.storage,
         "update_mission_metadata",
         lambda _s, _m_id, meta: metadata.update(meta) or _DummyMission(),
+    )
+    monkeypatch.setattr(
+        mission_flow_v2.storage,
+        "merge_mission_metadata_fields",
+        lambda _s, _m_id, patch: metadata.update(patch) or _DummyMission(),
     )
     settings = SimpleNamespace(
         rqca_agent_enabled=True,

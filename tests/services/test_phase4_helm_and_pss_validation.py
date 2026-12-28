@@ -14,6 +14,7 @@ from scripts import validate_helm_chart as validator
 
 ROOT = Path(__file__).resolve().parents[2]
 HELM_DIR = ROOT / "deploy" / "helm" / "thefactory"
+# v3.0.0: every runtime secret consumed by the chart is sourced from the vault.
 EXPECTED_SECRET_KEYS = {
     "POSTGRES_URL",
     "REDIS_URL",
@@ -23,6 +24,18 @@ EXPECTED_SECRET_KEYS = {
     "OBJECT_STORAGE_SECRET_KEY",
     "QDRANT_API_KEY",
     "MILVUS_TOKEN",
+    "AGENT_SERVICE_API_KEYS",
+    "ANTHROPIC_API_KEY",
+    "APPROVAL_HMAC_SECRET",
+    "GEMINI_API_KEY",
+    "MCP_API_KEY",
+    "MISSION_CONTROL_ADMIN_KEY",
+    "MISSION_CONTROL_SESSION_SECRET",
+    "NEO4J_PASSWORD",
+    "OIDC_AUDIENCE",
+    "OIDC_ISSUER_URL",
+    "OPENAI_API_KEY",
+    "RATE_LIMIT_HMAC_KEY",
 }
 
 

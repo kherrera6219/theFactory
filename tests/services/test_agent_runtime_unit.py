@@ -290,7 +290,8 @@ def test_fetch_helpers_and_safe_to_dict(monkeypatch) -> None:
     async def _request(method, path, **kwargs):
         if path.endswith("/pod-assignment"):
             return DummyResponse(200, {"pod_name": "podA"})
-        if path == "/v1/operations/logicnodes":
+        if path == "/internal/operations/logicnodes":
+            assert kwargs.get("params") == {"mission_id": "mission-1", "limit": 400}
             return DummyResponse(200, [{"node_id": "n-1"}, "ignore-me"])
         return DummyResponse(200, {"mission_id": "mission-1"})
 
@@ -310,7 +311,17 @@ def test_fetch_helpers_and_safe_to_dict(monkeypatch) -> None:
     monkeypatch.setattr(agent_runtime_main, "_request", _bad_request)
     assert asyncio.run(agent_runtime_main._fetch_mission_snapshot("mission-1")) is None
     assert asyncio.run(agent_runtime_main._fetch_pod_assignment("mission-1")) is None
-    assert asyncio.run(agent_runtime_main._fetch_logicnodes("mission-1")) == []
+    # v3.0.0: logicnode fetch fails closed on upstream errors / invalid payloads
+    # instead of silently auditing an empty node set.
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        asyncio.run(agent_runtime_main._fetch_logicnodes("mission-1"))
+
+    async def _bad_shape_request(method, path, **kwargs):
+        return DummyResponse(200, {"not": "a list"})
+
+    monkeypatch.setattr(agent_runtime_main, "_request", _bad_shape_request)
+    with pytest.raises(RuntimeError, match="unexpected logicnodes payload"):
+        asyncio.run(agent_runtime_main._fetch_logicnodes("mission-1"))
 
     class Dictable:
         def to_dict(self):

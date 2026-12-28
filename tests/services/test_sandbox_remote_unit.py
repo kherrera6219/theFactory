@@ -6,8 +6,8 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from urllib.error import URLError
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +18,40 @@ from fastapi import HTTPException  # noqa: E402
 from orchestrator import sandbox_exec  # noqa: E402
 from orchestrator.sandbox_runner import SandboxExecuteRequest, _authorize  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
+
+
+class _FakeSandboxClient:
+    """v3.0.0: remote sandbox calls use a pooled async ``httpx.AsyncClient``."""
+
+    def __init__(self, *, response=None, exc: Exception | None = None) -> None:
+        self.response = response
+        self.exc = exc
+        self.calls: list[dict[str, object]] = []
+
+    async def _request(self, method: str, url: str, **kwargs):
+        self.calls.append({"method": method, "url": url, **kwargs})
+        if self.exc is not None:
+            raise self.exc
+        return self.response
+
+    async def post(self, url: str, **kwargs):
+        return await self._request("POST", url, **kwargs)
+
+    async def get(self, url: str, **kwargs):
+        return await self._request("GET", url, **kwargs)
+
+
+def _install_fake_client(monkeypatch, client: _FakeSandboxClient) -> _FakeSandboxClient:
+    monkeypatch.setattr(sandbox_exec, "_get_sandbox_http_client", lambda: client)
+    return client
+
+
+def _json_response(payload: object, status_code: int = 200) -> httpx.Response:
+    return httpx.Response(
+        status_code,
+        json=payload,
+        request=httpx.Request("POST", "http://sandbox-runner:8020/internal/sandbox/execute"),
+    )
 
 
 def test_sandbox_executor_url_requires_http_and_respects_runner_mode(monkeypatch) -> None:
@@ -36,17 +70,10 @@ def test_run_in_sandbox_posts_to_executor_when_url_set(monkeypatch) -> None:
     monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://sandbox-runner:8020")
     monkeypatch.setenv("INTERNAL_SERVICE_API_KEY", "test-internal-key-32chars-minimum")
 
-    captured: dict[str, object] = {}
-
-    class _Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self) -> bytes:
-            return json.dumps(
+    client = _install_fake_client(
+        monkeypatch,
+        _FakeSandboxClient(
+            response=_json_response(
                 {
                     "exit_code": 0,
                     "stdout": "ok\n",
@@ -56,16 +83,9 @@ def test_run_in_sandbox_posts_to_executor_when_url_set(monkeypatch) -> None:
                     "memory_limit_mb": 256,
                     "base_image": "python:3.12-slim",
                 }
-            ).encode("utf-8")
-
-    def _urlopen(request, timeout=None):
-        captured["url"] = request.full_url
-        captured["body"] = json.loads(request.data.decode("utf-8"))
-        captured["auth"] = request.get_header("Authorization")
-        captured["timeout"] = timeout
-        return _Response()
-
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _urlopen)
+            )
+        ),
+    )
 
     async def _local(**kwargs):
         raise AssertionError("local docker must not run when executor URL is set")
@@ -81,16 +101,19 @@ def test_run_in_sandbox_posts_to_executor_when_url_set(monkeypatch) -> None:
     )
     assert result.succeeded is True
     assert result.stdout == "ok\n"
-    assert captured["url"] == "http://sandbox-runner:8020/internal/sandbox/execute"
-    assert captured["body"]["command"] == "pytest -q"
-    assert "Bearer " in str(captured["auth"])
+    assert len(client.calls) == 1
+    call = client.calls[0]
+    assert call["method"] == "POST"
+    assert call["url"] == "http://sandbox-runner:8020/internal/sandbox/execute"
+    assert call["json"]["command"] == "pytest -q"
+    assert "Bearer " in str(call["headers"]["Authorization"])
+    assert float(call["timeout"]) > 30
 
 
 def test_run_in_sandbox_remote_records_unreachable_executor(monkeypatch) -> None:
-    def _urlopen(request, timeout=None):
-        raise URLError("connection refused")
-
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _urlopen)
+    _install_fake_client(
+        monkeypatch, _FakeSandboxClient(exc=httpx.ConnectError("connection refused"))
+    )
     result = asyncio.run(
         sandbox_exec.run_in_sandbox_remote(
             executor_url="http://sandbox-runner:8020",
@@ -190,10 +213,18 @@ def test_check_docker_available_local_and_remote(monkeypatch) -> None:
 
     monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://sandbox-runner:8020")
 
-    def _urlopen(request, timeout=None):
-        raise sandbox_exec.urllib.error.URLError("down")
+    _install_fake_client(monkeypatch, _FakeSandboxClient(exc=httpx.ConnectError("down")))
+    assert asyncio.run(sandbox_exec.check_docker_available()) is False
 
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _urlopen)
+    healthy = _install_fake_client(
+        monkeypatch, _FakeSandboxClient(response=_json_response({"ok": True}))
+    )
+    assert asyncio.run(sandbox_exec.check_docker_available()) is True
+    assert healthy.calls[0]["url"] == "http://sandbox-runner:8020/internal/sandbox/health"
+
+    _install_fake_client(
+        monkeypatch, _FakeSandboxClient(response=_json_response({"ok": False}, 503))
+    )
     assert asyncio.run(sandbox_exec.check_docker_available()) is False
 
 
@@ -292,17 +323,17 @@ class TestInfrastructureErrors:
     def test_unreachable_executor_is_an_infrastructure_error(self, monkeypatch) -> None:
         monkeypatch.delenv("SANDBOX_RUNNER_MODE", raising=False)
 
-        def _boom(*_a, **_k):
-            raise URLError("connection refused")
-
-        monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _boom)
+        _install_fake_client(
+            monkeypatch, _FakeSandboxClient(exc=httpx.ConnectError("connection refused"))
+        )
         result = asyncio.run(
             sandbox_exec.run_in_sandbox_remote(
                 executor_url="http://sandbox-runner:8020", workspace_dir="/w",
                 base_image="python:3.11-slim", command="true",
             )
         )
-        assert result.infrastructure_error == "sandbox executor unreachable: URLError"
+        assert result.infrastructure_error == "sandbox executor unreachable: ConnectError"
+        assert result.succeeded is False
 
     def test_infrastructure_error_survives_the_runner_round_trip(self) -> None:
         from orchestrator.sandbox_runner import result_to_payload

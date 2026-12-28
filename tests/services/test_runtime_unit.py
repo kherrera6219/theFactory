@@ -695,6 +695,11 @@ def test_advance_mission_lifecycle_emits(monkeypatch, tmp_path: Path) -> None:
     )
     monkeypatch.setattr(
         runtime.storage,
+        "merge_mission_metadata_fields",
+        lambda *_args: _mission_record(MissionState.queued),
+    )
+    monkeypatch.setattr(
+        runtime.storage,
         "get_pod_assignment",
         lambda *_args: {"mission_id": "mission-1", "pod_name": "podA"},
     )
@@ -797,6 +802,11 @@ def test_advance_mission_lifecycle_stops_on_missing_transition(monkeypatch) -> N
         "update_mission_metadata",
         lambda *_args: _mission_record(MissionState.queued),
     )
+    monkeypatch.setattr(
+        runtime.storage,
+        "merge_mission_metadata_fields",
+        lambda *_args: _mission_record(MissionState.queued),
+    )
     monkeypatch.setattr(runtime.storage, "insert_mission_event", lambda *_args: None)
     monkeypatch.setattr(runtime.storage, "get_pod_assignment", lambda *_args: {"pod_name": "podA"})
     monkeypatch.setattr(runtime.storage, "list_logicnodes", lambda *_args: [])
@@ -832,6 +842,11 @@ def test_advance_mission_lifecycle_skips_emit_when_redis_not_ready(monkeypatch) 
     monkeypatch.setattr(
         runtime.storage,
         "update_mission_metadata",
+        lambda *_args: _mission_record(MissionState.queued),
+    )
+    monkeypatch.setattr(
+        runtime.storage,
+        "merge_mission_metadata_fields",
         lambda *_args: _mission_record(MissionState.queued),
     )
     monkeypatch.setattr(runtime.storage, "insert_mission_event", lambda *_args: None)
@@ -875,6 +890,11 @@ def test_advance_mission_lifecycle_emit_exception_is_swallowed(monkeypatch) -> N
     monkeypatch.setattr(
         runtime.storage,
         "update_mission_metadata",
+        lambda *_args: _mission_record(MissionState.queued),
+    )
+    monkeypatch.setattr(
+        runtime.storage,
+        "merge_mission_metadata_fields",
         lambda *_args: _mission_record(MissionState.queued),
     )
     monkeypatch.setattr(runtime.storage, "insert_mission_event", lambda *_args: None)
@@ -1742,13 +1762,22 @@ def test_consume_intake_stream_dlq_failure_is_not_acked(monkeypatch) -> None:
     assert redis_client.xack_calls == []
 
 
-def test_consume_intake_stream_reraises_non_nogroup_response_error() -> None:
+def test_consume_intake_stream_reraises_non_nogroup_response_error(monkeypatch) -> None:
+    """Non-NOGROUP ResponseError backs off and retries instead of crashing the consumer loop."""
     redis_client = FakeRedis()
     redis_client.xreadgroup_responses = [runtime.ResponseError("WRONGTYPE not a stream")]
     app = _app_state(redis=redis_client, lifecycle_tasks={})
+    slept: list[float] = []
 
-    with pytest.raises(runtime.ResponseError):
+    async def _sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", _sleep)
+
+    with pytest.raises(asyncio.CancelledError):
         asyncio.run(runtime.consume_intake_stream(app))
+
+    assert slept == [1.0]
 
 
 def test_consume_intake_stream_connection_error_retries(monkeypatch) -> None:

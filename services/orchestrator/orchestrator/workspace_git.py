@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import ipaddress
 import json
 import os
@@ -12,6 +13,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -291,6 +293,46 @@ def _get_workspace_thread_lock(key: str) -> threading.Lock:
         return lock
 
 
+def _workspace_lock_path(cwd: Path | str) -> Path:
+    """Return a cross-process lock path outside the workspace tree.
+
+    Keeping lock files in a dedicated tempdir keyed by realpath hash guarantees
+    they are never staged by ``git add -A``, never exported into workspace ZIP
+    archives, and never collide with ``git init`` before ``.git/`` exists.
+    """
+    ws_key = os.path.normcase(os.path.realpath(str(cwd)))
+    digest = hashlib.sha256(ws_key.encode("utf-8")).hexdigest()[:32]
+    lock_dir = Path(tempfile.gettempdir()) / "thefactory-git-locks"
+    return lock_dir / f"{digest}.lock"
+
+
+def _acquire_cross_process_lock_file(lock_file: Path, cwd: Path, timeout_seconds: float) -> int | None:
+    try:
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+    while True:
+        try:
+            fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()}:{time.time()}\n".encode())
+            return fd
+        except FileExistsError:
+            try:
+                if (time.time() - lock_file.stat().st_mtime) > 120.0:
+                    lock_file.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                raise WorkspaceError(
+                    f"Timed out waiting for cross-process git lock in {cwd}"
+                ) from None
+            time.sleep(0.05)
+        except OSError:
+            return None
+
+
 @contextlib.contextmanager
 def workspace_git_lock(cwd: Path, *, timeout_seconds: float = 30.0) -> Iterator[None]:
     """Serialize mutating Git operations per workspace across threads and processes."""
@@ -298,30 +340,10 @@ def workspace_git_lock(cwd: Path, *, timeout_seconds: float = 30.0) -> Iterator[
     t_lock = _get_workspace_thread_lock(ws_key)
     if not t_lock.acquire(timeout=max(1.0, float(timeout_seconds))):
         raise WorkspaceError(f"Timed out acquiring workspace git lock for {cwd}")
-    lock_file = Path(ws_key) / ".thefactory_git.lock"
+    lock_file = _workspace_lock_path(ws_key)
     fd: int | None = None
-    deadline = time.monotonic() + max(1.0, float(timeout_seconds))
     try:
-        while Path(ws_key).is_dir():
-            try:
-                fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, f"{os.getpid()}:{time.time()}\n".encode())
-                break
-            except FileExistsError:
-                try:
-                    age = time.time() - lock_file.stat().st_mtime
-                    if age > 120.0:
-                        lock_file.unlink(missing_ok=True)
-                        continue
-                except OSError:
-                    pass
-                if time.monotonic() >= deadline:
-                    raise WorkspaceError(
-                        f"Timed out waiting for cross-process git lock in {cwd}"
-                    ) from None
-                time.sleep(0.05)
-            except OSError:
-                break
+        fd = _acquire_cross_process_lock_file(lock_file, cwd, timeout_seconds)
         yield
     finally:
         if fd is not None:

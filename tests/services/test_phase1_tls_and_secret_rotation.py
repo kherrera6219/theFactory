@@ -81,7 +81,8 @@ def test_prod_compose_enables_internal_mtls_tenant_isolation_and_pgbouncer_tls()
 
     pgb = prod_services["pgbouncer"]
     pgb_env = pgb["environment"]
-    assert pgb_env["CLIENT_TLS_SSLMODE"] == "${PGBOUNCER_CLIENT_TLS_SSLMODE:-prefer}"
+    # v3.0.0: pgbouncer verifies client certificates against the CA by default.
+    assert pgb_env["CLIENT_TLS_SSLMODE"] == "${PGBOUNCER_CLIENT_TLS_SSLMODE:-verify-ca}"
     assert pgb_env["CLIENT_TLS_CA_FILE"] == "/run/postgres-certs/ca.crt"
     assert pgb_env["CLIENT_TLS_CERT_FILE"] == "/run/postgres-certs/server.crt"
     assert pgb_env["CLIENT_TLS_KEY_FILE"] == "/run/postgres-certs/server.key"

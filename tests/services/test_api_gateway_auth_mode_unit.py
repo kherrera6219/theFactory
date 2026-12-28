@@ -268,8 +268,11 @@ def test_update_state_forwards_internal_key_in_oidc_mode(monkeypatch) -> None:
         )
 
     assert response.status_code == 200
+    # v3.0.0: caller identity headers are forwarded alongside the internal key.
     assert _FakeAsyncClient.captured_headers[-1] == {
-        "x-api-key": api_gateway_main.INTERNAL_SERVICE_API_KEY
+        "x-api-key": api_gateway_main.INTERNAL_SERVICE_API_KEY,
+        "x-operator-id": "gateway-mutate",
+        "x-caller-roles": "mutate",
     }
 
 
@@ -286,7 +289,11 @@ def test_update_state_forwards_caller_key_in_hybrid_mode(monkeypatch) -> None:
         )
 
     assert response.status_code == 200
-    assert _FakeAsyncClient.captured_headers[-1] == {"x-api-key": "operator-key"}
+    assert _FakeAsyncClient.captured_headers[-1] == {
+        "x-api-key": "operator-key",
+        "x-operator-id": "gateway-mutate",
+        "x-caller-roles": "mutate",
+    }
 
 
 def test_operations_summary_requires_oidc_operator_role(monkeypatch) -> None:
