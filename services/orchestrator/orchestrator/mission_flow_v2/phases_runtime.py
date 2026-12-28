@@ -56,7 +56,7 @@ from .base import (  # noqa: F401
     _validate_agent_id,
 )
 from .phases_build import _ensure_verified_build_artifact  # noqa: F401
-from .runtime_gap import gap_blocks, passed_execution, stale_revision
+from .runtime_gap import gap_blocks, passed_execution
 from .runtime_polish_helpers import (  # noqa: F401
     _maybe_run_security_qc_and_repair,
     _maybe_run_visual_audio_qc_and_polish,
@@ -73,11 +73,14 @@ from .runtime_qc_helpers import (  # noqa: F401
     _ensure_workspace_dependencies_provisioned,
     _evaluate_runtime_qc_gate,
     _evaluate_workspace_preservation,
+    _handle_cached_runtime_qc,
     _has_unconsumed_operator_decision,
+    _invalidate_runtime_revision,
     _mark_operator_decisions_consumed,
     _persist_runtime_qc_skip,
     _preservation_blocks,
     _refresh_spend_cap_state,
+    _register_runtime_spend_policy,
     _report_harness_version,
     _requalify_runtime_qc,
     _resolve_effective_spend_cap_usd,
@@ -111,87 +114,6 @@ def _pkg() -> Any:
 
 def _dict_or_empty(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _register_runtime_spend_policy(mission_id: str, metadata: dict[str, Any]) -> None:
-    from ..llm_cost_ledger import register_mission_spend_policy
-
-    fc = _dict_or_empty(metadata.get("feature_contract"))
-    est = _dict_or_empty(fc.get("cost_estimate"))
-    saved = metadata.get("spend_cap")
-    cap = _resolve_effective_spend_cap_usd(metadata, fc, est, saved)
-    if cap is None:
-        return
-    override = isinstance(saved, dict) and saved.get("operator_override") is True
-    register_mission_spend_policy(
-        mission_id,
-        cap_usd=float(cap),
-        policy="continue" if override else _resolve_spend_policy(metadata, fc),
-        operator_override=override,
-    )
-
-
-def _invalidate_runtime_revision(metadata: dict[str, Any], cached: dict[str, Any]) -> None:
-    _requalify_runtime_qc(metadata, cached)
-    for key in ("gap_analysis_report", "error_sweep_report", "entrypoint_sweep_report",
-                "visual_qc_report", "preservation_report"):
-        metadata.pop(key, None)
-
-
-async def _handle_cached_runtime_qc(
-    *,
-    settings: Any,
-    mission: Any,
-    metadata: dict[str, Any],
-    cached_report: dict[str, Any],
-) -> tuple[Any, bool, dict[str, Any]] | None:
-    if stale_revision(metadata, cached_report):
-        _invalidate_runtime_revision(metadata, cached_report)
-        return None
-    if _cached_runtime_qc_is_stale(cached_report):
-        if _report_harness_version(cached_report) < RQCA_HARNESS_VERSION:
-            _requalify_runtime_qc(metadata, cached_report)
-        return None
-    cached_qc_assessment = _dict_or_empty(cached_report.get("qc_assessment"))
-    preservation = cached_report.get("preservation_report")
-    if _baseline_policy(metadata) == "greenfield" and isinstance(preservation, dict):
-        cached_report = {k: v for k, v in cached_report.items() if k != "preservation_report"}
-        metadata["runtime_qc_report"] = cached_report
-        mission = await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
-        ) or mission
-        preservation = None
-    spend_state, spend_changed = await _refresh_spend_cap_state(
-        settings=settings, mission_id=mission.mission_id, metadata=metadata
-    )
-    if spend_changed:
-        mission = await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata, settings, mission.mission_id, metadata
-        ) or mission
-    ready, _blocked, _paused = _evaluate_runtime_qc_gate(
-        enforcement_enabled=_setting_bool(settings, "rqca_enforcement_enabled", False),
-        qc_verdict=cached_qc_assessment.get("qc_verdict"),
-        preservation_report=preservation,
-        spend_state=spend_state,
-        spend_cap_hit=metadata.get("spend_cap_hit") is True,
-    )
-    if (
-        gap_blocks(metadata)
-        or metadata.get("post_repair_qc_blocked") is True
-        or metadata.get("security_qc_blocked") is True
-        or metadata.get("visual_qc_blocked") is True
-        or metadata.get("requirement_validation_blocked") is True
-    ):
-        ready = False
-    # Older installations saved successful results without identifying the code
-    # they tested. Recheck those once before delivery, but preserve existing holds.
-    if ready and (
-        not cached_report.get("artifact_digest")
-        or not _dict_or_empty(metadata.get("gap_analysis_report")).get("artifact_digest")
-    ):
-        _invalidate_runtime_revision(metadata, cached_report)
-        return None
-    return mission, ready, cached_report
 
 
 async def _ensure_testdata_manifest(

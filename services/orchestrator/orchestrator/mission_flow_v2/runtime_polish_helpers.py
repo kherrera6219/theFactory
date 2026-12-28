@@ -13,7 +13,12 @@ from ..mission_flow import (
     resolve_specialist_agent_id,
     with_chain_defaults,
 )
-from .base import _setting_bool, _validate_agent_id
+from .base import (
+    _data_classification_scope,
+    _resolve_data_classification,
+    _setting_bool,
+    _validate_agent_id,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -150,13 +155,14 @@ async def _run_security_repair_pass(
     )
     sec_repair_tok = current_phase_category.set("security_repair")
     try:
-        repaired = await rt._pkg().generate_code_from_contract(
-            mission_context=sec_ctx_payload,
-            specialist_agent_id=specialist_agent_id,
-            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
-            logicnodes=[],
-            target_language=target_language,
-        )
+        with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+            repaired = await rt._pkg().generate_code_from_contract(
+                mission_context=sec_ctx_payload,
+                specialist_agent_id=specialist_agent_id,
+                mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+                logicnodes=[],
+                target_language=target_language,
+            )
     except Exception as exc:
         LOGGER.warning("security bug repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
         repaired = None
@@ -181,8 +187,12 @@ async def _run_security_repair_pass(
         language=target_language,
         settings=settings,
     )
-    if recheck.get("verdict") == "FAIL":
-        LOGGER.warning("security bug repair regressed functional QC for %s; rolling back", mission.mission_id)
+    if str(recheck.get("verdict") or "").strip().upper() != "PASS":
+        LOGGER.warning(
+            "security bug repair did not pass functional QC (verdict=%s) for %s; rolling back",
+            recheck.get("verdict"),
+            mission.mission_id,
+        )
         metadata["security_qc_repair_rolled_back"] = True
         metadata["generated_output"] = original_output
         return metadata, report
@@ -200,15 +210,21 @@ async def _run_security_repair_pass(
         commit_message=f"mission {mission.mission_id}: security/crypto hardening",
         log_label="post-security-repair",
     )
-    refreshed_report = await run_security_qc_audit(
-        mission_id=mission.mission_id,
-        generated_output=candidate,
-        language=target_language,
-        security_spec=security_spec,
-        standards_dossier=standards_dossier,
-        mission_context=rt._mission_context(mission, metadata),
-        mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+    build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
+    enforced = build_tier == "enterprise_grade" or _setting_bool(
+        settings, "security_qc_enforcement_enabled", False
     )
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        refreshed_report = await run_security_qc_audit(
+            mission_id=mission.mission_id,
+            generated_output=candidate,
+            language=target_language,
+            security_spec=security_spec,
+            standards_dossier=standards_dossier,
+            mission_context=rt._mission_context(mission, metadata),
+            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+            enforcement_enabled=enforced,
+        )
     return metadata, refreshed_report
 
 
@@ -328,21 +344,23 @@ async def _maybe_run_security_qc_and_repair(
     standards_dossier = raw_dossier if isinstance(raw_dossier, dict) else None
     build_tier = str(metadata.get("build_tier") or "full_v1").strip().lower()
 
+    enforced = build_tier == "enterprise_grade" or _setting_bool(
+        settings, "security_qc_enforcement_enabled", False
+    )
     sec_phase_tok = current_phase_category.set("security_audit")
     try:
-        report = await run_security_qc_audit(
-            mission_id=mission.mission_id,
-            generated_output=generated_output,
-            language=target_language,
-            security_spec=security_spec,
-            standards_dossier=standards_dossier,
-            mission_context=rt._mission_context(mission, metadata),
-            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
-        )
+        with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+            report = await run_security_qc_audit(
+                mission_id=mission.mission_id,
+                generated_output=generated_output,
+                language=target_language,
+                security_spec=security_spec,
+                standards_dossier=standards_dossier,
+                mission_context=rt._mission_context(mission, metadata),
+                mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+                enforcement_enabled=enforced,
+            )
     except Exception as exc:
-        enforced = build_tier == "enterprise_grade" or _setting_bool(
-            settings, "security_qc_enforcement_enabled", False
-        )
         if enforced:
             LOGGER.exception("security/crypto QC failed closed for %s: %s", mission.mission_id, exc)
             metadata["security_qc_blocked"] = True
@@ -435,31 +453,32 @@ async def _run_visual_polish_pass(
     )
     vis_repair_tok = current_phase_category.set("visual_repair")
     try:
-        repaired = await rt._pkg().generate_code_from_contract(
-            mission_context={
-                **rt._mission_context(mission, metadata),
-                "feature_contract": metadata.get("feature_contract"),
-                "specialist_plan": metadata.get("specialist_plan"),
-                "visual_design_brief": visual_brief,
-                "audio_design_brief": audio_brief,
-                "visual_qc_feedback": {
-                    "visual_score": report.get("visual_score"),
-                    "ux_journey_score": report.get("ux_journey_score"),
-                    "modernity_grade": report.get("modernity_grade"),
-                    "audio_verdict": report.get("audio_verdict"),
-                    "target_files": ui_target_files,
-                    "layout_defects": report.get("layout_defects") or [],
-                    "journey_findings": report.get("journey_findings") or [],
-                    "visual_upgrade_actions": report.get("visual_upgrade_actions") or [],
-                    "audio_findings": report.get("audio_findings") or [],
-                    "previous_code": current_code[:80000],
+        with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+            repaired = await rt._pkg().generate_code_from_contract(
+                mission_context={
+                    **rt._mission_context(mission, metadata),
+                    "feature_contract": metadata.get("feature_contract"),
+                    "specialist_plan": metadata.get("specialist_plan"),
+                    "visual_design_brief": visual_brief,
+                    "audio_design_brief": audio_brief,
+                    "visual_qc_feedback": {
+                        "visual_score": report.get("visual_score"),
+                        "ux_journey_score": report.get("ux_journey_score"),
+                        "modernity_grade": report.get("modernity_grade"),
+                        "audio_verdict": report.get("audio_verdict"),
+                        "target_files": ui_target_files,
+                        "layout_defects": report.get("layout_defects") or [],
+                        "journey_findings": report.get("journey_findings") or [],
+                        "visual_upgrade_actions": report.get("visual_upgrade_actions") or [],
+                        "audio_findings": report.get("audio_findings") or [],
+                        "previous_code": current_code[:80000],
+                    },
                 },
-            },
-            specialist_agent_id=specialist_agent_id,
-            mission_contract=_dict_or_empty(metadata.get("mission_contract")),
-            logicnodes=[],
-            target_language=target_language,
-        )
+                specialist_agent_id=specialist_agent_id,
+                mission_contract=_dict_or_empty(metadata.get("mission_contract")),
+                logicnodes=[],
+                target_language=target_language,
+            )
     except Exception as exc:
         LOGGER.warning("visual polish repair failed for %s: %s", mission.mission_id, exc, exc_info=True)
         repaired = None
@@ -484,8 +503,12 @@ async def _run_visual_polish_pass(
         language=target_language,
         settings=settings,
     )
-    if recheck.get("verdict") == "FAIL":
-        LOGGER.warning("visual polish repair regressed functional QC for %s; rolling back", mission.mission_id)
+    if str(recheck.get("verdict") or "").strip().upper() != "PASS":
+        LOGGER.warning(
+            "visual polish repair did not pass functional QC (verdict=%s) for %s; rolling back",
+            recheck.get("verdict"),
+            mission.mission_id,
+        )
         metadata["visual_qc_repair_rolled_back"] = True
         metadata["generated_output"] = original_output
         return metadata, report

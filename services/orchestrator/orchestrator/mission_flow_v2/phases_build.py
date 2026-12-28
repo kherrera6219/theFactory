@@ -51,9 +51,11 @@ from ..protocol_bus_emissions import EMISSION_KEY, PBLA_POD_AUDIT_TELEMETRY  # n
 from ..storage_core import PodAssignmentConflictError  # noqa: F401
 from .base import (  # noqa: F401
     _chain_event_exists,
+    _data_classification_scope,
     _mission_context,
     _pod_key_for_manager,
     _record_artifact,
+    _resolve_data_classification,
     _restate_chain_event,
     _scaling_workload_items,
     _setting_bool,
@@ -280,41 +282,42 @@ async def _prepare_specialist_plan(
         or mission.requested_target_language
         or "python"
     )
-    await _prepare_prebuild_dossiers_and_briefs(
-        app=app,
-        settings=settings,
-        mission=mission,
-        mission_id=mission_id,
-        metadata=metadata,
-        pod_manager_agent_id=pod_manager_agent_id,
-        pre_output_mode=output_mode,
-        pre_target_lang=target_lang,
-    )
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        await _prepare_prebuild_dossiers_and_briefs(
+            app=app,
+            settings=settings,
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            pod_manager_agent_id=pod_manager_agent_id,
+            pre_output_mode=output_mode,
+            pre_target_lang=target_lang,
+        )
 
-    specialist_plan = await _pkg().generate_specialist_plan(
-        mission_context=_specialist_plan_context(mission, metadata),
-        requested_target_language=mission.requested_target_language,
-        specialist_agent_id=specialist_agent_id,
-        pod_manager_agent_id=pod_manager_agent_id,
-    )
-    normalized = dict(specialist_plan)
-    normalized["specialist_agent_id"] = specialist_agent_id
-    normalized["pod_manager_agent_id"] = pod_manager_agent_id
-    metadata["specialist_plan"] = normalized
-    metadata["selected_agent_id"] = specialist_agent_id
-    metadata["agent_id"] = specialist_agent_id
+        specialist_plan = await _pkg().generate_specialist_plan(
+            mission_context=_specialist_plan_context(mission, metadata),
+            requested_target_language=mission.requested_target_language,
+            specialist_agent_id=specialist_agent_id,
+            pod_manager_agent_id=pod_manager_agent_id,
+        )
+        normalized = dict(specialist_plan)
+        normalized["specialist_agent_id"] = specialist_agent_id
+        normalized["pod_manager_agent_id"] = pod_manager_agent_id
+        metadata["specialist_plan"] = normalized
+        metadata["selected_agent_id"] = specialist_agent_id
+        metadata["agent_id"] = specialist_agent_id
 
-    generated_output, halted = await _run_specialist_codegen_stage(
-        mission=mission,
-        mission_id=mission_id,
-        metadata=metadata,
-        settings=settings,
-        normalized=normalized,
-        specialist_agent_id=specialist_agent_id,
-        output_mode=output_mode,
-        target_lang=target_lang,
-        port_source_logicnodes=port_source_logicnodes,
-    )
+        generated_output, halted = await _run_specialist_codegen_stage(
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            settings=settings,
+            normalized=normalized,
+            specialist_agent_id=specialist_agent_id,
+            output_mode=output_mode,
+            target_lang=target_lang,
+            port_source_logicnodes=port_source_logicnodes,
+        )
     if halted:
         return False
 

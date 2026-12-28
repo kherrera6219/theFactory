@@ -19,6 +19,9 @@ _SECRET_PATTERNS = (
     ),
     re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
 )
+_BLOCKING_DANGEROUS_PATTERNS: frozenset[str] = frozenset(
+    {"shell_injection_risk", "unsafe_deserialization"}
+)
 _DANGEROUS_PATTERNS = (
     ("python_eval", re.compile(r"\beval\s*\(")),
     ("python_exec", re.compile(r"\bexec\s*\(")),
@@ -144,6 +147,23 @@ def _check_secret_patterns(code: str) -> dict[str, Any]:
 
 def _check_dangerous_patterns(code: str) -> dict[str, Any]:
     matched = [name for name, pattern in _DANGEROUS_PATTERNS if pattern.search(code)]
+    blocking_matched = [name for name in matched if name in _BLOCKING_DANGEROUS_PATTERNS]
+    if blocking_matched:
+        return _check(
+            check_id="dangerous_api_scan",
+            title="Dangerous API scan",
+            status="fail",
+            required=True,
+            message="Generated output uses high-confidence dangerous APIs (shell injection or unsafe deserialization).",
+            evidence={
+                "matched_patterns": matched,
+                "blocking_patterns": blocking_matched,
+            },
+            recommendation=(
+                "Replace shell=True/os.system with shell=False argument lists and "
+                "replace pickle.loads/unsafe yaml.load with safe serialization (json / yaml.safe_load)."
+            ),
+        )
     if matched:
         return _check(
             check_id="dangerous_api_scan",

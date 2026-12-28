@@ -15,7 +15,11 @@ from ..mission_flow import (
     resolve_specialist_agent_id,
     with_chain_defaults,
 )
-from .base import _validate_agent_id
+from .base import (
+    _data_classification_scope,
+    _resolve_data_classification,
+    _validate_agent_id,
+)
 from .runtime_qc_helpers import (
     _has_unconsumed_operator_decision,
     _mark_operator_decisions_consumed,
@@ -236,16 +240,19 @@ async def _research_qc_attempt(state: _RepairLoopState, attempt: int) -> bool:
     try:
         diag_tok = current_phase_category.set("qc_diagnose")
         try:
-            state.latest_research = await research_fn(
-                mission_id=state.mission.mission_id,
-                language=state.target_language,
-                dossier=dossier,
-                feature_contract=raw_fc if isinstance(raw_fc, dict) else None,
-                mission_contract=raw_mc if isinstance(raw_mc, dict) else None,
-                attempt=attempt,
-                max_attempts=state.max_attempts,
-                operator_decisions=state.operator_decisions,
-            )
+            with _data_classification_scope(
+                _resolve_data_classification(state.mission, state.metadata)
+            ):
+                state.latest_research = await research_fn(
+                    mission_id=state.mission.mission_id,
+                    language=state.target_language,
+                    dossier=dossier,
+                    feature_contract=raw_fc if isinstance(raw_fc, dict) else None,
+                    mission_contract=raw_mc if isinstance(raw_mc, dict) else None,
+                    attempt=attempt,
+                    max_attempts=state.max_attempts,
+                    operator_decisions=state.operator_decisions,
+                )
         finally:
             current_phase_category.reset(diag_tok)
     except Exception as exc:
@@ -301,13 +308,16 @@ async def _invoke_repair_codegen(
     try:
         rep_tok = current_phase_category.set("qc_repair")
         try:
-            repaired_output = await state.rt._pkg().generate_code_from_contract(
-                mission_context=repair_ctx_payload,
-                specialist_agent_id=state.specialist_agent_id,
-                mission_contract=raw_mc if isinstance(raw_mc, dict) else {},
-                logicnodes=[],
-                target_language=state.target_language,
-            )
+            with _data_classification_scope(
+                _resolve_data_classification(state.mission, state.metadata)
+            ):
+                repaired_output = await state.rt._pkg().generate_code_from_contract(
+                    mission_context=repair_ctx_payload,
+                    specialist_agent_id=state.specialist_agent_id,
+                    mission_contract=raw_mc if isinstance(raw_mc, dict) else {},
+                    logicnodes=[],
+                    target_language=state.target_language,
+                )
         finally:
             current_phase_category.reset(rep_tok)
     except Exception as exc:
@@ -550,6 +560,24 @@ async def _finalize_repair_outcome(state: _RepairLoopState) -> None:
             state.metadata["generated_output"] = state.generated_output
             state.execution = copy.deepcopy(state.original_execution)
             repair_rolled_back = state.repair_attempts_run > 0
+            if repair_rolled_back:
+                try:
+                    from ..workspace import sync_generated_output_to_workspace
+
+                    await asyncio.to_thread(
+                        sync_generated_output_to_workspace,
+                        state.mission.mission_id,
+                        state.metadata,
+                        state.original_generated_output,
+                        commit_message=f"mission {state.mission.mission_id}: rollback failed rqca repair",
+                        settings=state.settings,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "failed to re-sync workspace on RQCA repair rollback for %s: %s",
+                        state.mission.mission_id,
+                        exc,
+                    )
     elif state.repair_attempts_run > 0:
         repair_error_count_after = 0
         _mark_operator_decisions_consumed(state.metadata)

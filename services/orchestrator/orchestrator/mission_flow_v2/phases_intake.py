@@ -23,7 +23,10 @@ from ..models import MissionState
 from ..port_coordinator import _setup_port_two_phase
 from .base import (
     _chain_event_exists,
+    _data_classification_scope,
+    _merge_or_update_metadata,
     _mission_context,
+    _resolve_data_classification,
     _setting_bool,
     _validate_agent_id,
     build_mission_charter,
@@ -69,7 +72,16 @@ async def _pause_if_repo_index_pending(
             },
         )
         await asyncio.to_thread(
-            _pkg().storage.update_mission_metadata, settings, mission_id, metadata
+            _merge_or_update_metadata,
+            _pkg().storage,
+            settings,
+            mission_id,
+            {
+                "chain_trace": metadata.get("chain_trace"),
+                "last_chain_event_type": metadata.get("last_chain_event_type"),
+                "last_chain_event_at": metadata.get("last_chain_event_at"),
+            },
+            metadata,
         )
     return True
 
@@ -231,7 +243,8 @@ async def _apply_pm_auto_accept_defaults(
     all_have_defaults = isinstance(remaining, list) and all(
         "recommended default" in str(q).lower() for q in remaining
     )
-    if (
+    unconditional_ceiling_hit = ambiguity_score >= 0.7 and loop_count >= 3
+    default_breaker_hit = (
         ambiguity_score >= 0.7
         and auto_accept
         and all_have_defaults
@@ -239,21 +252,27 @@ async def _apply_pm_auto_accept_defaults(
             loop_count >= 2
             or str(metadata.get("user_intent") or "").strip().lower() == "finalize_plan"
         )
-    ):
+    )
+    if unconditional_ceiling_hit or default_breaker_hit:
         LOGGER.info(
-            "Accepting PM defaults for mission %s without re-asking (loops=%d)",
+            "Breaking PM clarification loop for mission %s (loops=%d, unconditional=%s)",
             mission_id,
             loop_count,
+            unconditional_ceiling_hit,
         )
         feature_contract = dict(feature_contract)
         feature_contract["prior_ambiguity_score"] = ambiguity_score
         feature_contract["ambiguity_score"] = 0.0
         feature_contract["intake_status"] = "ready"
         metadata["pm_auto_accepted_defaults"] = {
-            "questions": [str(q) for q in remaining],
+            "questions": [str(q) for q in remaining] if isinstance(remaining, list) else [],
             "ambiguity_score": ambiguity_score,
             "applied_at": datetime.now(UTC).isoformat(),
-            "reason": "circuit breaker: finalize intent or repeated clarification",
+            "reason": (
+                "unconditional clarification loop ceiling reached (max 3)"
+                if unconditional_ceiling_hit
+                else "circuit breaker: finalize intent or repeated clarification"
+            ),
         }
         ambiguity_score = 0.0
     return feature_contract, ambiguity_score
@@ -275,7 +294,18 @@ async def _pause_for_pm_clarification(
     metadata["last_ambiguity_score"] = ambiguity_score
     metadata["clarification_loop_count"] = loop_count + 1
     metadata["clarifying_questions"] = feature_contract.get("clarifying_questions")
-    await asyncio.to_thread(_pkg().storage.update_mission_metadata, settings, mission_id, metadata)
+    await asyncio.to_thread(
+        _merge_or_update_metadata,
+        _pkg().storage,
+        settings,
+        mission_id,
+        {
+            "last_ambiguity_score": metadata["last_ambiguity_score"],
+            "clarification_loop_count": metadata["clarification_loop_count"],
+            "clarifying_questions": metadata["clarifying_questions"],
+        },
+        metadata,
+    )
     clarifying_record = await asyncio.to_thread(
         _pkg().storage.transition_mission_state,
         settings,
@@ -376,22 +406,23 @@ async def _prepare_pm_intake(
     if explicit_build_tier is not None:
         base_fc_kwargs["explicit_build_tier"] = explicit_build_tier
 
-    feature_contract = (
-        approved_fc
-        if approved_fc is not None
-        else await _invoke_pm_feature_contract(
-            fc_kwargs=base_fc_kwargs, source_code=source_code_opt, include_source_code=True
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        feature_contract = (
+            approved_fc
+            if approved_fc is not None
+            else await _invoke_pm_feature_contract(
+                fc_kwargs=base_fc_kwargs, source_code=source_code_opt, include_source_code=True
+            )
         )
-    )
-    feature_contract, ambiguity_score = await _apply_pm_auto_accept_defaults(
-        settings=settings,
-        mission=mission,
-        mission_id=mission_id,
-        metadata=metadata,
-        sow_id=sow_id,
-        feature_contract=feature_contract,
-        base_fc_kwargs=base_fc_kwargs,
-    )
+        feature_contract, ambiguity_score = await _apply_pm_auto_accept_defaults(
+            settings=settings,
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            sow_id=sow_id,
+            feature_contract=feature_contract,
+            base_fc_kwargs=base_fc_kwargs,
+        )
     if ambiguity_score >= 0.7:
         await _pause_for_pm_clarification(
             app=app,
@@ -569,42 +600,43 @@ async def _prepare_ceo_delegation(
         "knowledge_scope": str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
         "knowledge_owner": str(metadata.get("knowledge_owner") or "default").strip() or "default",
     }
-    delegation = await _pkg().generate_ceo_delegation(
-        mission_context=mission_context,
-        requested_target_language=mission.requested_target_language,
-    )
-    pod_manager_agent_id = _validate_agent_id(
-        delegation.get("pod_manager_agent_id"),
-        fallback=resolve_pod_manager_agent_id(mission.requested_target_language),
-    )
-    specialist_agent_id = _validate_agent_id(
-        delegation.get("specialist_agent_id"),
-        fallback=resolve_specialist_agent_id(mission.requested_target_language),
-    )
-    normalized = dict(delegation)
-    normalized["pod_manager_agent_id"] = pod_manager_agent_id
-    normalized["specialist_agent_id"] = specialist_agent_id
+    with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+        delegation = await _pkg().generate_ceo_delegation(
+            mission_context=mission_context,
+            requested_target_language=mission.requested_target_language,
+        )
+        pod_manager_agent_id = _validate_agent_id(
+            delegation.get("pod_manager_agent_id"),
+            fallback=resolve_pod_manager_agent_id(mission.requested_target_language),
+        )
+        specialist_agent_id = _validate_agent_id(
+            delegation.get("specialist_agent_id"),
+            fallback=resolve_specialist_agent_id(mission.requested_target_language),
+        )
+        normalized = dict(delegation)
+        normalized["pod_manager_agent_id"] = pod_manager_agent_id
+        normalized["specialist_agent_id"] = specialist_agent_id
 
-    metadata["ceo_delegation"] = normalized
-    metadata["selected_agent_id"] = pod_manager_agent_id
-    metadata["agent_id"] = pod_manager_agent_id
+        metadata["ceo_delegation"] = normalized
+        metadata["selected_agent_id"] = pod_manager_agent_id
+        metadata["agent_id"] = pod_manager_agent_id
 
-    mission_contract = await generate_mission_contract(
-        mission_context=mission_context,
-        prompt=str(mission.prompt or ""),
-        mission_type=str(metadata.get("mission_type") or "BUILD_NEW"),
-        output_mode=str(metadata.get("output_mode") or "FULL_BUILD"),
-        requested_target_language=mission.requested_target_language,
-        ceo_delegation=normalized,
-    )
-    metadata["mission_contract"] = mission_contract
-    logic_clusters = await generate_logic_clusters(
-        mission_context={**mission_context, "mission_contract": mission_contract},
-        mission_contract=mission_contract,
-        requested_target_language=mission.requested_target_language,
-        ceo_delegation=normalized,
-    )
-    metadata["logic_clusters"] = logic_clusters
+        mission_contract = await generate_mission_contract(
+            mission_context=mission_context,
+            prompt=str(mission.prompt or ""),
+            mission_type=str(metadata.get("mission_type") or "BUILD_NEW"),
+            output_mode=str(metadata.get("output_mode") or "FULL_BUILD"),
+            requested_target_language=mission.requested_target_language,
+            ceo_delegation=normalized,
+        )
+        metadata["mission_contract"] = mission_contract
+        logic_clusters = await generate_logic_clusters(
+            mission_context={**mission_context, "mission_contract": mission_contract},
+            mission_contract=mission_contract,
+            requested_target_language=mission.requested_target_language,
+            ceo_delegation=normalized,
+        )
+        metadata["logic_clusters"] = logic_clusters
 
     clusters = await _record_ceo_delegation_artifacts(
         app=app,

@@ -121,7 +121,7 @@ def static_visual_audio_audit(
     lower = combined.lower()
     has_canvas = "<canvas" in lower or "getcontext('2d')" in lower or 'getcontext("2d")' in lower
     has_gradients = any(
-        tok in lower for tok in ("createlinergradient", "createlineargradient", "createradialgradient", "linear-gradient", "radial-gradient")
+        tok in lower for tok in ("createlineargradient", "createradialgradient", "linear-gradient", "radial-gradient")
     )
     has_shadows_or_glow = any(
         tok in lower for tok in ("shadowblur", "box-shadow", "text-shadow", "backdrop-filter")
