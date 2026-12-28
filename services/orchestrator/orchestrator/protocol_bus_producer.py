@@ -12,6 +12,7 @@ load-bearing.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import uuid
@@ -21,8 +22,25 @@ from urllib.request import Request, urlopen  # noqa: S310 — only http/https; p
 
 from shared_runtime.agent_auth import agent_hmac_secret as _agent_hmac_secret
 from shared_runtime.agent_auth import sign_agent_message
+from shared_runtime.tracing import inject_trace_headers
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _build_agent_signature(
+    *,
+    sender: str,
+    secret: str,
+    payload: dict[str, Any],
+    request_body: dict[str, Any],
+) -> str:
+    """Sign outbound message, forwarding envelope routing/replay fields when supported."""
+    params = inspect.signature(sign_agent_message).parameters
+    kwargs: dict[str, Any] = {}
+    for field in ("recipient", "protocol", "correlation_id", "schema_version", "priority"):
+        if field in params:
+            kwargs[field] = request_body.get(field)
+    return sign_agent_message(sender, secret, payload, **kwargs)
 
 
 def _protocol_bus_url(settings: Any) -> str | None:
@@ -67,7 +85,7 @@ def send_protocol_message(
         )
         return False
 
-    request_body = {
+    request_body: dict[str, Any] = {
         "schema_version": "v1",
         "protocol": protocol,
         "sender": sender,
@@ -76,6 +94,11 @@ def send_protocol_message(
         "priority": priority,
         "payload": payload,
     }
+    trace_headers = inject_trace_headers({})
+    if trace_headers.get("traceparent"):
+        request_body["traceparent"] = trace_headers["traceparent"]
+    if trace_headers.get("tracestate"):
+        request_body["tracestate"] = trace_headers["tracestate"]
 
     try:
         body = json.dumps(request_body, separators=(",", ":")).encode("utf-8")
@@ -84,9 +107,15 @@ def send_protocol_message(
             "X-API-Key": _protocol_bus_api_key(settings),
             "X-Agent-Id": sender,
         }
+        headers.update(trace_headers)
         secret = _agent_hmac_secret(sender)
         if secret:
-            headers["X-Agent-Signature"] = sign_agent_message(sender, secret, payload)
+            headers["X-Agent-Signature"] = _build_agent_signature(
+                sender=sender,
+                secret=secret,
+                payload=payload,
+                request_body=request_body,
+            )
         req = Request(
             f"{bus_url.rstrip('/')}/send",
             data=body,

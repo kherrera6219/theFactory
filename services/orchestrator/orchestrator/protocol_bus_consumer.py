@@ -97,6 +97,7 @@ class ProtocolBusConsumer:
         self.consumer_group = consumer_group
         self.consumer_name = consumer_name or agent_id
         self._running = False
+        self._reclaim_cursors: dict[str, str] = {}
 
     @property
     def running(self) -> bool:
@@ -121,9 +122,20 @@ class ProtocolBusConsumer:
             self.use_consumer_group,
         )
         try:
-            await asyncio.gather(
-                *(self._consume_lane(proto) for proto in self.handlers)
+            outcomes = await asyncio.gather(
+                *(self._consume_lane(proto) for proto in self.handlers),
+                return_exceptions=True,
             )
+            for proto, outcome in zip(self.handlers, outcomes, strict=False):
+                if isinstance(outcome, asyncio.CancelledError):
+                    raise outcome
+                if isinstance(outcome, BaseException):
+                    LOGGER.error(
+                        "ProtocolBusConsumer lane %s terminated unexpectedly: %s",
+                        proto,
+                        outcome,
+                        exc_info=outcome,
+                    )
         finally:
             self._running = False
 
@@ -205,6 +217,141 @@ class ProtocolBusConsumer:
             )
         return records, pending_drained, drained_pass
 
+    async def _entry_delivery_count(self, channel: str, entry_id: str) -> int:
+        xpending_range = getattr(self.redis, "xpending_range", None)
+        if not callable(xpending_range):
+            return 1
+        try:
+            items = await xpending_range(
+                name=channel,
+                groupname=self.consumer_group,
+                min=entry_id,
+                max=entry_id,
+                count=1,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return 1
+        if not items or not isinstance(items[0], Mapping):
+            return 1
+        raw = items[0].get("times_delivered") or items[0].get(b"times_delivered") or 1
+        try:
+            return max(1, int(raw))
+        except (TypeError, ValueError):
+            return 1
+
+    async def _dead_letter_entry(
+        self,
+        protocol: str,
+        channel: str,
+        entry_id: str,
+        fields: dict[str, Any],
+        deliveries: int,
+    ) -> None:
+        dlq_stream = os.getenv("PROTOCOL_BUS_DLQ_STREAM", "factory:dlq:protocol-bus").strip() or "factory:dlq:protocol-bus"
+        dlq_max_len = max(100, int(os.getenv("PROTOCOL_BUS_DLQ_MAX_LEN", "1000")))
+        try:
+            await self.redis.xadd(
+                dlq_stream,
+                {
+                    "protocol": protocol,
+                    "channel": channel,
+                    "entry_id": entry_id,
+                    "deliveries": str(deliveries),
+                    "envelope": str(fields.get("envelope") or ""),
+                    "payload": str(fields.get("payload") or ""),
+                },
+                maxlen=dlq_max_len,
+                approximate=True,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning(
+                "ProtocolBusConsumer DLQ write failed for %s/%s: %s",
+                channel,
+                entry_id,
+                exc,
+            )
+        await self._ack_entry(protocol, channel, entry_id)
+
+    async def _process_reclaimed_entry(
+        self,
+        protocol: str,
+        handler: Handler,
+        channel: str,
+        entry_id: str,
+        fields: dict[str, Any],
+        max_deliveries: int,
+    ) -> bool:
+        deliveries = await self._entry_delivery_count(channel, entry_id)
+        if deliveries >= max_deliveries:
+            LOGGER.warning(
+                "ProtocolBusConsumer dead-lettering poison entry %s on %s after %d deliveries",
+                entry_id,
+                channel,
+                deliveries,
+            )
+            await self._dead_letter_entry(protocol, channel, entry_id, fields, deliveries)
+            return True
+        handled = await self._dispatch(protocol, handler, channel, entry_id, fields)
+        if handled:
+            await self._ack_entry(protocol, channel, entry_id)
+        return handled
+
+    async def _reclaim_channel_entries(
+        self,
+        protocol: str,
+        handler: Handler,
+        channel: str,
+        min_idle_ms: int,
+        max_deliveries: int,
+    ) -> bool:
+        start_id = self._reclaim_cursors.get(channel, "0-0") or "0-0"
+        try:
+            reclaimed = await self.redis.xautoclaim(
+                name=channel,
+                groupname=self.consumer_group,
+                consumername=self.consumer_name,
+                min_idle_time=min_idle_ms,
+                start_id=start_id,
+                count=self.count,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.debug(
+                "ProtocolBusConsumer xautoclaim skipped on lane %s channel=%s: %s",
+                protocol,
+                channel,
+                exc,
+            )
+            return False
+        next_cursor = (
+            str(reclaimed[0].decode("utf-8", errors="replace") if isinstance(reclaimed[0], bytes) else reclaimed[0])
+            if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 1 and reclaimed[0]
+            else "0-0"
+        )
+        self._reclaim_cursors[channel] = next_cursor or "0-0"
+        entries = (
+            reclaimed[1]
+            if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2
+            else []
+        )
+        had_failure = False
+        for entry in entries or []:
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                continue
+            entry_id, fields = entry
+            if not isinstance(fields, dict):
+                continue
+            if not await self._process_reclaimed_entry(
+                protocol, handler, channel, str(entry_id), fields, max_deliveries
+            ):
+                had_failure = True
+        return had_failure
+
     async def _reclaim_grouped_entries(
         self,
         protocol: str,
@@ -214,43 +361,13 @@ class ProtocolBusConsumer:
             return False
         handler = self.handlers[protocol]
         min_idle_ms = max(1000, int(os.getenv("PROTOCOL_BUS_PEL_IDLE_MS", "300000")))
+        max_deliveries = max(1, int(os.getenv("PROTOCOL_BUS_MAX_DELIVERIES", "5")))
         had_failure = False
         for channel in channels:
-            try:
-                reclaimed = await self.redis.xautoclaim(
-                    name=channel,
-                    groupname=self.consumer_group,
-                    consumername=self.consumer_name,
-                    min_idle_time=min_idle_ms,
-                    start_id="0-0",
-                    count=self.count,
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                LOGGER.debug(
-                    "ProtocolBusConsumer xautoclaim skipped on lane %s channel=%s: %s",
-                    protocol,
-                    channel,
-                    exc,
-                )
-                continue
-            entries = (
-                reclaimed[1]
-                if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2
-                else []
-            )
-            for entry in entries or []:
-                if not isinstance(entry, (list, tuple)) or len(entry) != 2:
-                    continue
-                entry_id, fields = entry
-                if not isinstance(fields, dict):
-                    continue
-                handled = await self._dispatch(protocol, handler, channel, str(entry_id), fields)
-                if handled:
-                    await self._ack_entry(protocol, channel, str(entry_id))
-                else:
-                    had_failure = True
+            if await self._reclaim_channel_entries(
+                protocol, handler, channel, min_idle_ms, max_deliveries
+            ):
+                had_failure = True
         return had_failure
 
     async def _handle_grouped_response_error(
@@ -301,19 +418,51 @@ class ProtocolBusConsumer:
                     had_failure = True
         return had_failure
 
+    async def _ensure_consumer_groups_resilient(
+        self,
+        protocol: str,
+        channels: list[str],
+    ) -> bool:
+        while self._running:
+            try:
+                await self._ensure_consumer_groups(channels)
+                return True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                LOGGER.warning(
+                    "ProtocolBusConsumer startup group ensure failed on lane %s; retrying: %s",
+                    protocol,
+                    exc,
+                )
+                await asyncio.sleep(1.0)
+        return False
+
+    async def _maybe_reclaim_grouped(
+        self,
+        protocol: str,
+        channels: list[str],
+        last_reclaim_at: float,
+    ) -> float:
+        now = time.monotonic()
+        if (now - last_reclaim_at) < 30.0:
+            return last_reclaim_at
+        if await self._reclaim_grouped_entries(protocol, channels):
+            await asyncio.sleep(1.0)
+        return now
+
     async def _consume_lane_grouped(self, protocol: str, channels: list[str]) -> None:
         handler = self.handlers[protocol]
-        await self._ensure_consumer_groups(channels)
+        if not await self._ensure_consumer_groups_resilient(protocol, channels):
+            return
         pending_streams = {channel: "0" for channel in channels}
         new_streams = {channel: ">" for channel in channels}
         pending_drained = False
         last_reclaim_at = time.monotonic()
         while self._running:
-            now = time.monotonic()
-            if (now - last_reclaim_at) >= 30.0:
-                last_reclaim_at = now
-                if await self._reclaim_grouped_entries(protocol, channels):
-                    await asyncio.sleep(1.0)
+            last_reclaim_at = await self._maybe_reclaim_grouped(
+                protocol, channels, last_reclaim_at
+            )
             try:
                 records, pending_drained, drained_pass = await self._read_grouped_records(
                     pending_streams,

@@ -43,11 +43,30 @@ replicaCount: 1
 image:
   repository: local/{sanitized_name}
   pullPolicy: IfNotPresent
-  tag: "latest"
+  tag: "1.0.0"
 
 service:
   type: ClusterIP
-  port: 80
+  port: 8080
+
+probes:
+  livenessPath: "/livez"
+  readinessPath: "/readyz"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
 
 resources:
   limits:
@@ -79,14 +98,38 @@ spec:
       labels:
         app.kubernetes.io/name: {sanitized_name}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{{{- toYaml .Values.podSecurityContext | nindent 8 }}}}
       containers:
         - name: {sanitized_name}
           image: "{{{{ .Values.image.repository }}}}:{{{{ .Values.image.tag }}}}"
           imagePullPolicy: {{{{ .Values.image.pullPolicy }}}}
+          securityContext:
+            {{{{- toYaml .Values.securityContext | nindent 12 }}}}
           ports:
             - containerPort: {{{{ .Values.service.port }}}}
+          livenessProbe:
+            httpGet:
+              path: {{{{ .Values.probes.livenessPath }}}}
+              port: {{{{ .Values.service.port }}}}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: {{{{ .Values.probes.readinessPath }}}}
+              port: {{{{ .Values.service.port }}}}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{{{- toYaml .Values.resources | nindent 12 }}}}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
 """
 
     service_yaml = f"""apiVersion: v1
@@ -145,15 +188,18 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout@v4.2.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # docker/setup-buildx-action@v3.10.0
 
       - name: Build Docker Image
         run: |
@@ -595,23 +641,27 @@ def _build_node_dockerfile(label: str, entrypoint: str, files: dict[str, str]) -
             port_line = ""
         return (
             label
-            + "FROM node:22-alpine\n"
+            + "FROM node:22.12.0-alpine3.20\n"
             + "WORKDIR /app\n"
+            + "RUN addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser\n"
             + "COPY package*.json ./\n"
             + "RUN if [ -f package.json ]; then npm ci || npm install; fi\n"
-            + "COPY . .\n"
+            + "COPY --chown=10001:10001 . .\n"
             + ("RUN npm run build\n" if "build" in pkg_scripts else "")
+            + "USER 10001:10001\n"
             + port_line
             + cmd_line
         )
     resolved_entry = _resolve_node_entrypoint(entrypoint, files)
     return (
         label
-        + "FROM node:22-alpine\n"
+        + "FROM node:22.12.0-alpine3.20\n"
         + "WORKDIR /app\n"
+        + "RUN addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser\n"
         + "COPY package*.json ./\n"
         + "RUN if [ -f package.json ]; then npm ci --omit=dev || npm install --omit=dev; fi\n"
-        + "COPY . .\n"
+        + "COPY --chown=10001:10001 . .\n"
+        + "USER 10001:10001\n"
         + f'CMD ["node", "{resolved_entry}"]\n'
     )
 
@@ -630,10 +680,12 @@ def _build_dockerfile(
     if lang == "python":
         return (
             label
-            + "FROM python:3.12-slim\n"
+            + "FROM python:3.12.8-slim-bookworm\n"
             + "WORKDIR /app\n"
-            + "COPY . /app\n"
+            + "RUN groupadd -g 10001 appgroup && useradd -u 10001 -g appgroup -m -s /sbin/nologin appuser\n"
+            + "COPY --chown=10001:10001 . /app\n"
             + "RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; fi\n"
+            + "USER 10001:10001\n"
             + f'CMD ["python", "{entrypoint or "main.py"}"]\n'
         )
     if lang in {"javascript", "typescript", "js", "ts"}:
@@ -641,30 +693,36 @@ def _build_dockerfile(
     if lang == "go":
         return (
             label
-            + "FROM golang:1.23-alpine AS build\n"
+            + "FROM golang:1.23.4-alpine3.20 AS build\n"
             + "WORKDIR /src\n"
             + "COPY . .\n"
             + "RUN go build -o /out/app .\n"
-            + "FROM alpine:3.20\n"
-            + "COPY --from=build /out/app /app\n"
+            + "FROM alpine:3.20.3\n"
+            + "RUN addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser\n"
+            + "COPY --from=build --chown=10001:10001 /out/app /app\n"
+            + "USER 10001:10001\n"
             + 'CMD ["/app"]\n'
         )
     if lang == "rust":
         return (
             label
-            + "FROM rust:1.82-slim AS build\n"
+            + "FROM rust:1.82.0-slim-bookworm AS build\n"
             + "WORKDIR /src\n"
             + "COPY . .\n"
             + "RUN cargo build --release\n"
-            + "FROM debian:bookworm-slim\n"
-            + "COPY --from=build /src/target/release/* /usr/local/bin/\n"
+            + "FROM debian:bookworm-20241202-slim\n"
+            + "RUN groupadd -g 10001 appgroup && useradd -u 10001 -g appgroup -m -s /sbin/nologin appuser\n"
+            + "COPY --from=build --chown=10001:10001 /src/target/release/* /usr/local/bin/\n"
+            + "USER 10001:10001\n"
             + 'CMD ["sh", "-c", "ls /usr/local/bin"]\n'
         )
     return (
         label
-        + "FROM alpine:3.20\n"
+        + "FROM alpine:3.20.3\n"
         + "WORKDIR /app\n"
-        + "COPY . /app\n"
+        + "RUN addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser\n"
+        + "COPY --chown=10001:10001 . /app\n"
+        + "USER 10001:10001\n"
         + f"# Configure runtime entrypoint for {lang}: {entrypoint or 'main'}\n"
     )
 

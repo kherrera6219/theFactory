@@ -72,7 +72,11 @@ from .models import (
     AgentHeartbeatUpsert,  # noqa: F401
     MissionRecord,
 )
-from .orchestrator_metrics import REQUEST_COUNTER, REQUEST_LATENCY
+from .orchestrator_metrics import (
+    REQUEST_COUNTER,
+    REQUEST_LATENCY,
+    refresh_active_mission_metrics,
+)
 from .protocol import EnvelopeValidator, ProtocolValidationError  # noqa: F401
 from .review_policy import (
     REVIEW_APPROVAL_STORAGE_BACKEND,  # noqa: F401
@@ -145,6 +149,54 @@ async def protocol_bus_consumer_loop(app: FastAPI) -> None:
             "rho": _handle_rho_traffic_control,
         },
     )
+
+
+def _degraded_optional_stores(
+    settings: Any,
+    *,
+    qdrant_ready: bool | None,
+    milvus_ready: bool | None,
+    neo4j_ready: bool | None,
+    object_storage_ready: bool | None,
+) -> list[str]:
+    degraded: list[str] = []
+    checks = (
+        ("qdrant", bool(getattr(settings, "qdrant_enabled", False)), qdrant_ready),
+        ("milvus", bool(getattr(settings, "milvus_enabled", False)), milvus_ready),
+        ("neo4j", bool(getattr(settings, "neo4j_enabled", False)), neo4j_ready),
+        (
+            "object_storage",
+            bool(getattr(settings, "object_storage_enabled", False)),
+            object_storage_ready,
+        ),
+    )
+    for name, enabled, is_ready in checks:
+        if enabled and not bool(is_ready):
+            degraded.append(name)
+    return degraded
+
+
+def _task_running_and_healthy(
+    task: Any,
+    *,
+    enabled: bool = True,
+    allow_clean_exit: bool = False,
+) -> tuple[bool, bool]:
+    """Return ``(is_running, passes_readyz_gate)`` for an orchestrator background task."""
+    if not enabled:
+        return False, True
+    if task is None:
+        return False, True
+    if not task.done():
+        return True, True
+    if allow_clean_exit:
+        is_cancelled = getattr(task, "cancelled", None)
+        get_exc = getattr(task, "exception", None)
+        if (not callable(is_cancelled) or not is_cancelled()) and (
+            not callable(get_exc) or get_exc() is None
+        ):
+            return False, True
+    return False, False
 
 
 def _normalize_pod_name(value: str) -> str:
@@ -330,6 +382,25 @@ async def health() -> dict[str, Any]:
 
     from .llm_delegation.health import get_provider_preflight_status
 
+    degraded_stores = _degraded_optional_stores(
+        app.state.settings,
+        qdrant_ready=qdrant_ready,
+        milvus_ready=milvus_ready,
+        neo4j_ready=neo4j_ready,
+        object_storage_ready=object_storage_ready,
+    )
+    protocol_bus_task = getattr(app.state, "protocol_bus_consumer_task", None)
+    recovery_task = getattr(app.state, "lifecycle_recovery_task", None)
+    protocol_bus_running, _ = _task_running_and_healthy(
+        protocol_bus_task,
+        enabled=bool(getattr(app.state.settings, "protocol_bus_consumer_enabled", True)),
+    )
+    recovery_running, _ = _task_running_and_healthy(
+        recovery_task,
+        allow_clean_exit=getattr(app.state, "redis", None) is None
+        and bool(getattr(app.state, "lifecycle_recovery_bootstrapped", False)),
+    )
+
     return {
         "ok": True,
         "service": "orchestrator",
@@ -346,6 +417,7 @@ async def health() -> dict[str, Any]:
             if app.state.settings.object_storage_enabled
             else None
         ),
+        "degraded_optional_stores": degraded_stores,
         "jaeger_ready": jaeger_ready,
         "mission_count": mission_count,
         "intake_stream": app.state.settings.intake_stream,
@@ -356,6 +428,8 @@ async def health() -> dict[str, Any]:
         "agent_heartbeat_task_running": bool(
             agent_heartbeat_task is not None and not agent_heartbeat_task.done()
         ),
+        "protocol_bus_consumer_running": protocol_bus_running,
+        "lifecycle_recovery_running": recovery_running,
         "protocol_ready": bool(getattr(app.state, "protocol_ready", False)),
         "protocol_error": getattr(app.state, "protocol_error", None),
         "provider_preflight": get_provider_preflight_status(),
@@ -402,45 +476,45 @@ async def readyz() -> dict[str, Any]:
     protocol_ready = bool(getattr(app.state, "protocol_ready", False))
     consumer_task = getattr(app.state, "consumer_task", None)
     consumer_running = consumer_task is not None and not consumer_task.done()
+    protocol_bus_enabled = bool(
+        getattr(app.state.settings, "protocol_bus_consumer_enabled", True)
+    )
+    protocol_bus_consumer_running, protocol_bus_ok = _task_running_and_healthy(
+        getattr(app.state, "protocol_bus_consumer_task", None),
+        enabled=protocol_bus_enabled,
+    )
+    lifecycle_recovery_running, lifecycle_recovery_ok = _task_running_and_healthy(
+        getattr(app.state, "lifecycle_recovery_task", None),
+        allow_clean_exit=getattr(app.state, "redis", None) is None
+        and bool(getattr(app.state, "lifecycle_recovery_bootstrapped", False)),
+    )
+    degraded_stores = _degraded_optional_stores(
+        app.state.settings,
+        qdrant_ready=qdrant_ready,
+        milvus_ready=milvus_ready,
+        neo4j_ready=neo4j_ready,
+        object_storage_ready=object_storage_ready,
+    )
     provider_preflight = get_provider_preflight_status()
     provider_preflight_ready = bool(provider_preflight.get("any_provider_ready", False))
     provider_preflight_required = bool(
         getattr(app.state.settings, "provider_preflight_required", False)
     )
-    ready = redis_ready and db_ready and protocol_ready and consumer_running
+    # Optional mirror stores (Qdrant/Milvus/Neo4j/SeaweedFS) are reported as
+    # degraded telemetry only and never fail the orchestrator's readiness gate.
+    ready = (
+        redis_ready
+        and db_ready
+        and protocol_ready
+        and consumer_running
+        and protocol_bus_ok
+        and lifecycle_recovery_ok
+    )
     if provider_preflight_required:
         ready = ready and provider_preflight_ready
-    if app.state.settings.qdrant_enabled:
-        ready = ready and bool(qdrant_ready)
-    if app.state.settings.milvus_enabled:
-        ready = ready and bool(milvus_ready)
-    if app.state.settings.neo4j_enabled:
-        ready = ready and bool(neo4j_ready)
-    if app.state.settings.object_storage_enabled:
-        ready = ready and bool(object_storage_ready)
-    if not ready:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "ready": False,
-                "service": "orchestrator",
-                "redis_ready": redis_ready,
-                "db_ready": db_ready,
-                "qdrant_ready": qdrant_ready,
-                "milvus_ready": milvus_ready,
-                "neo4j_ready": neo4j_ready,
-                "object_storage_ready": object_storage_ready,
-                "protocol_ready": protocol_ready,
-                "consumer_running": consumer_running,
-                "provider_preflight_ready": provider_preflight_ready,
-                "provider_preflight_required": provider_preflight_required,
-                "provider_preflight": provider_preflight,
-                **_langgraph_runtime_payload(app),
-            },
-        )
 
-    return {
-        "ready": True,
+    payload: dict[str, Any] = {
+        "ready": ready,
         "service": "orchestrator",
         "redis_ready": redis_ready,
         "db_ready": db_ready,
@@ -448,18 +522,29 @@ async def readyz() -> dict[str, Any]:
         "milvus_ready": milvus_ready,
         "neo4j_ready": neo4j_ready,
         "object_storage_ready": object_storage_ready,
-        "object_storage_object_lock_ready": object_store.object_lock_ready(app.state.settings),
+        "degraded_optional_stores": degraded_stores,
         "protocol_ready": protocol_ready,
         "consumer_running": consumer_running,
+        "protocol_bus_consumer_running": protocol_bus_consumer_running,
+        "lifecycle_recovery_running": lifecycle_recovery_running,
         "provider_preflight_ready": provider_preflight_ready,
         "provider_preflight_required": provider_preflight_required,
         "provider_preflight": provider_preflight,
         **_langgraph_runtime_payload(app),
     }
+    if not ready:
+        raise HTTPException(status_code=503, detail=payload)
+
+    payload["object_storage_object_lock_ready"] = object_store.object_lock_ready(
+        app.state.settings
+    )
+    return payload
 
 
 @app.get("/metrics")
 async def metrics() -> Response:
+    if bool(getattr(app.state, "db_ready", False)):
+        await asyncio.to_thread(refresh_active_mission_metrics, app.state.settings)
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

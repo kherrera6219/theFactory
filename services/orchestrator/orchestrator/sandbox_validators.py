@@ -295,25 +295,37 @@ def validate_seccomp_profile(profile_path: str | Path) -> str:
     return str(resolved)
 
 
+def _is_strict_sandbox_environment() -> bool:
+    env = os.getenv("ENVIRONMENT", "").strip().lower()
+    return env in {"production", "prod", "staging"}
+
+
 def configured_seccomp_profile() -> str | None:
     """Return the validated seccomp profile path unless explicitly opted out.
 
     Honors ``SANDBOX_SECCOMP_ENABLED`` and ``SANDBOX_SECCOMP_PROFILE``:
-    - Explicit falsy ``SANDBOX_SECCOMP_ENABLED`` disables custom seccomp.
+    - In production/staging (``ENVIRONMENT=production|prod|staging``), fails
+      closed if seccomp is disabled or the profile file is missing.
+    - In development, explicit falsy ``SANDBOX_SECCOMP_ENABLED`` disables custom seccomp.
     - Non-empty ``SANDBOX_SECCOMP_PROFILE`` validates and enables that file.
     - Truthy ``SANDBOX_SECCOMP_ENABLED`` without a custom path requires and
       validates ``deploy/sandbox-seccomp.json`` (fail-closed if missing).
     - Unset ``SANDBOX_SECCOMP_ENABLED`` defaults to ``deploy/sandbox-seccomp.json``
-      when the bundled profile exists.
+      when the bundled profile exists (and fails closed in prod/staging if absent).
     """
+    is_strict = _is_strict_sandbox_environment()
     enabled_raw = os.getenv("SANDBOX_SECCOMP_ENABLED", "").strip().lower()
     if enabled_raw in _FALSY_ENV_VALUES:
+        if is_strict:
+            raise ValueError(
+                "SANDBOX_SECCOMP_ENABLED cannot be disabled in production/staging"
+            )
         return None
     profile_raw = os.getenv("SANDBOX_SECCOMP_PROFILE", "").strip()
     if profile_raw:
         return validate_seccomp_profile(profile_raw)
     default_profile = default_seccomp_profile_path()
-    if enabled_raw in _TRUTHY_ENV_VALUES:
+    if enabled_raw in _TRUTHY_ENV_VALUES or is_strict:
         return validate_seccomp_profile(default_profile)
     if default_profile.is_file():
         return validate_seccomp_profile(default_profile)

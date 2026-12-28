@@ -12,6 +12,9 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -250,6 +253,85 @@ def _resolve_git_timeout(timeout: float | None = None) -> float:
     return float(GIT_COMMAND_TIMEOUT_SECONDS)
 
 
+_WORKSPACE_GIT_LOCKS_GUARD = threading.Lock()
+_WORKSPACE_GIT_LOCKS: dict[str, threading.Lock] = {}
+_MUTATING_GIT_SUBCOMMANDS: frozenset[str] = frozenset(
+    {
+        "add",
+        "apply",
+        "branch",
+        "checkout",
+        "cherry-pick",
+        "clean",
+        "commit",
+        "fetch",
+        "init",
+        "merge",
+        "mv",
+        "pull",
+        "push",
+        "rebase",
+        "reset",
+        "rm",
+        "stash",
+        "switch",
+        "tag",
+    }
+)
+
+
+def _get_workspace_thread_lock(key: str) -> threading.Lock:
+    with _WORKSPACE_GIT_LOCKS_GUARD:
+        lock = _WORKSPACE_GIT_LOCKS.get(key)
+        if lock is None:
+            if len(_WORKSPACE_GIT_LOCKS) >= 256:
+                _WORKSPACE_GIT_LOCKS.clear()
+            lock = threading.Lock()
+            _WORKSPACE_GIT_LOCKS[key] = lock
+        return lock
+
+
+@contextlib.contextmanager
+def workspace_git_lock(cwd: Path, *, timeout_seconds: float = 30.0) -> Iterator[None]:
+    """Serialize mutating Git operations per workspace across threads and processes."""
+    ws_key = os.path.normcase(os.path.realpath(str(cwd)))
+    t_lock = _get_workspace_thread_lock(ws_key)
+    if not t_lock.acquire(timeout=max(1.0, float(timeout_seconds))):
+        raise WorkspaceError(f"Timed out acquiring workspace git lock for {cwd}")
+    lock_file = Path(ws_key) / ".thefactory_git.lock"
+    fd: int | None = None
+    deadline = time.monotonic() + max(1.0, float(timeout_seconds))
+    try:
+        while Path(ws_key).is_dir():
+            try:
+                fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, f"{os.getpid()}:{time.time()}\n".encode())
+                break
+            except FileExistsError:
+                try:
+                    age = time.time() - lock_file.stat().st_mtime
+                    if age > 120.0:
+                        lock_file.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise WorkspaceError(
+                        f"Timed out waiting for cross-process git lock in {cwd}"
+                    ) from None
+                time.sleep(0.05)
+            except OSError:
+                break
+        yield
+    finally:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                lock_file.unlink(missing_ok=True)
+        t_lock.release()
+
+
 def _run_git(
     cwd: Path,
     args: list[str],
@@ -258,7 +340,7 @@ def _run_git(
     text: bool = True,
     timeout: float | None = None,
 ) -> subprocess.CompletedProcess[Any]:
-    """Run a hardened ``git`` command with hooks disabled and an explicit timeout."""
+    """Run a hardened ``git`` command with hooks disabled, per-workspace lock, and timeout."""
     effective_timeout = _resolve_git_timeout(timeout)
     cmd = [
         "git",
@@ -278,18 +360,24 @@ def _run_git(
         "commit.gpgsign=false",
         *args,
     ]
+    subcommand = (args[0] if args else "git").strip().lower()
+    lock_cm = (
+        workspace_git_lock(cwd, timeout_seconds=min(30.0, effective_timeout))
+        if subcommand in _MUTATING_GIT_SUBCOMMANDS
+        else contextlib.nullcontext()
+    )
     try:
-        return subprocess.run(
-            cmd,
-            cwd=str(cwd),
-            env=_git_env(),
-            check=check,
-            capture_output=True,
-            text=text,
-            timeout=effective_timeout,
-        )
+        with lock_cm:
+            return subprocess.run(
+                cmd,
+                cwd=str(cwd),
+                env=_git_env(),
+                check=check,
+                capture_output=True,
+                text=text,
+                timeout=effective_timeout,
+            )
     except subprocess.TimeoutExpired as exc:
-        subcommand = args[0] if args else "git"
         raise WorkspaceError(
             f"Git command {subcommand!r} timed out after {effective_timeout:g}s"
         ) from exc
@@ -330,9 +418,12 @@ def _enforce_local_import_root(resolved_path: Path) -> Path:
             )
         return Path(candidate_real)
 
+    env_name = os.getenv("ENVIRONMENT", "").strip().lower()
+    factory_env = os.getenv("FACTORY_ENV", "").strip().lower()
     in_container = (
         Path("/.dockerenv").exists()
-        or os.getenv("FACTORY_ENV", "").strip().lower() == "production"
+        or env_name in {"production", "prod", "staging"}
+        or factory_env in {"production", "prod", "staging"}
     )
     if in_container:
         default_roots = [

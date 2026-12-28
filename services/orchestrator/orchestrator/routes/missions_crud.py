@@ -22,9 +22,11 @@ from shared_runtime.pagination import (
 )
 
 from .. import storage
+from .. import storage_missions as _storage_missions
 from ..audit_events import record_audit_event
 from ..auth import AuthContext, enforce_mission_tenant_access
 from ..lifecycle_interface import get_lifecycle_engine_name
+from ..lifecycle_ownership import delete_mission_vault, publish_terminal_mission_marker
 from ..mission_vault import split_vault, store_vault
 from ..models import (
     DataClassification,
@@ -346,13 +348,30 @@ def _resolve_fetch_limit(
     return min(_MAX_FETCH_ROWS, start + limit + 1)
 
 
+def _resolve_list_tenant_filter(settings: Any, auth: AuthContext) -> str | None:
+    if not getattr(settings, "tenant_isolation_enabled", False):
+        return None
+    if "admin" in auth.roles and not auth.tenant_id:
+        return None
+    if not auth.tenant_id:
+        raise HTTPException(status_code=403, detail="cross-tenant mission access denied")
+    return auth.tenant_id
+
+
 def _match_mission_filters(
     record: MissionRecord,
     *,
     state_filter: str | None,
     project_filter: str | None,
     language_filter: str | None,
+    tenant_filter: str | None = None,
 ) -> bool:
+    if tenant_filter is not None:
+        meta = record.metadata if isinstance(record.metadata, dict) else {}
+        raw_tenant = meta.get("tenant_id")
+        mission_tenant = raw_tenant.strip() if isinstance(raw_tenant, str) else ""
+        if not mission_tenant or mission_tenant != tenant_filter:
+            return False
     if state_filter and record.state.value.upper() != state_filter.upper():
         return False
     if project_filter and (record.project_id or "") != project_filter:
@@ -364,7 +383,38 @@ def _match_mission_filters(
     return True
 
 
-@router.get("/missions", dependencies=[READ_AUTH_DEP])
+def _fetch_mission_rows(
+    settings: Any,
+    *,
+    fetch_limit: int,
+    state_filter: str | None,
+    project_filter: str | None,
+    language_filter: str | None,
+    tenant_filter: str | None,
+) -> list[MissionRecord]:
+    summary_fn = getattr(storage, "list_missions_summary", None)
+    list_fn = getattr(storage, "list_missions", None)
+    # Use lightweight SQL-filtered projection when available and storage.list_missions
+    # has not been monkeypatched by unit tests.
+    if callable(summary_fn) and (list_fn is _storage_missions.list_missions):
+        import inspect
+
+        params = inspect.signature(summary_fn).parameters
+        kwargs: dict[str, Any] = {}
+        for key, val in (
+            ("limit", fetch_limit),
+            ("state", state_filter),
+            ("project_id", project_filter),
+            ("language", language_filter),
+            ("tenant_id", tenant_filter),
+        ):
+            if key in params and val is not None:
+                kwargs[key] = val
+        return list(summary_fn(settings, **kwargs))
+    return list(storage.list_missions(settings, fetch_limit))
+
+
+@router.get("/missions")
 async def list_missions(
     request: Request,
     limit: int = Query(default=20, ge=1, le=200),
@@ -376,11 +426,13 @@ async def list_missions(
     project_id: str | None = Query(default=None, max_length=128),
     language: str | None = Query(default=None, max_length=64),
     response: Response = None,  # type: ignore[assignment]
+    _auth: AuthContext = READ_AUTH_DEP,
 ) -> list[MissionRecord]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
+    tenant_f = _resolve_list_tenant_filter(app.state.settings, _auth)
     eff_offset = _opt_offset(offset)
     eff_cursor = _raw_cursor(cursor)
     eff_sort_by = _opt_str(sort_by)
@@ -388,8 +440,13 @@ async def list_missions(
     state_f = _opt_str(state)
     project_f = _opt_str(project_id)
     language_f = _opt_str(language)
-    has_filter = bool(state_f or project_f or language_f)
-    has_page_or_resp = response is not None or eff_offset > 0 or eff_cursor is not None or bool(eff_sort_by or eff_sort_dir)
+    has_filter = bool(state_f or project_f or language_f or tenant_f)
+    has_page_or_resp = (
+        response is not None
+        or eff_offset > 0
+        or eff_cursor is not None
+        or bool(eff_sort_by or eff_sort_dir)
+    )
     needs_full = bool(
         (eff_sort_by and eff_sort_by != "created_at") or eff_sort_dir == "asc"
     )
@@ -402,7 +459,15 @@ async def list_missions(
             has_pagination_or_response=has_page_or_resp,
             needs_full_window=needs_full,
         )
-        rows = await asyncio.to_thread(storage.list_missions, app.state.settings, fetch_limit)
+        rows = await asyncio.to_thread(
+            _fetch_mission_rows,
+            app.state.settings,
+            fetch_limit=fetch_limit,
+            state_filter=state_f,
+            project_filter=project_f,
+            language_filter=language_f,
+            tenant_filter=tenant_f,
+        )
         page = apply_collection_query(
             rows,
             limit=limit,
@@ -419,6 +484,7 @@ async def list_missions(
                         state_filter=state_f,
                         project_filter=project_f,
                         language_filter=language_f,
+                        tenant_filter=tenant_f,
                     )
                 )
                 if has_filter
@@ -432,7 +498,7 @@ async def list_missions(
     return page.items
 
 
-@router.get("/missions/{mission_id}/events", dependencies=[READ_AUTH_DEP])
+@router.get("/missions/{mission_id}/events")
 async def get_mission_events(
     request: Request,
     mission_id: str,
@@ -443,12 +509,14 @@ async def get_mission_events(
     sort_dir: str | None = Query(default=None, pattern="^(asc|desc)$"),
     event_type: str | None = Query(default=None, max_length=128),
     response: Response = None,  # type: ignore[assignment]
+    _auth: AuthContext = READ_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
-    await _main._fetch_existing_mission(app, mission_id)
+    mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     eff_offset = _opt_offset(offset)
     eff_cursor = _raw_cursor(cursor)
     eff_sort_by = _opt_str(sort_by)
@@ -495,13 +563,18 @@ async def get_mission_events(
     return page.items
 
 
-@router.get("/missions/{mission_id}/runtime-qc", dependencies=[READ_AUTH_DEP])
-async def get_public_runtime_qc(request: Request, mission_id: str) -> dict[str, Any]:
+@router.get("/missions/{mission_id}/runtime-qc")
+async def get_public_runtime_qc(
+    request: Request,
+    mission_id: str,
+    _auth: AuthContext = READ_AUTH_DEP,
+) -> dict[str, Any]:
     import orchestrator.main as _main
 
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
+    enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     record = await asyncio.to_thread(storage.get_runtime_qc_report, app.state.settings, mission_id)
     if record is None:
         metadata = mission.metadata if isinstance(mission.metadata, dict) else {}
@@ -532,6 +605,39 @@ async def get_public_runtime_qc(request: Request, mission_id: str) -> dict[str, 
     }
 
 
+def _cancel_mission_tasks(app: Any, mission_id: str) -> None:
+    for attr in ("lifecycle_tasks", "active_mission_tasks"):
+        tasks = getattr(app.state, attr, None)
+        if not isinstance(tasks, dict):
+            continue
+        task = tasks.pop(mission_id, None)
+        if task is not None and callable(getattr(task, "cancel", None)):
+            task.cancel()
+
+
+async def _apply_mission_state_side_effects(
+    app: Any,
+    redis_client: Any,
+    mission_id: str,
+    new_state_value: str,
+) -> None:
+    from ..llm_delegation.config import clear_mission_terminal
+
+    if new_state_value in {"FAILED", "CANCELLED"}:
+        _cancel_mission_tasks(app, mission_id)
+        await publish_terminal_mission_marker(redis_client, mission_id)
+        await delete_mission_vault(redis_client, mission_id)
+    elif new_state_value == "COMPLETE":
+        await delete_mission_vault(redis_client, mission_id)
+    elif new_state_value in {"QUEUED", "RUNNING", "VERIFIED"}:
+        clear_mission_terminal(mission_id)
+        if redis_client is not None:
+            try:
+                await redis_client.delete(f"factory:terminal:{mission_id}")
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug("failed clearing terminal marker for %s: %s", mission_id, exc)
+
+
 @router.post("/missions/{mission_id}/state")
 async def update_mission_state(
     request: Request,
@@ -559,17 +665,9 @@ async def update_mission_state(
     if record is None:
         raise HTTPException(status_code=409, detail="state transition rejected")
 
-    from ..llm_delegation.config import clear_mission_terminal, mark_mission_terminal
-
-    if payload.new_state.value in {"FAILED", "CANCELLED"}:
-        mark_mission_terminal(record.mission_id)
-        active_tasks = getattr(app.state, "active_mission_tasks", None)
-        if isinstance(active_tasks, dict):
-            task = active_tasks.pop(record.mission_id, None)
-            if task is not None and hasattr(task, "cancel"):
-                task.cancel()
-    elif payload.new_state.value in {"QUEUED", "RUNNING", "VERIFIED"}:
-        clear_mission_terminal(record.mission_id)
+    await _apply_mission_state_side_effects(
+        app, redis_client, record.mission_id, payload.new_state.value
+    )
 
     if redis_ready and redis_client is not None and app.state.protocol_ready:
         try:

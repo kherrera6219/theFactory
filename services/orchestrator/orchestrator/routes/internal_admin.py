@@ -67,7 +67,51 @@ async def get_prompt_registry() -> Any:
     """Return all registered versioned prompt assets."""
     from ..prompt_registry import list_prompts
 
-    return {"prompts": list_prompts(), "count": len(list_prompts())}
+    prompts = list_prompts()
+    return {"prompts": prompts, "count": len(prompts)}
+
+
+@router.post("/internal/prompt-registry/{prompt_id}/rollback")
+async def rollback_prompt_registry_version(
+    prompt_id: str,
+    payload: dict[str, Any] | None = None,
+    _auth: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    """Roll back the active version of a registered prompt asset."""
+    from .. import prompt_registry
+
+    if "admin" not in _auth.roles and "internal" not in _auth.roles:
+        raise HTTPException(status_code=403, detail="admin or internal role required")
+
+    target_version = (
+        str((payload or {}).get("version") or "").strip() or None
+        if isinstance(payload, dict)
+        else None
+    )
+    rollback_fn = getattr(prompt_registry, "rollback_prompt_version", None)
+    if not callable(rollback_fn):
+        raise HTTPException(
+            status_code=501,
+            detail="prompt version rollback is not enabled in this prompt_registry build",
+        )
+    try:
+        asset = rollback_fn(prompt_id, target_version=target_version)
+    except TypeError:
+        asset = rollback_fn(prompt_id, target_version) if target_version else rollback_fn(prompt_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"prompt asset {prompt_id!r} not found")
+    return {
+        "ok": True,
+        "prompt_id": getattr(asset, "prompt_id", prompt_id),
+        "active_version": getattr(asset, "version", target_version),
+        "sha256": getattr(asset, "sha256", None),
+        "rolled_back_by": _auth.operator_id or "admin",
+    }
 
 
 @router.post("/internal/maintenance/diagnostics")

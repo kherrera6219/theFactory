@@ -3,18 +3,31 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import time
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI
 from pydantic import ValidationError
 
+from shared_runtime.redis_stream_consumer import (
+    extract_stream_trace_carrier,
+    inject_stream_trace_fields,
+)
 from shared_runtime.structured_logging import mission_log_context
+from shared_runtime.tracing import start_linked_span
 
 from . import build_artifacts as build_artifact_support
 from . import storage
 from .lifecycle_interface import get_lifecycle_engine
-from .lifecycle_ownership import run_owned_lifecycle
+from .lifecycle_ownership import (
+    cleanup_terminal_mission_runtime,
+    delete_mission_vault,
+    publish_terminal_mission_marker,
+    resolve_mission_data_classification,
+    run_owned_lifecycle,
+)
 from .mission_flow import (
     CEO_AGENT_ID,
     PM_AGENT_ID,
@@ -352,8 +365,7 @@ async def emit_state_event(
         ),
     }
     payload.update(_state_event_agent_routing(mission, event_type))
-    await redis_client.xadd(
-        settings.state_stream,
+    fields = inject_stream_trace_fields(
         {
             "envelope": json.dumps(envelope),
             "payload": json.dumps(payload),
@@ -366,7 +378,11 @@ async def emit_state_event(
                 if isinstance(mission.created_at, datetime)
                 else str(mission.created_at)
             ),
-        },
+        }
+    )
+    await redis_client.xadd(
+        settings.state_stream,
+        fields,
         maxlen=settings.max_stream_len,
         approximate=True,
     )
@@ -591,82 +607,168 @@ async def _handle_intake_entry(
     fields: dict[str, Any],
 ) -> None:
     acknowledge = False
-    try:
-        payload_json = json.loads(fields.get("payload", "{}"))
-        validator.parse_intake_envelope(fields, payload_json)
-        intake_metadata, intake_vault = split_vault(_normalize_metadata(payload_json.get("metadata")))
-        await store_vault(redis_client, payload_json["mission_id"], intake_vault)
-        existing = await asyncio.to_thread(storage.fetch_mission, settings, payload_json["mission_id"])
-        if existing is not None:
-            if existing.state == MissionState.queued:
-                start_lifecycle_task(app, existing.mission_id)
+    with start_linked_span(
+        "orchestrator.intake_entry",
+        carrier=extract_stream_trace_carrier(fields),
+        attributes={"stream.entry_id": str(entry_id)},
+    ):
+        try:
+            payload_json = json.loads(fields.get("payload", "{}"))
+            validator.parse_intake_envelope(fields, payload_json)
+            intake_metadata, intake_vault = split_vault(_normalize_metadata(payload_json.get("metadata")))
+            await store_vault(redis_client, payload_json["mission_id"], intake_vault)
+            existing = await asyncio.to_thread(storage.fetch_mission, settings, payload_json["mission_id"])
+            if existing is not None:
+                if existing.state == MissionState.queued:
+                    start_lifecycle_task(app, existing.mission_id)
+                acknowledge = True
+            else:
+                raw_created = payload_json.get("created_at")
+                created_dt = (
+                    raw_created if isinstance(raw_created, datetime)
+                    else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                    if raw_created else datetime.now(UTC)
+                )
+                mission = MissionRecord(
+                    mission_id=payload_json["mission_id"],
+                    prompt=payload_json["prompt"],
+                    requested_target_language=payload_json.get("requested_target_language"),
+                    metadata=intake_metadata,
+                    state=MissionState.queued,
+                    created_at=created_dt,
+                )
+                if await asyncio.to_thread(storage.persist_intake_mission, settings, mission, entry_id):
+                    try:
+                        await emit_state_event(
+                            settings=settings, validator=validator, redis_client=redis_client,
+                            mission=mission, event_type="MISSION_QUEUED",
+                        )
+                    except Exception as exc:
+                        LOGGER.warning("failed to emit queued event for mission %s: %s", mission.mission_id, exc, exc_info=True)
+                start_lifecycle_task(app, mission.mission_id)
+                acknowledge = True
+        except (json.JSONDecodeError, ValidationError, ProtocolValidationError, KeyError, ValueError) as exc:
+            LOGGER.warning("discarding invalid intake event %s: %s", entry_id, exc)
+            await _write_intake_dlq(settings, redis_client, entry_id, fields, str(exc))
             acknowledge = True
-        else:
-            raw_created = payload_json.get("created_at")
-            created_dt = (
-                raw_created if isinstance(raw_created, datetime)
-                else datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
-                if raw_created else datetime.now(UTC)
-            )
-            mission = MissionRecord(
-                mission_id=payload_json["mission_id"],
-                prompt=payload_json["prompt"],
-                requested_target_language=payload_json.get("requested_target_language"),
-                metadata=intake_metadata,
-                state=MissionState.queued,
-                created_at=created_dt,
-            )
-            if await asyncio.to_thread(storage.persist_intake_mission, settings, mission, entry_id):
-                try:
-                    await emit_state_event(settings=settings, validator=validator, redis_client=redis_client, mission=mission, event_type="MISSION_QUEUED")
-                except Exception as exc:
-                    LOGGER.warning(
-                        "failed to emit queued event for mission %s: %s",
-                        mission.mission_id,
-                        exc,
-                        exc_info=True,
-                    )
-            start_lifecycle_task(app, mission.mission_id)
-            acknowledge = True
-    except (json.JSONDecodeError, ValidationError, ProtocolValidationError, KeyError, ValueError) as exc:
-        LOGGER.warning("discarding invalid intake event %s: %s", entry_id, exc)
-        await _write_intake_dlq(settings, redis_client, entry_id, fields, str(exc))
-        acknowledge = True
     if acknowledge:
         await redis_client.xack(settings.intake_stream, settings.consumer_group, entry_id)
 
 
-async def _read_intake_batch(redis_client: Any, settings: Settings) -> list[Any]:
-    streams = await redis_client.xreadgroup(groupname=settings.consumer_group, consumername=settings.consumer_name, streams={settings.intake_stream: "0"}, count=20)
-    if any(entries for _, entries in streams or []):
-        return list(streams)
-    streams = await redis_client.xreadgroup(groupname=settings.consumer_group, consumername=settings.consumer_name, streams={settings.intake_stream: ">"}, count=20, block=5000)
-    return list(streams) if any(entries for _, entries in streams or []) else []
+async def _intake_delivery_count(redis_client: Any, settings: Settings, entry_id: str) -> int:
+    xpending_range = getattr(redis_client, "xpending_range", None)
+    if not callable(xpending_range):
+        return 1
+    try:
+        items = await xpending_range(
+            name=settings.intake_stream, groupname=settings.consumer_group,
+            min=entry_id, max=entry_id, count=1,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return 1
+    if not items or not isinstance(items[0], dict):
+        return 1
+    raw = items[0].get("times_delivered") or items[0].get(b"times_delivered") or 1
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return 1
+
+
+async def _reclaim_intake_pel(
+    app: FastAPI, settings: Settings, validator: EnvelopeValidator, redis_client: Any, start_id: str,
+) -> str:
+    if not callable(getattr(redis_client, "xautoclaim", None)):
+        return "0-0"
+    max_deliveries = max(1, int(os.getenv("INTAKE_MAX_DELIVERIES", "5")))
+    try:
+        reclaimed = await redis_client.xautoclaim(
+            name=settings.intake_stream, groupname=settings.consumer_group,
+            consumername=settings.consumer_name,
+            min_idle_time=max(1000, int(settings.stale_consumer_idle_ms)),
+            start_id=start_id or "0-0", count=20,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.debug("intake xautoclaim skipped: %s", exc)
+        return "0-0"
+    raw_cursor = reclaimed[0] if isinstance(reclaimed, (list, tuple)) and reclaimed else "0-0"
+    next_cursor = raw_cursor.decode("utf-8", errors="replace") if isinstance(raw_cursor, bytes) else str(raw_cursor or "0-0")
+    entries = reclaimed[1] if isinstance(reclaimed, (list, tuple)) and len(reclaimed) >= 2 else []
+    for entry in entries or []:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2 or not isinstance(entry[1], dict):
+            continue
+        entry_id, fields = str(entry[0]), entry[1]
+        deliveries = await _intake_delivery_count(redis_client, settings, entry_id)
+        if deliveries >= max_deliveries:
+            LOGGER.warning("dead-lettering poison intake entry %s after %d deliveries", entry_id, deliveries)
+            await _write_intake_dlq(settings, redis_client, entry_id, fields, f"max_deliveries_exceeded:{deliveries}")
+            await redis_client.xack(settings.intake_stream, settings.consumer_group, entry_id)
+            continue
+        await _handle_intake_entry(app, settings, validator, redis_client, entry_id, fields)
+    return next_cursor or "0-0"
+
+
+async def _read_intake_batch(
+    redis_client: Any, settings: Settings, *, pending_drained: bool = False,
+) -> tuple[list[Any], bool]:
+    """Single-pass PEL ``"0"`` drain followed by blocking ``">"`` reads."""
+    if not pending_drained:
+        streams = await redis_client.xreadgroup(
+            groupname=settings.consumer_group, consumername=settings.consumer_name,
+            streams={settings.intake_stream: "0"}, count=20,
+        )
+        pending_drained = True
+        if any(entries for _, entries in streams or []):
+            return list(streams), pending_drained
+    streams = await redis_client.xreadgroup(
+        groupname=settings.consumer_group, consumername=settings.consumer_name,
+        streams={settings.intake_stream: ">"}, count=20, block=5000,
+    )
+    return (list(streams) if any(entries for _, entries in streams or []) else []), pending_drained
 
 
 async def consume_intake_stream(app: FastAPI) -> None:
     settings: Settings = app.state.settings
     validator: EnvelopeValidator = app.state.envelope_validator
     redis_client = app.state.redis
+    pending_drained = False
+    reclaim_cursor = "0-0"
+    last_reclaim_at = time.monotonic()
     while True:
         try:
-            streams = await _read_intake_batch(redis_client, settings)
+            now = time.monotonic()
+            if (now - last_reclaim_at) >= 30.0:
+                last_reclaim_at = now
+                reclaim_cursor = await _reclaim_intake_pel(
+                    app, settings, validator, redis_client, reclaim_cursor
+                )
+            streams, pending_drained = await _read_intake_batch(
+                redis_client, settings, pending_drained=pending_drained
+            )
             for _, entries in streams:
                 for entry_id, fields in entries:
                     await _handle_intake_entry(app, settings, validator, redis_client, entry_id, fields)
         except asyncio.CancelledError:
             raise
         except ResponseError as exc:
-            if "NOGROUP" not in str(exc):
-                raise
-            LOGGER.warning("intake stream group %s missing for %s; recreating", settings.consumer_group, settings.intake_stream)
-            await ensure_consumer_group(settings, redis_client)
-            app.state.redis_ready = True
+            if "NOGROUP" in str(exc):
+                LOGGER.warning("intake stream group %s missing for %s; recreating", settings.consumer_group, settings.intake_stream)
+                await ensure_consumer_group(settings, redis_client)
+                app.state.redis_ready = True
+            else:
+                LOGGER.warning("intake stream ResponseError; backing off: %s", exc)
+                await asyncio.sleep(1.0)
+            pending_drained = False
         except RedisTimeoutError as exc:
             LOGGER.debug("intake stream read timed out while idle: %s", exc)
             app.state.redis_ready = True
         except Exception:
             app.state.redis_ready = False
+            pending_drained = False
             LOGGER.exception("intake consumer loop failed; retrying")
             await asyncio.sleep(1.0)
 
@@ -708,11 +810,8 @@ def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
 
 
 async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
-    # current_vault_secrets is a ContextVar that lives in the config submodule and
-    # is intentionally not re-exported from the package (providers.py reads it via
-    # getattr and tolerates its absence). Import it from .config directly, matching
-    # agent_integrations.py and routes/internal.py.
     from . import storage
+    from .llm_delegation import config as llm_config
     from .llm_delegation import current_mission_id, current_settings
     from .llm_delegation.config import current_vault_secrets
 
@@ -720,14 +819,17 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
     with mission_log_context(mission_id):
         token_mid = current_mission_id.set(mission_id)
         token_set = current_settings.set(settings)
+        mission: MissionRecord | None = None
+        try:
+            mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        except Exception as exc:
+            LOGGER.debug("preflight fetch_mission failed for %s: %s", mission_id, exc)
 
-        vault_secrets = {}
+        vault_secrets: dict[str, Any] = {}
         try:
             vault_secrets = await load_vault(getattr(app.state, "redis", None), mission_id)
-            if not vault_secrets:
-                # Rows written before the vault store existed; migrated at startup.
-                mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-                if mission and mission.metadata and isinstance(mission.metadata.get("vault"), dict):
+            if not vault_secrets and mission and isinstance(mission.metadata, dict):
+                if isinstance(mission.metadata.get("vault"), dict):
                     vault_secrets = mission.metadata["vault"]
         except Exception as exc:
             LOGGER.warning(
@@ -738,6 +840,12 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
             )
 
         token_vault = current_vault_secrets.set(vault_secrets)
+        cls_var = getattr(llm_config, "current_data_classification", None)
+        token_cls = (
+            cls_var.set(resolve_mission_data_classification(mission))
+            if cls_var is not None
+            else None
+        )
         try:
             engine = get_lifecycle_engine(settings)
             await engine.advance(app, mission_id)
@@ -749,6 +857,8 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
                 mission_id,
                 exc,
             )
+            await publish_terminal_mission_marker(getattr(app.state, "redis", None), mission_id)
+            await delete_mission_vault(getattr(app.state, "redis", None), mission_id)
             try:
                 current = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
                 if current is not None and current.state not in {
@@ -781,6 +891,9 @@ async def advance_mission_lifecycle(app: FastAPI, mission_id: str) -> None:
                     exc_info=True,
                 )
         finally:
+            await cleanup_terminal_mission_runtime(app, settings, mission_id)
+            if cls_var is not None and token_cls is not None:
+                cls_var.reset(token_cls)
             current_mission_id.reset(token_mid)
             current_settings.reset(token_set)
             current_vault_secrets.reset(token_vault)

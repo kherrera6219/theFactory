@@ -16,30 +16,209 @@ import asyncio
 import hmac
 import logging
 import os
+import posixpath
 import threading
+import time
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import Response
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    REGISTRY,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
 from pydantic import BaseModel, Field
 
 from shared_runtime.http_errors import install_standard_error_handlers
+from shared_runtime.logging_config import configure_logging
+from shared_runtime.structured_logging import configure_structured_logging
 from shared_runtime.tracing import configure_tracing, start_linked_span
 
 from .sandbox_exec import (
+    _FORBIDDEN_HOST_MOUNT_PREFIXES,
     SandboxResult,
+    _docker_quiet,
     _normalize_and_contain,
     clamp_memory_mb,
     clamp_timeout,
     configured_sandbox_runtime,
     configured_seccomp_profile,
     run_in_sandbox_local,
+    validate_docker_bin,
     validate_sandbox_base_image,
     validate_sandbox_runtime,
 )
 
+configure_logging("sandbox-runner")
+if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
+    configure_structured_logging("sandbox-runner")
 LOGGER = logging.getLogger(__name__)
 
-app = FastAPI(title="HGR sandbox runner", docs_url=None, redoc_url=None)
+
+def _get_metric(name: str) -> Any:
+    return REGISTRY._names_to_collectors.get(name)
+
+
+SANDBOX_RUNS_TOTAL = _get_metric("sandbox_runner_executions_total") or Counter(
+    "sandbox_runner_executions_total",
+    "Total sandbox container executions served by sandbox-runner",
+    ("outcome",),
+)
+SANDBOX_RUN_DURATION_SECONDS = _get_metric("sandbox_runner_execution_duration_seconds") or Histogram(
+    "sandbox_runner_execution_duration_seconds",
+    "Wall-clock duration of sandbox executions in seconds",
+)
+SANDBOX_CONCURRENCY_REJECTIONS_TOTAL = _get_metric(
+    "sandbox_runner_concurrency_rejections_total"
+) or Counter(
+    "sandbox_runner_concurrency_rejections_total",
+    "Total sandbox requests rejected due to semaphore saturation",
+)
+SANDBOX_ORPHANS_REAPED_TOTAL = _get_metric("sandbox_runner_orphans_reaped_total") or Counter(
+    "sandbox_runner_orphans_reaped_total",
+    "Total orphaned sbx-* containers reaped by sandbox-runner",
+)
+SANDBOX_INFLIGHT_RUNS = _get_metric("sandbox_runner_inflight_executions") or Gauge(
+    "sandbox_runner_inflight_executions",
+    "Currently executing sandbox containers",
+)
+
+
+def _parse_docker_created_at(raw: str) -> datetime | None:
+    """Parse Docker ``{{.CreatedAt}}`` or ISO-8601 timestamps into aware UTC datetimes."""
+    cleaned = str(raw or "").strip()
+    if not cleaned:
+        return None
+    try:
+        iso_dt = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+        return iso_dt.astimezone(UTC) if iso_dt.tzinfo is not None else iso_dt.replace(tzinfo=UTC)
+    except ValueError:
+        pass
+    # Docker ps {{.CreatedAt}} emits e.g. "2026-12-27 21:40:00 +0000 UTC" or "-0800 PST".
+    parts = cleaned.split()
+    if len(parts) >= 3:
+        candidate = " ".join(parts[:3])
+        try:
+            return datetime.strptime(candidate, "%Y-%m-%d %H:%M:%S %z").astimezone(UTC)
+        except ValueError:
+            pass
+    if len(parts) >= 2:
+        try:
+            return datetime.strptime(" ".join(parts[:2]), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+        except ValueError:
+            pass
+    return None
+
+
+def _should_reap_container(
+    created_raw: str,
+    state_raw: str,
+    *,
+    now: datetime,
+    max_age_seconds: int,
+) -> bool:
+    """Only reap exited/dead containers or running containers older than ``max_age_seconds``."""
+    state = str(state_raw or "").strip().lower()
+    if state in {"exited", "dead"}:
+        return True
+    created_at = _parse_docker_created_at(created_raw)
+    if created_at is None:
+        return False
+    return (now - created_at).total_seconds() >= float(max_age_seconds)
+
+
+async def reap_orphan_sandbox_containers(
+    docker_bin: str = "docker",
+    *,
+    min_age_seconds: int | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Reap orphaned ``sbx-*`` containers that outlived their execution timeout."""
+    safe_bin = validate_docker_bin(docker_bin)
+    max_age = (
+        int(min_age_seconds)
+        if min_age_seconds is not None
+        else max(60, int(os.getenv("SANDBOX_ORPHAN_AGE_SECONDS", "300")))
+    )
+    proc = await asyncio.create_subprocess_exec(
+        safe_bin,
+        "ps",
+        "-a",
+        "--filter",
+        "name=sbx-",
+        "--format",
+        "{{.Names}}\t{{.CreatedAt}}\t{{.State}}",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout_b, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+    except (TimeoutError, OSError):
+        with suppress(Exception):
+            proc.kill()
+        return 0
+    if proc.returncode != 0:
+        return 0
+    ref_now = now.astimezone(UTC) if now is not None else datetime.now(UTC)
+    reaped = 0
+    for line in stdout_b.decode("utf-8", errors="replace").splitlines():
+        cols = line.split("\t")
+        name = cols[0].strip() if cols else ""
+        created_raw = cols[1].strip() if len(cols) >= 2 else ""
+        state_raw = cols[2].strip() if len(cols) >= 3 else ""
+        if not name.startswith("sbx-"):
+            continue
+        if not _should_reap_container(
+            created_raw, state_raw, now=ref_now, max_age_seconds=max_age
+        ):
+            continue
+        code, _ = await _docker_quiet(safe_bin, "rm", "-f", name, timeout=5.0)
+        if code == 0:
+            reaped += 1
+    if reaped > 0:
+        SANDBOX_ORPHANS_REAPED_TOTAL.inc(reaped)
+        LOGGER.warning("reaped %d orphaned sbx-* sandbox container(s) (age>=%ds)", reaped, max_age)
+    return reaped
+
+
+async def _orphan_reaper_loop() -> None:
+    interval = max(30.0, float(os.getenv("SANDBOX_ORPHAN_REAP_INTERVAL_SECONDS", "120")))
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            await reap_orphan_sandbox_containers()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.debug("sandbox orphan reaper iteration skipped: %s", exc)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    reaper_task: asyncio.Task[None] | None = None
+    if os.getenv("SANDBOX_ORPHAN_REAPER_ENABLED", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        reaper_task = asyncio.create_task(_orphan_reaper_loop())
+    try:
+        yield
+    finally:
+        if reaper_task is not None:
+            reaper_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reaper_task
+
+
+app = FastAPI(title="HGR sandbox runner", docs_url=None, redoc_url=None, lifespan=_lifespan)
 install_standard_error_handlers(app, component="sandbox-runner", logger=LOGGER)
 
 
@@ -56,12 +235,7 @@ class SandboxExecuteRequest(BaseModel):
 
 
 def _resolve_runner_hardening(requested_runtime: str | None = None) -> tuple[str, str | None]:
-    """Validate and resolve the runner's runtime and seccomp hardening policy.
-
-    A caller may opt into an allowlisted runtime when the runner does not pin
-    ``SANDBOX_RUNTIME``, but may never downgrade or override a runner-pinned
-    runtime or disable the runner's seccomp profile.
-    """
+    """Validate and resolve the runner's runtime and seccomp hardening policy."""
     server_runtime = configured_sandbox_runtime()
     seccomp_profile = configured_seccomp_profile()
     if requested_runtime is None:
@@ -76,7 +250,10 @@ def _resolve_runner_hardening(requested_runtime: str | None = None) -> tuple[str
 
 
 def _expected_key() -> str:
-    key = os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+    key = (
+        os.getenv("SANDBOX_RUNNER_API_KEY", "").strip()
+        or os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+    )
     if not key or key.lower().startswith("change_me"):
         return ""
     return key
@@ -97,6 +274,7 @@ _WARM_POOL_IMAGES: set[str] = set()
 _WARM_POOL_LOCK = threading.Lock()
 _SEMAPHORE_LOCK = threading.Lock()
 _SEMAPHORES: dict[tuple[int, int], asyncio.Semaphore] = {}
+_MAX_SEMAPHORE_CACHE = 8
 
 
 def max_concurrent_sandbox_runs() -> int:
@@ -110,6 +288,14 @@ def max_concurrent_sandbox_runs() -> int:
     return max(1, min(32, value))
 
 
+def _semaphore_acquire_timeout_seconds() -> float:
+    raw = os.getenv("SANDBOX_SEMAPHORE_ACQUIRE_TIMEOUT_SECONDS", "15.0").strip()
+    try:
+        return max(0.05, float(raw))
+    except ValueError:
+        return 15.0
+
+
 def _get_execution_semaphore() -> asyncio.Semaphore:
     limit = max_concurrent_sandbox_runs()
     loop_key = id(asyncio.get_running_loop())
@@ -117,6 +303,8 @@ def _get_execution_semaphore() -> asyncio.Semaphore:
     with _SEMAPHORE_LOCK:
         sem = _SEMAPHORES.get(cache_key)
         if sem is None:
+            if len(_SEMAPHORES) >= _MAX_SEMAPHORE_CACHE:
+                _SEMAPHORES.clear()
             sem = asyncio.Semaphore(limit)
             _SEMAPHORES[cache_key] = sem
         return sem
@@ -128,12 +316,7 @@ def record_warm_image(image: str) -> None:
 
 
 def get_warm_pool_status() -> dict[str, Any]:
-    """Report locally verified sandbox image tags cached by the runner.
-
-    This reflects the in-process image-tag cache (`_PRESENT_IMAGES` /
-    seen tags); every sandbox call still launches an ephemeral
-    ``docker run --rm`` container rather than reusing a live container.
-    """
+    """Report locally verified sandbox image tags cached by the runner."""
     with _WARM_POOL_LOCK:
         warm_images = sorted(_WARM_POOL_IMAGES)
     return {
@@ -162,6 +345,11 @@ def result_to_payload(result: SandboxResult) -> dict[str, Any]:
 @app.get("/livez")
 async def livez() -> dict[str, bool]:
     return {"ok": True}
+
+
+@app.get("/metrics")
+async def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/internal/sandbox/health")
@@ -194,6 +382,22 @@ def _is_runner_mode() -> bool:
     }
 
 
+def _reject_unrooted_dangerous_path(raw: str, *, label: str) -> None:
+    if any(ch in raw for ch in ("\x00", "\r", "\n")):
+        raise ValueError(f"{label} contains disallowed control character")
+    posix = raw.replace("\\", "/").strip()
+    if not posix:
+        raise ValueError(f"{label} must not be empty")
+    if ".." in posix.split("/"):
+        raise ValueError(f"{label} contains disallowed '..' traversal")
+    norm = posixpath.normpath(posix)
+    if norm == "/" or any(
+        norm == prefix or norm.startswith(prefix + "/")
+        for prefix in _FORBIDDEN_HOST_MOUNT_PREFIXES
+    ):
+        raise ValueError(f"{label} {raw!r} targets a forbidden host path")
+
+
 def _validate_runner_paths(
     workspace_dir: str,
     deps_dir: str | None,
@@ -205,8 +409,8 @@ def _validate_runner_paths(
         ws_root = "/sandbox-workspace"
     if ws_root:
         _normalize_and_contain(workspace_dir, ws_root, label="workspace_dir")
-    elif ".." in str(workspace_dir).replace("\\", "/").split("/"):
-        raise ValueError("workspace_dir contains disallowed '..' traversal")
+    else:
+        _reject_unrooted_dangerous_path(str(workspace_dir), label="workspace_dir")
 
     if deps_dir is not None and str(deps_dir).strip():
         deps_root = os.getenv("SANDBOX_DEPS_ROOT", "").strip()
@@ -214,8 +418,57 @@ def _validate_runner_paths(
             deps_root = "/dep-cache"
         if deps_root:
             _normalize_and_contain(deps_dir, deps_root, label="deps_dir")
-        elif ".." in str(deps_dir).replace("\\", "/").split("/"):
-            raise ValueError("deps_dir contains disallowed '..' traversal")
+        else:
+            _reject_unrooted_dangerous_path(str(deps_dir), label="deps_dir")
+
+
+async def _execute_with_semaphore(
+    *,
+    payload: SandboxExecuteRequest,
+    safe_image: str,
+    docker_bin: str,
+    timeout: int,
+    memory: int,
+    effective_runtime: str,
+    seccomp_profile: str | None,
+) -> SandboxResult:
+    sem = _get_execution_semaphore()
+    acquire_timeout = _semaphore_acquire_timeout_seconds()
+    try:
+        await asyncio.wait_for(sem.acquire(), timeout=acquire_timeout)
+    except TimeoutError as exc:
+        SANDBOX_CONCURRENCY_REJECTIONS_TOTAL.inc()
+        raise HTTPException(
+            status_code=503,
+            detail="sandbox runner concurrency limit reached; retry shortly",
+            headers={"Retry-After": "5"},
+        ) from exc
+    started = time.perf_counter()
+    SANDBOX_INFLIGHT_RUNS.inc()
+    try:
+        result = await run_in_sandbox_local(
+            docker_bin=docker_bin,
+            workspace_dir=payload.workspace_dir,
+            base_image=safe_image,
+            command=payload.command,
+            timeout_seconds=timeout,
+            memory_mb=memory,
+            deps_dir=payload.deps_dir,
+            env_vars=payload.env_vars or None,
+            runtime=effective_runtime,
+            seccomp_profile=seccomp_profile or "",
+        )
+    finally:
+        SANDBOX_INFLIGHT_RUNS.dec()
+        sem.release()
+    SANDBOX_RUN_DURATION_SECONDS.observe(time.perf_counter() - started)
+    outcome = (
+        "timeout"
+        if result.timed_out
+        else ("infra_error" if result.infrastructure_error else ("ok" if result.succeeded else "fail"))
+    )
+    SANDBOX_RUNS_TOTAL.labels(outcome=outcome).inc()
+    return result
 
 
 @app.post("/internal/sandbox/execute")
@@ -236,7 +489,6 @@ async def sandbox_execute(
     memory = clamp_memory_mb(payload.memory_mb)
     docker_bin = payload.docker_bin.strip() or "docker"
     if any(ch in docker_bin for ch in ("/", "\\", " ", "\t")):
-        # Refuse path-like or spaced binaries; runner uses the image default.
         docker_bin = "docker"
     LOGGER.info(
         "sandbox-runner execute image=%s timeout=%s memory=%s runtime=%s seccomp=%s",
@@ -256,19 +508,15 @@ async def sandbox_execute(
         carrier=trace_carrier,
         attributes={"sandbox.image": safe_image},
     ):
-        async with _get_execution_semaphore():
-            result = await run_in_sandbox_local(
-                docker_bin=docker_bin,
-                workspace_dir=payload.workspace_dir,
-                base_image=safe_image,
-                command=payload.command,
-                timeout_seconds=timeout,
-                memory_mb=memory,
-                deps_dir=payload.deps_dir,
-                env_vars=payload.env_vars or None,
-                runtime=effective_runtime,
-                seccomp_profile=seccomp_profile or "",
-            )
+        result = await _execute_with_semaphore(
+            payload=payload,
+            safe_image=safe_image,
+            docker_bin=docker_bin,
+            timeout=timeout,
+            memory=memory,
+            effective_runtime=effective_runtime,
+            seccomp_profile=seccomp_profile,
+        )
     record_warm_image(safe_image)
     return result_to_payload(result)
 

@@ -82,16 +82,25 @@ def enforce_mission_tenant_access(
     auth: AuthContext,
     mission_metadata: Mapping[str, Any] | None,
 ) -> None:
-    """Enforce tenant ABAC isolation on a mission when enabled by settings."""
-    if not settings.tenant_isolation_enabled:
-        return
-    if not isinstance(mission_metadata, Mapping):
-        return
-    raw_tenant = mission_metadata.get("tenant_id")
-    mission_tenant_id = raw_tenant.strip() if isinstance(raw_tenant, str) else ""
-    if not mission_tenant_id:
+    """Enforce tenant ABAC isolation on a mission when enabled by settings.
+
+    Fails closed when ``tenant_isolation_enabled=True`` and the mission lacks a
+    ``tenant_id`` (unless the caller is an unscoped global ``admin``).
+    """
+    if not bool(getattr(settings, "tenant_isolation_enabled", False)):
         return
     if "admin" in auth.roles and not auth.tenant_id:
         return
+    raw_tenant = (
+        mission_metadata.get("tenant_id")
+        if isinstance(mission_metadata, Mapping)
+        else None
+    )
+    mission_tenant_id = raw_tenant.strip() if isinstance(raw_tenant, str) else ""
+    if not mission_tenant_id:
+        raise HTTPException(
+            status_code=403,
+            detail="cross-tenant mission access denied: mission tenant_id is missing",
+        )
     if not auth.tenant_id or auth.tenant_id != mission_tenant_id:
         raise HTTPException(status_code=403, detail="cross-tenant mission access denied")

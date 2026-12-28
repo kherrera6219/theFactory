@@ -347,20 +347,28 @@ def test_run_in_sandbox_remote_forwards_validated_runtime(monkeypatch: pytest.Mo
     captured: dict[str, Any] = {}
 
     class _Response:
-        def __enter__(self) -> _Response:
-            return self
+        status_code = 200
+        text = "{}"
 
-        def __exit__(self, *_args: Any) -> bool:
-            return False
+        def json(self) -> dict[str, Any]:
+            return {"exit_code": 0, "stdout": "ok", "stderr": ""}
 
-        def read(self) -> bytes:
-            return json.dumps({"exit_code": 0, "stdout": "ok", "stderr": ""}).encode("utf-8")
+    class _FakeClient:
+        is_closed = False
 
-    def _urlopen(request: Any, timeout: float | None = None) -> _Response:
-        captured["body"] = json.loads(request.data.decode("utf-8"))
-        return _Response()
+        async def post(
+            self,
+            _url: str,
+            *,
+            json: dict[str, Any],
+            headers: dict[str, str],
+            timeout: float,
+        ) -> _Response:
+            del headers, timeout
+            captured["body"] = json
+            return _Response()
 
-    monkeypatch.setattr(sandbox_exec.urllib.request, "urlopen", _urlopen)
+    monkeypatch.setattr(sandbox_exec, "_get_sandbox_http_client", lambda: _FakeClient())
     result = asyncio.run(
         sandbox_exec.run_in_sandbox_remote(
             executor_url="http://sandbox-runner:8020",

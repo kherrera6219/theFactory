@@ -16,8 +16,10 @@ from shared_runtime.distributed_lock import (
     renew_distributed_lease,
 )
 
+from . import mission_vault as _mission_vault
 from . import storage
 from .mission_attention import is_system_mission, mission_is_blocked
+from .mission_vault import vault_key
 from .models import MissionRecord, MissionState
 
 LOGGER = logging.getLogger(__name__)
@@ -118,3 +120,67 @@ async def run_owned_lifecycle(app: FastAPI, mission_id: str, advance: _Advance) 
             return
         work = asyncio.create_task(_advance_if_current(app, mission_id, advance))
         await _supervise(client, lease, work, started)
+
+
+async def delete_mission_vault(redis_client: Any, mission_id: str) -> None:
+    """Explicitly purge a mission's Redis credential vault on terminal state."""
+    if redis_client is None or not mission_id:
+        return
+    try:
+        delete_fn = getattr(_mission_vault, "delete_vault", None)
+        if callable(delete_fn):
+            await delete_fn(redis_client, mission_id)
+            return
+        await redis_client.delete(vault_key(mission_id))
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("mission vault delete failed for %s: %s", mission_id, type(exc).__name__)
+
+
+async def publish_terminal_mission_marker(redis_client: Any, mission_id: str) -> None:
+    """Mark a mission terminal locally, clear its spend policy, and set a Redis marker."""
+    try:
+        from .llm_cost_ledger import clear_mission_spend_policy
+        from .llm_delegation.config import mark_mission_terminal
+
+        mark_mission_terminal(mission_id)
+        clear_mission_spend_policy(mission_id)
+    except Exception:  # noqa: BLE001
+        LOGGER.debug("terminal spend/state cleanup skipped for %s", mission_id, exc_info=True)
+    if redis_client is None or not mission_id:
+        return
+    try:
+        await redis_client.set(f"factory:terminal:{mission_id}", "1", ex=3600)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug("failed to publish Redis terminal marker for %s: %s", mission_id, exc)
+
+
+def resolve_mission_data_classification(mission: MissionRecord | None) -> str:
+    """Extract canonical data classification from a mission record or its metadata."""
+    if mission is None:
+        return ""
+    if mission.data_classification is not None:
+        return str(
+            getattr(mission.data_classification, "value", mission.data_classification)
+        ).strip()
+    meta = mission.metadata if isinstance(mission.metadata, dict) else {}
+    raw = meta.get("data_classification") or meta.get("__data_classification__") or ""
+    return str(raw).strip()
+
+
+async def cleanup_terminal_mission_runtime(
+    app: FastAPI,
+    settings: Any,
+    mission_id: str,
+) -> None:
+    """If the mission reached a terminal state, purge its vault and spend policy."""
+    try:
+        final_mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        if final_mission is not None and final_mission.state in {
+            MissionState.complete,
+            MissionState.failed,
+        }:
+            redis_client = getattr(app.state, "redis", None)
+            await publish_terminal_mission_marker(redis_client, mission_id)
+            await delete_mission_vault(redis_client, mission_id)
+    except Exception:  # noqa: BLE001
+        LOGGER.debug("terminal mission cleanup check skipped for %s", mission_id, exc_info=True)
