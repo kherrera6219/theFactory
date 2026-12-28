@@ -1,0 +1,123 @@
+{{- if .Values.sandboxRunner.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" . }}-sandbox-runner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox-runner
+spec:
+  replicas: {{ .Values.sandboxRunner.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: sandbox-runner
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: sandbox-runner
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.sandboxRunner.uid }}
+        runAsGroup: {{ .Values.sandboxRunner.uid }}
+        fsGroup: {{ .Values.sandboxRunner.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sandbox-runner
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.sandboxRunner.imageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - uvicorn
+            - orchestrator.sandbox_runner:app
+            - --host
+            - "0.0.0.0"
+            - --port
+            - {{ .Values.sandboxRunner.port | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.sandboxRunner.port }}
+              protocol: TCP
+          env:
+            {{- range $key, $val := .Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- range $key, $val := .Values.sandboxRunner.env }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: sandbox-workspace
+              mountPath: /sandbox-workspace
+            - name: dep-cache
+              mountPath: /dep-cache
+              readOnly: true
+          resources:
+            {{- toYaml .Values.sandboxRunner.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.sandboxRunner.tmpSizeLimit | default "256Mi" }}
+        - name: sandbox-workspace
+          emptyDir:
+            sizeLimit: {{ .Values.sandboxRunner.workspaceSizeLimit | default "4Gi" }}
+        - name: dep-cache
+          emptyDir:
+            sizeLimit: {{ .Values.sandboxRunner.depCacheSizeLimit | default "2Gi" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" . }}-sandbox-runner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox-runner
+spec:
+  type: {{ .Values.sandboxRunner.service.type }}
+  selector:
+    {{- include "thefactory.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox-runner
+  ports:
+    - name: http
+      port: {{ .Values.sandboxRunner.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

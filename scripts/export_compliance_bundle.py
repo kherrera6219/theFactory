@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Export and verify a tamper-evident compliance evidence bundle."""
+"""Export and verify a cryptographically signed compliance evidence bundle."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,8 +22,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from shared_runtime import crypto_keystore, crypto_signing  # noqa: E402
+
 SCHEMA_VERSION = "compliance_bundle.v1"
 MANIFEST_FILENAME = "bundle_manifest.json"
+MANIFEST_SIGNATURE_FILENAME = f"{MANIFEST_FILENAME}{crypto_signing.SIGNATURE_SUFFIX}"
+TRUSTED_PUBKEY_ENV_VAR = "COMPLIANCE_BUNDLE_TRUSTED_PUBKEY_PATH"
 DEFAULT_POLICY_AND_EVIDENCE_PATHS: tuple[str, ...] = (
     "docs/COMPLIANCE_EVIDENCE_MAPPING.md",
     "docs/PRIVACY_POLICY.md",
@@ -109,6 +115,7 @@ def collect_secret_rotation(
     *,
     env_files: Sequence[Path] | None = None,
     cert_dirs: Sequence[Path] | None = None,
+    strict_prod: bool = False,
 ) -> dict[str, Any]:
     """Run secret/cert rotation hygiene checks without emitting secret values."""
     from scripts import check_secret_rotation
@@ -123,19 +130,25 @@ def collect_secret_rotation(
         return {
             "status": "skipped",
             "reason": "no_env_or_cert_targets_present",
-            "ok": True,
+            "ok": not strict_prod,
+            "strict_prod": strict_prod,
             "checked_certs": 0,
             "checked_env_keys": 0,
-            "findings": [],
+            "findings": (
+                ["strict-prod requires at least one env or cert target for rotation checks"]
+                if strict_prod
+                else []
+            ),
         }
     report = check_secret_rotation.run_checks(
         env_files=resolved_envs,
         cert_dirs=resolved_certs,
-        strict_prod=False,
+        strict_prod=strict_prod,
     )
     return {
         "status": "checked",
         "ok": bool(report["ok"]),
+        "strict_prod": strict_prod,
         "checked_certs": int(report["checked_certs"]),
         "checked_env_keys": int(report["checked_env_keys"]),
         "findings": list(report["findings"]),
@@ -153,13 +166,13 @@ def collect_helm_validation(repo_root: Path) -> dict[str, Any]:
 
 def _load_json_dict(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     if not path.is_file():
-        return None, f"missing OpenAPI spec: {path.name}"
+        return None, f"missing JSON file: {path.name}"
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return None, f"invalid JSON in {path.name}: {exc}"
     if not isinstance(parsed, dict):
-        return None, f"OpenAPI spec must be a JSON object: {path.name}"
+        return None, f"JSON file must contain an object: {path.name}"
     return parsed, None
 
 
@@ -241,7 +254,7 @@ def _collect_artifact_entries(bundle_dir: Path) -> list[dict[str, Any]]:
         if not path.is_file():
             continue
         rel = path.relative_to(bundle_dir).as_posix()
-        if rel == MANIFEST_FILENAME:
+        if rel in {MANIFEST_FILENAME, MANIFEST_SIGNATURE_FILENAME}:
             continue
         entries.append(
             {
@@ -303,16 +316,45 @@ def _build_controls_summary(
     }
 
 
+def _sign_manifest_file(
+    manifest_path: Path,
+    *,
+    signing_key_path: Path | None = None,
+    export_public_key_path: Path | None = None,
+) -> dict[str, str]:
+    """Sign ``bundle_manifest.json`` with ECDSA P-256 and write sidecar signature."""
+    keystore_target = str(signing_key_path) if signing_key_path is not None else crypto_signing._keystore_path()
+    key = crypto_keystore.load_or_create_signing_key(keystore_target)
+    signature_record = crypto_signing.sign_payload(key, manifest_path.read_bytes())
+    sig_path = manifest_path.parent / MANIFEST_SIGNATURE_FILENAME
+    _write_json(sig_path, signature_record)
+    if export_public_key_path is not None:
+        export_public_key_path.parent.mkdir(parents=True, exist_ok=True)
+        export_public_key_path.write_text(signature_record["public_key_pem"], encoding="utf-8")
+    return signature_record
+
+
 def export_compliance_bundle(
     output_dir: Path,
     *,
     repo_root: Path = REPO_ROOT,
     verify_db_audit_chain: bool = False,
+    strict_prod: bool = False,
+    env_files: Sequence[Path] | None = None,
+    signing_key_path: Path | None = None,
+    export_public_key_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Export a self-contained compliance evidence bundle and manifest."""
+    """Export a self-contained, ECDSA-signed compliance evidence bundle and manifest."""
     output_dir.mkdir(parents=True, exist_ok=True)
     prod_audit = collect_production_audit()
-    rotation_report = collect_secret_rotation(repo_root)
+    try:
+        rotation_report = collect_secret_rotation(
+            repo_root,
+            env_files=env_files,
+            strict_prod=strict_prod,
+        )
+    except TypeError:
+        rotation_report = collect_secret_rotation(repo_root)
     helm_report = collect_helm_validation(repo_root)
     openapi_report = collect_openapi_contract(repo_root)
     audit_chain = collect_audit_chain(verify_db=verify_db_audit_chain)
@@ -329,6 +371,7 @@ def export_compliance_bundle(
         "generated_at_utc": _utc_now_iso(),
         "git_commit": _read_git_commit(repo_root),
         "application_version": _read_application_version(repo_root),
+        "strict_prod": strict_prod,
         "controls_summary": _build_controls_summary(
             prod_audit=prod_audit,
             rotation_report=rotation_report,
@@ -339,7 +382,13 @@ def export_compliance_bundle(
         ),
         "artifacts": _collect_artifact_entries(output_dir),
     }
-    _write_json(output_dir / MANIFEST_FILENAME, manifest)
+    manifest_path = output_dir / MANIFEST_FILENAME
+    _write_json(manifest_path, manifest)
+    _sign_manifest_file(
+        manifest_path,
+        signing_key_path=signing_key_path,
+        export_public_key_path=export_public_key_path,
+    )
     return manifest
 
 
@@ -349,7 +398,10 @@ def _is_safe_artifact_relpath(raw_path: Any) -> bool:
     parsed = PurePosixPath(raw_path)
     if parsed.is_absolute() or ".." in parsed.parts or "." in parsed.parts:
         return False
-    return parsed.as_posix() == raw_path and raw_path != MANIFEST_FILENAME
+    return parsed.as_posix() == raw_path and raw_path not in {
+        MANIFEST_FILENAME,
+        MANIFEST_SIGNATURE_FILENAME,
+    }
 
 
 def _is_valid_sha256(value: Any) -> bool:
@@ -422,19 +474,123 @@ def _find_unexpected_files(bundle_root: Path, expected_paths: set[str]) -> list[
         if path.is_dir():
             continue
         rel = path.relative_to(bundle_root).as_posix()
-        if rel == MANIFEST_FILENAME or rel in expected_paths:
+        if rel in {MANIFEST_FILENAME, MANIFEST_SIGNATURE_FILENAME} or rel in expected_paths:
             continue
         errors.append(f"unexpected extra file in bundle: {rel}")
     return errors
 
 
-def verify_compliance_bundle(bundle_dir: Path) -> dict[str, Any]:
-    """Validate compliance bundle manifest schema, digests, sizes, and file set."""
+def _resolve_trusted_public_key_pem(
+    *,
+    trusted_public_key_path: Path | None,
+    trusted_public_key_pem: str | None,
+) -> tuple[str | None, str | None]:
+    if trusted_public_key_pem and trusted_public_key_pem.strip():
+        return trusted_public_key_pem.strip(), None
+    resolved_path = trusted_public_key_path
+    if resolved_path is None:
+        env_path = os.getenv(TRUSTED_PUBKEY_ENV_VAR, "").strip()
+        if env_path:
+            resolved_path = Path(env_path)
+    if resolved_path is None:
+        return None, None
+    if not resolved_path.is_file():
+        return None, f"trusted public key file not found: {resolved_path}"
+    try:
+        pem_text = resolved_path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return None, f"cannot read trusted public key {resolved_path}: {exc}"
+    if "BEGIN PUBLIC KEY" not in pem_text:
+        return None, f"trusted public key file is not a valid PEM public key: {resolved_path}"
+    return pem_text, None
+
+
+def _verify_manifest_signature(
+    bundle_root: Path,
+    *,
+    trusted_public_key_path: Path | None,
+    trusted_public_key_pem: str | None,
+) -> tuple[bool, list[str]]:
+    manifest_path = bundle_root / MANIFEST_FILENAME
+    sig_path = bundle_root / MANIFEST_SIGNATURE_FILENAME
+    if not sig_path.is_file():
+        return False, [f"missing manifest signature file: {MANIFEST_SIGNATURE_FILENAME}"]
+    sig_record, load_err = _load_json_dict(sig_path)
+    if load_err or sig_record is None:
+        return False, [load_err or "manifest signature could not be loaded"]
+
+    trusted_pem, pem_err = _resolve_trusted_public_key_pem(
+        trusted_public_key_path=trusted_public_key_path,
+        trusted_public_key_pem=trusted_public_key_pem,
+    )
+    if pem_err:
+        return False, [pem_err]
+
+    manifest_bytes = manifest_path.read_bytes()
+    if not crypto_signing.verify_payload(manifest_bytes, sig_record):
+        return False, ["manifest ECDSA signature verification failed"]
+
+    if trusted_pem is not None:
+        embedded_pem = str(sig_record.get("public_key_pem") or "").strip()
+        if not hmac.compare_digest(embedded_pem.encode("utf-8"), trusted_pem.encode("utf-8")):
+            return False, ["manifest signature public key does not match trusted public key"]
+    return True, []
+
+
+def _verify_controls_policy(
+    manifest: dict[str, Any],
+    *,
+    allow_skipped_db: bool,
+    strict_prod: bool,
+) -> list[str]:
+    errors: list[str] = []
+    controls = manifest.get("controls_summary")
+    if not isinstance(controls, dict):
+        return errors
+    chain = controls.get("audit_chain")
+    if isinstance(chain, dict):
+        chain_status = str(chain.get("status") or "")
+        if chain_status == "skipped" and not allow_skipped_db:
+            errors.append(
+                "database audit chain verification was skipped "
+                "(pass --allow-skipped-db to permit offline verification)"
+            )
+        elif chain_status in {"failed", "error"} or chain.get("valid") is False:
+            errors.append(f"database audit chain verification failed (status={chain_status!r})")
+    if strict_prod or bool(manifest.get("strict_prod")):
+        for key in ("production_audit", "secret_rotation", "helm_pss_validation", "openapi_contract"):
+            section = controls.get(key)
+            if isinstance(section, dict) and section.get("ok") is not True:
+                errors.append(f"strict-prod control failed: {key}")
+    return errors
+
+
+def verify_compliance_bundle(
+    bundle_dir: Path,
+    *,
+    trusted_public_key_path: Path | None = None,
+    trusted_public_key_pem: str | None = None,
+    allow_skipped_db: bool = False,
+    strict_prod: bool = False,
+) -> dict[str, Any]:
+    """Validate compliance bundle manifest schema, ECDSA signature, digests, sizes, and policy."""
     if not bundle_dir.is_dir():
-        return {"ok": False, "bundle_dir": str(bundle_dir), "checked_artifacts": 0, "errors": [f"bundle directory does not exist: {bundle_dir}"]}
+        return {
+            "ok": False,
+            "bundle_dir": str(bundle_dir),
+            "checked_artifacts": 0,
+            "signature_verified": False,
+            "errors": [f"bundle directory does not exist: {bundle_dir}"],
+        }
     manifest, load_err = _load_json_dict(bundle_dir / MANIFEST_FILENAME)
     if load_err or manifest is None:
-        return {"ok": False, "bundle_dir": str(bundle_dir), "checked_artifacts": 0, "errors": [load_err or "manifest could not be loaded"]}
+        return {
+            "ok": False,
+            "bundle_dir": str(bundle_dir),
+            "checked_artifacts": 0,
+            "signature_verified": False,
+            "errors": [load_err or "manifest could not be loaded"],
+        }
     errors: list[str] = []
     schema_version = manifest.get("schema_version")
     if schema_version != SCHEMA_VERSION:
@@ -442,20 +598,47 @@ def verify_compliance_bundle(bundle_dir: Path) -> dict[str, Any]:
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, list) or not artifacts:
         errors.append("manifest 'artifacts' must be a non-empty list")
-        return {"ok": False, "bundle_dir": str(bundle_dir), "schema_version": schema_version, "checked_artifacts": 0, "errors": errors}
+        return {
+            "ok": False,
+            "bundle_dir": str(bundle_dir),
+            "schema_version": schema_version,
+            "checked_artifacts": 0,
+            "signature_verified": False,
+            "errors": errors,
+        }
     bundle_root = bundle_dir.resolve()
+    sig_ok, sig_errors = _verify_manifest_signature(
+        bundle_root,
+        trusted_public_key_path=trusted_public_key_path,
+        trusted_public_key_pem=trusted_public_key_pem,
+    )
+    errors.extend(sig_errors)
     seen: set[str] = set()
     for entry in artifacts:
         _, entry_errors = _validate_artifact_entry(bundle_root, entry, seen)
         errors.extend(entry_errors)
     errors.extend(_find_unexpected_files(bundle_root, seen))
-    return {"ok": not errors, "bundle_dir": str(bundle_dir), "schema_version": schema_version, "checked_artifacts": len(seen), "errors": errors}
+    errors.extend(
+        _verify_controls_policy(
+            manifest,
+            allow_skipped_db=allow_skipped_db,
+            strict_prod=strict_prod,
+        )
+    )
+    return {
+        "ok": not errors,
+        "bundle_dir": str(bundle_dir),
+        "schema_version": schema_version,
+        "checked_artifacts": len(seen),
+        "signature_verified": sig_ok,
+        "errors": errors,
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Construct CLI argument parser."""
     parser = argparse.ArgumentParser(
-        description="Export and verify a self-contained compliance evidence bundle."
+        description="Export and verify a self-contained, ECDSA-signed compliance evidence bundle."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--output-dir", type=Path, help="Export bundle into target directory.")
@@ -464,6 +647,41 @@ def build_parser() -> argparse.ArgumentParser:
         "--verify-db-audit-chain",
         action="store_true",
         help="Verify database audit hash chain via audit_events.verify_audit_chain.",
+    )
+    parser.add_argument(
+        "--allow-skipped-db",
+        action="store_true",
+        help="Explicitly allow verification/export to succeed when DB audit chain check is skipped.",
+    )
+    parser.add_argument(
+        "--strict-prod",
+        action="store_true",
+        help="Enforce strict production secret-rotation and control-gate checks.",
+    )
+    parser.add_argument(
+        "--env-file",
+        action="append",
+        type=Path,
+        default=None,
+        help="Optional .env file(s) to evaluate for secret-rotation hygiene.",
+    )
+    parser.add_argument(
+        "--signing-key",
+        type=Path,
+        default=None,
+        help="Optional path to ECDSA P-256 signing keystore for bundle export.",
+    )
+    parser.add_argument(
+        "--export-public-key",
+        type=Path,
+        default=None,
+        help="Optional path to write the signer's ECDSA public key PEM on export.",
+    )
+    parser.add_argument(
+        "--trusted-public-key",
+        type=Path,
+        default=None,
+        help="Trusted ECDSA public key PEM file to pin against during --verify.",
     )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     return parser
@@ -474,7 +692,11 @@ def _emit_report(payload: dict[str, Any], *, as_json: bool, label: str) -> None:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return
     status = "PASS" if payload.get("ok") else "FAIL"
-    print(f"{label}: {status} (checked_artifacts={payload.get('checked_artifacts', 0)})")
+    print(
+        f"{label}: {status} "
+        f"(checked_artifacts={payload.get('checked_artifacts', 0)}, "
+        f"signature_verified={payload.get('signature_verified', False)})"
+    )
     for err in payload.get("errors", []):
         print(f" - {err}", file=sys.stderr)
 
@@ -494,6 +716,7 @@ def _build_cli_export_summary(
         "ok": bool(verification["ok"]),
         "bundle_dir": str(verification["bundle_dir"]),
         "checked_artifacts": int(verification["checked_artifacts"]),
+        "signature_verified": bool(verification.get("signature_verified", False)),
         "errors": [str(err) for err in verification["errors"]],
     }
     if "schema_version" in verification:
@@ -503,6 +726,7 @@ def _build_cli_export_summary(
         "schema_version": str(manifest["schema_version"]),
         "application_version": str(manifest["application_version"]),
         "git_commit": str(manifest["git_commit"]),
+        "strict_prod": bool(manifest.get("strict_prod", False)),
         "controls_summary": {
             "production_audit": {
                 "passed": int(audit_summary["passed"]),
@@ -539,7 +763,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint returning 0 on success and 1 on verification failure."""
     args = build_parser().parse_args(argv)
     if args.verify is not None:
-        result = verify_compliance_bundle(args.verify)
+        result = verify_compliance_bundle(
+            args.verify,
+            trusted_public_key_path=args.trusted_public_key,
+            allow_skipped_db=args.allow_skipped_db,
+            strict_prod=args.strict_prod,
+        )
         _emit_report(result, as_json=args.as_json, label="Compliance bundle verify")
         return 0 if result["ok"] else 1
 
@@ -547,8 +776,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.output_dir,
         repo_root=REPO_ROOT,
         verify_db_audit_chain=args.verify_db_audit_chain,
+        strict_prod=args.strict_prod,
+        env_files=args.env_file,
+        signing_key_path=args.signing_key,
+        export_public_key_path=args.export_public_key,
     )
-    verification = verify_compliance_bundle(args.output_dir)
+    verification = verify_compliance_bundle(
+        args.output_dir,
+        trusted_public_key_path=args.trusted_public_key or args.export_public_key,
+        allow_skipped_db=args.allow_skipped_db,
+        strict_prod=args.strict_prod,
+    )
     if args.as_json:
         print(json.dumps(_build_cli_export_summary(manifest, verification), indent=2, sort_keys=True))
     else:

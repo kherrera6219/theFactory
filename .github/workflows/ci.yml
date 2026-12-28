@@ -78,8 +78,14 @@ jobs:
 
       - name: Export and verify compliance evidence bundle
         run: |
-          python scripts/export_compliance_bundle.py --output-dir reports/compliance-bundle
-          python scripts/export_compliance_bundle.py --verify reports/compliance-bundle
+          python scripts/export_compliance_bundle.py \
+            --output-dir reports/compliance-bundle \
+            --allow-skipped-db \
+            --export-public-key reports/compliance-bundle-pubkey.pem
+          python scripts/export_compliance_bundle.py \
+            --verify reports/compliance-bundle \
+            --allow-skipped-db \
+            --trusted-public-key reports/compliance-bundle-pubkey.pem
 
       - name: Verify generated API types are in sync
         run: |

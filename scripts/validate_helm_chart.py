@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-WORKLOAD_KINDS = frozenset({"Deployment", "Rollout", "StatefulSet", "DaemonSet"})
+WORKLOAD_KINDS = frozenset({"Deployment", "Rollout", "StatefulSet", "DaemonSet", "CronJob"})
 REQUIRED_CHART_KEYS = ("apiVersion", "name", "version", "type")
 REQUIRED_TEMPLATES = (
     "_helpers.tpl",
@@ -21,6 +21,10 @@ REQUIRED_TEMPLATES = (
     "orchestrator.yaml",
     "workers.yaml",
     "mission-control.yaml",
+    "sandbox-runner.yaml",
+    "dependency-provisioner.yaml",
+    "protocol-bus-mcp.yaml",
+    "audit-retention-cronjob.yaml",
     "externalsecret.yaml",
     "canary-rollout.yaml",
 )
@@ -72,14 +76,28 @@ def _audit_container_resources(prefix: str, resources: dict[str, Any]) -> list[s
     return findings
 
 
-def _audit_container(workload_id: str, container: dict[str, Any]) -> list[str]:
+def _audit_container(
+    workload_id: str,
+    container: dict[str, Any],
+    *,
+    require_probes: bool = True,
+) -> list[str]:
     prefix = f"{workload_id}/container:{container.get('name', '<unnamed>')}"
     findings = _audit_container_security(prefix, _as_dict(container.get("securityContext")))
     findings.extend(_audit_container_resources(prefix, _as_dict(container.get("resources"))))
-    for probe in ("livenessProbe", "readinessProbe"):
-        if not _as_dict(container.get(probe)):
-            findings.append(f"{prefix}: {probe} is required")
+    if require_probes:
+        for probe in ("livenessProbe", "readinessProbe"):
+            if not _as_dict(container.get(probe)):
+                findings.append(f"{prefix}: {probe} is required")
     return findings
+
+
+def _extract_pod_spec(kind: str, doc: dict[str, Any]) -> dict[str, Any]:
+    spec = _as_dict(doc.get("spec"))
+    if kind == "CronJob":
+        job_spec = _as_dict(_as_dict(spec.get("jobTemplate")).get("spec"))
+        return _as_dict(_as_dict(job_spec.get("template")).get("spec"))
+    return _as_dict(_as_dict(spec.get("template")).get("spec"))
 
 
 def audit_workload_manifest(doc: dict[str, Any]) -> list[str]:
@@ -89,19 +107,28 @@ def audit_workload_manifest(doc: dict[str, Any]) -> list[str]:
         return []
     name = str(_as_dict(doc.get("metadata")).get("name") or "<unnamed>")
     workload_id = f"{kind}/{name}"
-    pod_spec = _as_dict(_as_dict(_as_dict(doc.get("spec")).get("template")).get("spec"))
+    pod_spec = _extract_pod_spec(kind, doc)
     pod_ctx = _as_dict(pod_spec.get("securityContext"))
     findings: list[str] = []
     if pod_ctx.get("runAsNonRoot") is not True:
         findings.append(f"{workload_id}: podSecurityContext.runAsNonRoot must be True")
     if _as_dict(pod_ctx.get("seccompProfile")).get("type") != "RuntimeDefault":
         findings.append(f"{workload_id}: podSecurityContext.seccompProfile.type must be RuntimeDefault")
+    for vol in pod_spec.get("volumes") or []:
+        vol_dict = _as_dict(vol)
+        if "emptyDir" in vol_dict and not _as_dict(vol_dict.get("emptyDir")).get("sizeLimit"):
+            findings.append(
+                f"{workload_id}: emptyDir volume '{vol_dict.get('name', '<unnamed>')}' must set sizeLimit"
+            )
     containers = pod_spec.get("containers")
     if not isinstance(containers, list) or not containers:
         findings.append(f"{workload_id}: spec.template.spec.containers must be non-empty")
         return findings
+    require_probes = kind != "CronJob"
     for container in containers:
-        findings.extend(_audit_container(workload_id, _as_dict(container)))
+        findings.extend(
+            _audit_container(workload_id, _as_dict(container), require_probes=require_probes)
+        )
     return findings
 
 
@@ -149,12 +176,19 @@ def validate_static_templates(chart_dir: Path) -> list[str]:
     checks = (
         ("externalsecret.yaml", ("externalSecrets.enabled", "ExternalSecret")),
         ("canary-rollout.yaml", ("progressiveDelivery.canary.enabled", "AnalysisTemplate", "Rollout")),
+        ("api-gateway.yaml", ("not .Values.progressiveDelivery.canary.enabled", "sizeLimit")),
+        ("orchestrator.yaml", ("MISSION_CONSUMER_NAME", "ORCHESTRATOR_INSTANCE_ID", "/app/output", "/sandbox-workspace", "/data/knowledge-packs")),
+        ("audit-retention-cronjob.yaml", ("batch/v1", "CronJob", "prune_audit_tables")),
     )
     for name, tokens in checks:
         path = tpl_dir / name
         if path.is_file():
             text = path.read_text(encoding="utf-8")
             findings.extend(f"templates/{name}: missing '{tok}'" for tok in tokens if tok not in text)
+    for tpl_path in sorted(tpl_dir.glob("*.yaml")):
+        text = tpl_path.read_text(encoding="utf-8")
+        if "emptyDir: {}" in text:
+            findings.append(f"templates/{tpl_path.name}: unbounded 'emptyDir: {{}}' must set sizeLimit")
     return findings
 
 

@@ -14,7 +14,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "thefactory.fullname" . }}-allow-dns-and-internal
+  name: {{ include "thefactory.fullname" . }}-allow-dns
   labels:
     {{- include "thefactory.labels" . | nindent 4 }}
 spec:
@@ -22,15 +22,7 @@ spec:
     matchLabels:
       {{- include "thefactory.selectorLabels" . | nindent 6 }}
   policyTypes:
-    - Ingress
     - Egress
-  ingress:
-    - from:
-        - podSelector: {}
-        {{- if .Values.networkPolicy.ingressNamespaceSelector }}
-        - namespaceSelector:
-            {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}
-        {{- end }}
   egress:
     - to:
         - namespaceSelector: {}
@@ -42,15 +34,87 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-api-gateway
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api-gateway
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api-gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: mission-control
+        {{- if .Values.networkPolicy.ingressNamespaceSelector }}
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.apiGateway.port }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: orchestrator
+      ports:
+        - protocol: TCP
+          port: {{ .Values.orchestrator.port }}
     - to:
         - podSelector: {}
       ports:
         - protocol: TCP
-          port: {{ .Values.apiGateway.port }}
+          port: 6380
+        - protocol: TCP
+          port: 4318
+    - to:
+        {{- range .Values.networkPolicy.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-orchestrator
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: orchestrator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+      ports:
         - protocol: TCP
           port: {{ .Values.orchestrator.port }}
-        - protocol: TCP
-          port: {{ .Values.missionControl.port }}
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
         {{- range .Values.networkPolicy.dataPlanePorts }}
         - protocol: TCP
           port: {{ . }}
@@ -63,4 +127,224 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-mission-control
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mission-control
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mission-control
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- if .Values.networkPolicy.ingressNamespaceSelector }}
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.ingressNamespaceSelector | nindent 12 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.missionControl.port }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api-gateway
+      ports:
+        - protocol: TCP
+          port: {{ .Values.apiGateway.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: orchestrator
+      ports:
+        - protocol: TCP
+          port: {{ .Values.orchestrator.port }}
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 6380
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-workers
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- range .Values.workers.podWorkers }}
+          - {{ .name }}
+          {{- end }}
+          - {{ .Values.workers.auditWorker.name }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: orchestrator
+      ports:
+        - protocol: TCP
+          port: {{ .Values.orchestrator.port }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: protocol-bus-mcp
+      ports:
+        - protocol: TCP
+          port: {{ .Values.protocolBusMcp.port }}
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 6380
+        - protocol: TCP
+          port: 4318
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-protocol-bus-mcp
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: protocol-bus-mcp
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: protocol-bus-mcp
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.protocolBusMcp.port }}
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 6380
+        - protocol: TCP
+          port: 4318
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-sandbox-runner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox-runner
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: sandbox-runner
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: orchestrator
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxRunner.port }}
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 2375
+        - protocol: TCP
+          port: 4318
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-dependency-provisioner
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dependency-provisioner
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: dependency-provisioner
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "thefactory.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: orchestrator
+      ports:
+        - protocol: TCP
+          port: {{ .Values.dependencyProvisioner.port }}
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.allowedExternalCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "thefactory.fullname" . }}-audit-retention
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audit-retention
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: audit-retention
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 5432
 {{- end }}

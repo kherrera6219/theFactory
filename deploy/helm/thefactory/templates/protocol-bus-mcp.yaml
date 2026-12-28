@@ -1,0 +1,105 @@
+{{- if .Values.protocolBusMcp.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "thefactory.fullname" . }}-protocol-bus-mcp
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: protocol-bus-mcp
+spec:
+  replicas: {{ .Values.protocolBusMcp.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "thefactory.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: protocol-bus-mcp
+  template:
+    metadata:
+      labels:
+        {{- include "thefactory.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: protocol-bus-mcp
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.protocolBusMcp.uid }}
+        runAsGroup: {{ .Values.protocolBusMcp.uid }}
+        fsGroup: {{ .Values.protocolBusMcp.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: protocol-bus-mcp
+          image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.protocolBusMcp.imageRepository "tag" .Values.image.tag) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: {{ .Values.protocolBusMcp.port }}
+              protocol: TCP
+          env:
+            {{- range $key, $val := .Values.commonEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- range $key, $val := .Values.protocolBusMcp.env }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecretName }}
+                optional: false
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml .Values.protocolBusMcp.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.protocolBusMcp.tmpSizeLimit | default "128Mi" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "thefactory.fullname" . }}-protocol-bus-mcp
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: protocol-bus-mcp
+spec:
+  type: {{ .Values.protocolBusMcp.service.type }}
+  selector:
+    {{- include "thefactory.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: protocol-bus-mcp
+  ports:
+    - name: http
+      port: {{ .Values.protocolBusMcp.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

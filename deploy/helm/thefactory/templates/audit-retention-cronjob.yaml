@@ -1,0 +1,71 @@
+{{- if .Values.auditRetention.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "thefactory.fullname" . }}-audit-retention
+  labels:
+    {{- include "thefactory.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audit-retention
+spec:
+  schedule: {{ .Values.auditRetention.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.auditRetention.successfulJobsHistoryLimit | default 3 }}
+  failedJobsHistoryLimit: {{ .Values.auditRetention.failedJobsHistoryLimit | default 3 }}
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "thefactory.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: audit-retention
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .Values.auditRetention.uid }}
+            runAsGroup: {{ .Values.auditRetention.uid }}
+            fsGroup: {{ .Values.auditRetention.uid }}
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: audit-retention
+              image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.auditRetention.imageRepository "tag" .Values.image.tag) | quote }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command:
+                - python
+                - -c
+                - "import os, psycopg; url=os.environ.get('MIGRATION_POSTGRES_URL') or os.environ['POSTGRES_URL']; days=int(os.environ.get('AUDIT_RETENTION_DAYS','90')); conn=psycopg.connect(url); cur=conn.cursor(); cur.execute('SELECT * FROM prune_audit_tables(%s)', (days,)); print(cur.fetchall()); conn.commit(); conn.close()"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: AUDIT_RETENTION_DAYS
+                  value: {{ .Values.auditRetention.retentionDays | quote }}
+                {{- range $key, $val := .Values.commonEnv }}
+                - name: {{ $key }}
+                  value: {{ $val | quote }}
+                {{- end }}
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.existingSecretName }}
+                    optional: false
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                {{- toYaml .Values.auditRetention.resources | nindent 16 }}
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: {{ .Values.auditRetention.tmpSizeLimit | default "128Mi" }}
+{{- end }}

@@ -58,6 +58,7 @@ services:
       - loki
     networks:
       - hgr-monitoring
+      - hgr-app
 
   loki:
     image: grafana/loki:3.1.1@sha256:e689cc634841c937de4d7ea6157f17e29cf257d6a320f1c293ab18d46cfea986
@@ -100,6 +101,7 @@ services:
       - no-new-privileges:true
     volumes:
       - ./monitoring/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - promtail_positions:/var/lib/promtail
     depends_on:
       - loki
       - monitoring-docker-proxy
@@ -110,6 +112,7 @@ volumes:
   prometheus_data:
   grafana_data:
   loki-data:
+  promtail_positions:
 
 networks:
   hgr-monitoring:

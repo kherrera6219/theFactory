@@ -19,7 +19,7 @@ spec:
         app.kubernetes.io/component: orchestrator
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ .Values.orchestrator.terminationGracePeriodSeconds | default 60 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -35,6 +35,23 @@ spec:
         - name: orchestrator
           image: {{ include "thefactory.image" (dict "registry" .Values.image.registry "repository" .Values.orchestrator.imageRepository "tag" .Values.image.tag) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.mtls.enabled }}
+          args:
+            - uvicorn
+            - orchestrator.main:app
+            - --host
+            - "0.0.0.0"
+            - --port
+            - {{ .Values.orchestrator.port | quote }}
+            - --ssl-certfile
+            - {{ printf "%s/server.crt" .Values.mtls.mountPath | quote }}
+            - --ssl-keyfile
+            - {{ printf "%s/server.key" .Values.mtls.mountPath | quote }}
+            - --ssl-ca-certs
+            - {{ printf "%s/ca.crt" .Values.mtls.mountPath | quote }}
+            - --ssl-cert-reqs
+            - "2"
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -49,6 +66,42 @@ spec:
           env:
             - name: ORCHESTRATOR_PORT
               value: {{ .Values.orchestrator.port | quote }}
+            - name: MISSION_CONSUMER_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ORCHESTRATOR_INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: DELIVERY_DIR
+              value: "/app/output"
+            - name: SANDBOX_WORKSPACE_ROOT
+              value: "/sandbox-workspace"
+            - name: WORKSPACE_ROOT
+              value: "/sandbox-workspace/workspaces"
+            {{- if .Values.sandboxRunner.enabled }}
+            - name: SANDBOX_EXECUTOR_URL
+              value: http://{{ include "thefactory.fullname" . }}-sandbox-runner:{{ .Values.sandboxRunner.port }}
+            {{- end }}
+            {{- if .Values.dependencyProvisioner.enabled }}
+            - name: DEPENDENCY_PROVISIONER_URL
+              value: http://{{ include "thefactory.fullname" . }}-dependency-provisioner:{{ .Values.dependencyProvisioner.port }}
+            {{- end }}
+            {{- if .Values.protocolBusMcp.enabled }}
+            - name: PROTOCOL_BUS_URL
+              value: http://{{ include "thefactory.fullname" . }}-protocol-bus-mcp:{{ .Values.protocolBusMcp.port }}
+            {{- end }}
+            {{- if .Values.mtls.enabled }}
+            - name: INTERNAL_MTLS_ENABLED
+              value: "true"
+            - name: INTERNAL_MTLS_CA_CERT
+              value: {{ printf "%s/ca.crt" .Values.mtls.mountPath | quote }}
+            - name: INTERNAL_MTLS_CLIENT_CERT
+              value: {{ printf "%s/client.crt" .Values.mtls.mountPath | quote }}
+            - name: INTERNAL_MTLS_CLIENT_KEY
+              value: {{ printf "%s/client.key" .Values.mtls.mountPath | quote }}
+            {{- end }}
             {{- range $key, $val := .Values.commonEnv }}
             - name: {{ $key }}
               value: {{ $val | quote }}
@@ -62,17 +115,33 @@ spec:
                 name: {{ .Values.existingSecretName }}
                 optional: false
           livenessProbe:
+            {{- if .Values.mtls.enabled }}
+            exec:
+              command:
+                - python
+                - -c
+                - {{ printf "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='%s/ca.crt'); ctx.load_cert_chain('%s/client.crt','%s/client.key'); urllib.request.urlopen('https://127.0.0.1:%v/livez', context=ctx, timeout=4).read()" .Values.mtls.mountPath .Values.mtls.mountPath .Values.mtls.mountPath .Values.orchestrator.port | quote }}
+            {{- else }}
             httpGet:
               path: /livez
               port: http
+            {{- end }}
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
+            {{- if .Values.mtls.enabled }}
+            exec:
+              command:
+                - python
+                - -c
+                - {{ printf "import ssl, urllib.request; ctx=ssl.create_default_context(cafile='%s/ca.crt'); ctx.load_cert_chain('%s/client.crt','%s/client.key'); urllib.request.urlopen('https://127.0.0.1:%v/readyz', context=ctx, timeout=4).read()" .Values.mtls.mountPath .Values.mtls.mountPath .Values.mtls.mountPath .Values.orchestrator.port | quote }}
+            {{- else }}
             httpGet:
               path: /readyz
               port: http
+            {{- end }}
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 5
@@ -80,6 +149,12 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: output
+              mountPath: /app/output
+            - name: sandbox-workspace
+              mountPath: /sandbox-workspace
+            - name: knowledge-packs
+              mountPath: /data/knowledge-packs
             {{- if .Values.mtls.enabled }}
             - name: internal-mtls
               mountPath: {{ .Values.mtls.mountPath }}
@@ -89,7 +164,32 @@ spec:
             {{- toYaml .Values.orchestrator.resources | nindent 12 }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.orchestrator.persistence.tmpSizeLimit | default "512Mi" }}
+        - name: output
+          {{- if .Values.orchestrator.persistence.output.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.orchestrator.persistence.output.existingClaim }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.orchestrator.persistence.output.sizeLimit | default "2Gi" }}
+          {{- end }}
+        - name: sandbox-workspace
+          {{- if .Values.orchestrator.persistence.sandboxWorkspace.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.orchestrator.persistence.sandboxWorkspace.existingClaim }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.orchestrator.persistence.sandboxWorkspace.sizeLimit | default "4Gi" }}
+          {{- end }}
+        - name: knowledge-packs
+          {{- if .Values.orchestrator.persistence.knowledgePacks.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.orchestrator.persistence.knowledgePacks.existingClaim }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.orchestrator.persistence.knowledgePacks.sizeLimit | default "1Gi" }}
+          {{- end }}
         {{- if .Values.mtls.enabled }}
         - name: internal-mtls
           secret:

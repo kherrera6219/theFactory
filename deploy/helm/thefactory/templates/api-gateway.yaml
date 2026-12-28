@@ -1,4 +1,5 @@
 {{- if .Values.apiGateway.enabled }}
+{{- if not .Values.progressiveDelivery.canary.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -48,7 +49,7 @@ spec:
               protocol: TCP
           env:
             - name: ORCHESTRATOR_URL
-              value: http://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
+              value: {{ ternary "https" "http" .Values.mtls.enabled }}://{{ include "thefactory.fullname" . }}-orchestrator:{{ .Values.orchestrator.port }}
             {{- range $key, $val := .Values.commonEnv }}
             - name: {{ $key }}
               value: {{ $val | quote }}
@@ -73,7 +74,7 @@ spec:
                 optional: false
           livenessProbe:
             httpGet:
-              path: /health
+              path: /livez
               port: http
             initialDelaySeconds: 15
             periodSeconds: 10
@@ -99,7 +100,8 @@ spec:
             {{- toYaml .Values.apiGateway.resources | nindent 12 }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.apiGateway.tmpSizeLimit | default "256Mi" }}
         {{- if .Values.mtls.enabled }}
         - name: internal-mtls
           secret:
@@ -108,6 +110,7 @@ spec:
             defaultMode: 0440
         {{- end }}
 ---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:

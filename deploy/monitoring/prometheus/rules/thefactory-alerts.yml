@@ -236,13 +236,13 @@ groups:
   - name: thefactory-mission-lifecycle
     rules:
       - alert: MissionStuckInRunning
-        expr: factory_missions_active{state="RUNNING"} > 0 and (time() - factory_mission_last_transition_timestamp) > 3600
+        expr: factory_mission_oldest_running_seconds > 3600
         for: 5m
         labels:
           severity: high
         annotations:
           summary: Mission stuck in RUNNING state for > 1 hour
-          description: At least one mission is RUNNING and no state transition has occurred for over an hour.
+          description: The oldest active RUNNING mission has been running without completion for over an hour.
           runbook: docs/OPERATIONS_RUNBOOK.md
 
       - alert: MissionFailureRateHigh
