@@ -9,7 +9,7 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import redis.asyncio as redis
@@ -37,16 +37,21 @@ from shared_runtime.protocol import (
 from shared_runtime.redis_stream_consumer import (
     compute_backoff_with_jitter,
     ensure_consumer_group,
+    extract_stream_trace_carrier,
+    get_entry_delivery_count,
     handle_stream_response_error,
+    inject_stream_trace_fields,
     iter_stream_entries,
     read_stream_batch_once,
     reclaim_stale_entries,
 )
 from shared_runtime.structured_logging import (
+    agent_log_context,
     configure_structured_logging,
     install_mission_log_context_middleware,
     mission_log_context,
 )
+from shared_runtime.tracing import inject_trace_headers, start_linked_span
 
 from .tracing import configure_tracing
 
@@ -69,7 +74,13 @@ REQUEST_TIMEOUT_SECONDS = float(os.getenv("ORCHESTRATOR_TIMEOUT_SECONDS", "5.0")
 REQUEST_MAX_RETRIES = int(os.getenv("ORCHESTRATOR_MAX_RETRIES", "3"))
 MAX_STREAM_LEN = int(os.getenv("MAX_STREAM_LEN", "20000"))
 AUDIT_DLQ_STREAM = os.getenv("AUDIT_DLQ_STREAM", "factory:dlq:audit-worker")
+AUDIT_WORKER_MAX_DELIVERIES = max(1, int(os.getenv("AUDIT_WORKER_MAX_DELIVERIES", "5")))
+AUDIT_SIGNING_REQUIRED = (
+    os.getenv("AUDIT_SIGNING_REQUIRED", "false").strip().lower() in {"1", "true", "yes", "on"}
+)
 PAYLOAD_REF_PATTERN = re.compile(r"^registry://")
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+_SIGNING_KEY_CACHE: dict[str, Any] = {"path": None, "mtime": None, "key": None}
 
 EVENT_SCHEMA_PATH = Path("/app/schemas/event.envelope.schema.json")
 TOPICS_PATH = Path("/app/protocol/topics.yaml")
@@ -171,9 +182,15 @@ async def _publish_event(
         payload_ref=f"registry://missions/{mission_id}/audit/{topic}",
         schema_name="audit.report.v1",
     )
+    fields: dict[Any, Any] = cast(
+        dict[Any, Any],
+        inject_stream_trace_fields(
+            {"envelope": json.dumps(envelope), "payload": json.dumps(payload)}
+        ),
+    )
     await redis_client.xadd(
         STATE_STREAM,
-        {"envelope": json.dumps(envelope), "payload": json.dumps(payload)},
+        fields,
         maxlen=MAX_STREAM_LEN,
         approximate=True,
     )
@@ -213,28 +230,94 @@ async def _write_dlq(
         return False
 
 
+def _is_strict_signing_mode() -> bool:
+    return AUDIT_SIGNING_REQUIRED or ENVIRONMENT.strip().lower() in {
+        "production",
+        "prod",
+        "staging",
+    }
+
+
+def _load_cached_signing_key() -> Any:
+    from shared_runtime.crypto_keystore import load_or_create_signing_key
+    from shared_runtime.crypto_signing import _keystore_path
+
+    key_path = str(_keystore_path())
+    try:
+        mtime: float | None = os.path.getmtime(key_path)
+    except OSError:
+        mtime = None
+    if (
+        _SIGNING_KEY_CACHE["key"] is not None
+        and _SIGNING_KEY_CACHE["path"] == key_path
+        and _SIGNING_KEY_CACHE["mtime"] == mtime
+        and mtime is not None
+    ):
+        return _SIGNING_KEY_CACHE["key"]
+    key = load_or_create_signing_key(key_path)
+    try:
+        new_mtime: float | None = os.path.getmtime(key_path)
+    except OSError:
+        new_mtime = None
+    _SIGNING_KEY_CACHE["path"] = key_path
+    _SIGNING_KEY_CACHE["mtime"] = new_mtime
+    _SIGNING_KEY_CACHE["key"] = key
+    return key
+
+
+def _build_signed_report_payload(summary: str, report: dict[str, Any]) -> dict[str, Any] | None:
+    report_payload = {"summary": summary, **report}
+    try:
+        from shared_runtime.crypto_signing import sign_payload
+
+        key = _load_cached_signing_key()
+        report_payload["signature_record"] = sign_payload(key, report_payload)
+    except Exception as exc:
+        if _is_strict_signing_mode():
+            LOGGER.error(
+                "audit-worker failing closed: audit report signing failed in strict/prod mode: %s",
+                exc,
+                exc_info=True,
+            )
+            return None
+        LOGGER.warning("failed to sign audit report in audit-worker: %s", exc)
+    return report_payload
+
+
+@asynccontextmanager
+async def _acquire_http_client():
+    pooled = getattr(getattr(app, "state", None), "http_client", None)
+    if (
+        httpx.AsyncClient is _REAL_ASYNC_CLIENT
+        and pooled is not None
+        and not getattr(pooled, "is_closed", False)
+    ):
+        yield pooled
+        return
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        yield client
+
+
 async def _post_audit(mission_id: str, status: str, summary: str, report: dict[str, Any]) -> bool:
     request_id = f"audit-{uuid.uuid4()}"
     last_response: httpx.Response | None = None
     api_key = _service_api_key_for_agent(WORKER_AGENT_ID)
-    headers = {"x-api-key": api_key, "x-request-id": request_id}
+    headers = inject_trace_headers({"x-api-key": api_key, "x-request-id": request_id})
     normalized_agent_id = _normalize_agent_id(WORKER_AGENT_ID)
     if normalized_agent_id:
         headers["x-agent-id"] = normalized_agent_id
     started = time.perf_counter()
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+
+    report_payload = _build_signed_report_payload(summary, report)
+    if report_payload is None:
+        AUDIT_POST_LATENCY_SECONDS.labels(agent_id=WORKER_AGENT_ID, status="error").observe(
+            time.perf_counter() - started
+        )
+        return False
+
+    async with _acquire_http_client() as client:
         for attempt in range(1, REQUEST_MAX_RETRIES + 1):
             try:
-                report_payload = {"summary": summary, **report}
-                try:
-                    from shared_runtime.crypto_keystore import load_or_create_signing_key
-                    from shared_runtime.crypto_signing import _keystore_path, sign_payload
-                    key = load_or_create_signing_key(_keystore_path())
-                    signature_record = sign_payload(key, report_payload)
-                    report_payload["signature_record"] = signature_record
-                except Exception as exc:
-                    LOGGER.warning("failed to sign audit report in audit-worker: %s", exc)
-
                 response = await client.post(
                     f"{ORCHESTRATOR_URL}/internal/audit-reports",
                     json={
@@ -251,7 +334,7 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
                         agent_id=WORKER_AGENT_ID,
                         status="success" if response.status_code < 400 else "error",
                     ).observe(time.perf_counter() - started)
-                    return response.status_code < 400
+                    return bool(response.status_code < 400)
             except httpx.HTTPError as exc:
                 LOGGER.warning(
                     "audit-worker failed posting audit report for mission=%s attempt=%d/%d: %s",
@@ -269,43 +352,107 @@ async def _post_audit(mission_id: str, status: str, summary: str, report: dict[s
     return bool(last_response and last_response.status_code < 400)
 
 
+_FAILING_EVIDENCE_STATUSES = frozenset({"FAIL", "FAILED", "ERROR", "TIMEOUT", "BLOCKED"})
+
+
+def _evaluate_verified_evidence(payload: dict[str, Any] | None) -> tuple[str, str, dict[str, Any]]:
+    """Inspect event evidence before issuing an audit verdict; never rubber-stamp PASS."""
+    data = payload if isinstance(payload, dict) else {}
+    failed_gates = [
+        str(g) for g in (data.get("failed_gates") or []) if str(g).strip()
+    ]
+    observed_statuses = {
+        k: str(data[k]).strip().upper()
+        for k in ("runtime_qc_verdict", "audit_status", "security_verdict", "status")
+        if data.get(k) is not None and str(data[k]).strip()
+    }
+    has_failure = (
+        bool(data.get("blocked"))
+        or bool(failed_gates)
+        or bool(data.get("error"))
+        or any(val in _FAILING_EVIDENCE_STATUSES for val in observed_statuses.values())
+    )
+    if has_failure:
+        return (
+            "FAIL",
+            "Verification event reported failing or blocked gate evidence.",
+            {
+                "auditor": "audit-worker",
+                "evidence_verified": True,
+                "observed_statuses": observed_statuses,
+                "failed_gates": failed_gates,
+                "result": "FAIL",
+            },
+        )
+    explicit_checks = data.get("checks") or data.get("verification_evidence") or data.get("gates_passed")
+    has_passing_evidence = bool(explicit_checks) or any(
+        val in {"PASS", "PASSED", "VERIFIED", "OK"} for val in observed_statuses.values()
+    )
+    if has_passing_evidence:
+        return (
+            "PASS",
+            "Automated audit checks verified from event evidence.",
+            {
+                "auditor": "audit-worker",
+                "evidence_verified": True,
+                "checks": explicit_checks if isinstance(explicit_checks, list) else ["evidence"],
+                "observed_statuses": observed_statuses,
+                "result": "PASS",
+            },
+        )
+    return (
+        "WARN",
+        "Verification event lacked explicit check evidence; manual review recommended.",
+        {
+            "auditor": "audit-worker",
+            "evidence_verified": False,
+            "checks": [],
+            "result": "WARN",
+        },
+    )
+
+
 async def _dispatch_audit_event(
     redis_client: Any,
     event_type: str,
     mission_id: str,
-) -> None:
+    payload: dict[str, Any] | None = None,
+) -> bool:
     if event_type == "MISSION_VERIFIED":
-        summary = "Automated audit checks passed."
-        report = {
-            "auditor": "audit-worker",
-            "checks": ["contract", "flow"],
-            "result": "PASS",
-        }
-        if await _post_audit(mission_id, "PASS", summary, report):
-            await _publish_event(
-                redis_client,
-                "artifact.rir.verified",
-                mission_id,
-                {
-                    "mission_id": mission_id,
-                    "event_type": "AUDIT_PASS",
-                    "status": "PASS",
-                },
-            )
-    elif event_type == "MISSION_FAILED":
+        verdict, summary, report = _evaluate_verified_evidence(payload)
+        if not await _post_audit(mission_id, verdict, summary, report):
+            return False
+        topic = "artifact.rir.rejected" if verdict == "FAIL" else "artifact.rir.verified"
+        out_event = "AUDIT_FAIL" if verdict == "FAIL" else ("AUDIT_PASS" if verdict == "PASS" else "AUDIT_WARN")
+        await _publish_event(
+            redis_client,
+            topic,
+            mission_id,
+            {
+                "mission_id": mission_id,
+                "event_type": out_event,
+                "status": verdict,
+                "evidence_verified": report["evidence_verified"],
+            },
+        )
+        return True
+    if event_type == "MISSION_FAILED":
         summary = "Mission failed during orchestration checks."
         report = {"auditor": "audit-worker", "result": "FAIL"}
-        if await _post_audit(mission_id, "FAIL", summary, report):
-            await _publish_event(
-                redis_client,
-                "artifact.rir.rejected",
-                mission_id,
-                {
-                    "mission_id": mission_id,
-                    "event_type": "AUDIT_FAIL",
-                    "status": "FAIL",
-                },
-            )
+        if not await _post_audit(mission_id, "FAIL", summary, report):
+            return False
+        await _publish_event(
+            redis_client,
+            "artifact.rir.rejected",
+            mission_id,
+            {
+                "mission_id": mission_id,
+                "event_type": "AUDIT_FAIL",
+                "status": "FAIL",
+            },
+        )
+        return True
+    return True
 
 
 async def _ack_entry(redis_client: Any, entry_id: str) -> None:
@@ -321,6 +468,31 @@ async def _ack_entry(redis_client: Any, entry_id: str) -> None:
         )
 
 
+async def _handle_transient_failure(
+    redis_client: Any,
+    entry_id: str,
+    fields: dict[str, Any],
+    reason: str,
+) -> bool:
+    delivery_count = await get_entry_delivery_count(
+        redis_client,
+        stream=STATE_STREAM,
+        group=CONSUMER_GROUP,
+        entry_id=entry_id,
+        logger=LOGGER,
+        label="audit-worker",
+    )
+    if delivery_count >= AUDIT_WORKER_MAX_DELIVERIES:
+        LOGGER.warning(
+            "dead-lettering audit event %s after %d deliveries: %s",
+            entry_id,
+            delivery_count,
+            reason,
+        )
+        return await _write_dlq(redis_client, entry_id, fields, reason)
+    return False
+
+
 async def _process_state_entry(
     redis_client: Any,
     app: FastAPI,
@@ -330,6 +502,7 @@ async def _process_state_entry(
     acknowledge = False
     started = time.perf_counter()
     event_type = "UNKNOWN"
+    trace_carrier = extract_stream_trace_carrier(fields)
     try:
         envelope_raw = fields.get("envelope")
         payload_raw = fields.get("payload")
@@ -350,12 +523,36 @@ async def _process_state_entry(
         if not mission_id:
             raise ValueError("missing mission id")
 
-        with mission_log_context(mission_id):
-            await _dispatch_audit_event(redis_client, event_type, mission_id)
+        if not trace_carrier and isinstance(envelope, dict):
+            trace_carrier = extract_stream_trace_carrier(envelope)
+        with (
+            start_linked_span(
+                "audit_worker.process_state_entry",
+                carrier=trace_carrier,
+                attributes={
+                    "thefactory.event_type": event_type,
+                    "thefactory.mission_id": mission_id,
+                    "thefactory.agent_id": WORKER_AGENT_ID,
+                },
+            ),
+            mission_log_context(mission_id),
+            agent_log_context(WORKER_AGENT_ID),
+        ):
+            dispatched = await _dispatch_audit_event(redis_client, event_type, mission_id, payload)
 
-        app.state.processed += 1
-        TASKS_PROCESSED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
-        acknowledge = True
+        if dispatched is False:
+            LOGGER.warning(
+                "audit-worker did not persist audit report for entry=%s mission=%s; leaving unacked",
+                entry_id,
+                mission_id,
+            )
+            acknowledge = await _handle_transient_failure(
+                redis_client, entry_id, fields, "failed to persist audit report"
+            )
+        else:
+            app.state.processed += 1
+            TASKS_PROCESSED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
+            acknowledge = True
     except (
         ProtocolValidationError,
         json.JSONDecodeError,
@@ -369,10 +566,11 @@ async def _process_state_entry(
         LOGGER.warning("discarding invalid audit event %s: %s", entry_id, exc)
         acknowledge = await _write_dlq(redis_client, entry_id, fields, str(exc))
     except Exception as exc:
-        # Transient failure — do not ack, allow broker to redeliver
+        # Transient failure — do not ack unless max deliveries reached
         app.state.errors += 1
         TASKS_FAILED.labels(agent_id=WORKER_AGENT_ID, event_type=event_type).inc()
         LOGGER.warning("failed to process audit event %s: %s", entry_id, exc, exc_info=True)
+        acknowledge = await _handle_transient_failure(redis_client, entry_id, fields, str(exc))
     finally:
         TASK_LATENCY_SECONDS.labels(
             agent_id=WORKER_AGENT_ID,
@@ -384,6 +582,10 @@ async def _process_state_entry(
 
 
 async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
+    cursor_state = getattr(app.state, "reclaim_cursor", None)
+    if not isinstance(cursor_state, list):
+        cursor_state = ["0-0"]
+        app.state.reclaim_cursor = cursor_state
     entries = await reclaim_stale_entries(
         redis_client,
         stream=STATE_STREAM,
@@ -391,6 +593,7 @@ async def _reclaim_pending_entries(redis_client: Any, app: FastAPI) -> None:
         consumer=CONSUMER_NAME,
         min_idle_ms=int(os.getenv("AUDIT_WORKER_PEL_IDLE_MS", "300000")),
         count=10,
+        cursor_state=cursor_state,
         logger=LOGGER,
         label="audit-worker",
     )
@@ -509,6 +712,10 @@ async def lifespan(app: FastAPI):
     )
     app.state.consumer_task = None
     app.state.consumer_started = False
+    app.state.http_client = httpx.AsyncClient(
+        timeout=REQUEST_TIMEOUT_SECONDS,
+        limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+    )
     app.state.processed = 0
     app.state.errors = 0
     await app.state.redis.ping()
@@ -524,6 +731,10 @@ async def lifespan(app: FastAPI):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+    http_client = getattr(app.state, "http_client", None)
+    if http_client is not None:
+        with suppress(Exception):
+            await http_client.aclose()
     aclose = getattr(app.state.redis, "aclose", None)
     if callable(aclose):
         await aclose()
@@ -539,6 +750,11 @@ app = FastAPI(title="HolyGrail Audit Worker", version="0.1.0", lifespan=lifespan
 configure_tracing(app, service_name="audit-worker")
 install_standard_error_handlers(app, component="audit-worker", logger=LOGGER)
 install_mission_log_context_middleware(app)
+
+
+@app.get("/livez")
+async def livez() -> dict[str, Any]:
+    return {"alive": True, "service": "audit-worker", "worker_agent_id": WORKER_AGENT_ID}
 
 
 @app.get("/health")

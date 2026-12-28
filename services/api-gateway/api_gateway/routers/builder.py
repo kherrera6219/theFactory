@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from typing import Any, cast
 
@@ -9,12 +10,24 @@ from fastapi import APIRouter, Header, HTTPException
 
 from ..schemas import BuilderPreviewRequest, MissionCreate
 
+_CLOUD_PREVIEW_PROVIDERS = frozenset({"openai", "anthropic", "gemini"})
+
 
 def _gw() -> Any:
     mod = sys.modules.get("api_gateway.main")
     if mod is None:
         import api_gateway.main as mod
     return mod
+
+
+def _is_local_only_enforced(gw: Any, payload: BuilderPreviewRequest) -> bool:
+    if bool(getattr(gw, "LOCAL_ONLY_LLM_ENFORCED", False)):
+        return True
+    if os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return True
+    env_class = os.getenv("DATA_CLASSIFICATION", "").strip().upper()
+    payload_class = str(getattr(payload, "data_classification", "") or "").strip().upper()
+    return env_class == "TIER_3_REGULATED" or payload_class == "TIER_3_REGULATED"
 
 
 async def create_builder_preview(
@@ -43,6 +56,15 @@ async def create_builder_preview(
         (payload.provider or gw.LLM_PROVIDER).strip().lower(),
         payload.model,
     )
+
+    if _is_local_only_enforced(gw, payload) and provider in _CLOUD_PREVIEW_PROVIDERS:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "cloud LLM builder preview is blocked under "
+                "LOCAL_ONLY_LLM_ENFORCED / TIER_3_REGULATED sovereignty policy"
+            ),
+        )
 
     normalized_payload = payload.model_copy(
         update={

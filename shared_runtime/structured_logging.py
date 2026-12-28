@@ -38,6 +38,14 @@ _CURRENT_MISSION_ID: ContextVar[str | None] = ContextVar(
     "thefactory_structured_mission_id",
     default=None,
 )
+_CURRENT_CORRELATION_ID: ContextVar[str | None] = ContextVar(
+    "thefactory_structured_correlation_id",
+    default=None,
+)
+_CURRENT_AGENT_ID: ContextVar[str | None] = ContextVar(
+    "thefactory_structured_agent_id",
+    default=None,
+)
 
 _STANDARD_RECORD_ATTRS: frozenset[str] = frozenset(
     {
@@ -73,17 +81,62 @@ def get_current_mission_id() -> str | None:
     return _CURRENT_MISSION_ID.get()
 
 
+def get_current_correlation_id() -> str | None:
+    """Return the active correlation ID bound in the current context, if any."""
+    return _CURRENT_CORRELATION_ID.get()
+
+
+def get_current_agent_id() -> str | None:
+    """Return the active agent ID bound in the current context, if any."""
+    return _CURRENT_AGENT_ID.get()
+
+
+def _normalize_ctx_value(value: str | None) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 @contextmanager
 def mission_log_context(mission_id: str | None) -> Iterator[str | None]:
     """Bind *mission_id* to the active execution context and reset on exit."""
-    normalized: str | None = (
-        mission_id.strip() if isinstance(mission_id, str) and mission_id.strip() else None
-    )
+    normalized = _normalize_ctx_value(mission_id)
     token: Token[str | None] = _CURRENT_MISSION_ID.set(normalized)
     try:
         yield normalized
     finally:
         _CURRENT_MISSION_ID.reset(token)
+
+
+@contextmanager
+def correlation_log_context(correlation_id: str | None) -> Iterator[str | None]:
+    """Bind *correlation_id* to the active execution context and reset on exit."""
+    normalized = _normalize_ctx_value(correlation_id)
+    token: Token[str | None] = _CURRENT_CORRELATION_ID.set(normalized)
+    try:
+        yield normalized
+    finally:
+        _CURRENT_CORRELATION_ID.reset(token)
+
+
+@contextmanager
+def agent_log_context(agent_id: str | None) -> Iterator[str | None]:
+    """Bind *agent_id* to the active execution context and reset on exit."""
+    normalized = _normalize_ctx_value(agent_id)
+    token: Token[str | None] = _CURRENT_AGENT_ID.set(normalized)
+    try:
+        yield normalized
+    finally:
+        _CURRENT_AGENT_ID.reset(token)
+
+
+def _resolve_record_field(
+    record: logging.LogRecord,
+    attr: str,
+    fallback: str | None,
+) -> str | None:
+    raw = getattr(record, attr, None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return fallback
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -96,11 +149,11 @@ class JsonLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         """Render *record* as a single-line JSON string."""
         trace_id, span_id = _active_trace_context()
-        raw_mission_id = getattr(record, "mission_id", None)
-        if isinstance(raw_mission_id, str) and raw_mission_id.strip():
-            mission_id: str | None = raw_mission_id.strip()
-        else:
-            mission_id = _CURRENT_MISSION_ID.get()
+        mission_id = _resolve_record_field(record, "mission_id", _CURRENT_MISSION_ID.get())
+        correlation_id = _resolve_record_field(
+            record, "correlation_id", _CURRENT_CORRELATION_ID.get()
+        )
+        agent_id = _resolve_record_field(record, "agent_id", _CURRENT_AGENT_ID.get())
 
         payload: dict[str, object] = {
             "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
@@ -109,6 +162,8 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "message": _redact_text(record.getMessage()),
             "mission_id": mission_id,
+            "correlation_id": correlation_id,
+            "agent_id": agent_id,
             "trace_id": trace_id,
             "span_id": span_id,
         }
@@ -195,10 +250,22 @@ def install_mission_log_context_middleware(app: Any) -> None:
             match = _MISSION_PATH_RE.search(path)
             if match:
                 mission_id = match.group(1)
+        headers = getattr(request, "headers", None) or {}
         if not mission_id:
-            headers = getattr(request, "headers", None) or {}
             header_val = headers.get("x-mission-id")
             if isinstance(header_val, str) and header_val.strip():
                 mission_id = header_val.strip()[:128]
-        with mission_log_context(mission_id):
+        raw_corr = headers.get("x-correlation-id") or headers.get("x-request-id")
+        correlation_id = (
+            raw_corr.strip()[:128] if isinstance(raw_corr, str) and raw_corr.strip() else None
+        )
+        raw_agent = headers.get("x-agent-id")
+        agent_id = (
+            raw_agent.strip()[:128] if isinstance(raw_agent, str) and raw_agent.strip() else None
+        )
+        with (
+            mission_log_context(mission_id),
+            correlation_log_context(correlation_id),
+            agent_log_context(agent_id),
+        ):
             return await call_next(request)

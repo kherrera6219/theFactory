@@ -26,6 +26,7 @@ import logging
 import os
 import sys
 import tempfile
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -127,11 +128,97 @@ def sign_payload(private_key: ec.EllipticCurvePrivateKey, payload: Any) -> dict[
     }
 
 
-def verify_payload(payload: Any, signature_record: dict[str, Any]) -> bool:
+_PEM_PUBLIC_KEY_MARKER = "-----BEGIN PUBLIC KEY-----"
+_PEM_PUBLIC_KEY_END = "-----END PUBLIC KEY-----"
+_STRICT_ENVS = frozenset({"production", "prod", "staging"})
+
+
+def _canonical_public_key_pem(raw_pem: bytes | str) -> bytes | None:
+    pem_bytes = raw_pem.encode("ascii") if isinstance(raw_pem, str) else bytes(raw_pem)
+    try:
+        public_key = serialization.load_pem_public_key(pem_bytes)
+        if not isinstance(public_key, ec.EllipticCurvePublicKey):
+            return None
+        if not isinstance(public_key.curve, ec.SECP256R1):
+            return None
+        return public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    except (ValueError, TypeError):
+        return None
+
+
+def _split_pem_blocks(bundle_text: str) -> list[bytes]:
+    blocks: list[bytes] = []
+    pos = 0
+    while True:
+        start = bundle_text.find(_PEM_PUBLIC_KEY_MARKER, pos)
+        if start == -1:
+            break
+        end = bundle_text.find(_PEM_PUBLIC_KEY_END, start)
+        if end == -1:
+            break
+        block_end = end + len(_PEM_PUBLIC_KEY_END)
+        canonical = _canonical_public_key_pem(bundle_text[start:block_end])
+        if canonical is not None:
+            blocks.append(canonical)
+        pos = block_end
+    return blocks
+
+
+def _resolve_trusted_public_keys(
+    trusted_public_keys_pem: Iterable[bytes | str] | bytes | str | None,
+) -> tuple[bool, list[bytes]]:
+    """Return ``(enforce_trust_anchor, canonical_trusted_pems)``."""
+    if trusted_public_keys_pem is not None:
+        items: list[bytes | str] = (
+            [trusted_public_keys_pem]
+            if isinstance(trusted_public_keys_pem, (bytes, str))
+            else list(trusted_public_keys_pem)
+        )
+        canonical_list: list[bytes] = []
+        for item in items:
+            text = item.decode("ascii", errors="ignore") if isinstance(item, bytes) else item
+            canonical_list.extend(_split_pem_blocks(text))
+        return True, canonical_list
+
+    env_pem = os.getenv("ARTIFACT_TRUSTED_PUBLIC_KEYS_PEM", "").strip()
+    env_path = os.getenv("ARTIFACT_TRUSTED_PUBLIC_KEY_PATH", "").strip()
+    if not env_pem and not env_path:
+        return False, []
+
+    collected: list[bytes] = []
+    if env_pem:
+        collected.extend(_split_pem_blocks(env_pem.replace("\\n", "\n")))
+    if env_path:
+        try:
+            collected.extend(_split_pem_blocks(Path(env_path).read_text(encoding="utf-8")))
+        except OSError as exc:
+            LOGGER.warning("failed to read ARTIFACT_TRUSTED_PUBLIC_KEY_PATH %s: %s", env_path, exc)
+    return True, collected
+
+
+def _is_trusted_public_key(pem: str, trusted_pems: list[bytes]) -> bool:
+    candidate = _canonical_public_key_pem(pem)
+    if candidate is None:
+        return False
+    return any(hmac.compare_digest(candidate, trusted) for trusted in trusted_pems)
+
+
+def verify_payload(
+    payload: Any,
+    signature_record: dict[str, Any],
+    *,
+    trusted_public_keys_pem: Iterable[bytes | str] | bytes | str | None = None,
+) -> bool:
     """Verify a payload against a signature record produced by :func:`sign_payload`.
 
-    Checks both the SHA-256 digest (tamper-evidence) and the ECDSA signature
-    (authenticity). Returns False on any mismatch or malformed record.
+    Checks the SHA-256 digest (tamper-evidence), optional trust-anchor pinning
+    (when *trusted_public_keys_pem* is passed or configured via
+    ``ARTIFACT_TRUSTED_PUBLIC_KEYS_PEM`` / ``ARTIFACT_TRUSTED_PUBLIC_KEY_PATH``),
+    and the ECDSA signature (authenticity). Returns False on any mismatch,
+    untrusted key, or malformed record.
     """
     if not isinstance(signature_record, dict):
         return False
@@ -147,6 +234,9 @@ def verify_payload(payload: Any, signature_record: dict[str, Any]) -> bool:
     signature = signature_record.get("signature")
     if not isinstance(pem, str) or not isinstance(signature, str):
         return False
+    enforce_trust, trusted_pems = _resolve_trusted_public_keys(trusted_public_keys_pem)
+    if enforce_trust and not _is_trusted_public_key(pem, trusted_pems):
+        return False
     return verify(pem.encode("ascii"), data, signature)
 
 
@@ -160,6 +250,12 @@ def _keystore_path() -> str:
             default_path.parent.is_dir() and os.access(default_path.parent, os.W_OK)
         ):
             return _DEFAULT_KEYSTORE_PATH
+    env = os.getenv("ENVIRONMENT", "development").strip().lower()
+    if env in _STRICT_ENVS:
+        raise RuntimeError(
+            "ARTIFACT_SIGNING_KEY_PATH must be configured in production/staging; "
+            "temporary directory keystore fallback is disallowed"
+        )
     return str(Path(tempfile.gettempdir()) / "thefactory-secrets" / "artifact-signing-key.pem")
 
 
@@ -187,11 +283,15 @@ def sign_artifact(
     return record
 
 
-def verify_artifact(artifact_path: str | os.PathLike[str]) -> bool:
+def verify_artifact(
+    artifact_path: str | os.PathLike[str],
+    *,
+    trusted_public_keys_pem: Iterable[bytes | str] | bytes | str | None = None,
+) -> bool:
     """Verify the file at *artifact_path* against its ``<path>.sig.json`` sidecar.
 
-    Returns False if the sidecar is missing, malformed, or the signature does not
-    match the current file bytes.
+    Returns False if the sidecar is missing, malformed, untrusted, or the signature
+    does not match the current file bytes.
     """
     path = Path(artifact_path)
     sidecar = Path(str(path) + SIGNATURE_SUFFIX)
@@ -201,4 +301,8 @@ def verify_artifact(artifact_path: str | os.PathLike[str]) -> bool:
         record = json.loads(sidecar.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return verify_payload(path.read_bytes(), record)
+    return verify_payload(
+        path.read_bytes(),
+        record,
+        trusted_public_keys_pem=trusted_public_keys_pem,
+    )

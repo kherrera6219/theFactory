@@ -15,6 +15,10 @@ def build_system_router(
 ) -> APIRouter:
     router = APIRouter(tags=["system"])
 
+    @router.get("/livez")
+    async def livez() -> dict[str, Any]:
+        return {"alive": True, "service": "api-gateway"}
+
     @router.get("/health")
     async def health() -> dict[str, Any]:
         dependency_status = await dependency_status_fn()

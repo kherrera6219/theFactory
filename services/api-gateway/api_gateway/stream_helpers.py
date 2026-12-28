@@ -37,10 +37,19 @@ def decode_state_stream_event(entry_id: str, fields: dict[str, Any]) -> dict[str
     topic = str(topic_raw).strip() if topic_raw is not None else ""
     producer_raw = envelope.get("producer")
     producer = str(producer_raw).strip() if producer_raw is not None else ""
+    raw_payload_meta = payload.get("metadata")
+    payload_meta: dict[str, Any] = raw_payload_meta if isinstance(raw_payload_meta, dict) else {}
+    tenant_raw = (
+        payload.get("tenant_id")
+        or payload_meta.get("tenant_id")
+        or fields.get("tenant_id")
+    )
+    tenant_id = str(tenant_raw).strip() if tenant_raw is not None else ""
     return {
         "stream_id": entry_id,
         "event_type": event_type,
         "mission_id": mission_id or None,
+        "tenant_id": tenant_id or None,
         "state": state or None,
         "topic": topic or None,
         "producer": producer or None,
@@ -63,12 +72,19 @@ def is_stream_event_allowed(
     *,
     mission_id: str | None,
     include_agent_events: bool,
+    tenant_id: str | None = None,
+    tenant_isolation_enabled: bool = False,
 ) -> bool:
     event_type = str(event.get("event_type", "")).upper()
     if not include_agent_events and event_type.startswith("AGENT_"):
         return False
     if mission_id and str(event.get("mission_id") or "") != mission_id:
         return False
+    if tenant_isolation_enabled:
+        event_tenant = str(event.get("tenant_id") or "").strip()
+        caller_tenant = str(tenant_id or "").strip()
+        if caller_tenant and event_tenant != caller_tenant:
+            return False
     return True
 
 
@@ -85,6 +101,8 @@ async def state_stream_sse_generator(
     live_stream_keepalive_seconds: float,
     live_stream_events: Any,
     live_stream_errors: Any,
+    tenant_id: str | None = None,
+    tenant_isolation_enabled: bool = False,
 ) -> AsyncIterator[str]:
     stream_cursor = last_event_id.strip() if isinstance(last_event_id, str) else ""
     if not stream_cursor:
@@ -115,6 +133,8 @@ async def state_stream_sse_generator(
                         event_payload,
                         mission_id=mission_id,
                         include_agent_events=include_agent_events,
+                        tenant_id=tenant_id,
+                        tenant_isolation_enabled=tenant_isolation_enabled,
                     ):
                         continue
                     emitted = True

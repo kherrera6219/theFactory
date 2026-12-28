@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from shared_runtime.pii_guard import detect_pii, scan_dict_for_pii
+from shared_runtime.pii_guard import detect_pii, redact_pii, scan_dict_for_pii
 from shared_runtime.prompt_guard import check_prompt
 
 from .schemas import MissionCreate
 
 _PROMPT_RISK_PRIORITY = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+_MAX_SOURCE_CODE_SCAN_CHARS = 262_144
+_PII_REDACT_SKIP_KEYS = frozenset(
+    {"vault", "sensitive_input_scan", "prompt_input_scan", "chain_trace"}
+)
 
 
 def build_sensitive_input_scan(payload: MissionCreate) -> dict[str, Any]:
@@ -139,6 +143,12 @@ def build_prompt_input_scan(payload: MissionCreate) -> dict[str, Any]:
     findings: dict[tuple[str, str], dict[str, Any]] = {}
 
     _record_prompt_findings(findings, "prompt", payload.prompt)
+    if payload.source_code:
+        _record_prompt_findings(
+            findings,
+            "source_code",
+            payload.source_code[:_MAX_SOURCE_CODE_SCAN_CHARS],
+        )
     for index, directive in enumerate(payload.global_style_directives):
         _record_prompt_findings(findings, f"global_style_directives[{index}]", directive)
     for index, attachment in enumerate(payload.attachments):
@@ -148,6 +158,13 @@ def build_prompt_input_scan(payload: MissionCreate) -> dict[str, Any]:
         )
 
     metadata = payload.metadata if isinstance(payload.metadata, dict) else {}
+    meta_source = metadata.get("source_code")
+    if isinstance(meta_source, str) and meta_source and meta_source != payload.source_code:
+        _record_prompt_findings(
+            findings,
+            "metadata.source_code",
+            meta_source[:_MAX_SOURCE_CODE_SCAN_CHARS],
+        )
     for field_path, text in metadata_prompt_fields(metadata):
         _record_prompt_findings(findings, field_path, text)
 
@@ -161,3 +178,49 @@ def build_prompt_input_scan(payload: MissionCreate) -> dict[str, Any]:
         "total_matches": sum(int(row["count"]) for row in finding_rows),
         "fields": finding_rows,
     }
+
+
+def _redact_metadata_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 6:
+        return value
+    if isinstance(value, str):
+        cleaned, _ = redact_pii(value)
+        return cleaned
+    if isinstance(value, dict):
+        return {
+            key: (
+                child
+                if key in _PII_REDACT_SKIP_KEYS
+                else _redact_metadata_value(child, depth=depth + 1)
+            )
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_metadata_value(item, depth=depth + 1) for item in value]
+    return value
+
+
+def redact_mission_input_pii(
+    payload: MissionCreate,
+    metadata: dict[str, Any],
+) -> tuple[MissionCreate, dict[str, Any]]:
+    """Redact PII from mission prompt, source_code, directives, and metadata."""
+    redacted_prompt, _ = redact_pii(payload.prompt)
+    redacted_source: str | None = payload.source_code
+    if isinstance(payload.source_code, str) and payload.source_code:
+        redacted_source, _ = redact_pii(payload.source_code)
+    redacted_directives = [redact_pii(item)[0] for item in payload.global_style_directives]
+    redacted_metadata = _redact_metadata_value(metadata)
+    if not isinstance(redacted_metadata, dict):
+        redacted_metadata = dict(metadata)
+    if redacted_source is not None and "source_code" in redacted_metadata:
+        redacted_metadata["source_code"] = redacted_source
+    updated_payload = payload.model_copy(
+        update={
+            "prompt": redacted_prompt,
+            "source_code": redacted_source,
+            "global_style_directives": redacted_directives,
+            "metadata": redacted_metadata,
+        }
+    )
+    return updated_payload, redacted_metadata

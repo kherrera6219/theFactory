@@ -5,11 +5,13 @@ from __future__ import annotations
 import hmac
 import re
 import sys
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 
 COMPLIANCE_READ_ROLES = frozenset({"admin", "compliance_auditor"})
+_DISALLOWED_OIDC_ALGORITHMS = frozenset({"HS256", "HS384", "HS512", "NONE"})
+_STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
 _SAFE_TENANT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SAFE_OPERATOR_ID_RE = re.compile(r"[^A-Za-z0-9_.@:-]")
 _SAFE_ROLE_TOKEN_RE = re.compile(r"[^a-z0-9_.:-]")
@@ -78,7 +80,7 @@ def require_api_key_role(x_api_key: str | None, required_role: str) -> None:
 
 
 def extract_bearer_token(authorization: str | None) -> str | None:
-    if not authorization:
+    if not isinstance(authorization, str) or not authorization:
         return None
     scheme, _, token = authorization.partition(" ")
     if scheme.strip().lower() != "bearer":
@@ -147,6 +149,55 @@ def _validate_decoded_oidc_token(gw: Any, decoded: Any) -> dict[str, Any]:
             required_tenant=gw.OIDC_REQUIRED_TENANT,
         )
     return decoded
+
+
+def _extract_unverified_jti(gw: Any, token: str) -> str | None:
+    if gw.jwt is None:
+        return None
+    try:
+        unverified = gw.jwt.decode(
+            token,
+            options={"verify_signature": False, "verify_exp": False, "verify_aud": False},
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    if isinstance(unverified, dict):
+        jti = unverified.get("jti")
+        if isinstance(jti, str) and jti.strip():
+            return jti.strip()
+    return None
+
+
+async def ensure_bearer_not_revoked_async(
+    authorization: str | None,
+    *,
+    redis_client: Any = None,
+) -> None:
+    """Check distributed Redis + local denylist for any Bearer JWT ``jti``."""
+    gw = _gw()
+    bearer_token = gw._extract_bearer_token(authorization)
+    if not bearer_token:
+        return
+    jti = _extract_unverified_jti(gw, bearer_token)
+    if not jti:
+        return
+    if await gw._is_token_revoked_async(jti, redis_client=redis_client):
+        raise HTTPException(status_code=401, detail="revoked bearer token")
+
+
+async def decode_oidc_token_async(
+    token: str,
+    *,
+    redis_client: Any = None,
+) -> dict[str, Any]:
+    """Decode an OIDC bearer token and verify revocation against Redis + local denylist."""
+    gw = _gw()
+    decoded = gw._decode_oidc_token(token)
+    jti = decoded.get("jti")
+    if isinstance(jti, str) and jti.strip():
+        if await gw._is_token_revoked_async(jti, redis_client=redis_client):
+            raise HTTPException(status_code=401, detail="revoked bearer token")
+    return cast(dict[str, Any], decoded)
 
 
 def decode_oidc_token(token: str) -> dict[str, Any]:
@@ -445,28 +496,33 @@ def configured_cors_origins() -> list[str]:
 
 
 def _validate_production_auth_config(gw: Any) -> None:
-    if gw.ENVIRONMENT != "production":
+    if gw.ENVIRONMENT not in _STRICT_ENVIRONMENTS:
         return
     if "*" in gw._configured_cors_origins():
-        raise RuntimeError("CORS_ALLOW_ORIGINS cannot include '*' in production")
+        raise RuntimeError(f"CORS_ALLOW_ORIGINS cannot include '*' in {gw.ENVIRONMENT}")
     if gw.GATEWAY_ADMIN_BYPASS:
         raise RuntimeError(
-            "GATEWAY_ADMIN_BYPASS=true in production — ALL operator route "
+            f"GATEWAY_ADMIN_BYPASS=true in {gw.ENVIRONMENT} — ALL operator route "
             "authorization would be DISABLED. Set GATEWAY_ADMIN_BYPASS=false."
         )
     if gw.AUTH_MODE in {"hybrid", "oidc"}:
         if not gw.OIDC_ENFORCE_OPERATOR_ROUTES:
             raise RuntimeError(
-                "OIDC_ENFORCE_OPERATOR_ROUTES cannot be disabled in production "
+                f"OIDC_ENFORCE_OPERATOR_ROUTES cannot be disabled in {gw.ENVIRONMENT} "
                 "when AUTH_MODE is hybrid or oidc"
             )
-        if any(alg.upper() == "HS256" for alg in gw.OIDC_ALLOWED_ALGORITHMS):
+        bad_algs = [
+            alg.strip().upper()
+            for alg in gw.OIDC_ALLOWED_ALGORITHMS
+            if alg.strip().upper() in _DISALLOWED_OIDC_ALGORITHMS
+        ]
+        if bad_algs:
             raise RuntimeError(
-                "OIDC_ALLOWED_ALGORITHMS cannot include HS256 in production "
-                "(algorithm confusion risk). Use asymmetric algorithms such as RS256."
+                f"OIDC_ALLOWED_ALGORITHMS cannot include {', '.join(bad_algs)} in "
+                f"{gw.ENVIRONMENT} (algorithm confusion risk). Use asymmetric algorithms such as RS256."
             )
     if gw.AUTH_MODE == "oidc" and not gw.OIDC_AUDIENCE:
-        raise RuntimeError("OIDC_AUDIENCE required when AUTH_MODE=oidc in production")
+        raise RuntimeError(f"OIDC_AUDIENCE required when AUTH_MODE=oidc in {gw.ENVIRONMENT}")
     if gw.INTERNAL_MTLS_ENABLED and not all(
         str(val or "").strip()
         for val in (
@@ -477,7 +533,7 @@ def _validate_production_auth_config(gw: Any) -> None:
     ):
         raise RuntimeError(
             "INTERNAL_MTLS_CA_CERT, INTERNAL_MTLS_CLIENT_CERT, and INTERNAL_MTLS_CLIENT_KEY "
-            "must all be configured when INTERNAL_MTLS_ENABLED=true in production"
+            f"must all be configured when INTERNAL_MTLS_ENABLED=true in {gw.ENVIRONMENT}"
         )
 
 
@@ -488,10 +544,16 @@ def validate_startup_auth_config() -> None:
         allowed = ", ".join(sorted(gw.ALLOWED_AUTH_MODES))
         raise RuntimeError(f"AUTH_MODE must be one of: {allowed}")
 
-    if any(alg.upper() == "HS256" for alg in gw.OIDC_ALLOWED_ALGORITHMS):
+    disallowed = [
+        alg.strip().upper()
+        for alg in gw.OIDC_ALLOWED_ALGORITHMS
+        if alg.strip().upper() in _DISALLOWED_OIDC_ALGORITHMS
+    ]
+    if disallowed:
         gw.LOGGER.warning(
-            "OIDC_ALLOWED_ALGORITHMS includes HS256 — algorithm confusion attack "
-            "risk (attacker uses the public key as the HMAC secret). Use RS256 only."
+            "OIDC_ALLOWED_ALGORITHMS includes %s — algorithm confusion attack "
+            "risk (attacker uses the public key as the HMAC secret). Use RS256 only.",
+            ", ".join(disallowed),
         )
 
     if gw.AUTH_MODE in {"hybrid", "oidc"}:
@@ -564,7 +626,7 @@ def _extract_caller_roles(
     if claims:
         for claim_name in gw.OIDC_ROLE_CLAIMS + gw.OIDC_SCOPE_CLAIMS:
             roles.update(gw._tokens_from_claim_value(claims.get(claim_name)))
-    elif x_api_key:
+    elif isinstance(x_api_key, str) and x_api_key:
         matched = gw._match_gateway_api_key(x_api_key)
         if matched:
             roles.update(matched)

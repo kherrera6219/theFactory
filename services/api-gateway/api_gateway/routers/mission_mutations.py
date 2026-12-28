@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -21,6 +22,32 @@ def _gw() -> Any:
     if mod is None:
         import api_gateway.main as mod
     return mod
+
+
+def _fn_accepts_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return kwarg in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
+def _safe_identity_headers(
+    gw: Any,
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+    role: str,
+) -> dict[str, str]:
+    fn = getattr(gw, "_caller_identity_headers", None)
+    if not callable(fn):
+        return {}
+    return cast(
+        dict[str, str],
+        fn(x_api_key=x_api_key, authorization=authorization, role=role),
+    )
 
 
 async def stream_state_events(
@@ -63,12 +90,27 @@ async def stream_state_events(
         "Connection": "keep-alive",
         "X-Accel-Buffering": "no",
     }
-    raw_generator = gw._state_stream_sse_generator(
-        redis_client,
-        mission_id=mission_id,
-        include_agent_events=include_agent_events,
-        last_event_id=last_event_id,
+    identity_headers = _safe_identity_headers(
+        gw, x_api_key=x_api_key, authorization=authorization, role="observe"
     )
+    tenant_isolation = bool(getattr(gw, "TENANT_ISOLATION_ENABLED", False))
+    caller_roles = {
+        r.strip().lower()
+        for r in str(identity_headers.get("x-caller-roles") or "").split(",")
+        if r.strip()
+    }
+    caller_tenant = (
+        None if "admin" in caller_roles else identity_headers.get("x-tenant-id")
+    )
+    gen_kwargs: dict[str, Any] = {
+        "mission_id": mission_id,
+        "include_agent_events": include_agent_events,
+        "last_event_id": last_event_id,
+    }
+    if _fn_accepts_kwarg(gw._state_stream_sse_generator, "tenant_isolation_enabled"):
+        gen_kwargs["tenant_id"] = caller_tenant
+        gen_kwargs["tenant_isolation_enabled"] = tenant_isolation and ("admin" not in caller_roles)
+    raw_generator = gw._state_stream_sse_generator(redis_client, **gen_kwargs)
 
     async def _bounded_generator() -> AsyncIterator[str]:
         try:
@@ -116,11 +158,26 @@ def _prepare_and_scan_mission_payload(
     sensitive_input_scan = gw._build_sensitive_input_scan(payload)
     normalized_metadata["sensitive_input_scan"] = sensitive_input_scan
     normalized_metadata["contains_sensitive_input"] = sensitive_input_scan["has_sensitive_input"]
+    pii_mode = str(getattr(gw, "PII_GUARD_MODE", "log") or "log").strip().lower()
     if sensitive_input_scan["has_sensitive_input"]:
         normalized_metadata["sensitive_input_pii_types"] = sensitive_input_scan["pii_types"]
+        normalized_metadata["pii_guard_mode"] = pii_mode
         current_classification = str(normalized_metadata.get("data_classification") or "").upper()
         if current_classification not in {"TIER_2_SENSITIVE", "TIER_3_REGULATED"}:
             normalized_metadata["data_classification"] = "TIER_2_SENSITIVE"
+        if pii_mode == "block":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "mission input blocked by PII_GUARD_MODE=block "
+                    f"({', '.join(sensitive_input_scan['pii_types'])})"
+                ),
+            )
+        if pii_mode == "redact":
+            payload, normalized_metadata = gw._redact_mission_input_pii(
+                payload, normalized_metadata
+            )
+            normalized_metadata["pii_redacted_at_intake"] = True
     else:
         normalized_metadata.setdefault("data_classification", "TIER_1_INTERNAL")
 
@@ -222,6 +279,59 @@ async def _record_idempotency_completion(
         )
 
 
+async def _store_vault_or_fail(
+    gw: Any,
+    redis_client: Any,
+    mission_id: str,
+    vault_secrets: dict[str, Any],
+    idempotency_redis_key: str | None,
+) -> None:
+    if not vault_secrets:
+        return
+    if await store_vault(redis_client, mission_id, vault_secrets):
+        return
+    if idempotency_redis_key and callable(getattr(redis_client, "delete", None)):
+        try:
+            await redis_client.delete(idempotency_redis_key)
+        except Exception as exc:  # noqa: BLE001
+            gw.LOGGER.debug("failed to clear idempotency key after vault error: %s", exc)
+    raise HTTPException(status_code=503, detail="failed to store mission credential vault")
+
+
+async def _resolve_create_idempotency(
+    gw: Any,
+    redis_client: Any,
+    idempotency_key: str | None,
+    payload: MissionCreate,
+    provisional_id: str,
+    vault_secrets: dict[str, Any],
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+) -> tuple[str | None, MissionRecord | None, str | None, str | None]:
+    if not idempotency_key:
+        return provisional_id, None, None, None
+    caller_scope = gw._derive_caller_scope(x_api_key=x_api_key, authorization=authorization)
+    if caller_scope:
+        mission_id, existing = await gw._handle_mission_idempotency(
+            redis_client, idempotency_key, payload, provisional_id, caller_scope=caller_scope
+        )
+    else:
+        mission_id, existing = await gw._handle_mission_idempotency(
+            redis_client, idempotency_key, payload, provisional_id
+        )
+    if existing:
+        if vault_secrets and not await load_vault(redis_client, existing.mission_id):
+            await store_vault(redis_client, existing.mission_id, vault_secrets)
+        return None, cast(MissionRecord, existing), None, None
+    idem_key = (
+        gw._idempotency_redis_key(idempotency_key.strip(), caller_scope=caller_scope)
+        if caller_scope
+        else gw._idempotency_redis_key(idempotency_key.strip())
+    )
+    return mission_id, None, idem_key, gw._request_hash(payload)
+
+
 async def create_mission(
     payload: MissionCreate,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -242,47 +352,39 @@ async def create_mission(
     provisional_id = f"mission-{uuid.uuid4()}"
     payload, vault_secrets = _prepare_and_scan_mission_payload(gw, payload, provisional_id)
 
-    mission_id: str | None = provisional_id
-    idempotency_redis_key = None
-    req_hash = None
-
-    if idempotency_key:
-        caller_scope = gw._derive_caller_scope(
-            x_api_key=x_api_key,
-            authorization=authorization,
-        )
-        if caller_scope:
-            mission_id, existing = await gw._handle_mission_idempotency(
-                redis_client,
-                idempotency_key,
-                payload,
-                provisional_id,
-                caller_scope=caller_scope,
-            )
-        else:
-            mission_id, existing = await gw._handle_mission_idempotency(
-                redis_client, idempotency_key, payload, provisional_id
-            )
-        if existing:
-            if vault_secrets and not await load_vault(redis_client, existing.mission_id):
-                await store_vault(redis_client, existing.mission_id, vault_secrets)
-            return cast(MissionRecord, existing)
-        idempotency_redis_key = (
-            gw._idempotency_redis_key(idempotency_key.strip(), caller_scope=caller_scope)
-            if caller_scope
-            else gw._idempotency_redis_key(idempotency_key.strip())
-        )
-        req_hash = gw._request_hash(payload)
+    mission_id, existing, idempotency_redis_key, req_hash = await _resolve_create_idempotency(
+        gw,
+        redis_client,
+        idempotency_key,
+        payload,
+        provisional_id,
+        vault_secrets,
+        x_api_key=x_api_key,
+        authorization=authorization,
+    )
+    if existing is not None:
+        return existing
 
     assert mission_id is not None
-    await store_vault(redis_client, mission_id, vault_secrets)
+    await _store_vault_or_fail(gw, redis_client, mission_id, vault_secrets, idempotency_redis_key)
+
+    identity_headers = _safe_identity_headers(
+        gw, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
+    if identity_headers.get("x-tenant-id"):
+        payload.metadata.setdefault("tenant_id", identity_headers["x-tenant-id"])
+    if identity_headers.get("x-operator-id"):
+        payload.metadata.setdefault("created_by", identity_headers["x-operator-id"])
 
     created_at = datetime.now(UTC).isoformat()
     mission_payload = gw._prepare_initial_mission_payload(mission_id, payload, created_at)
 
     try:
+        persist_kwargs: dict[str, Any] = {}
+        if identity_headers and _fn_accepts_kwarg(gw._persist_mission_upstream, "extra_headers"):
+            persist_kwargs["extra_headers"] = identity_headers
         persisted = await gw._persist_mission_upstream(
-            mission_id, payload, mission_payload["metadata"], created_at
+            mission_id, payload, mission_payload["metadata"], created_at, **persist_kwargs
         )
     except Exception as exc:
         await _handle_persist_failure(
@@ -298,36 +400,29 @@ async def create_mission(
     return MissionRecord(**mission_payload)
 
 
-async def update_mission_state(
-    mission_id: str,
-    payload: MissionStateUpdate,
-    x_api_key: str | None = Header(default=None),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-) -> dict[str, Any]:
-    gw = _gw()
-    safe_mission_id = gw._validate_path_identifier(mission_id, "mission_id")
+def _merge_state_update_headers(
+    gw: Any,
+    *,
+    x_api_key: str | None,
+    authorization: str | None,
+) -> dict[str, str]:
     if x_api_key and not gw.GATEWAY_ADMIN_BYPASS and gw.AUTH_MODE in {"api_key", "hybrid"}:
         matched_roles = gw._match_gateway_api_key(x_api_key)
         if matched_roles is not None and "mutate" not in matched_roles:
             raise HTTPException(status_code=403, detail="insufficient role for endpoint")
-    forward_headers = gw._resolve_mutation_forward_headers(
-        x_api_key=x_api_key,
-        authorization=authorization,
+    forward_headers = dict(
+        gw._resolve_mutation_forward_headers(x_api_key=x_api_key, authorization=authorization)
     )
+    identity_headers = _safe_identity_headers(
+        gw, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
+    for key, value in identity_headers.items():
+        if key.lower() != "x-api-key" and value:
+            forward_headers[key] = value
+    return forward_headers
 
-    try:
-        async with gw._create_internal_client(timeout=4.0) as client:
-            response = await client.post(
-                f"{gw.ORCHESTRATOR_URL}/missions/{safe_mission_id}/state",
-                json=payload.model_dump(),
-                headers=forward_headers,
-            )
-    except gw.httpx.RequestError as exc:
-        gw.LOGGER.exception(
-            "orchestrator mission state update failed for mission %s", safe_mission_id
-        )
-        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
 
+def _handle_state_update_response(gw: Any, safe_mission_id: str, response: Any) -> dict[str, Any]:
     if response.status_code in {401, 403}:
         try:
             detail = response.json().get("detail")
@@ -352,6 +447,32 @@ async def update_mission_state(
             exc,
         )
         raise HTTPException(status_code=502, detail="orchestrator returned invalid JSON") from exc
+
+
+async def update_mission_state(
+    mission_id: str,
+    payload: MissionStateUpdate,
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    gw = _gw()
+    safe_mission_id = gw._validate_path_identifier(mission_id, "mission_id")
+    forward_headers = _merge_state_update_headers(
+        gw, x_api_key=x_api_key, authorization=authorization
+    )
+    try:
+        async with gw._create_internal_client(timeout=4.0) as client:
+            response = await client.post(
+                f"{gw.ORCHESTRATOR_URL}/missions/{safe_mission_id}/state",
+                json=payload.model_dump(),
+                headers=forward_headers,
+            )
+    except gw.httpx.RequestError as exc:
+        gw.LOGGER.exception(
+            "orchestrator mission state update failed for mission %s", safe_mission_id
+        )
+        raise HTTPException(status_code=502, detail="orchestrator unavailable") from exc
+    return _handle_state_update_response(gw, safe_mission_id, response)
 
 
 def build_mission_mutations_router() -> APIRouter:

@@ -12,14 +12,68 @@ Nothing here logs or returns secret values.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
+import os
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
 
 VAULT_METADATA_KEY = "vault"
 VAULT_TTL_SECONDS = 72 * 3600
+_ENVELOPE_PREFIX = "enc:v1:"
+_AES_NONCE_BYTES = 12
+
+
+def _resolve_encryption_key() -> bytes | None:
+    """Return a 32-byte AES-256 key from ``MISSION_VAULT_ENCRYPTION_KEY``, or None."""
+    raw = os.getenv("MISSION_VAULT_ENCRYPTION_KEY", "").strip()
+    if not raw:
+        return None
+    if len(raw) == 64:
+        try:
+            return bytes.fromhex(raw)
+        except ValueError:
+            pass
+    try:
+        padded = raw + ("=" * ((4 - len(raw) % 4) % 4))
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        if len(decoded) == 32:
+            return decoded
+    except (ValueError, TypeError) as exc:
+        LOGGER.debug("mission vault encryption key not raw 32-byte base64; deriving via sha256: %s", exc)
+    return hashlib.sha256(b"thefactory:mission-vault:v1:" + raw.encode("utf-8")).digest()
+
+
+def _encrypt_vault_payload(mission_id: str, serialized: str, key: bytes) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = os.urandom(_AES_NONCE_BYTES)
+    ciphertext = AESGCM(key).encrypt(
+        nonce,
+        serialized.encode("utf-8"),
+        mission_id.encode("utf-8"),
+    )
+    encoded = base64.b64encode(nonce + ciphertext).decode("ascii")
+    return f"{_ENVELOPE_PREFIX}{encoded}"
+
+
+def _decrypt_vault_payload(mission_id: str, raw_str: str, key: bytes | None) -> dict[str, str]:
+    if key is None:
+        LOGGER.warning("mission vault encrypted for %s but MISSION_VAULT_ENCRYPTION_KEY is unset", mission_id)
+        return {}
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    blob = base64.b64decode(raw_str[len(_ENVELOPE_PREFIX) :].encode("ascii"), validate=True)
+    if len(blob) <= _AES_NONCE_BYTES:
+        return {}
+    nonce = blob[:_AES_NONCE_BYTES]
+    ciphertext = blob[_AES_NONCE_BYTES:]
+    plaintext = AESGCM(key).decrypt(nonce, ciphertext, mission_id.encode("utf-8"))
+    parsed = json.loads(plaintext.decode("utf-8"))
+    return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
 
 
 def vault_key(mission_id: str) -> str:
@@ -65,11 +119,20 @@ def scrub_intake_payload_raw(payload_raw: str) -> str:
 
 
 async def store_vault(redis_client: Any, mission_id: str, vault: dict[str, str]) -> bool:
-    """Persist ``vault`` for ``mission_id`` with a TTL. Returns False if nothing stored."""
+    """Persist ``vault`` for ``mission_id`` with a TTL. Returns False if nothing stored.
+
+    When ``MISSION_VAULT_ENCRYPTION_KEY`` is set, stores an AES-256-GCM envelope
+    authenticated with ``mission_id`` as AAD.
+    """
     if not vault or redis_client is None:
         return False
     try:
-        await redis_client.set(vault_key(mission_id), json.dumps(vault), ex=VAULT_TTL_SECONDS)
+        serialized = json.dumps(vault)
+        key = _resolve_encryption_key()
+        stored_value = (
+            _encrypt_vault_payload(mission_id, serialized, key) if key is not None else serialized
+        )
+        await redis_client.set(vault_key(mission_id), stored_value, ex=VAULT_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 - never leak values; log the type only
         LOGGER.warning("mission vault store failed for %s: %s", mission_id, type(exc).__name__)
         return False
@@ -77,7 +140,11 @@ async def store_vault(redis_client: Any, mission_id: str, vault: dict[str, str])
 
 
 async def load_vault(redis_client: Any, mission_id: str) -> dict[str, str]:
-    """Load and TTL-refresh the vault for ``mission_id``; empty dict when absent."""
+    """Load and TTL-refresh the vault for ``mission_id``; empty dict when absent.
+
+    Transparently reads both AES-256-GCM envelopes (``enc:v1:...``) and legacy
+    plaintext JSON payloads.
+    """
     if redis_client is None:
         return {}
     try:
@@ -85,8 +152,26 @@ async def load_vault(redis_client: Any, mission_id: str) -> dict[str, str]:
         if not raw:
             return {}
         await redis_client.expire(vault_key(mission_id), VAULT_TTL_SECONDS)
-        parsed = json.loads(raw)
+        raw_str = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        if raw_str.startswith(_ENVELOPE_PREFIX):
+            return _decrypt_vault_payload(mission_id, raw_str, _resolve_encryption_key())
+        parsed = json.loads(raw_str)
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("mission vault load failed for %s: %s", mission_id, type(exc).__name__)
         return {}
-    return parsed if isinstance(parsed, dict) else {}
+    return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+
+
+async def delete_vault(redis_client: Any, mission_id: str) -> bool:
+    """Explicitly purge the per-mission credential vault from Redis."""
+    if redis_client is None or not str(mission_id or "").strip():
+        return False
+    delete_fn = getattr(redis_client, "delete", None)
+    if not callable(delete_fn):
+        return False
+    try:
+        await delete_fn(vault_key(mission_id))
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("mission vault delete failed for %s: %s", mission_id, type(exc).__name__)
+        return False
+    return True

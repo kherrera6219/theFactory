@@ -9,8 +9,17 @@ from fastapi import FastAPI
 from shared_runtime.http_errors import PROBLEM_JSON_MEDIA_TYPE
 
 _PROBLEM_DETAILS_REF = "#/components/schemas/ProblemDetails"
-_PROBLEM_STATUS_CODES = ("400", "401", "403", "404", "409", "422", "429", "500")
+_PROBLEM_STATUS_CODES = ("400", "401", "403", "404", "409", "413", "422", "429", "500", "502", "503")
 _HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch"})
+_DEFAULT_ERROR_RESPONSES: dict[str, str] = {
+    "400": "Malformed request parameters or headers.",
+    "404": "Requested resource was not found.",
+    "409": "Resource state or idempotency conflict.",
+    "429": "Rate limit exceeded.",
+    "500": "Unexpected internal gateway error.",
+    "502": "Upstream orchestrator returned an error.",
+    "503": "Required gateway dependency is unavailable.",
+}
 
 PROBLEM_DETAILS_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -105,7 +114,7 @@ OPENAPI_TAGS = [
 
 # Paths that are intentionally public (no X-API-Key required). Everything else
 # is gated by an api_key dependency in the route body and is documented as such.
-PUBLIC_PATHS = {"/", "/health", "/readyz", "/metrics"}
+PUBLIC_PATHS = {"/", "/livez", "/health", "/readyz", "/metrics"}
 
 
 def openapi_tag_for_path(path: str) -> str:
@@ -168,6 +177,11 @@ def _enrich_operation(
         operation["security"] = [{"api_key": []}, {"bearerAuth": []}]
         for code, body in auth_responses.items():
             responses.setdefault(code, dict(body))
+        for code, desc in _DEFAULT_ERROR_RESPONSES.items():
+            responses.setdefault(code, {"description": desc})
+    else:
+        for code in ("500", "503"):
+            responses.setdefault(code, {"description": _DEFAULT_ERROR_RESPONSES[code]})
     _attach_problem_details_content(responses)
 
 
