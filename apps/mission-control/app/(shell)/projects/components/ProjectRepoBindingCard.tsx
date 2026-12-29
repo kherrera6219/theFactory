@@ -219,7 +219,7 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
       </div>
 
       {message && (
-        <SystemMessage tone="healthy" title="Mirror synced">
+        <SystemMessage tone="success" title="Mirror synced">
           {message}
         </SystemMessage>
       )}

@@ -161,11 +161,11 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
 export type NightshiftMessageKey = keyof (typeof NIGHTSHIFT_RUNTIME_MESSAGES)["en"];
 
 export function translateNightshift(
-  locale: SupportedLocale,
+  locale: SupportedLocale | undefined,
   key: NightshiftMessageKey,
   params?: Record<string, string | number>,
 ): string {
-  const catalog = NIGHTSHIFT_RUNTIME_MESSAGES[locale] ?? NIGHTSHIFT_RUNTIME_MESSAGES.en;
+  const catalog = (locale ? NIGHTSHIFT_RUNTIME_MESSAGES[locale] : undefined) ?? NIGHTSHIFT_RUNTIME_MESSAGES.en;
   const template: string = catalog[key] ?? NIGHTSHIFT_RUNTIME_MESSAGES.en[key];
   if (!params) return template;
   return template.replace(/\{([A-Za-z0-9_]+)\}/g, (_, token: string) =>

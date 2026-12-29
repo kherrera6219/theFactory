@@ -173,7 +173,7 @@ export function PushLocalBranchModal({
         {result && (
           <div className="sprint-form-stack">
             <SystemMessage
-              tone="healthy"
+              tone="success"
               title={ts("pushBranch.successTitle", { branch: result.branch_name })}
             >
               Commit {result.pushed_commit.slice(0, 12)} pushed without altering your

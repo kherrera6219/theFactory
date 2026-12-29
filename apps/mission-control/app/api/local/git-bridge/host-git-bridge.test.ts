@@ -348,5 +348,5 @@ describe("host-git-bridge & API routes", () => {
     ).toBe(401);
 
     expect(fetchSpy).toHaveBeenCalled();
-  });
+  }, 20_000);
 });

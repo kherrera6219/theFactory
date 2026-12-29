@@ -207,8 +207,12 @@ describe("LivePreviewPane", () => {
           virtualFiles={[
             {
               path: "src/Hero.tsx",
+              name: "Hero.tsx",
+              directory: "src",
               content: 'export const Hero = () => <button id="hero-cta">Start Now</button>;',
               language: "typescript",
+              sizeBytes: 67,
+              lineCount: 1,
             },
           ]}
           onQueueElementComment={onQueueElementComment}

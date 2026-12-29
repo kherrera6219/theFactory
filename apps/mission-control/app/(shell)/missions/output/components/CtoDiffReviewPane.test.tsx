@@ -50,8 +50,12 @@ describe("CTO Inline PR Diff Review & Full-Stack Epics UI", () => {
           loading={false}
           activeFile={{
             path: "src/app.py",
+            name: "app.py",
+            directory: "src",
             content: "def calc(x):\n    return x * 2\n",
             language: "python",
+            sizeBytes: 31,
+            lineCount: 2,
           }}
           originalFileContent={"def calc(x):\n    return x + 1\n"}
           workspaceDiffText={"--- a/src/app.py\n+++ b/src/app.py\n@@ -1,2 +1,2 @@\n-    return x + 1\n+    return x * 2"}
