@@ -1,4 +1,3 @@
-import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import { app, dialog, shell } from "electron";
@@ -24,9 +23,13 @@ import {
   parsePullProgress,
   sandboxRetags,
   stackCommands,
+  type PersistedRuntimeConfig,
   type StackPaths,
   type StartupStepId,
 } from "./factory-stack";
+import { EmbeddedWsl2MobyRuntime } from "./runtime-embedded-wsl2";
+import { ExternalDockerDesktopRuntime } from "./runtime-external-docker";
+import { loadRuntimeConfig, saveRuntimeConfig, type RuntimeProvider } from "./runtime-provider";
 import type { StatusUpdate } from "./starting-preload";
 
 const GATEWAY_READYZ_URL =
@@ -40,43 +43,56 @@ const DOCKER_DESKTOP_URL = "https://docs.docker.com/desktop/setup/install/window
 type RunResult = { code: number | null; output: string };
 type DockerState = "ready" | "not-running" | "missing";
 
-/** Runs `docker <args>`, streaming each output line to the status log. */
+function activeRuntimeConfig(): PersistedRuntimeConfig {
+  return loadRuntimeConfig(app.getPath("userData"));
+}
+
+export function resolveActiveRuntimeProvider(): {
+  provider: RuntimeProvider;
+  config: PersistedRuntimeConfig;
+} {
+  const userData = app.getPath("userData");
+  let config = loadRuntimeConfig(userData);
+  if (config.runtimeKind === "embedded-wsl2") {
+    if (!config.engineInstallId) {
+      config = saveRuntimeConfig(userData, { runtimeKind: "embedded-wsl2" });
+    }
+    const localAppData = process.env.LOCALAPPDATA || userData;
+    const engineDataRoot = path.join(localAppData, "theFactory", "Engine");
+    const rootfsBundlePath = path.join(resourcesDeployDir(), "..", "engine", "rootfs.tar.gz");
+    return {
+      provider: new EmbeddedWsl2MobyRuntime({
+        engineInstallId: config.engineInstallId ?? "thefactory-engine-default",
+        engineDataRoot,
+        rootfsBundlePath: fs.existsSync(rootfsBundlePath) ? rootfsBundlePath : undefined,
+      }),
+      config,
+    };
+  }
+  return { provider: new ExternalDockerDesktopRuntime(), config };
+}
+
+/** Runs `docker <args>` through the selected RuntimeProvider, streaming output lines. */
 function runDocker(
   args: string[],
   onLine?: (line: string) => void,
   extraEnv?: Record<string, string>,
 ): Promise<RunResult> {
-  return new Promise((resolve) => {
-    const child = spawn("docker", args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-    });
-    let output = "";
-    const consume = (chunk: Buffer) => {
-      const text = chunk.toString();
-      output += text;
-      for (const line of text.split(/[\r\n]+/)) {
-        if (line.trim()) onLine?.(line.trim());
-      }
-    };
-    child.stdout?.on("data", consume);
-    child.stderr?.on("data", consume);
-    child.on("error", (error) => resolve({ code: null, output: String(error) }));
-    child.on("exit", (code) => resolve({ code, output }));
-  });
+  const { provider } = resolveActiveRuntimeProvider();
+  return provider.runDocker(args, onLine, extraEnv);
 }
 
 async function dockerState(): Promise<DockerState> {
-  const result = await runDocker(["version", "--format", "{{.Server.Version}}"]);
-  if (result.code === 0) return "ready";
-  return result.code === null ? "missing" : "not-running";
+  const { provider } = resolveActiveRuntimeProvider();
+  const probe = await provider.probe();
+  if (probe.ready) return "ready";
+  return probe.state === "cli-missing" || probe.state === "wsl-missing" ? "missing" : "not-running";
 }
 
 /** process.resourcesPath/deploy in the packaged app, or the repo's deploy/ unpackaged. */
 function resourcesDeployDir(): string {
-  const packaged = path.join(process.resourcesPath, "deploy");
-  if (fs.existsSync(packaged)) {
+  const packaged = process.resourcesPath ? path.join(process.resourcesPath, "deploy") : "";
+  if (packaged && fs.existsSync(packaged)) {
     return packaged;
   }
   return path.join(app.getAppPath(), "..", "..", "deploy");
@@ -128,6 +144,38 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
 
   /** Operator decision: check and guide -- never install third-party software silently. */
   async function ensureDockerReady(): Promise<boolean> {
+    const { provider } = resolveActiveRuntimeProvider();
+    if (provider.kind === "embedded-wsl2") {
+      for (;;) {
+        deps.stepReport("docker", "Checking Embedded WSL 2 Engine…");
+        const ok = await provider.provision((detail, frac) =>
+          deps.stepReport("docker", detail, frac),
+        );
+        if (ok) {
+          deps.stepReport("docker", "Embedded WSL 2 Engine is running.", 1);
+          return true;
+        }
+        const probe = await provider.probe();
+        deps.report({
+          step: "docker",
+          failed: true,
+          detail: probe.detail,
+          log: probe.remediation || probe.state,
+        });
+        const { response } = await dialog.showMessageBox({
+          type: "warning",
+          title: "Embedded WSL 2 Engine attention required",
+          message: probe.detail,
+          detail: probe.remediation || "Verify WSL 2 prerequisites and click Retry.",
+          buttons: ["Retry", "Quit"],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (response === 1) return false;
+      }
+    }
+
     for (;;) {
       deps.stepReport("docker", "Checking Docker Desktop…");
       const state = await dockerState();
@@ -196,32 +244,16 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
     }
 
     const tlsMounts = desktopTlsMounts(app.getPath("userData"));
-    const sandboxWorkspace = path.join(app.getPath("userData"), "sandbox-workspace");
-    fs.mkdirSync(sandboxWorkspace, { recursive: true });
-    const sandboxDeps = path.join(sandboxWorkspace, "dep-cache");
-    fs.mkdirSync(sandboxDeps, { recursive: true });
-    // Delivered mission output lives with the user's data, not in the install
-    // folder: the uninstaller removes that folder (taking the output with it),
-    // and an all-users install under Program Files cannot write there at all.
-    const missionOutput = path.join(app.getPath("userData"), "output");
-    fs.mkdirSync(missionOutput, { recursive: true });
-    const legacyOutput = path.join(deployDir, "..", "output");
-    try {
-      if (fs.existsSync(legacyOutput) && fs.readdirSync(missionOutput).length === 0) {
-        fs.cpSync(legacyOutput, missionOutput, { recursive: true, errorOnExist: false });
-      }
-    } catch (error) {
-      console.warn("Could not copy earlier mission output into the user data folder:", error);
-    }
+    const { provider } = resolveActiveRuntimeProvider();
+    const resolvedMounts = await provider.resolveHostMounts({
+      userDataDir: app.getPath("userData"),
+      deployDir,
+      envPath,
+      tlsMounts,
+    });
     upsertEnvValues(envPath, {
       FACTORY_IMAGE_TAG: imageTag(),
-      // Runtime QC mounts per-run workspaces from here into the sandbox; it
-      // must be a host path Docker Desktop can bind-mount.
-      SANDBOX_WORKSPACE_HOST_ROOT: sandboxWorkspace,
-      SANDBOX_DEPS_HOST_ROOT: sandboxDeps,
-      MISSION_OUTPUT_HOST_ROOT: missionOutput,
-      COMPOSE_PROJECT_DIR: deployDir,
-      ...tlsMounts,
+      ...resolvedMounts.envOverrides,
       // Model defaults ship with the release; refresh them like the image tag.
       ...(fs.existsSync(templatePath) ? releaseModelDefaults(templatePath) : {}),
     });
@@ -325,7 +357,20 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
   async function startFactoryStack(): Promise<boolean> {
     const adminKey = resolveDesktopAdminKey(deps.logLine);
     const dockerEnv = adminKey ? { MISSION_CONTROL_ADMIN_KEY: adminKey } : undefined;
-    for (const argv of stackCommands("up", stackPaths(), imageTag())) {
+    const { provider, config } = resolveActiveRuntimeProvider();
+    const basePaths = stackPaths();
+    const effectivePaths =
+      provider.kind === "embedded-wsl2"
+        ? (
+            await provider.resolveHostMounts({
+              userDataDir: app.getPath("userData"),
+              deployDir: basePaths.deployDir,
+              envPath: basePaths.envPath,
+              tlsMounts: {},
+            })
+          ).stackPaths
+        : basePaths;
+    for (const argv of stackCommands("up", effectivePaths, imageTag(), config.topologyProfile)) {
       deps.stepReport("start", "Starting services…", 0.2, "docker compose up");
       const result = await runDocker(argv, (line) => deps.report({ log: line }), dockerEnv);
       if (result.code !== 0) {
@@ -389,7 +434,8 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
     async stopFactory(): Promise<void> {
       deps.getTray()?.setBusy("Stopping factory…");
       deps.logLine("stopping factory (containers kept, data kept)");
-      for (const argv of stackCommands("stop", stackPaths(), imageTag())) {
+      const profile = activeRuntimeConfig().topologyProfile;
+      for (const argv of stackCommands("stop", stackPaths(), imageTag(), profile)) {
         await runDocker(argv, (line) => deps.logLine(line));
       }
       deps.getTray()?.setBusy(null);

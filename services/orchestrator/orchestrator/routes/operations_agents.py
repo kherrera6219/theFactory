@@ -55,6 +55,8 @@ KNOWN_ALERT_IDS = (
     "runtime-consumer-not-running",
     "missions-failed-present",
     "missions-completion-blocked",
+    "nightshift-proposals-pending",
+    "nightshift-budget-cap-reached",
 )
 
 
@@ -867,7 +869,7 @@ async def get_operations_alerts(
     consumer_running = consumer_task is not None and not consumer_task.done()
     redis_client = getattr(app.state, "redis", None) if redis_ready else None
     ack_states = await _load_alert_ack_states(redis_client, list(KNOWN_ALERT_IDS))
-    return _build_operational_alerts(
+    alerts = _build_operational_alerts(
         redis_ready=redis_ready,
         db_ready=db_ready,
         protocol_ready=protocol_ready,
@@ -879,6 +881,11 @@ async def get_operations_alerts(
         blocked_mission_ids=blocked_mission_ids,
         blocked_since=blocked_since,
     )
+    if db_ready and len(alerts) < limit:
+        from .nightshift import append_nightshift_operational_alerts
+
+        await append_nightshift_operational_alerts(app, alerts, ack_states=ack_states)
+    return alerts[:limit]
 
 
 @router.post("/internal/operations/alerts/{alert_id}/state")

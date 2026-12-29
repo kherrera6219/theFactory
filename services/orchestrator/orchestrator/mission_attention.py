@@ -18,13 +18,15 @@ from __future__ import annotations
 from typing import Any
 
 SYSTEM_MISSION_IDS: frozenset[str] = frozenset({"__knowledge_lake__", "system-knowledge-lake"})
+NIGHTSHIFT_SYSTEM_MISSION_PREFIX = "system-nightshift-"
 COMPLETION_BLOCKED_EVENT = "MISSION_COMPLETION_BLOCKED"
 _TERMINAL_STATES = frozenset({"COMPLETE", "FAILED"})
 
 
 def is_system_mission(mission_id: str | None) -> bool:
-    """True for the internal Knowledge Lake bootstrap missions."""
-    return str(mission_id or "") in SYSTEM_MISSION_IDS
+    """True for internal Knowledge Lake bootstrap or Night Shift background run rows."""
+    cleaned = str(mission_id or "")
+    return cleaned in SYSTEM_MISSION_IDS or cleaned.startswith(NIGHTSHIFT_SYSTEM_MISSION_PREFIX)
 
 
 def _state_value(state: Any) -> str:

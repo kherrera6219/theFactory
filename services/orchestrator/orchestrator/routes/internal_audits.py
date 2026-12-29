@@ -165,6 +165,84 @@ async def get_mission_audit_events(
     )
 
 
+async def _mirror_audit_report_object_or_local(
+    app: Any,
+    internal: Any,
+    _main: Any,
+    payload: AuditReportUpsert,
+    created_at: str,
+) -> dict[str, Any] | None:
+    if app.state.settings.object_storage_enabled:
+        try:
+            await _main._run_optional_mirror_write(
+                adapter="object_storage",
+                artifact="audit_report",
+                fn=internal.object_store.put_audit_report,
+                args=(
+                    app.state.settings,
+                    payload.mission_id,
+                    payload.audit_id,
+                    payload.status,
+                    payload.report,
+                    created_at,
+                ),
+            )
+            return {"stored": True, "legal_hold_refused": False, "detail": None}
+        except internal.object_store.LegalHoldUnavailableError as exc:
+            LOGGER.exception(
+                "legal-hold audit artifact for mission %s/%s was NOT stored: %s",
+                payload.mission_id,
+                payload.audit_id,
+                exc,
+            )
+            return {
+                "stored": False,
+                "legal_hold_refused": True,
+                "detail": "object store refused the legal-hold write",
+            }
+        except Exception as exc:
+            LOGGER.warning(
+                "failed to store audit artifact in object storage for mission %s/%s: %s",
+                payload.mission_id,
+                payload.audit_id,
+                exc,
+            )
+            return {
+                "stored": False,
+                "legal_hold_refused": False,
+                "detail": "audit artifact could not be mirrored to object storage",
+            }
+
+    from ..local_artifact_store import local_fallback_active, put_local_audit_report
+
+    if not local_fallback_active(app.state.settings):
+        return None
+    try:
+        await asyncio.to_thread(
+            put_local_audit_report,
+            app.state.settings,
+            payload.mission_id,
+            payload.audit_id,
+            payload.status,
+            payload.report,
+            created_at,
+        )
+        return {"stored": True, "backend": "local_fs", "legal_hold_refused": False, "detail": None}
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "failed to mirror audit artifact to local fallback store for %s/%s: %s",
+            payload.mission_id,
+            payload.audit_id,
+            exc,
+        )
+        return {
+            "stored": False,
+            "backend": "local_fs",
+            "legal_hold_refused": False,
+            "detail": "audit artifact could not be mirrored to local fallback store",
+        }
+
+
 @router.post("/internal/audit-reports")
 async def upsert_audit_report(
     request: Request,
@@ -238,54 +316,9 @@ async def upsert_audit_report(
     # separately from a transient outage: the first means a compliance artifact
     # is being dropped on every write until the bucket is recreated, the second
     # clears on its own once the adapter comes back.
-    object_storage_mirror: dict[str, Any] | None = None
-    if app.state.settings.object_storage_enabled:
-        try:
-            await _main._run_optional_mirror_write(
-                adapter="object_storage",
-                artifact="audit_report",
-                fn=internal.object_store.put_audit_report,
-                args=(
-                    app.state.settings,
-                    payload.mission_id,
-                    payload.audit_id,
-                    payload.status,
-                    payload.report,
-                    created_at,
-                ),
-            )
-            object_storage_mirror = {
-                "stored": True,
-                "legal_hold_refused": False,
-                "detail": None,
-            }
-        except internal.object_store.LegalHoldUnavailableError as exc:
-            LOGGER.exception(
-                "legal-hold audit artifact for mission %s/%s was NOT stored: %s",
-                payload.mission_id,
-                payload.audit_id,
-                exc,
-            )
-            # The reason is already in the log line above, with mission and
-            # audit ids to correlate on. Echoing the exception text back adds
-            # the object store's endpoint and bucket to an API response.
-            object_storage_mirror = {
-                "stored": False,
-                "legal_hold_refused": True,
-                "detail": "object store refused the legal-hold write",
-            }
-        except Exception as exc:
-            LOGGER.warning(
-                "failed to store audit artifact in object storage for mission %s/%s: %s",
-                payload.mission_id,
-                payload.audit_id,
-                exc,
-            )
-            object_storage_mirror = {
-                "stored": False,
-                "legal_hold_refused": False,
-                "detail": "audit artifact could not be mirrored to object storage",
-            }
+    object_storage_mirror = await _mirror_audit_report_object_or_local(
+        app, internal, _main, payload, created_at
+    )
     await internal.record_audit_event(
         app,
         mission_id=payload.mission_id,
@@ -430,6 +463,12 @@ async def get_audit_artifacts(
     mission = await _main._fetch_existing_mission(app, mission_id)
     enforce_mission_tenant_access(app.state.settings, _auth, mission.metadata)
     if not app.state.settings.object_storage_enabled:
+        from ..local_artifact_store import list_local_audit_artifacts, local_fallback_active
+
+        if local_fallback_active(app.state.settings):
+            return await asyncio.to_thread(
+                list_local_audit_artifacts, app.state.settings, mission_id, limit
+            )
         return []
     try:
         return await asyncio.to_thread(
@@ -526,6 +565,13 @@ async def get_build_artifact(
                     status_code=502,
                     detail="Could not generate presigned URL",
                 ) from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Object storage (SeaweedFS) is disabled in company-lite mode; switch to full stack to retrieve archived S3 object.",
+        )
+
+    if record.get("storage_backend") == "local_fs" and record.get("storage_ref"):
+        record = await _hydrate_local_fs_build_artifact(app.state.settings, record)
 
     if (
         record
@@ -560,3 +606,27 @@ async def get_build_artifact(
             )
 
     return MissionBuildArtifactRecord(**record)
+
+
+async def _hydrate_local_fs_build_artifact(
+    settings: Any,
+    record: dict[str, Any],
+) -> dict[str, Any]:
+    from ..local_artifact_store import get_local_object
+
+    storage_ref = str(record.get("storage_ref") or "")
+    expected_sha = str(record.get("digest_sha256") or "").strip() or None
+    try:
+        loaded = await asyncio.to_thread(
+            get_local_object, settings, storage_ref, expected_sha256=expected_sha
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=500, detail="Local fallback artifact failed SHA-256 integrity check"
+        ) from exc
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="local fallback build artifact not found")
+    data, _sidecar = loaded
+    hydrated = dict(record)
+    hydrated["artifact_text"] = data.decode("utf-8", errors="replace")
+    return hydrated

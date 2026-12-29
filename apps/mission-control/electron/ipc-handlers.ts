@@ -3,8 +3,18 @@ import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
 
 import { classifyNavigationUrl, resolveAllowedArtifactDir } from "./security";
 import { generateDiagnostics } from "./diagnostics";
+import {
+  classifyTopologyRamEstimate,
+  loadRuntimeConfig,
+  saveRuntimeConfig,
+} from "./runtime-provider";
 import { IPC_CHANNELS } from "../app/lib/electron-bridge";
 import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
+
+export const RUNTIME_IPC_CHANNELS = {
+  GET_CONFIG: "runtime:get-config",
+  SET_CONFIG: "runtime:set-config",
+} as const;
 
 const ALLOWED_OPEN_DIALOG_PROPERTIES = new Set<
   "openFile" | "openDirectory" | "multiSelections"
@@ -227,4 +237,44 @@ export function registerIpcHandlers(deps: {
     if (!isTrusted(event)) return null;
     return generateDiagnostics();
   });
+
+  // ── IPC: 7B Container Runtime & Company-Lite Topology Config ────────────
+  ipcMain.handle(RUNTIME_IPC_CHANNELS.GET_CONFIG, (event) => {
+    if (!isTrusted(event)) return null;
+    const config = loadRuntimeConfig(app.getPath("userData"));
+    return {
+      ...config,
+      ramEstimate: classifyTopologyRamEstimate(config.topologyProfile),
+    };
+  });
+
+  ipcMain.handle(
+    RUNTIME_IPC_CHANNELS.SET_CONFIG,
+    (
+      event,
+      payload: { runtimeKind?: unknown; topologyProfile?: unknown } = {},
+    ) => {
+      if (!isTrusted(event)) return null;
+      const runtimeKind =
+        payload?.runtimeKind === "embedded-wsl2"
+          ? ("embedded-wsl2" as const)
+          : payload?.runtimeKind === "external-docker"
+            ? ("external-docker" as const)
+            : undefined;
+      const topologyProfile =
+        payload?.topologyProfile === "company-lite"
+          ? ("company-lite" as const)
+          : payload?.topologyProfile === "full"
+            ? ("full" as const)
+            : undefined;
+      const saved = saveRuntimeConfig(app.getPath("userData"), {
+        ...(runtimeKind ? { runtimeKind } : {}),
+        ...(topologyProfile ? { topologyProfile } : {}),
+      });
+      return {
+        ...saved,
+        ramEstimate: classifyTopologyRamEstimate(saved.topologyProfile),
+      };
+    },
+  );
 }

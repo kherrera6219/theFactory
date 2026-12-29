@@ -67,4 +67,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // ── A9: Offline diagnostics bundle ──────────────────────────────────────
   generateDiagnostics: (): Promise<string> =>
     ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GENERATE),
+
+  // ── 7B: Container runtime & company-lite topology selector ──────────────
+  getRuntimeConfig: (): Promise<unknown> =>
+    ipcRenderer.invoke("runtime:get-config"),
+
+  setRuntimeConfig: (config: {
+    runtimeKind?: "external-docker" | "embedded-wsl2";
+    topologyProfile?: "full" | "company-lite";
+  }): Promise<unknown> =>
+    ipcRenderer.invoke("runtime:set-config", config),
 });

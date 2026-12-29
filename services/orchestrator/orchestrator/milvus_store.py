@@ -298,6 +298,9 @@ def upsert_knowledge(
     *,
     vector: list[float] | None = None,
 ) -> None:
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.milvus_enabled)
+    if not settings.milvus_enabled:
+        return
     started = time.perf_counter()
     success = False
     try:

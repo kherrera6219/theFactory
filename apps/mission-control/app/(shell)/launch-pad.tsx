@@ -6,6 +6,7 @@ import Link from "next/link";
 import { PageHeader } from "../components/page-header";
 import { Panel } from "../components/panel";
 import { EmptyState, MetricCard, StatusBadge, SystemMessage } from "../components/status";
+import { ExecutiveDecisionInboxCard } from "./components/ExecutiveDecisionInboxCard";
 import { humanizeState, normalizeState } from "../lib/format";
 import { LANGUAGE_MATURITY_ENTRIES } from "../lib/language";
 import {
@@ -250,6 +251,8 @@ export default function LaunchPad() {
           />
         </div>
       </Panel>
+
+      <ExecutiveDecisionInboxCard />
 
       {attentionMissions.length > 0 ? (
         <Panel

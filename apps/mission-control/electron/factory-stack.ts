@@ -8,7 +8,77 @@
  * (`ELECTRON_RUN_AS_NODE=1`, see maintenance.ts) and Vitest can test it.
  */
 
+import fs from "fs";
 import path from "path";
+
+/**
+ * Container runtime backend and database footprint profile.
+ * Existing installations without runtime-config.json always stay on
+ * external-docker + full (all 6 databases) and never switch silently.
+ */
+export type RuntimeBackendKind = "external-docker" | "embedded-wsl2";
+export type StackTopologyProfile = "full" | "company-lite";
+
+export const EMBEDDED_WSL_DISTRO_NAME = "theFactory-Engine";
+export const EMBEDDED_WSL_ENGINE_USER = "factory-engine";
+export const COMPANY_LITE_SLEEPING_SERVICES = ["milvus", "neo4j", "object-store"] as const;
+
+export type PersistedRuntimeConfig = {
+  runtimeKind: RuntimeBackendKind;
+  topologyProfile: StackTopologyProfile;
+  engineInstallId?: string;
+  updatedAt?: string;
+};
+
+export function readPersistedRuntimeConfigFile(
+  configPath: string,
+  fileExists: (p: string) => boolean = fs.existsSync,
+  readText: (p: string) => string = (p) => fs.readFileSync(p, "utf-8"),
+): PersistedRuntimeConfig {
+  if (!fileExists(configPath)) {
+    return { runtimeKind: "external-docker", topologyProfile: "full" };
+  }
+  try {
+    const raw = JSON.parse(readText(configPath)) as Record<string, unknown>;
+    const runtimeKind: RuntimeBackendKind =
+      raw.runtimeKind === "embedded-wsl2" ? "embedded-wsl2" : "external-docker";
+    const topologyProfile: StackTopologyProfile =
+      raw.topologyProfile === "company-lite" ? "company-lite" : "full";
+    return {
+      runtimeKind,
+      topologyProfile,
+      ...(typeof raw.engineInstallId === "string" && raw.engineInstallId.trim()
+        ? { engineInstallId: raw.engineInstallId.trim() }
+        : {}),
+      ...(typeof raw.updatedAt === "string" ? { updatedAt: raw.updatedAt } : {}),
+    };
+  } catch {
+    return { runtimeKind: "external-docker", topologyProfile: "full" };
+  }
+}
+
+export function wslExePath(): string {
+  const sysRoot = process.env.SystemRoot || "C:\\Windows";
+  return path.win32.join(sysRoot, "System32", "wsl.exe");
+}
+
+export function wslDockerInvocation(
+  dockerArgs: string[],
+  distroName = EMBEDDED_WSL_DISTRO_NAME,
+): { command: string; args: string[] } {
+  return {
+    command: wslExePath(),
+    args: [
+      "--distribution",
+      distroName,
+      "--user",
+      EMBEDDED_WSL_ENGINE_USER,
+      "--",
+      "/usr/bin/docker",
+      ...dockerArgs,
+    ],
+  };
+}
 
 /**
  * Compose project for the INSTALLED app. Deliberately not "deploy": compose
@@ -186,8 +256,11 @@ export function formatThroughput(bytesPerSec: number): string {
 }
 
 /** Leading `docker compose ...` arguments shared by every action. */
-export function composeBase(paths: StackPaths): string[] {
-  return [
+export function composeBase(
+  paths: StackPaths,
+  profile: StackTopologyProfile = "full",
+): string[] {
+  const args = [
     "compose",
     "--project-name", COMPOSE_PROJECT,
     "--env-file", paths.envPath,
@@ -195,6 +268,10 @@ export function composeBase(paths: StackPaths): string[] {
     "-f", path.join(paths.deployDir, "docker-compose.yaml"),
     "-f", path.join(paths.deployDir, "docker-compose.installer.yaml"),
   ];
+  if (profile === "company-lite") {
+    args.push("-f", path.join(paths.deployDir, "docker-compose.company-lite.yaml"));
+  }
+  return args;
 }
 
 export type StackAction = "up" | "stop" | "down" | "purge";
@@ -209,10 +286,21 @@ export type StackAction = "up" | "stop" | "down" | "purge";
  *         uninstall: missions, vault and audit evidence survive a reinstall).
  * - purge remove containers, volumes, and the factory's own images.
  */
-export function stackCommands(action: StackAction, paths: StackPaths, tag: string): string[][] {
-  const base = composeBase(paths);
+export function stackCommands(
+  action: StackAction,
+  paths: StackPaths,
+  tag: string,
+  profile: StackTopologyProfile = "full",
+): string[][] {
+  const base = composeBase(paths, profile);
   switch (action) {
     case "up":
+      if (profile === "company-lite") {
+        return [
+          [...base, "up", "-d", "--no-build", "--remove-orphans"],
+          [...composeBase(paths, "full"), "stop", ...COMPANY_LITE_SLEEPING_SERVICES],
+        ];
+      }
       return [[...base, "up", "-d", "--no-build", "--remove-orphans"]];
     case "stop":
       return [[...base, "stop"]];
@@ -220,7 +308,7 @@ export function stackCommands(action: StackAction, paths: StackPaths, tag: strin
       return [[...base, "down", "--remove-orphans"]];
     case "purge":
       return [
-        [...base, "down", "--volumes", "--remove-orphans"],
+        [...composeBase(paths, "full"), "down", "--volumes", "--remove-orphans"],
         ...imagesToPull(tag).map((image) => ["image", "rm", "--force", image]),
         ...SANDBOX_IMAGES.map((image) => ["image", "rm", "--force", image.local]),
       ];
@@ -349,6 +437,9 @@ export function embeddedServerEnv(
   };
   // Same host folder the orchestrator delivers into (see configureBackend).
   if (backend.MISSION_OUTPUT_HOST_ROOT) env.MISSION_OUTPUT_ROOT = backend.MISSION_OUTPUT_HOST_ROOT;
+  if (backend.SANDBOX_WORKSPACE_HOST_ROOT) {
+    env.SANDBOX_WORKSPACE_HOST_ROOT = backend.SANDBOX_WORKSPACE_HOST_ROOT;
+  }
   for (const key of EMBEDDED_SERVER_SECRETS) {
     if (backend[key]) env[key] = backend[key];
   }

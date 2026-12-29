@@ -6,7 +6,12 @@ import { setupTray, type TrayController } from "./tray";
 import { setupUpdater } from "./updater"; // version IPC only — auto-update disabled
 import { installCrashHandlers, recordProcessIncident } from "./diagnostics";
 import { createEmbeddedServerController } from "./preview-auth";
-import { createBackendHealthController, HEALTH_POLL_MS } from "./backend-health";
+import {
+  createBackendHealthController,
+  HEALTH_POLL_MS,
+  resolveActiveRuntimeProvider,
+} from "./backend-health";
+import { acquireRuntimeLock, type RuntimeLockHandle } from "./runtime-provider";
 import {
   createMainWindow,
   createStatusWindowController,
@@ -43,6 +48,7 @@ const AUTOSTART_NAME = "com.holygrail.mission-control";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: TrayController | null = null;
+let runtimeLock: RuntimeLockHandle | null = null;
 let isQuitting = false;
 let activeAppUrl: string | null = null;
 
@@ -199,6 +205,13 @@ function showMainWindow(route?: string): void {
 // ── App lifecycle ───────────────────────────────────────────────────────────
 app.whenReady().then(async () => {
   if (!isE2E) {
+    const activeRuntime = resolveActiveRuntimeProvider();
+    runtimeLock = acquireRuntimeLock(app.getPath("userData"), activeRuntime.config.runtimeKind);
+    if (!runtimeLock.acquired) {
+      logLine(
+        `runtime lock conflict: ${runtimeLock.conflictBackend ?? "other"} already owns this installation`,
+      );
+    }
     tray = setupTray({
       showWindow: (route) => showMainWindow(route),
       showStatus: () => statusWindow.show(),
@@ -297,4 +310,5 @@ app.on("before-quit", () => {
   }
   embeddedServer.stop();
   tray?.destroy();
+  runtimeLock?.release();
 });

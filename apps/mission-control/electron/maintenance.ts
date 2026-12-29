@@ -18,10 +18,13 @@
 
 import { spawnSync } from "child_process";
 import fs from "fs";
+import path from "path";
 import {
   COMPOSE_PROJECT,
   imageTagForVersion,
+  readPersistedRuntimeConfigFile,
   stackCommands,
+  wslDockerInvocation,
   type StackAction,
 } from "./factory-stack";
 
@@ -86,10 +89,14 @@ export function describe(args: string[]): string {
 export function runMaintenance(
   args: MaintenanceArgs,
   log: (line: string) => void,
-  run: Runner = dockerRunner,
+  run?: Runner,
   fileExists: (p: string) => boolean = fs.existsSync,
 ): number {
-  const probe = run(["version", "--format", "{{.Server.Version}}"]);
+  const runtimeCfgPath = path.join(path.dirname(args.envPath), "runtime-config.json");
+  const runtimeCfg = readPersistedRuntimeConfigFile(runtimeCfgPath, fileExists);
+  const effectiveRun =
+    run ?? (runtimeCfg.runtimeKind === "embedded-wsl2" ? wslDockerRunner : dockerRunner);
+  const probe = effectiveRun(["version", "--format", "{{.Server.Version}}"]);
   if (probe.status !== 0) {
     log("Docker is not running or not installed: there is no factory stack to stop.");
     if (args.action === "purge") {
@@ -106,13 +113,17 @@ export function runMaintenance(
     return 0;
   }
 
-  const commands = stackCommands(args.action, { deployDir: args.deployDir, envPath: args.envPath },
-    imageTagForVersion(args.version));
+  const commands = stackCommands(
+    args.action,
+    { deployDir: args.deployDir, envPath: args.envPath },
+    imageTagForVersion(args.version),
+    runtimeCfg.topologyProfile,
+  );
   let failures = 0;
   commands.forEach((command, index) => {
     const label = `[${index + 1}/${commands.length}] ${describe(command)}`;
     log(`${label}...`);
-    const result = run(command);
+    const result = effectiveRun(command);
     const missingImage = command[0] === "image" && /No such image/i.test(result.output);
     if (result.status === 0 || missingImage) {
       log(`${label}: done`);
@@ -125,6 +136,19 @@ export function runMaintenance(
   return failures ? 3 : 0;
 }
 
+const wslDockerRunner: Runner = (args) => {
+  const timeout = args[0] === "version" ? 10_000 : 60_000;
+  const inv = wslDockerInvocation(args);
+  const result = spawnSync(inv.command, inv.args, {
+    encoding: "utf-8",
+    windowsHide: true,
+    timeout,
+  });
+  return {
+    status: result.error ? null : result.status,
+    output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(),
+  };
+};
 /* c8 ignore start -- process entry point */
 if (require.main === module) {
   try {

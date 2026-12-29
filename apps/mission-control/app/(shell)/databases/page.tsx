@@ -9,6 +9,7 @@ import { useConfirm } from "../../components/dialog-provider";
 import { KnowledgePacksPanel } from "./KnowledgePacksPanel";
 import { getGatewayHealth, getOperationsSummary, pruneAuditTables } from "../../lib/api-client";
 import { formatDateTime } from "../../lib/format";
+import { useNightshiftI18n } from "../../lib/i18n-slices/nightshift-runtime";
 import { useLastRefreshed } from "../../lib/use-last-refreshed";
 import type { GatewayHealth, OperationsSummary } from "../../lib/types";
 
@@ -134,6 +135,7 @@ function buildCards(summary: OperationsSummary | null, health: GatewayHealth | n
 }
 
 export default function DatabasesPage() {
+  const { tn } = useNightshiftI18n();
   const [summary, setSummary] = useState<OperationsSummary | null>(null);
   const [health, setHealth] = useState<GatewayHealth | null>(null);
   const [loading, setLoading] = useState(true);
@@ -234,6 +236,12 @@ export default function DatabasesPage() {
         title="Data Plane Status"
         description="Track the live readiness of the shared data systems used by the refinery control plane."
       />
+
+      {String(summary?.topology_mode ?? "") === "company-lite" && (
+        <SystemMessage tone="info" title={tn("databases.companyLiteTitle")}>
+          {tn("databases.companyLiteBody")}
+        </SystemMessage>
+      )}
 
       <Panel
         title="Health Overview"

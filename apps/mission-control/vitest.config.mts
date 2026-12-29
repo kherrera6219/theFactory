@@ -26,7 +26,7 @@ export default defineConfig({
         "app/lib/**/*.{ts,tsx}",
         "app/api/**/*.{ts,tsx}",
         "app/**/hooks/**/*.{ts,tsx}",
-        "electron/{security,env-generator,factory-stack,tls-certs,tray,updater,preview-auth,window-lifecycle,ipc-handlers,backend-health}.ts",
+        "electron/{security,env-generator,factory-stack,tls-certs,tray,updater,preview-auth,window-lifecycle,ipc-handlers,backend-health,runtime-provider,runtime-external-docker,runtime-embedded-wsl2}.ts",
       ],
       exclude: [
         "**/*.test.{ts,tsx}",

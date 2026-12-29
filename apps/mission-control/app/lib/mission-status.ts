@@ -16,6 +16,8 @@ export const SYSTEM_MISSION_IDS: ReadonlySet<string> = new Set([
   "system-knowledge-lake",
 ]);
 
+export const NIGHTSHIFT_SYSTEM_MISSION_PREFIX = "system-nightshift-";
+
 export const COMPLETION_BLOCKED_EVENT = "MISSION_COMPLETION_BLOCKED";
 
 const TERMINAL = new Set(["COMPLETE", "FAILED", "CANCELLED"]);
@@ -34,7 +36,8 @@ function asText(value: unknown): string {
 }
 
 export function isSystemMission(missionId: string | null | undefined): boolean {
-  return SYSTEM_MISSION_IDS.has(String(missionId ?? ""));
+  const cleaned = String(missionId ?? "");
+  return SYSTEM_MISSION_IDS.has(cleaned) || cleaned.startsWith(NIGHTSHIFT_SYSTEM_MISSION_PREFIX);
 }
 
 /** Drops the internal Knowledge Lake rows from a mission list. */

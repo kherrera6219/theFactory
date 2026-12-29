@@ -40,8 +40,10 @@ _PROJECT_LABEL = "com.docker.compose.project"
 # assumption the `deploy-` container-name prefix already encodes.
 _COMPOSE_PROJECT = "deploy"
 _OVERLAY_MARKER = "full-dedicated-agents"
+_COMPANY_LITE_MARKER = "company-lite"
 
 CONDENSED = "condensed"
+COMPANY_LITE = "company-lite"
 FULL_DEDICATED = "full-dedicated"
 NONE = "none"
 
@@ -111,6 +113,8 @@ def topology_from_config_files(config_files: list[str]) -> str:
         return NONE
     if any(_OVERLAY_MARKER in entry for entry in config_files):
         return FULL_DEDICATED
+    if any(_COMPANY_LITE_MARKER in entry for entry in config_files):
+        return COMPANY_LITE
     return CONDENSED
 
 
@@ -174,10 +178,10 @@ def check_mismatch(requested: str, running: str) -> str | None:
             "running stack first with `python scripts/force_stop.py`."
         )
     return (
-        "A condensed stack is currently running, but a FULL-DEDICATED start was "
+        f"A {running} stack is currently running, but a {requested.upper()} start was "
         "requested.\n"
-        "Stop the running stack first with `python scripts/force_stop.py`, then "
-        "start the topology you want."
+        "Use `python scripts/manage_topology.py --mode "
+        f"{requested}`, or stop the running stack first with `python scripts/force_stop.py`."
     )
 
 
@@ -185,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--requested",
-        choices=[CONDENSED, FULL_DEDICATED],
+        choices=[CONDENSED, COMPANY_LITE, FULL_DEDICATED],
         help="Topology about to be started. Omit to only report what is running.",
     )
     parser.add_argument(
@@ -201,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     if running == FULL_DEDICATED:
         print("  up:   make up-full-dedicated")
         print("  down: make down-full-dedicated       (add -wipe to delete volumes)")
+    elif running == COMPANY_LITE:
+        print("  up:   make up-company-lite")
+        print("  down: make down-company-lite         (add -wipe to delete volumes)")
     elif running == CONDENSED:
         print("  up:   make up-condensed")
         print("  down: make down-condensed            (add -wipe to delete volumes)")

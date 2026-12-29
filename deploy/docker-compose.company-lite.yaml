@@ -1,0 +1,46 @@
+# docker-compose.company-lite.yaml — Opt-in lean local workstation overlay
+#
+# Runs PostgreSQL + PgBouncer + Redis + Qdrant + local filesystem artifact
+# fallback while sleeping Milvus, Neo4j, and SeaweedFS (object-store) —
+# saving ~2.5-2.8 GB of physical WSL2/Linux RAM and ~2.1 GB of image downloads.
+#
+# Keeps deploy/docker-compose.yaml 100% untouched so all 6 data stores remain
+# always-on by default and test_compose_hardening.py stays green.
+#
+# Usage:
+#   docker compose --env-file .env \
+#     -f deploy/docker-compose.yaml -f deploy/docker-compose.company-lite.yaml up -d
+
+services:
+  milvus:
+    profiles: ["full-6db-stores"]
+
+  neo4j:
+    profiles: ["full-6db-stores"]
+
+  object-store:
+    profiles: ["full-6db-stores"]
+
+  postgres:
+    mem_limit: ${COMPANY_LITE_POSTGRES_MEM_LIMIT:-2g}
+    mem_reservation: 512m
+
+  redis:
+    mem_limit: ${COMPANY_LITE_REDIS_MEM_LIMIT:-1g}
+
+  jaeger:
+    command:
+      - "--collector.otlp.http.host-port=0.0.0.0:4318"
+      - "--collector.otlp.grpc.host-port=0.0.0.0:4317"
+      - "--memory.max-traces=1000"
+    mem_limit: 256m
+
+  orchestrator:
+    environment:
+      TOPOLOGY_MODE: "company-lite"
+      MILVUS_ENABLED: "false"
+      NEO4J_ENABLED: "false"
+      OBJECT_STORAGE_ENABLED: "false"
+      OBJECT_STORAGE_LOCAL_FALLBACK_ENABLED: "true"
+      DB_POOL_MIN_SIZE: "1"
+      DB_POOL_MAX_SIZE: "6"

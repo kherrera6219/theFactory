@@ -6,6 +6,9 @@ import { app, dialog } from "electron";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from "fs";
 import path from "path";
 
+import { readPersistedRuntimeConfigFile } from "./factory-stack";
+import type { RuntimeProbeState } from "./runtime-provider";
+
 // %LOCALAPPDATA%\theFactory\Diagnostics on Windows (app.getPath("userData")
 // resolves under %APPDATA%/%LOCALAPPDATA% per Electron platform conventions).
 function diagnosticsDir(): string {
@@ -25,6 +28,8 @@ function sanitizedEnvNames(): string[] {
 }
 
 function baseDiagnostics(): Record<string, unknown> {
+  const userData = app.getPath("userData");
+  const runtimeCfg = readPersistedRuntimeConfigFile(path.join(userData, "runtime-config.json"));
   return {
     generated_at: new Date().toISOString(),
     app_version: app.getVersion(),
@@ -33,10 +38,41 @@ function baseDiagnostics(): Record<string, unknown> {
     node_version: process.versions.node,
     platform: process.platform,
     arch: process.arch,
+    runtime_backend: runtimeCfg.runtimeKind,
+    topology_profile: runtimeCfg.topologyProfile,
     // Names only — never values.
     redacted_secret_env_names: sanitizedEnvNames(),
     uploads_disabled: true,
   };
+}
+
+export function classifyRuntimeFailure(state: RuntimeProbeState, rawOutput = ""): {
+  category: string;
+  recoverable: boolean;
+} {
+  const lower = rawOutput.toLowerCase();
+  if (lower.includes("no space left") || lower.includes("disk full")) {
+    return { category: "disk_exhaustion", recoverable: true };
+  }
+  if (lower.includes("port is already allocated") || lower.includes("address already in use")) {
+    return { category: "port_conflict", recoverable: true };
+  }
+  if (lower.includes("manifest unknown") || lower.includes("digest mismatch")) {
+    return { category: "image_mismatch", recoverable: true };
+  }
+  const byState: Record<RuntimeProbeState, { category: string; recoverable: boolean }> = {
+    ready: { category: "none", recoverable: true },
+    "daemon-stopped": { category: "daemon_failure", recoverable: true },
+    "cli-missing": { category: "missing_docker_cli", recoverable: true },
+    "wsl-missing": { category: "missing_wsl", recoverable: true },
+    "virtualization-disabled": { category: "virtualization_disabled", recoverable: false },
+    "policy-denied": { category: "policy_denial", recoverable: false },
+    "distro-missing": { category: "unprovisioned_engine", recoverable: true },
+    "distro-ownership-mismatch": { category: "ownership_conflict", recoverable: false },
+    "port-conflict": { category: "port_conflict", recoverable: true },
+    "disk-exhausted": { category: "disk_exhaustion", recoverable: true },
+  };
+  return byState[state] ?? { category: "unhealthy_services", recoverable: true };
 }
 
 function atomicWriteJson(filePath: string, obj: unknown): void {

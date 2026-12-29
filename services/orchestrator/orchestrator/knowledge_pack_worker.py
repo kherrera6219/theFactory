@@ -498,6 +498,58 @@ def _execute_vector_mirror_job(
         _record_job_failure(store, job, exc, max_retries=max_retries, stats=stats, embedding_cache_key=cache.format_key(cache_key))
 
 
+def _is_disabled_mirror_target(
+    target: str, settings: Any, qdrant_fn: Any, milvus_fn: Any, neo4j_fn: Any
+) -> bool:
+    if settings is None:
+        return False
+    checks = {"milvus": (milvus_fn, "milvus_enabled"), "neo4j": (neo4j_fn, "neo4j_enabled"), "qdrant": (qdrant_fn, "qdrant_enabled")}
+    entry = checks.get(target)
+    return bool(entry is not None and entry[0] is None and not getattr(settings, entry[1], True))
+
+
+def _dispatch_doc_mirror_job(
+    store: KnowledgePackStore,
+    job: dict[str, Any],
+    target: str,
+    *,
+    settings: Any,
+    cache: EmbeddingReuseCache,
+    provider: str,
+    model: str,
+    embed_fn: Any,
+    qdrant_upsert: Any,
+    milvus_upsert: Any,
+    neo4j_upsert: Any,
+    max_retries: int,
+    stats: dict[str, int],
+) -> None:
+    job_id, doc_vid = str(job["job_id"]), job.get("doc_version_id")
+    if not doc_vid:
+        store.update_job_state(job_id, state="disabled", error_class="missing_doc_version")
+        stats["skipped"] += 1
+        return
+    doc = store.get_document_version(str(doc_vid))
+    if not doc or doc.get("revoked"):
+        store.update_job_state(job_id, state="disabled", error_class="revoked_or_missing")
+        stats["skipped"] += 1
+        return
+    if target == "neo4j":
+        def _run_neo4j(d: dict[str, Any] = doc) -> bool:
+            return bool(neo4j_upsert(d)) if neo4j_upsert is not None else _default_neo4j_upsert(settings, d)
+
+        _execute_simple_mirror_job(
+            store, job, fn=_run_neo4j, verified_digest=str(doc["normalized_sha256"]), max_retries=max_retries, stats=stats,
+        )
+    elif target in {"qdrant", "milvus"}:
+        _execute_vector_mirror_job(
+            store, job, doc, target, settings=settings, cache=cache, provider=provider, model=model,
+            embed_fn=embed_fn, qdrant_upsert=qdrant_upsert, milvus_upsert=milvus_upsert, max_retries=max_retries, stats=stats,
+        )
+    else:
+        stats["skipped"] += 1
+
+
 def process_pending_jobs(
     store: KnowledgePackStore,
     *,
@@ -532,65 +584,24 @@ def process_pending_jobs(
         "embedding_cache_hits": 0,
     }
     for job in candidates:
-        stats["processed"] += 1
-        job_id = str(job["job_id"])
         target = str(job.get("target_store") or "")
-        doc_vid = job.get("doc_version_id")
+        if _is_disabled_mirror_target(target, settings, qdrant_upsert, milvus_upsert, neo4j_upsert):
+            stats["skipped"] += 1
+            continue
+        stats["processed"] += 1
         if target == "sigma":
-
             def _run_sigma(j: dict[str, Any] = job) -> bool:
-                return sigma_notify(j) if sigma_notify is not None else _default_sigma_notify(settings, j)
+                return bool(sigma_notify(j)) if sigma_notify is not None else _default_sigma_notify(settings, j)
 
             _execute_simple_mirror_job(
-                store,
-                job,
-                fn=_run_sigma,
-                verified_digest=None,
-                max_retries=max_retries,
-                stats=stats,
+                store, job, fn=_run_sigma, verified_digest=None, max_retries=max_retries, stats=stats,
             )
             continue
-        if not doc_vid:
-            store.update_job_state(job_id, state="disabled", error_class="missing_doc_version")
-            stats["skipped"] += 1
-            continue
-        doc = store.get_document_version(str(doc_vid))
-        if not doc or doc.get("revoked"):
-            store.update_job_state(job_id, state="disabled", error_class="revoked_or_missing")
-            stats["skipped"] += 1
-            continue
-        if target == "neo4j":
-
-            def _run_neo4j(d: dict[str, Any] = doc) -> bool:
-                return neo4j_upsert(d) if neo4j_upsert is not None else _default_neo4j_upsert(settings, d)
-
-            _execute_simple_mirror_job(
-                store,
-                job,
-                fn=_run_neo4j,
-                verified_digest=str(doc["normalized_sha256"]),
-                max_retries=max_retries,
-                stats=stats,
-            )
-            continue
-        if target in {"qdrant", "milvus"}:
-            _execute_vector_mirror_job(
-                store,
-                job,
-                doc,
-                target,
-                settings=settings,
-                cache=cache,
-                provider=provider,
-                model=model,
-                embed_fn=embed_fn,
-                qdrant_upsert=qdrant_upsert,
-                milvus_upsert=milvus_upsert,
-                max_retries=max_retries,
-                stats=stats,
-            )
-            continue
-        stats["skipped"] += 1
+        _dispatch_doc_mirror_job(
+            store, job, target, settings=settings, cache=cache, provider=provider, model=model,
+            embed_fn=embed_fn, qdrant_upsert=qdrant_upsert, milvus_upsert=milvus_upsert,
+            neo4j_upsert=neo4j_upsert, max_retries=max_retries, stats=stats,
+        )
     return stats
 
 

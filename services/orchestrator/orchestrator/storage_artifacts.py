@@ -338,6 +338,37 @@ def upsert_build_artifact(
                 "object storage offload failed for %s/%s: %s — storing inline",
                 mission_id, artifact_id, exc,
             )
+    elif (
+        artifact_text
+        and len(artifact_text.encode("utf-8")) > threshold
+    ):
+        from .local_artifact_store import local_fallback_active, put_local_object
+
+        if local_fallback_active(settings):
+            try:
+                prefix = settings.object_storage_prefix.strip("/")
+                key = f"{prefix}/{mission_id}/artifacts/{artifact_id}.txt"
+                local_res = put_local_object(
+                    settings,
+                    key=key,
+                    body=artifact_text.encode("utf-8"),
+                    content_type="text/plain; charset=utf-8",
+                    metadata={
+                        "mission-id": mission_id,
+                        "artifact-id": artifact_id,
+                        "artifact-type": artifact_type,
+                        "created-at": created_at,
+                    },
+                )
+                storage_backend = "local_fs"
+                storage_ref = str(local_res["key"])
+                digest_sha256 = digest_sha256 or str(local_res["content_sha256"])
+                artifact_text = None
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "local fallback offload failed for %s/%s: %s — storing inline",
+                    mission_id, artifact_id, exc,
+                )
 
     with get_connection() as conn:
         with conn.cursor() as cur:

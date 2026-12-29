@@ -85,6 +85,7 @@ def initialize_app_state(
         ("agent_heartbeat_task", None),
         ("protocol_bus_consumer_task", None),
         ("protocol_bus_consumer", None),
+        ("nightshift_scheduler_task", None),
         ("lifecycle_recovery_task", None),
         ("lifecycle_tasks", {}),
         ("lifecycle_recovery_bootstrapped", False),
@@ -859,6 +860,7 @@ async def shutdown_app_tasks(app: FastAPI) -> None:
             "knowledge_pack_worker_task",
             "stale_consumer_reap_task",
             "protocol_bus_consumer_task",
+            "nightshift_scheduler_task",
         ):
             task = getattr(app.state, task_attr, None)
             if task is not None:

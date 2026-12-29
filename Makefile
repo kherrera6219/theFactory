@@ -19,7 +19,7 @@ sandbox-browser:
 topology:
 	@python scripts/compose_topology.py
 
-.PHONY: check-env up down down-wipe up-full-dedicated down-full-dedicated down-full-dedicated-wipe up-condensed down-condensed down-condensed-wipe validate lint test test-ui test-ui-e2e test-fast test-live-extended eval-ai demo audit phase13-smoke promotion-gate release-evidence-verify qualification-summary dora-metrics compose-validate sweep openapi predeploy backup backup-verify dr dr-ps1 perf reliability langgraph-recovery dedicated-canary dedicated-canary-trend oidc-matrix langgraph-v2-prototype monitor-up monitor-down monitor-down-wipe agent-keys tls-certs prune-audit
+.PHONY: check-env up down down-wipe up-full-dedicated down-full-dedicated down-full-dedicated-wipe up-condensed down-condensed down-condensed-wipe up-company-lite down-company-lite down-company-lite-wipe validate lint test test-ui test-ui-e2e test-fast test-live-extended eval-ai demo audit phase13-smoke promotion-gate release-evidence-verify qualification-summary dora-metrics compose-validate sweep openapi predeploy backup backup-verify dr dr-ps1 perf reliability langgraph-recovery dedicated-canary dedicated-canary-trend oidc-matrix langgraph-v2-prototype monitor-up monitor-down monitor-down-wipe agent-keys tls-certs prune-audit
 # validate: full pre-merge gate — lint + schema check + pytest + UI lint/test
 
 up: check-env tls-certs sandbox-images
@@ -69,6 +69,17 @@ down-condensed:
 down-condensed-wipe:
 	@echo "WARNING: removing ALL named volumes — mission database, knowledge stores, and the operator vault."
 	docker compose --env-file .env -f deploy/docker-compose.yaml down -v
+
+up-company-lite: check-env tls-certs sandbox-images
+	docker compose --env-file .env -f deploy/docker-compose.yaml -f deploy/docker-compose.company-lite.yaml up -d --build --remove-orphans
+	docker compose --env-file .env -f deploy/docker-compose.yaml stop milvus neo4j object-store
+
+down-company-lite:
+	docker compose --env-file .env -f deploy/docker-compose.yaml -f deploy/docker-compose.company-lite.yaml down
+
+down-company-lite-wipe:
+	@echo "WARNING: removing ALL named volumes — mission database, knowledge stores, and the operator vault."
+	docker compose --env-file .env -f deploy/docker-compose.yaml -f deploy/docker-compose.company-lite.yaml down -v
 
 monitor-up:
 	docker compose -f deploy/docker-compose.monitoring.yaml up -d

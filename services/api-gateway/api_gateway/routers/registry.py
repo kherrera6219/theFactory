@@ -15,6 +15,7 @@ from .epics import build_epics_router
 from .knowledge_postmortem import build_knowledge_postmortem_router
 from .mission_mutations import build_mission_mutations_router
 from .missions import build_missions_router
+from .nightshift import build_nightshift_router
 from .operations import build_operations_router
 from .sprints import build_sprints_router
 from .system import build_system_router
@@ -59,3 +60,4 @@ def register_gateway_routers(
     app.include_router(build_sprints_router())
     app.include_router(build_epics_router())
     app.include_router(build_workflows_router())
+    app.include_router(build_nightshift_router())

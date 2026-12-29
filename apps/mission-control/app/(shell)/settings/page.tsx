@@ -30,6 +30,7 @@ import {
 } from "./model-options";
 import { KnowledgeEmbeddingsPanel } from "./components/KnowledgeEmbeddingsPanel";
 import { PrimaryProviderPanel } from "./components/PrimaryProviderPanel";
+import { RuntimeEnginePanel } from "./components/RuntimeEnginePanel";
 import { SystemMaintenancePanel } from "./components/SystemMaintenancePanel";
 import { VaultSlotsPanel } from "./components/VaultSlotsPanel";
 import {
@@ -504,6 +505,8 @@ export default function SettingsPage() {
           dedicated per-language containers use the <code>full-dedicated-agents</code> compose profile.
         </p>
       </Panel>
+
+      <RuntimeEnginePanel runtimeSummary={runtimeSummary} />
 
       <VaultSlotsPanel
         title={SECTION(2, "API Key Vault Slots")}

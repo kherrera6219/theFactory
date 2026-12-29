@@ -9,9 +9,11 @@ import { Panel } from "../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { listOperationsAlerts, updateAlertState } from "../../lib/api-client";
 import { formatDateTime } from "../../lib/format";
+import { useNightshiftI18n } from "../../lib/i18n-slices/nightshift-runtime";
 import { shortMissionId } from "../../lib/mission-status";
 import { operatorRecoveryMessage } from "../../lib/operator-auth-error";
 import type { AlertRecord, OperationsAlertRecord } from "../../lib/types";
+import { DecisionInboxPanel } from "./DecisionInboxPanel";
 
 function mapAlertRecord(record: OperationsAlertRecord): AlertRecord {
   return {
@@ -37,6 +39,9 @@ function nextAlertState(current: AlertRecord["state"]): AlertRecord["state"] {
 }
 
 export default function AlertsPage() {
+  const { tn } = useNightshiftI18n();
+  const [activeTab, setActiveTab] = useState<"incidents" | "decision-inbox">("incidents");
+  const [pendingDecisionsCount, setPendingDecisionsCount] = useState<number>(0);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -117,9 +122,35 @@ export default function AlertsPage() {
         eyebrow="Alerts"
         title="Incident and Alert Center"
         description="Review current operational alerts, acknowledge ownership, and guide remediation actions."
+        actions={
+          <div className="filter-tabs" role="tablist" aria-label="Alert center views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "incidents"}
+              className={activeTab === "incidents" ? "active" : ""}
+              onClick={() => setActiveTab("incidents")}
+            >
+              {tn("alerts.tabIncidents")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "decision-inbox"}
+              className={activeTab === "decision-inbox" ? "active" : ""}
+              onClick={() => setActiveTab("decision-inbox")}
+            >
+              {tn("alerts.tabDecisionInbox", { count: pendingDecisionsCount })}
+            </button>
+          </div>
+        }
       />
 
-      <Panel title="Alert Summary">
+      {activeTab === "decision-inbox" ? (
+        <DecisionInboxPanel onPendingCountChange={setPendingDecisionsCount} />
+      ) : (
+        <>
+          <Panel title="Alert Summary">
         {loading && <p className="muted">Collecting live alert signals...</p>}
         {error && (
           <SystemMessage
@@ -219,6 +250,8 @@ export default function AlertsPage() {
           ))}
         </ul>
       </Panel>
+        </>
+      )}
     </div>
   );
 }

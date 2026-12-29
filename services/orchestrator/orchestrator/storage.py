@@ -98,6 +98,19 @@ from .storage_missions import (
     update_mission_metadata,
     upsert_mission,
 )
+from .storage_nightshift import (
+    create_nightshift_run_with_budget_lock,
+    default_nightshift_policy,
+    finalize_nightshift_run,
+    get_nightshift_global_digest,
+    get_nightshift_policy,
+    get_nightshift_proposal,
+    insert_nightshift_proposal,
+    list_due_nightshift_policies,
+    list_nightshift_proposals,
+    update_nightshift_proposal_decision,
+    upsert_nightshift_policy,
+)
 from .storage_pods import (
     PROVISIONAL_ASSIGNED_BY,
     get_pod_assignment,
@@ -224,6 +237,18 @@ __all__ = [
     "upsert_workflow_recording",
     "fetch_workflow_recording",
     "list_workflow_recordings",
+    # nightshift & decision inbox
+    "default_nightshift_policy",
+    "get_nightshift_policy",
+    "upsert_nightshift_policy",
+    "list_due_nightshift_policies",
+    "create_nightshift_run_with_budget_lock",
+    "finalize_nightshift_run",
+    "insert_nightshift_proposal",
+    "get_nightshift_proposal",
+    "list_nightshift_proposals",
+    "update_nightshift_proposal_decision",
+    "get_nightshift_global_digest",
     # logicnodes
     "upsert_logicnode",
     "upsert_logicnodes_batch",
