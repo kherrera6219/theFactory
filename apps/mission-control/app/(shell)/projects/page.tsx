@@ -24,7 +24,13 @@ import {
   type ProjectVersionRestoreResponse,
 } from "../../lib/project-decisions";
 import { TEMPLATE_CATALOG } from "../../lib/template-catalog";
+import { useSprintTranslation } from "../../lib/i18n-slices/sprints";
 import type { OperationsAuditEventRecord, OperationsProjectRecord } from "../../lib/types";
+import { MergeQueuePanel } from "./components/MergeQueuePanel";
+import { ProjectRepoBindingCard } from "./components/ProjectRepoBindingCard";
+import { SprintBoardView } from "./components/SprintBoardView";
+
+type ProjectsViewTab = "overview" | "sprints" | "mergeQueue" | "repoBinding";
 
 function projectStatusTone(status: string): "healthy" | "warning" | "critical" | "info" {
   const upper = status.toUpperCase();
@@ -36,6 +42,8 @@ function projectStatusTone(status: string): "healthy" | "warning" | "critical" |
 
 export default function ProjectsPage() {
   const { t } = useLocale();
+  const { ts } = useSprintTranslation();
+  const [activeTab, setActiveTab] = useState<ProjectsViewTab>("overview");
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [auditEvents, setAuditEvents] = useState<OperationsAuditEventRecord[]>([]);
@@ -275,6 +283,72 @@ export default function ProjectsPage() {
         )}
       </Panel>
 
+      <div
+        className="projects-tab-bar"
+        role="tablist"
+        aria-label="Project engineering views"
+      >
+        {(
+          [
+            ["overview", ts("projects.tab.overview")],
+            ["sprints", ts("projects.tab.sprints")],
+            ["mergeQueue", ts("projects.tab.mergeQueue")],
+            ["repoBinding", ts("projects.tab.repoBinding")],
+          ] as const
+        ).map(([tabKey, label]) => (
+          <button
+            key={tabKey}
+            id={`projects-tab-${tabKey}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tabKey}
+            aria-controls={`projects-tabpanel-${tabKey}`}
+            className={activeTab === tabKey ? "primary-button" : "secondary-button"}
+            onClick={() => setActiveTab(tabKey)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "sprints" && (
+        <div
+          id="projects-tabpanel-sprints"
+          role="tabpanel"
+          aria-labelledby="projects-tab-sprints"
+          className="projects-full-span"
+        >
+          <SprintBoardView
+            projectId={selectedProjectId}
+            onOpenMergeQueue={() => setActiveTab("mergeQueue")}
+          />
+        </div>
+      )}
+
+      {activeTab === "mergeQueue" && (
+        <div
+          id="projects-tabpanel-mergeQueue"
+          role="tabpanel"
+          aria-labelledby="projects-tab-mergeQueue"
+          className="projects-full-span"
+        >
+          <MergeQueuePanel projectId={selectedProjectId} />
+        </div>
+      )}
+
+      {activeTab === "repoBinding" && (
+        <div
+          id="projects-tabpanel-repoBinding"
+          role="tabpanel"
+          aria-labelledby="projects-tab-repoBinding"
+          className="projects-full-span"
+        >
+          <ProjectRepoBindingCard projectId={selectedProjectId} />
+        </div>
+      )}
+
+      {activeTab === "overview" && (
+        <>
       <Panel
         title={selectedProject ? `Audit Timeline: ${selectedProject.project_name ?? selectedProject.project_id}` : "Audit Timeline"}
       >
@@ -543,6 +617,8 @@ export default function ProjectsPage() {
           ))}
         </ul>
       </Panel>
+        </>
+      )}
     </div>
   );
 }

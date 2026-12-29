@@ -10,6 +10,7 @@ import { OutputHeader } from "./OutputHeader";
 function makeMission(overrides: Partial<MissionRecord> = {}): MissionRecord {
   return {
     mission_id: "mission-out-001",
+    project_id: "project-invoice",
     prompt: "Build invoice CLI",
     state: "COMPLETE",
     created_at: "2026-12-26T00:00:00.000Z",
@@ -40,6 +41,7 @@ describe("OutputHeader", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await act(async () => {
       root.unmount();
     });
@@ -77,6 +79,7 @@ describe("OutputHeader", () => {
     expect(container.textContent).toContain("Download ZIP");
     expect(container.textContent).toContain("Download .patch");
     expect(container.textContent).toContain("Download SBOM");
+    expect(container.textContent).toContain("Push Local Branch");
 
     const acceptBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Accept Code"),
@@ -103,6 +106,80 @@ describe("OutputHeader", () => {
     expect(onTogglePreview).toHaveBeenCalledTimes(1);
     expect(onOpenFolder).toHaveBeenCalledTimes(1);
     expect(onCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens PushLocalBranchModal, submits verified factory/* branch push, handles errors, and closes on Escape", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            branch_name: "factory/mission-out-001",
+            pushed_commit: "abcdef1234567890",
+            base_branch: "main",
+            review_commands: ["git diff main..factory/mission-out-001"],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Completion gate blocked" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    await act(async () => {
+      root.render(
+        <OutputHeader
+          missionId="mission-out-001"
+          mission={makeMission()}
+          generatedCodeArtifact={makeArtifact()}
+          onCopy={vi.fn()}
+          copied={false}
+          accepted={false}
+          accepting={false}
+          onAccept={vi.fn()}
+        />,
+      );
+    });
+
+    const pushBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Push Local Branch"),
+    );
+    expect(pushBtn).toBeDefined();
+
+    await act(async () => {
+      pushBtn?.click();
+    });
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    const input = container.querySelector<HTMLInputElement>("#push-factory-branch-input");
+    expect(input?.value).toBe("factory/mission-out-001");
+
+    const forceChk = container.querySelector<HTMLInputElement>("#push-factory-force-chk");
+    await act(async () => {
+      forceChk?.click();
+    });
+
+    const form = container.querySelector("form");
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("factory/mission-out-001");
+    expect(container.textContent).toContain("git diff main..factory/mission-out-001");
+
+    // Second submit triggers error alert branch
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain("Completion gate blocked");
+
+    // Escape closes modal
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("disables Accept Code for blocked missions and renders accepted/loading/active states", async () => {

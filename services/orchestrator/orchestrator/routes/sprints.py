@@ -1,0 +1,505 @@
+"""FastAPI routes for Pillar 1 local Git branch push and Pillar 2 Sprint Board & Merge Queue."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_sprints
+from ..auth import AuthContext, enforce_mission_tenant_access
+from ..workspace_binding_api import bind_or_sync_local_mirror_sync, push_verified_mission_branch
+from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+
+router = APIRouter()
+
+_SAFE_ROUTE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def _validate_id(raw: str, label: str) -> str:
+    cleaned = str(raw or "").strip()
+    if not _SAFE_ROUTE_ID_RE.fullmatch(cleaned) or ".." in cleaned:
+        raise HTTPException(status_code=400, detail=f"invalid {label}")
+    return cleaned
+
+
+def _enforce_record_tenant(settings: Any, auth: AuthContext, record_tenant: Any) -> None:
+    if not getattr(settings, "tenant_isolation_enabled", False):
+        return
+    if "admin" in auth.roles and not auth.tenant_id:
+        return
+    rec_t = str(record_tenant or "").strip()
+    if not auth.tenant_id or (rec_t and rec_t != auth.tenant_id):
+        raise HTTPException(status_code=403, detail="cross-tenant project access denied")
+
+
+def _require_sprints_enabled(settings: Any) -> None:
+    if not bool(getattr(settings, "sprint_board_enabled", False)):
+        raise HTTPException(
+            status_code=409,
+            detail="Sprint Board is disabled (set SPRINT_BOARD_ENABLED=true to activate).",
+        )
+
+
+def _require_merge_queue_enabled(settings: Any) -> None:
+    if not bool(getattr(settings, "merge_queue_enabled", False)):
+        raise HTTPException(
+            status_code=409,
+            detail="Merge Queue is disabled (set MERGE_QUEUE_ENABLED=true to activate).",
+        )
+
+
+class RepoBindingUpsertBody(BaseModel):
+    binding_id: str | None = Field(default=None, max_length=120)
+    mirror_rel_path: str = Field(min_length=3, max_length=140)
+    display_path: str = Field(default="", max_length=260)
+    display_name: str | None = Field(default=None, max_length=160)
+    default_branch: str = Field(default="main", max_length=120)
+    dirty_tree_detected: bool = False
+    subdirectory: str = Field(default="/", max_length=250)
+
+
+class PushLocalBranchBody(BaseModel):
+    branch_name: str | None = Field(default=None, max_length=140)
+    force_update: bool = False
+
+
+class SprintCreateBody(BaseModel):
+    title: str = Field(min_length=1, max_length=240)
+    epic_prompt: str = Field(default="", max_length=10000)
+    tickets: list[dict[str, Any]] | None = None
+    default_language: str = Field(default="python", max_length=64)
+    base_branch: str = Field(default="main", max_length=120)
+    base_commit: str | None = Field(default=None, max_length=120)
+    budget_cap_usd: float | None = Field(default=None, gt=0)
+    auto_enqueue_merge: bool = False
+    build_tier: str = Field(default="full_v1", max_length=64)
+
+
+class SprintApproveSowBody(BaseModel):
+    unpriced_ack: bool = False
+    dispatch_wave: bool = True
+
+
+class SprintItemPatchBody(BaseModel):
+    column_state: str = Field(min_length=1, max_length=64)
+    approval_receipt: dict[str, Any] | None = None
+    blocker_reason: str | None = Field(default=None, max_length=500)
+    clear_blocker: bool = False
+
+
+class MergeQueueEnqueueBody(BaseModel):
+    mission_id: str = Field(min_length=1, max_length=128)
+    sprint_id: str | None = Field(default=None, max_length=128)
+    sprint_item_id: str | None = Field(default=None, max_length=128)
+    target_branch: str | None = Field(default=None, max_length=140)
+    approval_receipt: dict[str, Any] | None = None
+    process_now: bool = False
+
+
+@router.get("/internal/projects/{project_id}/repo-binding")
+async def get_project_repo_binding(
+    request: Request,
+    project_id: str,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    """Return the active local Git mirror binding for *project_id*."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    binding = await asyncio.to_thread(
+        storage_sprints.fetch_project_repo_binding, request.app.state.settings, safe_pid
+    )
+    if binding is not None:
+        _enforce_record_tenant(request.app.state.settings, auth, binding.get("tenant_id"))
+    return {"project_id": safe_pid, "bound": binding is not None, "binding": binding}
+
+
+@router.post("/internal/projects/{project_id}/repo-binding")
+async def upsert_project_repo_binding_route(
+    request: Request,
+    project_id: str,
+    payload: RepoBindingUpsertBody,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Bind or update a local Git mirror for *project_id* and run delta indexing."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    body = {**payload.model_dump(), "project_id": safe_pid}
+    return await asyncio.to_thread(
+        bind_or_sync_local_mirror_sync,
+        body,
+        settings=request.app.state.settings,
+        tenant_id=auth.tenant_id,
+    )
+
+
+@router.post("/internal/projects/{project_id}/repo-binding/sync")
+async def sync_project_repo_binding_route(
+    request: Request,
+    project_id: str,
+    payload: dict[str, Any] | None = None,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Incrementally delta-sync a project's bound local Git mirror."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    existing = await asyncio.to_thread(
+        storage_sprints.fetch_project_repo_binding, request.app.state.settings, safe_pid
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail="project has no bound local Git repository")
+    _enforce_record_tenant(request.app.state.settings, auth, existing.get("tenant_id"))
+    merged = {
+        "project_id": safe_pid,
+        "binding_id": existing["binding_id"],
+        "mirror_rel_path": existing["mirror_rel_path"],
+        "display_path": existing["display_path"],
+        "default_branch": existing["default_branch"],
+        **(payload or {}),
+    }
+    return await asyncio.to_thread(
+        bind_or_sync_local_mirror_sync,
+        merged,
+        settings=request.app.state.settings,
+        tenant_id=auth.tenant_id,
+    )
+
+
+@router.post("/missions/{mission_id}/push-local-branch")
+async def push_mission_local_branch_route(
+    request: Request,
+    mission_id: str,
+    payload: PushLocalBranchBody | None = None,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Verify completion gates and push `factory/<slug>` into the bound local Git mirror."""
+    import orchestrator.main as _main
+
+    safe_mid = _validate_id(mission_id, "mission_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    mission = await _main._fetch_existing_mission(app, safe_mid)
+    enforce_mission_tenant_access(app.state.settings, auth, mission.metadata)
+    req = payload or PushLocalBranchBody()
+    actor = str(auth.operator_id or "operator").strip() or "operator"
+    return await push_verified_mission_branch(
+        app=app,
+        settings=app.state.settings,
+        mission=mission,
+        branch_name=req.branch_name,
+        force_update=req.force_update,
+        actor_id=actor,
+    )
+
+
+@router.get("/internal/projects/{project_id}/sprints")
+async def list_project_sprints_route(
+    request: Request,
+    project_id: str,
+    status: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> list[dict[str, Any]]:
+    """List multi-mission Sprints for *project_id*."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    return await asyncio.to_thread(
+        storage_sprints.list_project_sprints,
+        request.app.state.settings,
+        safe_pid,
+        status=status,
+        limit=limit,
+    )
+
+
+@router.post("/internal/projects/{project_id}/sprints")
+async def create_project_sprint_route(
+    request: Request,
+    project_id: str,
+    payload: SprintCreateBody,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Decompose an Epic/Backlog via CEO + PM into a wave-scheduled, SOW-quoted Sprint."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_sprints_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    try:
+        return await asyncio.to_thread(
+            sprint_planner.plan_and_quote_sprint,
+            settings,
+            project_id=safe_pid,
+            title=payload.title,
+            epic_prompt=payload.epic_prompt,
+            raw_tickets=payload.tickets,
+            default_language=payload.default_language,
+            base_branch=payload.base_branch,
+            base_commit=payload.base_commit,
+            budget_cap_usd=payload.budget_cap_usd,
+            auto_enqueue_merge=payload.auto_enqueue_merge,
+            build_tier=payload.build_tier,
+            tenant_id=auth.tenant_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/internal/projects/{project_id}/sprints/{sprint_id}")
+async def get_project_sprint_board_route(
+    request: Request,
+    project_id: str,
+    sprint_id: str,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
+) -> dict[str, Any]:
+    """Return full 6-column Sprint Board state reconciled with live child missions."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    safe_sid = _validate_id(sprint_id, "sprint_id")
+    await _main._ensure_db_ready(request.app)
+    try:
+        board = await asyncio.to_thread(
+            sprint_dispatcher.reconcile_sprint_board_state,
+            request.app.state.settings,
+            project_id=safe_pid,
+            sprint_id=safe_sid,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _enforce_record_tenant(request.app.state.settings, auth, board["sprint"].get("tenant_id"))
+    return board
+
+
+@router.post("/internal/projects/{project_id}/sprints/{sprint_id}/approve-sow")
+async def approve_project_sprint_sow_route(
+    request: Request,
+    project_id: str,
+    sprint_id: str,
+    payload: SprintApproveSowBody | None = None,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Approve Sprint SOW quotes and optionally dispatch Wave-1 worktree squad missions."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_sprints_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    safe_sid = _validate_id(sprint_id, "sprint_id")
+    await _main._ensure_db_ready(request.app)
+    req = payload or SprintApproveSowBody()
+    actor = str(auth.operator_id or "operator").strip() or "operator"
+    try:
+        approved = await asyncio.to_thread(
+            sprint_dispatcher.approve_sprint_sow,
+            settings,
+            project_id=safe_pid,
+            sprint_id=safe_sid,
+            approved_by=actor,
+            unpriced_ack=req.unpriced_ack,
+        )
+        dispatch_res = (
+            await asyncio.to_thread(
+                sprint_dispatcher.dispatch_ready_sprint_wave,
+                settings,
+                project_id=safe_pid,
+                sprint_id=safe_sid,
+                app=request.app,
+            )
+            if req.dispatch_wave
+            else {"launched": [], "active_in_engineering": 0}
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**approved, "dispatch": dispatch_res}
+
+
+@router.post("/internal/projects/{project_id}/sprints/{sprint_id}/dispatch")
+async def dispatch_project_sprint_wave_route(
+    request: Request,
+    project_id: str,
+    sprint_id: str,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Dispatch the next ready dependency-satisfied wave of Sprint tickets."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_sprints_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    safe_sid = _validate_id(sprint_id, "sprint_id")
+    await _main._ensure_db_ready(request.app)
+    try:
+        return await asyncio.to_thread(
+            sprint_dispatcher.dispatch_ready_sprint_wave,
+            settings,
+            project_id=safe_pid,
+            sprint_id=safe_sid,
+            app=request.app,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/internal/projects/{project_id}/sprints/{sprint_id}/items/{sprint_item_id}")
+async def patch_project_sprint_item_route(
+    request: Request,
+    project_id: str,
+    sprint_id: str,
+    sprint_item_id: str,
+    payload: SprintItemPatchBody,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Transition a Sprint Board ticket across columns or attach a CTO approval receipt."""
+    import orchestrator.main as _main
+
+    _safe_pid = _validate_id(project_id, "project_id")
+    safe_sid = _validate_id(sprint_id, "sprint_id")
+    safe_iid = _validate_id(sprint_item_id, "sprint_item_id")
+    await _main._ensure_db_ready(request.app)
+    try:
+        updated = await asyncio.to_thread(
+            storage_sprints.transition_sprint_item_column,
+            request.app.state.settings,
+            safe_sid,
+            safe_iid,
+            column_state=payload.column_state,
+            approval_receipt=payload.approval_receipt,
+            blocker_reason=payload.blocker_reason,
+            clear_blocker=payload.clear_blocker,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="sprint item not found")
+    return updated
+
+
+@router.get("/internal/projects/{project_id}/merge-queue")
+async def list_project_merge_queue_route(
+    request: Request,
+    project_id: str,
+    status: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=100, ge=1, le=300),
+    _: AuthContext = INTERNAL_AUTH_DEP,
+) -> list[dict[str, Any]]:
+    """List Merge Queue entries for *project_id*."""
+    import orchestrator.main as _main
+
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    return await asyncio.to_thread(
+        storage_sprints.list_merge_queue_items,
+        request.app.state.settings,
+        safe_pid,
+        status=status,
+        limit=limit,
+    )
+
+
+@router.post("/internal/projects/{project_id}/merge-queue")
+async def enqueue_project_merge_queue_route(
+    request: Request,
+    project_id: str,
+    payload: MergeQueueEnqueueBody,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Enqueue a verified mission branch into the `AGENT-07-VC` Merge Queue."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_merge_queue_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    safe_mid = _validate_id(payload.mission_id, "mission_id")
+    await _main._ensure_db_ready(request.app)
+    actor = str(auth.operator_id or "operator").strip() or "operator"
+    try:
+        queued = await asyncio.to_thread(
+            merge_queue.enqueue_verified_mission,
+            settings,
+            project_id=safe_pid,
+            mission_id=safe_mid,
+            sprint_id=payload.sprint_id,
+            sprint_item_id=payload.sprint_item_id,
+            target_branch=payload.target_branch,
+            approval_receipt=payload.approval_receipt,
+            enqueued_by=actor,
+            tenant_id=auth.tenant_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if payload.process_now:
+        proc_res = await merge_queue.process_next_merge_queue_item(
+            settings,
+            project_id=safe_pid,
+            app=request.app,
+            redis_client=getattr(request.app.state, "redis", None),
+        )
+        return {"enqueued": queued, "processed": proc_res}
+    return {"enqueued": queued}
+
+
+@router.post("/internal/projects/{project_id}/merge-queue/process-next")
+async def process_next_project_merge_queue_route(
+    request: Request,
+    project_id: str,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Run `AGENT-07-VC` Automated Rebase + Preservation-Gate verification on the queue head."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_merge_queue_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    await _main._ensure_db_ready(request.app)
+    return await merge_queue.process_next_merge_queue_item(
+        settings,
+        project_id=safe_pid,
+        app=request.app,
+        redis_client=getattr(request.app.state, "redis", None),
+    )
+
+
+@router.post("/internal/projects/{project_id}/merge-queue/{queue_id}/resolve-conflict")
+async def resolve_merge_queue_conflict_route(
+    request: Request,
+    project_id: str,
+    queue_id: str,
+    _: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Spawn a single-specialist `DEBUG_REPAIR` mission for an escalated Merge Queue item."""
+    import orchestrator.main as _main
+
+    settings = request.app.state.settings
+    _require_merge_queue_enabled(settings)
+    safe_pid = _validate_id(project_id, "project_id")
+    safe_qid = _validate_id(queue_id, "queue_id")
+    await _main._ensure_db_ready(request.app)
+    try:
+        return await asyncio.to_thread(
+            merge_queue.spawn_conflict_resolution_mission,
+            settings,
+            project_id=safe_pid,
+            queue_id=safe_qid,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

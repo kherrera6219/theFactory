@@ -1,9 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from '../../../../components/locale-provider';
 import { missionApiUrl } from '../../../../lib/api-client';
+import { useSprintTranslation } from '../../../../lib/i18n-slices/sprints';
 import {
   completionBlockReason,
   isCompletionBlocked,
@@ -12,6 +13,7 @@ import {
   missionTitle,
 } from '../../../../lib/mission-status';
 import type { MissionRecord, MissionBuildArtifactRecord } from '../../../../lib/types';
+import { PushLocalBranchModal } from './PushLocalBranchModal';
 
 interface OutputHeaderProps {
   missionId: string;
@@ -53,6 +55,8 @@ export function OutputHeader({
   onOpenFolder,
 }: OutputHeaderProps) {
   const { t } = useLocale();
+  const { ts } = useSprintTranslation();
+  const [pushModalOpen, setPushModalOpen] = useState(false);
   const displayName = mission ? missionTitle(mission) : t('output.title');
 
   const blocked = mission ? isCompletionBlocked(mission) : false;
@@ -179,6 +183,15 @@ export function OutputHeader({
             >
               Download SBOM
             </a>
+            <button
+              type="button"
+              className="secondary-button output-accept-btn"
+              disabled={acceptDisabled}
+              onClick={() => setPushModalOpen(true)}
+              aria-label="Push verified factory branch to bound local Git repository"
+            >
+              {ts('pushBranch.button')}
+            </button>
           </>
         )}
         {generatedCodeArtifact?.artifact_text && (
@@ -192,6 +205,12 @@ export function OutputHeader({
           </button>
         )}
       </div>
+      <PushLocalBranchModal
+        missionId={missionId}
+        mission={mission}
+        open={pushModalOpen}
+        onClose={() => setPushModalOpen(false)}
+      />
     </header>
   );
 }

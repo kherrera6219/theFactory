@@ -1,0 +1,352 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { NextResponse } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sessionMock = vi.hoisted(() => ({
+  requireOperatorRequestSessionAsync: vi.fn<(...args: unknown[]) => Promise<NextResponse | null>>(
+    async () => null,
+  ),
+}));
+
+vi.mock("../../../lib/server/operator-session", () => sessionMock);
+
+import {
+  AR_SPRINT_MESSAGES,
+  EN_SPRINT_MESSAGES,
+  ES_SPRINT_MESSAGES,
+  FR_SPRINT_MESSAGES,
+  SPRINT_LOCALE_CATALOGS,
+  translateSprintMessage,
+  type SprintMessageKey,
+} from "../../../lib/i18n-slices/sprints";
+import {
+  bindAndSyncHostRepo,
+  findBoundRepoEntry,
+  HostGitBridgeError,
+  internalServiceApiKey,
+  loadBoundReposRegistry,
+  orchestratorInternalBaseUrl,
+  pushVerifiedBranchToHostRepo,
+  resolveBoundReposRegistryPath,
+  resolveSandboxWorkspaceHostRoot,
+  runHostGit,
+  validateAndInspectHostGitRepo,
+  validateFactoryPushBranch,
+} from "./_lib/host-git-bridge";
+import { POST as bindPost } from "./bind/route";
+import { POST as pushBranchPost } from "./push-branch/route";
+import { POST as syncPost } from "./sync/route";
+
+function extractPlaceholders(msg: string): string[] {
+  return Array.from(msg.matchAll(/\{([a-zA-Z0-9_]+)\}/g), (m) => m[1]).sort();
+}
+
+function initTempGitRepo(repoDir: string): string {
+  fs.mkdirSync(repoDir, { recursive: true });
+  execFileSync("git", ["init", "-b", "main"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Tester"], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "tester@local"], { cwd: repoDir, stdio: "ignore" });
+  fs.writeFileSync(path.join(repoDir, "index.ts"), "export const v = 1;\n", "utf-8");
+  execFileSync("git", ["add", "."], { cwd: repoDir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "initial"], { cwd: repoDir, stdio: "ignore" });
+  return execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: repoDir,
+    encoding: "utf-8",
+  }).trim();
+}
+
+describe("i18n-slices/sprints 4-locale parity", () => {
+  it("keeps 100% key and placeholder parity across en, es, fr, and ar", () => {
+    const enKeys = Object.keys(EN_SPRINT_MESSAGES).sort() as SprintMessageKey[];
+    expect(Object.keys(ES_SPRINT_MESSAGES).sort()).toEqual(enKeys);
+    expect(Object.keys(FR_SPRINT_MESSAGES).sort()).toEqual(enKeys);
+    expect(Object.keys(AR_SPRINT_MESSAGES).sort()).toEqual(enKeys);
+
+    for (const key of enKeys) {
+      const expected = extractPlaceholders(EN_SPRINT_MESSAGES[key]);
+      for (const locale of ["en", "es", "fr", "ar"] as const) {
+        expect(extractPlaceholders(SPRINT_LOCALE_CATALOGS[locale][key])).toEqual(expected);
+      }
+    }
+
+    expect(translateSprintMessage("sprint.waveBadge", { wave: 2 }, "fr")).toContain("2");
+    expect(translateSprintMessage("sprint.emptyTitle")).toContain("No multi-mission sprints");
+    expect(
+      translateSprintMessage("pushBranch.successTitle", { branch: "factory/m1" }, "es"),
+    ).toContain("factory/m1");
+  });
+});
+
+describe("host-git-bridge & API routes", () => {
+  let tempRoot: string;
+  const origEnv = { ...process.env };
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tf-git-bridge-"));
+    process.env.SANDBOX_WORKSPACE_HOST_ROOT = path.join(tempRoot, "sandbox-ws");
+    process.env.BOUND_REPOS_REGISTRY_PATH = path.join(tempRoot, "bound-repos.json");
+    process.env.ORCHESTRATOR_INTERNAL_BASE_URL = "http://127.0.0.1:18101";
+    delete process.env.INTERNAL_SERVICE_API_KEY;
+    sessionMock.requireOperatorRequestSessionAsync.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.env = { ...origEnv };
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it("validates factory/* branches, rejects unsafe host paths, and inspects dirty git repos without mutating them", async () => {
+    expect(orchestratorInternalBaseUrl()).toBe("http://127.0.0.1:18101");
+    expect(internalServiceApiKey()).toBe("");
+    expect(resolveSandboxWorkspaceHostRoot()).toContain("sandbox-ws");
+    expect(resolveBoundReposRegistryPath()).toContain("bound-repos.json");
+
+    delete process.env.BOUND_REPOS_REGISTRY_PATH;
+    process.env.VAULT_DATA_PATH = path.join(tempRoot, "vault", "keys.json");
+    expect(resolveBoundReposRegistryPath()).toContain(path.join("vault", "bound-repos.json"));
+    delete process.env.VAULT_DATA_PATH;
+    expect(resolveBoundReposRegistryPath()).toContain("bound-repos.json");
+    process.env.BOUND_REPOS_REGISTRY_PATH = path.join(tempRoot, "bound-repos.json");
+
+    await expect(
+      pushVerifiedBranchToHostRepo({ missionId: "m-no-key" }),
+    ).rejects.toThrow(/INTERNAL_SERVICE_API_KEY/);
+
+    expect(validateFactoryPushBranch("factory/mission-1")).toBe("factory/mission-1");
+    expect(validateFactoryPushBranch("factory/sprint-1/mission-1")).toBe(
+      "factory/sprint-1/mission-1",
+    );
+    for (const bad of ["", "main", "factory/../x", "factory//x", "factory/x.lock", "factory/a@{1}"]) {
+      expect(() => validateFactoryPushBranch(bad)).toThrow(HostGitBridgeError);
+    }
+
+    expect(() => validateAndInspectHostGitRepo("relative/path")).toThrow(HostGitBridgeError);
+    expect(() => validateAndInspectHostGitRepo("\\\\server\\share")).toThrow(HostGitBridgeError);
+    expect(() => validateAndInspectHostGitRepo(path.join(tempRoot, "..", "escape") + "/..")).toThrow(
+      HostGitBridgeError,
+    );
+    expect(() => validateAndInspectHostGitRepo(path.join(tempRoot, "missing"))).toThrow(
+      HostGitBridgeError,
+    );
+
+    const plainDir = path.join(tempRoot, "plain");
+    fs.mkdirSync(plainDir);
+    expect(() => validateAndInspectHostGitRepo(plainDir)).toThrow(HostGitBridgeError);
+
+    const emptyGit = path.join(tempRoot, "empty-git");
+    fs.mkdirSync(emptyGit);
+    execFileSync("git", ["init"], { cwd: emptyGit, stdio: "ignore" });
+    expect(() => validateAndInspectHostGitRepo(emptyGit)).toThrow(HostGitBridgeError);
+
+    const hostRepo = path.join(tempRoot, "my-app");
+    const c1 = initTempGitRepo(hostRepo);
+    fs.writeFileSync(path.join(hostRepo, "index.ts"), "// DIRTY EDIT\n", "utf-8");
+
+    const inspected = validateAndInspectHostGitRepo(hostRepo);
+    expect(inspected.detectedBranch).toBe("main");
+    expect(inspected.dirtyTreeDetected).toBe(true);
+    expect(inspected.headCommit).toBe(c1);
+    expect(fs.readFileSync(path.join(hostRepo, "index.ts"), "utf-8")).toBe("// DIRTY EDIT\n");
+  });
+
+  it("binds bare mirror offline & via upstream, syncs incrementally, and pushes verified factory/* branches safely", async () => {
+    const hostRepo = path.join(tempRoot, "my-service");
+    const c1 = initTempGitRepo(hostRepo);
+    fs.writeFileSync(path.join(hostRepo, "index.ts"), "// UNCOMMITTED\n", "utf-8");
+
+    // Corrupted registry recovers cleanly
+    fs.writeFileSync(resolveBoundReposRegistryPath(), "{not-json", "utf-8");
+    expect(loadBoundReposRegistry().bindings).toEqual({});
+
+    // 1. Offline mirror bind (when INTERNAL_SERVICE_API_KEY is unset)
+    const offline = await bindAndSyncHostRepo({
+      hostPath: hostRepo,
+      projectId: "proj-svc",
+      displayName: "My Service",
+    });
+    expect(offline.status).toBe(200);
+    expect(offline.data.offline_mirror_only).toBe(true);
+    expect(offline.data.synced_commit).toBe(c1);
+
+    const foundByProj = findBoundRepoEntry({ projectId: "proj-svc" });
+    expect(foundByProj).not.toBeNull();
+    expect(findBoundRepoEntry({ bindingId: foundByProj?.binding_id })).not.toBeNull();
+    expect(findBoundRepoEntry({ projectId: "unknown" })).toBeNull();
+
+    // 2. Upstream orchestrator bind + push-branch with checked-out branch safety guard
+    process.env.INTERNAL_SERVICE_API_KEY = "internal-secret";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/internal/workspaces/bind-mirror")) {
+        return new Response(
+          JSON.stringify({
+            binding: foundByProj,
+            repository: { workspace_id: "ws-123", branch: "main", base_commit: c1 },
+            index_stats: { files_reparsed: 1, files_reused: 0 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/missions/m-ok/push-local-branch")) {
+        return new Response(
+          JSON.stringify({
+            project_id: "proj-svc",
+            binding_id: foundByProj?.binding_id,
+            branch_name: "factory/m-ok",
+            pushed_commit: c1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Gate blocked" }), { status: 409 });
+    });
+
+    // Seed factory/m-ok inside the bare mirror so push from mirror -> hostRepo succeeds
+    const mirrorDir = path.join(
+      resolveSandboxWorkspaceHostRoot(),
+      "repo-mirrors",
+      foundByProj!.mirror_rel_path,
+    );
+    runHostGit([`--git-dir=${mirrorDir}`, "update-ref", "refs/heads/factory/m-ok", c1]);
+
+    const pushRes = await pushVerifiedBranchToHostRepo({
+      missionId: "m-ok",
+      projectId: "proj-svc",
+      branchName: "factory/m-ok",
+      forceUpdate: true,
+    });
+    expect(pushRes.status).toBe(200);
+    expect(pushRes.data.host_pushed).toBe(true);
+    expect(
+      runHostGit(["-C", hostRepo, "rev-parse", "refs/heads/factory/m-ok"]),
+    ).toBe(c1);
+    // Dirty working tree file remains untouched!
+    expect(fs.readFileSync(path.join(hostRepo, "index.ts"), "utf-8")).toBe("// UNCOMMITTED\n");
+
+    // Upstream 409 propagates cleanly
+    const blockedRes = await pushVerifiedBranchToHostRepo({
+      missionId: "m-blocked",
+      projectId: "proj-svc",
+    });
+    expect(blockedRes.status).toBe(409);
+
+    // Checked-out target branch guard rejects with 409
+    fs.writeFileSync(path.join(hostRepo, "index.ts"), "export const v = 1;\n", "utf-8");
+    runHostGit(["-C", hostRepo, "checkout", "factory/m-ok"]);
+    await expect(
+      pushVerifiedBranchToHostRepo({
+        missionId: "m-ok",
+        projectId: "proj-svc",
+        branchName: "factory/m-ok",
+      }),
+    ).rejects.toThrow(/currently checked out/);
+    runHostGit(["-C", hostRepo, "checkout", "main"]);
+
+    // 3. Exercise bind/route.ts, sync/route.ts, and push-branch/route.ts POST handlers
+    const bindReqOk = new Request("http://localhost/api/local/git-bridge/bind", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host_path: hostRepo, project_id: "proj-svc" }),
+    });
+    expect((await bindPost(bindReqOk)).status).toBe(200);
+
+    const bindReqMissing = new Request("http://localhost/api/local/git-bridge/bind", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect((await bindPost(bindReqMissing)).status).toBe(400);
+
+    const bindReqBadJson = new Request("http://localhost/api/local/git-bridge/bind", {
+      method: "POST",
+      body: "not-json",
+    });
+    expect((await bindPost(bindReqBadJson)).status).toBe(400);
+
+    const bindReqBadPath = new Request("http://localhost/api/local/git-bridge/bind", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host_path: "relative/nope" }),
+    });
+    expect((await bindPost(bindReqBadPath)).status).toBe(400);
+
+    const syncReqOk = new Request("http://localhost/api/local/git-bridge/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: "proj-svc" }),
+    });
+    expect((await syncPost(syncReqOk)).status).toBe(200);
+
+    const syncReq404 = new Request("http://localhost/api/local/git-bridge/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: "missing-proj" }),
+    });
+    expect((await syncPost(syncReq404)).status).toBe(404);
+
+    const syncReqBadJson = new Request("http://localhost/api/local/git-bridge/sync", {
+      method: "POST",
+      body: "{bad",
+    });
+    expect((await syncPost(syncReqBadJson)).status).toBe(400);
+
+    const pushReqOk = new Request("http://localhost/api/local/git-bridge/push-branch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mission_id: "m-ok",
+        project_id: "proj-svc",
+        branch_name: "factory/m-ok",
+        force_update: true,
+      }),
+    });
+    expect((await pushBranchPost(pushReqOk)).status).toBe(200);
+
+    const pushReqMissing = new Request("http://localhost/api/local/git-bridge/push-branch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect((await pushBranchPost(pushReqMissing)).status).toBe(400);
+
+    const pushReqBadBranch = new Request("http://localhost/api/local/git-bridge/push-branch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mission_id: "m-ok", branch_name: "main" }),
+    });
+    expect((await pushBranchPost(pushReqBadBranch)).status).toBe(400);
+
+    const pushReqBadJson = new Request("http://localhost/api/local/git-bridge/push-branch", {
+      method: "POST",
+      body: "{bad",
+    });
+    expect((await pushBranchPost(pushReqBadJson)).status).toBe(400);
+
+    // Unauthorized guard across all 3 routes
+    sessionMock.requireOperatorRequestSessionAsync.mockResolvedValue(
+      NextResponse.json({ detail: "Unauthorized" }, { status: 401 }),
+    );
+    expect(
+      (await bindPost(new Request("http://localhost/api/local/git-bridge/bind", { method: "POST" })))
+        .status,
+    ).toBe(401);
+    expect(
+      (await syncPost(new Request("http://localhost/api/local/git-bridge/sync", { method: "POST" })))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await pushBranchPost(
+          new Request("http://localhost/api/local/git-bridge/push-branch", { method: "POST" }),
+        )
+      ).status,
+    ).toBe(401);
+
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+});

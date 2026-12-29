@@ -2,6 +2,7 @@
 
 import { Panel } from "../../../components/panel";
 import type { RepoImportResponse } from "../../../lib/types";
+import { RepoLocalGitBindFields } from "./RepoLocalGitBindFields";
 import { formatBytes, type RepoSourceMode } from "./types";
 
 interface RepoStepImportProps {
@@ -130,6 +131,14 @@ export function RepoStepImport({
             value={localPath}
             onChange={(event) => onLocalPathChange(event.target.value)}
             placeholder="C:/projects/my-app or /workspace/my-app"
+          />
+          <RepoLocalGitBindFields
+            localPath={localPath}
+            onLocalPathChange={onLocalPathChange}
+            sourceRef={sourceRef}
+            onSourceRefChange={onSourceRefChange}
+            displayName={displayName}
+            subdirectory={subdirectory}
           />
         </div>
       )}

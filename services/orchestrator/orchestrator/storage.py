@@ -111,6 +111,23 @@ from .storage_projects import (
     upsert_project_handoff,
     upsert_work_item,
 )
+from .storage_sprints import (
+    create_project_sprint,
+    enqueue_merge_queue_item,
+    fetch_merge_queue_item,
+    fetch_project_repo_binding,
+    fetch_project_sprint,
+    fetch_repo_binding_by_id,
+    fetch_sprint_item,
+    list_merge_queue_items,
+    list_project_sprints,
+    list_sprint_items,
+    transition_sprint_item_column,
+    update_merge_queue_item,
+    update_project_sprint,
+    upsert_project_repo_binding,
+    upsert_sprint_item,
+)
 
 __all__ = [
     # core
@@ -168,6 +185,22 @@ __all__ = [
     "record_accepted_version",
     "list_accepted_versions",
     "get_accepted_version",
+    # sprints & local git bindings
+    "upsert_project_repo_binding",
+    "fetch_project_repo_binding",
+    "fetch_repo_binding_by_id",
+    "create_project_sprint",
+    "fetch_project_sprint",
+    "list_project_sprints",
+    "update_project_sprint",
+    "upsert_sprint_item",
+    "fetch_sprint_item",
+    "list_sprint_items",
+    "transition_sprint_item_column",
+    "enqueue_merge_queue_item",
+    "fetch_merge_queue_item",
+    "list_merge_queue_items",
+    "update_merge_queue_item",
     # logicnodes
     "upsert_logicnode",
     "upsert_logicnodes_batch",

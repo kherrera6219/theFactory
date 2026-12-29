@@ -15,6 +15,7 @@ from .knowledge_postmortem import build_knowledge_postmortem_router
 from .mission_mutations import build_mission_mutations_router
 from .missions import build_missions_router
 from .operations import build_operations_router
+from .sprints import build_sprints_router
 from .system import build_system_router
 
 
@@ -53,3 +54,4 @@ def register_gateway_routers(
     app.include_router(build_admin_router())
     app.include_router(build_deepwiki_router())
     app.include_router(build_knowledge_postmortem_router())
+    app.include_router(build_sprints_router())

@@ -240,7 +240,17 @@ class MissionWorkspace:
             _rmtree_force(ws_dir)
 
         source_path = Path(source_str) if is_local else None
-        if is_local and source_path is not None and not (source_path / ".git").exists():
+        is_bare_git_dir = (
+            source_path is not None
+            and (source_path / "HEAD").is_file()
+            and (source_path / "objects").is_dir()
+        )
+        if (
+            is_local
+            and source_path is not None
+            and not (source_path / ".git").exists()
+            and not is_bare_git_dir
+        ):
             ws_dir.mkdir(parents=True, exist_ok=True)
             cls._copy_plain_directory(source_path, ws_dir)
             meta = {
@@ -277,13 +287,15 @@ class MissionWorkspace:
             try:
                 _run_git(ws_dir, ["checkout", target_ref])
             except subprocess.CalledProcessError:
-                if not is_local:
+                if is_local:
+                    _run_git(ws_dir, ["checkout", f"origin/{target_ref}"])
+                else:
                     _run_git(
                         ws_dir,
                         ["fetch", "--depth", "1", "origin", target_ref],
                         check=False,
                     )
-                _run_git(ws_dir, ["checkout", target_ref])
+                    _run_git(ws_dir, ["checkout", target_ref])
         else:
             _run_git(ws_dir, ["checkout", "HEAD"])
 
@@ -405,6 +417,46 @@ class MissionWorkspace:
         )
         assert isinstance(ws, MissionWorkspace)
         return ws
+
+    @classmethod
+    def create_worktree_from_hub(
+        cls,
+        *,
+        project_id: str,
+        hub_dir: Path,
+        base_commit: str,
+        mission_id: str,
+        workspace_id: str | None = None,
+        root: Path | None = None,
+        display_name: str | None = None,
+        branch_name: str | None = None,
+        subdirectory: str = DEFAULT_SUBDIRECTORY,
+        settings: Any = None,
+    ) -> MissionWorkspace:
+        """Check out an isolated `git worktree` off *hub_dir* sharing `.git/objects`."""
+        from .workspace_git_worktree import create_worktree_workspace
+
+        ws = create_worktree_workspace(
+            cls,
+            project_id=project_id,
+            hub_dir=hub_dir,
+            base_commit=base_commit,
+            mission_id=mission_id,
+            workspace_id=workspace_id,
+            ws_root=root,
+            display_name=display_name,
+            branch_name=branch_name,
+            subdirectory=subdirectory,
+            settings=settings,
+        )
+        assert isinstance(ws, MissionWorkspace)
+        return ws
+
+    def remove_worktree(self) -> None:
+        """Detach and remove this workspace's worktree checkout if backed by a bare hub."""
+        from .workspace_git_worktree import remove_worktree_workspace
+
+        remove_worktree_workspace(self)
 
     @classmethod
     def _init_baseline_repo(

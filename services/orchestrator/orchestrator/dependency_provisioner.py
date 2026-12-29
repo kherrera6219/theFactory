@@ -72,6 +72,7 @@ from .dependency_provisioner_manifests import (
     scan_workspace_manifests,
     validate_registry_url,
 )
+from .dependency_provisioner_shared_cache import maybe_provision_via_shared_cache
 from .dependency_provisioner_unpack import (
     _ALLOWED_PM_BIN_MAP,
     _ALLOWED_PM_ENV_EXACT,
@@ -480,43 +481,24 @@ def _run_post_fetch_unpacks(
         pass
 
 
-def provision_workspace_dependencies(
-    workspace_dir: str | Path,
+def _run_provision_core(
     *,
+    ws: Path,
+    deps: list[dict[str, Any]],
+    manifests: list[str],
+    warnings: list[str],
+    inferred_lang: str,
+    mission_cache_dir: Path,
+    cache_abs: str,
+    policy_ok: bool,
+    policy_reason: str,
     mission_id: str,
-    workspace_id: str = "",
-    language: str | None = None,
-    data_classification: str = "TIER_1_INTERNAL",
-    dep_cache_root: str | Path | None = None,
-    internal_mirror_url: str = "",
-    declared_dependencies: Iterable[str] = (),
-    execute_fetch: bool = False,
-    fetcher: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
+    workspace_id: str,
+    data_classification: str,
+    mirror: str,
+    execute_fetch: bool,
+    fetcher: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None,
 ) -> dict[str, Any]:
-    """Provision dependencies for *workspace_dir* without running any project code."""
-    (
-        ws,
-        deps,
-        manifests,
-        warnings,
-        inferred_lang,
-        mission_cache_dir,
-        cache_abs,
-        policy_ok,
-        policy_reason,
-    ) = _prepare_workspace_provisioning_context(
-        workspace_dir,
-        mission_id=mission_id,
-        language=language,
-        data_classification=data_classification,
-        dep_cache_root=dep_cache_root,
-        internal_mirror_url=internal_mirror_url,
-        declared_dependencies=declared_dependencies,
-    )
-    mirror = str(
-        internal_mirror_url or os.getenv("DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL", "")
-    ).strip()
-
     all_cached_or_vendored = bool(deps) and all(
         _is_vendored_satisfaction(str(d["name"]), inferred_lang)
         or _find_cached_artifact(
@@ -527,7 +509,6 @@ def provision_workspace_dependencies(
         is not None
         for d in deps
     )
-
     regulated = is_regulated_classification(data_classification)
     if execute_fetch and policy_ok and deps and not all_cached_or_vendored:
         _execute_provision_fetch(
@@ -541,7 +522,6 @@ def provision_workspace_dependencies(
             warnings=warnings,
             fetcher=fetcher,
         )
-
     _run_post_fetch_unpacks(
         ws=ws,
         inferred_lang=inferred_lang,
@@ -552,7 +532,6 @@ def provision_workspace_dependencies(
         regulated=regulated,
         warnings=warnings,
     )
-
     return _finalize_provisioning_manifest(
         mission_id=mission_id,
         workspace_id=workspace_id,
@@ -565,6 +544,57 @@ def provision_workspace_dependencies(
         cache_abs=cache_abs,
         policy_ok=policy_ok,
         policy_reason=policy_reason,
+    )
+
+
+def provision_workspace_dependencies(
+    workspace_dir: str | Path,
+    *,
+    mission_id: str,
+    workspace_id: str = "",
+    language: str | None = None,
+    data_classification: str = "TIER_1_INTERNAL",
+    dep_cache_root: str | Path | None = None,
+    internal_mirror_url: str = "",
+    declared_dependencies: Iterable[str] = (),
+    execute_fetch: bool = False,
+    fetcher: Callable[[list[str], Path, dict[str, str]], tuple[int, str, str]] | None = None,
+    shared_by_manifest: bool | None = None,
+) -> dict[str, Any]:
+    """Provision dependencies for *workspace_dir* without running any project code."""
+    (
+        ws, deps, manifests, warnings, inferred_lang, mission_cache_dir, cache_abs,
+        policy_ok, policy_reason,
+    ) = _prepare_workspace_provisioning_context(
+        workspace_dir, mission_id=mission_id, language=language,
+        data_classification=data_classification, dep_cache_root=dep_cache_root,
+        internal_mirror_url=internal_mirror_url, declared_dependencies=declared_dependencies,
+    )
+    mirror = str(
+        internal_mirror_url or os.getenv("DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL", "")
+    ).strip()
+    root_dir = Path(dep_cache_root) if dep_cache_root is not None else _default_dep_cache_root()
+    shared_res = maybe_provision_via_shared_cache(
+        ws=ws, manifests=manifests, inferred_lang=inferred_lang,
+        data_classification=data_classification, dep_cache_root=root_dir,
+        declared_dependencies=declared_dependencies, mission_id=mission_id,
+        workspace_id=workspace_id, warnings=warnings, explicit_flag=shared_by_manifest,
+        runner_fn=lambda c_dir, c_abs: _run_provision_core(
+            ws=ws, deps=deps, manifests=manifests, warnings=warnings,
+            inferred_lang=inferred_lang, mission_cache_dir=c_dir, cache_abs=c_abs,
+            policy_ok=policy_ok, policy_reason=policy_reason, mission_id=mission_id,
+            workspace_id=workspace_id, data_classification=data_classification,
+            mirror=mirror, execute_fetch=execute_fetch, fetcher=fetcher,
+        ),
+    )
+    if shared_res is not None:
+        return shared_res
+    return _run_provision_core(
+        ws=ws, deps=deps, manifests=manifests, warnings=warnings,
+        inferred_lang=inferred_lang, mission_cache_dir=mission_cache_dir, cache_abs=cache_abs,
+        policy_ok=policy_ok, policy_reason=policy_reason, mission_id=mission_id,
+        workspace_id=workspace_id, data_classification=data_classification,
+        mirror=mirror, execute_fetch=execute_fetch, fetcher=fetcher,
     )
 
 

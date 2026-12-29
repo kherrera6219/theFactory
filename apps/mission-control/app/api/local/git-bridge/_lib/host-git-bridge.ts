@@ -1,0 +1,479 @@
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  fetchUpstreamWithTimeout,
+  HEAVY_UPSTREAM_TIMEOUT_MS,
+} from "../../../../lib/server/upstream-fetch";
+import { branchLooksValid } from "../../../repo/shared";
+
+export class HostGitBridgeError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HostGitBridgeError";
+    this.status = status;
+  }
+}
+
+export type BoundHostRepoEntry = {
+  binding_id: string;
+  project_id: string;
+  host_repo_realpath: string;
+  mirror_rel_path: string;
+  default_branch: string;
+  bound_at: string;
+  last_synced_commit?: string;
+};
+
+type BoundReposFile = {
+  schema_version: "bound_host_repos.v1";
+  bindings: Record<string, BoundHostRepoEntry>;
+};
+
+const SAFE_FACTORY_PUSH_BRANCH_RE =
+  /^factory\/(?:sprint-[a-z0-9][a-z0-9._-]{0,48}\/)?[a-z0-9][a-z0-9._-]{0,80}$/;
+const SAFE_PROJECT_SLUG_RE = /[^a-zA-Z0-9._-]+/g;
+const GIT_TIMEOUT_MS = 45_000;
+
+export function orchestratorInternalBaseUrl(): string {
+  return process.env.ORCHESTRATOR_INTERNAL_BASE_URL?.trim() || "http://localhost:8101";
+}
+
+export function internalServiceApiKey(): string {
+  return process.env.INTERNAL_SERVICE_API_KEY?.trim() || "";
+}
+
+export function resolveSandboxWorkspaceHostRoot(): string {
+  const configured = process.env.SANDBOX_WORKSPACE_HOST_ROOT?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  return path.resolve(process.cwd(), "..", "..", ".sandbox-workspace");
+}
+
+export function resolveBoundReposRegistryPath(): string {
+  const explicit = process.env.BOUND_REPOS_REGISTRY_PATH?.trim();
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  const vaultData = process.env.VAULT_DATA_PATH?.trim();
+  if (vaultData) {
+    return path.join(path.dirname(path.resolve(vaultData)), "bound-repos.json");
+  }
+  return path.join(resolveSandboxWorkspaceHostRoot(), "bound-repos.json");
+}
+
+function sanitizedGitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "theFactory",
+    GIT_AUTHOR_EMAIL: "factory@local",
+    GIT_COMMITTER_NAME: "theFactory",
+    GIT_COMMITTER_EMAIL: "factory@local",
+  };
+}
+
+export function runHostGit(args: string[], cwd?: string): string {
+  return execFileSync(
+    "git",
+    [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "protocol.ext.allow=never",
+      "-c",
+      "core.fsmonitor=false",
+      ...args,
+    ],
+    {
+      cwd,
+      env: sanitizedGitEnv(),
+      encoding: "utf-8",
+      timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  ).trim();
+}
+
+export function validateFactoryPushBranch(branchName: string): string {
+  const cleaned = branchName.trim();
+  if (
+    !cleaned ||
+    cleaned.includes("..") ||
+    cleaned.includes("//") ||
+    cleaned.includes("@{") ||
+    cleaned.endsWith(".lock") ||
+    !SAFE_FACTORY_PUSH_BRANCH_RE.test(cleaned)
+  ) {
+    throw new HostGitBridgeError(
+      400,
+      `Target branch must match 'factory/<slug>' (received '${branchName}').`,
+    );
+  }
+  return cleaned;
+}
+
+export function validateAndInspectHostGitRepo(rawHostPath: string): {
+  realRepoPath: string;
+  detectedBranch: string;
+  dirtyTreeDetected: boolean;
+  headCommit: string;
+} {
+  const trimmed = rawHostPath.trim();
+  if (
+    !trimmed ||
+    /[\r\n\0]/.test(trimmed) ||
+    trimmed.startsWith("-") ||
+    trimmed.startsWith("\\\\") ||
+    trimmed.startsWith("//") ||
+    !path.isAbsolute(trimmed)
+  ) {
+    throw new HostGitBridgeError(
+      400,
+      "Host repository path must be a valid non-UNC absolute directory path.",
+    );
+  }
+  const segments = trimmed.split(/[/\\]+/);
+  if (segments.some((seg) => seg === "..")) {
+    throw new HostGitBridgeError(400, "Host repository path must not contain '..' traversal.");
+  }
+  let realRepoPath: string;
+  try {
+    const stat = fs.lstatSync(trimmed);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new HostGitBridgeError(
+        400,
+        "Host repository path must be a real directory (symlinks rejected).",
+      );
+    }
+    realRepoPath = fs.realpathSync(trimmed);
+  } catch (err) {
+    if (err instanceof HostGitBridgeError) throw err;
+    throw new HostGitBridgeError(404, "Host repository directory does not exist.");
+  }
+
+  try {
+    runHostGit(["-C", realRepoPath, "rev-parse", "--git-dir"]);
+  } catch {
+    throw new HostGitBridgeError(400, "Selected directory is not a valid Git repository.");
+  }
+
+  let headCommit = "";
+  try {
+    headCommit = runHostGit(["-C", realRepoPath, "rev-parse", "HEAD"]);
+  } catch {
+    throw new HostGitBridgeError(
+      400,
+      "Host Git repository has no commits yet (create an initial commit before binding).",
+    );
+  }
+
+  let detectedBranch = "main";
+  try {
+    const sym = runHostGit(["-C", realRepoPath, "symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if (sym && branchLooksValid(sym)) {
+      detectedBranch = sym;
+    }
+  } catch {
+    // Detached HEAD; fall back to default "main" ref name for mirror tracking.
+  }
+
+  const porcelain = runHostGit(["-C", realRepoPath, "status", "--porcelain"]);
+  return {
+    realRepoPath,
+    detectedBranch,
+    dirtyTreeDetected: porcelain.length > 0,
+    headCommit,
+  };
+}
+
+export function loadBoundReposRegistry(): BoundReposFile {
+  const regPath = resolveBoundReposRegistryPath();
+  if (!fs.existsSync(regPath)) {
+    return { schema_version: "bound_host_repos.v1", bindings: {} };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(regPath, "utf-8")) as BoundReposFile;
+    if (parsed && typeof parsed.bindings === "object" && parsed.bindings !== null) {
+      return parsed;
+    }
+  } catch {
+    // Corrupted file fails closed to empty registry.
+  }
+  return { schema_version: "bound_host_repos.v1", bindings: {} };
+}
+
+function saveBoundRepoEntry(entry: BoundHostRepoEntry): void {
+  const regPath = resolveBoundReposRegistryPath();
+  fs.mkdirSync(path.dirname(regPath), { recursive: true });
+  const current = loadBoundReposRegistry();
+  current.bindings[entry.binding_id] = entry;
+  const tmpPath = `${regPath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2), { encoding: "utf-8", mode: 0o600 });
+  fs.renameSync(tmpPath, regPath);
+}
+
+export function findBoundRepoEntry(params: {
+  bindingId?: string;
+  projectId?: string;
+}): BoundHostRepoEntry | null {
+  const registry = loadBoundReposRegistry();
+  if (params.bindingId && registry.bindings[params.bindingId]) {
+    return registry.bindings[params.bindingId];
+  }
+  if (params.projectId) {
+    const match = Object.values(registry.bindings).find(
+      (item) => item.project_id === params.projectId,
+    );
+    if (match) return match;
+  }
+  return null;
+}
+
+function mirrorPathsForBinding(bindingId: string): {
+  mirrorRelPath: string;
+  mirrorHostDir: string;
+} {
+  const safeId = bindingId.replace(SAFE_PROJECT_SLUG_RE, "-").replace(/^-+|-+$/g, "");
+  if (!safeId) {
+    throw new HostGitBridgeError(400, "Invalid binding identifier.");
+  }
+  const mirrorRelPath = `${safeId}.git`;
+  const mirrorsRoot = path.join(resolveSandboxWorkspaceHostRoot(), "repo-mirrors");
+  fs.mkdirSync(mirrorsRoot, { recursive: true });
+  const mirrorHostDir = path.resolve(mirrorsRoot, mirrorRelPath);
+  const rel = path.relative(mirrorsRoot, mirrorHostDir);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new HostGitBridgeError(400, "Mirror path escapes repo-mirrors root.");
+  }
+  return { mirrorRelPath, mirrorHostDir };
+}
+
+function fetchHostCommitsIntoBareMirror(params: {
+  realRepoPath: string;
+  mirrorHostDir: string;
+  branch: string;
+}): string {
+  if (!fs.existsSync(path.join(params.mirrorHostDir, "HEAD"))) {
+    fs.mkdirSync(params.mirrorHostDir, { recursive: true });
+    runHostGit(["init", "--bare", params.mirrorHostDir]);
+    runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "core.hooksPath", "/dev/null"]);
+    runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "gc.auto", "0"]);
+  }
+
+  try {
+    runHostGit([
+      `--git-dir=${params.mirrorHostDir}`,
+      "fetch",
+      "--prune",
+      "--no-tags",
+      params.realRepoPath,
+      `+refs/heads/${params.branch}:refs/heads/${params.branch}`,
+    ]);
+  } catch {
+    runHostGit([
+      `--git-dir=${params.mirrorHostDir}`,
+      "fetch",
+      "--no-tags",
+      params.realRepoPath,
+      `+HEAD:refs/heads/${params.branch}`,
+    ]);
+  }
+  runHostGit([
+    `--git-dir=${params.mirrorHostDir}`,
+    "symbolic-ref",
+    "HEAD",
+    `refs/heads/${params.branch}`,
+  ]);
+  return runHostGit([`--git-dir=${params.mirrorHostDir}`, "rev-parse", `refs/heads/${params.branch}`]);
+}
+
+export async function bindAndSyncHostRepo(params: {
+  hostPath: string;
+  projectId?: string;
+  displayName?: string;
+  branch?: string;
+  subdirectory?: string;
+}): Promise<{ status: number; data: Record<string, unknown> }> {
+  const inspected = validateAndInspectHostGitRepo(params.hostPath);
+  const baseName = path.basename(inspected.realRepoPath) || "local-repo";
+  const rawProjectId = (params.projectId || params.displayName || baseName)
+    .trim()
+    .toLowerCase()
+    .replace(SAFE_PROJECT_SLUG_RE, "-")
+    .replace(/^-+|-+$/g, "");
+  const projectId = rawProjectId.slice(0, 80) || "local-project";
+  const targetBranch = params.branch?.trim() || inspected.detectedBranch;
+  if (!branchLooksValid(targetBranch)) {
+    throw new HostGitBridgeError(400, "Invalid Git branch name.");
+  }
+
+  const pathDigest = createHash("sha256").update(inspected.realRepoPath).digest("hex").slice(0, 12);
+  const existing = findBoundRepoEntry({ projectId });
+  const bindingId = existing?.binding_id || `bind-${projectId.slice(0, 32)}-${pathDigest}`;
+  const { mirrorRelPath, mirrorHostDir } = mirrorPathsForBinding(bindingId);
+  const syncedCommit = fetchHostCommitsIntoBareMirror({
+    realRepoPath: inspected.realRepoPath,
+    mirrorHostDir,
+    branch: targetBranch,
+  });
+
+  const entry: BoundHostRepoEntry = {
+    binding_id: bindingId,
+    project_id: projectId,
+    host_repo_realpath: inspected.realRepoPath,
+    mirror_rel_path: mirrorRelPath,
+    default_branch: targetBranch,
+    bound_at: existing?.bound_at || new Date().toISOString(),
+    last_synced_commit: syncedCommit,
+  };
+  saveBoundRepoEntry(entry);
+
+  const apiKey = internalServiceApiKey();
+  if (!apiKey) {
+    return {
+      status: 200,
+      data: {
+        binding: entry,
+        dirty_tree_detected: inspected.dirtyTreeDetected,
+        synced_commit: syncedCommit,
+        offline_mirror_only: true,
+      },
+    };
+  }
+
+  const upstream = await fetchUpstreamWithTimeout(
+    `${orchestratorInternalBaseUrl()}/internal/workspaces/bind-mirror`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify({
+        project_id: projectId,
+        binding_id: bindingId,
+        mirror_rel_path: mirrorRelPath,
+        display_path: baseName,
+        display_name: params.displayName?.trim() || baseName,
+        default_branch: targetBranch,
+        dirty_tree_detected: inspected.dirtyTreeDetected,
+        subdirectory: params.subdirectory || "/",
+      }),
+      cache: "no-store",
+      timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
+    },
+  );
+  const parsed = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+  return { status: upstream.status, data: parsed };
+}
+
+export async function pushVerifiedBranchToHostRepo(params: {
+  missionId: string;
+  projectId?: string;
+  bindingId?: string;
+  branchName?: string;
+  forceUpdate?: boolean;
+}): Promise<{ status: number; data: Record<string, unknown> }> {
+  const apiKey = internalServiceApiKey();
+  if (!apiKey) {
+    throw new HostGitBridgeError(503, "INTERNAL_SERVICE_API_KEY is not configured.");
+  }
+  const safeSlug = params.missionId
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const requestedBranch = params.branchName?.trim()
+    ? params.branchName.trim()
+    : `factory/${safeSlug || "delivery"}`;
+  const validatedBranch = validateFactoryPushBranch(requestedBranch);
+
+  const upstream = await fetchUpstreamWithTimeout(
+    `${orchestratorInternalBaseUrl()}/missions/${encodeURIComponent(params.missionId)}/push-local-branch`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify({
+        branch_name: validatedBranch,
+        force_update: Boolean(params.forceUpdate),
+      }),
+      cache: "no-store",
+      timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
+    },
+  );
+  const gateData = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!upstream.ok) {
+    return { status: upstream.status, data: gateData };
+  }
+
+  const resolvedBindingId =
+    typeof gateData.binding_id === "string" ? gateData.binding_id : params.bindingId;
+  const resolvedProjectId =
+    typeof gateData.project_id === "string" ? gateData.project_id : params.projectId;
+  const bound = findBoundRepoEntry({
+    bindingId: resolvedBindingId,
+    projectId: resolvedProjectId,
+  });
+  if (!bound) {
+    throw new HostGitBridgeError(
+      404,
+      "No operator-registered local host repository found for this project binding.",
+    );
+  }
+  if (!fs.existsSync(bound.host_repo_realpath)) {
+    throw new HostGitBridgeError(404, "Bound host repository path is no longer present on disk.");
+  }
+
+  let checkedOutBranch = "";
+  try {
+    checkedOutBranch = runHostGit([
+      "-C",
+      bound.host_repo_realpath,
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "HEAD",
+    ]);
+  } catch {
+    checkedOutBranch = "";
+  }
+  if (checkedOutBranch === validatedBranch) {
+    throw new HostGitBridgeError(
+      409,
+      `Branch '${validatedBranch}' is currently checked out in your local repo; switch branches first so your working tree stays untouched.`,
+    );
+  }
+
+  const { mirrorHostDir } = mirrorPathsForBinding(bound.binding_id);
+  const refspec = `${params.forceUpdate ? "+" : ""}refs/heads/${validatedBranch}:refs/heads/${validatedBranch}`;
+  try {
+    runHostGit([
+      `--git-dir=${mirrorHostDir}`,
+      "push",
+      "--no-verify",
+      bound.host_repo_realpath,
+      refspec,
+    ]);
+  } catch (err) {
+    throw new HostGitBridgeError(
+      409,
+      err instanceof Error
+        ? `Local branch push rejected: ${err.message}`
+        : "Local branch push rejected.",
+    );
+  }
+
+  return {
+    status: 200,
+    data: {
+      ...gateData,
+      host_pushed: true,
+      host_repo_name: path.basename(bound.host_repo_realpath),
+    },
+  };
+}
