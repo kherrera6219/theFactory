@@ -124,7 +124,29 @@ def test_slo_evaluation_and_exit_codes(
     assert mod.main(["--in-process", "--requests", "20"]) == 1
 
 
-def test_in_process_run_exercises_gateway_and_idempotency_replay() -> None:
+def test_in_process_run_exercises_gateway_and_idempotency_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import api_gateway.main as gw_main
+
+    for env_key in (
+        "AUTH_MODE",
+        "ENVIRONMENT",
+        "ORCHESTRATOR_URL",
+        "API_RATE_LIMIT_PER_MINUTE",
+        "API_READ_RATE_LIMIT_PER_MINUTE",
+        "OTEL_TRACING_ENABLED",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    for attr in (
+        "ORCHESTRATOR_ADMIN_API_KEY",
+        "INTERNAL_SERVICE_API_KEY",
+        "ORCHESTRATOR_URL",
+        "API_RATE_LIMIT_PER_MINUTE",
+        "API_READ_RATE_LIMIT_PER_MINUTE",
+    ):
+        monkeypatch.setattr(gw_main, attr, getattr(gw_main, attr))
+
     mod = _load_script_module()
     report = asyncio.run(
         mod.run_load_test(

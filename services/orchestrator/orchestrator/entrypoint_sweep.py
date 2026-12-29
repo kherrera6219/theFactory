@@ -68,7 +68,7 @@ def _detect_python_entrypoint(norm_to_orig: dict[str, str]) -> tuple[str, str] |
             entry = norm_to_orig[cand]
             quoted = shlex.quote(entry)
             cmd = (
-                f"python3 -m py_compile {quoted} && "
+                f"PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m py_compile {quoted} && "
                 f"(if grep -qE 'argparse|click|typer|__main__' {quoted}; then "
                 f"timeout 10 python3 {quoted} --help; "
                 f"fi)"

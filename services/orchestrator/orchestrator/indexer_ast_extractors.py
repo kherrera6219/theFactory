@@ -684,7 +684,7 @@ def chunk_workspace_file(
                 "calls": calls,
             }
 
-    if language in _SOURCE_CODE_LANGUAGES:
+    if language in _SOURCE_CODE_LANGUAGES and language != "python":
         chunks, symbols, imports, calls, projection_method = _extract_generic_code_units(
             rel_path, language, content, settings=settings
         )

@@ -209,14 +209,25 @@ export function CommandPalette() {
 
   // Capture previous focus and move focus into input when opened.
   useEffect(() => {
+    let rafId: number | null = null;
     if (open && !wasOpenRef.current) {
       capturePreviousFocus();
       setQuery("");
       setDebouncedQuery("");
       setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      inputRef.current?.focus();
+      rafId = requestAnimationFrame(() => {
+        if (document.activeElement !== inputRef.current) {
+          inputRef.current?.focus();
+        }
+      });
     }
     wasOpenRef.current = open;
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [open, capturePreviousFocus]);
 
   // Reset active index when items change.
