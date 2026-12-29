@@ -91,8 +91,10 @@ ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
             "workspace.search",
             "workspace.symbols",
             "workspace.propose_change",
+            "workspace.edit_hunks",
             "sandbox.run_tests",
             "sandbox.run",
+            "sandbox.diagnostics",
             "knowledge.search",
             "knowledge.save",
             "research.fetch",
@@ -108,6 +110,7 @@ ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
             "workspace.search",
             "workspace.symbols",
             "sandbox.run_tests",
+            "sandbox.diagnostics",
             "knowledge.search",
             "research.fetch",
         }
@@ -150,8 +153,10 @@ ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
             "workspace.search",
             "workspace.symbols",
             "workspace.propose_change",
+            "workspace.edit_hunks",
             "sandbox.run_tests",
             "sandbox.run",
+            "sandbox.diagnostics",
             "knowledge.search",
         }
     ),
@@ -162,6 +167,7 @@ ROLE_ALLOWED_TOOLS: dict[str, frozenset[str]] = {
             "workspace.search",
             "workspace.symbols",
             "sandbox.run_tests",
+            "sandbox.diagnostics",
             "knowledge.search",
             "research.fetch",
         }

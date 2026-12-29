@@ -114,9 +114,13 @@ def _resolve_default_service() -> KnowledgePackService | None:
         settings = load_settings()
         if not getattr(settings, "knowledge_packs_enabled", True):
             return None
+        from .knowledge_postmortem import resolve_custom_packs_dir
+
+        extra_dir = resolve_custom_packs_dir(settings)
         return KnowledgePackService(
             PostgresKnowledgePackStore(),
             catalog_dir=getattr(settings, "knowledge_packs_dir", "knowledge/packs"),
+            extra_catalog_dirs=(extra_dir,),
             vector_stores_enabled={
                 "qdrant": bool(getattr(settings, "qdrant_enabled", True)),
                 "milvus": bool(getattr(settings, "milvus_enabled", True)),
@@ -359,6 +363,29 @@ def assemble_planning_knowledge_context(
         return {**empty, "snapshot_id": active_snapshot_id, "pack_revisions": pack_revisions}
 
     hits = _usable_hits(resp)
+    if project_id and scope == "organization" and getattr(settings, "postmortem_playbook_drafts_enabled", True):
+        try:
+            from .knowledge_postmortem import resolve_project_pack_owner
+
+            proj_owner = resolve_project_pack_owner(project_id)
+            proj_resp = _query_planning_packs(
+                svc,
+                query=query,
+                scope="project",
+                owner=proj_owner,
+                language=language,
+                agent_id=agent_id,
+                top_k=max(2, top_k // 2),
+                snapshot_id=None,
+                settings=settings,
+            )
+            seen_doc_ids = {str(h.get("id")) for h in hits}
+            proj_hits = [
+                h for h in _usable_hits(proj_resp) if str(h.get("id")) not in seen_doc_ids
+            ]
+            hits = proj_hits + hits
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("project house playbook lookup skipped: %s", exc)
     if not hits:
         return {**empty, "snapshot_id": active_snapshot_id, "pack_revisions": pack_revisions}
 

@@ -27,6 +27,18 @@ from . import storage as storage
 from .llm_delegation.adapters import ToolDefinition as ToolDefinition
 from .llm_delegation.capabilities import ModelCapabilities as ModelCapabilities
 from .sandbox_exec import run_in_sandbox as run_in_sandbox
+from .tools_diagnostics import (
+    _tool_sandbox_diagnostics as _tool_sandbox_diagnostics,
+)
+from .tools_diagnostics import (
+    build_sandbox_diagnostics_tool_spec as build_sandbox_diagnostics_tool_spec,
+)
+from .tools_edit_hunks import (
+    _tool_workspace_edit_hunks as _tool_workspace_edit_hunks,
+)
+from .tools_edit_hunks import (
+    build_edit_hunks_tool_spec as build_edit_hunks_tool_spec,
+)
 from .tools_registry import (
     ToolRegistry,
     load_mcp_server_configs,

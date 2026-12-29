@@ -87,6 +87,12 @@ def run_pod_e_legacy_analysis(
         },
         "analyzed_at": datetime.now(UTC).isoformat(),
     }
+    from .pod_e_business_atlas import build_business_rule_atlas
+
+    src_map = {str((file_paths or ["legacy_source.txt"])[0]): source_code} if source_code else {}
+    report["business_rule_atlas"] = build_business_rule_atlas(
+        source_files=src_map, dialects=list(dialects)
+    )
     report["role_contract_enforced"] = True
     report["contract_validation"] = {
         "preconditions": precheck,

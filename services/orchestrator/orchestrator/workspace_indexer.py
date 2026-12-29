@@ -214,7 +214,7 @@ def index_workspace(
         if content is None:
             continue
         files_by_path[rel_path] = content
-        unit = chunk_workspace_file(rel_path, content)
+        unit = chunk_workspace_file(rel_path, content, settings=settings)
         deduped_chunks, fresh_chunks, reused, reembedded = _dedup_unit_chunks(
             rel_path, unit["chunks"], prior_chunks_by_sha, embed_fn
         )
@@ -341,3 +341,15 @@ def search_workspace_chunks(
         )
     )
     return [item for _, item in scored[:top_k]]
+
+
+def refresh_workspace_index_files(
+    ws: MissionWorkspace,
+    modified_paths: list[str],
+    *,
+    settings: Any = None,
+) -> dict[str, Any]:
+    """Refresh ``.thefactory/index.json`` reusing unchanged SHA-256 chunks after hunk edits."""
+    if not modified_paths and (existing := load_workspace_index(ws)) is not None:
+        return existing
+    return index_workspace(ws, settings=settings)

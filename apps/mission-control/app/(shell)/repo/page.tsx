@@ -21,6 +21,7 @@ import {
 import { assessRepoReadiness } from "../../lib/repo-readiness";
 import { sanitizeUserText } from "../../lib/security";
 import type { RepoImportResponse, RepoReviewResponse, ReviewApprovalReceipt } from "../../lib/types";
+import { RepoRulesSuggestionBanner } from "./components/RepoRulesSuggestionBanner";
 import { RepoStepHandoff } from "./components/RepoStepHandoff";
 import { RepoStepImport } from "./components/RepoStepImport";
 import { RepoStepReview } from "./components/RepoStepReview";
@@ -487,6 +488,8 @@ export default function RepoImportPage() {
         importSnapshot={importSnapshot}
         importLogs={importLogs}
       />
+
+      <RepoRulesSuggestionBanner conventions={importSnapshot?.discovered_conventions} />
 
       <RepoStepSelectFiles
         locked={step2Locked}

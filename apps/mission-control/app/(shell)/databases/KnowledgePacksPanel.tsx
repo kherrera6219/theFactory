@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Panel } from "../../components/panel";
 import { StatusBadge, type StatusTone } from "../../components/status";
+import { PostmortemDraftsDrawer } from "./PostmortemDraftsDrawer";
 
 function packTone(state: string): StatusTone {
   const s = state.toLowerCase();
@@ -308,6 +309,27 @@ export function KnowledgePacksPanel() {
         Local-first policy: preview and staging write zero external data ($0.00). External embedding APIs are
         only called during mirror processing when a cloud embedding provider is explicitly configured.
       </div>
+
+      <PostmortemDraftsDrawer
+        defaultProjectId={scope === "project" && owner !== "default" ? owner : ""}
+        disabled={busy}
+        onPromoted={(promoted) => {
+          setScope("project");
+          setOwner(promoted.owner);
+          setSelectedPack(promoted.packId);
+          setStagedInfo({
+            importId: promoted.importId,
+            digest: promoted.digest,
+            generation: promoted.generation,
+            approved: promoted.approved,
+          });
+          setStatusMessage(
+            `Staged AGENT-06-IS post-mortem draft pack ${promoted.packId} (project/${promoted.owner}) as import ${promoted.importId}. Approve exact digest to publish.`,
+          );
+          void loadPacks();
+          void loadRevisions(promoted.packId, "project", promoted.owner);
+        }}
+      />
 
       {packs.length > 0 && (
         <table className="data-table" aria-label="Registered Knowledge Lake packs">

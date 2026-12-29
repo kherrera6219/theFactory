@@ -44,6 +44,7 @@ import {
   RuntimeQcPanel,
   SecurityCompliancePanel,
 } from "../panels";
+import { DeepWikiTab } from "../../../projects/components/DeepWikiTab";
 import { AgentActivationTimeline } from "./AgentActivationTimeline";
 
 export interface MissionDetailTabsProps {
@@ -285,6 +286,9 @@ export function MissionDetailTabs({
             <AimPanel applicationIntelligenceMap={applicationIntelligenceMap} />
           </ErrorBoundary>
         )}
+        <ErrorBoundary>
+          <DeepWikiTab missionId={missionId} />
+        </ErrorBoundary>
         {hasFusionArtifact && (
           <ErrorBoundary>
             <FusionPanel masterLogicStream={masterLogicStream} />

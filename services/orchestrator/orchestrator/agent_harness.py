@@ -409,7 +409,7 @@ async def _execute_turn_tool_calls(
             continue
         if result.tool_calls_count >= limits.max_tool_calls:
             return payloads, awaiting_user, f"max_tool_calls exceeded ({result.tool_calls_count} >= {limits.max_tool_calls})"
-        if tc.name in {"sandbox.run", "sandbox.run_tests"} and result.sandbox_runs_count >= limits.max_sandbox_runs:
+        if tc.name in {"sandbox.run", "sandbox.run_tests", "sandbox.diagnostics"} and result.sandbox_runs_count >= limits.max_sandbox_runs:
             return payloads, awaiting_user, f"max_sandbox_runs exceeded ({result.sandbox_runs_count} >= {limits.max_sandbox_runs})"
         remaining = limits.max_wall_seconds - (time.monotonic() - t0)
         if remaining <= 0:

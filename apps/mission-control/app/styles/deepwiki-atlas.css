@@ -1,0 +1,165 @@
+/* Local DeepWiki, Interactive Mermaid Atlas, and Post-Mortem Playbook Draft styles.
+   Uses strictly defined design tokens from tokens-reset.css / generated-tokens.css. */
+
+.deepwiki-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+}
+
+.deepwiki-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  margin-block-end: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.deepwiki-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-end: var(--space-4);
+}
+
+.deepwiki-filter-input {
+  min-inline-size: 240px;
+  flex: 1 1 240px;
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink);
+}
+
+.mermaid-atlas-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  padding: var(--space-4);
+  overflow-x: auto;
+}
+
+.mermaid-atlas-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+.mermaid-atlas-svg {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 980px;
+  block-size: auto;
+}
+
+.mermaid-edge-line {
+  stroke: var(--border-strong);
+  stroke-width: 1.75;
+  fill: none;
+}
+
+.mermaid-arrow-head {
+  fill: var(--border-strong);
+}
+
+.mermaid-node-group {
+  cursor: pointer;
+}
+
+.mermaid-node-rect {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  transition: stroke 120ms ease;
+}
+
+.mermaid-node-group:hover .mermaid-node-rect,
+.mermaid-node-group:focus-visible .mermaid-node-rect,
+.mermaid-node-group[data-selected="true"] .mermaid-node-rect {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.mermaid-node-rect--entrypoint {
+  stroke: var(--info);
+}
+
+.mermaid-node-rect--legacy {
+  stroke: var(--warning);
+}
+
+.mermaid-node-title {
+  fill: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mermaid-node-sub {
+  fill: var(--ink-muted);
+  font-size: 11px;
+}
+
+.mermaid-source-pre,
+.deepwiki-code-pre {
+  margin-block-start: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--hgr-code-bg);
+  color: var(--hgr-code-ink);
+  overflow-x: auto;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.deepwiki-inspector-card {
+  margin-block-start: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--accent);
+  background: var(--bg-elevated);
+}
+
+.deepwiki-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+.postmortem-drawer {
+  margin-block-end: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.postmortem-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+
+.repo-rules-banner {
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+  margin-block-end: var(--space-4);
+}

@@ -23,6 +23,14 @@ _READ_WORKSPACE_AND_KL_TOOLS: Final[tuple[str, ...]] = (
     "workspace.search",
     "knowledge.search",
 )
+_READ_WORKSPACE_KL_AND_DIAG_TOOLS: Final[tuple[str, ...]] = (
+    "workspace.read",
+    "workspace.list",
+    "workspace.search",
+    "workspace.symbols",
+    "sandbox.diagnostics",
+    "knowledge.search",
+)
 
 EXECUTION_MODE_BY_AGENT_ID: Final[dict[str, ExecutionMode]] = {
     "AGENT-01-PM": "llm_agent",
@@ -167,7 +175,7 @@ ROLE_CONTRACTS_BY_AGENT_ID: Final[dict[str, RoleContract]] = {
         triggers=("high_complexity", "enterprise_grade", "cross_component_diff"),
         exclusions=("single_file_calculator", "prototype_small"),
         required_inputs=("generated_output", "pod_audit_verdicts"),
-        allowed_tools=_READ_WORKSPACE_AND_KL_TOOLS,
+        allowed_tools=_READ_WORKSPACE_KL_AND_DIAG_TOOLS,
         output_schema="specialty_report.v1",
         decision_authority="independent_diff_review_gate",
         evidence_requirement="deduplicated_findings_with_file_refs",
@@ -269,7 +277,7 @@ ROLE_CONTRACTS_BY_AGENT_ID: Final[dict[str, RoleContract]] = {
         triggers=("multi_component", "full_v1", "enterprise_grade", "port", "import_modernize"),
         exclusions=("single_file_prototype", "analyze_only"),
         required_inputs=("feature_contract", "generated_output", "runtime_qc_report"),
-        allowed_tools=_READ_WORKSPACE_AND_KL_TOOLS,
+        allowed_tools=_READ_WORKSPACE_KL_AND_DIAG_TOOLS,
         output_schema="requirement_validation_report.v1",
         decision_authority="independent_requirement_acceptance_gate",
         evidence_requirement="digest_bound_requirement_matrix",

@@ -113,6 +113,24 @@ export type RepoImportResponse = {
     total_entries: number;
     total_uncompressed_bytes: number;
   };
+  discovered_conventions?: {
+    project_id: string;
+    detected_files: string[];
+    staged_count: number;
+    quarantined_count: number;
+    staged_suggestions: Array<{
+      decision_id: string;
+      project_id: string;
+      decision_key: string;
+      title: string;
+      value: string;
+      status: string;
+      metadata?: {
+        source_file?: string;
+        line?: number;
+      };
+    }>;
+  } | null;
   logs: string[];
 };
 

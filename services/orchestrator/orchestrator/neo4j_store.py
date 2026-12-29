@@ -159,6 +159,11 @@ def ensure_schema(settings: Settings) -> None:
             "CREATE CONSTRAINT logicnode_composite_unique IF NOT EXISTS "
             "FOR (l:LogicNode) REQUIRE (l.mission_id, l.node_id) IS UNIQUE",
         )
+        _execute_cypher(
+            settings,
+            "CREATE CONSTRAINT codemodule_composite_unique IF NOT EXISTS "
+            "FOR (cm:CodeModule) REQUIRE (cm.workspace_id, cm.commit_sha, cm.path) IS UNIQUE",
+        )
         _SCHEMA_CACHE.add(cache_key)
         success = True
     finally:
@@ -208,6 +213,9 @@ def upsert_knowledge(
     content: dict[str, Any],
     created_at: str,
 ) -> None:
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return
     started = time.perf_counter()
     success = False
     try:
@@ -247,6 +255,9 @@ def upsert_audit_report(
     report: dict[str, Any],
     created_at: str,
 ) -> None:
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return
     started = time.perf_counter()
     success = False
     try:
@@ -293,6 +304,9 @@ def upsert_logicnode(
     node depends on. Edges are created in the direction dependency→this-node
     (dependency must be resolved first).
     """
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return
     started = time.perf_counter()
     success = False
     try:
@@ -371,6 +385,9 @@ def list_logicnodes_by_depth(
     nodes depend on have higher depth values and should be processed first
     during FUSION so downstream nodes have their inputs available.
     """
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return []
     started = time.perf_counter()
     success = False
     try:
@@ -413,6 +430,9 @@ def list_logicnodes_by_depth(
 
 
 def list_mission_graph(settings: Settings, mission_id: str, limit: int) -> list[dict[str, Any]]:
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return []
     started = time.perf_counter()
     success = False
     try:
@@ -451,6 +471,127 @@ def list_mission_graph(settings: Settings, mission_id: str, limit: int) -> list[
         observe_optional_adapter_operation(
             adapter=_ADAPTER,
             operation="list_mission_graph",
+            duration_seconds=time.perf_counter() - started,
+            success=success,
+        )
+
+
+def upsert_workspace_code_graph(
+    settings: Settings,
+    *,
+    workspace_id: str,
+    commit_sha: str,
+    modules: list[dict[str, Any]],
+    import_edges: list[dict[str, Any]],
+    business_rules: list[dict[str, Any]],
+    created_at: str,
+) -> bool:
+    """Project commit-pinned workspace modules, imports, and business rules into Neo4j."""
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled:
+        return False
+    started = time.perf_counter()
+    success = False
+    try:
+        ensure_schema(settings)
+        mod_rows = [
+            {
+                "path": str(m.get("path") or ""),
+                "language": str(m.get("language") or "text"),
+                "fan_in": int(m.get("fan_in") or 0),
+                "symbol_count": len(m.get("symbols") or []),
+            }
+            for m in modules[:400]
+            if m.get("path")
+        ]
+        if mod_rows:
+            _execute_cypher(
+                settings,
+                "UNWIND $mods AS mod "
+                "MERGE (cm:CodeModule {workspace_id: $ws_id, commit_sha: $sha, path: mod.path}) "
+                "SET cm.language = mod.language, cm.fan_in = mod.fan_in, "
+                "    cm.symbol_count = mod.symbol_count, cm.updated_at = $ts",
+                {"ws_id": workspace_id, "sha": commit_sha, "mods": mod_rows, "ts": created_at},
+            )
+        internal_edges = [
+            {"source": str(e["source"]), "target": str(e["target"])}
+            for e in import_edges[:800]
+            if e.get("internal") and e.get("source") and e.get("target")
+        ]
+        if internal_edges:
+            _execute_cypher(
+                settings,
+                "UNWIND $edges AS edge "
+                "MERGE (src:CodeModule {workspace_id: $ws_id, commit_sha: $sha, path: edge.source}) "
+                "MERGE (dst:CodeModule {workspace_id: $ws_id, commit_sha: $sha, path: edge.target}) "
+                "MERGE (src)-[:IMPORTS]->(dst)",
+                {"ws_id": workspace_id, "sha": commit_sha, "edges": internal_edges},
+            )
+        rule_rows = [
+            {
+                "rule_id": str(r.get("rule_id") or ""),
+                "title": str(r.get("title") or "")[:160],
+                "category": str(r.get("category") or ""),
+                "source_path": str(r.get("source_path") or ""),
+            }
+            for r in business_rules[:200]
+            if r.get("rule_id") and r.get("source_path")
+        ]
+        if rule_rows:
+            _execute_cypher(
+                settings,
+                "UNWIND $rules AS rl "
+                "MERGE (br:BusinessRule {workspace_id: $ws_id, commit_sha: $sha, rule_id: rl.rule_id}) "
+                "SET br.title = rl.title, br.category = rl.category "
+                "MERGE (cm:CodeModule {workspace_id: $ws_id, commit_sha: $sha, path: rl.source_path}) "
+                "MERGE (br)-[:EXTRACTED_FROM]->(cm)",
+                {"ws_id": workspace_id, "sha": commit_sha, "rules": rule_rows},
+            )
+        success = True
+        return True
+    finally:
+        observe_optional_adapter_operation(
+            adapter=_ADAPTER,
+            operation="upsert_workspace_code_graph",
+            duration_seconds=time.perf_counter() - started,
+            success=success,
+        )
+
+
+def query_workspace_neighborhood(
+    settings: Settings,
+    *,
+    workspace_id: str,
+    commit_sha: str,
+    focus_path: str = "",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Query 1-hop Neo4j module imports and business rules around *focus_path*."""
+    set_optional_adapter_enabled(_ADAPTER, enabled=settings.neo4j_enabled)
+    if not settings.neo4j_enabled or not focus_path:
+        return []
+    started = time.perf_counter()
+    success = False
+    try:
+        ensure_schema(settings)
+        rows = _query_rows(
+            settings,
+            "MATCH (cm:CodeModule {workspace_id: $ws_id, commit_sha: $sha, path: $path})-[rel]-(n) "
+            "RETURN type(rel) AS relation_type, labels(n) AS labels, properties(n) AS props "
+            "LIMIT $limit",
+            {
+                "ws_id": workspace_id,
+                "sha": commit_sha,
+                "path": focus_path,
+                "limit": max(1, min(limit, 200)),
+            },
+        )
+        success = True
+        return rows
+    finally:
+        observe_optional_adapter_operation(
+            adapter=_ADAPTER,
+            operation="query_workspace_neighborhood",
             duration_seconds=time.perf_counter() - started,
             success=success,
         )

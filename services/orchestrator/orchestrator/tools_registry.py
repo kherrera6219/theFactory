@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 import jsonschema
 
 from .llm_delegation.adapters import ToolDefinition
+from .tools_diagnostics import build_sandbox_diagnostics_tool_spec
+from .tools_edit_hunks import build_edit_hunks_tool_spec
 from .tools_research import (
     _tool_ask_pm,
     _tool_ask_user,
@@ -158,6 +160,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
             _tool_workspace_propose_change,
             is_mutating=True,
         ),
+        build_edit_hunks_tool_spec(),
         ToolSpec(
             ToolDefinition(
                 name="sandbox.run_tests",
@@ -193,6 +196,7 @@ def _builtin_tool_specs() -> list[ToolSpec]:
             _tool_sandbox_run,
             is_sandbox=True,
         ),
+        build_sandbox_diagnostics_tool_spec(),
         ToolSpec(
             ToolDefinition(
                 name="knowledge.search",

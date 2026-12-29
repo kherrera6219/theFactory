@@ -33,21 +33,25 @@ def _normalize_posix_rel_path(cand: str) -> str:
 def _resolve_dot_relative(
     src_dir: Path, clean: str, all_paths: set[str]
 ) -> str | None:
-    for ext in ("", ".js", ".cjs", ".mjs", ".ts", ".py", ".h", ".c"):
-        resolved = _normalize_posix_rel_path((src_dir / f"{clean}{ext}").as_posix())
-        if resolved in all_paths:
-            return resolved
+    stripped = re.sub(r"\.(?:js|mjs|cjs)$", "", clean)
+    bases = [clean] if stripped == clean else [clean, stripped]
+    for base in bases:
+        for ext in ("", ".js", ".cjs", ".mjs", ".ts", ".tsx", ".mts", ".jsx", ".py", ".h", ".c", "/index.ts", "/index.tsx", "/index.js"):
+            resolved = _normalize_posix_rel_path((src_dir / f"{base}{ext}").as_posix())
+            if resolved in all_paths:
+                return resolved
     return None
 
 
 def _resolve_dotted_module(clean: str, all_paths: set[str]) -> str | None:
-    dotted = clean.replace(".", "/")
-    for ext in (".py", ".java", ".cs", ".php", ".h"):
-        candidate = f"{dotted}{ext}"
-        if candidate in all_paths:
-            return candidate
-        tail = Path(candidate).name
-        matches = [p for p in all_paths if p == candidate or p.endswith(f"/{tail}")]
+    rust_norm = re.sub(r"^(?:crate|self|super)::", "", clean).replace("::", "/")
+    dotted = rust_norm.replace(".", "/")
+    for ext in (".py", ".java", ".cs", ".php", ".h", ".rs", ".kt", ".scala", ".go", "/mod.rs"):
+        for candidate in (f"{dotted}{ext}", f"src/{dotted}{ext}"):
+            if candidate in all_paths:
+                return candidate
+        tail = Path(f"{dotted}{ext}").name
+        matches = [p for p in all_paths if p == f"{dotted}{ext}" or p.endswith(f"/{tail}")]
         if len(matches) == 1:
             return matches[0]
     return None
@@ -89,7 +93,7 @@ def build_symbol_graph(file_records: list[dict[str, Any]]) -> dict[str, Any]:
         projection_methods[path] = str(rec.get("projection_method") or "sliding_window")
         for sym in rec.get("symbols") or []:
             symbols.append(sym)
-            short_name = str(sym["name"]).split(".")[-1]
+            short_name = re.split(r"(?:\.|::)", str(sym["name"]))[-1]
             symbol_index.setdefault(short_name, []).append(sym)
 
     for rec in file_records:

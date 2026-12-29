@@ -548,12 +548,16 @@ async def metrics() -> Response:
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
+from .routes.deepwiki import router as deepwiki_router  # noqa: E402
 from .routes.internal import router as internal_router  # noqa: E402
 from .routes.knowledge_packs import router as knowledge_packs_router  # noqa: E402
+from .routes.knowledge_postmortem import router as knowledge_postmortem_router  # noqa: E402
 from .routes.missions import router as missions_router  # noqa: E402
 from .routes.operations import router as operations_router  # noqa: E402
 
 app.include_router(missions_router)
 app.include_router(internal_router)
 app.include_router(knowledge_packs_router)
+app.include_router(knowledge_postmortem_router)
 app.include_router(operations_router)
+app.include_router(deepwiki_router)

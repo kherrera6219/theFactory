@@ -225,6 +225,7 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
     effective_ref = str(ws.metadata.get("source_ref") or source_ref or "baseline")
 
     from .aim_generator import generate_workspace_aim
+    from .repo_rules_ingestor import ingest_workspace_agent_conventions
     from .workspace_indexer import index_workspace
 
     index_data = index_workspace(ws, settings=settings)
@@ -233,6 +234,7 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
         index_data=index_data,
         settings=settings,
     )
+    discovered_conventions = ingest_workspace_agent_conventions(ws, settings=settings)
 
     return {
         "repository": {
@@ -276,6 +278,7 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
         },
         "index_stats": index_data.get("index_stats") or {},
         "aim": workspace_aim,
+        "discovered_conventions": discovered_conventions,
         "logs": [
             f"Initialized git workspace {ws.workspace_id} at baseline {ws.base_commit[:12]}.",
             f"Indexed {len(entries)} files from {subdirectory}.",

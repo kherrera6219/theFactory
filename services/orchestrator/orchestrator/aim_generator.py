@@ -704,6 +704,7 @@ def generate_workspace_aim(
             "total_call_edges": len(symbol_graph.get("call_edges") or []),
             "projection_methods": symbol_graph.get("projection_methods") or {},
         },
+        "deepwiki_ready": bool(getattr(settings, "project_deepwiki_enabled", True)),
         "index_stats": idx.get("index_stats") or {},
         "total_functions": total_functions,
         "total_classes": total_classes,

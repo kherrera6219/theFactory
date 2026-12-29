@@ -49,6 +49,8 @@ _LANGUAGE_BY_SUFFIX: dict[str, str] = {
     ".r": "r",
     ".jl": "julia",
     ".zig": "zig",
+    ".m": "matlab",
+    ".wl": "mathematica",
 }
 
 _SOURCE_CODE_LANGUAGES = frozenset(_LANGUAGE_BY_SUFFIX.values())
@@ -576,15 +578,20 @@ def _build_generic_chunks(
                 )
         for idx, sym in enumerate(sorted_syms):
             start_ln = max(1, int(sym.get("line") or 1))
-            next_ln = (
-                int(sorted_syms[idx + 1].get("line") or len(lines) + 1) - 1
-                if idx + 1 < len(sorted_syms)
-                else len(lines)
-            )
-            end_ln = max(start_ln, min(len(lines), next_ln))
-            sym["end_line"] = end_ln
+            explicit_end = int(sym.get("end_line") or 0)
+            if sym.get("projection_method") == "tree-sitter" and explicit_end >= start_ln:
+                end_ln = min(len(lines), explicit_end)
+            else:
+                next_ln = (
+                    int(sorted_syms[idx + 1].get("line") or len(lines) + 1) - 1
+                    if idx + 1 < len(sorted_syms)
+                    else len(lines)
+                )
+                end_ln = max(start_ln, min(len(lines), next_ln))
+                sym["end_line"] = end_ln
             unit_lines = lines[start_ln - 1 : end_ln]
-            sym["calls"] = _extract_calls_from_text("\n".join(unit_lines), {sym["name"]})
+            if not (sym.get("projection_method") == "tree-sitter" and sym.get("calls")):
+                sym["calls"] = _extract_calls_from_text("\n".join(unit_lines), {sym["name"]})
             chunks.extend(
                 _build_unit_chunks(
                     rel_path=rel_path,
@@ -621,8 +628,23 @@ def _extract_generic_code_units(
     rel_path: str,
     language: str,
     content: str,
+    *,
+    settings: Any = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str], str]:
-    """Use ``pod_worker`` tree-sitter / language extractors with sliding-window chunking."""
+    """Use universal tree-sitter CST, ``pod_worker`` extractors, and sliding-window chunking."""
+    from .indexer_treesitter import extract_treesitter_workspace_unit
+
+    ts_unit = extract_treesitter_workspace_unit(
+        rel_path, language, content, settings=settings
+    )
+    if ts_unit is not None and (ts_unit.symbols or ts_unit.imports):
+        lines = content.splitlines()
+        chunks = _build_generic_chunks(
+            lines, rel_path, language, ts_unit.symbols, "tree-sitter"
+        )
+        calls = ts_unit.calls or _extract_calls_from_text(content)
+        return chunks, ts_unit.symbols, ts_unit.imports, calls, "tree-sitter"
+
     symbols: list[dict[str, Any]] = []
     imports: list[str] = []
     projection_method = "regex"
@@ -643,7 +665,9 @@ def _extract_generic_code_units(
     return chunks, symbols, sorted(set(imports)), calls, projection_method
 
 
-def chunk_workspace_file(rel_path: str, content: str) -> dict[str, Any]:
+def chunk_workspace_file(
+    rel_path: str, content: str, *, settings: Any = None
+) -> dict[str, Any]:
     """Produce syntax-aware chunks, symbols, imports, and calls for a single file."""
     language = _infer_file_language(rel_path)
     if language == "python":
@@ -660,9 +684,9 @@ def chunk_workspace_file(rel_path: str, content: str) -> dict[str, Any]:
                 "calls": calls,
             }
 
-    if language != "python" and language in _SOURCE_CODE_LANGUAGES:
+    if language in _SOURCE_CODE_LANGUAGES:
         chunks, symbols, imports, calls, projection_method = _extract_generic_code_units(
-            rel_path, language, content
+            rel_path, language, content, settings=settings
         )
     else:
         lines = content.splitlines()
