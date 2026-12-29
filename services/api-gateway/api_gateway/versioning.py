@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from fastapi.responses import Response
 
-API_SCHEMA_VERSION = "3.0.0"
+API_SCHEMA_VERSION = "3.1.0"
 API_MAJOR_VERSION = "v1"
 
 

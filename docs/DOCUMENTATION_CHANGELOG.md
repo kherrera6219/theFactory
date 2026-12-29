@@ -1,13 +1,23 @@
 # Documentation revision history
 
-Document version: 2026.12.28.2
+Document version: 2026.12.28.3
 Last updated: 2026-12-28
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.0.0** · Documentation **2026.12.28.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.0** · Documentation **2026.12.28.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.28.3 · Application 3.1.0
+
+Release v3.1.0: Local-First Internal Coding Company (7 additive pillars), version bump, README/docs refresh, and verified quality gates
+
+- TF-01-003 · 1.0.3 · Implementation Status
+- TF-01-005 · 1.3.4 · theFactory
+- TF-11-006 · 1.2.3 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-25-002 · 1.3.2 · Current Handoff
+- TF-25-003 · 1.3.2 · Changelog
 
 ## 2026.12.28.2 · Application 3.0.0
 

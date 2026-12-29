@@ -6,6 +6,25 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-28
+
+### Added
+- **Stage 0 Structural Headroom & Additive Spine (`aa7627ea`):** Extracted `api_gateway/routers/registry.py`, modularized 4-locale i18n catalogs into `apps/mission-control/app/lib/i18n-catalogs/{en,es,fr,ar}.ts`, upgraded `workspace_git.py` `_write_git_exclude` to support `git worktree` `.git` pointer files, and registered 16 additive `EventType` values and opt-in `v3.1.0` feature flags.
+- **Pillar 1 — Direct Local Git Repo Binding & Branch Push (`V018`, `c8870389`):** Added bare-hub local Git binding (`workspace_binding_api.py`, `host-git-bridge.ts`) and explicit host branch push workflow (`PushLocalBranchModal.tsx`, `ProjectRepoBindingCard.tsx`) preserving root containment and `allow_file_uri=False`.
+- **Pillar 2 — CEO Sprint Board, Parallel `git worktree` Squads & Merge Queue (`V018`, `c8870389`):** Added sprint wave planning & dispatch (`sprint_planner.py`, `sprint_dispatcher.py`, `storage_sprints.py`, `routes/sprints.py`), `git worktree` squad isolation (`workspace_git_worktree.py`), shared-by-manifest dependency cache (`dependency_provisioner_shared_cache.py`), serialized validated merge queue (`merge_queue.py`), and `SprintBoardPane.tsx`.
+- **Pillar 3 — Contract-Locked Full-Stack Epics & Hardened Compose Sandbox (`V019`, `b02b96b7`):** Added contract pinning and multi-department epic orchestration (`epic_contracts.py`, `epic_orchestrator.py`, `storage_epics.py`, `routes/epics.py`, `ProjectEpicBoardPane.tsx`) plus hardened compose execution routed exclusively through `sandbox-runner` (`sandbox_runner_compose.py`, `sandbox_compose.py`).
+- **Pillar 4 — CTO Inline PR Diff Review & Live Preview Point-and-Direct / Playwright Recorder (`V019`, `b02b96b7`):** Added line-anchored diff review comments with bounded surgical repair (`cto_review_repair.py`, `routes/missions_review.py`, `CtoDiffReviewPane.tsx`) and sandbox-safe DOM picker / Playwright workflow recorder (`workflow_playwright.py`, `routes/workflows.py`, `LivePreviewPane.tsx`).
+- **Pillar 5 — Precision Editing, 20-Language `tree-sitter` & Sandbox Diagnostics (`d7768b01`):** Added anchor-based `workspace.edit_hunks` (`tools_edit_hunks.py`), 20-language `tree-sitter` + delta-sync workspace indexing (`indexer_treesitter.py`, `indexer_delta_sync.py`), and structured `sandbox.diagnostics` (`tools_diagnostics.py`).
+- **Pillar 6 — Local DeepWiki, Pod E Business-Rule Atlas, Safe `AGENTS.md` Staging & House Playbooks (`d7768b01`):** Added Neo4j `CodeModule` DeepWiki generation (`deepwiki_atlas.py`, `routes/deepwiki.py`, `ProjectDeepWikiPane.tsx`), Pod E business-rule extraction (`pod_e_business_atlas.py`), approval-gated repository rule ingestion (`repo_rules_ingestor.py`), and postmortem House Playbook drafting (`knowledge_postmortem.py`, `routes/knowledge_postmortem.py`).
+- **Pillar 7 — CFO-Capped Night Shift, Executive Decision Inbox, `company-lite` Overlay & Electron `RuntimeProvider` (`V020`, `9b4ff3b0`):** Added opt-in off-hours Night Shift scheduler with strict USD budgets and active-mission yield (`nightshift_budget.py`, `nightshift_jobs.py`, `nightshift_scheduler.py`, `storage_nightshift.py`, `routes/nightshift.py`), Executive Decision Inbox & Night Shift Console (`DecisionInboxPane.tsx`, `NightShiftConsolePane.tsx`), `deploy/docker-compose.company-lite.yaml` + `local_artifact_store.py`, and Electron `RuntimeProvider` / embedded WSL2 abstraction (`electron/runtime-provider.ts`, `electron/runtime-embedded-wsl2.ts`).
+- **Verified Quality Gates:** Backend pytest reached **3,823 passed, 9 skipped, 0 failed** (**92.50%** line / **81.38%** branch / **89.74%** mixed, **8/8** package floors, **82/82** CI module floors passing); Mission Control Vitest reached **730 tests** (**112** files); Playwright E2E **49/49** (**18** WCAG 2.1 AA routes); CI `mypy` clean across **338** source files (`0` errors); `ruff` clean (`0` issues); `production_review_audit.py` **23/23**.
+
+### Fixed
+- **Stage A Verification Fixes (`8b8e0246`):** Fixed `entrypoint_sweep.py` to set `PYTHONPYCACHEPREFIX=/tmp/pycache` inside `--read-only` Docker sandboxes, prevented broken Python files from falling through to generic AST projection in `indexer_ast_extractors.py`, isolated `test_phase6_sustained_load.py` gateway rate-limit mutations under `pytest-xdist`, updated Neo4j schema constraint test for `codemodule_composite_unique`, and made `CommandPalette` open-focus deterministic under parallel Playwright load.
+
+### Changed
+- Bumped release version to **`3.1.0`** across `pyproject.toml`, `apps/mission-control/package.json`, `apps/mission-control/package-lock.json`, `shell-footer.tsx`, `deploy/helm/thefactory/Chart.yaml`, `deploy/helm/thefactory/values.yaml`, `api-gateway`, OpenAPI specs, generated Mission Control API types, architecture atlas, and canonical documentation.
+
 ## [3.0.0] - 2026-12-27
 
 ### Added

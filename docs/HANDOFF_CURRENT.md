@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.27
-Last updated: 2026-12-27
+Document version: 2026.12.28
+Last updated: 2026-12-28
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -18,6 +18,20 @@ Audience: Maintainers, operators, and AI coding agents
 > **Documentation handoff · 2026-12-20** — The [handbook](HANDBOOK.md) and [documentation plan](ENTERPRISE_DOCUMENTATION_PLAN.md) now cover all 12 phases. Independent qualification is pending. The [benchmark note](engineering-drafts/BENCHMARKS.md) records the 06:46 UTC snapshot and three unresolved results without attributing a cause. No new benchmark, code change or deployment is requested by this documentation work.
 
 ---
+
+## Start here (2026-12-28) - `v3.1.0`: Local-First Internal Coding Company (7 Additive Pillars)
+
+Use this section as the clean entry point on **`v3.1.0`**.
+
+- **All 7 Additive Pillars Landed on `main` (`aa7627ea..8b8e0246`) with Zero Regressions:**
+  - **Stage 0 (`aa7627ea`):** Extracted `api_gateway/routers/registry.py`, modularized 4-locale i18n into `apps/mission-control/app/lib/i18n-catalogs/{en,es,fr,ar}.ts`, upgraded `workspace_git.py` `_write_git_exclude` for `git worktree` pointer files, and reserved 16 additive `EventType` entries and safe opt-in `v3.1.0` feature flags.
+  - **Pillars 1 & 2 (`c8870389`, `V018`):** Direct local Git bare-hub binding & gated host branch push (`workspace_binding_api.py`, `host-git-bridge.ts`, `PushLocalBranchModal.tsx`, `ProjectRepoBindingCard.tsx`); CEO Sprint Board, parallel `git worktree` squads, shared-by-manifest dependency cache, and serialized validated merge queue (`sprint_planner.py`, `sprint_dispatcher.py`, `workspace_git_worktree.py`, `dependency_provisioner_shared_cache.py`, `merge_queue.py`, `SprintBoardPane.tsx`).
+  - **Pillars 3 & 4 (`b02b96b7`, `V019`):** Contract-locked full-stack Epics (`epic_contracts.py`, `epic_orchestrator.py`, `storage_epics.py`, `routes/epics.py`, `ProjectEpicBoardPane.tsx`) + hardened compose sandbox (`sandbox_runner_compose.py`, `sandbox_compose.py`); CTO inline PR diff review/repair (`cto_review_repair.py`, `routes/missions_review.py`, `CtoDiffReviewPane.tsx`) + sandbox-safe Live Preview DOM picker & Playwright workflow recorder (`workflow_playwright.py`, `routes/workflows.py`, `LivePreviewPane.tsx`).
+  - **Pillars 5 & 6 (`d7768b01`):** Anchor-based `workspace.edit_hunks` (`tools_edit_hunks.py`), 20-language `tree-sitter` + delta-sync workspace indexing (`indexer_treesitter.py`, `indexer_delta_sync.py`), and `sandbox.diagnostics` (`tools_diagnostics.py`); Neo4j `CodeModule` DeepWiki (`deepwiki_atlas.py`, `routes/deepwiki.py`, `ProjectDeepWikiPane.tsx`), Pod E business-rule atlas (`pod_e_business_atlas.py`), approval-gated `AGENTS.md` rule staging (`repo_rules_ingestor.py`), and postmortem House Playbooks (`knowledge_postmortem.py`, `routes/knowledge_postmortem.py`).
+  - **Pillar 7 (`9b4ff3b0`, `V020`):** CFO-capped Night Shift scheduler (`nightshift_budget.py`, `nightshift_jobs.py`, `nightshift_scheduler.py`, `storage_nightshift.py`, `routes/nightshift.py`), Executive Decision Inbox & Night Shift Console (`DecisionInboxPane.tsx`, `NightShiftConsolePane.tsx`), `deploy/docker-compose.company-lite.yaml` + `local_artifact_store.py`, and Electron `RuntimeProvider` / embedded WSL2 abstraction (`electron/runtime-provider.ts`, `electron/runtime-embedded-wsl2.ts`).
+  - **Stage A Verification Fixes (`fc0aca23`, `8b8e0246`):** Refreshed OpenAPI specs & generated TS types; fixed `entrypoint_sweep.py` `PYTHONPYCACHEPREFIX=/tmp/pycache` inside `--read-only` Docker sandboxes, `indexer_ast_extractors.py` Python syntax-error fallback, `test_phase6_sustained_load.py` xdist rate-limit isolation, Neo4j `codemodule_composite_unique` test, and deterministic `CommandPalette` focus under parallel Playwright load.
+- **Verified Quality Gates (`v3.1.0`):** `ruff` clean (`0` issues), CI `mypy` clean (**338** source files, `0` errors), **3,823** backend pytest passed (`9` skipped, `0` failed) at **92.50%** L / **81.38%** B / **89.74%** M (**8/8** packages, **82/82** CI module floors passing), **730** Mission Control Vitest tests (**112** files), Mission Control ESLint/TSC (`0` errors/warnings), **49/49** Playwright E2E (**18** WCAG 2.1 AA routes), `export_openapi.py --check` PASS, `production_review_audit.py` **23/23** PASS.
+- **Version bumped to `3.1.0`** across `pyproject.toml`, `apps/mission-control/package.json` + `package-lock.json`, `shell-footer.tsx`, `deploy/helm/thefactory/Chart.yaml` + `values.yaml`, `api-gateway`, OpenAPI specs, generated Mission Control API types, architecture atlas, and canonical docs.
 
 ## Start here (2026-12-27) - `v3.0.0`: Full-Stack Audit Remediation & Enterprise Hardening Release
 
