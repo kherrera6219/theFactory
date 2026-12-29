@@ -35,10 +35,17 @@ from .missions_crud import (
     update_mission_state,
 )
 from .missions_crud import router as _crud_router
+from .missions_review import (
+    ApplyReviewCommentsRequest,
+    apply_mission_review_comments,
+    get_mission_review_batches,
+)
+from .missions_review import router as _review_router
 
 router = APIRouter()
 router.include_router(_crud_router)
 router.include_router(_actions_router)
+router.include_router(_review_router)
 
 __all__ = [
     "router",
@@ -72,4 +79,7 @@ __all__ = [
     "get_mission_workspace_file",
     "get_mission_workspace_diff",
     "get_mission_activations",
+    "ApplyReviewCommentsRequest",
+    "apply_mission_review_comments",
+    "get_mission_review_batches",
 ]

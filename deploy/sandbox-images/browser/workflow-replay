@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// Usage: workflow-replay [page.html] [recording.json]
+//
+// Replays a consented, PII-redacted workflow_recording.v1 JSON document inside
+// headless Chromium under SANDBOX_SECURITY_FLAGS (--network=none --read-only
+// --user=65534:65534 --memory=512m). Captures available semantic controls for
+// check_selector_remapping(), runs sequential user steps, reads DOM text +
+// persisted localStorage/DOM fixture records, and prints:
+//   WORKFLOW_REPLAY_RESULT <json>
+'use strict';
+
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+
+process.env.HOME = '/tmp';
+process.env.TMPDIR = '/tmp';
+process.env.XDG_CONFIG_HOME = '/tmp';
+process.env.XDG_CACHE_HOME = '/tmp';
+
+function finish(code, payload) {
+  process.stdout.write(`WORKFLOW_REPLAY_RESULT ${JSON.stringify(payload)}\n`);
+  process.exit(code);
+}
+
+let playwright = null;
+for (const modPath of [
+  '/opt/factory/browser/node_modules/playwright-core',
+  'playwright-core',
+  'playwright',
+  '/ms-playwright/node_modules/playwright',
+]) {
+  try {
+    playwright = require(modPath);
+    break;
+  } catch (_err) {
+    playwright = null;
+  }
+}
+if (!playwright) {
+  finish(3, { verdict: 'UNSUPPORTED', reason: 'playwright-core unavailable in sandbox image' });
+}
+
+let esbuild = null;
+for (const ebPath of ['/opt/factory/browser/node_modules/esbuild', 'esbuild']) {
+  try {
+    esbuild = require(ebPath);
+    break;
+  } catch (_err) {
+    esbuild = null;
+  }
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+};
+
+const root = process.cwd();
+const requestedPage = process.argv[2] || 'index.html';
+const requestedRecording = process.argv[3] || '.thefactory-replay/recording.json';
+
+const recPath = path.resolve(root, requestedRecording);
+if (!recPath.startsWith(root + path.sep) || !fs.existsSync(recPath)) {
+  finish(1, { verdict: 'FAIL', reason: `recording not found: ${requestedRecording}` });
+}
+
+let recording = null;
+try {
+  recording = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+} catch (err) {
+  finish(1, { verdict: 'FAIL', reason: `invalid recording JSON: ${String(err && err.message || err)}` });
+}
+
+let pageRel = null;
+for (const cand of [requestedPage, path.join('dist', path.basename(requestedPage)), 'index.html', path.join('dist', 'index.html')]) {
+  const full = path.resolve(root, cand);
+  if (full.startsWith(root + path.sep) && fs.existsSync(full) && fs.statSync(full).isFile()) {
+    pageRel = path.relative(root, full).split(path.sep).join('/');
+    break;
+  }
+}
+if (!pageRel) {
+  finish(1, { verdict: 'FAIL', reason: `HTML entrypoint not found: ${requestedPage}` });
+}
+
+const serveRoot = pageRel.startsWith('dist/') ? path.join(root, 'dist') : root;
+const servePage = pageRel.startsWith('dist/') ? pageRel.slice(5) : pageRel;
+const bundledCache = new Map();
+
+function bundleTs(absTarget, reqPathname) {
+  if (!esbuild) return null;
+  if (bundledCache.has(absTarget)) return bundledCache.get(absTarget);
+  try {
+    const nodePaths = ['/deps/node_modules', '/node_modules', path.join(serveRoot, 'node_modules')].filter((p) => fs.existsSync(p));
+    const out = esbuild.buildSync({
+      entryPoints: [absTarget],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'browser',
+      target: 'es2022',
+      nodePaths,
+      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.jpg': 'dataurl' },
+      absWorkingDir: serveRoot,
+      logLevel: 'silent',
+    });
+    const code = out && out.outputFiles && out.outputFiles[0] ? out.outputFiles[0].text : null;
+    if (code) {
+      bundledCache.set(absTarget, code);
+      return code;
+    }
+  } catch (_err) {
+    try {
+      const src = fs.readFileSync(absTarget, 'utf8');
+      const ext = path.extname(absTarget).toLowerCase().slice(1);
+      const loader = ext === 'tsx' || ext === 'jsx' ? ext : 'ts';
+      const tx = esbuild.transformSync(src, { loader, format: 'esm', target: 'es2022', sourcefile: reqPathname });
+      if (tx && tx.code) {
+        bundledCache.set(absTarget, tx.code);
+        return tx.code;
+      }
+    } catch (_txErr) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function startLoopbackServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        let relPath = decodeURIComponent(reqUrl.pathname || '/');
+        if (relPath === '/' || !relPath) relPath = `/${servePage}`;
+        const target = path.resolve(serveRoot, `.${relPath}`);
+        if (!target.startsWith(serveRoot + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          res.writeHead(404);
+          res.end('not found');
+          return;
+        }
+        const ext = path.extname(target).toLowerCase();
+        if (ext === '.ts' || ext === '.tsx' || ext === '.jsx') {
+          const bundled = bundleTs(target, relPath);
+          if (bundled !== null) {
+            res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+            res.end(bundled);
+            return;
+          }
+        }
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+        fs.createReadStream(target).pipe(res);
+      } catch (_err) {
+        res.writeHead(400);
+        res.end('bad request');
+      }
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  });
+}
+
+async function resolveLocator(page, target) {
+  const t = target || {};
+  if (t.testid) return page.getByTestId(String(t.testid));
+  if (t.role && t.label) return page.getByRole(String(t.role), { name: String(t.label), exact: false }).first();
+  if (t.label) return page.getByLabel(String(t.label), { exact: false }).first();
+  if (t.selector) return page.locator(String(t.selector)).first();
+  return page.locator('body');
+}
+
+async function main() {
+  const { server, port } = await startLoopbackServer();
+  let browser = null;
+  const stepResults = [];
+  const pageErrors = [];
+  const consoleErrors = [];
+  try {
+    browser = await playwright.chromium.launch({
+      headless: true,
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--single-process',
+        '--no-zygote',
+        '--disable-extensions',
+        '--disable-background-networking',
+      ],
+    });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => pageErrors.push(String(e && e.message || e).slice(0, 240)));
+    page.on('console', (m) => {
+      if (m.type() === 'error') consoleErrors.push(m.text().slice(0, 240));
+    });
+    await page.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(`http://127.0.0.1:${port}/`) || url.startsWith('data:') || url.startsWith('blob:')) {
+        return route.continue();
+      }
+      return route.abort();
+    });
+
+    await page.goto(`http://127.0.0.1:${port}/${servePage}`, { waitUntil: 'load', timeout: 15000 });
+    await page.waitForTimeout(400);
+
+    const availableControls = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], [role="textbox"]'));
+      return els.slice(0, 120).map((el) => {
+        const tag = el.tagName.toLowerCase();
+        const role = el.getAttribute('role') || (tag === 'button' ? 'button' : (tag === 'input' || tag === 'textarea' ? 'textbox' : tag));
+        const id = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+        const label = (
+          el.getAttribute('aria-label') ||
+          (id && id.textContent) ||
+          el.innerText ||
+          el.getAttribute('placeholder') ||
+          el.getAttribute('name') ||
+          ''
+        ).trim().replace(/\s+/g, ' ').slice(0, 80);
+        return { role, label, tag };
+      });
+    });
+
+    const steps = Array.isArray(recording && recording.steps) ? recording.steps : [];
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i] || {};
+      const action = String(step.action || 'click').toLowerCase();
+      try {
+        const loc = await resolveLocator(page, step.target);
+        if (action === 'click') {
+          await loc.click({ timeout: 4000 });
+        } else if (action === 'fill' || action === 'input') {
+          const val = step.sensitive_omitted || step.value === '[OMITTED_AT_CAPTURE]'
+            ? 'synthetic-fixture-placeholder'
+            : String(step.value || '');
+          await loc.fill(val, { timeout: 4000 });
+        } else if (action === 'select') {
+          await loc.selectOption(String(step.value || ''), { timeout: 4000 });
+        } else if (action === 'press_key') {
+          await page.keyboard.press(String(step.key || step.value || 'Enter'));
+        } else if (action === 'assert_text') {
+          const txt = await loc.innerText({ timeout: 4000 });
+          const expected = String(step.expected_text || step.value || '');
+          if (expected && !txt.toLowerCase().includes(expected.toLowerCase())) {
+            throw new Error(`Expected ${expected} in ${txt.slice(0, 120)}`);
+          }
+        } else if (action === 'assert_visible') {
+          const vis = await loc.isVisible();
+          if (!vis) throw new Error('Target element is not visible');
+        }
+        await page.waitForTimeout(150);
+        stepResults.push({ step_index: i, action, status: 'passed' });
+      } catch (stepErr) {
+        stepResults.push({
+          step_index: i,
+          action,
+          status: 'failed',
+          error: String(stepErr && stepErr.message || stepErr).slice(0, 240),
+        });
+      }
+    }
+
+    const finalState = await page.evaluate(() => {
+      const uiText = (document.body && document.body.innerText || '').trim().slice(0, 4000);
+      let storedRecords = [];
+      try {
+        for (const key of ['__tf_records', 'records', 'items']) {
+          const raw = window.localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              storedRecords = parsed.slice(0, 50);
+              break;
+            }
+          }
+        }
+      } catch (_err) {
+        storedRecords = [];
+      }
+      if (storedRecords.length === 0) {
+        storedRecords = Array.from(document.querySelectorAll('[data-record-item]')).slice(0, 50).map((el) => ({
+          text: (el.textContent || '').trim().slice(0, 200),
+        }));
+      }
+      return { uiText, storedRecords };
+    });
+
+    const failedSteps = stepResults.filter((s) => s.status === 'failed');
+    finish(failedSteps.length === 0 && pageErrors.length === 0 ? 0 : 1, {
+      verdict: failedSteps.length === 0 && pageErrors.length === 0 ? 'PASS' : 'FAIL',
+      backend_mode: 'fixture',
+      claimed_real_integration: false,
+      available_controls: availableControls,
+      step_results: stepResults,
+      ui_text: finalState.uiText,
+      stored_records: finalState.storedRecords,
+      page_errors: pageErrors.slice(0, 10),
+      console_errors: consoleErrors.slice(0, 10),
+    });
+  } catch (err) {
+    finish(1, { verdict: 'FAIL', reason: String(err && err.message || err).slice(0, 400) });
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    server.close();
+  }
+}
+
+main();

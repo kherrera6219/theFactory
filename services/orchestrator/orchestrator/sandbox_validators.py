@@ -431,6 +431,9 @@ def _validate_compose_tmpfs(svc_name: str, svc: dict[str, Any]) -> None:
     raise ValueError(f"compose service {svc_name!r} must mount /tmp:size=64m,mode=1777[,exec]")
 
 
+_ALLOWED_RO_BIND_TARGETS: frozenset[str] = frozenset({"/workspace", "/deps"})
+
+
 def _extract_workspace_ro_source(svc_name: str, vol: Any) -> str:
     if isinstance(vol, dict):
         vol_type = str(vol.get("type") or "").strip().lower()
@@ -440,14 +443,15 @@ def _extract_workspace_ro_source(svc_name: str, vol: Any) -> str:
             )
         source = str(vol.get("source") or "").strip()
         target = str(vol.get("target") or "").strip()
-        if target != "/workspace" or not bool(vol.get("read_only")):
+        if target not in _ALLOWED_RO_BIND_TARGETS or not bool(vol.get("read_only")):
             raise ValueError(
                 f"compose service {svc_name!r} forbids non-workspace or rw mount {vol!r}"
             )
         return source
     vol_str = str(vol).strip()
-    if vol_str.endswith(":/workspace:ro"):
-        return vol_str[: -len(":/workspace:ro")]
+    for suffix in (":/workspace:ro", ":/deps:ro"):
+        if vol_str.endswith(suffix):
+            return vol_str[: -len(suffix)]
     raise ValueError(
         f"compose service {svc_name!r} forbids non-workspace or rw mount {vol_str!r}"
     )

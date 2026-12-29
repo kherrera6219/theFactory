@@ -7,6 +7,7 @@ import { useArtifactData } from './hooks/useArtifactData';
 import { OutputHeader } from './components/OutputHeader';
 import { FileTreePane } from './components/FileTreePane';
 import { CodeViewerPane } from './components/CodeViewerPane';
+import { ReviewBatchBar } from './components/ReviewBatchBar';
 import { ArtifactMetaPane } from './components/ArtifactMetaPane';
 import { ComparisonReplayPane } from './components/ComparisonReplayPane';
 import { LivePreviewPane } from './components/LivePreviewPane';
@@ -17,8 +18,11 @@ import { SkeletonLoader } from '../../../components/skeleton-loader';
 import { EmptyState, SystemMessage } from '../../../components/status';
 import {
   approveReviewArtifact,
+  buildIdempotencyKey,
+  fetchJson,
   getMissionOutputFolderStatus,
   getReviewApprovalStatus,
+  missionApiUrl,
   openMissionOutputFolder,
   openMissionOutputInVsCode,
   startMissionPreview,
@@ -27,13 +31,23 @@ import {
   type MissionPreviewSession,
 } from '../../../lib/api-client';
 import { copyToClipboard } from '../../../lib/clipboard';
+import type { HunkDecision, InlineCommentDraft } from '../../../lib/diff-hunks';
+
+type ApplyReviewResponse = {
+  report?: {
+    new_artifact_digest?: string;
+    qc_verdict?: string;
+    applied_comment_count?: number;
+    reverted_hunk_count?: number;
+  };
+};
 
 /**
  * Full-page Output viewer — the dedicated IDE workspace for "show me what you built".
  *
  * Route: /missions/output?id={missionId}
  */
-function OutputPageContent() {
+function OutputPageContent({ onRevisionApplied }: { onRevisionApplied: (summary: string) => void }) {
   const { t } = useLocale();
   const searchParams = useSearchParams();
   const missionId = searchParams.get('id') ?? '';
@@ -66,6 +80,13 @@ function OutputPageContent() {
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
+  const [reviewComments, setReviewComments] = useState<InlineCommentDraft[]>([]);
+  const [hunkDecisionsByFile, setHunkDecisionsByFile] = useState<
+    Record<string, Record<string, HunkDecision>>
+  >({});
+  const [applyingReview, setApplyingReview] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
   const activeArtifact =
     allArtifacts.find((a) => a.artifact_id === selectedArtifactId) ??
     generatedCodeArtifact ??
@@ -92,8 +113,6 @@ function OutputPageContent() {
       ? `${missionId}:${activeArtifact.artifact_id}:${activeArtifact.artifact_type}:${activeDigest}`
       : missionId;
 
-  // The real delivery folder (or none): this card used to print "output/<id>/"
-  // whether or not anything had been written there.
   useEffect(() => {
     if (!missionId) return;
     let cancelled = false;
@@ -263,6 +282,47 @@ function OutputPageContent() {
     });
   }, [missionId]);
 
+  const hunkRevertsList = Object.entries(hunkDecisionsByFile).flatMap(([fp, map]) =>
+    Object.entries(map)
+      .filter(([, dec]) => dec === 'revert')
+      .map(([hunkId]) => ({ file_path: fp, hunk_id: hunkId })),
+  );
+
+  const submitReviewBatch = useCallback(
+    async (commentsToApply: InlineCommentDraft[], revertsToApply: Array<{ file_path: string; hunk_id: string }>) => {
+      if (!missionId || (commentsToApply.length === 0 && revertsToApply.length === 0)) return;
+      setApplyingReview(true);
+      setReviewError(null);
+      try {
+        const res = await fetchJson<ApplyReviewResponse>(
+          missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/apply-review-comments`),
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': buildIdempotencyKey(),
+            },
+            body: JSON.stringify({
+              base_revision_fingerprint: revisionFingerprint,
+              hunk_reverts: revertsToApply,
+              comments: commentsToApply,
+            }),
+          },
+        );
+        const rep = res.report ?? {};
+        const digestShort = (rep.new_artifact_digest ?? '').slice(0, 12);
+        onRevisionApplied(
+          `Revision applied (QC: ${rep.qc_verdict ?? 'PASS'}${digestShort ? ` · ${digestShort}` : ''}) — re-verify before accepting.`,
+        );
+      } catch (err) {
+        setReviewError(err instanceof Error ? err.message : 'Failed to apply review revisions.');
+      } finally {
+        setApplyingReview(false);
+      }
+    },
+    [missionId, onRevisionApplied, revisionFingerprint],
+  );
+
   if (!missionId) {
     return (
       <div className="page shell-page">
@@ -296,6 +356,11 @@ function OutputPageContent() {
   }
 
   const showFileTree = virtualFiles.length > 1 || allArtifacts.length > 1;
+  const activeFilePath = activeVirtualFile?.path ?? 'output';
+  const assignedSpecialist = String(
+    (mission?.metadata as Record<string, unknown> | undefined)?.assigned_specialist_agent_id ??
+      'AGENT-12-PYTHON',
+  );
 
   return (
     <div
@@ -339,6 +404,12 @@ function OutputPageContent() {
           onStop={() => void handleTogglePreview()}
           onOpenFolder={folderStatus?.canOpenFolder ? handleOpenFolder : undefined}
           onOpenVsCode={folderStatus?.canOpenVsCode ? handleOpenVsCode : undefined}
+          virtualFiles={virtualFiles}
+          defaultFilePath={activeFilePath}
+          applyingRevision={applyingReview}
+          onQueueElementComment={(c) => setReviewComments((prev) => [...prev, c])}
+          onApplyElementCommentNow={(c) => void submitReviewBatch([c], [])}
+          onWorkflowReplayCompleted={() => onRevisionApplied('Sandbox browser workflow replay completed.')}
         />
       )}
 
@@ -350,31 +421,44 @@ function OutputPageContent() {
         </div>
       )}
 
-      {/* File System Path Card — only when the delivery folder really exists */}
+      <ReviewBatchBar
+        commentCount={reviewComments.length}
+        revertCount={hunkRevertsList.length}
+        applying={applyingReview}
+        error={reviewError}
+        lastSummary={null}
+        onApply={() => void submitReviewBatch(reviewComments, hunkRevertsList)}
+        onClear={() => {
+          setReviewComments([]);
+          setHunkDecisionsByFile({});
+          setReviewError(null);
+        }}
+      />
+
       {folderStatus?.exists ? (
-      <button
-        type="button"
-        onClick={() => void handleCopyPath()}
-        className="output-path-card"
-      >
-        <span>
-          📁 Delivered to: <code className="mono-id tone-text--info">{folderStatus.path}</code>
-          {' '}({folderStatus.fileCount} file{folderStatus.fileCount === 1 ? '' : 's'})
-        </span>
-        <span className="output-path-hint">
-          {copiedPath ? '✓ Copied path' : 'Copy local path'}
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={() => void handleCopyPath()}
+          className="output-path-card"
+        >
+          <span>
+            📁 Delivered to: <code className="mono-id tone-text--info">{folderStatus.path}</code>
+            {' '}({folderStatus.fileCount} file{folderStatus.fileCount === 1 ? '' : 's'})
+          </span>
+          <span className="output-path-hint">
+            {copiedPath ? '✓ Copied path' : 'Copy local path'}
+          </span>
+        </button>
       ) : null}
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: showFileTree ? '220px minmax(0, 1fr) 260px' : 'minmax(0, 1fr) 260px',
-            gap: 'var(--space-4)',
-            alignItems: 'start',
-          }}
-        >
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: showFileTree ? '220px minmax(0, 1fr) 260px' : 'minmax(0, 1fr) 260px',
+          gap: 'var(--space-4)',
+          alignItems: 'start',
+        }}
+      >
         {showFileTree && (
           <FileTreePane
             artifacts={allArtifacts}
@@ -393,6 +477,20 @@ function OutputPageContent() {
           activeFile={activeVirtualFile}
           originalFileContent={originalFileContent}
           workspaceDiffText={workspaceDiff?.diff ?? null}
+          enableReviewMode={mission?.state === 'COMPLETE' || mission?.state === 'VERIFIED'}
+          defaultSpecialistId={assignedSpecialist}
+          hunkDecisions={hunkDecisionsByFile[activeFilePath] ?? {}}
+          onToggleHunkDecision={(hunkId, next) =>
+            setHunkDecisionsByFile((prev) => ({
+              ...prev,
+              [activeFilePath]: { ...(prev[activeFilePath] ?? {}), [hunkId]: next },
+            }))
+          }
+          reviewComments={reviewComments}
+          onAddReviewComment={(c) => setReviewComments((prev) => [...prev, c])}
+          onRemoveReviewComment={(id) =>
+            setReviewComments((prev) => prev.filter((item) => item.comment_id !== id))
+          }
         />
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
@@ -411,6 +509,9 @@ function OutputPageContent() {
 }
 
 export default function OutputPage() {
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [bannerNote, setBannerNote] = useState<string | null>(null);
+
   return (
     <Suspense
       fallback={
@@ -419,7 +520,20 @@ export default function OutputPage() {
         </div>
       }
     >
-      <OutputPageContent />
+      {bannerNote && (
+        <div style={{ maxWidth: '1240px', margin: 'var(--space-4) auto 0', padding: '0 var(--space-6)' }}>
+          <SystemMessage tone="info" title="Workspace Revision Updated">
+            <p>{bannerNote}</p>
+          </SystemMessage>
+        </div>
+      )}
+      <OutputPageContent
+        key={refreshTick}
+        onRevisionApplied={(msg) => {
+          setBannerNote(msg);
+          setRefreshTick((k) => k + 1);
+        }}
+      />
     </Suspense>
   );
 }

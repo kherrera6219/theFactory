@@ -54,6 +54,18 @@ from .storage_core import (
     get_database_diagnostics,
     init_connection_pool,
 )
+from .storage_epics import (
+    fetch_project_epic,
+    fetch_workflow_recording,
+    insert_mission_review_batch,
+    list_epic_components,
+    list_mission_review_batches,
+    list_project_epics,
+    list_workflow_recordings,
+    upsert_epic_component,
+    upsert_project_epic,
+    upsert_workflow_recording,
+)
 from .storage_logicnodes import (
     get_knowledge,
     list_knowledge,
@@ -201,6 +213,17 @@ __all__ = [
     "fetch_merge_queue_item",
     "list_merge_queue_items",
     "update_merge_queue_item",
+    # epics, reviews & workflows
+    "upsert_project_epic",
+    "fetch_project_epic",
+    "list_project_epics",
+    "upsert_epic_component",
+    "list_epic_components",
+    "insert_mission_review_batch",
+    "list_mission_review_batches",
+    "upsert_workflow_recording",
+    "fetch_workflow_recording",
+    "list_workflow_recordings",
     # logicnodes
     "upsert_logicnode",
     "upsert_logicnodes_batch",

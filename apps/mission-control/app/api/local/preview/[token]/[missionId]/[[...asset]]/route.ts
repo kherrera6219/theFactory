@@ -5,6 +5,11 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
+  BRIDGE_NONCE_RE,
+  PREVIEW_INSPECTOR_ASSET_NAME,
+  buildPreviewInspectorBridgeScript,
+} from "../../../../_lib/preview-inspector-bridge";
+import {
   getValidPreviewSession,
   mimeTypeForPreviewAsset,
   resolvePreviewAssetPath,
@@ -125,6 +130,24 @@ export async function GET(
       ? asset
       : [session.entryFile || "index.html"];
 
+  if (segments.length === 1 && segments[0] === PREVIEW_INSPECTOR_ASSET_NAME) {
+    const nonce = (request.nextUrl.searchParams.get("nonce") ?? "").trim().toLowerCase();
+    if (!BRIDGE_NONCE_RE.test(nonce)) {
+      return NextResponse.json({ error: "Invalid preview bridge nonce." }, { status: 400 });
+    }
+    return new NextResponse(buildPreviewInspectorBridgeScript(nonce), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": PREVIEW_CSP,
+      },
+    });
+  }
+
   const resolved = resolvePreviewAssetPath(session.serveRoot, segments);
   if (!resolved.ok) {
     return NextResponse.json({ error: resolved.error }, { status: resolved.status });
@@ -153,7 +176,12 @@ export async function GET(
       }
       const html = await readFile(resolved.filePath, "utf8");
       const basePrefix = `/api/local/preview/${session.token}/${encodeURIComponent(session.missionId)}`;
-      const rewritten = rewritePreviewHtml(html, basePrefix);
+      const inspectorEnabled = request.nextUrl.searchParams.get("__tf_inspector") === "1";
+      const bridgeNonce = (request.nextUrl.searchParams.get("__tf_nonce") ?? "").trim().toLowerCase();
+      const rewritten = rewritePreviewHtml(html, basePrefix, {
+        inspectorEnabled,
+        bridgeNonce,
+      });
       return new NextResponse(rewritten, { status: 200, headers });
     }
 

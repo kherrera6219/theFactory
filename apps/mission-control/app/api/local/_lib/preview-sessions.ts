@@ -396,17 +396,37 @@ export function mimeTypeForPreviewAsset(filePath: string): string {
   return MIME_MAP[ext] ?? "application/octet-stream";
 }
 
+import {
+  BRIDGE_NONCE_RE,
+  PREVIEW_INSPECTOR_ASSET_NAME,
+} from "./preview-inspector-bridge";
+
 const PREVIEW_CONSOLE_BRIDGE = `<script>(function(){try{function send(level,msg){try{window.parent.postMessage({source:'thefactory-preview',level:level,message:String(msg||'').slice(0,400),timestamp:Date.now()},'*');}catch(_){}}window.addEventListener('error',function(e){var t=e&&e.target;if(t&&t.tagName&&(t.src||t.href)){send('error','Failed to load <'+t.tagName.toLowerCase()+'>: '+(t.src||t.href));return;}send('error',e&&e.message?e.message:'Runtime error');},true);window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;send('error','Unhandled rejection: '+(r&&r.message?r.message:String(r)));});var origErr=console.error;console.error=function(){send('error',Array.prototype.slice.call(arguments).join(' '));if(origErr)origErr.apply(console,arguments);};var origWarn=console.warn;console.warn=function(){send('warn',Array.prototype.slice.call(arguments).join(' '));if(origWarn)origWarn.apply(console,arguments);};}catch(_){}})();</script>`;
 
-export function rewritePreviewHtml(html: string, basePrefix: string): string {
+export type RewritePreviewHtmlOptions = {
+  inspectorEnabled?: boolean;
+  bridgeNonce?: string | null;
+};
+
+export function rewritePreviewHtml(
+  html: string,
+  basePrefix: string,
+  options?: RewritePreviewHtmlOptions,
+): string {
   const normalizedBase = basePrefix.replace(/\/+$/, "");
   // Rewrite root-relative src="/..." and href="/..." (excluding protocol-relative "//").
   const rewritten = html.replace(
     /\b(src|href)=(["'])\/(?!\/)/gi,
     `$1=$2${normalizedBase}/`,
   );
+  const nonce = options?.bridgeNonce ?? "";
+  const inspectorTag =
+    options?.inspectorEnabled && BRIDGE_NONCE_RE.test(nonce)
+      ? `<script src="${normalizedBase}/${PREVIEW_INSPECTOR_ASSET_NAME}?nonce=${nonce}"></script>`
+      : "";
+  const injectedScripts = `${PREVIEW_CONSOLE_BRIDGE}${inspectorTag}`;
   if (/<\/head\s*>/i.test(rewritten)) {
-    return rewritten.replace(/<\/head\s*>/i, `${PREVIEW_CONSOLE_BRIDGE}</head>`);
+    return rewritten.replace(/<\/head\s*>/i, `${injectedScripts}</head>`);
   }
-  return `${PREVIEW_CONSOLE_BRIDGE}${rewritten}`;
+  return `${injectedScripts}${rewritten}`;
 }

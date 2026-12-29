@@ -54,6 +54,10 @@ from .sandbox_exec import (
     validate_sandbox_base_image,
     validate_sandbox_runtime,
 )
+from .sandbox_runner_compose import (
+    SandboxComposeExecuteRequest,
+    handle_sandbox_compose_execute,
+)
 
 configure_logging("sandbox-runner")
 if os.getenv("STRUCTURED_JSON_LOGS", "").strip().lower() in {"1", "true", "yes", "on"}:
@@ -519,6 +523,24 @@ async def sandbox_execute(
         )
     record_warm_image(safe_image)
     return result_to_payload(result)
+
+
+@app.post("/internal/sandbox/execute-compose")
+async def sandbox_execute_compose(
+    payload: SandboxComposeExecuteRequest,
+    authorization: str | None = Header(default=None),
+    traceparent: str | None = Header(default=None),
+    tracestate: str | None = Header(default=None),
+) -> dict[str, Any]:
+    import sys  # noqa: PLC0415
+
+    return await handle_sandbox_compose_execute(
+        payload,
+        runner_mod=sys.modules[__name__],
+        authorization=authorization,
+        traceparent=traceparent,
+        tracestate=tracestate,
+    )
 
 
 configure_tracing(app, service_name="sandbox-runner", instrument_httpx=False)

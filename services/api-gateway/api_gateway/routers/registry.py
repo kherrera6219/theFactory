@@ -11,12 +11,14 @@ from fastapi import FastAPI
 from .admin import build_admin_router
 from .builder import build_builder_router
 from .deepwiki import build_deepwiki_router
+from .epics import build_epics_router
 from .knowledge_postmortem import build_knowledge_postmortem_router
 from .mission_mutations import build_mission_mutations_router
 from .missions import build_missions_router
 from .operations import build_operations_router
 from .sprints import build_sprints_router
 from .system import build_system_router
+from .workflows import build_workflows_router
 
 
 def _gw() -> Any:
@@ -55,3 +57,5 @@ def register_gateway_routers(
     app.include_router(build_deepwiki_router())
     app.include_router(build_knowledge_postmortem_router())
     app.include_router(build_sprints_router())
+    app.include_router(build_epics_router())
+    app.include_router(build_workflows_router())

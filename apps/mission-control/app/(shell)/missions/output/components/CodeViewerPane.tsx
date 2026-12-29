@@ -3,9 +3,12 @@
 import React, { useMemo, useState } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import type { HunkDecision, InlineCommentDraft } from '../../../../lib/diff-hunks';
 import { computeLineDiff, type VirtualFileEntry } from '../../../../lib/file-tree';
+import { useEpicsReviewI18n } from '../../../../lib/i18n-slices/epics-review';
 import { requestedLanguageFromPath } from '../../../../lib/language';
 import type { MissionBuildArtifactRecord } from '../../../../lib/types';
+import { CtoDiffReviewPane } from './CtoDiffReviewPane';
 
 interface CodeViewerPaneProps {
   artifact: MissionBuildArtifactRecord | null;
@@ -13,6 +16,13 @@ interface CodeViewerPaneProps {
   activeFile?: VirtualFileEntry | null;
   originalFileContent?: string | null;
   workspaceDiffText?: string | null;
+  enableReviewMode?: boolean;
+  defaultSpecialistId?: string;
+  hunkDecisions?: Record<string, HunkDecision>;
+  onToggleHunkDecision?: (hunkId: string, next: HunkDecision) => void;
+  reviewComments?: InlineCommentDraft[];
+  onAddReviewComment?: (comment: InlineCommentDraft) => void;
+  onRemoveReviewComment?: (commentId: string) => void;
 }
 
 const CODE_VIEWER_CUSTOM_STYLE: React.CSSProperties = {
@@ -37,8 +47,8 @@ function countLines(text: string): number {
 }
 
 /**
- * Full-page syntax-highlighted code viewer with per-file selection and
- * Brownfield Diff View toggle when original source content is available.
+ * Full-page syntax-highlighted code viewer with per-file selection,
+ * Brownfield Diff View toggle, and opt-in interactive CTO PR Diff Review Mode.
  */
 export function CodeViewerPane({
   artifact,
@@ -46,8 +56,16 @@ export function CodeViewerPane({
   activeFile = null,
   originalFileContent = null,
   workspaceDiffText = null,
+  enableReviewMode = false,
+  defaultSpecialistId = 'AGENT-12-PYTHON',
+  hunkDecisions = {},
+  onToggleHunkDecision,
+  reviewComments = [],
+  onAddReviewComment,
+  onRemoveReviewComment,
 }: CodeViewerPaneProps) {
-  const [viewMode, setViewMode] = useState<'code' | 'diff' | 'patch'>('code');
+  const { tr } = useEpicsReviewI18n();
+  const [viewMode, setViewMode] = useState<'code' | 'diff' | 'patch' | 'review'>('code');
 
   const filename = String(
     activeFile?.path ??
@@ -74,6 +92,7 @@ export function CodeViewerPane({
       originalFileContent.trim() !== codeText.trim(),
   );
   const hasWorkspaceDiff = Boolean(workspaceDiffText && workspaceDiffText.trim());
+  const canReview = Boolean(enableReviewMode && codeText);
 
   const diffLines = useMemo(() => {
     if (!hasDiff || viewMode !== 'diff' || !originalFileContent) return [];
@@ -119,7 +138,7 @@ export function CodeViewerPane({
           )}
         </div>
         <div className="code-pane-toolbar-group--sm">
-          {(hasDiff || hasWorkspaceDiff) && (
+          {(hasDiff || hasWorkspaceDiff || canReview) && (
             <div className="inline-actions" role="group" aria-label="View mode toggle">
               <button
                 type="button"
@@ -146,14 +165,35 @@ export function CodeViewerPane({
                   Git Patch
                 </button>
               )}
+              {canReview && (
+                <button
+                  type="button"
+                  className={`${viewMode === 'review' ? 'primary-button' : 'secondary-button'} compact-btn--xs`}
+                  onClick={() => setViewMode('review')}
+                >
+                  {tr('review.modeButton')}
+                </button>
+              )}
             </div>
           )}
           <span className="code-pane-lang">{language}</span>
         </div>
       </div>
 
-      {/* Code, Diff, or Git Patch */}
-      {viewMode === 'patch' && hasWorkspaceDiff ? (
+      {/* Code, Diff, Git Patch, or Opt-In CTO Review Mode */}
+      {viewMode === 'review' && canReview ? (
+        <CtoDiffReviewPane
+          filePath={filename}
+          beforeText={originalFileContent ?? ''}
+          afterText={codeText}
+          defaultSpecialistId={defaultSpecialistId}
+          hunkDecisions={hunkDecisions}
+          onToggleHunkDecision={(hunkId, next) => onToggleHunkDecision?.(hunkId, next)}
+          comments={reviewComments}
+          onAddComment={(c) => onAddReviewComment?.(c)}
+          onRemoveComment={(id) => onRemoveReviewComment?.(id)}
+        />
+      ) : viewMode === 'patch' && hasWorkspaceDiff ? (
         <SyntaxHighlighter
           language="diff"
           style={vscDarkPlus}

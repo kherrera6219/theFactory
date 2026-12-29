@@ -18,13 +18,17 @@ export function ComparisonReplayPane({ mission }: ComparisonReplayPaneProps) {
   const comparisons = Array.isArray(metadata.prototype_comparisons)
     ? (metadata.prototype_comparisons as BeforeAfterComparison[])
     : [];
-  const replay = (metadata.workflow_replay as WorkflowReplaySummary | undefined) ?? null;
+  const replay = (metadata.workflow_replay as (WorkflowReplaySummary & {
+    replayed_at?: string;
+    remap_issues?: Array<{ step_index?: number; kind?: string }>;
+  }) | undefined) ?? null;
 
   if (comparisons.length === 0 && !replay) {
     return null;
   }
 
   const replaySummary = summarizeWorkflowReplay(replay);
+  const remapIssues = Array.isArray(replay?.remap_issues) ? replay.remap_issues : [];
 
   return (
     <section
@@ -43,6 +47,11 @@ export function ComparisonReplayPane({ mission }: ComparisonReplayPaneProps) {
           {replay.fixture_identity && (
             <p className="muted" style={{ fontSize: "0.8rem", margin: "0.2rem 0 0" }}>
               Fixture: <code>{replay.fixture_identity}</code>
+            </p>
+          )}
+          {remapIssues.length > 0 && (
+            <p className="tone-text--warning" style={{ fontSize: "0.78rem", margin: "0.25rem 0 0" }}>
+              Selector drift detected on {remapIssues.length} control(s); operator confirmation required.
             </p>
           )}
         </div>

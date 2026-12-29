@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 
 from shared_runtime.mission_vault import load_vault, split_vault, store_vault, vault_key
 
+from ..proxy_helpers import call_proxy_get_with_identity, call_proxy_post_with_identity
 from ..schemas import MissionCreate, MissionRecord, MissionStateUpdate
 
 
@@ -475,9 +476,73 @@ async def update_mission_state(
     return _handle_state_update_response(gw, safe_mission_id, response)
 
 
+async def apply_mission_review_comments_proxy(
+    mission_id: str,
+    payload: dict[str, Any],
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    gw = _gw()
+    gw._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
+    safe_mission_id = gw._validate_path_identifier(mission_id, "mission_id")
+    comments = payload.get("comments") if isinstance(payload, dict) else []
+    combined_instr = "\n".join(
+        str(c.get("instruction") or "")
+        for c in (comments if isinstance(comments, list) else [])
+        if isinstance(c, dict)
+    ).strip()
+    if len(combined_instr) >= 3:
+        scan = gw._build_prompt_input_scan(MissionCreate(prompt=combined_instr))
+        if gw._should_block_prompt_input_scan(scan):
+            raise HTTPException(
+                status_code=422,
+                detail=f"review comment failed prompt-injection validation ({scan['max_risk_level']} risk)",
+            )
+    headers = _safe_identity_headers(
+        gw, x_api_key=x_api_key, authorization=authorization, role="mutate"
+    )
+    return cast(
+        dict[str, Any],
+        await call_proxy_post_with_identity(
+            gw,
+            f"/missions/{safe_mission_id}/apply-review-comments",
+            json_body=payload,
+            timeout=180.0,
+            extra_headers=headers,
+        ),
+    )
+
+
+async def list_mission_review_batches_proxy(
+    mission_id: str,
+    limit: int = Query(default=30, ge=1, le=100),
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> list[dict[str, Any]]:
+    gw = _gw()
+    gw._require_reader_access(x_api_key=x_api_key, authorization=authorization)
+    safe_mission_id = gw._validate_path_identifier(mission_id, "mission_id")
+    headers = _safe_identity_headers(
+        gw, x_api_key=x_api_key, authorization=authorization, role="read"
+    )
+    return cast(
+        list[dict[str, Any]],
+        await call_proxy_get_with_identity(
+            gw,
+            f"/missions/{safe_mission_id}/review-batches",
+            params={"limit": limit},
+            extra_headers=headers,
+        ),
+    )
+
+
 def build_mission_mutations_router() -> APIRouter:
     router = APIRouter(tags=["missions"])
     router.get("/v1/stream/state")(stream_state_events)
     router.post("/v1/missions", status_code=201)(create_mission)
     router.post("/v1/missions/{mission_id}/state")(update_mission_state)
+    router.post("/v1/missions/{mission_id}/apply-review-comments")(
+        apply_mission_review_comments_proxy
+    )
+    router.get("/v1/missions/{mission_id}/review-batches")(list_mission_review_batches_proxy)
     return router

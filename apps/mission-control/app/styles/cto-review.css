@@ -1,0 +1,190 @@
+/* CTO Inline PR Diff Review, Live Preview Element Director & Workflow Recorder,
+   and Multi-Department Epics styling — token-only, RTL-safe, WCAG 2.1 AA. */
+
+.cto-review-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  background: var(--bg);
+  color: var(--ink);
+  max-height: calc(100vh - 14rem);
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.cto-review-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.cto-hunk-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.cto-hunk-card--reverted {
+  border-color: var(--hgr-warning-border);
+  background: var(--warning-bg);
+}
+
+.cto-hunk-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+}
+
+.cto-hunk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+}
+
+.cto-diff-row--add {
+  background: var(--success-bg);
+  color: var(--hgr-success-text);
+}
+
+.cto-diff-row--del {
+  background: var(--danger-bg);
+  color: var(--hgr-danger-text);
+}
+
+.cto-diff-row--selected {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.cto-line-btn {
+  width: 100%;
+  min-width: 3.2rem;
+  padding: 2px 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  text-align: end;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.76rem;
+}
+
+.cto-line-btn:hover,
+.cto-line-btn:focus-visible {
+  color: var(--accent-contrast);
+  background: var(--accent-glow);
+  outline: 2px solid var(--ring);
+}
+
+.cto-code-cell {
+  padding: 2px var(--space-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  vertical-align: top;
+}
+
+.cto-split-cell {
+  width: 50%;
+  border-inline-end: 1px solid var(--border);
+}
+
+.cto-comment-composer,
+.cto-comment-thread {
+  margin: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.cto-comment-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.cto-comment-textarea {
+  width: 100%;
+  min-height: 4.25rem;
+  padding: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--text-sm);
+}
+
+.cto-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--hgr-accent-badge-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.preview-director-drawer,
+.preview-recorder-bar {
+  margin-top: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.preview-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.preview-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--ink);
+}
+
+.project-epics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.project-epic-card {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

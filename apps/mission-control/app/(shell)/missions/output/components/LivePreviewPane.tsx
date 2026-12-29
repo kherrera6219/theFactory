@@ -4,8 +4,14 @@ import React, { useEffect, useRef, useState } from 'react';
 
 import { useLocale } from '../../../../components/locale-provider';
 import type { MissionPreviewSession } from '../../../../lib/api-client';
+import type { InlineCommentDraft } from '../../../../lib/diff-hunks';
+import type { VirtualFileEntry } from '../../../../lib/file-tree';
+import { useEpicsReviewI18n } from '../../../../lib/i18n-slices/epics-review';
 import { extractGapAndSweepSummary } from '../../../../lib/requirement-receipts';
 import type { MissionRecord } from '../../../../lib/types';
+import { usePreviewInspectorBridge } from '../hooks/usePreviewInspectorBridge';
+import { PreviewElementDirectorDrawer } from './PreviewElementDirectorDrawer';
+import { PreviewWorkflowRecorderBar } from './PreviewWorkflowRecorderBar';
 
 type PreviewConsoleEntry = {
   level: 'error' | 'warn';
@@ -20,6 +26,12 @@ interface LivePreviewPaneProps {
   onStop: () => void;
   onOpenFolder?: () => void;
   onOpenVsCode?: () => void;
+  virtualFiles?: VirtualFileEntry[];
+  defaultFilePath?: string;
+  applyingRevision?: boolean;
+  onQueueElementComment?: (comment: InlineCommentDraft) => void;
+  onApplyElementCommentNow?: (comment: InlineCommentDraft) => void;
+  onWorkflowReplayCompleted?: () => void;
 }
 
 export function LivePreviewPane({
@@ -29,12 +41,26 @@ export function LivePreviewPane({
   onStop,
   onOpenFolder,
   onOpenVsCode,
+  virtualFiles = [],
+  defaultFilePath = 'index.html',
+  applyingRevision = false,
+  onQueueElementComment,
+  onApplyElementCommentNow,
+  onWorkflowReplayCompleted,
 }: LivePreviewPaneProps) {
   const { t } = useLocale();
+  const { tr } = useEpicsReviewI18n();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [consoleEntries, setConsoleEntries] = useState<PreviewConsoleEntry[]>([]);
   const [showConsole, setShowConsole] = useState(false);
+  const [showRecorder, setShowRecorder] = useState(false);
+
+  const inspector = usePreviewInspectorBridge({
+    iframeRef,
+    entryUrl: session.entryUrl,
+    sessionId: `${session.sessionId}-${reloadKey}`,
+  });
 
   useEffect(() => {
     setConsoleEntries([]);
@@ -66,6 +92,11 @@ export function LivePreviewPane({
 
   const errorCount = consoleEntries.filter((e) => e.level === 'error').length;
   const gapSweep = extractGapAndSweepSummary(mission);
+  const projectId = String(
+    mission?.project_id ??
+      (mission?.metadata as Record<string, unknown> | undefined)?.project_id ??
+      missionId,
+  );
 
   return (
     <section
@@ -97,13 +128,51 @@ export function LivePreviewPane({
         </div>
         <div className="preview-pane-actions">
           {session.mode === 'web' && (
-            <button
-              type="button"
-              className="secondary-button compact-btn"
-              onClick={() => setReloadKey((k) => k + 1)}
-            >
-              {t('output.reload')}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`${inspector.mode === 'pick' ? 'primary-button' : 'secondary-button'} compact-btn`}
+                onClick={() =>
+                  inspector.selectMode(inspector.mode === 'pick' ? 'off' : 'pick')
+                }
+              >
+                {inspector.mode === 'pick'
+                  ? tr('preview.pickingElement')
+                  : tr('preview.pickElement')}
+              </button>
+              <button
+                type="button"
+                className={`${showRecorder ? 'primary-button' : 'secondary-button'} compact-btn`}
+                onClick={() => {
+                  const next = !showRecorder;
+                  setShowRecorder(next);
+                  if (!next && (inspector.mode === 'record' || inspector.mode === 'assert')) {
+                    inspector.selectMode('off');
+                  }
+                }}
+              >
+                {tr('preview.recordWorkflow')}
+              </button>
+              {inspector.bridgeActivated && (
+                <button
+                  type="button"
+                  className="secondary-button compact-btn"
+                  onClick={() => {
+                    setShowRecorder(false);
+                    inspector.exitInspector();
+                  }}
+                >
+                  {tr('preview.stopInspector')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary-button compact-btn"
+                onClick={() => setReloadKey((k) => k + 1)}
+              >
+                {t('output.reload')}
+              </button>
+            </>
           )}
           {onOpenFolder && (
             <button
@@ -139,11 +208,11 @@ export function LivePreviewPane({
         </div>
       )}
 
-      {session.mode === 'web' && session.entryUrl ? (
+      {session.mode === 'web' && inspector.effectiveEntryUrl ? (
         <iframe
           ref={iframeRef}
-          key={`${session.sessionId}-${reloadKey}`}
-          src={session.entryUrl}
+          key={`${session.sessionId}-${reloadKey}-${inspector.bridgeActivated ? 'insp' : 'base'}`}
+          src={inspector.effectiveEntryUrl}
           title={`Live preview of ${missionId}`}
           sandbox="allow-scripts allow-forms allow-pointer-lock allow-modals"
           className="preview-iframe"
@@ -173,6 +242,33 @@ export function LivePreviewPane({
             </div>
           )}
         </div>
+      )}
+
+      {session.mode === 'web' && inspector.pickedElement && (
+        <PreviewElementDirectorDrawer
+          pickedElement={inspector.pickedElement}
+          virtualFiles={virtualFiles}
+          defaultFilePath={defaultFilePath}
+          applying={applyingRevision}
+          onQueueComment={(comment) => onQueueElementComment?.(comment)}
+          onApplyImmediate={(comment) => {
+            onApplyElementCommentNow?.(comment);
+            inspector.clearPickedElement();
+          }}
+          onClose={inspector.clearPickedElement}
+        />
+      )}
+
+      {session.mode === 'web' && showRecorder && (
+        <PreviewWorkflowRecorderBar
+          missionId={missionId}
+          projectId={projectId}
+          mode={inspector.mode}
+          steps={inspector.recordedSteps}
+          onSelectMode={inspector.selectMode}
+          onClearSteps={inspector.clearRecordedSteps}
+          onReplayCompleted={onWorkflowReplayCompleted}
+        />
       )}
 
       {session.mode === 'web' && showConsole && (

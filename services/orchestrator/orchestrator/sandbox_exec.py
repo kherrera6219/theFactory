@@ -45,7 +45,12 @@ import httpx
 
 from shared_runtime.tracing import inject_trace_headers
 
-from .sandbox_compose import _run_compose_in_sandbox_impl
+from .sandbox_compose import (
+    ComposeServiceSpec,
+    SandboxComposeSpec,
+    _run_compose_in_sandbox_impl,
+    run_compose_spec_in_sandbox,
+)
 from .sandbox_paths import make_workspace_readable
 from .sandbox_validators import (
     _COMPOSE_MEM_RE,
@@ -841,6 +846,7 @@ async def check_docker_available(docker_bin: str = "docker") -> bool:
 
 __all__ = [
     "ALLOWED_SANDBOX_RUNTIMES",
+    "ComposeServiceSpec",
     "DEFAULT_ALLOWED_IMAGE_PREFIXES",
     "DEFAULT_SECCOMP_PROFILE_RELPATH",
     "MAX_MEMORY_MB",
@@ -849,6 +855,7 @@ __all__ = [
     "MIN_MEMORY_MB",
     "SANDBOX_BUILD_DIR",
     "SANDBOX_SECURITY_FLAGS",
+    "SandboxComposeSpec",
     "SandboxResult",
     "close_sandbox_http_clients",
     "_COMPOSE_MEM_RE",
@@ -877,6 +884,7 @@ __all__ = [
     "ensure_sandbox_image",
     "result_from_payload",
     "run_compose_in_sandbox",
+    "run_compose_spec_in_sandbox",
     "run_in_sandbox",
     "run_in_sandbox_local",
     "run_in_sandbox_remote",

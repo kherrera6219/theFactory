@@ -24,13 +24,23 @@ import {
   type ProjectVersionRestoreResponse,
 } from "../../lib/project-decisions";
 import { TEMPLATE_CATALOG } from "../../lib/template-catalog";
+import { useDeepWikiMemoryT } from "../../lib/i18n-slices/deepwiki-memory";
+import { useEpicsReviewI18n } from "../../lib/i18n-slices/epics-review";
 import { useSprintTranslation } from "../../lib/i18n-slices/sprints";
 import type { OperationsAuditEventRecord, OperationsProjectRecord } from "../../lib/types";
+import { DeepWikiTab } from "./components/DeepWikiTab";
 import { MergeQueuePanel } from "./components/MergeQueuePanel";
+import { ProjectEpicsTab } from "./components/ProjectEpicsTab";
 import { ProjectRepoBindingCard } from "./components/ProjectRepoBindingCard";
 import { SprintBoardView } from "./components/SprintBoardView";
 
-type ProjectsViewTab = "overview" | "sprints" | "mergeQueue" | "repoBinding";
+type ProjectsViewTab =
+  | "overview"
+  | "sprints"
+  | "mergeQueue"
+  | "repoBinding"
+  | "epics"
+  | "deepwiki";
 
 function projectStatusTone(status: string): "healthy" | "warning" | "critical" | "info" {
   const upper = status.toUpperCase();
@@ -43,6 +53,8 @@ function projectStatusTone(status: string): "healthy" | "warning" | "critical" |
 export default function ProjectsPage() {
   const { t } = useLocale();
   const { ts } = useSprintTranslation();
+  const { tr } = useEpicsReviewI18n();
+  const tm = useDeepWikiMemoryT();
   const [activeTab, setActiveTab] = useState<ProjectsViewTab>("overview");
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -294,6 +306,8 @@ export default function ProjectsPage() {
             ["sprints", ts("projects.tab.sprints")],
             ["mergeQueue", ts("projects.tab.mergeQueue")],
             ["repoBinding", ts("projects.tab.repoBinding")],
+            ["epics", tr("epics.tabTitle")],
+            ["deepwiki", tm("wiki.title")],
           ] as const
         ).map(([tabKey, label]) => (
           <button
@@ -344,6 +358,34 @@ export default function ProjectsPage() {
           className="projects-full-span"
         >
           <ProjectRepoBindingCard projectId={selectedProjectId} />
+        </div>
+      )}
+
+      {activeTab === "epics" && (
+        <div
+          id="projects-tabpanel-epics"
+          role="tabpanel"
+          aria-labelledby="projects-tab-epics"
+          className="projects-full-span"
+        >
+          {selectedProjectId ? (
+            <ProjectEpicsTab projectId={selectedProjectId} />
+          ) : (
+            <EmptyState title={tr("epics.tabTitle")} compact>
+              Select a project from the portfolio above to plan and verify multi-department full-stack epics.
+            </EmptyState>
+          )}
+        </div>
+      )}
+
+      {activeTab === "deepwiki" && (
+        <div
+          id="projects-tabpanel-deepwiki"
+          role="tabpanel"
+          aria-labelledby="projects-tab-deepwiki"
+          className="projects-full-span"
+        >
+          <DeepWikiTab projectId={selectedProjectId} />
         </div>
       )}
 
