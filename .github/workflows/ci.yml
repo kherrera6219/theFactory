@@ -396,6 +396,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install sandbox verifier deps
+        run: python -m pip install --upgrade pip httpx
+
       - name: Build vendored sandbox images
         run: |
           for attempt in 1 2 3; do

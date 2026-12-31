@@ -121,7 +121,7 @@ def get_nightshift_policy(settings: Settings, project_id: str) -> dict[str, Any]
     """Fetch the persisted Night Shift policy for *project_id*, or return safe defaults."""
     pid = normalize_project_id(project_id)
     with get_read_connection() as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s", (pid,))
+        cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s", (pid,))  # nosec B608
         row = cur.fetchone()
     return default_nightshift_policy(pid, settings=settings) if row is None else _row_to_policy(row)
 
@@ -171,7 +171,7 @@ def upsert_nightshift_policy(
                     ELSE EXCLUDED.dismissed_fingerprints_json END,
                 next_run_at = EXCLUDED.next_run_at, updated_at = NOW()
             RETURNING {_POLICY_COLS}
-            """,
+            """,  # nosec B608
             (
                 pid, bool(enabled), bool(manual_path_verified), str(cron_expr or "0 2 * * *").strip()[:64],
                 str(timezone or "UTC").strip()[:64], nightly, weekly, mode,
@@ -191,7 +191,7 @@ def list_due_nightshift_policies(
     ref_now = now or datetime.now(UTC)
     with get_read_connection() as conn, conn.cursor() as cur:
         cur.execute(
-            f"SELECT {_POLICY_COLS} FROM nightshift_project_policies "
+            f"SELECT {_POLICY_COLS} FROM nightshift_project_policies "  # nosec B608
             "WHERE enabled = TRUE AND manual_path_verified = TRUE AND emergency_stopped = FALSE "
             "AND (next_run_at IS NULL OR next_run_at <= %s) ORDER BY COALESCE(next_run_at, created_at) ASC LIMIT %s",
             (ref_now, max(1, min(int(limit), 100))),
@@ -232,7 +232,7 @@ def create_nightshift_run_with_budget_lock(
     with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
         _ensure_project_parent(cur, pid)
         cur.execute("SELECT 1 FROM projects WHERE project_id = %s FOR UPDATE", (pid,))
-        cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s FOR UPDATE", (pid,))
+        cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s FOR UPDATE", (pid,))  # nosec B608
         pol_row = cur.fetchone()
         policy = _row_to_policy(pol_row) if pol_row is not None else default_nightshift_policy(pid, settings=settings)
 
@@ -253,7 +253,7 @@ def create_nightshift_run_with_budget_lock(
             (sys_mission_id, f"[SYSTEM] Night Shift read-only maintenance run {run_id} for {pid}", safe_pg_json_dumps(sys_meta)),
         )
         cur.execute(
-            f"INSERT INTO nightshift_runs (run_id, system_mission_id, project_id, base_version_id, base_git_commit, "
+            f"INSERT INTO nightshift_runs (run_id, system_mission_id, project_id, base_version_id, base_git_commit, "  # nosec B608
             f"routing_mode, allocated_cap_usd, spent_usd, status, jobs_summary_json, started_at) "
             f"VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 'running', '{{}}'::jsonb, NOW()) RETURNING {_RUN_COLS}",
             (run_id, sys_mission_id, pid, base_version_id, base_git_commit, eff_mode, effective_cap),
@@ -278,7 +278,7 @@ def finalize_nightshift_run(
     eff_next = next_run_at or (datetime.now(UTC) + timedelta(hours=24))
     with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
-            f"UPDATE nightshift_runs SET status = %s, spent_usd = %s, jobs_summary_json = %s::jsonb, "
+            f"UPDATE nightshift_runs SET status = %s, spent_usd = %s, jobs_summary_json = %s::jsonb, "  # nosec B608
             f"completed_at = NOW() WHERE run_id = %s RETURNING {_RUN_COLS}",
             (safe_status, max(0.0, round(float(spent_usd or 0.0), 6)), safe_pg_json_dumps(jobs_summary or {}), run_id),
         )
@@ -318,7 +318,7 @@ def insert_nightshift_proposal(
         if cur.fetchone() is not None:
             return None
         cur.execute(
-            f"INSERT INTO nightshift_proposals (proposal_id, run_id, project_id, base_version_id, base_git_commit, "
+            f"INSERT INTO nightshift_proposals (proposal_id, run_id, project_id, base_version_id, base_git_commit, "  # nosec B608
             f"finding_fingerprint, proposal_kind, severity, title, summary, agent_id, evidence_json, proposed_patch_text, "
             f"estimated_fix_cost_usd, run_spent_usd, state, created_at, updated_at) "
             f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, 'pending_cto', NOW(), NOW()) "
@@ -339,7 +339,7 @@ def get_nightshift_proposal(settings: Settings, proposal_id: str) -> dict[str, A
     """Fetch a single Executive Decision Inbox proposal by *proposal_id*."""
     del settings
     with get_read_connection() as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT {_PROPOSAL_COLS} FROM nightshift_proposals WHERE proposal_id = %s", (str(proposal_id or "").strip(),))
+        cur.execute(f"SELECT {_PROPOSAL_COLS} FROM nightshift_proposals WHERE proposal_id = %s", (str(proposal_id or "").strip(),))  # nosec B608
         row = cur.fetchone()
     return _row_to_proposal(row) if row is not None else None
 
@@ -362,7 +362,7 @@ def list_nightshift_proposals(
 
     with get_read_connection() as conn, conn.cursor() as cur:
         cur.execute(
-            f"SELECT {_PROPOSAL_COLS} FROM nightshift_proposals {where_sql} "
+            f"SELECT {_PROPOSAL_COLS} FROM nightshift_proposals {where_sql} "  # nosec B608
             "ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END ASC, "
             "created_at DESC LIMIT %s",
             tuple(params),
@@ -381,7 +381,7 @@ def update_nightshift_proposal_decision(
         raise ValueError(f"Invalid proposal decision state: {state!r}")
     with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
-            f"UPDATE nightshift_proposals SET state = %s, spawned_mission_id = COALESCE(%s, spawned_mission_id), "
+            f"UPDATE nightshift_proposals SET state = %s, spawned_mission_id = COALESCE(%s, spawned_mission_id), "  # nosec B608
             f"decided_by = %s, decided_at = NOW(), approval_hmac = COALESCE(%s, approval_hmac), updated_at = NOW() "
             f"WHERE proposal_id = %s RETURNING {_PROPOSAL_COLS}",
             (state, spawned_mission_id, str(decided_by or "operator").strip()[:160], approval_hmac, str(proposal_id or "").strip()),

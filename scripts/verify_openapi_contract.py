@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 HTTP_METHODS = frozenset({"get", "post", "put", "delete", "patch", "head", "options"})
-PUBLIC_PATHS = frozenset({"/", "/health", "/readyz", "/metrics"})
+PUBLIC_PATHS = frozenset({"/", "/livez", "/health", "/readyz", "/metrics"})
 AUTH_SCHEMES = frozenset({"api_key", "bearerAuth"})
 LEAK_MARKERS = ("Traceback (most recent call last)", 'File "/')
 PROBLEM_KEYS = frozenset({"type", "title", "status", "detail", "instance", "error_code", "correlation_id"})

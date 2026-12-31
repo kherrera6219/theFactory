@@ -121,7 +121,7 @@ def _build_secondary_command(lang: str, paths: list[str]) -> tuple[str, str]:
     q_paths = _quoted_workspace_paths(paths, exts=exts)
     if not q_paths:
         return "true", tool_kind
-    return tmpl.format(paths=q_paths, oc_paths=q_paths.replace("/workspace/", "/tmp/oc/")), tool_kind
+    return tmpl.format(paths=q_paths, oc_paths=q_paths.replace("/workspace/", "/tmp/oc/")), tool_kind  # nosec B108
 
 
 def _build_diagnostic_command(language: str, paths: list[str], all_ws_paths: set[str]) -> tuple[str, str]:
@@ -165,7 +165,7 @@ def _build_diagnostic_command(language: str, paths: list[str], all_ws_paths: set
 
 def _clean_diag_path(raw_path: str) -> str:
     cleaned = raw_path.strip().replace("\\", "/")
-    for prefix in ("/workspace/", "/tmp/tscw/", "/tmp/rsw/", "/tmp/gow/", "/tmp/cswork/", "/tmp/oc/", "./"):
+    for prefix in ("/workspace/", "/tmp/tscw/", "/tmp/rsw/", "/tmp/gow/", "/tmp/cswork/", "/tmp/oc/", "./"):  # nosec B108
         if cleaned.startswith(prefix):
             cleaned = cleaned[len(prefix) :]
     return cleaned

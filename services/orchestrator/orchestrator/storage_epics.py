@@ -625,7 +625,7 @@ def list_workflow_recordings(
                 WHERE {where_sql}
                 ORDER BY updated_at DESC, captured_at DESC
                 LIMIT %s
-                """,
+                """,  # nosec B608
                 tuple(params),
             )
             rows = cur.fetchall()

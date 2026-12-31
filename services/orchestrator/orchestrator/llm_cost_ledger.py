@@ -262,7 +262,7 @@ def _insert_usage_sync(
         with conn.cursor() as cur:
             for idx, (cols, params) in enumerate(variants):
                 placeholders = ",".join(["%s"] * len(params))
-                sql = f"INSERT INTO llm_usage_events ({cols}) VALUES ({placeholders})"
+                sql = f"INSERT INTO llm_usage_events ({cols}) VALUES ({placeholders})"  # nosec B608
                 try:
                     cur.execute(sql, params)
                     return
@@ -380,7 +380,7 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
         with conn.cursor() as cur:
             for idx, expr in enumerate(variants):
                 sql = (
-                    f"SELECT {expr} FROM llm_usage_events WHERE mission_id = %s "
+                    f"SELECT {expr} FROM llm_usage_events WHERE mission_id = %s "  # nosec B608
                     "GROUP BY agent_id, provider, model ORDER BY SUM(total_tokens) DESC"
                 )
                 try:

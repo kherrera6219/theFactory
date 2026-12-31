@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "services" / "orchestrator"))
 
 from orchestrator.sandbox_exec import run_in_sandbox, workspace_root  # noqa: E402

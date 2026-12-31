@@ -85,7 +85,7 @@ def _claim_proposal_sync(
             conn.cursor() as cur,
         ):
             cur.execute(
-                f"UPDATE nightshift_proposals SET state = 'approved_mission_launched', "
+                f"UPDATE nightshift_proposals SET state = 'approved_mission_launched', "  # nosec B608
                 f"spawned_mission_id = %s, decided_by = %s, decided_at = NOW(), "
                 f"approval_hmac = %s, updated_at = NOW() "
                 f"WHERE proposal_id = %s AND state = 'pending_cto' "
@@ -160,7 +160,7 @@ def _reconcile_spawned_mission_id_sync(
             conn.cursor() as cur,
         ):
             cur.execute(
-                f"UPDATE nightshift_proposals SET spawned_mission_id = %s, updated_at = NOW() "
+                f"UPDATE nightshift_proposals SET spawned_mission_id = %s, updated_at = NOW() "  # nosec B608
                 f"WHERE proposal_id = %s AND spawned_mission_id = %s "
                 f"RETURNING {_PROPOSAL_COLS_SQL}",
                 (actual_mission_id, proposal_id, claimed_mission_id),

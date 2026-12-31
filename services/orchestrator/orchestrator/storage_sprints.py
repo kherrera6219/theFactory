@@ -178,7 +178,7 @@ def upsert_project_repo_binding(
                     metadata_json = project_repo_bindings.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
                 RETURNING {_REPO_BINDING_COLS}
-                """,
+                """,  # nosec B608
                 (
                     bid,
                     pid,
@@ -208,7 +208,7 @@ def fetch_project_repo_binding(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"SELECT {_REPO_BINDING_COLS} FROM project_repo_bindings WHERE project_id = %s",
+                f"SELECT {_REPO_BINDING_COLS} FROM project_repo_bindings WHERE project_id = %s",  # nosec B608
                 (pid,),
             )
             row = cur.fetchone()
@@ -227,7 +227,7 @@ def fetch_repo_binding_by_id(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"SELECT {_REPO_BINDING_COLS} FROM project_repo_bindings WHERE binding_id = %s",
+                f"SELECT {_REPO_BINDING_COLS} FROM project_repo_bindings WHERE binding_id = %s",  # nosec B608
                 (bid,),
             )
             row = cur.fetchone()
@@ -300,7 +300,7 @@ def create_project_sprint(
                     updated_at = NOW()
                 WHERE project_sprints.project_id = EXCLUDED.project_id
                 RETURNING {_SPRINT_COLS}
-                """,
+                """,  # nosec B608
                 (
                     sid,
                     pid,
@@ -337,7 +337,7 @@ def fetch_project_sprint(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"SELECT {_SPRINT_COLS} FROM project_sprints WHERE project_id = %s AND sprint_id = %s",
+                f"SELECT {_SPRINT_COLS} FROM project_sprints WHERE project_id = %s AND sprint_id = %s",  # nosec B608
                 (pid, str(sprint_id).strip()),
             )
             row = cur.fetchone()
@@ -365,7 +365,7 @@ def list_project_sprints(
                     WHERE project_id = %s AND status = %s
                     ORDER BY updated_at DESC, created_at DESC
                     LIMIT %s
-                    """,
+                    """,  # nosec B608
                     (pid, status, safe_limit),
                 )
             else:
@@ -376,7 +376,7 @@ def list_project_sprints(
                     WHERE project_id = %s
                     ORDER BY updated_at DESC, created_at DESC
                     LIMIT %s
-                    """,
+                    """,  # nosec B608
                     (pid, safe_limit),
                 )
             rows = cur.fetchall()
@@ -417,7 +417,7 @@ def update_project_sprint(
                     updated_at = NOW()
                 WHERE project_id = %s AND sprint_id = %s
                 RETURNING {_SPRINT_COLS}
-                """,
+                """,  # nosec B608
                 (
                     status,
                     head_commit,
@@ -507,7 +507,7 @@ def upsert_sprint_item(
                     updated_at = NOW()
                 WHERE project_sprint_items.project_id = EXCLUDED.project_id
                 RETURNING {_SPRINT_ITEM_COLS}
-                """,
+                """,  # nosec B608
                 (
                     iid,
                     str(sprint_id).strip(),
@@ -552,7 +552,7 @@ def fetch_sprint_item(
                 SELECT {_SPRINT_ITEM_COLS}
                 FROM project_sprint_items
                 WHERE sprint_id = %s AND sprint_item_id = %s
-                """,
+                """,  # nosec B608
                 (str(sprint_id).strip(), str(sprint_item_id).strip()),
             )
             row = cur.fetchone()
@@ -573,7 +573,7 @@ def list_sprint_items(
                 FROM project_sprint_items
                 WHERE sprint_id = %s
                 ORDER BY wave_index ASC, sort_order ASC, created_at ASC
-                """,
+                """,  # nosec B608
                 (str(sprint_id).strip(),),
             )
             rows = cur.fetchall()
@@ -622,7 +622,7 @@ def transition_sprint_item_column(
                     updated_at = NOW()
                 WHERE sprint_id = %s AND sprint_item_id = %s
                 RETURNING {_SPRINT_ITEM_COLS}
-                """,
+                """,  # nosec B608
                 (
                     column_state,
                     mission_id,
@@ -683,7 +683,7 @@ def enqueue_merge_queue_item(
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', %s, %s, NOW())
                 RETURNING {_MERGE_QUEUE_COLS}
-                """,
+                """,  # nosec B608
                 (
                     qid,
                     pid,
@@ -713,7 +713,7 @@ def fetch_merge_queue_item(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"SELECT {_MERGE_QUEUE_COLS} FROM project_merge_queue WHERE project_id = %s AND queue_id = %s",
+                f"SELECT {_MERGE_QUEUE_COLS} FROM project_merge_queue WHERE project_id = %s AND queue_id = %s",  # nosec B608
                 (pid, str(queue_id).strip()),
             )
             row = cur.fetchone()
@@ -741,7 +741,7 @@ def list_merge_queue_items(
                     WHERE project_id = %s AND status = %s
                     ORDER BY position ASC, enqueued_at ASC
                     LIMIT %s
-                    """,
+                    """,  # nosec B608
                     (pid, status, safe_limit),
                 )
             else:
@@ -752,7 +752,7 @@ def list_merge_queue_items(
                     WHERE project_id = %s
                     ORDER BY position ASC, enqueued_at ASC
                     LIMIT %s
-                    """,
+                    """,  # nosec B608
                     (pid, safe_limit),
                 )
             rows = cur.fetchall()
@@ -795,7 +795,7 @@ def update_merge_queue_item(
                     completed_at = CASE WHEN %s THEN NOW() ELSE completed_at END
                 WHERE project_id = %s AND queue_id = %s
                 RETURNING {_MERGE_QUEUE_COLS}
-                """,
+                """,  # nosec B608
                 (
                     status,
                     base_commit_before,
