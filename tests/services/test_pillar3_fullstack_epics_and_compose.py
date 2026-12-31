@@ -16,6 +16,7 @@ import yaml
 from api_gateway.routers.epics import build_epics_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from gateway_contract import forwarding_to
 from orchestrator import (
     epic_contracts,
     epic_orchestrator,
@@ -821,13 +822,7 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     monkeypatch.setattr(gw_main, "_require_mutation_access", lambda **_k: None)
     monkeypatch.setattr(gw_epics_mod, "call_proxy_get_with_identity", fake_epics_proxy_get)
     monkeypatch.setattr(
-        gw_epics_mod,
-        "call_proxy_post_with_identity",
-        create_autospec(
-            gw_epics_mod.call_proxy_post_with_identity,
-            spec_set=False,
-            return_value={"epic_id": epic_id},
-        ),
+        gw_epics_mod, "call_proxy_post_with_identity", forwarding_to(app, {"epic_id": epic_id})
     )
 
     gw_app = FastAPI()
@@ -840,7 +835,8 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/prototype/review",
                           json={"view_id": "dashboard", "decision": "approved"}).status_code == 200
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/amend-contract",
-                          json={"changed_component_id": "api"}).status_code == 200
+                          json={"changed_component_id": "api", "base_contract_digest": "0" * 64,
+                                "proposed_endpoints": [{"method": "GET", "path": "/api/v2/items"}]}).status_code == 200
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/verify-integration").status_code == 200
 
     # Exercise non-RFC-gated creation, spawn_children=False approval, SQL migration error, & missing epic 404s

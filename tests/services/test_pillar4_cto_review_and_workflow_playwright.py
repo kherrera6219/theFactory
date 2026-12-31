@@ -14,6 +14,7 @@ from api_gateway.routers.mission_mutations import build_mission_mutations_router
 from api_gateway.routers.workflows import build_workflows_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from gateway_contract import forwarding_to
 from orchestrator import (
     cto_review_repair,
     mission_flow_v2,
@@ -353,11 +354,7 @@ def test_apply_cto_review_batch_and_routes(
     monkeypatch.setattr(
         gw_mut_mod,
         "call_proxy_post_with_identity",
-        create_autospec(
-            gw_mut_mod.call_proxy_post_with_identity,
-            spec_set=False,
-            return_value={"report": rep1},
-        ),
+        forwarding_to(app, {"report": rep1}),
     )
     monkeypatch.setattr(
         gw_mut_mod,
@@ -707,11 +704,7 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
     monkeypatch.setattr(
         gw_wf_mod,
         "call_proxy_post_with_identity",
-        create_autospec(
-            gw_wf_mod.call_proxy_post_with_identity,
-            spec_set=False,
-            return_value={"recording_id": rid},
-        ),
+        forwarding_to(app, {"recording_id": rid}),
     )
     monkeypatch.setattr(
         gw_wf_mod,

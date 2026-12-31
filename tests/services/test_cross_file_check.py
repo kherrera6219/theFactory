@@ -112,3 +112,28 @@ def test_runtime_qc_fails_on_findings_before_anything_executes(monkeypatch) -> N
     assert report["verified_scope"] == "cross-file-consistency"
     assert "js/game.js:2: js/game.js calls .gainXP()" in report["stderr_preview"]
     assert report["cross_file_findings"][0]["kind"] == "case_mismatched_call"
+
+
+def test_braces_inside_strings_do_not_end_a_body() -> None:
+    from orchestrator import cross_file_check
+
+    source = "{ a = '}'; b = \"\\\"}\"; { c } } tail"
+    assert cross_file_check._extract_brace_body(source, 0) == source[1 : source.rindex("}")]
+
+
+def test_import_clause_default_and_named_parts() -> None:
+    from orchestrator import cross_file_check
+
+    parse = cross_file_check._parse_import_clause
+    assert parse("Main, { one, type Two }")[0] == "Main"
+    assert parse("{ one }")[0] is None
+    assert parse("not-a-name, { one }")[0] is None
+
+
+def test_export_lists_from_packages_are_not_local_exports() -> None:
+    from orchestrator import cross_file_check
+
+    collect = cross_file_check._collect_export_list_names
+    assert collect("export { a, b as c };") == {"a", "c"}
+    assert collect("export { d } from './local';") == {"d"}
+    assert collect("export { e } from 'package';") == set()
