@@ -9,6 +9,7 @@ vi.mock("../../lib/api-client", () => ({
   missionApiUrl: (p: string) => `/api/gateway${p}`,
 }));
 
+import { DialogProvider } from "../../components/dialog-provider";
 import { LocaleProvider } from "../../components/locale-provider";
 import { DecisionInboxPanel } from "./DecisionInboxPanel";
 
@@ -93,7 +94,9 @@ describe("DecisionInboxPanel approval safety", () => {
     await act(async () => {
       root.render(
         <LocaleProvider>
-          <DecisionInboxPanel onPendingCountChange={onCount} />
+          <DialogProvider>
+            <DecisionInboxPanel onPendingCountChange={onCount} />
+          </DialogProvider>
         </LocaleProvider>,
       );
     });
@@ -164,7 +167,9 @@ describe("DecisionInboxPanel approval safety", () => {
     await act(async () => {
       root.render(
         <LocaleProvider>
-          <DecisionInboxPanel />
+          <DialogProvider>
+            <DecisionInboxPanel />
+          </DialogProvider>
         </LocaleProvider>,
       );
     });
@@ -175,6 +180,17 @@ describe("DecisionInboxPanel approval safety", () => {
     );
     await act(async () => {
       dismissBtn?.click();
+    });
+    await flush();
+
+    // Nothing is sent until the operator confirms.
+    expect(fetchJsonMock.mock.calls.some((c) => String(c[0]).includes("/dismiss"))).toBe(false);
+    const confirmBtn = Array.from(
+      document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button'),
+    ).find((b) => b.textContent === "Dismiss") as HTMLButtonElement | undefined;
+    expect(confirmBtn).toBeDefined();
+    await act(async () => {
+      confirmBtn?.click();
     });
     await flush();
 

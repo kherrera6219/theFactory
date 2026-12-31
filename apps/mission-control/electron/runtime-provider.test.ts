@@ -218,15 +218,17 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
     expect(initial.runtimeKind).toBe("external-docker");
     expect(initial.topologyProfile).toBe("full");
 
-    const updated = setHandler?.(trustedEvent, {
-      runtimeKind: "embedded-wsl2",
-      topologyProfile: "company-lite",
-    }) as { runtimeKind: string; topologyProfile: string };
-    expect(updated.runtimeKind).toBe("embedded-wsl2");
-    expect(updated.topologyProfile).toBe("company-lite");
+    // This build ships no embedded engine, so choosing it is refused and nothing is saved.
+    expect(
+      setHandler?.(trustedEvent, { runtimeKind: "embedded-wsl2", topologyProfile: "company-lite" }),
+    ).toBeNull();
+    expect((getHandler?.(trustedEvent) as { runtimeKind: string }).runtimeKind).toBe(
+      "external-docker",
+    );
 
-    const resolved = resolveActiveRuntimeProvider();
-    expect(resolved.provider.kind).toBe("embedded-wsl2");
+    // A config saved by an earlier version still resolves to its own provider.
+    saveRuntimeConfig(dir, { runtimeKind: "embedded-wsl2", topologyProfile: "company-lite" });
+    expect(resolveActiveRuntimeProvider().provider.kind).toBe("embedded-wsl2");
 
     const reverted = setHandler?.(trustedEvent, {
       runtimeKind: "external-docker",

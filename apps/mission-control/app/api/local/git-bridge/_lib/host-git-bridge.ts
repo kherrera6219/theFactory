@@ -92,9 +92,28 @@ export function resolveBoundReposRegistryPath(): string {
   return path.join(resolveSandboxWorkspaceHostRoot(), "bound-repos.json");
 }
 
+/** What Git needs to run. Everything else, API keys included, stays out of its environment. */
+const GIT_ENV_ALLOWLIST = [
+  "PATH", "PATHEXT", "SystemRoot", "windir", "SystemDrive", "ComSpec",
+  "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+  "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "XDG_CONFIG_HOME",
+  "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+] as const;
+
+/**
+ * Environment for Git and for any hook it starts. A push runs the operator's own server-side
+ * hooks, which may enforce their rules, so those still run; they just cannot read our secrets.
+ */
 function sanitizedGitEnv(): NodeJS.ProcessEnv {
+  const inherited = Object.fromEntries(
+    GIT_ENV_ALLOWLIST.filter((name) => process.env[name] !== undefined).map((name) => [
+      name,
+      process.env[name],
+    ]),
+  );
   return {
-    ...process.env,
+    ...inherited,
+    NODE_ENV: process.env.NODE_ENV,
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "theFactory",
@@ -384,10 +403,33 @@ function mirrorPathsForBinding(bindingId: string): {
   return { mirrorRelPath, mirrorHostDir };
 }
 
+async function isDetachedHead(repoPath: string): Promise<boolean> {
+  try {
+    await runHostGit(["-C", repoPath, "symbolic-ref", "--quiet", "HEAD"]);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** True when this server runs in a container with no operator folders made available to it. */
+export function hostFoldersUnavailable(): boolean {
+  if (!fs.existsSync("/.dockerenv")) {
+    return false;
+  }
+  return !resolveAllowedHostGitRoots().some((root) => fs.existsSync(root));
+}
+
+export const HOST_FOLDERS_UNAVAILABLE_DETAIL =
+  "Mission Control is running in Docker, so it cannot read folders on this computer. " +
+  "Bind the repository from the desktop app, or mount its folder and set GIT_BRIDGE_ALLOWED_ROOTS.";
+
 async function fetchHostCommitsIntoBareMirror(params: {
   realRepoPath: string;
   mirrorHostDir: string;
   branch: string;
+  /** Set when nobody asked for this branch by name, so a detached HEAD may stand in for it. */
+  allowDetachedHead: boolean;
 }): Promise<string> {
   if (!fs.existsSync(path.join(params.mirrorHostDir, "HEAD"))) {
     fs.mkdirSync(params.mirrorHostDir, { recursive: true });
@@ -405,7 +447,24 @@ async function fetchHostCommitsIntoBareMirror(params: {
       params.realRepoPath,
       `+refs/heads/${params.branch}:refs/heads/${params.branch}`,
     ]);
-  } catch {
+  } catch (err) {
+    const branchExists = await runHostGit([
+      "-C",
+      params.realRepoPath,
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/heads/${params.branch}`,
+    ]).then(
+      () => true,
+      () => false,
+    );
+    if (branchExists) {
+      throw err;
+    }
+    if (!params.allowDetachedHead || !(await isDetachedHead(params.realRepoPath))) {
+      throw new HostGitBridgeError(400, `Branch '${params.branch}' does not exist in this repository.`);
+    }
     await runHostGit([
       `--git-dir=${params.mirrorHostDir}`,
       "fetch",
@@ -420,6 +479,11 @@ async function fetchHostCommitsIntoBareMirror(params: {
     "HEAD",
     `refs/heads/${params.branch}`,
   ]);
+  // Automatic packing is off for this mirror, so pack here once enough loose data builds up.
+  await runHostGit([
+    "-c", "gc.auto=2000", "-c", "gc.autoDetach=false",
+    `--git-dir=${params.mirrorHostDir}`, "gc", "--auto",
+  ]).catch(() => undefined);
   return runHostGit([`--git-dir=${params.mirrorHostDir}`, "rev-parse", `refs/heads/${params.branch}`]);
 }
 
@@ -430,6 +494,9 @@ export async function bindAndSyncHostRepo(params: {
   branch?: string;
   subdirectory?: string;
 }): Promise<{ status: number; data: Record<string, unknown> }> {
+  if (hostFoldersUnavailable()) {
+    throw new HostGitBridgeError(409, HOST_FOLDERS_UNAVAILABLE_DETAIL);
+  }
   const inspected = await validateAndInspectHostGitRepo(params.hostPath);
   const baseName = path.basename(inspected.realRepoPath) || "local-repo";
   const rawProjectId = (params.projectId || params.displayName || baseName)
@@ -451,6 +518,7 @@ export async function bindAndSyncHostRepo(params: {
     realRepoPath: inspected.realRepoPath,
     mirrorHostDir,
     branch: targetBranch,
+    allowDetachedHead: !params.branch?.trim() || targetBranch === existing?.default_branch,
   });
 
   const entry: BoundHostRepoEntry = {

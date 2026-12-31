@@ -14,6 +14,12 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "inbox.approve": "Approve & Launch Fix (${cost} est.)",
     "inbox.approving": "Launching…",
     "inbox.snooze": "Snooze",
+    "inbox.dismissConfirmTitle":
+      "Dismiss this finding for good?",
+    "inbox.dismissConfirmBody":
+      "Night Shift will not report this finding again for the project. To be reminded later, use Snooze instead.",
+    "inbox.degraded":
+      "These totals could not be read from the database, so they may be wrong. Reload to try again.",
     "inbox.dismiss": "Dismiss",
     "inbox.viewEvidence": "Inspect trial diff & evidence",
     "inbox.missionLaunched": "Launched fix mission {missionId}",
@@ -34,6 +40,8 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "runtime.engineLabel": "Container runtime backend",
     "runtime.engineExternal": "External Docker Desktop (Default)",
     "runtime.engineEmbedded": "Embedded WSL 2 Engine (Moby — No Docker Desktop)",
+    "runtime.engineEmbeddedUnavailable":
+      "This installation does not include the embedded engine, so Docker Desktop is required.",
     "runtime.profileLabel": "Database footprint profile",
     "runtime.profileFull": "Enterprise Full Stack (All 6 Databases · ~5.4 GB idle RAM)",
     "runtime.profileLite": "Company-Lite (Postgres + Redis + Qdrant + Local FS · ~2.7 GB idle RAM)",
@@ -52,6 +60,12 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "inbox.approve": "Aprobar y lanzar corrección (${cost} est.)",
     "inbox.approving": "Lanzando…",
     "inbox.snooze": "Posponer",
+    "inbox.dismissConfirmTitle":
+      "¿Descartar este hallazgo definitivamente?",
+    "inbox.dismissConfirmBody":
+      "El Turno Nocturno no volverá a informar de este hallazgo en el proyecto. Para verlo más adelante, use Posponer.",
+    "inbox.degraded":
+      "No se pudieron leer estos totales de la base de datos, por lo que pueden ser incorrectos. Recargue para reintentar.",
     "inbox.dismiss": "Descartar",
     "inbox.viewEvidence": "Inspeccionar diff y evidencia",
     "inbox.missionLaunched": "Misión de corrección lanzada {missionId}",
@@ -72,6 +86,8 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "runtime.engineLabel": "Motor de contenedores",
     "runtime.engineExternal": "Docker Desktop Externo (Predeterminado)",
     "runtime.engineEmbedded": "Motor WSL 2 Integrado (Moby — Sin Docker Desktop)",
+    "runtime.engineEmbeddedUnavailable":
+      "Esta instalación no incluye el motor integrado, por lo que se necesita Docker Desktop.",
     "runtime.profileLabel": "Perfil de bases de datos",
     "runtime.profileFull": "Pila Empresarial Completa (6 Bases de Datos · ~5.4 GB RAM)",
     "runtime.profileLite": "Company-Lite (Postgres + Redis + Qdrant + FS Local · ~2.7 GB RAM)",
@@ -90,6 +106,12 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "inbox.approve": "Approuver et lancer le correctif (${cost} est.)",
     "inbox.approving": "Lancement…",
     "inbox.snooze": "Reporter",
+    "inbox.dismissConfirmTitle":
+      "Ignorer définitivement ce constat ?",
+    "inbox.dismissConfirmBody":
+      "L'équipe de nuit ne signalera plus ce constat pour ce projet. Pour le revoir plus tard, utilisez plutôt Reporter.",
+    "inbox.degraded":
+      "Ces totaux n'ont pas pu être lus dans la base de données et peuvent être faux. Rechargez pour réessayer.",
     "inbox.dismiss": "Ignorer",
     "inbox.viewEvidence": "Inspecter le diff et les preuves",
     "inbox.missionLaunched": "Mission corrective lancée {missionId}",
@@ -110,6 +132,8 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "runtime.engineLabel": "Moteur d'exécution conteneur",
     "runtime.engineExternal": "Docker Desktop Externe (Par défaut)",
     "runtime.engineEmbedded": "Moteur WSL 2 Intégré (Moby — Sans Docker Desktop)",
+    "runtime.engineEmbeddedUnavailable":
+      "Cette installation n'inclut pas le moteur intégré : Docker Desktop est nécessaire.",
     "runtime.profileLabel": "Profil de bases de données",
     "runtime.profileFull": "Pile Entreprise Complète (6 Bases de données · ~5.4 Go RAM)",
     "runtime.profileLite": "Company-Lite (Postgres + Redis + Qdrant + FS Local · ~2.7 Go RAM)",
@@ -128,6 +152,12 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "inbox.approve": "اعتماد وإطلاق مهمة الإصلاح (${cost} تقديري)",
     "inbox.approving": "جارٍ الإطلاق…",
     "inbox.snooze": "تأجيل",
+    "inbox.dismissConfirmTitle":
+      "هل تريد تجاهل هذه النتيجة نهائيًا؟",
+    "inbox.dismissConfirmBody":
+      "لن تُبلغ المناوبة الليلية عن هذه النتيجة مجددًا في هذا المشروع. لرؤيتها لاحقًا استخدم التأجيل.",
+    "inbox.degraded":
+      "تعذّرت قراءة هذه المجاميع من قاعدة البيانات، لذا قد تكون غير صحيحة. أعد التحميل للمحاولة مجددًا.",
     "inbox.dismiss": "تجاهل",
     "inbox.viewEvidence": "فحص الفروقات والأدلة",
     "inbox.missionLaunched": "تم إطلاق مهمة الإصلاح {missionId}",
@@ -148,6 +178,8 @@ export const NIGHTSHIFT_RUNTIME_MESSAGES = {
     "runtime.engineLabel": "محرك تشغيل الحاويات",
     "runtime.engineExternal": "Docker Desktop خارجي (افتراضي)",
     "runtime.engineEmbedded": "محرك WSL 2 مدمج (Moby — بدون Docker Desktop)",
+    "runtime.engineEmbeddedUnavailable":
+      "لا يتضمن هذا التثبيت المحرك المدمج، لذا يلزم Docker Desktop.",
     "runtime.profileLabel": "ملف قواعد البيانات",
     "runtime.profileFull": "الحزمة المؤسسية الكاملة (6 قواعد بيانات · ~5.4 غيغابايت)",
     "runtime.profileLite": "Company-Lite (Postgres + Redis + Qdrant + تخزين محلي · ~2.7 غيغابايت)",

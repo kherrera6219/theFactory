@@ -10,6 +10,8 @@ import { useNightshiftI18n } from "../../lib/i18n-slices/nightshift-runtime";
 import { shortMissionId } from "../../lib/mission-status";
 
 export type NightShiftDigest = {
+  /** True when the database could not be read, so the totals below are placeholders. */
+  degraded?: boolean;
   scheduler_enabled: boolean;
   enabled_projects_count: number;
   pending_proposals_count: number;

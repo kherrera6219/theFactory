@@ -287,7 +287,7 @@ export function MissionDetailTabs({
           </ErrorBoundary>
         )}
         <ErrorBoundary>
-          <DeepWikiTab missionId={missionId} />
+          <DeepWikiTab key={missionId} missionId={missionId} />
         </ErrorBoundary>
         {hasFusionArtifact && (
           <ErrorBoundary>

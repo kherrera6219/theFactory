@@ -11,6 +11,7 @@ interface PreviewElementDirectorDrawerProps {
   virtualFiles: VirtualFileEntry[];
   defaultFilePath: string;
   applying?: boolean;
+  stagedReviewCount?: number;
   onQueueComment: (comment: InlineCommentDraft) => void;
   onApplyImmediate: (comment: InlineCommentDraft) => void;
   onClose: () => void;
@@ -46,6 +47,7 @@ export function PreviewElementDirectorDrawer({
   virtualFiles,
   defaultFilePath,
   applying = false,
+  stagedReviewCount = 0,
   onQueueComment,
   onApplyImmediate,
   onClose,
@@ -155,6 +157,9 @@ export function PreviewElementDirectorDrawer({
           {tr("preview.applyNow")}
         </button>
       </div>
+      {stagedReviewCount > 0 && (
+        <p className="muted">{tr("preview.applyIncludesStaged", { count: stagedReviewCount })}</p>
+      )}
     </div>
   );
 }

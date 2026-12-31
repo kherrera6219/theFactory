@@ -25,10 +25,25 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
   const { ts } = useSprintTranslation();
   const [binding, setBinding] = useState<BindingRecord | null>(null);
   const [hostPath, setHostPath] = useState("");
-  const [branch, setBranch] = useState("main");
+  const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/local/git-bridge/bind")
+      .then(async (resp) => (resp.ok ? ((await resp.json()) as { detail?: unknown }) : null))
+      .then((data) => {
+        if (!cancelled && typeof data?.detail === "string") setUnavailable(data.detail);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadBinding = useCallback(async (pid: string) => {
     try {
@@ -36,9 +51,9 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
         `/api/gateway/v1/projects/${encodeURIComponent(pid)}/repo-binding`,
       );
       if (!resp.ok) {
-        setBinding(null);
-        return;
+        throw new Error(`HTTP ${resp.status}`);
       }
+      setLoadError(null);
       const data = (await resp.json()) as {
         bound?: boolean;
         binding?: BindingRecord | null;
@@ -47,8 +62,9 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
       if (data.binding?.default_branch) {
         setBranch(data.binding.default_branch);
       }
-    } catch {
+    } catch (err) {
       setBinding(null);
+      setLoadError(err instanceof Error ? err.message : "Request failed");
     }
   }, []);
 
@@ -94,7 +110,7 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
         body: JSON.stringify({
           project_id: projectId,
           host_path: hostPath.trim(),
-          branch: branch.trim() || "main",
+          branch: branch.trim() || undefined,
         }),
       });
       const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
@@ -144,6 +160,17 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
   return (
     <Panel title={`${ts("repoBind.title")}: ${projectId}`} className="projects-full-span">
       <p className="muted">{ts("repoBind.subtitle")}</p>
+
+      {loadError && (
+        <SystemMessage tone="warning" title={ts("repoBind.loadFailedTitle")}>
+          {ts("repoBind.loadFailedBody", { reason: loadError })}
+        </SystemMessage>
+      )}
+      {unavailable && (
+        <SystemMessage tone="info" title={ts("repoBind.unavailableTitle")}>
+          {unavailable}
+        </SystemMessage>
+      )}
 
       {binding && (
         <div className="sprint-kpi-strip">

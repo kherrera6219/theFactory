@@ -127,7 +127,14 @@ export function PreviewWorkflowRecorderBar({
           id={`${baseId}-consent`}
           type="checkbox"
           checked={consentGranted}
-          onChange={(e) => setConsentGranted(e.target.checked)}
+          onChange={(e) => {
+            setConsentGranted(e.target.checked);
+            if (!e.target.checked) {
+              // Withdrawing consent stops capture and drops what was captured.
+              onSelectMode("off");
+              onClearSteps();
+            }
+          }}
         />{" "}
         {tr("preview.consentLabel")}
       </label>

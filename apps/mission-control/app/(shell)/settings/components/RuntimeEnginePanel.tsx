@@ -14,6 +14,7 @@ type DesktopTopologyProfile = "full" | "company-lite";
 type DesktopRuntimeConfigPayload = {
   runtimeKind: DesktopRuntimeKind;
   topologyProfile: DesktopTopologyProfile;
+  embeddedEngineAvailable?: boolean;
   ramEstimate?: {
     estimatedIdleRamGb: number;
     composeMemCeilingGb: number;
@@ -46,6 +47,7 @@ export function RuntimeEnginePanel({
   const [topologyProfile, setTopologyProfile] = useState<DesktopTopologyProfile>(
     isCompanyLiteSummary ? "company-lite" : "full",
   );
+  const [embeddedAvailable, setEmbeddedAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [canPersist, setCanPersist] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -65,6 +67,7 @@ export function RuntimeEnginePanel({
         if (!cfg) return;
         setRuntimeKind(cfg.runtimeKind);
         setTopologyProfile(cfg.topologyProfile);
+        setEmbeddedAvailable(cfg.embeddedEngineAvailable === true);
       })
       .catch(() => {});
   }, [isCompanyLiteSummary]);
@@ -177,12 +180,15 @@ export function RuntimeEnginePanel({
           <button
             type="button"
             className={runtimeKind === "embedded-wsl2" ? "primary-button" : "secondary-button"}
-            disabled={saving}
+            disabled={saving || !embeddedAvailable}
             aria-pressed={runtimeKind === "embedded-wsl2"}
             onClick={() => void updateSelection({ runtimeKind: "embedded-wsl2" })}
           >
             {tn("runtime.engineEmbedded")}
           </button>
+          {!embeddedAvailable && (
+            <p className="help-text">{tn("runtime.engineEmbeddedUnavailable")}</p>
+          )}
         </div>
       )}
 

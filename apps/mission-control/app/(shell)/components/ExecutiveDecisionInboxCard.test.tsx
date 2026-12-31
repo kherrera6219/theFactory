@@ -9,6 +9,7 @@ vi.mock("../../lib/api-client", () => ({
   missionApiUrl: (p: string) => `/api/gateway${p}`,
 }));
 
+import { DialogProvider } from "../../components/dialog-provider";
 import { LocaleProvider } from "../../components/locale-provider";
 import {
   NIGHTSHIFT_RUNTIME_MESSAGES,
@@ -59,7 +60,11 @@ describe("Pillar 7 UI — i18n parity, system mission filtering, Decision Inbox 
 
   async function renderTree(node: ReactNode): Promise<void> {
     await act(async () => {
-      root.render(<LocaleProvider>{node}</LocaleProvider>);
+      root.render(
+        <LocaleProvider>
+          <DialogProvider>{node}</DialogProvider>
+        </LocaleProvider>,
+      );
     });
     await flushMicrotasks();
   }

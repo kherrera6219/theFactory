@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
+import { useConfirm } from "../../components/dialog-provider";
 import { Panel } from "../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { fetchJson, missionApiUrl } from "../../lib/api-client";
@@ -32,6 +33,7 @@ export function DecisionInboxPanel({
   onPendingCountChange?: (count: number) => void;
 }) {
   const { tn } = useNightshiftI18n();
+  const confirm = useConfirm();
   const baseId = useId();
   const [filterState, setFilterState] = useState<ProposalFilterState>("pending_cto");
   const [inbox, setInbox] = useState<NightShiftInboxResponse | null>(null);
@@ -126,6 +128,15 @@ export function DecisionInboxPanel({
   }
 
   async function dismissProposal(proposalId: string, action: "snoozed" | "dismissed") {
+    if (action === "dismissed") {
+      const confirmed = await confirm({
+        title: tn("inbox.dismissConfirmTitle"),
+        message: tn("inbox.dismissConfirmBody"),
+        confirmText: tn("inbox.dismiss"),
+        dangerous: true,
+      });
+      if (!confirmed) return;
+    }
     setBusyId(proposalId);
     setError(null);
     try {
@@ -166,6 +177,12 @@ export function DecisionInboxPanel({
           </span>
           <StatusBadge tone="info">{tn("inbox.readOnlyBadge")}</StatusBadge>
         </div>
+      )}
+
+      {inbox?.digest.degraded && (
+        <SystemMessage tone="warning" title={tn("inbox.title")}>
+          {tn("inbox.degraded")}
+        </SystemMessage>
       )}
 
       <div className="filter-tabs" role="group" aria-label={tn("inbox.title")}>

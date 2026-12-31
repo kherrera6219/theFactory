@@ -412,8 +412,10 @@ function OutputPageContent({ onRevisionApplied }: { onRevisionApplied: (summary:
           defaultFilePath={activeFilePath}
           applyingRevision={applyingReview}
           onQueueElementComment={(c) => setReviewComments((prev) => [...prev, c])}
-          onApplyElementCommentNow={(c) => void submitReviewBatch([c], [])}
-          onWorkflowReplayCompleted={() => onRevisionApplied('Sandbox browser workflow replay completed.')}
+          stagedReviewCount={reviewComments.length + hunkRevertsList.length}
+          onApplyElementCommentNow={(c) =>
+            void submitReviewBatch([...reviewComments, c], hunkRevertsList)
+          }
         />
       )}
 

@@ -8,9 +8,18 @@ export type ReviewRevisionReport = {
   qc_verdict?: string;
   applied_comment_count?: number;
   reverted_hunk_count?: number;
+  /** False when the code was saved but the review record was not. */
+  history_saved?: boolean;
 };
 
 export function describeRevisionResult(report: ReviewRevisionReport | undefined): string {
+  const outcome = describeOutcome(report);
+  return report?.history_saved === false
+    ? `${outcome} This review could not be saved to the review history.`
+    : outcome;
+}
+
+function describeOutcome(report: ReviewRevisionReport | undefined): string {
   const verdict = (report?.qc_verdict ?? "").trim().toUpperCase();
   const digest = (report?.new_artifact_digest ?? "").slice(0, 12);
   const revision = digest ? ` (${digest})` : "";

@@ -488,7 +488,7 @@ function ProjectsPageContent() {
           aria-labelledby="projects-tab-repoBinding"
           className="projects-full-span"
         >
-          <ProjectRepoBindingCard projectId={selectedProjectId} />
+          <ProjectRepoBindingCard key={selectedProjectId} projectId={selectedProjectId} />
         </div>
       )}
 
@@ -516,7 +516,7 @@ function ProjectsPageContent() {
           aria-labelledby="projects-tab-deepwiki"
           className="projects-full-span"
         >
-          <DeepWikiTab projectId={selectedProjectId} />
+          <DeepWikiTab key={selectedProjectId} projectId={selectedProjectId} />
         </div>
       )}
 

@@ -90,13 +90,16 @@ export function parseMultiFileBundle(
   return entries;
 }
 
+/** Must equal MAX_LCS_DIFF_LINES in the orchestrator's cto_review_hunks.py, or hunk IDs disagree. */
+export const MAX_LCS_DIFF_LINES = 1400;
+
 export function computeLineDiff(beforeText: string, afterText: string): DiffLine[] {
   const oldLines = beforeText.replace(/\r\n/g, "\n").split("\n");
   const newLines = afterText.replace(/\r\n/g, "\n").split("\n");
 
   const m = oldLines.length;
   const n = newLines.length;
-  if (m + n > 1200) {
+  if (m + n > MAX_LCS_DIFF_LINES) {
     // Fast fallback for very large files
     const result: DiffLine[] = [];
     const maxLen = Math.max(m, n);
