@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+# Must equal MAX_LCS_DIFF_LINES in Mission Control's app/lib/file-tree.ts. Above it both sides
+# switch algorithm, so different limits would give one hunk ID to two different changes.
+MAX_LCS_DIFF_LINES = 1400
+
 
 def _linear_fallback_diff(old_lines: list[str], new_lines: list[str]) -> list[dict[str, Any]]:
     m, n = len(old_lines), len(new_lines)
@@ -37,7 +41,7 @@ def _compute_lcs_diff_lines(before_text: str, after_text: str) -> list[dict[str,
     old_lines = before_text.replace("\r\n", "\n").split("\n") if before_text else []
     new_lines = after_text.replace("\r\n", "\n").split("\n") if after_text else []
     m, n = len(old_lines), len(new_lines)
-    if m + n > 1400:
+    if m + n > MAX_LCS_DIFF_LINES:
         return _linear_fallback_diff(old_lines, new_lines)
 
     dp = _build_lcs_table(old_lines, new_lines)

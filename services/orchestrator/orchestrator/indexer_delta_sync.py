@@ -152,6 +152,7 @@ def index_workspace_delta(
             rel_path not in dirty_paths
             and prior_meta is not None
             and isinstance(prior_meta.get("calls"), list)
+            and prior_meta.get("file_sha256") in (None, entry.get("sha256"))
         ):
             prior_chunks = prior_chunks_by_path.get(rel_path, [])
             unit = _rebuild_untouched_unit(

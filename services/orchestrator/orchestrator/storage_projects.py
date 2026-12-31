@@ -422,7 +422,12 @@ def upsert_project_decision(
                     effective_revision = COALESCE(
                         EXCLUDED.effective_revision, project_decisions.effective_revision
                     ),
-                    status = EXCLUDED.status,
+                    -- Importing a repository again must not undo the operator's decision.
+                    status = CASE
+                        WHEN EXCLUDED.source = 'import' AND EXCLUDED.status = 'suggested'
+                        THEN project_decisions.status
+                        ELSE EXCLUDED.status
+                    END,
                     supersedes_decision_id = COALESCE(
                         EXCLUDED.supersedes_decision_id,
                         project_decisions.supersedes_decision_id

@@ -114,12 +114,13 @@ def _build_neo4j_step(
     neo4j_mode: str | None = None,
     neo4j_database: str | None = None,
 ) -> BackupStep:
-    mode = (neo4j_mode or os.getenv("NEO4J_BACKUP_MODE", "dump") or "dump").strip().lower()
+    mode = (neo4j_mode or os.getenv("NEO4J_BACKUP_MODE", "") or "cypher_json").strip().lower()
     db = _validate_safe_segment(
         neo4j_database or os.getenv("NEO4J_DATABASE", "neo4j") or "neo4j", label="neo4j_database"
     )
     if mode not in {"dump", "apoc_json", "cypher_json"}:
         raise ValueError(f"unsupported neo4j backup mode: {mode!r}")
+    # Community Edition refuses to dump a database that is running, so "dump" is opt-in.
     if mode == "dump":
         return BackupStep(
             name="neo4j_export",
@@ -176,13 +177,16 @@ def _build_neo4j_step(
 
 def _resolve_local_store_paths(
     *,
-    vault_path: Path | None,
     workspace_dir: Path | None,
     delivery_dir: Path | None,
     repo_mirrors_dir: Path | None,
-) -> tuple[Path, Path, Path, Path]:
-    resolved_vault = vault_path or (REPO_ROOT / "data" / "vault")
-    resolved_ws = workspace_dir or (REPO_ROOT / "workspaces")
+) -> tuple[Path, Path, Path]:
+    # Same default as the bind mount in deploy/docker-compose.yaml.
+    env_host_root = os.getenv("SANDBOX_WORKSPACE_HOST_ROOT", "").strip()
+    host_root = Path(env_host_root) if env_host_root else REPO_ROOT / ".sandbox-workspace"
+    if not host_root.is_absolute():
+        host_root = (REPO_ROOT / "deploy" / host_root).resolve()
+    resolved_ws = workspace_dir or (host_root / "workspaces")
     env_delivery = os.getenv("DELIVERY_DIR", "").strip()
     base_delivery = delivery_dir or (Path(env_delivery) if env_delivery else REPO_ROOT / "output")
     artifact_store = base_delivery / ".artifact-store"
@@ -196,7 +200,23 @@ def _resolve_local_store_paths(
         resolved_mirrors = Path(env_sandbox) / "repo-mirrors"
     else:
         resolved_mirrors = resolved_ws.parent / "repo-mirrors"
-    return resolved_vault, resolved_ws, artifact_store, resolved_mirrors
+    return resolved_ws, artifact_store, resolved_mirrors
+
+
+def _build_vault_step(compose: list[str], *, timestamp: str, vault_path: Path | None) -> BackupStep:
+    """Archive the vault. By default it lives in a Docker volume, not in a host folder."""
+    name, artifact = "vault_archive", f"vault_{timestamp}.tar.gz"
+    if vault_path is not None:
+        return BackupStep(name=name, kind="archive", artifact_name=artifact, source_path=str(vault_path))
+    return BackupStep(
+        name=name,
+        kind="command",
+        artifact_name=artifact,
+        command=[
+            *compose, "exec", "-T", "mission-control",
+            "tar", "czf", "-", "-C", "/home/node", ".thefactory",
+        ],
+    )
 
 
 def build_backup_plan(
@@ -230,8 +250,7 @@ def build_backup_plan(
     )
     _, redis_tls_flags, redis_env_forward = _resolve_redis_auth_and_tls()
     redis_exec_env_args = [arg for var in redis_env_forward for arg in ("-e", var)]
-    resolved_vault, resolved_ws, artifact_store_dir, mirrors_dir = _resolve_local_store_paths(
-        vault_path=vault_path,
+    resolved_ws, artifact_store_dir, mirrors_dir = _resolve_local_store_paths(
         workspace_dir=workspace_dir,
         delivery_dir=delivery_dir,
         repo_mirrors_dir=repo_mirrors_dir,
@@ -280,12 +299,7 @@ def build_backup_plan(
             command=[*compose, "exec", "-T", *redis_exec_env_args, "redis", "redis-cli", *redis_tls_flags, "--rdb", "-"],
             env_forward=redis_env_forward,
         ),
-        BackupStep(
-            name="vault_archive",
-            kind="archive",
-            artifact_name=f"vault_{timestamp}.tar.gz",
-            source_path=str(resolved_vault),
-        ),
+        _build_vault_step(compose, timestamp=timestamp, vault_path=vault_path),
         BackupStep(
             name="workspace_archive",
             kind="archive",

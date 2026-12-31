@@ -92,8 +92,7 @@ def _infer_diagnostics_language(explicit_lang: str, target_lang: str, paths: lis
 
 
 def _quoted_workspace_paths(paths: list[str], *, exts: tuple[str, ...]) -> str:
-    filtered = [p for p in paths if not exts or p.lower().endswith(exts)]
-    chosen = filtered or paths
+    chosen = [p for p in paths if not exts or p.lower().endswith(exts)]
     return " ".join(shlex.quote(f"/workspace/{p}") for p in chosen[:40])
 
 
@@ -109,6 +108,7 @@ def _go_package_targets(paths: list[str]) -> str:
 
 
 def _build_secondary_command(lang: str, paths: list[str]) -> tuple[str, str]:
+    """Return ``(command, tool)``; the command is empty when nothing can be checked."""
     if lang in {"csharp", "c#"}:
         return (
             "mkdir -p /tmp/cswork && cp -R /workspace/. /tmp/cswork/ && cd /tmp/cswork && env HOME=/tmp DOTNET_CLI_HOME=/tmp dotnet build --no-restore -v quiet -clp:NoSummary",
@@ -116,11 +116,11 @@ def _build_secondary_command(lang: str, paths: list[str]) -> tuple[str, str]:
         )
     spec = _SECONDARY_TEMPLATES.get(lang)
     if spec is None:
-        return "true", "noop"
+        return "", "noop"
     exts, tmpl, tool_kind = spec
     q_paths = _quoted_workspace_paths(paths, exts=exts)
     if not q_paths:
-        return "true", tool_kind
+        return "", tool_kind
     return tmpl.format(paths=q_paths, oc_paths=q_paths.replace("/workspace/", "/tmp/oc/")), tool_kind  # nosec B108
 
 
@@ -134,11 +134,11 @@ def _build_diagnostic_command(language: str, paths: list[str], all_ws_paths: set
         return fast_ts, "tsc"
     if lang == "javascript":
         q_paths = _quoted_workspace_paths(paths, exts=(".js", ".mjs", ".cjs"))
-        return (f'for f in {q_paths}; do [ -f "$f" ] && node --check "$f" || exit $?; done' if q_paths else "true", "node_check")
+        return (f'for f in {q_paths}; do [ -f "$f" ] && node --check "$f" || exit $?; done' if q_paths else "", "node_check")
     if lang == "python":
         q_paths = _quoted_workspace_paths(paths, exts=(".py",))
         if not q_paths:
-            return "true", "python"
+            return "", "python"
         cmd = (
             "export PYTHONPYCACHEPREFIX=/tmp/pycache; "
             f"if command -v ruff >/dev/null 2>&1; then ruff check --output-format=json --no-cache {q_paths}; "
@@ -152,7 +152,10 @@ def _build_diagnostic_command(language: str, paths: list[str], all_ws_paths: set
                 "env HOME=/tmp CARGO_HOME=/tmp/cargo CARGO_TARGET_DIR=/tmp/target cargo check --offline --message-format=json",
                 "cargo_check",
             )
-        q_first = _quoted_workspace_paths(paths[:1], exts=(".rs",)) or "/workspace/main.rs"
+        rust_paths = [p for p in paths if p.lower().endswith(".rs")]
+        if not rust_paths:
+            return "", "rustc_check"
+        q_first = _quoted_workspace_paths(rust_paths[:1], exts=(".rs",))
         return f"rustc --crate-type=lib --emit=metadata --error-format=json --out-dir /tmp {q_first}", "rustc_check"
     if lang == "go":
         pkgs = _go_package_targets(paths)
@@ -308,6 +311,29 @@ def _resolve_workspace_deps_dir(ws: MissionWorkspace, settings: Any) -> str | No
     return str(candidate) if candidate.is_dir() else None
 
 
+def _not_checked_result(call_id: str, language: str, tool_kind: str, paths: list[str]) -> ToolResult:
+    """Say plainly that nothing was checked; a pass here would hide broken code."""
+    reason = (
+        f"No diagnostic tool is configured for {language!r}."
+        if tool_kind == "noop"
+        else f"None of the selected files can be checked as {language!r}."
+    )
+    payload = {
+        "status": "NOT_CHECKED",
+        "language": language,
+        "tool": tool_kind,
+        "reason": reason,
+        "checked_paths": [],
+        "skipped_paths": paths,
+        "error_count": 0,
+        "warning_count": 0,
+        "diagnostics": [],
+    }
+    return ToolResult(
+        call_id, "sandbox.diagnostics", json.dumps(payload, indent=2), output_data=payload, is_sandbox=True
+    )
+
+
 async def _tool_sandbox_diagnostics(args: dict[str, Any], ctx: ToolExecutionContext) -> ToolResult:
     """Run fast incremental compiler/typecheck/lint diagnostics inside the hardened sandbox."""
     call_id = str(args.get("_call_id") or "")
@@ -330,6 +356,8 @@ async def _tool_sandbox_diagnostics(args: dict[str, Any], ctx: ToolExecutionCont
     all_ws_paths = {str(e["path"]) for e in all_entries}
     language = _infer_diagnostics_language(str(args.get("language") or ""), ctx.target_language, target_paths)
     command, tool_kind = _build_diagnostic_command(language, target_paths, all_ws_paths)
+    if not command:
+        return _not_checked_result(call_id, language, tool_kind, target_paths)
     base_image = _resolve_diagnostic_image(language, ctx.settings)
     timeout_s = max(3, min(45, int(args.get("timeout_seconds") or 25)))
     docker_bin = str(getattr(ctx.settings, "docker_bin", "docker") or "docker")
@@ -355,6 +383,9 @@ async def _tool_sandbox_diagnostics(args: dict[str, Any], ctx: ToolExecutionCont
         status = "INFRA_ERROR"
     elif sandbox_res.timed_out:
         status = "TIMEOUT"
+    elif sandbox_res.exit_code == 127 and error_count == 0:
+        # The checker itself is missing from the image, which says nothing about the code.
+        status = "NOT_CHECKED"
     elif sandbox_res.exit_code == 0 and error_count == 0:
         status = "PASS"
     else:
@@ -402,7 +433,6 @@ def build_sandbox_diagnostics_tool_spec() -> ToolSpec:
                 "properties": {
                     "paths": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
                     "language": {"type": "string"},
-                    "checks": {"type": "array", "items": {"type": "string", "enum": ["typecheck", "lint", "syntax"]}},
                     "timeout_seconds": {"type": "integer", "minimum": 3, "maximum": 45},
                 },
             },

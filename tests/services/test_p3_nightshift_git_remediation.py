@@ -469,6 +469,8 @@ async def test_vm10_atomic_proposal_claim_concurrency_and_rollback(
     monkeypatch.setattr(storage_nightshift, "get_connection", lambda: _FakeConn())
     monkeypatch.setattr(storage_nightshift, "get_nightshift_proposal", lambda _s, _id: dict(db_row))
 
+    monkeypatch.setattr(nightshift_routes, "resolve_source_classification", lambda *_a: None)
+
     # 1. Mission creation failure rolls back claim back to pending_cto
     monkeypatch.setattr(
         nightshift_routes,

@@ -212,10 +212,11 @@ class TestSandboxDiagnostics:
             ("zig", "main.zig", "zig_ast_check"),
             ("haskell", "Main.hs", "ghc_typecheck"),
             ("ocaml", "main.ml", "ocamlc_typecheck"),
-            ("cobol", "acct.cbl", "noop"),
         ]:
             cmd, tool_kind = _build_diagnostic_command(lang, [sample_path], {sample_path})
             assert tool_kind == expected_tool and cmd
+        # No checker exists for this language, so there must be no command that "passes".
+        assert _build_diagnostic_command("cobol", ["acct.cbl"], {"acct.cbl"}) == ("", "noop")
 
         colon_out = "/workspace/pkg/svc.go:12:5: warning: unreachable code\n/workspace/pkg/svc.go:12:5: note: skipped\n/workspace/pkg/svc.go:18:2: error: undefined: run\n"
         parsed_col = _parse_line_diagnostics(colon_out, "go_vet")

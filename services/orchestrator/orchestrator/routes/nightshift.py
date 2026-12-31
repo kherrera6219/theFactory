@@ -28,12 +28,17 @@ from ..nightshift_approval import (
     discard_proposal_workspace,
     prepare_proposal_workspace,
 )
-from ..nightshift_scheduler import execute_project_nightshift_run
+from ..nightshift_scheduler import (
+    execute_project_nightshift_run,
+    resolve_source_classification,
+)
+from ..project_audit import record_project_event
 from ..review_policy import _review_approval_digest
 from ..tools_types import wrap_untrusted_content
 from ._deps import (
     INTERNAL_AUTH_DEP,
     MUTATION_AUTH_DEP,
+    _actor_label,
     enforce_project_tenant_access,
     is_tenant_scoped_caller,
     resolve_project_tenant_id,
@@ -183,10 +188,6 @@ def _reconcile_spawned_mission_id_sync(
     )
 
 
-def _actor_label(auth: AuthContext, fallback: str = "cto-operator") -> str:
-    return str(getattr(auth, "operator_id", None) or fallback).strip() or "cto-operator"
-
-
 async def _emit_nightshift_audit(
     app: Any,
     *,
@@ -209,6 +210,15 @@ async def _emit_nightshift_audit(
     )
     target_mid = mission_id or (getattr(mission, "mission_id", None) if mission is not None else None)
     if not target_mid:
+        await record_project_event(
+            app,
+            project_id=project_id,
+            event_type=event_type,
+            status=status,
+            object_type="nightshift",
+            object_id=project_id,
+            payload_summary=payload_summary,
+        )
         return
     try:
         await record_audit_event(
@@ -425,7 +435,6 @@ async def put_project_nightshift_policy(
         event_type=event_type,
         project_id=pid,
         actor=_actor_label(_),
-        mission_id=f"system-nightshift-policy-{pid}",
         summary={
             "enabled": payload.enabled,
             "emergency_stopped": payload.emergency_stopped,
@@ -565,6 +574,7 @@ def _build_approval_mission_request(
     auth: AuthContext,
     mission_id: str,
     workspace: dict[str, Any],
+    data_classification: str | None,
     language: str,
 ) -> MissionCreate:
     m_type, out_mode = _mission_type_for_proposal(proposal["proposal_kind"])
@@ -620,6 +630,7 @@ def _build_approval_mission_request(
             "spend_cap_usd": round(cap_usd, 4),
             "spend_cap_policy": "pause",
             "workspace": workspace,
+            **({"data_classification": data_classification} if data_classification else {}),
             **({"tenant_id": auth.tenant_id} if auth.tenant_id else {}),
         },
     )
@@ -687,6 +698,12 @@ async def approve_nightshift_proposal(
             "branch": ws.branch_name,
         },
         language=language,
+        data_classification=await asyncio.to_thread(
+            resolve_source_classification,
+            settings,
+            str(proposal["project_id"]),
+            proposal.get("base_version_id"),
+        ),
     )
     try:
         return await _launch_approved_proposal(
@@ -769,7 +786,7 @@ async def _launch_approved_proposal(
 
     await _emit_nightshift_audit(
         request.app,
-        event_type="nightshift.proposal_approved",
+        event_type="NIGHTSHIFT_PROPOSAL_APPROVED",
         project_id=str(proposal["project_id"]),
         actor=actor,
         mission=created_mission,
@@ -823,13 +840,12 @@ async def dismiss_nightshift_proposal(
         ),
     )
     if updated is None:
-        raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+        raise HTTPException(status_code=409, detail="Proposal already launched a fix mission")
     await _emit_nightshift_audit(
         request.app,
         event_type=f"nightshift.proposal_{payload.action}",
         project_id=str(existing["project_id"]),
         actor=actor,
-        mission_id=f"system-nightshift-proposal-{pid_clean}",
         summary={
             "proposal_id": pid_clean,
             "action": payload.action,

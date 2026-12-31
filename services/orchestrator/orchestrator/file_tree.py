@@ -13,6 +13,13 @@ import os
 import re
 from typing import Any
 
+from .source_literals import (
+    RUST_RAW_PREFIXES,
+    skip_jsx_element,
+    skip_rust_quote,
+    skip_rust_raw_string,
+)
+
 LOGGER = logging.getLogger(__name__)
 
 FILE_MARKER = re.compile(r"^## FILE:?\s+(.+)$", re.MULTILINE)
@@ -42,6 +49,8 @@ def _apply_content_ceiling(path: str, content: str) -> str:
 
 
 _JS_TS_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs")
+# ``.ts`` and ``.mts`` cannot hold JSX, and ``<T>x`` there is a type assertion.
+_JSX_EXTS = (".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _BRACE_LANG_EXTS = _JS_TS_EXTS + (".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".zig")
 _REGEX_PRECEDING_CHARS = frozenset("([{},;:?=!&|^~+-*%<>/")
 _REGEX_PRECEDING_KEYWORDS = frozenset({
@@ -227,7 +236,9 @@ def _can_start_regex_literal(prev_char: str | None, prev_word: str) -> bool:
     return prev_word in _REGEX_PRECEDING_KEYWORDS
 
 
-def _skip_template_expression(text: str, start: int) -> tuple[int, bool]:
+def _skip_template_expression(
+    text: str, start: int, *, allow_jsx: bool = False
+) -> tuple[int, bool]:
     """Advance from ``${`` in a JS/TS template literal to its matching ``}``."""
     n = len(text)
     i = start
@@ -236,7 +247,7 @@ def _skip_template_expression(text: str, start: int) -> tuple[int, bool]:
     prev_word = ""
     while i < n and depth > 0:
         i, prev_char, prev_word, _unclosed_str, _unclosed_comment, deltas = _step_brace_token(
-            text, i, prev_char, prev_word, allow_js_literals=True
+            text, i, prev_char, prev_word, allow_js_literals=True, allow_jsx=allow_jsx
         )
         depth += deltas[0]
     return i, depth == 0
@@ -268,6 +279,31 @@ def _skip_template_literal(text: str, start: int) -> tuple[int, bool]:
     return n, False
 
 
+_BraceStep = tuple[int, str | None, str, str | None, bool, tuple[int, int, int]]
+
+
+def _skip_jsx_expression(text: str, start: int) -> tuple[int, bool]:
+    return _skip_template_expression(text, start, allow_jsx=True)
+
+
+def _step_dialect_token(
+    text: str, i: int, prev_char: str | None, prev_word: str, *, allow_jsx: bool, rust: bool
+) -> _BraceStep | None:
+    """Step over JSX or a Rust literal, which ordinary quote matching would misread."""
+    ch = text[i]
+    if allow_jsx and ch == "<" and _can_start_regex_literal(prev_char, prev_word):
+        element = skip_jsx_element(text, i, _skip_jsx_expression)
+        if element is not None:
+            return element[0], ")", "", None if element[1] else "<", False, (0, 0, 0)
+    if rust and ch == "'":
+        return skip_rust_quote(text, i), ch, "", None, False, (0, 0, 0)
+    if rust and ch in ('"', "#") and prev_word in RUST_RAW_PREFIXES:
+        raw = skip_rust_raw_string(text, i)
+        if raw is not None:
+            return raw[0], '"', "", None if raw[1] else '"', False, (0, 0, 0)
+    return None
+
+
 def _step_brace_token(
     text: str,
     i: int,
@@ -275,7 +311,24 @@ def _step_brace_token(
     prev_word: str,
     *,
     allow_js_literals: bool,
-) -> tuple[int, str | None, str, str | None, bool, tuple[int, int, int]]:
+    allow_jsx: bool = False,
+    rust: bool = False,
+) -> _BraceStep:
+    if allow_jsx or rust:
+        step = _step_dialect_token(text, i, prev_char, prev_word, allow_jsx=allow_jsx, rust=rust)
+        if step is not None:
+            return step
+    return _step_common_token(text, i, prev_char, prev_word, allow_js_literals=allow_js_literals)
+
+
+def _step_common_token(
+    text: str,
+    i: int,
+    prev_char: str | None,
+    prev_word: str,
+    *,
+    allow_js_literals: bool,
+) -> _BraceStep:
     n = len(text)
     ch = text[i]
     if ch == "/" and i + 1 < n and text[i + 1] in ("/", "*"):
@@ -304,7 +357,7 @@ def _step_brace_token(
 
 
 def _check_brace_source_completeness(
-    stripped: str, *, allow_js_literals: bool = True
+    stripped: str, *, allow_js_literals: bool = True, allow_jsx: bool = False, rust: bool = False
 ) -> list[str]:
     brace = paren = bracket = 0
     unclosed_str: str | None = None
@@ -315,7 +368,13 @@ def _check_brace_source_completeness(
     n = len(stripped)
     while i < n:
         i, prev_char, prev_word, str_err, comment_err, (db, dp, dk) = _step_brace_token(
-            stripped, i, prev_char, prev_word, allow_js_literals=allow_js_literals
+            stripped,
+            i,
+            prev_char,
+            prev_word,
+            allow_js_literals=allow_js_literals,
+            allow_jsx=allow_jsx,
+            rust=rust,
         )
         if str_err is not None:
             unclosed_str = str_err
@@ -367,6 +426,8 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
             _check_brace_source_completeness(
                 stripped,
                 allow_js_literals=lower_path.endswith(_JS_TS_EXTS),
+                allow_jsx=lower_path.endswith(_JSX_EXTS),
+                rust=lower_path.endswith(".rs"),
             )
         )
     elif lower_path.endswith(".json"):

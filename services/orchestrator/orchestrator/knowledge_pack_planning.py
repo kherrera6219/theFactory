@@ -308,6 +308,7 @@ def assemble_planning_knowledge_context(
     snapshot_id: str | None = None,
     mission_id: str | None = None,
     project_id: str | None = None,
+    tenant_id: str = "",
     service: KnowledgePackService | None = None,
     settings: Any = None,
     top_k: int = 6,
@@ -367,7 +368,7 @@ def assemble_planning_knowledge_context(
         try:
             from .knowledge_postmortem import resolve_project_pack_owner
 
-            proj_owner = resolve_project_pack_owner(project_id)
+            proj_owner = resolve_project_pack_owner(project_id, tenant_id)
             proj_resp = _query_planning_packs(
                 svc,
                 query=query,
@@ -385,7 +386,7 @@ def assemble_planning_knowledge_context(
             ]
             hits = proj_hits + hits
         except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("project house playbook lookup skipped: %s", exc)
+            LOGGER.warning("project house playbook lookup failed for %s: %s", project_id, exc)
     if not hits:
         return {**empty, "snapshot_id": active_snapshot_id, "pack_revisions": pack_revisions}
 

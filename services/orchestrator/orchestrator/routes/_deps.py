@@ -136,3 +136,12 @@ __all__ = [
     "enforce_project_tenant_access",
     "require_admin_role",
 ]
+
+
+def _actor_label(auth: AuthContext, claimed_name: str = "") -> str:
+    """Return the signed-in operator. A name from the request body is only a claim."""
+    operator = str(getattr(auth, "operator_id", None) or "").strip()
+    if operator:
+        return operator
+    claimed = claimed_name.strip()
+    return f"unverified:{claimed}" if claimed else "cto-operator"

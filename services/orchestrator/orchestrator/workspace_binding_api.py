@@ -19,6 +19,7 @@ from .indexer_delta_sync import index_workspace_delta
 from .mission_attention import is_completion_blocked
 from .models import MissionState
 from .project_identity import normalize_project_id, resolve_project_id
+from .repo_rules_ingestor import ingest_workspace_agent_conventions
 from .workspace import (
     DEFAULT_SUBDIRECTORY,
     MissionWorkspace,
@@ -30,6 +31,7 @@ from .workspace_git_worktree import (
     cache_hub_artifact,
     ensure_project_bare_hub,
     load_hub_artifact,
+    maintain_hub_storage,
     push_verified_commit_to_mirror,
     resolve_mirror_git_dir,
     validate_factory_push_branch,
@@ -126,21 +128,15 @@ def bind_or_sync_local_mirror_sync(
             if isinstance(prior_binding, dict)
             else None
         )
+        # A missing branch is an error: using HEAD instead would bind different code
+        # under the name the operator chose.
         base_ref = str(payload.get("ref") or f"refs/heads/{default_branch}").strip()
-        try:
-            hub_dir, new_commit = ensure_project_bare_hub(
-                project_id,
-                source_git_dir_or_ws=mirror_dir,
-                base_ref=base_ref,
-                settings=settings,
-            )
-        except WorkspaceError:
-            hub_dir, new_commit = ensure_project_bare_hub(
-                project_id,
-                source_git_dir_or_ws=mirror_dir,
-                base_ref="HEAD",
-                settings=settings,
-            )
+        hub_dir, new_commit = ensure_project_bare_hub(
+            project_id,
+            source_git_dir_or_ws=mirror_dir,
+            base_ref=base_ref,
+            settings=settings,
+        )
 
         binding_id = (
             str(prior_binding["binding_id"])
@@ -183,6 +179,7 @@ def bind_or_sync_local_mirror_sync(
     )
     cache_hub_artifact(hub_dir, "index", new_commit, index_data)
     cache_hub_artifact(hub_dir, "aim", new_commit, aim)
+    maintain_hub_storage(hub_dir)
 
     dirty_tree = bool(payload.get("dirty_tree_detected", False))
     display_path = str(payload.get("display_path") or payload.get("display_name") or project_id)
@@ -193,6 +190,7 @@ def bind_or_sync_local_mirror_sync(
         source="local_git_bound",
         metadata={"binding_id": binding_id, "workspace_id": ws.workspace_id},
     )
+    ingest_workspace_agent_conventions(ws, settings=settings, project_id=project_id)
     binding = storage_sprints.upsert_project_repo_binding(
         settings,
         project_id=project_id,

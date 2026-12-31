@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import difflib
 import hashlib
 import json
@@ -62,6 +63,33 @@ def _sha256_utf8(text: str) -> str:
 
 def _normalize_lf(text: str) -> tuple[str, str]:
     return text.replace("\r\n", "\n"), ("\r\n" if "\r\n" in text else "\n")
+
+
+def _splice_preserving_newlines(raw_text: str, spans: list[MatchedHunkSpan]) -> str:
+    """Apply *spans* (LF offsets) to *raw_text*, leaving every untouched line ending as it was."""
+    crlf_at: list[int] = []
+    raw_pos = raw_text.find("\r\n")
+    while raw_pos != -1:
+        crlf_at.append(raw_pos - len(crlf_at))
+        raw_pos = raw_text.find("\r\n", raw_pos + 2)
+
+    def to_raw(lf_pos: int) -> int:
+        return lf_pos + bisect.bisect_left(crlf_at, lf_pos)
+
+    result = raw_text
+    for sp in reversed(spans):
+        start, end = to_raw(sp.start_char), to_raw(sp.end_char)
+        newline = _newline_near(raw_text, start)
+        result = result[:start] + sp.replacement.replace("\n", newline) + result[end:]
+    return result
+
+
+def _newline_near(raw_text: str, pos: int) -> str:
+    """Return the line ending used where an edit starts, or by the line before it."""
+    idx = raw_text.find("\n", pos)
+    if idx == -1:
+        idx = raw_text.rfind("\n", 0, pos)
+    return "\r\n" if idx > 0 and raw_text[idx - 1] == "\r" else "\n"
 
 
 def _line_offsets(text: str) -> list[int]:
@@ -345,7 +373,14 @@ def _resolve_hunk_spans(rel_path: str, source_lf: str, hunks: list[dict[str, Any
 def _read_editable_target(ws: MissionWorkspace, clean_path: str, create_if_missing: bool) -> str:
     target = _ensure_contained_path(ws.workspace_dir, clean_path)
     if target.exists():
-        raw_text = ws.read_file(clean_path)
+        try:
+            raw_text = target.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise HunkApplyError(
+                "NON_UTF8_FILE_REJECTED",
+                f"{clean_path} is not UTF-8 text; editing it here would damage the file.",
+                details={"path": clean_path},
+            ) from exc
         if "\x00" in raw_text:
             raise HunkApplyError("BINARY_FILE_REJECTED", f"Cannot apply text hunks to binary file {clean_path}.", details={"path": clean_path})
         return raw_text
@@ -367,7 +402,7 @@ def _apply_file_edit(
     raw_text = _read_editable_target(ws, clean_path, bool(edit_spec.get("create_if_missing", False)))
     expected_sha = str(edit_spec.get("expected_file_sha256") or "").strip().lower()
     actual_raw_sha = _sha256_utf8(raw_text)
-    source_lf, newline = _normalize_lf(raw_text)
+    source_lf, _ = _normalize_lf(raw_text)
     if expected_sha and expected_sha not in {actual_raw_sha, _sha256_utf8(source_lf)}:
         raise HunkApplyError(
             "SHA256_CONFLICT",
@@ -380,7 +415,7 @@ def _apply_file_edit(
     for sp in reversed(spans):
         updated_lf = updated_lf[: sp.start_char] + sp.replacement + updated_lf[sp.end_char :]
     _verify_not_truncated(clean_path, source_lf, updated_lf)
-    final_text = updated_lf.replace("\n", newline) if newline == "\r\n" else updated_lf
+    final_text = _splice_preserving_newlines(raw_text, spans)
     receipts = [
         {"hunk_index": sp.hunk_index, "start_line": sp.start_line, "end_line": sp.end_line, "match_tier": sp.match_tier}
         for sp in spans

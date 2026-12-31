@@ -940,6 +940,8 @@ async def shutdown_app_tasks(app: FastAPI) -> None:
             task = getattr(app.state, task_attr, None)
             if task is not None:
                 await _cancel_and_await_task(task, task_attr, timeout_seconds=min(5.0, grace_seconds))
+                # A finished task left here would make a later start report itself unhealthy.
+                setattr(app.state, task_attr, None)
 
         # 2. Cancel and await active lifecycle tasks within the bounded grace window.
         await _cancel_lifecycle_tasks(app, grace_seconds=grace_seconds)

@@ -179,7 +179,7 @@ def _format_single_comment_block(idx: int, item: dict[str, Any], fpath: str) -> 
     start_l = max(1, int(item.get("start_line") or 1))
     end_l = max(start_l, int(item.get("end_line") or start_l))
     severity = str(item.get("severity") or "must_fix").strip().lower()
-    clean_instr = redact_pii(str(item.get("instruction") or "").strip()[:1200])[0]
+    clean_instr = redact_pii(str(item.get("instruction") or "").strip()[:2000])[0]
     dom_ctx = item.get("dom_context")
     dom_summary = ""
     if isinstance(dom_ctx, dict) and dom_ctx.get("selector"):
@@ -205,7 +205,7 @@ def _format_review_directives_for_prompt(
     advisory_notes: list[str] = []
     seen_mentions: set[str] = set()
 
-    for idx, item in enumerate(comments[:30], start=1):
+    for idx, item in enumerate(comments, start=1):
         fpath = sanitize_rel_path(str(item.get("file_path") or ""))
         if not fpath:
             continue
@@ -340,7 +340,8 @@ async def _invoke_specialist_review_repair(
         "attempt": 1,
         "max_attempts": 1,
         "exit_code": 1,
-        "stderr_preview": f"CTO Inline Code Review Directives:\n{prompt_directives}"[:4000],
+        "stderr_preview": "",
+        "review_directives": prompt_directives,
         "stdout_preview": "",
         "previous_code": focused_code,
         "file_tree_manifest": [f["path"] for f in current_files],
@@ -542,7 +543,8 @@ async def _persist_review_batch_safe(
     operator_id: str,
     batch_id: str,
     status: str | None = None,
-) -> None:
+) -> bool:
+    """Record the review in the project's history; ``False`` when it could not be saved."""
     try:
         await asyncio.to_thread(
             storage_epics.insert_mission_review_batch,
@@ -561,6 +563,8 @@ async def _persist_review_batch_safe(
         )
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("failed to persist mission_review_batches row for %s: %s", mission_id, exc)
+        return False
+    return True
 
 
 def _select_primary_code_artifact(artifacts: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -605,6 +609,7 @@ async def apply_cto_review_batch(
     vault: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply hunk reverts + inline ``@specialist`` comments, rotate digests, and re-verify QC."""
+    # One paid attempt per review: the field stays only so existing clients keep working.
     del max_repair_attempts
     review_lock = _get_mission_review_lock(mission_id)
     if review_lock.locked():
@@ -877,7 +882,7 @@ async def _apply_review_revision(
         "receipts_verified_count": int(val_report.get("verified_count") or 0),
         "stale_evidence_invalidated": bool(val_report.get("stale_evidence_invalidated")),
     }
-    await _persist_review_batch_safe(
+    history_saved = await _persist_review_batch_safe(
         settings=settings,
         mission_id=mission_id,
         base_fp=base_fp,
@@ -908,4 +913,4 @@ async def _apply_review_revision(
             },
             content_hash_source=report,
         )
-    return {"mission": persisted, "report": report}
+    return {"mission": persisted, "report": {**report, "history_saved": history_saved}}

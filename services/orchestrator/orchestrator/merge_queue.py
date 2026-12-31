@@ -53,6 +53,7 @@ from .workspace_git_worktree import (
     cas_update_hub_branch,
     ensure_project_bare_hub,
     project_repo_hub_lock,
+    prune_abandoned_worktrees,
     remove_worktree_workspace,
     resolve_project_hub_paths,
     validate_factory_push_branch,
@@ -186,6 +187,7 @@ def _attempt_rebase_in_disposable_worktree(
     target_head: str,
     settings: Settings,
 ) -> tuple[MissionWorkspace | None, str | None, list[str]]:
+    prune_abandoned_worktrees(hub_dir, name_prefix="ws-mq-", max_age_seconds=6 * 3600)
     mq_ws = MissionWorkspace.create_worktree_from_hub(
         project_id=project_id,
         hub_dir=hub_dir,
@@ -713,6 +715,22 @@ async def _run_under_lease_renewal(
             await asyncio.gather(work, return_exceptions=True)
 
 
+async def _still_holds_lease(redis_client: Any, lease: LeaseHandle) -> bool:
+    """Renew the lease, so another worker cannot start on this project while we promote."""
+    if lease.mode == "local" or redis_client is None:
+        return True
+    try:
+        return bool(
+            await asyncio.wait_for(
+                renew_distributed_lease(redis_client, lease, _MERGE_QUEUE_LEASE_TTL_SECONDS),
+                timeout=10.0,
+            )
+        )
+    except Exception:  # noqa: BLE001
+        LOGGER.warning("could not renew merge-queue lease %s", lease.name, exc_info=True)
+        return False
+
+
 async def _process_leased_merge_queue_item(
     *,
     settings: Settings,
@@ -815,6 +833,7 @@ async def _merge_eligible_item(
         base_commit_before=target_head,
         gate_report={**existing_gate, "lease_started_at": datetime.now(UTC).isoformat()},
     )
+    # Git has its own time limits, all shorter than the lease.
     mq_ws, rebased_sha, conflicts = await asyncio.to_thread(
         _attempt_rebase_in_disposable_worktree,
         project_id=pid,
@@ -825,6 +844,11 @@ async def _merge_eligible_item(
         target_head=target_head,
         settings=settings,
     )
+    if not await _still_holds_lease(redis_client, lease):
+        if mq_ws is not None:
+            await asyncio.to_thread(remove_worktree_workspace, mq_ws)
+        record_merge_queue_outcome("lease_lost")
+        return {"processed": False, "queue_id": qid, "reason": "merge_queue_lease_lost"}
     if mq_ws is None or rebased_sha is None:
         record_merge_queue_outcome("conflict_escalated")
         LOGGER.warning(
@@ -866,7 +890,7 @@ async def _merge_eligible_item(
                 validator_runner=validator_runner,
             ),
         )
-        if gate_result is None:
+        if gate_result is None or not await _still_holds_lease(redis_client, lease):
             record_merge_queue_outcome("lease_lost")
             LOGGER.warning("merge queue lease lost", extra={"project_id": pid, "queue_id": qid})
             return {"processed": False, "queue_id": qid, "reason": "merge_queue_lease_lost"}

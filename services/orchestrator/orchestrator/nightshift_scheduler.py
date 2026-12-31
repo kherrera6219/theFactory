@@ -139,7 +139,7 @@ async def _defer_skipped_policy(
     )
 
 
-def _resolve_source_classification(
+def resolve_source_classification(
     settings: Any, project_id: str, base_version_id: str | None
 ) -> str | None:
     """Return the data classification of the mission that produced the accepted version."""
@@ -302,7 +302,7 @@ async def _execute_nightshift_run_body(
             routing_mode=routing_mode,
             ollama_model=policy.get("ollama_model"),
             project_data_classification=await asyncio.to_thread(
-                _resolve_source_classification, settings, project_id, base_version_id
+                resolve_source_classification, settings, project_id, base_version_id
             ),
         ) as ctx:
             eff_routing = str(ctx["effective_routing_mode"])
@@ -349,6 +349,7 @@ async def _execute_nightshift_run_body(
             )
             if saved is not None:
                 proposals_created.append(saved)
+                await _record_proposal_created(app, sys_mission_id, saved)
 
         term_status = (
             "budget_capped"
@@ -528,6 +529,32 @@ async def _run_enabled_jobs(
         if job in enabled_jobs and job not in executed
     ]
     return candidates
+
+
+async def _record_proposal_created(
+    app: FastAPI | None, sys_mission_id: str, proposal: dict[str, Any]
+) -> None:
+    if app is None:
+        return
+    try:
+        await audit_events.record_audit_event(
+            app,
+            mission_id=sys_mission_id,
+            agent_id=str(proposal.get("agent_id") or "AGENT-04-ACCOUNTANT"),
+            service_name="orchestrator",
+            event_type="NIGHTSHIFT_PROPOSAL_CREATED",
+            object_type="nightshift_proposal",
+            object_id=str(proposal.get("proposal_id") or "") or None,
+            payload_summary={
+                "project_id": proposal.get("project_id"),
+                "severity": proposal.get("severity"),
+                "title": proposal.get("title"),
+            },
+        )
+    except Exception:
+        LOGGER.warning(
+            "nightshift proposal event was not saved: %s", proposal.get("proposal_id"), exc_info=True
+        )
 
 
 async def _record_nightshift_audit_action(

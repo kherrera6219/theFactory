@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -354,6 +355,33 @@ def _contain_under_root(root: Path, child_name: str) -> Path:
     return Path(cand_real)
 
 
+def _write_validated_pack(
+    pack_dir: Path, files: dict[str, str], *, base_generation: int
+) -> dict[str, Any]:
+    """Validate the updated pack in a temporary copy, then write *files* to *pack_dir*.
+
+    A draft that fails validation must not damage the pack already on disk.
+    """
+    with tempfile.TemporaryDirectory(prefix="hgr-pack-") as tmp:
+        candidate_dir = Path(tmp) / pack_dir.name
+        if pack_dir.is_dir():
+            shutil.copytree(pack_dir, candidate_dir)
+        else:
+            candidate_dir.mkdir()
+        for name, text in files.items():
+            (candidate_dir / name).write_text(text, encoding="utf-8")
+        preview = preview_pack(candidate_dir, base_generation=base_generation)
+    if not preview.get("valid"):
+        raise PackValidationError(
+            "Synthesized post-mortem pack failed offline validation",
+            errors=preview.get("validation_errors") or [],
+        )
+    pack_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        _contain_under_root(pack_dir, name).write_text(text, encoding="utf-8")
+    return preview
+
+
 def synthesize_and_stage_postmortem_pack(
     *,
     service: KnowledgePackService,
@@ -376,7 +404,6 @@ def synthesize_and_stage_postmortem_pack(
         service.extra_catalog_dirs = (*service.extra_catalog_dirs, custom_root)
 
     pack_dir = _contain_under_root(custom_root, pack_id)
-    pack_dir.mkdir(parents=True, exist_ok=True)
 
     pack_key = make_pack_key("project", owner, pack_id)
     existing_pack = service.store.get_pack(pack_key)
@@ -392,12 +419,11 @@ def synthesize_and_stage_postmortem_pack(
         except (OSError, json.JSONDecodeError):
             existing_entries = []
 
-    cand_id = re.sub(r"[^A-Za-z0-9_-]", "", str(candidate.get("candidate_id") or "pmc"))[:20]
-    entry_id = f"PM-{cand_id[-6:].upper()}"
+    cand_id = re.sub(r"[^A-Za-z0-9_-]", "", str(candidate.get("candidate_id") or "pmc"))[:80]
+    # Hashed from the whole ID: the last characters alone are not unique between candidates.
+    entry_id = f"PM-{hashlib.sha256(cand_id.encode()).hexdigest()[:8].upper()}"
     md_filename = f"{entry_id}-{_SAFE_SLUG_RE.sub('-', str(candidate.get('topic') or 'rule').lower()).strip('-')[:32] or 'rule'}.md"
     md_body = _render_playbook_markdown(entry_id, candidate)
-    md_path = _contain_under_root(pack_dir, md_filename)
-    md_path.write_text(md_body, encoding="utf-8")
 
     new_entry = {
         "id": entry_id,
@@ -426,14 +452,11 @@ def synthesize_and_stage_postmortem_pack(
         "status": "draft_for_review",
         "entries": [merged_by_id[k] for k in sorted(merged_by_id)],
     }
-    manifest_path.write_text(json.dumps(manifest_obj, indent=2), encoding="utf-8")
-
-    preview = preview_pack(pack_dir, base_generation=expected_gen)
-    if not preview.get("valid"):
-        raise PackValidationError(
-            "Synthesized post-mortem pack failed offline validation",
-            errors=preview.get("validation_errors") or [],
-        )
+    preview = _write_validated_pack(
+        pack_dir,
+        {md_filename: md_body, "manifest.json": json.dumps(manifest_obj, indent=2)},
+        base_generation=expected_gen,
+    )
     idem = idempotency_key.strip() or f"pm-stage-{pack_key}-{preview['candidate_digest'][:16]}"
     staged = service.stage(
         pack_id,

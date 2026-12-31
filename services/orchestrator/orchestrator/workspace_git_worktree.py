@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -247,6 +248,23 @@ def cache_hub_artifact(
     return final_path
 
 
+def maintain_hub_storage(hub_dir: Path, *, keep_per_kind: int = 10) -> None:
+    """Pack the hub and drop old index seeds, so repeated syncs do not grow it without limit."""
+    cache_dir = hub_dir.parent / (hub_dir.stem + ".cache")
+    by_kind: dict[str, list[Path]] = {}
+    for entry in cache_dir.glob("*-*.json"):
+        by_kind.setdefault(entry.name.rsplit("-", 1)[0], []).append(entry)
+    for entries in by_kind.values():
+        entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in entries[keep_per_kind:]:
+            stale.unlink(missing_ok=True)
+    with project_repo_hub_lock(hub_dir):
+        # Git keeps unreachable objects for two weeks, so work in progress is never at risk.
+        _run_bare_git(
+            hub_dir, ["-c", "gc.auto=2000", "-c", "gc.autoDetach=false", "gc", "--auto"], check=False
+        )
+
+
 def load_hub_artifact(
     hub_dir: Path,
     kind: str,
@@ -359,6 +377,27 @@ def remove_worktree_workspace(ws: Any) -> None:
             _run_bare_git(hub_dir, ["worktree", "prune"], check=False)
     if ws_dir.exists():
         _rmtree_force(ws_dir)
+
+
+def prune_abandoned_worktrees(hub_dir: Path, *, name_prefix: str, max_age_seconds: float) -> int:
+    """Remove temporary worktrees that a crashed process left behind; return how many."""
+    listed = _run_bare_git(hub_dir, ["worktree", "list", "--porcelain"], check=False).stdout or ""
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    for line in str(listed).splitlines():
+        if not line.startswith("worktree "):
+            continue
+        ws_dir = Path(line.removeprefix("worktree ").strip())
+        if not ws_dir.name.startswith(name_prefix) or not ws_dir.is_dir():
+            continue
+        if ws_dir.stat().st_mtime > cutoff:
+            continue
+        with project_repo_hub_lock(hub_dir):
+            _run_bare_git(hub_dir, ["worktree", "remove", "--force", str(ws_dir)], check=False)
+        if ws_dir.exists():
+            _rmtree_force(ws_dir)
+        removed += 1
+    return removed
 
 
 def discard_worktree_branch(hub_dir: Path, ws_dir: Path, branch_name: str) -> None:

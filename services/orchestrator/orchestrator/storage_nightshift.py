@@ -412,8 +412,12 @@ def update_nightshift_proposal_decision(
         cur.execute(
             f"UPDATE nightshift_proposals SET state = %s, spawned_mission_id = COALESCE(%s, spawned_mission_id), "  # nosec B608
             f"decided_by = %s, decided_at = NOW(), approval_hmac = COALESCE(%s, approval_hmac), updated_at = NOW() "
-            f"WHERE proposal_id = %s RETURNING {_PROPOSAL_COLS}",
-            (state, spawned_mission_id, str(decided_by or "operator").strip()[:160], approval_hmac, str(proposal_id or "").strip()),
+            # A launched fix keeps its approval record; dismissing it later must not erase that.
+            f"WHERE proposal_id = %s AND (%s OR state <> 'approved_mission_launched') RETURNING {_PROPOSAL_COLS}",
+            (
+                state, spawned_mission_id, str(decided_by or "operator").strip()[:160], approval_hmac,
+                str(proposal_id or "").strip(), state == "approved_mission_launched",
+            ),
         )
         row = cur.fetchone()
         if row is None:

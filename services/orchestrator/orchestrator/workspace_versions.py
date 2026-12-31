@@ -279,6 +279,49 @@ def _try_open_or_recover_workspace(
     return None
 
 
+def _may_use_bound_code(project_id: str, metadata: dict[str, Any], settings: Any) -> bool:
+    """Only the tenant that bound the repository may start a mission from its code."""
+    from . import storage_sprints
+
+    binding = storage_sprints.fetch_project_repo_binding(settings, project_id)
+    if not isinstance(binding, dict):
+        return False
+    owner = str(binding.get("tenant_id") or "").strip()
+    if owner and owner != str(metadata.get("tenant_id") or "").strip():
+        LOGGER.warning("mission may not use the code bound to project %s", project_id)
+        return False
+    return True
+
+
+def _open_bound_project_workspace(
+    ws_cls: Any,
+    mission_id: str,
+    workspace_id: str | None,
+    metadata: dict[str, Any],
+    settings: Any,
+) -> Any | None:
+    """Start from the project's bound repository when the mission brought no code of its own."""
+    project_id = str(metadata.get("project_id") or "").strip()
+    if not project_id or workspace_id is None:
+        return None
+    from .workspace_git_worktree import hub_branch_exists, resolve_project_hub_paths
+
+    hub_dir, _ = resolve_project_hub_paths(project_id, settings=settings)
+    if not (hub_dir / "HEAD").is_file() or not hub_branch_exists(hub_dir, "baseline"):
+        return None
+    if not _may_use_bound_code(project_id, metadata, settings):
+        return None
+    return ws_cls.create_worktree_from_hub(
+        project_id=project_id,
+        hub_dir=hub_dir,
+        base_commit="refs/heads/baseline",
+        mission_id=mission_id,
+        workspace_id=workspace_id,
+        display_name=str(metadata.get("project_name") or project_id),
+        settings=settings,
+    )
+
+
 def bind_mission_workspace(
     mission_id: str,
     metadata: dict[str, Any],
@@ -316,6 +359,9 @@ def bind_mission_workspace(
 
     if ws is None:
         ws = _try_open_or_recover_workspace(ws_mod, mission_id, default_ws_id, metadata, settings)
+
+    if ws is None:
+        ws = _open_bound_project_workspace(ws_cls, mission_id, default_ws_id, metadata, settings)
 
     if ws is None:
         return None

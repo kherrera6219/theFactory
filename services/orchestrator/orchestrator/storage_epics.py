@@ -572,6 +572,20 @@ def upsert_workflow_recording(
     return _row_to_workflow_recording(row)
 
 
+def purge_expired_workflow_recordings(settings: Settings) -> int:
+    """Delete recordings kept longer than the retention period chosen when they were saved."""
+    del settings
+    with get_connection() as conn:
+        with conn.transaction(), conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM project_workflow_recordings
+                WHERE captured_at + retention_days * INTERVAL '1 day' < NOW()
+                """
+            )
+            return int(cur.rowcount or 0)
+
+
 def fetch_workflow_recording(
     settings: Settings,
     project_id: str,
