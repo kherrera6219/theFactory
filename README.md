@@ -6,7 +6,7 @@
 
 Start with a request or import an existing repository. Agree on the scope, choose a provider and inspect the proposed changes, live verification evidence and delivery receipts before accepting delivery.
 
-[![Source version](https://img.shields.io/badge/release-v3.1.0-7c3aed)](CHANGELOG.md)
+[![Source version](https://img.shields.io/badge/release-v3.1.1-7c3aed)](CHANGELOG.md)
 [![CI](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/ci.yml)
 [![Security](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml/badge.svg)](https://github.com/kherrera6219/theFactory/actions/workflows/security.yml)
 [![Coverage](https://img.shields.io/badge/coverage%20gate-80%25%2B-2563eb)](docs/TESTING_QUALITY_GATES.md)

@@ -6,7 +6,7 @@ fullnameOverride: ""
 
 image:
   registry: ghcr.io/kherrera6219
-  tag: v3.1.0
+  tag: v3.1.1
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

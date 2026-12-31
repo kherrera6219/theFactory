@@ -19,9 +19,9 @@ Audience: Maintainers, operators, and AI coding agents
 
 ---
 
-## Start here (2026-12-30) - `v3.1.0` Phases 1–5 Remediation & Final Quality Gates
+## Start here (2026-12-30) - `v3.1.1` Release (Phases 1–5 Remediation & Final Quality Gates)
 
-Use this section as the clean entry point on **`v3.1.0`** (Phases 1–4 committed on `origin/main`; Phase 5 code/CI gates completed locally, pending commit).
+Use this section as the clean entry point on **`v3.1.1`** (Phases 1–5 shipped on `origin/main` through `81cea1d3`, bumped to `v3.1.1` for desktop & container rebuild).
 
 - **Phase 1 (`c5e91d53`) — Security & Isolation Hardening:** Tenant ABAC across `v3.1.0` routes (`routes/_deps.py`), strict Pydantic `RepoBindingSyncBody` mass-assignment fix, Mission Control gateway proxy `redirect: "manual"` / `session.role` / header stripping / path decode / SSE timeout scope, dedicated `DEPENDENCY_PROVISIONER_API_KEY` + prod `SANDBOX_RUNNER_API_KEY:?` & `MISSION_VAULT_ENCRYPTION_KEY:?`, `GIT_BRIDGE_ALLOWED_ROOTS` + hardened flags + async `execFile`, Night Shift fail-closed HMAC + audit events, and `ruff I001` fixes.
 - **Phase 2 (`6748d518`) — Data, Migrations (`V001`–`V021`) & AI Loops:** Transactional `migrations.py` (`-- notx` opt-out for `CONCURRENTLY`), additive `V021_v310_integrity_indexes_and_constraints.sql` (`NUMERIC(12,6)`, FKs, CHECKs, `BEFORE TRUNCATE` trigger, JSONB expression indexes), `upsert_audit_report` `DO NOTHING` + re-select, GDPR DSAR (`V018`–`V020` + `.artifact-store/`), real Neo4j/Milvus/Qdrant backups + safe `--seed-canary` DR drill, atomic WAL `archive_command`, DeepWiki & Postmortem `MissionRecord` fixes, tenant-scoped Knowledge Lake lesson retrieval (`knowledge_lake.py` + `knowledge_lake_scope.py`), `check_prompt`/`redact_pii` on KL writes, and primary-read cost ledger & AI safety gates.
