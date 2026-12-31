@@ -753,6 +753,14 @@
         "TF-01-003": "1.0.5",
         "TF-01-005": "1.3.6"
       }
+    },
+    {
+      "release": "2026.12.31.1",
+      "application": "3.1.1",
+      "summary": "Synchronize the dependency provisioner and Qdrant environment entries with the example and Compose files.",
+      "changes": {
+        "TF-23-003": "1.0.6"
+      }
     }
   ],
   "documents": {
@@ -2442,13 +2450,13 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "3d0662e4cfa22b45338d18759a6e3621e534f130d19adb1705f7be9147ab7316",
-      "modified": "2026-12-30"
+      "sha256": "c9b17f24a3bfa6dc64033aab47f250636537684b0fe423d8230403df6a8644a5",
+      "modified": "2026-12-31"
     },
     "TF-24-001": {
       "path": "docs/DESIGN_TRACEABILITY.md",

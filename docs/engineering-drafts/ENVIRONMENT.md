@@ -1,17 +1,17 @@
 # Environment variable index
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.31
+Last updated: 2026-12-31
 Status: Reference
 Audience: Operators and maintainers
 
 [Document ID TF-23-003](../MASTER_INDEX.md#section-23)
 
-[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) | Applies to 2.5.0 at `4af89844`
+[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) | Applies to 3.1.1 at `0fe81d3`
 
 ## Scope and notation
 
-This inventory lists 378 distinct names. It compares 351 active assignments in the example file with 231 substitution names in the base Compose text and 180 distinct literal lookups in four settings readers. Sets overlap. Comments, dynamic names, other services and overlays may use additional names. Presence in a file is not proof that a running service receives a value.
+This inventory lists 408 distinct names. The example file defines 372 names, base Compose references 253 and the four settings readers account for 209 names marked below. Sets overlap. Comments, dynamic names, other services and overlays may use additional names. Presence in a file is not proof that a running service receives a value.
 
 | Marker | Definition |
 |---|---|
@@ -22,14 +22,16 @@ This inventory lists 378 distinct names. It compares 351 active assignments in t
 | S | Direct environment reference in [operator sessions](../../apps/mission-control/app/lib/server/operator-session.ts) |
 | V | Direct environment reference in [vault selection](../../apps/mission-control/app/lib/server/vault.ts) |
 
-Sample values come exclusively from the checked-in example. A dash means absent there. Blank means assigned an empty value. Withheld covers credentials and endpoint-like fields. See source denotes a value outside the short list of simple literals shown here. Never use this reference as an environment file.
+The sample column uses the checked-in example and selected Compose defaults. A dash means no sample is shown. Blank means assigned an empty value. Withheld covers credentials and endpoint-like fields. See source denotes a value outside the short list of simple literals shown here. Never use this reference as an environment file.
 
-- [Operator access and identity](#operator-access-and-identity) (46)
-- [Model providers and research](#model-providers-and-research) (46)
-- [Data, caches and recovery](#data-caches-and-recovery) (79)
-- [Testing, isolation and delivery](#testing-isolation-and-delivery) (36)
-- [Agent routing and capacity](#agent-routing-and-capacity) (71)
-- [Events and workflow](#events-and-workflow) (54)
+Compose passes `QDRANT_API_KEY` to Qdrant as `QDRANT__SERVICE__API_KEY`. The container unsets the latter when empty. Set `DEPENDENCY_PROVISIONER_OTEL_TRACING_ENABLED` to enable tracing for the provisioner. It defaults to `false`.
+
+- [Operator access and identity](#operator-access-and-identity) (53)
+- [Model providers and research](#model-providers-and-research) (40)
+- [Data, caches and recovery](#data-caches-and-recovery) (88)
+- [Testing, isolation and delivery](#testing-isolation-and-delivery) (43)
+- [Agent routing and capacity](#agent-routing-and-capacity) (72)
+- [Events and workflow](#events-and-workflow) (65)
 - [Services, monitoring and tooling](#services-monitoring-and-tooling) (47)
 
 ## Operator access and identity
@@ -40,7 +42,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DATA_CLASSIFICATION` | C O | `INTERNAL` |
 | `LOCAL_ONLY_LLM_ENFORCED` | C O P | `false` |
 | `MISSION_VAULT_ENCRYPTION_KEY` | E C | Withheld |
-| `DEPENDENCY_PROVISIONER_API_KEY` | C O P | Withheld |
+| `DEPENDENCY_PROVISIONER_API_KEY` | E C O P | Withheld |
 | `DOCKER_PROXY_ALLOW_NETWORKS` | C | `0` |
 | `SANDBOX_RUNNER_API_KEY` | E C O | Withheld |
 | `APPROVAL_HMAC_SECRET` | E C | Withheld |
@@ -210,6 +212,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `POSTGRES_USER` | E C | See source |
 | `POSTMORTEM_PLAYBOOK_DRAFTS_ENABLED` | E O | `true` |
 | `PROJECT_DEEPWIKI_ENABLED` | E O | `true` |
+| `QDRANT__SERVICE__API_KEY` | C | — |
 | `QDRANT_API_KEY` | E C O | Withheld |
 | `QDRANT_COLLECTION` | E C O | See source |
 | `QDRANT_ENABLED` | E C O | `true` |
@@ -235,6 +238,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `AUDIO_DESIGN_ENABLED` | E C O | `true` |
 | `DEPABS_EXECUTION_ENABLED` | E C O | `false` |
 | `DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL` | E C O | Withheld |
+| `DEPENDENCY_PROVISIONER_OTEL_TRACING_ENABLED` | C | — |
 | `DEPENDENCY_PROVISIONER_URL` | E C O | Withheld |
 | `DEP_CACHE_ROOT` | E C O | Blank |
 | `DEP_CACHE_SHARED_BY_MANIFEST_ENABLED` | E O | `false` |
