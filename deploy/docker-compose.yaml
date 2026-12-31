@@ -150,9 +150,19 @@ services:
     <<: [*common-service, *data-service-hardening]
     image: qdrant/qdrant:v1.12.1@sha256:d774e7bb65744454984c6021637a0da89271f30df15e48601a9fafc926d26b1f
     environment:
-      # Empty string explicitly disables auth in Qdrant v1.12 for unauthenticated
-      # local dev volumes. Production overlay requires a non-empty key.
+      # Qdrant v1.12 treats an empty-string QDRANT__SERVICE__API_KEY="" as auth
+      # ENABLED with key "", rejecting unauthenticated requests with HTTP 401.
+      # The entrypoint unsets it when blank so empty-key local dev still works,
+      # while preserving any non-empty key from .env or prod overlays.
       QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$${QDRANT__SERVICE__API_KEY:-}" ]; then
+          unset QDRANT__SERVICE__API_KEY
+        fi
+        exec ./entrypoint.sh
     ports:
       - "${QDRANT_HOST_BIND:-127.0.0.1}:${QDRANT_HOST_PORT:-6334}:6333"
     volumes:
@@ -552,8 +562,11 @@ services:
       PIP_CACHE_DIR: /tmp/pip-cache
       DEP_CACHE_ROOT: /dep-cache
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/sandbox-workspace/workspaces}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL: ${DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL:-}
       DEPENDENCY_PROVISIONER_API_KEY: ${DEPENDENCY_PROVISIONER_API_KEY:-}
+      # Isolated on provisioner-net (cannot resolve jaeger on hgr-network).
+      OTEL_TRACING_ENABLED: ${DEPENDENCY_PROVISIONER_OTEL_TRACING_ENABLED:-false}
     networks:
       # Isolated from hgr-network so untrusted package-manager traffic cannot
       # reach data-plane services while retaining external registry egress.

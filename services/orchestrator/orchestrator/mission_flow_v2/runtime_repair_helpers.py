@@ -431,6 +431,116 @@ async def _sync_and_reexport_repaired_artifact(
         LOGGER.warning("%s for %s: %s", error_label, state.mission.mission_id, exc)
 
 
+def _summarize_execution_error(execution: dict[str, Any] | None) -> str:
+    if not isinstance(execution, dict):
+        return ""
+    for key in ("stderr_preview", "stdout_preview", "reason"):
+        raw = str(execution.get(key) or "").strip()
+        if raw:
+            for line in raw.splitlines():
+                cleaned = " ".join(line.strip().split())
+                if cleaned:
+                    return cleaned[:200]
+    return ""
+
+
+async def _emit_runtime_qc_live_milestone(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    metadata: dict[str, Any],
+    event_type: str,
+    agent_id: str,
+    status: str = "RUNNING",
+    mode: str = "runtime_qc",
+    summary: str = "",
+    target_files: list[str] | None = None,
+    attempt: int | None = None,
+    max_attempts: int | None = None,
+    error_count: int | None = None,
+    extra_details: dict[str, Any] | None = None,
+) -> None:
+    """Persist live Runtime QC progress across chain_trace, live_execution, and audit events."""
+    files = [str(f) for f in (target_files or []) if str(f).strip()]
+    details: dict[str, Any] = {
+        "phase": "runtime_qc",
+        "mode": mode,
+        "status": status,
+        **({"message": summary[:240]} if summary else {}),
+        **({"attempt": attempt} if attempt is not None else {}),
+        **({"max_attempts": max_attempts} if max_attempts is not None else {}),
+        **({"error_count": error_count} if error_count is not None else {}),
+        **({"target_files": files[:8]} if files else {}),
+        **(extra_details or {}),
+    }
+    append_chain_event(metadata, event_type=event_type, agent_id=agent_id, details=details)
+    files_total = len(files) if files else 1
+    files_completed = files_total if status in {"SUCCESS", "PASS", "PASSED", "COMPLETED"} else 0
+    slice_label = (
+        f"Runtime QC repair {attempt}/{max_attempts}"
+        if attempt is not None and max_attempts is not None
+        else (summary[:80] if summary else "Runtime QC verification")
+    )
+    live_exec: dict[str, Any] = {
+        "phase": "runtime_qc",
+        "slice_id": "runtime-qc" if attempt is None else f"runtime-qc-repair-{attempt}",
+        "slice_title": slice_label,
+        "files_total": files_total,
+        "files_completed": files_completed,
+        "files_remaining": max(0, files_total - files_completed),
+        "current_files": files[:6],
+        "mode": mode,
+        "status": status,
+        "active_workers": 1 if status in {"RUNNING", "STARTED", "IN_PROGRESS"} else 0,
+        "max_workers": 1,
+        "active_agents": [agent_id],
+        "agent_id": agent_id,
+        "retry_count": int(attempt or 0),
+        "attempt": attempt,
+        "max_attempts": max_attempts,
+        "error_count": error_count,
+        "summary": summary[:240],
+        "last_activity_at": datetime.now(UTC).isoformat(),
+    }
+    metadata["live_execution"] = live_exec
+    patch: dict[str, Any] = {
+        "live_execution": live_exec,
+        "chain_trace": metadata.get("chain_trace"),
+        "last_chain_event_type": metadata.get("last_chain_event_type"),
+        "last_chain_event_at": metadata.get("last_chain_event_at"),
+    }
+    merge_fn = getattr(_rt()._pkg().storage, "merge_mission_metadata_fields", None)
+    if callable(merge_fn) and settings is not None:
+        try:
+            await asyncio.to_thread(merge_fn, settings, mission.mission_id, patch)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug(
+                "runtime QC live_execution persist skipped for %s: %s",
+                mission.mission_id,
+                exc,
+            )
+    try:
+        from ..audit_events import record_support_agent_action
+
+        await record_support_agent_action(
+            app,
+            mission_id=mission.mission_id,
+            mission=mission,
+            agent_id=agent_id,
+            event_type=event_type,
+            status=status,
+            payload_summary=details,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.debug(
+            "runtime QC audit action skipped for %s (%s): %s",
+            mission.mission_id,
+            event_type,
+            exc,
+        )
+
+
 async def _evaluate_repair_attempt(
     state: _RepairLoopState, attempt: int, parsed_tree: list[dict[str, Any]]
 ) -> bool:
@@ -444,6 +554,19 @@ async def _evaluate_repair_attempt(
         mission_id=state.mission.mission_id,
         target_language=state.target_language,
         settings=state.settings,
+    )
+    await _emit_runtime_qc_live_milestone(
+        app=state.app,
+        settings=state.settings,
+        mission=state.mission,
+        metadata=state.metadata,
+        event_type="MISSION_RUNTIME_QC_VERIFY_STARTED",
+        agent_id="AGENT-41-RQCA",
+        status="RUNNING",
+        mode="runtime_qc_verify",
+        attempt=attempt,
+        max_attempts=state.max_attempts,
+        summary=f"Sandbox re-verification started for repair pass {attempt}/{state.max_attempts}",
     )
     raw_tests = state.metadata.get("integration_tests")
     execution = await state.rt.run_runtime_qc(
@@ -508,12 +631,58 @@ async def _evaluate_repair_attempt(
     state.execution = execution
     if execution.get("verdict") == "PASS":
         state.repair_stop_reason = "passed"
+        await _emit_runtime_qc_live_milestone(
+            app=state.app,
+            settings=state.settings,
+            mission=state.mission,
+            metadata=state.metadata,
+            event_type="MISSION_RUNTIME_QC_VERIFY_COMPLETE",
+            agent_id="AGENT-41-RQCA",
+            status="SUCCESS",
+            mode="runtime_qc_verify",
+            attempt=attempt,
+            max_attempts=state.max_attempts,
+            error_count=0,
+            summary=f"Repair pass {attempt}/{state.max_attempts} passed sandbox verification",
+        )
         return False
     if execution.get("verdict") != "FAIL":
-        state.repair_stop_reason = str(execution.get("verdict") or "non_fail").lower()
+        verdict = str(execution.get("verdict") or "non_fail").lower()
+        state.repair_stop_reason = verdict
+        await _emit_runtime_qc_live_milestone(
+            app=state.app,
+            settings=state.settings,
+            mission=state.mission,
+            metadata=state.metadata,
+            event_type="MISSION_RUNTIME_QC_VERIFY_COMPLETE",
+            agent_id="AGENT-41-RQCA",
+            status="BLOCKED",
+            mode="runtime_qc_verify",
+            attempt=attempt,
+            max_attempts=state.max_attempts,
+            summary=f"Repair pass {attempt}/{state.max_attempts} stopped: {verdict}",
+        )
         return False
 
     attempt_error_count = execution_error_count(execution)
+    first_err = _summarize_execution_error(execution)
+    await _emit_runtime_qc_live_milestone(
+        app=state.app,
+        settings=state.settings,
+        mission=state.mission,
+        metadata=state.metadata,
+        event_type="MISSION_RUNTIME_QC_VERIFY_COMPLETE",
+        agent_id="AGENT-41-RQCA",
+        status="WARNING",
+        mode="runtime_qc_verify",
+        attempt=attempt,
+        max_attempts=state.max_attempts,
+        error_count=attempt_error_count,
+        summary=(
+            f"Repair pass {attempt}/{state.max_attempts}: {attempt_error_count} error(s) remaining"
+            + (f" ({first_err})" if first_err else "")
+        ),
+    )
     if (
         parsed_tree
         and len(parsed_tree) >= state.initial_file_count
@@ -619,15 +788,43 @@ async def _finalize_repair_outcome(state: _RepairLoopState) -> None:
             "repair_error_count_after": repair_error_count_after,
             "repair_stop_reason": state.repair_stop_reason or "max_attempts_reached",
         }
-        append_chain_event(
-            state.metadata,
+        stop_reason = state.execution["repair_stop_reason"]
+        succeeded = state.execution.get("verdict") == "PASS"
+        outcome_label = (
+            "passed"
+            if succeeded
+            else (
+                "rolled back"
+                if repair_rolled_back
+                else (
+                    "spend-cap reached"
+                    if stop_reason == "spend_cap_reached" or state.metadata.get("spend_cap_hit")
+                    else (
+                        f"partial progress ({state.initial_error_count}->{repair_error_count_after} errors)"
+                        if repair_partial_progress
+                        else stop_reason
+                    )
+                )
+            )
+        )
+        await _emit_runtime_qc_live_milestone(
+            app=state.app,
+            settings=state.settings,
+            mission=state.mission,
+            metadata=state.metadata,
             event_type="MISSION_RUNTIME_QC_REPAIRED",
             agent_id=state.specialist_agent_id,
-            details={
-                "repair_succeeded": state.execution.get("verdict") == "PASS",
+            status="SUCCESS" if succeeded else ("WARNING" if repair_partial_progress else "FAILED"),
+            mode="runtime_qc_repair",
+            attempt=state.repair_attempts_run,
+            max_attempts=state.max_attempts,
+            error_count=repair_error_count_after,
+            summary=f"Runtime QC repair finished after {state.repair_attempts_run}/{state.max_attempts} pass(es): {outcome_label}",
+            extra_details={
+                "repair_succeeded": succeeded,
                 "repair_rolled_back": repair_rolled_back,
                 "repair_attempts": state.repair_attempts_run,
-                "repair_stop_reason": state.execution.get("repair_stop_reason"),
+                "repair_stop_reason": stop_reason,
                 "execution_verdict": state.execution.get("verdict"),
             },
         )
@@ -729,6 +926,25 @@ async def _run_runtime_qc_repair_loop(
             operator_decisions=state.operator_decisions,
         )
         state.previous_errors.append(str(state.execution.get("stderr_preview") or "")[:300])
+        target_files = [str(f) for f in (repair_context.get("failing_files") or []) if str(f).strip()]
+        await _emit_runtime_qc_live_milestone(
+            app=state.app,
+            settings=state.settings,
+            mission=state.mission,
+            metadata=state.metadata,
+            event_type="MISSION_RUNTIME_QC_REPAIR_STARTED",
+            agent_id=state.specialist_agent_id,
+            status="RUNNING",
+            mode="runtime_qc_repair",
+            attempt=attempt,
+            max_attempts=state.max_attempts,
+            target_files=target_files,
+            error_count=execution_error_count(state.execution),
+            summary=(
+                f"Repair pass {attempt}/{state.max_attempts} started by {state.specialist_agent_id}"
+                + (f" ({', '.join(target_files[:3])})" if target_files else "")
+            ),
+        )
         repair_reply = await _invoke_repair_codegen(state, attempt, repair_context)
         if repair_reply is None:
             state.repair_stop_reason = "llm_unavailable"

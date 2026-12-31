@@ -282,13 +282,14 @@ async def _record_security_qc_outcome(
     )
     try:
         from ..protocol_bus_producer import send_delta_audit
+        from .build_planning_helpers import _map_verdict_to_audit_result
 
         await asyncio.to_thread(
             send_delta_audit,
             settings=settings,
             sender="AGENT-05-SECURITY",
             recipient="broadcast",
-            audit_result=s_verdict.lower(),
+            audit_result=_map_verdict_to_audit_result(s_verdict),
             verification_method="security_qc",
             tolerance_score=1.0 if s_verdict == "PASS" else (0.5 if s_verdict == "WARN" else 0.0),
             findings={
@@ -588,6 +589,7 @@ async def _record_visual_audio_qc_outcome(
     )
     try:
         from ..protocol_bus_producer import send_delta_audit
+        from .build_planning_helpers import _map_verdict_to_audit_result
 
         v_score = float(report.get("visual_score") or (100 if v_verdict == "PASS" else 50)) / 100.0
         await asyncio.to_thread(
@@ -595,7 +597,7 @@ async def _record_visual_audio_qc_outcome(
             settings=settings,
             sender="AGENT-42-DESIGNER",
             recipient="broadcast",
-            audit_result=v_verdict.lower(),
+            audit_result=_map_verdict_to_audit_result(v_verdict),
             verification_method="visual_qc",
             tolerance_score=max(0.0, min(1.0, v_score)),
             findings={

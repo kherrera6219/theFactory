@@ -332,6 +332,7 @@ async def _dispatch_postbuild_delta_audits(
     if isinstance(val_report, dict):
         try:
             from ..protocol_bus_producer import send_delta_audit
+            from .build_planning_helpers import _map_verdict_to_audit_result
 
             v_total = int(val_report.get("total_requirements") or 0)
             v_ok = int(val_report.get("verified_count") or 0)
@@ -340,7 +341,7 @@ async def _dispatch_postbuild_delta_audits(
                 settings=settings,
                 sender="AGENT-60-VALIDATOR",
                 recipient="broadcast",
-                audit_result=str(val_report.get("verdict") or "WARN").lower(),
+                audit_result=_map_verdict_to_audit_result(val_report.get("verdict") or "WARN"),
                 verification_method="requirement_validation",
                 tolerance_score=(v_ok / v_total) if v_total > 0 else 1.0,
                 findings={

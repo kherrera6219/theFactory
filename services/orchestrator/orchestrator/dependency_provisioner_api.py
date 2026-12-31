@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
 from shared_runtime.structured_logging import configure_structured_logging
-from shared_runtime.tracing import configure_tracing, start_linked_span
+from shared_runtime.tracing import TRUTHY_VALUES, configure_tracing, start_linked_span
 
 from .dependency_provisioner_unpack import _safe_cache_key
 
@@ -86,6 +86,10 @@ def _expected_service_key(settings: Any = None) -> str:
 def _authorize(authorization: str | None) -> None:
     expected = _expected_service_key()
     if not expected:
+        LOGGER.warning(
+            "dependency provisioner rejecting request with 503: "
+            "DEPENDENCY_PROVISIONER_API_KEY is not configured"
+        )
         raise HTTPException(status_code=503, detail="dependency provisioner key is not configured")
     provided = (authorization or "").strip()
     if provided.lower().startswith("bearer "):
@@ -137,13 +141,23 @@ _SAFE_LANG_MAP: dict[str, str] = {
 }
 
 
+def _provisioner_tracing_enabled() -> bool:
+    """Default tracing off for the isolated provisioner-net service unless opted in."""
+    return os.getenv("OTEL_TRACING_ENABLED", "false").strip().lower() in TRUTHY_VALUES
+
+
 def build_provisioner_app(
     provision_fn: Callable[..., dict[str, Any]],
 ) -> tuple[FastAPI, Callable[..., Any], Callable[..., Any]]:
     """Build the standalone FastAPI microservice app delegating to *provision_fn*."""
     app = FastAPI(title="HGR dependency provisioner", docs_url=None, redoc_url=None)
     install_standard_error_handlers(app, component="dependency-provisioner", logger=LOGGER)
-    configure_tracing(app, service_name="dependency-provisioner", instrument_httpx=False)
+    configure_tracing(
+        app,
+        service_name="dependency-provisioner",
+        instrument_httpx=False,
+        enabled=_provisioner_tracing_enabled(),
+    )
 
     @app.get("/livez")
     async def livez() -> dict[str, bool]:

@@ -7,6 +7,7 @@ import contextlib
 import contextvars
 import inspect
 import logging
+import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -109,6 +110,167 @@ _HARD_QUOTA_MARKERS = (
     "billing hard limit",
 )
 _CODEGEN_MAX_CONTINUATIONS = 2
+
+_PROSE_EXTENSIONS = (".md", ".markdown", ".txt", ".rst", ".tex", ".csv", ".log")
+_HASH_COMMENT_EXTENSIONS = (".py", ".sh", ".bash", ".zsh", ".rb", ".yaml", ".yml", ".toml", ".ini")
+_REGEX_PRECEDING_CHARS = frozenset("([{,;:=?!&|^~+-*%<>")
+_REGEX_PRECEDING_KEYWORDS = frozenset(
+    {
+        "return", "throw", "case", "in", "of", "typeof", "void",
+        "delete", "new", "else", "yield", "await", "do",
+    }
+)
+_BOUNDARY_PREV_CHARS = frozenset(";{}),:")
+_IDENT_CHAR_RE = re.compile(r"[A-Za-z0-9_$]")
+
+
+def _should_skip_escape_repair(path: str) -> bool:
+    norm = str(path or "").strip().lower()
+    return bool(norm) and norm.endswith(_PROSE_EXTENSIONS)
+
+
+def _is_js_regex_start(prev_nonspace: str, prev_word: str) -> bool:
+    if not prev_nonspace:
+        return True
+    if prev_nonspace in _REGEX_PRECEDING_CHARS:
+        return True
+    return prev_word in _REGEX_PRECEDING_KEYWORDS
+
+
+def _consume_quoted(text: str, start: int, quote: str) -> int:
+    """Advance past a single-, double-, or backtick-quoted literal starting at *start*."""
+    n = len(text)
+    i = start + 1
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return n
+
+
+def _consume_regex(text: str, start: int) -> int:
+    """Advance past a JS/TS regex literal starting at *start*, or return *start* + 1 if unclosed."""
+    n = len(text)
+    i = start + 1
+    in_class = False
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "\n" or ch == "\r":
+            return start + 1
+        if ch == "[":
+            in_class = True
+        elif ch == "]":
+            in_class = False
+        elif ch == "/" and not in_class:
+            i += 1
+            while i < n and text[i].isalpha():
+                i += 1
+            return i
+        i += 1
+    return start + 1
+
+
+def _is_escape_at_code_boundary(text: str, i: int, seq_len: int, prev_nonspace: str) -> bool:
+    if i == 0 or prev_nonspace in _BOUNDARY_PREV_CHARS:
+        return True
+    if i > 0 and text[i - 1] in "\n\r\t ":
+        return True
+    after = text[i + seq_len : i + seq_len + 1]
+    return after in {"", " ", "\t", "\n", "\r", "}", "{"}
+
+
+def _scan_non_code_span(
+    text: str, i: int, *, allow_hash_comment: bool, prev_nonspace: str, prev_word: str
+) -> int | None:
+    ch = text[i]
+    nxt = text[i + 1 : i + 2]
+    if ch in {"'", '"', "`"}:
+        return _consume_quoted(text, i, ch)
+    if ch == "/" and nxt == "/":
+        nl = text.find("\n", i + 2)
+        return len(text) if nl == -1 else nl
+    if ch == "/" and nxt == "*":
+        end = text.find("*/", i + 2)
+        return len(text) if end == -1 else end + 2
+    if allow_hash_comment and ch == "#":
+        nl = text.find("\n", i + 1)
+        return len(text) if nl == -1 else nl
+    if ch == "/" and _is_js_regex_start(prev_nonspace, prev_word):
+        return _consume_regex(text, i)
+    return None
+
+
+def _repair_leaked_literal_escapes_in_code(code: str, *, path: str = "") -> str:
+    """Repair literal ``\\n`` / ``\\r\\n`` leaked outside strings, regexes, and comments.
+
+    Leaves string literals (``"a\\n"``, ``'a\\n'``, ```a\\n` ``), regex literals
+    (``/\\n/g``), comments, division expressions, and prose files untouched.
+    """
+    if not code or "\\n" not in code or _should_skip_escape_repair(path):
+        return code
+    allow_hash = str(path or "").strip().lower().endswith(_HASH_COMMENT_EXTENSIONS)
+    n = len(code)
+    out: list[str] = []
+    i = 0
+    prev_nonspace = ""
+    prev_word = ""
+    while i < n:
+        span_end = _scan_non_code_span(
+            code, i, allow_hash_comment=allow_hash, prev_nonspace=prev_nonspace, prev_word=prev_word
+        )
+        if span_end is not None:
+            out.append(code[i:span_end])
+            prev_nonspace = code[span_end - 1]
+            prev_word = ""
+            i = span_end
+            continue
+        if code[i : i + 4] == "\\r\\n" and _is_escape_at_code_boundary(code, i, 4, prev_nonspace):
+            out.append("\n")
+            i += 4
+            prev_nonspace = "\n"
+            prev_word = ""
+            continue
+        if code[i : i + 2] == "\\n" and _is_escape_at_code_boundary(code, i, 2, prev_nonspace):
+            out.append("\n")
+            i += 2
+            prev_nonspace = "\n"
+            prev_word = ""
+            continue
+        ch = code[i]
+        out.append(ch)
+        if _IDENT_CHAR_RE.match(ch):
+            prev_word = f"{prev_word}{ch}" if prev_nonspace and _IDENT_CHAR_RE.match(prev_nonspace) else ch
+        elif not ch.isspace():
+            prev_word = ""
+        if not ch.isspace() or ch == "\n":
+            prev_nonspace = ch
+        i += 1
+    return "".join(out)
+
+
+def _repair_leaked_escapes_in_payload(parsed: dict[str, Any]) -> None:
+    """Repair leaked literal ``\\n`` in decoded codegen payload source fields."""
+    top_path = str(parsed.get("filename") or parsed.get("path") or "")
+    for key in ("generated_code", "code"):
+        val = parsed.get(key)
+        if isinstance(val, str) and "\\n" in val:
+            parsed[key] = _repair_leaked_literal_escapes_in_code(val, path=top_path)
+    files = parsed.get("files")
+    if isinstance(files, list):
+        for entry in files:
+            if not isinstance(entry, dict):
+                continue
+            content = entry.get("content")
+            if isinstance(content, str) and "\\n" in content:
+                entry_path = str(entry.get("path") or entry.get("filename") or "")
+                entry["content"] = _repair_leaked_literal_escapes_in_code(content, path=entry_path)
 
 
 def _providers_mod() -> Any:

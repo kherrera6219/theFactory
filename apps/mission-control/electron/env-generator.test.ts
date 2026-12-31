@@ -2,7 +2,12 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
-import { generateEnvFile, releaseModelDefaults, upsertEnvValues } from "./env-generator";
+import {
+  backfillMissingEnvSecrets,
+  generateEnvFile,
+  releaseModelDefaults,
+  upsertEnvValues,
+} from "./env-generator";
 import { parseEnvText } from "./factory-stack";
 
 const dirs: string[] = [];
@@ -56,6 +61,11 @@ describe("generateEnvFile", () => {
     // ORCHESTRATOR_API_KEYS is "<key>=<scopes>": the gateway must accept the
     // very key Mission Control calls it with.
     expect(env.ORCHESTRATOR_API_KEYS.split("=")[0]).toBe(env.INTERNAL_SERVICE_API_KEY);
+    // Qdrant and dependency-provisioner keys must be freshly generated 32-byte hex values.
+    expect(env.QDRANT_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.DEPENDENCY_PROVISIONER_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.QDRANT_API_KEY).not.toBe(env.DEPENDENCY_PROVISIONER_API_KEY);
+    expect(env.DEPENDENCY_PROVISIONER_API_KEY).not.toBe(env.INTERNAL_SERVICE_API_KEY);
     expect(Object.values(env).some((v) => v.includes("CHANGE_ME"))).toBe(false);
   });
 
@@ -95,5 +105,48 @@ describe("releaseModelDefaults", () => {
     expect(text).toContain("GEMINI_MODEL=gemini-4-tiered");
     expect(text).toContain("GEMINI_TIMEOUT_SECONDS=180");
     expect(text).toContain("GEMINI_API_KEY=keep");
+  });
+});
+
+describe("backfillMissingEnvSecrets", () => {
+  it("generates blank or missing required secret keys without overwriting existing keys", () => {
+    const file = tempEnv("QDRANT_API_KEY=\nOTHER_KEY=keep\n");
+    const updated = backfillMissingEnvSecrets(file);
+    expect(updated).toEqual([
+      "QDRANT_API_KEY",
+      "DEPENDENCY_PROVISIONER_API_KEY",
+      "SANDBOX_RUNNER_API_KEY",
+    ]);
+    const env = parseEnvText(fs.readFileSync(file, "utf-8"));
+    expect(env.QDRANT_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.DEPENDENCY_PROVISIONER_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.SANDBOX_RUNNER_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.OTHER_KEY).toBe("keep");
+
+    const qdrantBefore = env.QDRANT_API_KEY;
+    const provBefore = env.DEPENDENCY_PROVISIONER_API_KEY;
+    const sandboxBefore = env.SANDBOX_RUNNER_API_KEY;
+    expect(backfillMissingEnvSecrets(file)).toEqual([]);
+    const after = parseEnvText(fs.readFileSync(file, "utf-8"));
+    expect(after.QDRANT_API_KEY).toBe(qdrantBefore);
+    expect(after.DEPENDENCY_PROVISIONER_API_KEY).toBe(provBefore);
+    expect(after.SANDBOX_RUNNER_API_KEY).toBe(sandboxBefore);
+  });
+
+  it("replaces CHANGE_ME placeholders and preserves custom non-empty keys", () => {
+    const file = tempEnv(
+      "QDRANT_API_KEY=custom-existing-key\nDEPENDENCY_PROVISIONER_API_KEY=CHANGE_ME_placeholder\nSANDBOX_RUNNER_API_KEY=custom-sandbox-key\n",
+    );
+    expect(backfillMissingEnvSecrets(file)).toEqual(["DEPENDENCY_PROVISIONER_API_KEY"]);
+    const env = parseEnvText(fs.readFileSync(file, "utf-8"));
+    expect(env.QDRANT_API_KEY).toBe("custom-existing-key");
+    expect(env.DEPENDENCY_PROVISIONER_API_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(env.SANDBOX_RUNNER_API_KEY).toBe("custom-sandbox-key");
+  });
+
+  it("returns empty array when env file does not exist", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hgr-env-missing-"));
+    dirs.push(dir);
+    expect(backfillMissingEnvSecrets(path.join(dir, "does-not-exist.env"))).toEqual([]);
   });
 });

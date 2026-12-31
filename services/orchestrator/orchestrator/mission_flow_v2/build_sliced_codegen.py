@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .base import _mission_context
-from .build_wave_gates import _run_wave_ts_gate
+from .build_wave_gates import _reconcile_missing_html_assets, _run_wave_ts_gate
 
 LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ class _SlicedRunState:
     last_slice_output: dict[str, Any] = field(default_factory=dict)
     all_slice_files: dict[str, str] = field(default_factory=dict)
     state_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    app: Any = None
 
 
 async def _persist_live_execution(
@@ -431,10 +432,12 @@ async def _record_slice_gate_action(
     gate: dict[str, Any],
 ) -> None:
     try:
-        await asyncio.to_thread(
-            state.pb._pkg().storage.record_support_agent_action,
-            state.settings,
+        from ..audit_events import record_support_agent_action
+
+        await record_support_agent_action(
+            state.app,
             mission_id=state.mission_id,
+            mission=state.mission,
             agent_id=str(metadata.get("assigned_pod_manager_agent_id") or "AGENT-12-PODA-MGR"),
             event_type="MISSION_SLICE_GATE_EVALUATED",
             status="SUCCESS" if gate["passed"] else "WARNING",
@@ -454,6 +457,150 @@ async def _record_slice_gate_action(
             gate.get("slice_id"),
             exc,
         )
+
+
+async def _run_final_wave_ts_gate(
+    *,
+    state: _SlicedRunState,
+    ws: Any,
+    metadata: dict[str, Any],
+    slice_outcome: dict[str, Any],
+    wave_ts_gate_fn: Any,
+) -> None:
+    """Run the TypeScript wave gate on the final wave (skipped by ``execute_mission_slices``)."""
+    from ..mission_flow import append_chain_event
+
+    existing_gates = [
+        g for g in (metadata.get("slice_wave_gates") or []) if isinstance(g, dict)
+    ]
+    covered_slice_ids = {
+        str(sid)
+        for g in existing_gates
+        for sid in (g.get("slice_ids") or [])
+        if str(sid).strip()
+    }
+    completed_slices = [
+        s for s in (slice_outcome.get("slices_completed") or []) if isinstance(s, dict)
+    ]
+    remaining_slices = [
+        s for s in completed_slices if str(s.get("id") or "") not in covered_slice_ids
+    ]
+    if existing_gates and not remaining_slices:
+        return
+    max_wave_index = max((int(g.get("wave_index") or 0) for g in existing_gates), default=0)
+    max_total_waves = max((int(g.get("total_waves") or 0) for g in existing_gates), default=0)
+    final_wave_index = max_wave_index + 1
+    final_total_waves = max(max_total_waves, final_wave_index)
+    wave_slice_ids = [
+        str(s.get("id") or "") for s in remaining_slices if str(s.get("id") or "").strip()
+    ] or ["final-wave"]
+    wave_files = [
+        str(f)
+        for s in remaining_slices
+        for f in (s.get("files") or [])
+        if str(f).strip()
+    ] or list(state.all_slice_files.keys())
+
+    evaluated_at = datetime.now(UTC).isoformat()
+    try:
+        gate_res = await wave_ts_gate_fn(
+            wave_index=final_wave_index,
+            total_waves=final_total_waves,
+            wave_slice_ids=wave_slice_ids,
+            wave_files=wave_files,
+            ws=ws,
+            metadata=metadata,
+        )
+        if isinstance(gate_res, dict):
+            wave_gate_record = {
+                "wave_index": final_wave_index,
+                "total_waves": final_total_waves,
+                "slice_ids": list(wave_slice_ids),
+                **gate_res,
+                "status": str(gate_res.get("status") or "PASS").upper(),
+                "evaluated_at": evaluated_at,
+            }
+        else:
+            wave_gate_record = {
+                "wave_index": final_wave_index,
+                "total_waves": final_total_waves,
+                "slice_ids": list(wave_slice_ids),
+                "status": "NOT_EXECUTED",
+                "reason": "no_gate_result_returned",
+                "evaluated_at": evaluated_at,
+            }
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "final wave gate blocked for %s wave %s: %s",
+            state.mission_id,
+            final_wave_index,
+            exc,
+        )
+        wave_gate_record = {
+            "wave_index": final_wave_index,
+            "total_waves": final_total_waves,
+            "slice_ids": list(wave_slice_ids),
+            "status": "BLOCKED",
+            "reason": f"wave_gate_exception: {type(exc).__name__}: {exc}",
+            "evaluated_at": evaluated_at,
+        }
+    if wave_gate_record["status"] not in {"PASS", "FAIL", "BLOCKED", "NOT_EXECUTED"}:
+        wave_gate_record["status"] = "BLOCKED"
+    metadata.setdefault("slice_wave_gates", []).append(wave_gate_record)
+    append_chain_event(
+        metadata,
+        event_type="MISSION_WAVE_GATE_EVALUATED",
+        agent_id="AGENT-41-RQCA",
+        details=wave_gate_record,
+    )
+    try:
+        from ..audit_events import record_support_agent_action
+
+        audit_status = (
+            "SUCCESS"
+            if wave_gate_record["status"] == "PASS"
+            else ("WARNING" if wave_gate_record["status"] in {"FAIL", "NOT_EXECUTED"} else "BLOCKED")
+        )
+        await record_support_agent_action(
+            state.app,
+            mission_id=state.mission_id,
+            mission=state.mission,
+            agent_id="AGENT-41-RQCA",
+            event_type="MISSION_WAVE_GATE_EVALUATED",
+            status=audit_status,
+            payload_summary={
+                "wave_index": final_wave_index,
+                "total_waves": final_total_waves,
+                "slice_ids": wave_slice_ids,
+                "status": wave_gate_record["status"],
+                "reason": wave_gate_record.get("reason"),
+                "error_count_before": wave_gate_record.get("error_count_before"),
+                "error_count_after": wave_gate_record.get("error_count_after"),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "failed to record final wave gate action for mission %s wave %s: %s",
+            state.mission_id,
+            final_wave_index,
+            exc,
+        )
+    merge_fn = getattr(state.pb._pkg().storage, "merge_mission_metadata_fields", None)
+    if callable(merge_fn) and state.settings is not None:
+        try:
+            await asyncio.to_thread(
+                merge_fn,
+                state.settings,
+                state.mission_id,
+                {
+                    "slice_wave_gates": metadata["slice_wave_gates"],
+                    "chain_trace": metadata.get("chain_trace"),
+                    "last_chain_event_type": metadata.get("last_chain_event_type"),
+                    "last_chain_event_at": metadata.get("last_chain_event_at"),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("final wave gate persist skipped for %s: %s", state.mission_id, exc)
 
 
 async def _run_single_slice_codegen(
@@ -610,6 +757,7 @@ async def _assemble_final_sliced_output(
 
 async def _execute_sliced_specialist_codegen(
     *,
+    app: Any = None,
     mission: Any,
     mission_id: str,
     metadata: dict[str, Any],
@@ -667,6 +815,7 @@ async def _execute_sliced_specialist_codegen(
         mission_codegen_thinking_level=select_mission_thinking(
             planned_deliverables, task_kind="codegen"
         ),
+        app=app,
     )
 
     async def _slice_codegen(
@@ -741,6 +890,23 @@ async def _execute_sliced_specialist_codegen(
         return empty_output, False
     if slice_outcome.get("paused") or slice_outcome.get("regressed"):
         return None, True
+    if state.all_slice_files:
+        await _reconcile_missing_html_assets(
+            state=state,
+            ws=bound_ws,
+            metadata=metadata,
+            recover_fn=_recover_slice_files,
+        )
+    if target_lang == "typescript" and (
+        slice_outcome.get("sliced") or len(state.all_slice_files) >= 4
+    ):
+        await _run_final_wave_ts_gate(
+            state=state,
+            ws=bound_ws,
+            metadata=metadata,
+            slice_outcome=slice_outcome,
+            wave_ts_gate_fn=_wave_ts_gate,
+        )
     generated_output = await _assemble_final_sliced_output(
         state, bound_ws=bound_ws, greenfield=greenfield, slice_outcome=slice_outcome
     )

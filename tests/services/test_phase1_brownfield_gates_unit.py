@@ -152,6 +152,7 @@ def test_readyz_enforces_provider_preflight_when_required(monkeypatch) -> None:
         neo4j_enabled=False,
         object_storage_enabled=False,
         provider_preflight_required=True,
+        protocol_bus_consumer_enabled=False,
         langgraph_enabled=False,
         langgraph_fail_open=True,
         langgraph_checkpointer="memory",
@@ -162,7 +163,11 @@ def test_readyz_enforces_provider_preflight_when_required(monkeypatch) -> None:
     monkeypatch.setattr(app.state, "redis_ready", True, raising=False)
     monkeypatch.setattr(app.state, "db_ready", True, raising=False)
     monkeypatch.setattr(app.state, "protocol_ready", True, raising=False)
+    monkeypatch.setattr(app.state, "redis", None, raising=False)
     monkeypatch.setattr(app.state, "consumer_task", fake_task, raising=False)
+    monkeypatch.setattr(app.state, "protocol_bus_consumer_task", None, raising=False)
+    monkeypatch.setattr(app.state, "lifecycle_recovery_task", None, raising=False)
+    monkeypatch.setattr(app.state, "lifecycle_recovery_bootstrapped", True, raising=False)
     monkeypatch.setattr(
         orchestrator_main,
         "ensure_runtime_ready",

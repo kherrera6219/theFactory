@@ -128,6 +128,7 @@ async def _ensure_expanded_roles_and_pod_e(
             LOGGER.debug("Pod E audit ledger write skipped for %s: %s", mission_id, type(exc).__name__)
         try:
             from ..protocol_bus_producer import send_delta_audit
+            from .build_planning_helpers import _map_verdict_to_audit_result
 
             pe_trace = pod_e_report.get("traceability_audit") or {}
             pe_status = str(pe_trace.get("status") or "PASS").lower()
@@ -136,7 +137,7 @@ async def _ensure_expanded_roles_and_pod_e(
                 settings=settings,
                 sender="AGENT-62-PODE-AUDIT",
                 recipient="broadcast",
-                audit_result=pe_status,
+                audit_result=_map_verdict_to_audit_result(pe_status),
                 verification_method="pod_e_traceability",
                 tolerance_score=1.0 if pe_status == "pass" else 0.7,
                 findings={

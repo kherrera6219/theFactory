@@ -16,6 +16,7 @@ const hoisted = vi.hoisted(() => ({
   openExternalMock: vi.fn(() => Promise.resolve()),
   resolveDesktopAdminKeyMock: vi.fn<() => string | undefined>(() => "a".repeat(64)),
   desktopTlsMountsMock: vi.fn(() => ({ TLS_CA_PATH: "/tls/ca.pem" })),
+  backfillMissingEnvSecretsMock: vi.fn(() => []),
   generateEnvFileMock: vi.fn(),
   upsertEnvValuesMock: vi.fn(),
   releaseModelDefaultsMock: vi.fn(() => ({ DEFAULT_LLM_MODEL: "gemini-4-neon" })),
@@ -54,6 +55,7 @@ vi.mock("./tls-certs", () => ({
 }));
 
 vi.mock("./env-generator", () => ({
+  backfillMissingEnvSecrets: (...args: unknown[]) => hoisted.backfillMissingEnvSecretsMock(...args),
   generateEnvFile: (...args: unknown[]) => hoisted.generateEnvFileMock(...args),
   upsertEnvValues: (...args: unknown[]) => hoisted.upsertEnvValuesMock(...args),
   releaseModelDefaults: (...args: unknown[]) => hoisted.releaseModelDefaultsMock(...args),
@@ -369,6 +371,9 @@ describe("createBackendHealthController.ensureBackendReady", () => {
     expect(
       fs.existsSync(path.join(hoisted.userDataDir, "output", "old.txt")),
     ).toBe(true);
+    expect(hoisted.backfillMissingEnvSecretsMock).toHaveBeenCalledWith(
+      path.join(hoisted.userDataDir, "backend.env"),
+    );
     expect(hoisted.upsertEnvValuesMock).toHaveBeenCalledWith(
       path.join(hoisted.userDataDir, "backend.env"),
       expect.objectContaining({

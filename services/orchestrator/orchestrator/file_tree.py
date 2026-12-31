@@ -41,7 +41,27 @@ def _apply_content_ceiling(path: str, content: str) -> str:
     return content
 
 
-_BRACE_LANG_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".zig")
+_JS_TS_EXTS = (".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".cjs")
+_BRACE_LANG_EXTS = _JS_TS_EXTS + (".go", ".rs", ".java", ".kt", ".cs", ".c", ".cpp", ".cc", ".h", ".hpp", ".php", ".zig")
+_REGEX_PRECEDING_CHARS = frozenset("([{},;:?=!&|^~+-*%<>/")
+_REGEX_PRECEDING_KEYWORDS = frozenset({
+    "return",
+    "throw",
+    "case",
+    "delete",
+    "void",
+    "typeof",
+    "yield",
+    "await",
+    "new",
+    "in",
+    "instanceof",
+    "of",
+    "else",
+    "do",
+    "export",
+    "default",
+})
 _TRUNCATION_MARKER_RE = re.compile(
     r"(?:\.\.\.\s*\[truncated\]|\[truncated\s+at\s+\d+)",
     re.IGNORECASE,
@@ -175,31 +195,135 @@ def _collect_brace_source_issues(
     return issues
 
 
-def _check_brace_source_completeness(stripped: str) -> list[str]:
+def _skip_regex_literal(text: str, start: int) -> tuple[int, bool]:
+    """Advance past a JS/TS regex literal starting at ``start``; bail on newline/EOF."""
+    n = len(text)
+    i = start + 1
+    in_class = False
+    escaped = False
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch in ("\n", "\r"):
+            return start + 1, False
+        elif ch == "[" and not in_class:
+            in_class = True
+        elif ch == "]" and in_class:
+            in_class = False
+        elif ch == "/" and not in_class:
+            return i + 1, True
+        i += 1
+    return start + 1, False
+
+
+def _can_start_regex_literal(prev_char: str | None, prev_word: str) -> bool:
+    if prev_char is None:
+        return True
+    if prev_char in _REGEX_PRECEDING_CHARS:
+        return True
+    return prev_word in _REGEX_PRECEDING_KEYWORDS
+
+
+def _skip_template_expression(text: str, start: int) -> tuple[int, bool]:
+    """Advance from ``${`` in a JS/TS template literal to its matching ``}``."""
+    n = len(text)
+    i = start
+    depth = 1
+    prev_char: str | None = "{"
+    prev_word = ""
+    while i < n and depth > 0:
+        i, prev_char, prev_word, _unclosed_str, _unclosed_comment, deltas = _step_brace_token(
+            text, i, prev_char, prev_word, allow_js_literals=True
+        )
+        depth += deltas[0]
+    return i, depth == 0
+
+
+def _skip_template_literal(text: str, start: int) -> tuple[int, bool]:
+    """Advance past a JS/TS template literal handling ``${...}`` interpolations."""
+    n = len(text)
+    i = start + 1
+    escaped = False
+    while i < n:
+        ch = text[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            i += 1
+            continue
+        if ch == "`":
+            return i + 1, True
+        if ch == "$" and i + 1 < n and text[i + 1] == "{":
+            i, expr_closed = _skip_template_expression(text, i + 2)
+            if not expr_closed:
+                return n, False
+            continue
+        i += 1
+    return n, False
+
+
+def _step_brace_token(
+    text: str,
+    i: int,
+    prev_char: str | None,
+    prev_word: str,
+    *,
+    allow_js_literals: bool,
+) -> tuple[int, str | None, str, str | None, bool, tuple[int, int, int]]:
+    n = len(text)
+    ch = text[i]
+    if ch == "/" and i + 1 < n and text[i + 1] in ("/", "*"):
+        if text[i + 1] == "/":
+            return _skip_line_comment(text, i), prev_char, prev_word, None, False, (0, 0, 0)
+        next_i, closed = _skip_block_comment(text, i)
+        return next_i, prev_char, prev_word, None, not closed, (0, 0, 0)
+    if ch == "/" and allow_js_literals and _can_start_regex_literal(prev_char, prev_word):
+        next_i, matched = _skip_regex_literal(text, i)
+        if matched:
+            return next_i, "r", "", None, False, (0, 0, 0)
+    if ch == "`" and allow_js_literals:
+        next_i, closed = _skip_template_literal(text, i)
+        return next_i, "`", "", None if closed else "`", False, (0, 0, 0)
+    if ch in ("'", '"', "`"):
+        next_i, closed = _skip_quoted(text, i, ch)
+        return next_i, ch, "", None if closed else ch, False, (0, 0, 0)
+    if ch.isalnum() or ch in ("_", "$"):
+        end = i + 1
+        while end < n and (text[end].isalnum() or text[end] in ("_", "$")):
+            end += 1
+        return end, ch, text[i:end], None, False, (0, 0, 0)
+    if ch.isspace():
+        return i + 1, prev_char, prev_word, None, False, (0, 0, 0)
+    return i + 1, ch, "", None, False, _BRACE_DELIM_DELTAS.get(ch, (0, 0, 0))
+
+
+def _check_brace_source_completeness(
+    stripped: str, *, allow_js_literals: bool = True
+) -> list[str]:
     brace = paren = bracket = 0
     unclosed_str: str | None = None
     unclosed_comment = False
+    prev_char: str | None = None
+    prev_word = ""
     i = 0
     n = len(stripped)
     while i < n:
-        ch = stripped[i]
-        if ch == "/" and i + 1 < n and stripped[i + 1] in ("/", "*"):
-            if stripped[i + 1] == "/":
-                i = _skip_line_comment(stripped, i)
-            else:
-                i, closed = _skip_block_comment(stripped, i)
-                unclosed_comment = not closed
-            continue
-        if ch in ("'", '"', "`"):
-            i, closed = _skip_quoted(stripped, i, ch)
-            if not closed:
-                unclosed_str = ch
-            continue
-        db, dp, dk = _BRACE_DELIM_DELTAS.get(ch, (0, 0, 0))
+        i, prev_char, prev_word, str_err, comment_err, (db, dp, dk) = _step_brace_token(
+            stripped, i, prev_char, prev_word, allow_js_literals=allow_js_literals
+        )
+        if str_err is not None:
+            unclosed_str = str_err
+        if comment_err:
+            unclosed_comment = True
         brace += db
         paren += dp
         bracket += dk
-        i += 1
     return _collect_brace_source_issues(
         brace=brace,
         paren=paren,
@@ -239,7 +363,12 @@ def detect_truncated_source(path: str, content: str) -> list[str]:
     elif lower_path.endswith(".css"):
         issues.extend(_check_css_completeness(stripped))
     elif lower_path.endswith(_BRACE_LANG_EXTS):
-        issues.extend(_check_brace_source_completeness(stripped))
+        issues.extend(
+            _check_brace_source_completeness(
+                stripped,
+                allow_js_literals=lower_path.endswith(_JS_TS_EXTS),
+            )
+        )
     elif lower_path.endswith(".json"):
         issues.extend(_check_json_completeness(stripped))
     return issues

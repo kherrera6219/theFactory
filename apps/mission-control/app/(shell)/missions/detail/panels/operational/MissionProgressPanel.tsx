@@ -265,6 +265,11 @@ export function MissionProgressPanel({
     ? rawLiveExec.current_files.filter((x): x is string => typeof x === "string")
     : [];
   const liveMode = typeof rawLiveExec?.mode === "string" ? rawLiveExec.mode : null;
+  const livePhase = typeof rawLiveExec?.phase === "string" ? rawLiveExec.phase : null;
+  const liveSummary = typeof rawLiveExec?.summary === "string" ? rawLiveExec.summary : null;
+  const liveAttempt = typeof rawLiveExec?.attempt === "number" ? rawLiveExec.attempt : null;
+  const liveMaxAttempts = typeof rawLiveExec?.max_attempts === "number" ? rawLiveExec.max_attempts : null;
+  const liveErrorCount = typeof rawLiveExec?.error_count === "number" ? rawLiveExec.error_count : null;
   const liveWorkers = typeof rawLiveExec?.active_workers === "number" ? rawLiveExec.active_workers : 0;
   const liveMaxWorkers = typeof rawLiveExec?.max_workers === "number" ? rawLiveExec.max_workers : 3;
   const liveEstRemainingS =
@@ -405,7 +410,22 @@ export function MissionProgressPanel({
                 </dd>
               </div>
             )}
-            {!settled && liveFilesTotal !== null && liveFilesDone !== null && (
+            {!settled && livePhase === "runtime_qc" && (
+              <div>
+                <dt>Runtime QC</dt>
+                <dd data-testid="live-runtime-qc">
+                  {liveSummary ?? "Running runtime checks"}
+                  {liveAttempt !== null && liveMaxAttempts !== null
+                    ? ` · Attempt ${liveAttempt}/${liveMaxAttempts}`
+                    : ''}
+                  {liveErrorCount !== null && liveErrorCount > 0
+                    ? ` · ${liveErrorCount} issue${liveErrorCount === 1 ? '' : 's'}`
+                    : ''}
+                  {liveCurrentFiles.length > 0 ? ` · ${liveCurrentFiles.join(', ')}` : ''}
+                </dd>
+              </div>
+            )}
+            {!settled && livePhase !== "runtime_qc" && liveFilesTotal !== null && liveFilesDone !== null && (
               <div>
                 <dt>Files in slice</dt>
                 <dd data-testid="live-slice-files">

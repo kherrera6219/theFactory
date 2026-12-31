@@ -11,7 +11,11 @@ from ..mission_flow import (
     resolve_pod_manager_agent_id,
     resolve_specialist_agent_id,
 )
-from .config import _VALID_POD_MANAGER_IDS, _VALID_SPECIALIST_IDS
+from .config import (
+    _VALID_POD_MANAGER_IDS,
+    _VALID_SPECIALIST_IDS,
+    LLM_CODEGEN_MAX_OUTPUT_TOKENS,
+)
 from .fallbacks import (
     _fallback_codegen,
     _fallback_delegation,
@@ -401,7 +405,7 @@ async def generate_code_from_contract(
             prompt=dynamic_prompt,
             call_context=f"specialist codegen {specialist_agent_id}",
             agent_id=specialist_agent_id,
-            max_tokens=16384,
+            max_tokens=LLM_CODEGEN_MAX_OUTPUT_TOKENS,
             extra_system_prompt=stable_prefix,
         )
     except TypeError as exc:

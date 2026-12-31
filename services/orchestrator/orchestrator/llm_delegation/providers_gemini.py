@@ -24,6 +24,7 @@ from .providers_http import (
     _LAST_NON_PROVIDER_FAILURE,
     _LAST_REPLY_TRUNCATED,
     _TRUNCATED_FINISH_REASONS,
+    _repair_leaked_literal_escapes_in_code,
     _timeout_for_call,
 )
 from .text import (
@@ -120,6 +121,50 @@ def _gemini_raw_text(body: dict[str, Any]) -> tuple[str, str | None]:
     return text, candidate.get("finishReason")
 
 
+_GEMINI_CACHE_TRANSIENT_BACKOFF_SECONDS = 60
+_GEMINI_CACHE_ERROR_BACKOFF_SECONDS = 1800
+_GEMINI_ERROR_SECRET_RE = re.compile(
+    r"(AIza[0-9A-Za-z_\-]{10,}|sk-[0-9A-Za-z_\-]{8,}|Bearer\s+[A-Za-z0-9._\-]+)"
+)
+_GEMINI_ERROR_QUERY_KEY_RE = re.compile(r"([?&](?:key|api_key|token)=)[^&\s\"']+", re.IGNORECASE)
+_GEMINI_MODEL_CACHE_UNSUPPORTED_RE = re.compile(
+    r"(?:"
+    r"(?:explicit\s+|context\s+)?cach(?:e|ing)\s+(?:is\s+)?not\s+supported\s+for"
+    r"|cachedcontent(?:s)?\s+(?:is|are)\s+not\s+supported\s+for"
+    r"|not\s+supported\s+for\s+(?:this\s+)?model"
+    r"|does\s+not\s+support\s+(?:explicit\s+|context\s+)?cach(?:e|ing)"
+    r")",
+    re.IGNORECASE,
+)
+_GEMINI_CACHE_CONTENTS_REQUIRED_RE = re.compile(
+    r"\bcontents\b|\bat\s+least\s+one\s+content\b"
+    r"|\bcontent\s+(?:is\s+required|must\s+not\s+be\s+empty|field\s+is\s+required)\b",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_gemini_error_body(resp: Any, *, max_chars: int = 400) -> str:
+    """Return a whitespace-collapsed, secret-redacted snippet of a Gemini error body."""
+    try:
+        raw = str(resp.text or "")
+    except Exception:  # noqa: BLE001
+        return "<unreadable body>"
+    collapsed = " ".join(raw.split())
+    redacted = _GEMINI_ERROR_SECRET_RE.sub("[redacted]", collapsed)
+    redacted = _GEMINI_ERROR_QUERY_KEY_RE.sub(r"\1[redacted]", redacted)
+    return redacted[:max_chars]
+
+
+def _is_gemini_model_cache_unsupported(err_body: str) -> bool:
+    """True only when the API explicitly rejects caching for the model itself."""
+    return bool(_GEMINI_MODEL_CACHE_UNSUPPORTED_RE.search(err_body or ""))
+
+
+def _should_retry_cache_with_contents(err_body: str) -> bool:
+    """True when a 400 response indicates ``contents`` must accompany ``systemInstruction``."""
+    return bool(_GEMINI_CACHE_CONTENTS_REQUIRED_RE.search(err_body or ""))
+
+
 async def _send_gemini_cache_create(
     *,
     pkg: Any,
@@ -132,8 +177,9 @@ async def _send_gemini_cache_create(
     gemini_timeout: float,
     call_context: str,
 ) -> Any:
+    model_id = str(model or "").strip().removeprefix("models/")
     cache_payload: dict[str, Any] = {
-        "model": f"models/{model}",
+        "model": f"models/{model_id}",
         "displayName": f"thefactory-{prefix_sha}",
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "ttl": ttl_str,
@@ -144,14 +190,11 @@ async def _send_gemini_cache_create(
     )
     if resp is None or resp.status_code != 400:
         return resp
-    try:
-        err_text = resp.text[:400]
-    except Exception:  # noqa: BLE001
-        err_text = ""
-    if "contents" not in err_text.lower():
+    err_text = _sanitize_gemini_error_body(resp, max_chars=400)
+    if not _should_retry_cache_with_contents(err_text):
         return resp
     fallback_payload: dict[str, Any] = {
-        "model": f"models/{model}",
+        "model": f"models/{model_id}",
         "displayName": f"thefactory-{prefix_sha}",
         "systemInstruction": {
             "parts": [{"text": "Follow all role, architecture, and mission contract instructions in the cached context below."}]
@@ -184,24 +227,38 @@ def _handle_gemini_cache_error(
     resp: Any, model: str, prefix_sha: str, unsupported_key: tuple[str, str], call_context: str
 ) -> None:
     if resp is None:
-        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+        LOGGER.warning(
+            "%s gemini explicit cache transport error model=%s prefix_sha=%s; backing off %ds",
+            call_context, model, prefix_sha, _GEMINI_CACHE_TRANSIENT_BACKOFF_SECONDS,
+        )
+        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = (
+            time.monotonic() + _GEMINI_CACHE_TRANSIENT_BACKOFF_SECONDS
+        )
         return
-    try:
-        err_body = resp.text[:240]
-    except Exception:  # noqa: BLE001
-        err_body = "<unreadable body>"
-    if "not supported" in err_body.lower():
+    err_body = _sanitize_gemini_error_body(resp, max_chars=400)
+    status_code = int(getattr(resp, "status_code", 0) or 0)
+    if status_code >= 500 or status_code == 429:
+        LOGGER.warning(
+            "%s gemini explicit cache transient error status=%s model=%s prefix_sha=%s body=%s; backing off %ds",
+            call_context, status_code, model, prefix_sha, err_body, _GEMINI_CACHE_TRANSIENT_BACKOFF_SECONDS,
+        )
+        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = (
+            time.monotonic() + _GEMINI_CACHE_TRANSIENT_BACKOFF_SECONDS
+        )
+    elif _is_gemini_model_cache_unsupported(err_body):
         _GEMINI_EXPLICIT_CACHE_UNSUPPORTED_MODELS.add(model)
         LOGGER.info(
-            "%s gemini explicit cache not supported for model=%s; using inline systemInstruction for process lifetime",
-            call_context, model,
+            "%s gemini explicit cache not supported for model=%s (status=%s body=%s); using inline systemInstruction for process lifetime",
+            call_context, model, status_code, err_body,
         )
     else:
         LOGGER.warning(
             "%s gemini explicit cache failed status=%s model=%s prefix_sha=%s body=%s",
-            call_context, resp.status_code, model, prefix_sha, err_body,
+            call_context, status_code, model, prefix_sha, err_body,
         )
-        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = time.monotonic() + 1800
+        _GEMINI_EXPLICIT_CACHE_UNSUPPORTED[unsupported_key] = (
+            time.monotonic() + _GEMINI_CACHE_ERROR_BACKOFF_SECONDS
+        )
 
 
 @functools.lru_cache(maxsize=64)
@@ -400,14 +457,25 @@ def _build_gemini_generation_config(
             cap_limit = int(model_caps.max_output_tokens or max_tokens)
             cfg["maxOutputTokens"] = min(max(1, int(max_tokens)), cap_limit)
     else:
-        desired_max = int(max_tokens) if max_tokens is not None else int(LLM_CODEGEN_MAX_OUTPUT_TOKENS)
-        max_output_tokens = min(
-            max(1, desired_max),
-            int(model_caps.max_output_tokens or LLM_CODEGEN_MAX_OUTPUT_TOKENS),
-        )
+        cap_limit = int(model_caps.max_output_tokens or LLM_CODEGEN_MAX_OUTPUT_TOKENS)
+        configured_codegen_max = max(1, int(LLM_CODEGEN_MAX_OUTPUT_TOKENS))
+        desired_max = int(max_tokens) if max_tokens is not None else configured_codegen_max
         eff_thinking = (
             override_thinking if override_thinking in valid_levels else LLM_CODEGEN_THINKING_LEVEL
         )
+        # Thinking tokens count against maxOutputTokens on Gemini 4+. Callers like
+        # generators.py pass max_tokens=16384 as a legacy ceiling, which lets
+        # medium/high thinking exhaust the entire budget and return 0 visible chars.
+        target_floor = min(cap_limit, configured_codegen_max)
+        if eff_thinking in {"medium", "high"} and desired_max < target_floor:
+            desired_max = target_floor
+        max_output_tokens = min(max(1, desired_max), cap_limit)
+        # When the model's hard cap leaves tight room, step down thinking level
+        # so code output always has guaranteed headroom.
+        if max_output_tokens <= 8192 and eff_thinking in {"medium", "high"}:
+            eff_thinking = "low"
+        elif max_output_tokens < 32768 and eff_thinking == "high":
+            eff_thinking = "medium"
         cfg = {"thinkingConfig": {"thinkingLevel": eff_thinking}, "maxOutputTokens": max_output_tokens}
     tools: list[dict[str, Any]] | None = [{"google_search": {}}] if grounding_requested else None
     return cfg, tools
@@ -473,6 +541,22 @@ async def _run_gemini_continuations(
 ) -> tuple[Any, str | None, dict[str, Any] | None, int]:
     combined = raw_text
     parsed: dict[str, Any] | None = None
+    if finish_reason in _TRUNCATED_FINISH_REASONS and not combined.strip():
+        raw_usage = body.get("usageMetadata") if isinstance(body, dict) else None
+        usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
+        gen_cfg = payload.get("generationConfig") if isinstance(payload, dict) else {}
+        think_cfg = gen_cfg.get("thinkingConfig") if isinstance(gen_cfg, dict) else {}
+        LOGGER.warning(
+            "%s gemini starved output (chars=0 finish=%s output_tokens=%s thinking_tokens=%s max_output_tokens=%s thinking_level=%s); skipping blind continuations",
+            call_context,
+            finish_reason,
+            usage.get("candidatesTokenCount"),
+            usage.get("thoughtsTokenCount"),
+            gen_cfg.get("maxOutputTokens") if isinstance(gen_cfg, dict) else None,
+            think_cfg.get("thinkingLevel") if isinstance(think_cfg, dict) else None,
+        )
+        _LAST_REPLY_TRUNCATED.set(True)
+        return body, text, None, accum_cached
     for round_index in range(1, _CODEGEN_MAX_CONTINUATIONS + 1):
         continuation_payload = {
             **payload,
@@ -512,6 +596,13 @@ async def _run_gemini_continuations(
             "%s gemini continuation %d added %d chars (finish=%s, parsed=%s)",
             call_context, round_index, len(more_text), finish_reason, isinstance(parsed, dict),
         )
+        if not more_text and finish_reason in _TRUNCATED_FINISH_REASONS:
+            LOGGER.warning(
+                "%s gemini continuation %d added 0 chars (finish=%s); aborting remaining continuations",
+                call_context, round_index, finish_reason,
+            )
+            _LAST_REPLY_TRUNCATED.set(True)
+            return more_body, combined, parsed, accum_cached
         if isinstance(parsed, dict) or finish_reason not in _TRUNCATED_FINISH_REASONS:
             return more_body, combined, parsed, accum_cached
     if not isinstance(parsed, dict) and finish_reason in _TRUNCATED_FINISH_REASONS:
@@ -562,6 +653,7 @@ def _recover_or_warn_gemini_reply(
     grounding_requested: bool,
 ) -> dict[str, Any] | None:
     if is_codegen and text and (recovered := extract_recovered_file_content(text)):
+        recovered = _repair_leaked_literal_escapes_in_code(recovered)
         LOGGER.info("%s gemini recovered raw/fenced source (%d chars) after JSON parse failure", call_context, len(recovered))
         return {"generated_code": recovered, "code": recovered, "_recovered_from_raw": True}
     candidate = (body.get("candidates") or [{}])[0] if isinstance(body, dict) else {}

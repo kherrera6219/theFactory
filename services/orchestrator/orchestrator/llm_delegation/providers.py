@@ -139,6 +139,7 @@ from .providers_http import (
     _LAST_QUOTA_EXHAUSTED,
     _LAST_REPLY_TRUNCATED,
     _accepts_kwarg,
+    _repair_leaked_escapes_in_payload,
     _safe_provider_log_name,
     check_user_input,
 )
@@ -660,6 +661,8 @@ async def _attempt_route_call(
         if isinstance(parsed, dict):
             record_success(route_provider)
             settled = True
+            if "codegen" in str(call_context or "").lower():
+                _repair_leaked_escapes_in_payload(parsed)
             _, should_block = _scan_inbound_safety(parsed, call_context)
             if should_block:
                 return None, "blocked_inbound_safety"

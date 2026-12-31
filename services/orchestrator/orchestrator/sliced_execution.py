@@ -386,13 +386,20 @@ async def _evaluate_and_record_wave_gate(
         settings=None,
         mission_id=mission_id,
     )
-    if storage_module is not None and callable(getattr(storage_module, "record_support_agent_action", None)):
-        try:
-            audit_status = (
-                "SUCCESS"
-                if wave_gate_record["status"] == "PASS"
-                else ("WARNING" if wave_gate_record["status"] in {"FAIL", "NOT_EXECUTED"} else "BLOCKED")
-            )
+    audit_status = (
+        "SUCCESS"
+        if wave_gate_record["status"] == "PASS"
+        else ("WARNING" if wave_gate_record["status"] in {"FAIL", "NOT_EXECUTED"} else "BLOCKED")
+    )
+    audit_payload = {
+        "wave_index": wave_idx,
+        "status": wave_gate_record["status"],
+        "reason": wave_gate_record.get("reason"),
+        "error_count_before": wave_gate_record.get("error_count_before"),
+        "error_count_after": wave_gate_record.get("error_count_after"),
+    }
+    try:
+        if storage_module is not None and callable(getattr(storage_module, "record_support_agent_action", None)):
             await asyncio.to_thread(
                 storage_module.record_support_agent_action,
                 settings,
@@ -400,21 +407,26 @@ async def _evaluate_and_record_wave_gate(
                 agent_id="AGENT-41-RQCA",
                 event_type="MISSION_WAVE_GATE_EVALUATED",
                 status=audit_status,
-                payload_summary={
-                    "wave_index": wave_idx,
-                    "status": wave_gate_record["status"],
-                    "reason": wave_gate_record.get("reason"),
-                    "error_count_before": wave_gate_record.get("error_count_before"),
-                    "error_count_after": wave_gate_record.get("error_count_after"),
-                },
+                payload_summary=audit_payload,
             )
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.warning(
-                "failed to record wave gate action for mission %s wave %s: %s",
-                mission_id,
-                wave_idx,
-                exc,
+        else:
+            from .audit_events import record_support_agent_action
+
+            await record_support_agent_action(
+                None,
+                mission_id=mission_id,
+                agent_id="AGENT-41-RQCA",
+                event_type="MISSION_WAVE_GATE_EVALUATED",
+                status=audit_status,
+                payload_summary=audit_payload,
             )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "failed to record wave gate action for mission %s wave %s: %s",
+            mission_id,
+            wave_idx,
+            exc,
+        )
     await asyncio.to_thread(
         _persist_metadata_sync,
         storage_module,

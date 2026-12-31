@@ -34,6 +34,9 @@ const SECRET_BYTES = 32;
 const SECRET_FAMILY_BY_VAR: Record<string, string> = {
   REDIS_URL: "redis_password",
   REDIS_PASSWORD: "redis_password",
+  QDRANT_API_KEY: "qdrant_api_key",
+  DEPENDENCY_PROVISIONER_API_KEY: "dependency_provisioner_api_key",
+  SANDBOX_RUNNER_API_KEY: "sandbox_runner_api_key",
   NEO4J_PASSWORD: "neo4j_password",
   POSTGRES_URL: "postgres_password",
   POSTGRES_PASSWORD: "postgres_password",
@@ -183,6 +186,47 @@ export function upsertEnvValues(envPath: string, values: Record<string, string>)
   while (updated.length && updated[updated.length - 1] === "") updated.pop();
   for (const [key, value] of pending) updated.push(`${key}=${value}`);
   fs.writeFileSync(envPath, updated.join(newline) + newline, { mode: 0o600 });
+}
+
+/** Secret keys that must be non-empty on existing installs after upgrades. */
+export const BACKFILL_SECRET_KEYS = [
+  "QDRANT_API_KEY",
+  "DEPENDENCY_PROVISIONER_API_KEY",
+  "SANDBOX_RUNNER_API_KEY",
+] as const;
+
+/**
+ * Generates and persists missing or blank required secret keys in an existing
+ * .env file without ever overwriting an existing non-empty value.
+ *
+ * Used at startup so upgraded installs that predate QDRANT_API_KEY (blank
+ * triggers Qdrant v1.12 401 auth errors) or DEPENDENCY_PROVISIONER_API_KEY
+ * (missing triggers HTTP 503 on /internal/provision) self-heal cleanly.
+ */
+export function backfillMissingEnvSecrets(
+  envPath: string,
+  keys: readonly string[] = BACKFILL_SECRET_KEYS,
+): string[] {
+  if (!fs.existsSync(envPath)) return [];
+  const existing = new Map<string, string>();
+  for (const line of fs.readFileSync(envPath, "utf-8").split(/\r?\n/)) {
+    const eq = line.indexOf("=");
+    if (eq === -1 || line.trimStart().startsWith("#")) continue;
+    const key = line.slice(0, eq).trim();
+    existing.set(key, line.slice(eq + 1).trim());
+  }
+  const updates: Record<string, string> = {};
+  for (const key of keys) {
+    const current = existing.get(key) ?? "";
+    if (!current || current.toUpperCase().startsWith("CHANGE_ME")) {
+      updates[key] = randomHex(SECRET_BYTES);
+    }
+  }
+  const updatedKeys = Object.keys(updates);
+  if (updatedKeys.length > 0) {
+    upsertEnvValues(envPath, updates);
+  }
+  return updatedKeys;
 }
 
 /** Model-selection keys that ship with each release. */

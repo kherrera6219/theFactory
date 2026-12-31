@@ -90,8 +90,10 @@ from .runtime_qc_helpers import (  # noqa: F401
 )
 from .runtime_repair_helpers import (  # noqa: F401
     _attach_repair_playbooks,
+    _emit_runtime_qc_live_milestone,
     _retry_with_corrected_tests,
     _run_runtime_qc_repair_loop,
+    _summarize_execution_error,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -496,6 +498,17 @@ async def _prepare_runtime_qc(
             settings=settings, mission=mission, metadata=metadata, reason="RQCA disabled"
         )
 
+    await _emit_runtime_qc_live_milestone(
+        app=app,
+        settings=settings,
+        mission=mission,
+        metadata=metadata,
+        event_type="MISSION_RUNTIME_QC_STARTED",
+        agent_id="AGENT-41-RQCA",
+        status="RUNNING",
+        mode="runtime_qc",
+        summary=f"Runtime QC started for {target_language}: integration tests and sandbox check",
+    )
     await _ensure_integration_tests_before_qc(
         mission=mission, metadata=metadata, generated_output=generated_output
     )
@@ -542,6 +555,32 @@ async def _prepare_runtime_qc(
         and not metadata.get("runtime_qc_repair_attempted")
         and str(generated_output.get("generated_code") or "").strip()
     ):
+        from ..file_tree import parse_file_tree
+        from ..rqca_repair import execution_error_count, extract_failing_files
+
+        err_count = execution_error_count(execution)
+        first_err = _summarize_execution_error(execution)
+        failing_files = extract_failing_files(
+            str(execution.get("stderr_preview") or ""),
+            str(execution.get("stdout_preview") or ""),
+            parse_file_tree(str(generated_output.get("generated_code") or "")),
+        )
+        await _emit_runtime_qc_live_milestone(
+            app=app,
+            settings=settings,
+            mission=mission,
+            metadata=metadata,
+            event_type="MISSION_RUNTIME_QC_ISSUES_DETECTED",
+            agent_id="AGENT-41-RQCA",
+            status="WARNING",
+            mode="runtime_qc",
+            error_count=err_count,
+            target_files=failing_files,
+            summary=(
+                f"Runtime QC detected {err_count} issue(s)"
+                + (f": {first_err}" if first_err else "")
+            ),
+        )
         metadata, generated_output, execution, preservation_report = (
             await _run_runtime_qc_repair_loop(
                 app=app,
@@ -623,6 +662,17 @@ async def _finalize_runtime_qc_evaluation(
         spend_cap_hit=metadata.get("spend_cap_hit") is True,
     )
     if spend_paused:
+        await _emit_runtime_qc_live_milestone(
+            app=app,
+            settings=settings,
+            mission=updated or mission,
+            metadata=metadata,
+            event_type="MISSION_RUNTIME_QC_COMPLETE",
+            agent_id="AGENT-41-RQCA",
+            status="WARNING",
+            mode="runtime_qc",
+            summary="Runtime QC paused: spend-cap reached",
+        )
         return updated or mission, False, runtime_qc_report
     if blocked:
         updated = await _build_and_persist_qc_escalation(

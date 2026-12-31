@@ -292,6 +292,32 @@ def send_beta_result(
     )
 
 
+_DELTA_AUDIT_RESULT_MAP: dict[str, str] = {
+    "pass": "pass",
+    "passed": "pass",
+    "approved": "pass",
+    "verified": "pass",
+    "ok": "pass",
+    "fail": "fail",
+    "failed": "fail",
+    "rejected": "fail",
+    "error": "fail",
+    "warn": "warning",
+    "warning": "warning",
+    "advisory": "warning",
+    "skipped": "warning",
+    "not_executed": "warning",
+    "not_applicable": "warning",
+    "dry_run": "warning",
+}
+
+
+def _normalize_delta_audit_result(value: Any) -> str:
+    """Map producer verdict labels onto ``DeltaPayload.audit_result``."""
+    raw = str(value or "").strip().lower()
+    return _DELTA_AUDIT_RESULT_MAP.get(raw, raw or "warning")
+
+
 def send_delta_audit(
     *,
     settings: Any,
@@ -307,7 +333,7 @@ def send_delta_audit(
     """Send a Protocol Delta audit/verification result message."""
     delta_payload = {
         "schema_version": "v1",
-        "audit_result": audit_result,
+        "audit_result": _normalize_delta_audit_result(audit_result),
         "verification_method": verification_method,
         "tolerance_score": float(tolerance_score),
         "findings": findings or {},

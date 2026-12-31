@@ -209,7 +209,7 @@ def _extract_gemini_text(payload: dict[str, Any]) -> str | None:
         if not isinstance(parts, list):
             continue
         for part in parts:
-            if not isinstance(part, dict):
+            if not isinstance(part, dict) or part.get("thought"):
                 continue
             text = part.get("text")
             if isinstance(text, str) and text.strip():

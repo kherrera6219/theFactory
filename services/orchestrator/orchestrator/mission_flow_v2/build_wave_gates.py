@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import posixpath
+import re
+import time
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
@@ -139,6 +142,11 @@ async def _run_wave_ts_gate(
         [p for p in dict.fromkeys([*errors_by_file.keys(), *failing]) if p in wave_set],
         key=lambda p: -int(errors_by_file.get(p, 0)),
     )[:4]
+    if not ranked_failing and wave_index >= total_waves:
+        ranked_failing = sorted(
+            [p for p in dict.fromkeys([*errors_by_file.keys(), *failing]) if p in all_slice_files],
+            key=lambda p: -int(errors_by_file.get(p, 0)),
+        )[:4]
     if not ranked_failing:
         return _wave_ts_fail_record(
             base_record,
@@ -292,3 +300,99 @@ async def _finalize_wave_ts_repair(
         "repaired_files": repaired_files,
         "external_deps_stubbed": list(after_stubbed),
     }
+
+
+_HTML_ASSET_REF_RE = re.compile(
+    r"""<(?:link\b[^>]*\bhref|script\b[^>]*\bsrc)\s*=\s*["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+
+
+def _resolve_local_html_asset_ref(tag: str, raw_ref: str, base_dir: str) -> str | None:
+    """Resolve a local HTML stylesheet/script reference to a bundle-relative path."""
+    if not raw_ref or raw_ref.startswith(("http://", "https://", "//", "data:", "mailto:", "#")):
+        return None
+    if tag.startswith("<link") and "stylesheet" not in tag:
+        return None
+    clean_ref = raw_ref.split("?", 1)[0].split("#", 1)[0]
+    if not clean_ref.lower().endswith((".css", ".js", ".mjs", ".ts", ".tsx", ".jsx")):
+        return None
+    if clean_ref.startswith("/"):
+        resolved = clean_ref.lstrip("/")
+    elif base_dir:
+        resolved = posixpath.normpath(f"{base_dir}/{clean_ref}").lstrip("./")
+    else:
+        resolved = posixpath.normpath(clean_ref).lstrip("./")
+    return None if resolved.startswith("..") else resolved
+
+
+def _find_missing_html_assets(all_slice_files: dict[str, str]) -> list[str]:
+    """Return missing local stylesheet/script paths referenced by generated HTML files."""
+    existing = {p.replace("\\", "/").lstrip("./").lower() for p in all_slice_files}
+    missing: list[str] = []
+    seen: set[str] = set()
+    for path, content in all_slice_files.items():
+        norm_path = path.replace("\\", "/").lstrip("./")
+        if not norm_path.lower().endswith((".html", ".htm")):
+            continue
+        base_dir = norm_path.rsplit("/", 1)[0] if "/" in norm_path else ""
+        for match in _HTML_ASSET_REF_RE.finditer(content or ""):
+            resolved = _resolve_local_html_asset_ref(
+                match.group(0).lower(), match.group(1).strip(), base_dir
+            )
+            if resolved and resolved.lower() not in existing and resolved.lower() not in seen:
+                seen.add(resolved.lower())
+                missing.append(resolved)
+    return missing
+
+
+async def _reconcile_missing_html_assets(
+    *,
+    state: Any,
+    ws: Any,
+    metadata: dict[str, Any],
+    recover_fn: Any,
+) -> list[str]:
+    """Generate missing local stylesheets/scripts referenced by generated HTML files."""
+    missing_assets = _find_missing_html_assets(state.all_slice_files)
+    if not missing_assets:
+        return []
+    LOGGER.warning(
+        "mission %s reconciling %d missing HTML-referenced asset(s): %s",
+        state.mission_id,
+        len(missing_assets),
+        missing_assets,
+    )
+    synth_spec = {
+        "id": "slice-html-assets",
+        "title": "HTML Referenced Stylesheets & Assets",
+        "description": (
+            "Generate the missing local stylesheet/script file(s) referenced directly by "
+            "index.html so all markup IDs, classes, and layouts render properly."
+        ),
+        "files": missing_assets,
+    }
+    parsed: dict[str, str] = {}
+    gate: dict[str, Any] = {"file_states": {}, "missing_files": missing_assets, "truncated_files": {}}
+    await recover_fn(
+        state,
+        slice_spec=synth_spec,
+        slice_files=missing_assets,
+        context_pack={"referenced_by": "index.html"},
+        metadata=metadata,
+        parsed=parsed,
+        gate=gate,
+        files_needing_recovery=missing_assets,
+        recovery_task_kind="codegen",
+        t_start=time.monotonic(),
+    )
+    if not parsed:
+        return []
+    if ws is not None:
+        try:
+            await asyncio.to_thread(ws.write_files, parsed)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.warning("mission %s failed writing reconciled HTML assets: %s", state.mission_id, exc)
+    async with state.state_lock:
+        state.all_slice_files.update(parsed)
+    return sorted(parsed.keys())

@@ -308,6 +308,7 @@ async def _prepare_specialist_plan(
         metadata["agent_id"] = specialist_agent_id
 
         generated_output, halted = await _run_specialist_codegen_stage(
+            app=app,
             mission=mission,
             mission_id=mission_id,
             metadata=metadata,
@@ -400,6 +401,7 @@ async def _prepare_specialist_plan(
 
 async def _run_specialist_codegen_stage(
     *,
+    app: Any = None,
     mission: Any,
     mission_id: str,
     metadata: dict[str, Any],
@@ -421,6 +423,7 @@ async def _run_specialist_codegen_stage(
 
     if extract_mission_slices(metadata) and not metadata.get("slice_paused"):
         return await _execute_sliced_specialist_codegen(
+            app=app,
             mission=mission,
             mission_id=mission_id,
             metadata=metadata,

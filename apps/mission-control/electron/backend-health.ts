@@ -4,6 +4,7 @@ import { app, dialog, shell } from "electron";
 
 import { desktopTlsMounts } from "./tls-certs";
 import {
+  backfillMissingEnvSecrets,
   generateEnvFile,
   releaseModelDefaults,
   upsertEnvValues,
@@ -251,6 +252,7 @@ export function createBackendHealthController(deps: BackendHealthDeps): BackendH
       envPath,
       tlsMounts,
     });
+    backfillMissingEnvSecrets(envPath);
     upsertEnvValues(envPath, {
       FACTORY_IMAGE_TAG: imageTag(),
       ...resolvedMounts.envOverrides,
