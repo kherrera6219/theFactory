@@ -18,11 +18,17 @@ const nextConfig = {
   serverExternalPackages: ["esbuild"],
   outputFileTracingExcludes: {
     "*": [
-      "./dist/**",
-      "dist/**",
+      "./dist/installers/**",
+      "./dist/electron/**",
+      "./dist/maintenance/**",
       "./playwright-report/**",
       "./test-results/**",
       "./.git/**",
+    ],
+  },
+  outputFileTracingIncludes: {
+    "*": [
+      "./node_modules/next/dist/compiled/next-server/*.runtime.prod.js",
     ],
   },
   env: {

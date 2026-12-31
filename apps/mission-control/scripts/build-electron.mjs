@@ -65,6 +65,27 @@ try {
             console.log('Removing traced dist/ from standalone bundle...');
             fs.rmSync(tracedDistDir, { recursive: true, force: true });
         }
+        const nextServerRuntimeDir = path.join(
+            standaloneDir,
+            'node_modules',
+            'next',
+            'dist',
+            'compiled',
+            'next-server',
+        );
+        for (const reqFile of [
+            'app-page-turbo.runtime.prod.js',
+            'app-route-turbo.runtime.prod.js',
+        ]) {
+            const fullPath = path.join(nextServerRuntimeDir, reqFile);
+            if (!fs.existsSync(fullPath)) {
+                console.error(
+                    `CRITICAL: missing required Next.js standalone runtime ${fullPath} -- ` +
+                    'check outputFileTracingExcludes/Includes in next.config.mjs.',
+                );
+                process.exit(1);
+            }
+        }
     }
 
     // 5. Compile Electron TS
