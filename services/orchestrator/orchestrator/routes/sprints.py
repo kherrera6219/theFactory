@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_sprints
+from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_missions, storage_sprints
 from ..auth import AuthContext, enforce_mission_tenant_access
 from ..project_identity import normalize_project_id
 from ..workspace_binding_api import (
@@ -527,6 +527,22 @@ async def patch_project_sprint_item_route(
         record_tenant=sprint.get("tenant_id"),
         resource_label="sprint",
     )
+    if payload.column_state == "sow_quoted":
+        item = await asyncio.to_thread(
+            storage_sprints.fetch_sprint_item, settings, safe_sid, safe_iid
+        )
+        if item is not None and item.get("mission_id"):
+            # Moving a launched ticket back means "try again"; only a failed one may.
+            try:
+                return await asyncio.to_thread(
+                    sprint_dispatcher.retry_sprint_item,
+                    settings,
+                    project_id=safe_pid,
+                    sprint_id=safe_sid,
+                    sprint_item_id=safe_iid,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
         updated = await asyncio.to_thread(
             storage_sprints.transition_sprint_item_column,
@@ -592,6 +608,10 @@ async def enqueue_project_merge_queue_route(
     await asyncio.to_thread(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="merge_queue"
     )
+    mission = await asyncio.to_thread(storage_missions.fetch_mission, settings, safe_mid)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="mission not found")
+    enforce_mission_tenant_access(settings, auth, mission.metadata)
     actor = str(auth.operator_id or "operator").strip() or "operator"
     try:
         queued = await asyncio.to_thread(

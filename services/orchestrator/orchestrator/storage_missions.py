@@ -494,7 +494,7 @@ def _build_mission_filter_sql(
         clauses.append("metadata_json ->> 'tenant_id' = %s")
         params.append(str(tenant_id).strip())
     if exclude_system:
-        clauses.append("mission_id <> ALL(%s)")
+        clauses.append("mission_id <> ALL(%s) AND mission_id NOT LIKE 'system-nightshift-%%'")
         params.append(sorted(SYSTEM_MISSION_IDS))
     if cursor_created_at is not None and cursor_mission_id:
         clauses.append("(created_at, mission_id) < (%s::timestamptz, %s)")
@@ -742,6 +742,7 @@ def mission_state_counts(settings: Settings) -> dict[str, int]:
                 SELECT state, COUNT(*)
                 FROM missions
                 WHERE mission_id <> ALL(%s)
+                  AND mission_id NOT LIKE 'system-nightshift-%%'
                 GROUP BY state
                 """,
                 (sorted(SYSTEM_MISSION_IDS),),
@@ -761,6 +762,7 @@ def list_completion_blocked_mission_ids(settings: Settings, limit: int = 200) ->
                 FROM missions
                 WHERE state NOT IN ('COMPLETE', 'FAILED')
                   AND mission_id <> ALL(%s)
+                  AND mission_id NOT LIKE 'system-nightshift-%%'
                   AND metadata_json ->> 'last_chain_event_type' = %s
                 ORDER BY created_at DESC
                 LIMIT %s

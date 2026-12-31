@@ -725,6 +725,13 @@ async def consume_intake_stream(app: FastAPI) -> None:
             await asyncio.sleep(1.0)
 
 
+async def _run_lifecycle(app: FastAPI, mission_id: str) -> None:
+    from .epic_orchestrator import advance_epic_after_child
+
+    await run_owned_lifecycle(app, mission_id, advance_mission_lifecycle)
+    await advance_epic_after_child(app, mission_id)
+
+
 def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
     settings: Settings = app.state.settings
     if not settings.auto_transition_enabled:
@@ -735,7 +742,7 @@ def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
     if task is not None and not task.done():
         return
 
-    new_task = asyncio.create_task(run_owned_lifecycle(app, mission_id, advance_mission_lifecycle))
+    new_task = asyncio.create_task(_run_lifecycle(app, mission_id))
     lifecycle_tasks[mission_id] = new_task
 
     def _cleanup(done_task: asyncio.Task[Any]) -> None:

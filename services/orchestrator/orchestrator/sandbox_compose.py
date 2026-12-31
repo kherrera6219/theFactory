@@ -26,9 +26,11 @@ from .sandbox_validators import (
     _validate_rqca_compose_file,
     clamp_memory_mb,
     clamp_timeout,
+    configured_sandbox_runtime,
     configured_seccomp_profile,
     validate_docker_bin,
     validate_sandbox_base_image,
+    validate_sandbox_runtime,
     validate_seccomp_profile,
 )
 
@@ -70,6 +72,11 @@ def _validate_service_name(raw_name: str) -> str:
     return cleaned
 
 
+def _escape_compose(value: Any) -> str:
+    """Stop Compose from replacing ``$NAME`` with the host's own environment."""
+    return str(value).replace("$", "$$")
+
+
 def _resolve_service_workspace_path(base_workspace: Path, subpath: str) -> Path:
     clean_sub = str(subpath or "").strip().replace("\\", "/").strip("/")
     if not clean_sub:
@@ -90,6 +97,7 @@ def render_hardened_compose_manifest(
     daemon_workspace_fn: Any,
     daemon_deps_fn: Any,
     seccomp_profile: str | Path | None = None,
+    runtime: str | None = None,
 ) -> dict[str, Any]:
     """Build a hardened Compose mapping satisfying ``_validate_rqca_compose_file`` parity."""
     if not spec.services or len(spec.services) > MAX_COMPOSE_SERVICES:
@@ -101,6 +109,9 @@ def render_hardened_compose_manifest(
         configured_seccomp_profile()
         if seccomp_profile is None
         else (validate_seccomp_profile(seccomp_profile) if str(seccomp_profile).strip() else None)
+    )
+    resolved_runtime = (
+        configured_sandbox_runtime() if runtime is None else validate_sandbox_runtime(runtime)
     )
     security_opts = ["no-new-privileges:true"]
     if resolved_seccomp:
@@ -118,7 +129,7 @@ def render_hardened_compose_manifest(
         if svc.deps_dir and str(svc.deps_dir).strip():
             volumes.append(f"{daemon_deps_fn(svc.deps_dir)}:/deps:ro")
         env_clean = {
-            str(k).strip(): str(v)
+            str(k).strip(): _escape_compose(v)
             for k, v in (svc.env_vars or {}).items()
             if _ENV_KEY_RE.fullmatch(str(k).strip())
         }
@@ -131,14 +142,16 @@ def render_hardened_compose_manifest(
             "security_opt": list(security_opts),
             "pids_limit": 256,
             "mem_limit": f"{clamp_memory_mb(svc.memory_mb)}m",
-            "mem_swap_limit": "0",
+            # Equal to mem_limit means no swap. Docker reads 0 as "unset" and allows swap.
+            "memswap_limit": f"{clamp_memory_mb(svc.memory_mb)}m",
             "cpus": 1.0,
             "tmpfs": ["/tmp:size=64m,mode=1777,exec"],  # nosec B108
             "working_dir": "/workspace",
             "volumes": volumes,
             "environment": env_clean,
-            "entrypoint": ["sh", "-c", str(svc.command)],
+            "entrypoint": ["sh", "-c", _escape_compose(svc.command)],
             "networks": ["epic_internal"],
+            **({"runtime": resolved_runtime} if resolved_runtime else {}),
         }
     if runner_name not in services_map:
         raise ValueError(f"runner_service {runner_name!r} is not present in services")
@@ -354,6 +367,7 @@ async def run_compose_spec_in_sandbox(
     spec: SandboxComposeSpec,
     *,
     seccomp_profile: str | Path | None = None,
+    runtime: str | None = None,
 ) -> Any:
     """Execute a declarative multi-container spec locally or via ``sandbox-runner``."""
     import yaml  # noqa: PLC0415
@@ -379,6 +393,7 @@ async def run_compose_spec_in_sandbox(
         daemon_workspace_fn=_sbx.daemon_workspace_path,
         daemon_deps_fn=_sbx.daemon_deps_path,
         seccomp_profile=seccomp_profile,
+        runtime=runtime,
     )
     await asyncio.to_thread(_sbx._make_workspace_readable, spec.workspace_dir)
     fd, tmp_compose_str = tempfile.mkstemp(prefix=f"sbx-cmp-{run_token}-", suffix=".yaml")

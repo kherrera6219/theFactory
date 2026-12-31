@@ -23,6 +23,11 @@ from .. import storage_nightshift, storage_projects
 from ..audit_events import record_audit_event
 from ..auth import AuthContext
 from ..models import MissionCreate, MissionType, OutputMode
+from ..nightshift_approval import (
+    ProposalCodeUnavailableError,
+    discard_proposal_workspace,
+    prepare_proposal_workspace,
+)
 from ..nightshift_scheduler import execute_project_nightshift_run
 from ..review_policy import _review_approval_digest
 from ..tools_types import wrap_untrusted_content
@@ -286,7 +291,8 @@ class ProposalApproveRequest(BaseModel):
     """Request payload for human CTO approval of a Night Shift proposal."""
 
     decided_by: str = Field(default="cto-operator", min_length=1, max_length=120)
-    target_language: str = Field(default="python", min_length=1, max_length=32)
+    # Detected from the project when omitted.
+    target_language: str | None = Field(default=None, min_length=1, max_length=32)
     spend_cap_usd: float | None = Field(default=None, ge=0.05, le=250.0)
     operator_note: str | None = Field(default=None, max_length=1000)
 
@@ -558,6 +564,8 @@ def _build_approval_mission_request(
     payload: ProposalApproveRequest,
     auth: AuthContext,
     mission_id: str,
+    workspace: dict[str, Any],
+    language: str,
 ) -> MissionCreate:
     m_type, out_mode = _mission_type_for_proposal(proposal["proposal_kind"])
     cap_usd = (
@@ -602,7 +610,7 @@ def _build_approval_mission_request(
         mission_id=mission_id,
         project_id=proposal["project_id"],
         prompt="\n\n".join(prompt_lines),
-        requested_target_language=payload.target_language,
+        requested_target_language=payload.target_language or language,
         mission_type=m_type,
         output_mode=out_mode,
         metadata={
@@ -611,6 +619,7 @@ def _build_approval_mission_request(
             "nightshift_base_commit": proposal.get("base_git_commit"),
             "spend_cap_usd": round(cap_usd, 4),
             "spend_cap_policy": "pause",
+            "workspace": workspace,
             **({"tenant_id": auth.tenant_id} if auth.tenant_id else {}),
         },
     )
@@ -661,8 +670,46 @@ async def approve_nightshift_proposal(
     # Verify HMAC configuration BEFORE claiming or spawning so strict envs fail closed cleanly.
     sig = _compute_approval_hmac(proposal, actor, settings=settings)
     claimed_mission_id = f"mission-nsfix-{uuid.uuid4().hex[:12]}"
-    mission_req = _build_approval_mission_request(proposal, payload, _auth, claimed_mission_id)
+    try:
+        ws, language = await asyncio.to_thread(
+            prepare_proposal_workspace, settings, proposal, mission_id=claimed_mission_id
+        )
+    except ProposalCodeUnavailableError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    mission_req = _build_approval_mission_request(
+        proposal,
+        payload,
+        _auth,
+        claimed_mission_id,
+        workspace={
+            "workspace_id": ws.workspace_id,
+            "base_commit": ws.base_commit,
+            "branch": ws.branch_name,
+        },
+        language=language,
+    )
+    try:
+        return await _launch_approved_proposal(
+            request, proposal, mission_req, actor=actor, sig=sig, auth=_auth
+        )
+    except BaseException:
+        await asyncio.to_thread(discard_proposal_workspace, ws)
+        raise
 
+
+async def _launch_approved_proposal(
+    request: Request,
+    proposal: dict[str, Any],
+    mission_req: MissionCreate,
+    *,
+    actor: str,
+    sig: str,
+    auth: AuthContext,
+) -> dict[str, Any]:
+    """Claim the proposal, create its mission, and release the claim if that fails."""
+    settings = request.app.state.settings
+    pid_clean = str(proposal["proposal_id"])
+    claimed_mission_id = mission_req.mission_id
     lock = _get_proposal_claim_lock(pid_clean)
     async with lock:
         fresh = await asyncio.to_thread(
@@ -690,7 +737,7 @@ async def approve_nightshift_proposal(
                 detail="Proposal was already claimed by another approval request",
             )
         try:
-            created_mission = await create_mission(request, mission_req, _auth=_auth)
+            created_mission = await create_mission(request, mission_req, _auth=auth)
         except BaseException:
             try:
                 await asyncio.to_thread(

@@ -563,6 +563,12 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
             {"allocated_cap_usd": 0.5},
         ),
     )
+    monkeypatch.setattr(
+        nightshift_scheduler.storage_projects, "get_accepted_version", lambda *_a: None
+    )
+    monkeypatch.setattr(
+        nightshift_scheduler.storage_epics, "list_workflow_recordings", lambda *_a, **_k: []
+    )
     saved_proposals: list[dict[str, Any]] = []
 
     def _fake_insert_prop(_s: Any, **kw: Any) -> dict[str, Any]:

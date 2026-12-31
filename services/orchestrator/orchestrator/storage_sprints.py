@@ -642,6 +642,43 @@ def transition_sprint_item_column(
     return _row_to_sprint_item(row) if row else None
 
 
+def reset_sprint_item_for_retry(
+    settings: Settings,
+    sprint_id: str,
+    sprint_item_id: str,
+    *,
+    expected_mission_id: str,
+    metadata: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Unlink a ticket's failed mission so the ticket can be launched again.
+
+    Returns ``None`` when the ticket no longer points at *expected_mission_id*.
+    """
+    _ = settings
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                UPDATE project_sprint_items
+                SET column_state = 'sow_quoted',
+                    mission_id = NULL,
+                    blocker_reason = NULL,
+                    metadata_json = metadata_json || %s::jsonb,
+                    updated_at = NOW()
+                WHERE sprint_id = %s AND sprint_item_id = %s AND mission_id = %s
+                RETURNING {_SPRINT_ITEM_COLS}
+                """,  # nosec B608
+                (
+                    safe_pg_json_dumps(metadata),
+                    str(sprint_id).strip(),
+                    str(sprint_item_id).strip(),
+                    str(expected_mission_id).strip(),
+                ),
+            )
+            row = cur.fetchone()
+    return _row_to_sprint_item(row) if row else None
+
+
 def enqueue_merge_queue_item(
     settings: Settings,
     *,

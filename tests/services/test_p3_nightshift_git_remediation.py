@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
@@ -356,6 +357,17 @@ async def test_vm10_atomic_proposal_claim_concurrency_and_rollback(
     import orchestrator.main as _main
 
     monkeypatch.setattr(_main, "_ensure_db_ready", AsyncMock(return_value=(True, True)))
+    monkeypatch.setattr(
+        nightshift_routes,
+        "prepare_proposal_workspace",
+        lambda _s, _p, *, mission_id: (
+            SimpleNamespace(
+                workspace_id=f"ws-{mission_id}", base_commit="abc123", branch_name="baseline"
+            ),
+            "typescript",
+        ),
+    )
+    monkeypatch.setattr(nightshift_routes, "discard_proposal_workspace", lambda _ws: None)
     monkeypatch.setattr(nightshift_routes, "record_audit_event", AsyncMock(return_value={"ok": True}))
 
     # Stateful fake DB table verifying native conditional UPDATE ... WHERE state = 'pending_cto'

@@ -118,8 +118,8 @@ def upsert_project_epic(
     title: str,
     epic_id: str | None = None,
     state: str = "DRAFT_RFC",
-    require_human_rfc_approval: bool = True,
-    enable_designer_prototype: bool = False,
+    require_human_rfc_approval: bool | None = None,
+    enable_designer_prototype: bool | None = None,
     budget_cap_usd: float | None = None,
     contract_digest: str | None = None,
     contract: dict[str, Any] | None = None,
@@ -128,7 +128,11 @@ def upsert_project_epic(
     integration_report: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Insert or update a Multi-Department Epic record scoped to *project_id*."""
+    """Insert or update a Multi-Department Epic record scoped to *project_id*.
+
+    Leaving an approval setting as ``None`` keeps the stored choice. A new epic requires human
+    approval and has no prototype unless told otherwise.
+    """
     del settings
     pid = normalize_project_id(project_id)
     eid = str(epic_id or f"epic-{uuid.uuid4().hex[:12]}").strip()[:120]
@@ -149,15 +153,15 @@ def upsert_project_epic(
                     metadata_json, created_at, updated_at
                 )
                 VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, COALESCE(%s, TRUE), COALESCE(%s, FALSE), %s, %s,
                     %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
                     NOW(), NOW()
                 )
                 ON CONFLICT (epic_id) DO UPDATE SET
                     title = COALESCE(NULLIF(EXCLUDED.title, ''), project_epics.title),
                     state = EXCLUDED.state,
-                    require_human_rfc_approval = EXCLUDED.require_human_rfc_approval,
-                    enable_designer_prototype = EXCLUDED.enable_designer_prototype,
+                    require_human_rfc_approval = COALESCE(%s, project_epics.require_human_rfc_approval),
+                    enable_designer_prototype = COALESCE(%s, project_epics.enable_designer_prototype),
                     budget_cap_usd = COALESCE(EXCLUDED.budget_cap_usd, project_epics.budget_cap_usd),
                     contract_digest = COALESCE(EXCLUDED.contract_digest, project_epics.contract_digest),
                     contract_json = CASE
@@ -191,8 +195,8 @@ def upsert_project_epic(
                     pid,
                     clean_title,
                     safe_state,
-                    bool(require_human_rfc_approval),
-                    bool(enable_designer_prototype),
+                    require_human_rfc_approval,
+                    enable_designer_prototype,
                     cap,
                     contract_digest,
                     safe_pg_json_dumps(contract if isinstance(contract, dict) else {}),
@@ -200,6 +204,8 @@ def upsert_project_epic(
                     safe_pg_json_dumps(component_plan if isinstance(component_plan, dict) else {}),
                     safe_pg_json_dumps(integration_report if isinstance(integration_report, dict) else {}),
                     safe_pg_json_dumps(metadata if isinstance(metadata, dict) else {}),
+                    require_human_rfc_approval,
+                    enable_designer_prototype,
                 ),
             )
             row = cur.fetchone()

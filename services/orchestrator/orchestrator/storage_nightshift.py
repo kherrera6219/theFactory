@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .mission_attention import NIGHTSHIFT_SYSTEM_MISSION_PREFIX
+from .nightshift_schedule import next_scheduled_run
 from .project_identity import normalize_project_id
 from .settings import Settings
 from .storage_core import (
@@ -25,6 +26,7 @@ from .storage_core import (
 )
 
 LOGGER = logging.getLogger(__name__)
+_STALE_RUN_AGE = timedelta(hours=6)
 ALLOWED_ROUTING_MODES = frozenset({"local_ollama", "tier4_economy", "tiered_standard"})
 ALLOWED_PROPOSAL_KINDS = frozenset({
     "cve_dep_hygiene", "dep_absorption_patch", "security_license_finding",
@@ -146,7 +148,8 @@ def upsert_nightshift_policy(
     weekly = max(nightly, round(float(weekly_cap_usd or 0.0), 4))
     jobs = [str(j).strip() for j in (enabled_jobs or list(DEFAULT_ENABLED_JOBS)) if str(j).strip()]
     fingerprints = [str(f).strip() for f in (dismissed_fingerprints or []) if str(f).strip()]
-    eff_next = next_run_at or (datetime.now(UTC) + timedelta(hours=6) if enabled else None)
+    scheduled = next_scheduled_run(cron_expr or "0 2 * * *", timezone or "UTC")
+    eff_next = next_run_at or (scheduled if enabled else None)
 
     with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
         _ensure_project_parent(cur, pid)
@@ -213,11 +216,16 @@ def _query_rolling_spend(cur: Any, project_id: str, *, hours: int) -> tuple[floa
         return 0.0, True
     ledger_sum, all_known = float(row[0] or 0.0), bool(row[1])
     cur.execute(
-        "SELECT COALESCE(SUM(spent_usd), 0.0) FROM nightshift_runs WHERE project_id = %s AND started_at >= %s",
+        "SELECT COALESCE(SUM(spent_usd), 0.0), "
+        "COALESCE(SUM(allocated_cap_usd) FILTER (WHERE status = 'running'), 0.0) "
+        "FROM nightshift_runs WHERE project_id = %s AND started_at >= %s",
         (project_id, cutoff),
     )
-    run_sum_row = cur.fetchone()
-    return max(ledger_sum, float(run_sum_row[0] or 0.0) if run_sum_row else 0.0), all_known
+    run_sums = list(cur.fetchone() or ()) + [0.0, 0.0]
+    finished = float(run_sums[0] or 0.0)
+    # Runs still in progress may yet spend everything they were allocated.
+    held = float(run_sums[1] or 0.0)
+    return max(ledger_sum, finished) + held, all_known
 
 
 def create_nightshift_run_with_budget_lock(
@@ -235,6 +243,14 @@ def create_nightshift_run_with_budget_lock(
         cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s FOR UPDATE", (pid,))  # nosec B608
         pol_row = cur.fetchone()
         policy = _row_to_policy(pol_row) if pol_row is not None else default_nightshift_policy(pid, settings=settings)
+
+        # A run this old lost its process; leaving it open would hold its budget for a week.
+        cur.execute(
+            "UPDATE nightshift_runs SET status = 'failed', completed_at = NOW(), "
+            "jobs_summary_json = jobs_summary_json || '{\"error\": \"interrupted\"}'::jsonb "
+            "WHERE project_id = %s AND status = 'running' AND started_at < %s",
+            (pid, datetime.now(UTC) - _STALE_RUN_AGE),
+        )
 
         spent_24h, known_24h = _query_rolling_spend(cur, pid, hours=24)
         spent_7d, known_7d = _query_rolling_spend(cur, pid, hours=24 * 7)
@@ -291,6 +307,19 @@ def finalize_nightshift_run(
     return _row_to_run(row) if row is not None else None
 
 
+def defer_nightshift_policy(
+    settings: Settings, *, project_id: str, next_run_at: datetime
+) -> None:
+    """Move a project that could not run to a later time, so other projects get their turn."""
+    del settings
+    with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            "UPDATE nightshift_project_policies SET next_run_at = %s, updated_at = NOW() "
+            "WHERE project_id = %s AND enabled = TRUE",
+            (next_run_at, normalize_project_id(project_id)),
+        )
+
+
 def insert_nightshift_proposal(
     settings: Settings, *, run_id: str, project_id: str, finding_fingerprint: str, proposal_kind: str,
     severity: str, title: str, summary: str, agent_id: str, evidence: dict[str, Any] | None = None,
@@ -312,7 +341,7 @@ def insert_nightshift_proposal(
             return None
         cur.execute(
             "SELECT proposal_id FROM nightshift_proposals WHERE project_id = %s AND finding_fingerprint = %s "
-            "AND state = 'pending_cto' LIMIT 1",
+            "AND state IN ('pending_cto', 'snoozed') LIMIT 1",
             (pid, fp),
         )
         if cur.fetchone() is not None:

@@ -355,6 +355,10 @@ def _validate_compose_forbidden_keys(svc_name: str, svc: dict[str, Any]) -> None
         swap_val = svc.get(swap_key)
         if swap_val is None:
             continue
+        limit_mb = _parse_mem_limit_mb(svc.get("mem_limit"))
+        no_swap = swap_key == "memswap_limit" and limit_mb is not None
+        if no_swap and _parse_mem_limit_mb(swap_val) == limit_mb:
+            continue
         if str(swap_val).strip().lower() not in _ZERO_SWAP_VALUES:
             raise ValueError(
                 f"compose service {svc_name!r} forbids non-zero {swap_key}: {swap_val!r}"

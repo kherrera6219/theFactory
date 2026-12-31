@@ -24,6 +24,9 @@ for _p in (ROOT / "services" / "orchestrator", ROOT / "services" / "api-gateway"
         sys.path.insert(0, str(_p))
 
 import orchestrator.llm_delegation  # noqa: E402, F401
+
+# Replaces the root log handlers, so import it before any test installs caplog.
+import orchestrator.main  # noqa: E402, F401
 from api_gateway.routers import epics as gw_epics  # noqa: E402
 from orchestrator import (  # noqa: E402
     knowledge_postmortem,
@@ -359,6 +362,17 @@ async def test_h24_nightshift_hmac_fail_closed_audit_and_m6_wrapping(
         audit_calls.append(kw)
         return {"ok": True}
 
+    monkeypatch.setattr(
+        nightshift_routes,
+        "prepare_proposal_workspace",
+        lambda _s, _p, *, mission_id: (
+            SimpleNamespace(
+                workspace_id=f"ws-{mission_id}", base_commit="abc123", branch_name="baseline"
+            ),
+            "typescript",
+        ),
+    )
+    monkeypatch.setattr(nightshift_routes, "discard_proposal_workspace", lambda _ws: None)
     monkeypatch.setattr(nightshift_routes, "create_mission", _fake_create_mission)
     monkeypatch.setattr(nightshift_routes, "record_audit_event", _fake_audit)
 
@@ -459,7 +473,11 @@ def test_m1_merge_queue_validates_target_branch(tmp_path: Path, monkeypatch: pyt
             prompt="p",
             requested_target_language="python",
             state=MissionState.complete,
-            metadata={"workspace": {"workspace_id": "ws-1"}},
+            project_id="proj-a",
+            metadata={
+                "workspace": {"workspace_id": "ws-1"},
+                "security_compliance_report": {"blocking": False},
+            },
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         ),

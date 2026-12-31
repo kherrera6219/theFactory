@@ -312,3 +312,5 @@ async def verify_epic_integration_endpoint(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="epic not found") from exc
+    except epic_orchestrator.EpicNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

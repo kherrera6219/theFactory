@@ -120,7 +120,7 @@ async def handle_sandbox_compose_execute(
             timeout=timeout,
             memory=memory,
         )
-        _effective_runtime, seccomp_profile = runner_mod._resolve_runner_hardening(
+        effective_runtime, seccomp_profile = runner_mod._resolve_runner_hardening(
             payload.runtime
         )
     except ValueError as exc:
@@ -155,6 +155,7 @@ async def handle_sandbox_compose_execute(
             result: SandboxResult = await run_compose_spec_in_sandbox(
                 spec,
                 seccomp_profile=seccomp_profile or "",
+                runtime=effective_runtime,
             )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

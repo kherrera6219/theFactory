@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,11 @@ from orchestrator.workspace_git_worktree import (
     ensure_project_bare_hub,
     load_hub_artifact,
 )
+
+# What a mission carries once its completion gates have passed.
+PASSED_GATES = {
+    "security_compliance_report": {"status": "passed", "passed": True, "blocking": False}
+}
 
 
 class _InMemorySprintDB:
@@ -103,6 +109,17 @@ class _Cursor:
             rows.sort(key=lambda x: (x[9], x[10]))
             self._all = rows
         elif "UPDATE PROJECT_SPRINT_ITEMS" in norm:
+            if "MISSION_ID = NULL" in norm:
+                meta_j, sid, iid, expected_mid = params
+                old = self.db.items.get(iid)
+                if not old or old[1] != sid or old[17] != expected_mid:
+                    self._one = None
+                    return
+                merged = json.dumps({**json.loads(old[20] or "{}"), **json.loads(meta_j)})
+                updated = (*old[:8], "sow_quoted", *old[9:17], None, old[18], None, merged, old[21], now)
+                self.db.items[iid] = updated
+                self._one = updated
+                return
             (
                 col, mid, sow_id, sow_dig, _a1, app_j, clr_blk, blk, _m1, meta_j, sid, iid,
             ) = params
@@ -408,7 +425,9 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
     storage_sprints.update_project_sprint(
         settings, "proj-sprint", sprint_id, head_commit=base_sha
     )
-    items_by_id = {i["sprint_item_id"]: i for i in planned["items"]}
+    items_by_id = {i["metadata"]["ticket_key"]: i for i in planned["items"]}
+    ticket_1, ticket_2 = (items_by_id[k]["sprint_item_id"] for k in ("t1", "t2"))
+    assert ticket_1.startswith(sprint_id)
     # t1 and t2 have disjoint files -> Wave 1; t3 overlaps billing/calc.py -> Wave 2!
     assert items_by_id["t1"]["wave_index"] == 1
     assert items_by_id["t2"]["wave_index"] == 1
@@ -432,8 +451,12 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
     ws2 = MissionWorkspace.open(m2.metadata["workspace"]["workspace_id"], settings=settings)
     ws1.write_files({"billing/calc.py": "def tax(x: int) -> int:\n    return round(x * 0.1)\n"}, "m1 edit")
     ws2.write_files({"billing/report.py": "def render(v: int) -> str:\n    return f'${v}'\n"}, "m2 edit")
-    missions_store[m1_id] = m1.model_copy(update={"state": MissionState.complete})
-    missions_store[m2_id] = m2.model_copy(update={"state": MissionState.complete})
+    missions_store[m1_id] = m1.model_copy(
+        update={"state": MissionState.complete, "metadata": {**m1.metadata, **PASSED_GATES}}
+    )
+    missions_store[m2_id] = m2.model_copy(
+        update={"state": MissionState.complete, "metadata": {**m2.metadata, **PASSED_GATES}}
+    )
 
     board = sprint_dispatcher.reconcile_sprint_board_state(
         settings, project_id="proj-sprint", sprint_id=sprint_id
@@ -446,7 +469,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         project_id="proj-sprint",
         mission_id=m1_id,
         sprint_id=sprint_id,
-        sprint_item_id="t1",
+        sprint_item_id=ticket_1,
         target_branch=planned["sprint"]["integration_branch"],
     )
     merge_queue.enqueue_verified_mission(
@@ -454,7 +477,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         project_id="proj-sprint",
         mission_id=m2_id,
         sprint_id=sprint_id,
-        sprint_item_id="t2",
+        sprint_item_id=ticket_2,
         target_branch=planned["sprint"]["integration_branch"],
     )
 
@@ -494,7 +517,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         requested_target_language="python",
         project_id="proj-sprint",
         state=MissionState.complete,
-        metadata={"project_id": "proj-sprint", "workspace": {"workspace_id": ws_reg.workspace_id}},
+        metadata={"project_id": "proj-sprint", **PASSED_GATES, "workspace": {"workspace_id": ws_reg.workspace_id}},
         created_at=datetime.now(UTC),
     )
     merge_queue.enqueue_verified_mission(
@@ -526,7 +549,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         requested_target_language="python",
         project_id="proj-sprint",
         state=MissionState.complete,
-        metadata={"project_id": "proj-sprint", "workspace": {"workspace_id": ws_conf.workspace_id}},
+        metadata={"project_id": "proj-sprint", **PASSED_GATES, "workspace": {"workspace_id": ws_conf.workspace_id}},
         created_at=datetime.now(UTC),
     )
     q_conf = merge_queue.enqueue_verified_mission(
@@ -543,6 +566,14 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         settings, project_id="proj-sprint", queue_id=q_conf["queue_id"]
     )
     assert repair["repair_mission_id"] in missions_store
+    # The repair starts from the merged code with the original change on top, conflicts included.
+    repair_record = missions_store[repair["repair_mission_id"]]
+    repair_ws = MissionWorkspace.open(
+        repair_record.metadata["workspace"]["workspace_id"], settings=settings
+    )
+    conflicted = repair_ws.read_file("billing/calc.py")
+    assert "<<<<<<<" in conflicted
+    assert "round(x * 0.1)" in conflicted and "x * 999" in conflicted
 
     # Test FastAPI sprints router & API Gateway proxy handlers end-to-end
     import orchestrator.main as orch_main
@@ -593,7 +624,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         client.post(
             f"/internal/projects/proj-sprint/merge-queue/{q_conf['queue_id']}/resolve-conflict"
         ).status_code
-        == 200
+        == 409
     )
     assert (
         client.post(
@@ -638,7 +669,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
         requested_target_language="python",
         project_id="proj-sprint",
         state=MissionState.complete,
-        metadata={"project_id": "proj-sprint", "workspace": {"workspace_id": ws_rqc.workspace_id}},
+        metadata={"project_id": "proj-sprint", **PASSED_GATES, "workspace": {"workspace_id": ws_rqc.workspace_id}},
         created_at=datetime.now(UTC),
     )
     merge_queue.enqueue_verified_mission(
@@ -760,7 +791,7 @@ async def test_sprint_lifecycle_and_merge_queue_rebase_preservation_and_conflict
     d3 = sprint_dispatcher.dispatch_ready_sprint_wave(no_wt_settings, project_id="proj-sprint", sprint_id=s3_id)
     m3_id = str(d3["launched"][0]["mission_id"])
     missions_store[m3_id] = missions_store[m3_id].model_copy(
-        update={"state": MissionState.complete, "metadata": {**missions_store[m3_id].metadata, "workspace": {"workspace_id": ws1.workspace_id}}}
+        update={"state": MissionState.complete, "metadata": {**missions_store[m3_id].metadata, **PASSED_GATES, "workspace": {"workspace_id": ws1.workspace_id}}}
     )
     b3 = sprint_dispatcher.reconcile_sprint_board_state(no_wt_settings, project_id="proj-sprint", sprint_id=s3_id)
     assert len(b3["columns"]["merge_queue"]) == 1

@@ -759,6 +759,11 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
             )
         mrec.state = MissionState.complete
 
+    # The reserved amount is enforced on each child mission.
+    for comp in spawned_epic["components"]:
+        child = stores["missions"][comp["child_mission_id"]]
+        assert child.metadata["spend_cap_usd"] == comp["reserved_usd"] > 0
+
     # Run AGENT-10-TESTER integration verification (both single-container and compose E2E modes)
     ok_sbx = sandbox_exec.SandboxResult(
         exit_code=0, stdout="OK", stderr="", timed_out=False,
@@ -788,7 +793,7 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     )
     r_ver_cmp = client.post(f"/internal/projects/proj-1/epics/{epic_id}/verify-integration")
     assert r_ver_cmp.status_code == 200
-    assert r_ver_cmp.json()["integration_report"]["e2e_check"]["real_integration_verified"] is True
+    assert r_ver_cmp.json()["integration_report"]["e2e_check"]["real_integration_verified"] is False
 
     # Contract amendment: stale digest -> 409; valid digest -> updates contract
     r_stale = client.post(
