@@ -129,10 +129,11 @@ def resolve_registered_pack_dir(
     for root, _source in reversed(roots):
         if not root.exists() or not root.is_dir():
             continue
-        base = root.resolve()
-        candidate = (base / name).resolve()
-        if not candidate.is_relative_to(base) or candidate == base:
+        base_real = os.path.realpath(str(root))
+        cand_real = os.path.realpath(os.path.join(base_real, name))
+        if not cand_real.startswith(base_real + os.sep):
             raise PackValidationError(f"Pack name '{pack_name}' escapes registered catalog")
+        candidate = Path(cand_real)
         if candidate.is_dir() and (candidate / "manifest.json").is_file():
             return candidate
     if not any(r.exists() and r.is_dir() for r, _ in roots):

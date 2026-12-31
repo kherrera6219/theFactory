@@ -87,7 +87,9 @@ def _redis_write_open_until(provider_name: str, open_until: float, ttl_seconds: 
         ttl = max(1, int(ttl_seconds))
         client.set(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}", f"{open_until:.3f}", ex=ttl)
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("Circuit breaker Redis write skipped for %s: %s", provider_name, exc)
+        LOGGER.debug(
+            "Circuit breaker Redis write skipped for %s (%s)", provider_name, type(exc).__name__
+        )
     else:
         with _CIRCUIT_LOCK:
             _redis_open_until_cache[provider_name] = (open_until, time.monotonic())
@@ -100,7 +102,9 @@ def _redis_clear_open_until(provider_name: str) -> None:
     try:
         client.delete(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}")
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("Circuit breaker Redis clear skipped for %s: %s", provider_name, exc)
+        LOGGER.debug(
+            "Circuit breaker Redis clear skipped for %s (%s)", provider_name, type(exc).__name__
+        )
     else:
         with _CIRCUIT_LOCK:
             _redis_open_until_cache[provider_name] = (None, time.monotonic())
@@ -119,7 +123,9 @@ def _redis_read_open_until(provider_name: str) -> float | None:
             else None
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("Circuit breaker Redis read skipped for %s: %s", provider_name, exc)
+        LOGGER.debug(
+            "Circuit breaker Redis read skipped for %s (%s)", provider_name, type(exc).__name__
+        )
         return None
     with _CIRCUIT_LOCK:
         _redis_open_until_cache[provider_name] = (value, time.monotonic())

@@ -495,13 +495,13 @@ def _resolve_trusted_public_key_pem(
     if resolved_path is None:
         return None, None
     if not resolved_path.is_file():
-        return None, f"trusted public key file not found: {resolved_path}"
+        return None, "trusted public key file not found"
     try:
         pem_text = resolved_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        return None, f"cannot read trusted public key {resolved_path}: {exc}"
+    except OSError:
+        return None, "cannot read trusted public key file"
     if "BEGIN PUBLIC KEY" not in pem_text:
-        return None, f"trusted public key file is not a valid PEM public key: {resolved_path}"
+        return None, "trusted public key file is not a valid PEM public key"
     return pem_text, None
 
 

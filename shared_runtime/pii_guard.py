@@ -92,11 +92,11 @@ _CORRELATION_ID_PREFIX_RE = re.compile(
     r"""(?:prev[_-]?)?(?:event[_-]?)?digest(?:[_-]?sha\d+)?|"""
     r"""(?:content|file|artifact|bundle|commit|signature)[_-]?(?:hash|digest|sha\d*)|"""
     r"""sha256|sha512|sha1|md5|checksum|etag|fingerprint|revision|commit)"""
-    r"""\w*\s*['"]?\s*[:=]\s*['"]?\s*$"""
+    r"""\w*\s*(?:['"]\s*)?[:=]\s*(?:['"]\s*)?$"""
 )
 _HASH_SCHEME_PREFIX_RE = re.compile(r"(?i)(?:sha256|sha512|sha1|md5):$")
 _TIMESTAMP_PREFIX_RE = re.compile(
-    r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s*['"]?\s*[:=]\s*['"]?\s*$"""
+    r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s*(?:['"]\s*)?[:=]\s*(?:['"]\s*)?$"""
 )
 
 

@@ -341,12 +341,10 @@ async def record_llm_usage(
             )
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning(
-            "failed to record LLM usage event (mission=%s agent=%s provider=%s model=%s): %s",
+            "failed to record LLM usage event (mission=%s agent=%s error=%s)",
             mission_id,
             agent_id,
-            provider,
-            model,
-            exc,
+            type(exc).__name__,
         )
         try:
             from .llm_delegation.metrics import record_ledger_write_failure  # noqa: PLC0415

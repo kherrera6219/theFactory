@@ -345,6 +345,15 @@ def _render_playbook_markdown(entry_id: str, candidate: dict[str, Any]) -> str:
     )
 
 
+def _contain_under_root(root: Path, child_name: str) -> Path:
+    """Resolve *child_name* under *root* and fail closed on path traversal."""
+    root_real = os.path.realpath(str(root))
+    cand_real = os.path.realpath(os.path.join(root_real, child_name))
+    if not cand_real.startswith(root_real + os.sep):
+        raise PackValidationError("Invalid project pack directory")
+    return Path(cand_real)
+
+
 def synthesize_and_stage_postmortem_pack(
     *,
     service: KnowledgePackService,
@@ -366,16 +375,14 @@ def synthesize_and_stage_postmortem_pack(
     if custom_root not in service.extra_catalog_dirs:
         service.extra_catalog_dirs = (*service.extra_catalog_dirs, custom_root)
 
-    pack_dir = (custom_root / pack_id).resolve()
-    if not pack_dir.is_relative_to(custom_root):
-        raise PackValidationError("Invalid project pack directory")
+    pack_dir = _contain_under_root(custom_root, pack_id)
     pack_dir.mkdir(parents=True, exist_ok=True)
 
     pack_key = make_pack_key("project", owner, pack_id)
     existing_pack = service.store.get_pack(pack_key)
     expected_gen = int(existing_pack["generation"]) if existing_pack else 0
 
-    manifest_path = pack_dir / "manifest.json"
+    manifest_path = _contain_under_root(pack_dir, "manifest.json")
     existing_entries: list[dict[str, Any]] = []
     if manifest_path.is_file():
         try:
@@ -389,7 +396,8 @@ def synthesize_and_stage_postmortem_pack(
     entry_id = f"PM-{cand_id[-6:].upper()}"
     md_filename = f"{entry_id}-{_SAFE_SLUG_RE.sub('-', str(candidate.get('topic') or 'rule').lower()).strip('-')[:32] or 'rule'}.md"
     md_body = _render_playbook_markdown(entry_id, candidate)
-    (pack_dir / md_filename).write_text(md_body, encoding="utf-8")
+    md_path = _contain_under_root(pack_dir, md_filename)
+    md_path.write_text(md_body, encoding="utf-8")
 
     new_entry = {
         "id": entry_id,

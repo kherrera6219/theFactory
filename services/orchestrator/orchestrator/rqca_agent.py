@@ -800,7 +800,7 @@ async def _execute_in_sandbox(
     timeout, memory_mb, _cpus = _clamp_sandbox_limits(testdata_manifest)
     started_at = datetime.now(UTC).isoformat()
     use_compose = bool(testdata_manifest.get("multi_container") and testdata_manifest.get("services"))
-    with tempfile.TemporaryDirectory(prefix=f"hgr-rqca-{mission_id[:8]}-", dir=workspace_root()) as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="hgr-rqca-", dir=workspace_root()) as tmpdir:
         workspace = Path(tmpdir)
         raw_args = testdata_manifest.get("invocation_args")
         invocation_args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []

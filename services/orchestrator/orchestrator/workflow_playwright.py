@@ -248,7 +248,7 @@ async def _run_browser_sandbox_replay(
     docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
     ws_parent = workspace_root()
     tmp_dir = tempfile.TemporaryDirectory(
-        prefix=f"wf-replay-{effective_mid[:10]}-",
+        prefix="wf-replay-",
         dir=ws_parent if ws_parent and Path(ws_parent).is_dir() else None,
     )
     try:

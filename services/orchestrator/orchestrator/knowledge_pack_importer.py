@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from collections import Counter
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -351,22 +352,30 @@ def _read_and_decode_entry_file(
     max_file_bytes: int,
     errors: list[dict[str, str]],
 ) -> tuple[bytes, str] | None:
-    candidate_file = pack_path / norm_posix
+    del pack_path
+    root_real = os.path.realpath(str(pack_root))
+    norm_cand = os.path.normpath(os.path.join(root_real, norm_posix))
+    if not norm_cand.startswith(root_real + os.sep):
+        errors.append(_make_error("path_traversal", "Resolved path escapes pack directory", path=norm_posix, entry_id=entry_id or None))
+        return None
+    candidate_file = Path(norm_cand)
     if candidate_file.is_symlink():
         errors.append(_make_error("symlink_rejected", "Listed file cannot be a symlink", path=norm_posix, entry_id=entry_id or None))
         return None
     try:
-        if not candidate_file.resolve(strict=False).is_relative_to(pack_root):
+        resolved_cand = os.path.realpath(norm_cand)
+        if not resolved_cand.startswith(root_real + os.sep):
             errors.append(_make_error("path_traversal", "Resolved path escapes pack directory", path=norm_posix, entry_id=entry_id or None))
             return None
     except (OSError, ValueError):
         errors.append(_make_error("path_traversal", "Unable to safely resolve path", path=norm_posix, entry_id=entry_id or None))
         return None
-    if not candidate_file.exists() or not candidate_file.is_file():
+    safe_file = Path(resolved_cand)
+    if not safe_file.exists() or not safe_file.is_file():
         errors.append(_make_error("file_missing", "Listed file does not exist", path=norm_posix, entry_id=entry_id or None))
         return None
     try:
-        raw_bytes = candidate_file.read_bytes()
+        raw_bytes = safe_file.read_bytes()
     except OSError:
         errors.append(_make_error("file_unreadable", "Unable to read listed file", path=norm_posix, entry_id=entry_id or None))
         return None
@@ -468,6 +477,27 @@ def _check_review_due_freshness(pack_id: str, editorial: dict[str, str]) -> tupl
     return False, []
 
 
+def _safe_manifest_path(pack_root: Path, errors: list[dict[str, str]]) -> Path | None:
+    root_real = os.path.realpath(str(pack_root))
+    manifest_norm = os.path.normpath(os.path.join(root_real, "manifest.json"))
+    if not manifest_norm.startswith(root_real + os.sep):
+        errors.append(
+            _make_error("path_traversal", "Manifest path escapes pack directory", path="manifest.json")
+        )
+        return None
+    manifest_path = Path(manifest_norm)
+    if manifest_path.is_symlink():
+        errors.append(
+            _make_error("symlink_rejected", "Manifest cannot be a symlink", path="manifest.json")
+        )
+    if not manifest_path.is_file():
+        errors.append(
+            _make_error("manifest_missing", "manifest.json is missing", path="manifest.json")
+        )
+        return None
+    return manifest_path
+
+
 def preview_pack(
     pack_dir: str | Path,
     *,
@@ -486,12 +516,9 @@ def preview_pack(
         errors.append(_make_error("pack_not_found", "Pack directory does not exist", path=pack_id))
         return _invalid_pack_report(pack_id, base_generation, errors)
 
-    pack_root = pack_path.resolve()
-    manifest_path = pack_path / "manifest.json"
-    if manifest_path.is_symlink():
-        errors.append(_make_error("symlink_rejected", "Manifest cannot be a symlink", path="manifest.json"))
-    if not manifest_path.is_file():
-        errors.append(_make_error("manifest_missing", "manifest.json is missing", path="manifest.json"))
+    pack_root = Path(os.path.realpath(str(pack_path)))
+    manifest_path = _safe_manifest_path(pack_root, errors)
+    if manifest_path is None:
         return _invalid_pack_report(pack_id, base_generation, errors)
 
     manifest = _load_pack_manifest(manifest_path, max_file_bytes, errors)

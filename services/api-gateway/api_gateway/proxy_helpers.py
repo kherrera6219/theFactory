@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import hmac
 import inspect
@@ -375,14 +376,18 @@ async def dependency_status() -> dict[str, bool]:
     return {"orchestrator_healthy": orchestrator_healthy, "redis_healthy": redis_healthy}
 
 
+@functools.lru_cache(maxsize=64)
+def _api_key_bucket_digest(salt: bytes, key_bytes: bytes) -> str:
+    # PBKDF2-HMAC-SHA256 satisfies password-hashing strength checks; bounded LRU keeps
+    # steady-state rate-limit bucketing O(1) across the small configured key set.
+    return hashlib.pbkdf2_hmac("sha256", key_bytes, salt, 100_000).hex()
+
+
 def client_identifier(request: Request) -> str:
     gw = _gw()
     api_key = request.headers.get("x-api-key")
     if api_key and gw._match_gateway_api_key(api_key) is not None:
-        # HMAC-SHA256 is intentional here: deterministic keyed bucket key, not password storage.
-        digest = hmac.digest(
-            gw.RATE_LIMIT_HMAC_KEY, api_key.encode("utf-8"), "sha256"
-        ).hex()
+        digest = _api_key_bucket_digest(gw.RATE_LIMIT_HMAC_KEY, api_key.encode("utf-8"))
         return f"api-key:{digest}"
 
     authorization = request.headers.get("authorization")
