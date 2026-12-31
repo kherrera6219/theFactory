@@ -2043,11 +2043,17 @@
             "title": "Spend Cap Usd"
           },
           "target_language": {
-            "default": "python",
-            "maxLength": 32,
-            "minLength": 1,
-            "title": "Target Language",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Language"
           }
         },
         "title": "ProposalApproveRequest",

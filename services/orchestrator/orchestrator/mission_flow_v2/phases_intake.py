@@ -402,6 +402,8 @@ async def _prepare_pm_intake(
         "knowledge_snapshot_id": _snapshot_id_from(metadata.get("knowledge_snapshot")),
         "knowledge_scope": str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
         "knowledge_owner": str(metadata.get("knowledge_owner") or "default").strip() or "default",
+        "project_id": str(metadata.get("project_id") or "").strip() or None,
+        "tenant_id": str(metadata.get("tenant_id") or "").strip(),
     }
     if explicit_build_tier is not None:
         base_fc_kwargs["explicit_build_tier"] = explicit_build_tier
@@ -599,6 +601,8 @@ async def _prepare_ceo_delegation(
         "knowledge_snapshot": metadata.get("knowledge_snapshot"),
         "knowledge_scope": str(metadata.get("knowledge_scope") or "organization").strip() or "organization",
         "knowledge_owner": str(metadata.get("knowledge_owner") or "default").strip() or "default",
+        "project_id": str(metadata.get("project_id") or "").strip() or None,
+        "tenant_id": str(metadata.get("tenant_id") or "").strip(),
     }
     with _data_classification_scope(_resolve_data_classification(mission, metadata)):
         delegation = await _pkg().generate_ceo_delegation(

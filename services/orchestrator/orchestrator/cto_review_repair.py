@@ -24,6 +24,7 @@ from shared_runtime.pii_guard import redact_pii
 
 from . import build_artifacts as build_artifact_support
 from . import storage, storage_epics
+from .artifact_content import ArtifactContentUnavailable, load_build_artifact_with_text
 from .audit_events import record_audit_event
 from .cto_review_hunks import apply_hunk_reverts_to_text, build_diff_hunks
 from .equivalence_verifier import build_equivalence_report, mission_requires_equivalence
@@ -303,7 +304,12 @@ def _extract_current_files_and_baselines(
     gen: dict[str, Any] = raw_gen if isinstance(raw_gen, dict) else {}
     raw_code = str(gen.get("generated_code") or gen.get("code") or "")
     if not raw_code and primary_artifact:
-        raw_code = str(primary_artifact.get("artifact_text") or "")
+        # Listed artifacts carry no text. Revising "" would replace the delivery with nothing.
+        try:
+            loaded = load_build_artifact_with_text(settings, mission.mission_id, primary_artifact)
+        except ArtifactContentUnavailable as exc:
+            raise ReviewNotAppliedError(f"The delivered code could not be read: {exc}") from exc
+        raw_code = str(loaded.get("artifact_text") or "")
     parsed = parse_file_tree(raw_code)
     if parsed:
         return parsed, baselines

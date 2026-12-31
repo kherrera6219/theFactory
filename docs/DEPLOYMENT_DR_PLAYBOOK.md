@@ -151,6 +151,10 @@ python scripts/backup_full_stack.py --dry-run
 python scripts/backup_full_stack.py --help
 ```
 
+The vault is archived from the running `mission-control` container, and mission workspaces from `SANDBOX_WORKSPACE_HOST_ROOT` (default `.sandbox-workspace/workspaces`). Neo4j is exported as JSON lines through `cypher-shell`. The Neo4j and Milvus exports hold the data, but there is no restore script for them yet: rebuild those stores from PostgreSQL and the repository index, or import the files by hand.
+
+> **`scripts/run_automated_dr_drill.py --execute` deletes every volume in the stack** and restores PostgreSQL only. Run it on a disposable stack, never on one whose other stores you need.
+
 ### Audit Chain Integrity & V016 Immutability Verification
 
 Migration `V016_integrity_and_audit_immutability.sql` extends `V009_immutable_audit.sql` by revoking `UPDATE`, `TRUNCATE`, and `DELETE` on `mission_audit_reports`, `agent_action_events`, and `llm_usage_events` (emitting explicit `RAISE WARNING` if run under a role lacking privileges to apply `REVOKE`), hardening `prune_audit_tables()` with `SET search_path = public` and batched deletion, and adding a `NULLS NOT DISTINCT` unique guard on `knowledge_jobs`.

@@ -493,6 +493,33 @@ async def download_mission_artifact(
     return MissionBuildArtifactRecord(**record)
 
 
+async def _generated_output_with_code(
+    settings: Any, mission_id: str, metadata: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the mission's generated output, reading its code from the artifact if needed."""
+    raw = metadata.get("generated_output")
+    generated = dict(raw) if isinstance(raw, dict) else {}
+    if generated.get("code") or generated.get("generated_code"):
+        return generated
+    records = await asyncio.to_thread(list_artifacts_with_primary_text, settings, mission_id, 25)
+    record = next(
+        (
+            r
+            for r in records
+            if str(r.get("artifact_type") or "").strip().lower() == "generated_code"
+            and r.get("artifact_text")
+        ),
+        records[0] if records else None,
+    )
+    if record is None:
+        return generated
+    return {
+        **generated,
+        "code": str(record.get("artifact_text") or ""),
+        "filename": str(record.get("file_path") or "main.py"),
+    }
+
+
 @router.get("/missions/{mission_id}/export/patch", dependencies=[INTERNAL_AUTH_DEP])
 async def export_mission_patch(
     mission_id: str,
@@ -535,30 +562,7 @@ async def export_mission_patch(
             },
         )
     source_code = metadata.get("source_code") if isinstance(metadata.get("source_code"), str) else None
-    gen_raw = metadata.get("generated_output")
-    generated_output = dict(gen_raw) if isinstance(gen_raw, dict) else {}
-    if not generated_output.get("code"):
-        records = await asyncio.to_thread(
-            list_artifacts_with_primary_text,
-            app.state.settings,
-            mission_id,
-            25,
-        )
-        code_record = next(
-            (
-                r
-                for r in records
-                if str(r.get("artifact_type") or "").strip().lower() == "generated_code"
-                and r.get("artifact_text")
-            ),
-            records[0] if records else None,
-        )
-        if code_record:
-            generated_output = {
-                **generated_output,
-                "code": str(code_record.get("artifact_text") or ""),
-                "filename": str(code_record.get("file_path") or "main.py"),
-            }
+    generated_output = await _generated_output_with_code(app.state.settings, mission_id, metadata)
 
     patch_text = generate_unified_patch_bundle(
         mission_id=mission_id,
@@ -724,8 +728,7 @@ async def get_mission_workspace_diff(
     from ..deploy_exporter import generate_unified_patch_bundle
 
     source_code = metadata.get("source_code") if isinstance(metadata.get("source_code"), str) else None
-    gen_raw = metadata.get("generated_output")
-    generated_output = dict(gen_raw) if isinstance(gen_raw, dict) else {}
+    generated_output = await _generated_output_with_code(app.state.settings, mission_id, metadata)
     patch_text = (
         generate_unified_patch_bundle(
             mission_id=mission_id,
