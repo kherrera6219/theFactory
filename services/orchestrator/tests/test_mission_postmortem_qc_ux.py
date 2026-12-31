@@ -406,3 +406,58 @@ def test_find_missing_html_assets_detects_local_stylesheet_and_skips_external() 
         "src/main.ts": "console.log('ok');",
     }
     assert _find_missing_html_assets(files) == ["src/styles.css", "src/missing.ts"]
+
+
+def test_typescript_and_jsx_skip_node_syntax_check_in_artifact_smoke() -> None:
+    from orchestrator import rqca_agent
+
+    with patch.object(
+        rqca_agent, "_node_syntax_check", new=AsyncMock(side_effect=AssertionError("should not invoke"))
+    ):
+        smoke = asyncio.run(
+            rqca_agent._build_artifact_smoke_report(
+                code="export const x: number = 1;",
+                filename="main.ts",
+                language="typescript",
+                settings=SimpleNamespace(),
+            )
+        )
+    assert smoke["verdict"] == "SKIPPED"
+    assert smoke["passed"] is True
+    assert smoke["source"] == "skipped_transpiled_script"
+
+    direct = asyncio.run(
+        rqca_agent._node_syntax_check(
+            code="export const y: number = 2;",
+            filename="artifact.tsx",
+            settings=SimpleNamespace(node_bin="node"),
+        )
+    )
+    assert direct["verdict"] == "SKIPPED"
+    assert direct["passed"] is True
+    assert direct["execution_type"] == "node_check_skipped_transpiled"
+
+    fake_sandbox_report = {"verdict": "PASS", "passed": True, "exit_code": 0}
+    with (
+        patch.object(rqca_agent, "_check_docker_available", new=AsyncMock(return_value=True)),
+        patch.object(
+            rqca_agent, "_execute_in_sandbox", new=AsyncMock(return_value=dict(fake_sandbox_report))
+        ) as mock_exec,
+    ):
+        report = asyncio.run(
+            rqca_agent.run_runtime_qc(
+                mission_id="mission-ts-smoke",
+                generated_output={
+                    "filename": "main.ts",
+                    "generated_code": "export const answer: number = 42;\n",
+                    "language": "typescript",
+                },
+                testdata_manifest={},
+                integration_tests=None,
+                language="typescript",
+                settings=SimpleNamespace(docker_bin="docker"),
+            )
+        )
+    assert mock_exec.await_count == 1
+    assert report["verdict"] == "PASS"
+    assert report["artifact_smoke"]["verdict"] == "SKIPPED"
