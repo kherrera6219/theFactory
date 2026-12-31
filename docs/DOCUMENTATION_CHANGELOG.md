@@ -1,13 +1,26 @@
 # Documentation revision history
 
-Document version: 2026.12.30.2
-Last updated: 2026-12-30
+Document version: 2026.12.31.1
+Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.30.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.31.1 · Application 3.1.1
+
+Record the outcome of the v3.1.0 review findings
+
+- TF-01-005 · 1.4.0 · theFactory
+- TF-05-010 · 1.0.0 · Findings: 12-item review of v3.1.0
+- TF-06-001 · 1.1.0 · Mission Flow v2 - Internals Reference
+- TF-11-006 · 1.3.0 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-18-001 · 1.1.0 · Deployment, Backup & Disaster Recovery Playbook
+- TF-23-003 · 1.1.0 · Environment variable index
+- TF-25-002 · 1.4.0 · Current Handoff
+- TF-25-003 · 1.4.0 · Changelog
 
 ## 2026.12.30.2 · Application 3.1.1
 
