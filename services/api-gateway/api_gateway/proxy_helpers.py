@@ -33,6 +33,12 @@ _PENDING_PAGINATION_HEADERS: ContextVar[dict[str, str] | None] = ContextVar(
     default=None,
 )
 _LINK_ENTRY_RE = re.compile(r"<([^>]+)>([^,]*)")
+_SAFE_RATE_LIMIT_ID_RE = re.compile(r"[^A-Za-z0-9._:-]")
+
+
+def _normalize_rate_limit_identifier(identifier: str) -> str:
+    cleaned = _SAFE_RATE_LIMIT_ID_RE.sub("_", str(identifier or "unknown"))
+    return cleaned[:96] or "unknown"
 
 _STRUCTURED_ERROR_KEYS = frozenset(
     {"user_message", "error_code", "recovery_action", "message", "errors"}
@@ -89,8 +95,7 @@ class InMemorySlidingWindowLimiter:
         if len(self._buckets) >= self._max_keys or (ts - self._last_cleanup) >= window_seconds:
             self._prune(ts, cutoff)
 
-        digest = hashlib.sha256(identifier.encode("utf-8")).hexdigest()
-        key = f"{bucket}:{digest}"
+        key = f"{bucket}:{_normalize_rate_limit_identifier(identifier)}"
         timestamps = self._buckets.get(key)
         if timestamps is None:
             if len(self._buckets) >= self._max_keys:
@@ -428,8 +433,7 @@ async def check_rate_limit(
     gw = _gw()
     effective_limit = gw.API_RATE_LIMIT_PER_MINUTE if limit is None else limit
     window = int(gw.time.time() // gw.RATE_LIMIT_WINDOW_SECONDS)
-    identifier_hash = hashlib.sha256(identifier.encode("utf-8")).hexdigest()
-    key = f"{gw.RATE_LIMIT_KEY_PREFIX}:{bucket}:{identifier_hash}:{window}"
+    key = f"{gw.RATE_LIMIT_KEY_PREFIX}:{bucket}:{_normalize_rate_limit_identifier(identifier)}:{window}"
     ttl = gw.RATE_LIMIT_WINDOW_SECONDS + 5
     pipeline_fn = getattr(redis_client, "pipeline", None)
     if callable(pipeline_fn):

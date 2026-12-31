@@ -186,3 +186,42 @@ class TestSafeContextJsonRedact:
 
         assert result["mission_id"] == "m-cycle"
         assert result["self"] == "[REDACTED-CYCLE]"
+
+
+def test_pii_guard_mutation_boundaries() -> None:
+    import re
+
+    from shared_runtime import pii_guard
+
+    # _inside_any_span requires BOTH start and end containment
+    assert pii_guard._inside_any_span(5, 10, [(5, 10)]) is True
+    assert pii_guard._inside_any_span(5, 15, [(5, 10)]) is False
+    assert pii_guard._inside_any_span(1, 10, [(5, 10)]) is False
+
+    # _passes_luhn accepts valid 13-digit card, rejects 12-digit
+    assert pii_guard._passes_luhn("4000000000006") is True
+    assert pii_guard._passes_luhn("400000000000") is False
+
+    # _is_unix_timestamp_false_positive upper boundary 2_999_999_999
+    m_ts = re.search(r"\d+", "2999999999")
+    assert m_ts is not None
+    assert pii_guard._is_unix_timestamp_false_positive("2999999999", m_ts) is True
+    m_hi = re.search(r"\d+", "3000000000")
+    assert m_hi is not None
+    assert pii_guard._is_unix_timestamp_false_positive("3000000000", m_hi) is False
+
+    # _should_skip_match skips repo paths for API_KEY_B64 only
+    path_txt = "services/orchestrator/orchestrator/app.py:12"
+    m_path = re.search(r"services/orchestrator/orchestrator/app", path_txt)
+    assert m_path is not None
+    assert pii_guard._should_skip_match("API_KEY_B64", path_txt, m_path, []) is True
+    assert pii_guard._should_skip_match("EMAIL", path_txt, m_path, []) is False
+
+    # _walk_dict stops at depth <= 0 (even on a bare string) and scans at depth == 1
+    out_zero: list[tuple[str, str]] = []
+    pii_guard._walk_dict("user@example.com", "a", 0, out_zero)
+    assert out_zero == []
+    out_one: list[tuple[str, str]] = []
+    pii_guard._walk_dict("user@example.com", "a", 1, out_one)
+    assert out_one == [("a", "EMAIL")]
+

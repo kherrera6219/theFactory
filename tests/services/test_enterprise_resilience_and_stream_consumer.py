@@ -741,3 +741,32 @@ def test_protocol_bus_consumer_group_defaults_true_and_allows_opt_out(
     asyncio.run(_run_once())
 
     assert captured_flags == [True, False]
+
+
+def test_redis_stream_consumer_mutation_boundaries() -> None:
+    # 1) extract_stream_trace_carrier handles None and valid Mapping
+    assert rsc.extract_stream_trace_carrier(None) == {}
+    tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    carrier = rsc.extract_stream_trace_carrier({b"traceparent": tp.encode("utf-8")})
+    assert carrier.get("traceparent") == tp
+
+    # 2) _extract_claimed_entries keeps only valid 2-tuples with dict fields
+    claimed = rsc._extract_claimed_entries(
+        ["0-0", [("1-0", {"k": "v"}), ("only-one",), "bad", ("2-0", "not-dict")]]
+    )
+    assert claimed == [("1-0", {"k": "v"})]
+
+    # 3) _parse_xpending_delivery_count reads exact 4-element tuple
+    assert rsc._parse_xpending_delivery_count([("1-0", "consumer", 100, 4)]) == 4
+    assert rsc._parse_xpending_delivery_count([("1-0", "consumer", 100)]) == 1
+
+    # 4) _resolve_error_types resolves defaults when either tuple is empty
+    timeouts, responses = rsc._resolve_error_types((), ())
+    assert timeouts and responses
+    timeouts2, responses2 = rsc._resolve_error_types((ValueError,), ())
+    assert timeouts2 == (ValueError,)
+    assert responses2
+    timeouts3, responses3 = rsc._resolve_error_types((), (KeyError,))
+    assert timeouts3
+    assert responses3 == (KeyError,)
+

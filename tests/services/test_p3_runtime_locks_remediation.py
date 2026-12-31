@@ -637,3 +637,21 @@ def test_vm21_is_circuit_open_does_not_block_async_event_loop() -> None:
         release_get.set()
         llm_health.configure_circuit_breaker_redis(None)
         llm_health.reset_circuit_breakers()
+
+
+def test_worktree_rejects_unsafe_branch_names(tmp_path: Path) -> None:
+    from orchestrator import workspace_git_worktree as wt
+    from orchestrator.workspace_git import WorkspaceSecurityError
+
+    for bad_branch in ("-bad", "feature..escape"):
+        with pytest.raises(WorkspaceSecurityError):
+            wt.create_worktree_workspace(
+                object,
+                project_id="proj-1",
+                hub_dir=tmp_path / "hub.git",
+                base_commit="HEAD",
+                mission_id="m-bad",
+                ws_root=tmp_path / "ws",
+                branch_name=bad_branch,
+            )
+

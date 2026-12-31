@@ -89,14 +89,14 @@ def _is_source_file_path_match(text: str, match: re.Match[str]) -> bool:
 
 _CORRELATION_ID_PREFIX_RE = re.compile(
     r"""(?i)(?:(?:correlation|request|trace|span|error|mission)[_-]?id|"""
-    r"""(?:prev[_-]?)?(?:event[_-]?)?digest(?:[_-]?sha\d+)?|"""
-    r"""(?:content|file|artifact|bundle|commit|signature)[_-]?(?:hash|digest|sha\d*)|"""
+    r"""(?:prev[_-]?)?(?:event[_-]?)?digest(?:[_-]?sha\d{1,3})?|"""
+    r"""(?:content|file|artifact|bundle|commit|signature)[_-]?(?:hash|digest|sha\d{0,3})|"""
     r"""sha256|sha512|sha1|md5|checksum|etag|fingerprint|revision|commit)"""
-    r"""\w*\s*(?:['"]\s*)?[:=]\s*(?:['"]\s*)?$"""
+    r"""\w{0,24}\s{0,8}(?:['"]\s{0,4})?[:=]\s{0,8}(?:['"]\s{0,4})?$"""
 )
 _HASH_SCHEME_PREFIX_RE = re.compile(r"(?i)(?:sha256|sha512|sha1|md5):$")
 _TIMESTAMP_PREFIX_RE = re.compile(
-    r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s*(?:['"]\s*)?[:=]\s*(?:['"]\s*)?$"""
+    r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s{0,8}(?:['"]\s{0,4})?[:=]\s{0,8}(?:['"]\s{0,4})?$"""
 )
 
 

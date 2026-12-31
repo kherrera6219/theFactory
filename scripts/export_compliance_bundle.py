@@ -558,10 +558,15 @@ def _verify_controls_policy(
         elif chain_status in {"failed", "error"} or chain.get("valid") is False:
             errors.append(f"database audit chain verification failed (status={chain_status!r})")
     if strict_prod or bool(manifest.get("strict_prod")):
-        for key in ("production_audit", "secret_rotation", "helm_pss_validation", "openapi_contract"):
-            section = controls.get(key)
+        for control_name in (
+            "production_audit",
+            "secret_rotation",
+            "helm_pss_validation",
+            "openapi_contract",
+        ):
+            section = controls.get(control_name)
             if isinstance(section, dict) and section.get("ok") is not True:
-                errors.append(f"strict-prod control failed: {key}")
+                errors.append(f"strict-prod control failed: {control_name}")
     return errors
 
 

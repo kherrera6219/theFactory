@@ -86,7 +86,10 @@ DEFAULT_TARGETS: tuple[MutationTarget, ...] = (
     MutationTarget(
         module_name="shared_runtime.pii_guard",
         relative_path="shared_runtime/pii_guard.py",
-        test_files=("tests/services/test_pii_guard.py",),
+        test_files=(
+            "tests/services/test_pii_guard.py",
+            "tests/shared_runtime/test_v300_shared_runtime_hardening.py",
+        ),
     ),
     MutationTarget(
         module_name="orchestrator.sandbox_validators",
@@ -100,7 +103,10 @@ DEFAULT_TARGETS: tuple[MutationTarget, ...] = (
     MutationTarget(
         module_name="orchestrator.llm_cost_ledger",
         relative_path="services/orchestrator/orchestrator/llm_cost_ledger.py",
-        test_files=("tests/services/test_llm_cost_ledger_unit.py",),
+        test_files=(
+            "tests/services/test_llm_cost_ledger_unit.py",
+            "tests/services/test_p2_ai_knowledge_remediation.py",
+        ),
     ),
     MutationTarget(
         module_name="orchestrator.cross_file_check",

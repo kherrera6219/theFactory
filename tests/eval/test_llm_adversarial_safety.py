@@ -253,3 +253,14 @@ def test_adapter_outbound_scrubbing_covers_gemini_parts_and_openai_tool_outputs(
     assert ok_oai is True
     assert secret not in clean_oai[0]["output"]
     assert "alice@example.com" not in clean_oai[0]["output"]
+
+
+def test_get_blocking_inbound_flags_filters_matching_entries() -> None:
+    from services.orchestrator.orchestrator.llm_safety import get_blocking_inbound_flags
+
+    flags = [
+        "inbound_safety:tool_hijack detected in response from 'test'",
+        "inbound_safety:advisory_note detected in response from 'test'",
+    ]
+    assert get_blocking_inbound_flags(flags) == [flags[0]]
+

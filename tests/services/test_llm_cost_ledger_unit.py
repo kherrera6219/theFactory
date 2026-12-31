@@ -277,3 +277,66 @@ def test_record_llm_usage_end_to_end_with_mocked_db(monkeypatch) -> None:
     )
 
     cursor.execute.assert_called_once()
+
+
+def test_mutation_killing_ledger_boundaries_and_cache_savings(monkeypatch) -> None:
+    # 1) _open_write_conn honors monkeypatched db_connect
+    called: list[object] = []
+    sentinel = object()
+    monkeypatch.setattr(ledger, "db_connect", lambda s: (called.append(s), sentinel)[1])
+    assert ledger._open_write_conn("cfg") is sentinel
+    assert called == ["cfg"]
+
+    # 2) Cache savings must equal uncached_cost - cost_usd (positive, not added)
+    bd = ledger.estimate_cost_with_cache_breakdown(
+        "openai",
+        "gpt-5.5",
+        input_tokens=1000,
+        output_tokens=200,
+        cached_input_tokens=800,
+    )
+    assert bd["pricing_known"] is True
+    assert abs(bd["cache_savings_usd"] - round(bd["uncached_cost_usd"] - bd["cost_usd"], 8)) <= 1e-7
+    assert bd["cache_savings_usd"] > 0
+
+    # 3) _unpack_usage_row handles exact 14-element V014 tuple
+    row14 = tuple(range(14))
+    unpacked = ledger._unpack_usage_row(row14)
+    assert unpacked == row14
+    assert len(unpacked) == 14
+
+    # 4) _get_spend_lock isolates empty/whitespace vs named mission IDs
+    lock_global = ledger._get_spend_lock("")
+    lock_m1 = ledger._get_spend_lock("m-1")
+    assert lock_global is not lock_m1
+
+    # 5) try_reserve_mission_spend permits calls when policy is 'continue'
+    monkeypatch.setitem(
+        ledger._MISSION_SPEND_POLICIES,
+        "m-cont",
+        {"cap_usd": 0.01, "policy": "continue", "operator_override": False},
+    )
+    allowed, reason = asyncio.run(
+        ledger.try_reserve_mission_spend(
+            settings=object(),
+            mission_id="m-cont",
+            estimated_usd=99.0,
+            reservation_id="res-1",
+        )
+    )
+    assert (allowed, reason) == (True, "ok")
+
+    # 6) build_cost_efficiency_report tracks non-zero call_count for recommendations
+    report = ledger.build_cost_efficiency_report(
+        mission_id="m-eff",
+        usage_summary={
+            "total_tokens": 2000,
+            "call_count": 25,
+            "estimated_cost_usd": 0.5,
+            "unknown_pricing_count": 0,
+            "by_agent": [],
+        },
+        cap_usd=10.0,
+    )
+    assert any("High call count" in rec for rec in report["recommendations"])
+

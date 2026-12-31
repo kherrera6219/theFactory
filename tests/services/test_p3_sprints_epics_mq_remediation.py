@@ -674,3 +674,44 @@ def test_confirm_mission_local_branch_push_route_strict_body_and_abac(
     )
     assert r_denied.status_code == 403
 
+
+def test_merge_queue_mutation_boundaries(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from orchestrator import merge_queue
+
+    # 1) Missing baseline triggers load_workspace_baseline fallback
+    called_load: list[Any] = []
+    monkeypatch.setattr(
+        merge_queue,
+        "load_workspace_baseline",
+        lambda ws: (called_load.append(ws), {"tests": []})[1],
+    )
+    pres = asyncio.run(
+        merge_queue._evaluate_mq_preservation(
+            mq_ws="ws-mq",  # type: ignore[arg-type]
+            source_ws="ws-dummy",  # type: ignore[arg-type]
+            meta={},
+            settings=SimpleNamespace(),  # type: ignore[arg-type]
+            preservation_runner=lambda *_a, **_k: {"verdict": "PRESERVED"},
+        )
+    )
+    assert called_load == ["ws-dummy"]
+    assert pres["verdict"] == "PRESERVED"
+
+    # 2) Stale behavioural_report artifact_digest triggers stale_rebased_oracle block
+    passed, val_res, _sec = merge_queue._evaluate_mq_validator_and_security(
+        mission_id="m-mq-stale",
+        bundle={"files": [], "generated_code": ""},
+        meta={
+            "runtime_qc_report": {"verdict": "PASS", "artifact_digest": "sha256:new"},
+            "behavioural_report": {"status": "passed", "artifact_digest": "sha256:old"},
+        },
+        pres_res={"verdict": "PRESERVED"},
+        rqca_res=None,
+        rebased_digest="sha256:new",
+        settings=SimpleNamespace(requirement_validation_enforcement_enabled=True),  # type: ignore[arg-type]
+        rebased_needed=True,
+    )
+    assert passed is False
+    assert val_res["reason"] == "stale_rebased_oracle"
+
+
