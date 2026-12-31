@@ -55,6 +55,8 @@ class ApplyReviewCommentsRequest(BaseModel):
     hunk_reverts: list[HunkRevertSpec] = Field(default_factory=list, max_length=50)
     comments: list[InlineReviewCommentPayload] = Field(default_factory=list, max_length=30)
     max_repair_attempts: int = Field(default=2, ge=1, le=3)
+    # Operator provider keys, used in memory for this request only. Never persisted.
+    vault: dict[str, Any] | None = Field(default=None, repr=False)
 
 
 @router.post("/missions/{mission_id}/apply-review-comments")
@@ -94,6 +96,7 @@ async def apply_mission_review_comments(
             comments=[c.model_dump() for c in payload.comments],
             max_repair_attempts=payload.max_repair_attempts,
             operator_id=str(auth.operator_id or "operator"),
+            vault=payload.vault,
         )
     except RevisionConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

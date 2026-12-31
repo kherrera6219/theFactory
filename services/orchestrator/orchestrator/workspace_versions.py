@@ -414,7 +414,9 @@ def _maybe_create_workspace_for_output(
     return ws
 
 
-def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
+def _extract_structured_output_files(
+    raw_files: Any, *, keep_empty: bool = False
+) -> dict[str, str | bytes]:
     files_to_write: dict[str, str | bytes] = {}
     if not isinstance(raw_files, list):
         return files_to_write
@@ -423,6 +425,8 @@ def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
             continue
         raw_path = str(item.get("path") or item.get("filename") or "").strip()
         raw_content = item.get("content") or item.get("code") or item.get("generated_code")
+        if keep_empty and not raw_content and item.get("content") == "":
+            raw_content = ""
         if not raw_path or raw_content is None:
             continue
         try:
@@ -525,8 +529,14 @@ def sync_generated_output_to_workspace(
     *,
     commit_message: str | None = None,
     settings: Any = None,
+    exact_files: bool = False,
+    removed_paths: list[str] | None = None,
 ) -> Any | None:
-    """Write specialist generated/repaired files into the mission workspace and commit."""
+    """Write specialist generated/repaired files into the mission workspace and commit.
+
+    ``exact_files`` also writes files whose ``content`` is deliberately empty, and
+    ``removed_paths`` are deleted in the same commit.
+    """
     if not isinstance(generated_output, dict):
         return None
     ws_mod = _ws()
@@ -547,8 +557,18 @@ def sync_generated_output_to_workspace(
     files_to_write = _collect_output_files_to_write(
         generated_output, baseline_files, tracked_placeholders
     )
+    if exact_files:
+        files_to_write.update(
+            _extract_structured_output_files(generated_output.get("files"), keep_empty=True)
+        )
     if not files_to_write:
         return ws
+    if removed_paths:
+        # Staged here and committed with the write below.
+        clean_removed = [validate_workspace_rel_path(p) for p in removed_paths]
+        ws_mod._run_git(
+            ws.workspace_dir, ["rm", "-f", "--ignore-unmatch", "--", *clean_removed]
+        )
 
     # Purge ONLY non-baseline root-level synthetic placeholders (e.g. ``generated.typescript``)
     # that were created by theFactory — NEVER delete imported customer baseline files.

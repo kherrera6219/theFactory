@@ -6,6 +6,19 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Fixed
+- **CTO inline review and push gate (review findings H2-H8):**
+  - A revision that fails runtime QC, regresses existing behaviour or trips a blocking gate no longer replaces the code of a COMPLETE mission.
+  - A revision that changes nothing is rejected with a reason instead of being reported as applied.
+  - Reverting a file the mission added now deletes it, and empty files survive a revision.
+  - Reviewing a blocked mission no longer hides its completion block.
+  - Review model calls now run under the mission's spend cap, provider keys and data classification.
+  - Equivalence is rechecked for the revised code, and a branch push requires that report.
+  - Browser, proxy and gateway timeouts are raised to 290, 280 and 270 seconds. A second review is refused while one is running, and retrying after a timeout does not start a second revision.
+
+### Security
+- The orchestrator's `apply-review-comments` route accepts an optional `vault` field, filled in by the Mission Control proxy and never stored. Validation errors now redact any `vault` value.
+
 ## [3.1.1] - 2026-12-30
 
 ### Added

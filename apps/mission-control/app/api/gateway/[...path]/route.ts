@@ -27,6 +27,9 @@ const gatewayBase = (process.env.MISSION_API_BASE_URL ?? DEFAULT_GATEWAY_BASE).t
 // orchestrator-level auth rather than a user-facing operator key.
 const INTERNAL_SERVICE_API_KEY = (process.env.INTERNAL_SERVICE_API_KEY ?? "").trim();
 
+// Above the gateway's 270 s review limit, below the browser's 290 s.
+const REVIEW_PROXY_TIMEOUT_MS = 280_000;
+
 const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const SSE_LEAF_SEGMENTS = new Set(["state-events", "stream", "events", "sse"]);
 const STRIPPED_RESPONSE_HEADERS = [
@@ -126,6 +129,16 @@ function isKnownSseStreamPath(segments: string[]): boolean {
     return true;
   }
   return SSE_LEAF_SEGMENTS.has(segments[segments.length - 1]);
+}
+
+/** ``v1/missions/{id}/apply-review-comments``: runs a model call plus re-verification. */
+function isReviewBatchPath(segments: string[]): boolean {
+  return (
+    segments.length === 4 &&
+    segments[0] === "v1" &&
+    segments[1] === "missions" &&
+    segments[3] === "apply-review-comments"
+  );
 }
 
 function isRoleAllowed(
@@ -280,6 +293,22 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     }
   }
 
+  // Completed missions no longer hold the operator's provider keys, so a review sends
+  // them again. Any caller-supplied value is overwritten.
+  if (method === "POST" && isReviewBatchPath(normalizedPath) && body) {
+    try {
+      const parsed: unknown = JSON.parse(new TextDecoder("utf-8").decode(body));
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return Response.json({ detail: "Invalid JSON review payload." }, { status: 400 });
+      }
+      const payload = { ...parsed, vault: await getMissionVaultContext() };
+      requestBody = new TextEncoder().encode(JSON.stringify(payload)).buffer;
+    } catch (err) {
+      console.error("Failed to prepare review request in proxy route:", err);
+      return Response.json({ detail: "Invalid JSON review payload." }, { status: 400 });
+    }
+  }
+
   let resolvedUrl: string;
   try {
     resolvedUrl = targetUrl(normalizedPath, request.url);
@@ -292,7 +321,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
 
   const isSseStream = isKnownSseStreamPath(normalizedPath);
   const proxyTimeoutMs = Math.max(
-    1_000,
+    isReviewBatchPath(normalizedPath) ? REVIEW_PROXY_TIMEOUT_MS : 1_000,
     Number(process.env.GATEWAY_PROXY_TIMEOUT_MS ?? 120_000) || 120_000,
   );
   const buildUpstreamSignal = (): AbortSignal | undefined => {

@@ -271,6 +271,7 @@ jobs:
             --module-threshold services/orchestrator/orchestrator/epic_contracts.py=80 \
             --module-threshold services/orchestrator/orchestrator/epic_orchestrator.py=80 \
             --module-threshold services/orchestrator/orchestrator/cto_review_repair.py=80 \
+            --module-threshold services/orchestrator/orchestrator/cto_review_hunks.py=80 \
             --module-threshold services/orchestrator/orchestrator/deepwiki_atlas.py=80 \
             --module-threshold services/orchestrator/orchestrator/pod_e_business_atlas.py=80 \
             --module-threshold services/orchestrator/orchestrator/repo_rules_ingestor.py=80 \

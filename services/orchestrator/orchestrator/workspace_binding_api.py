@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from . import storage_projects, storage_sprints
 from .aim_generator import generate_workspace_aim
 from .audit_events import record_audit_event
+from .equivalence_verifier import mission_requires_equivalence
 from .indexer_delta_sync import index_workspace_delta
 from .mission_attention import is_completion_blocked
 from .models import MissionState
@@ -81,7 +82,15 @@ def _assert_mission_verified_for_push(mission: Any, metadata: dict[str, Any]) ->
             status_code=409,
             detail="Security compliance report is missing for this revision; branch push refused.",
         )
+    if mission_requires_equivalence(metadata) and not isinstance(
+        metadata.get("equivalence_report"), dict
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Equivalence report is missing for this revision; branch push refused.",
+        )
     for gate_key, label in (
+        ("equivalence_report", "Equivalence"),
         ("security_compliance_report", "Security compliance"),
         ("requirement_validation_report", "Requirement validation"),
     ):

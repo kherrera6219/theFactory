@@ -14,7 +14,10 @@ import copy
 import logging
 import uuid
 from collections import OrderedDict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from shared_runtime.pii_guard import redact_pii
@@ -22,6 +25,8 @@ from shared_runtime.pii_guard import redact_pii
 from . import build_artifacts as build_artifact_support
 from . import storage, storage_epics
 from .audit_events import record_audit_event
+from .cto_review_hunks import apply_hunk_reverts_to_text, build_diff_hunks
+from .equivalence_verifier import build_equivalence_report, mission_requires_equivalence
 from .expanded_roles import compute_artifact_digest, run_independent_requirement_validation
 from .file_tree import (
     detect_truncated_source,
@@ -29,16 +34,36 @@ from .file_tree import (
     sanitize_rel_path,
     serialize_file_tree,
 )
+from .lifecycle_ownership import publish_terminal_mission_marker
+from .llm_cost_ledger import get_mission_spend_cap_block
+from .llm_delegation import config as llm_config
 from .llm_safety import check_outbound_prompt, sanitize_outbound_prompt
+from .mission_attention import COMPLETION_BLOCKED_EVENT, is_completion_blocked
 from .mission_flow import append_chain_event, resolve_specialist_agent_id, with_chain_defaults
-from .mission_flow_v2.build_merge_helpers import _ensure_verified_build_artifact
+from .mission_flow_v2.base import _data_classification_scope, _resolve_data_classification
+from .mission_flow_v2.build_merge_helpers import (
+    _contained_delivery_path,
+    _ensure_verified_build_artifact,
+)
+from .mission_flow_v2.phases_delivery import _evaluate_behavioural_equivalence_report
 from .mission_flow_v2.phases_runtime import _evaluate_workspace_preservation
+from .mission_flow_v2.runtime_qc_helpers import _register_runtime_spend_policy
+from .mission_vault import load_vault
 from .models import MissionState
 from .rqca_agent import RQCA_HARNESS_VERSION, run_runtime_qc
 from .rqca_repair import _prioritize_repair_files, merge_repaired_files, summarize_bundle_symbols
 from .security_compliance import build_security_compliance_report
 from .tools_types import wrap_untrusted_content
 from .workspace import _run_git, sync_generated_output_to_workspace, workspace_from_mission_metadata
+
+__all__ = [
+    "RevisionConflictError",
+    "ReviewNotAppliedError",
+    "apply_cto_review_batch",
+    "apply_hunk_reverts_to_text",
+    "build_diff_hunks",
+    "compute_mission_revision_fingerprint",
+]
 
 LOGGER = logging.getLogger(__name__)
 _MAX_REVIEW_LOCKS = 256
@@ -83,6 +108,46 @@ class RevisionConflictError(ValueError):
     """Raised when a CTO review batch targets a stale revisionFingerprint."""
 
 
+class ReviewNotAppliedError(ValueError):
+    """Raised when a review batch left the delivered revision unchanged."""
+
+
+_REVIEW_APPLIED_EVENT = "MISSION_CTO_REVIEW_APPLIED"
+_FAILED_QC_VERDICTS = frozenset({"FAIL", "FAILED", "BLOCKED", "ERROR", "TIMEOUT"})
+
+
+@asynccontextmanager
+async def _review_llm_scope(
+    app: Any, settings: Any, mission: Any, vault: dict[str, Any] | None
+) -> AsyncIterator[None]:
+    """Give review LLM calls the mission's identity, spend cap, vault and data tier.
+
+    Completion marks a mission terminal, which aborts its LLM calls and drops its
+    spend policy, so a COMPLETE mission is reopened here and closed again on exit.
+    """
+    mission_id = mission.mission_id
+    metadata = mission.metadata if isinstance(mission.metadata, dict) else {}
+    redis_client = getattr(getattr(app, "state", None), "redis", None)
+    supplied = {k: v for k, v in (vault or {}).items() if isinstance(v, str) and v}
+    secrets = {**await load_vault(redis_client, mission_id), **supplied}
+    mission_token = llm_config.current_mission_id.set(mission_id)
+    settings_token = llm_config.current_settings.set(settings)
+    vault_token = llm_config.current_vault_secrets.set(secrets)
+    is_complete = mission.state == MissionState.complete
+    try:
+        if is_complete:
+            llm_config.clear_mission_terminal(mission_id)
+        _register_runtime_spend_policy(mission_id, metadata)
+        with _data_classification_scope(_resolve_data_classification(mission, metadata)):
+            yield
+    finally:
+        llm_config.current_vault_secrets.reset(vault_token)
+        llm_config.current_settings.reset(settings_token)
+        llm_config.current_mission_id.reset(mission_token)
+        if is_complete:
+            await publish_terminal_mission_marker(redis_client, mission_id)
+
+
 def _fnv_fallback_digest(text: str) -> str:
     h1 = 0x811C9DC5
     h2 = 0x811C9DC5
@@ -108,133 +173,6 @@ def compute_mission_revision_fingerprint(
     else:
         digest = _fnv_fallback_digest(str(artifact.get("artifact_text") or ""))
     return f"{mission_id}:{art_id}:{art_type}:{digest}"
-
-
-def _linear_fallback_diff(old_lines: list[str], new_lines: list[str]) -> list[dict[str, Any]]:
-    m, n = len(old_lines), len(new_lines)
-    out: list[dict[str, Any]] = []
-    for idx in range(max(m, n)):
-        a = old_lines[idx] if idx < m else None
-        b = new_lines[idx] if idx < n else None
-        if a == b and a is not None:
-            out.append({"type": "same", "line": a, "old": idx + 1, "new": idx + 1})
-        else:
-            if a is not None:
-                out.append({"type": "del", "line": a, "old": idx + 1})
-            if b is not None:
-                out.append({"type": "add", "line": b, "new": idx + 1})
-    return out
-
-
-def _build_lcs_table(old_lines: list[str], new_lines: list[str]) -> list[list[int]]:
-    m, n = len(old_lines), len(new_lines)
-    dp = [[0] * (n + 1) for _ in range(m + 1)]
-    for i in range(m - 1, -1, -1):
-        for j in range(n - 1, -1, -1):
-            if old_lines[i] == new_lines[j]:
-                dp[i][j] = 1 + dp[i + 1][j + 1]
-            else:
-                dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
-    return dp
-
-
-def _compute_lcs_diff_lines(before_text: str, after_text: str) -> list[dict[str, Any]]:
-    old_lines = before_text.replace("\r\n", "\n").split("\n") if before_text else []
-    new_lines = after_text.replace("\r\n", "\n").split("\n") if after_text else []
-    m, n = len(old_lines), len(new_lines)
-    if m + n > 1400:
-        return _linear_fallback_diff(old_lines, new_lines)
-
-    dp = _build_lcs_table(old_lines, new_lines)
-    diff: list[dict[str, Any]] = []
-    i = j = 0
-    while i < m and j < n:
-        if old_lines[i] == new_lines[j]:
-            diff.append({"type": "same", "line": old_lines[i], "old": i + 1, "new": j + 1})
-            i += 1
-            j += 1
-        elif dp[i + 1][j] >= dp[i][j + 1]:
-            diff.append({"type": "del", "line": old_lines[i], "old": i + 1})
-            i += 1
-        else:
-            diff.append({"type": "add", "line": new_lines[j], "new": j + 1})
-            j += 1
-    while i < m:
-        diff.append({"type": "del", "line": old_lines[i], "old": i + 1})
-        i += 1
-    while j < n:
-        diff.append({"type": "add", "line": new_lines[j], "new": j + 1})
-        j += 1
-    return diff
-
-
-def build_diff_hunks(
-    before_text: str,
-    after_text: str,
-    *,
-    context_lines: int = 3,
-) -> list[dict[str, Any]]:
-    """Group line diffs into deterministic PR hunks matching ``app/lib/diff-hunks.ts``."""
-    entries = _compute_lcs_diff_lines(before_text, after_text)
-    change_indices = [idx for idx, e in enumerate(entries) if e["type"] != "same"]
-    if not change_indices:
-        return []
-
-    ranges: list[tuple[int, int]] = []
-    for idx in change_indices:
-        start = max(0, idx - context_lines)
-        end = min(len(entries) - 1, idx + context_lines)
-        if ranges and start <= ranges[-1][1] + 1:
-            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
-        else:
-            ranges.append((start, end))
-
-    hunks: list[dict[str, Any]] = []
-    for h_idx, (start, end) in enumerate(ranges, start=1):
-        slice_entries = entries[start : end + 1]
-        old_nums = [int(e["old"]) for e in slice_entries if "old" in e]
-        new_nums = [int(e["new"]) for e in slice_entries if "new" in e]
-        hunks.append(
-            {
-                "hunk_id": f"hunk-{h_idx}",
-                "entry_start": start,
-                "entry_end": end,
-                "old_start": old_nums[0] if old_nums else 1,
-                "old_lines": len(old_nums),
-                "new_start": new_nums[0] if new_nums else 1,
-                "new_lines": len(new_nums),
-                "lines": slice_entries,
-            }
-        )
-    return hunks
-
-
-def apply_hunk_reverts_to_text(
-    before_text: str,
-    after_text: str,
-    revert_hunk_ids: set[str],
-    *,
-    context_lines: int = 3,
-) -> str:
-    """Deterministically revert selected hunk IDs back to *before_text* (0 LLM tokens)."""
-    if not revert_hunk_ids:
-        return after_text
-    entries = _compute_lcs_diff_lines(before_text, after_text)
-    hunks = build_diff_hunks(before_text, after_text, context_lines=context_lines)
-    reverted_indices: set[int] = set()
-    for hunk in hunks:
-        if str(hunk["hunk_id"]) in revert_hunk_ids:
-            reverted_indices.update(range(int(hunk["entry_start"]), int(hunk["entry_end"]) + 1))
-
-    if not reverted_indices:
-        return after_text
-
-    rebuilt: list[str] = []
-    for idx, entry in enumerate(entries):
-        keep_types = {"same", "del"} if idx in reverted_indices else {"same", "add"}
-        if entry["type"] in keep_types:
-            rebuilt.append(str(entry["line"]))
-    return "\n".join(rebuilt)
 
 
 def _format_single_comment_block(idx: int, item: dict[str, Any], fpath: str) -> str:
@@ -339,7 +277,7 @@ def _read_workspace_files_and_baselines(
         try:
             baselines[p] = ws.read_file(p, revision=ws.base_commit)
         except FileNotFoundError:
-            baselines.setdefault(p, "")
+            continue  # Added by the mission: reverting it in full deletes it.
     return ws_files
 
 
@@ -390,7 +328,7 @@ async def _invoke_specialist_review_repair(
 
     prompt_directives, target_files, tester_files = _format_review_directives_for_prompt(comments)
     if not target_files:
-        return current_files
+        raise ReviewNotAppliedError("No review comment names a valid file, so nothing was changed.")
 
     specialist_id = str(
         metadata.get("assigned_specialist_agent_id")
@@ -428,16 +366,35 @@ async def _invoke_specialist_review_repair(
     )
     rep_text = str((reply or {}).get("generated_code") or "") if isinstance(reply, dict) else ""
     if not rep_text.strip():
-        return current_files
+        capped = get_mission_spend_cap_block(mission.mission_id) is not None
+        raise ReviewNotAppliedError(
+            "The mission spend cap blocked this revision, so nothing was changed."
+            if capped
+            else "The specialist model returned no revision, so nothing was changed."
+        )
     fallback_path = target_files[0] if len(target_files) == 1 else None
-    return _merge_cto_repair_bundle(current_files, rep_text, tester_files, fallback_path)
+    merged = _merge_cto_repair_bundle(current_files, rep_text, tester_files, fallback_path)
+    return _keep_untouched_files(current_files, merged)
+
+
+def _keep_untouched_files(
+    before: list[dict[str, str]], merged: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """Undo the bundle round trip (trailing whitespace, dropped files) where nothing changed."""
+    merged_by_path = {sanitize_rel_path(f["path"]): f for f in merged}
+    kept: list[dict[str, str]] = []
+    for entry in before:
+        after = merged_by_path.pop(sanitize_rel_path(entry["path"]), None)
+        unchanged = after is None or after["content"].rstrip() == entry["content"].rstrip()
+        kept.append(entry if unchanged or after is None else after)
+    return [*kept, *merged_by_path.values()]
 
 
 def _apply_file_hunk_reverts(
     files_list: list[dict[str, str]],
     baselines: dict[str, str],
     hunk_reverts: list[dict[str, Any]] | None,
-) -> tuple[list[dict[str, str]], int]:
+) -> tuple[list[dict[str, str]], int, set[str]]:
     reverts_by_file: dict[str, set[str]] = {}
     for rev in hunk_reverts or []:
         if isinstance(rev, dict) and rev.get("file_path") and rev.get("hunk_id"):
@@ -445,20 +402,69 @@ def _apply_file_hunk_reverts(
                 str(rev["hunk_id"])
             )
     updated_files: list[dict[str, str]] = []
+    removed_paths: set[str] = set()
     for entry in files_list:
         norm_p = sanitize_rel_path(entry["path"])
         if norm_p in reverts_by_file:
             reverted_txt = apply_hunk_reverts_to_text(
                 baselines.get(norm_p, ""), entry["content"], reverts_by_file[norm_p]
             )
+            if not reverted_txt and norm_p not in baselines:
+                removed_paths.add(norm_p)
+                continue
             updated_files.append({"path": norm_p, "content": reverted_txt})
         else:
             updated_files.append(entry)
-    return updated_files, sum(len(v) for v in reverts_by_file.values())
+    return updated_files, sum(len(v) for v in reverts_by_file.values()), removed_paths
+
+
+async def _rebuild_equivalence_report(
+    *, mission: Any, metadata: dict[str, Any], settings: Any
+) -> None:
+    """Recheck equivalence for the revised code, as the completion gate does."""
+    if not mission_requires_equivalence(metadata):
+        return
+    artifact = build_artifact_support.build_generated_output_artifact(
+        mission_id=mission.mission_id,
+        requested_target_language=mission.requested_target_language,
+        metadata=metadata,
+    )
+    report = build_equivalence_report(
+        mission_id=mission.mission_id,
+        requested_target_language=mission.requested_target_language,
+        metadata=metadata,
+        build_artifacts=[artifact],
+        enforcement_enabled=bool(
+            getattr(settings, "mission_equivalence_enforcement_enabled", False)
+        ),
+    )
+    metadata["equivalence_report"] = await _evaluate_behavioural_equivalence_report(
+        mission=mission, metadata=metadata, settings=settings, report=report
+    )
+
+
+def _revision_rejection_reason(qc_verdict: str, metadata: dict[str, Any]) -> str | None:
+    """Explain why a revision may not replace delivered code, or None when it may."""
+    if qc_verdict in _FAILED_QC_VERDICTS:
+        return f"Runtime QC returned {qc_verdict}"
+    qc_report = metadata.get("runtime_qc_report")
+    preservation = qc_report.get("preservation_report") if isinstance(qc_report, dict) else None
+    if isinstance(preservation, dict) and preservation.get("verdict") == "REGRESSED":
+        return "Existing behaviour regressed"
+    for key, label in (
+        ("equivalence_report", "Equivalence"),
+        ("security_compliance_report", "Security compliance"),
+        ("requirement_validation_report", "Requirement validation"),
+    ):
+        gate = metadata.get(key)
+        if isinstance(gate, dict) and gate.get("blocking") is True:
+            return f"{label} verification is blocking"
+    return None
 
 
 async def _run_post_review_verification(
     *,
+    mission: Any,
     mission_id: str,
     metadata: dict[str, Any],
     new_gen: dict[str, Any],
@@ -509,6 +515,7 @@ async def _run_post_review_verification(
         build_tier=str(metadata.get("build_tier") or "full_v1"),
     )
     metadata["requirement_validation_report"] = val_report
+    await _rebuild_equivalence_report(mission=mission, metadata=metadata, settings=settings)
     # The push gate needs a scan of the revised code, not of the one it replaced.
     metadata["security_compliance_report"] = build_security_compliance_report(
         mission_id=mission_id,
@@ -534,6 +541,7 @@ async def _persist_review_batch_safe(
     report: dict[str, Any],
     operator_id: str,
     batch_id: str,
+    status: str | None = None,
 ) -> None:
     try:
         await asyncio.to_thread(
@@ -544,7 +552,7 @@ async def _persist_review_batch_safe(
             new_revision_fingerprint=new_fp,
             old_artifact_digest=old_digest,
             new_artifact_digest=new_digest,
-            status="applied" if qc_verdict in {"PASS", "SKIPPED"} else "blocked",
+            status=status or ("applied" if qc_verdict in {"PASS", "SKIPPED"} else "blocked"),
             hunk_reverts=list(hunk_reverts or []),
             comments=comments,
             result=report,
@@ -571,6 +579,19 @@ def _rollback_workspace_head(ws: Any, prev_head: str | None) -> None:
         LOGGER.warning("failed rolling back workspace %s to %s: %s", ws.workspace_id, prev_head, exc)
 
 
+def _remove_delivered_files(settings: Any, mission_id: str, removed_paths: set[str]) -> None:
+    """Drop reverted files from the delivery folder, which the exporter only adds to."""
+    raw_dir = getattr(settings, "delivery_dir", None)
+    if not removed_paths or not isinstance(raw_dir, (str, Path)) or not str(raw_dir).strip():
+        return
+    mission_dir = Path(raw_dir) / Path(mission_id).name
+    for rel_path in sorted(removed_paths):
+        try:
+            _contained_delivery_path(mission_dir, rel_path).unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            LOGGER.warning("could not remove reverted file from delivery: %s", exc)
+
+
 async def apply_cto_review_batch(
     *,
     app: Any,
@@ -581,32 +602,57 @@ async def apply_cto_review_batch(
     comments: list[dict[str, Any]] | None = None,
     max_repair_attempts: int = 2,
     operator_id: str = "operator",
+    vault: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply hunk reverts + inline ``@specialist`` comments, rotate digests, and re-verify QC."""
     del max_repair_attempts
     review_lock = _get_mission_review_lock(mission_id)
+    if review_lock.locked():
+        # Queueing a retry would pay for the same revision again if this one is rejected.
+        raise RevisionConflictError("A review is already running for this mission.")
     async with review_lock:
-        return await _apply_cto_review_batch_locked(
-            app=app,
-            settings=settings,
-            mission_id=mission_id,
-            base_revision_fingerprint=base_revision_fingerprint,
-            hunk_reverts=hunk_reverts,
-            comments=comments,
-            operator_id=operator_id,
+        mission, primary_art = await _load_reviewable_mission(
+            settings, mission_id, base_revision_fingerprint
         )
+        clean_comments = [
+            c
+            for c in (comments or [])
+            if isinstance(c, dict) and str(c.get("instruction") or "").strip()
+        ]
+        async with _review_llm_scope(app, settings, mission, vault):
+            try:
+                return await _apply_review_revision(
+                    app=app,
+                    settings=settings,
+                    mission=mission,
+                    primary_art=primary_art,
+                    base_fp=str(base_revision_fingerprint).strip(),
+                    hunk_reverts=hunk_reverts,
+                    comments=clean_comments,
+                    operator_id=operator_id,
+                )
+            except ReviewNotAppliedError as exc:
+                await _persist_review_batch_safe(
+                    settings=settings,
+                    mission_id=mission_id,
+                    base_fp=str(base_revision_fingerprint).strip(),
+                    new_fp=str(base_revision_fingerprint).strip(),
+                    old_digest=str((primary_art or {}).get("digest_sha256") or ""),
+                    new_digest="",
+                    qc_verdict="SKIPPED",
+                    hunk_reverts=hunk_reverts,
+                    comments=clean_comments,
+                    report={"applied": False, "detail": str(exc)},
+                    operator_id=operator_id,
+                    batch_id=f"revbatch-{uuid.uuid4().hex[:12]}",
+                    status="failed",
+                )
+                raise
 
 
-async def _apply_cto_review_batch_locked(
-    *,
-    app: Any,
-    settings: Any,
-    mission_id: str,
-    base_revision_fingerprint: str,
-    hunk_reverts: list[dict[str, Any]] | None,
-    comments: list[dict[str, Any]] | None,
-    operator_id: str,
-) -> dict[str, Any]:
+async def _load_reviewable_mission(
+    settings: Any, mission_id: str, base_revision_fingerprint: str
+) -> tuple[Any, dict[str, Any] | None]:
     mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
     if mission is None:
         raise KeyError(f"Mission {mission_id!r} not found")
@@ -623,36 +669,153 @@ async def _apply_cto_review_batch_locked(
         raise RevisionConflictError(
             f"Stale revisionFingerprint {base_revision_fingerprint!r} != current {live_fp!r}"
         )
+    return mission, primary_art
 
+
+async def _revise_files(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    primary_art: dict[str, Any] | None,
+    hunk_reverts: list[dict[str, Any]] | None,
+    comments: list[dict[str, Any]],
+    target_lang: str,
+    settings: Any,
+) -> tuple[list[dict[str, str]], int, set[str]]:
+    """Return the revised files, or raise when the batch would change nothing."""
+    files_list, baselines = await asyncio.to_thread(
+        _extract_current_files_and_baselines, mission, metadata, primary_art, settings
+    )
+    reverted, revert_count, removed = _apply_file_hunk_reverts(files_list, baselines, hunk_reverts)
+    if hunk_reverts and reverted == files_list:
+        raise ReviewNotAppliedError("None of the selected changes could be reverted.")
+    updated = reverted
+    if comments:
+        updated = await _invoke_specialist_review_repair(
+            mission=mission,
+            metadata=metadata,
+            current_files=reverted,
+            comments=comments,
+            target_language=target_lang,
+        )
+        if updated == reverted:
+            raise ReviewNotAppliedError(
+                "The specialist model made no change for these comments, so nothing was changed."
+            )
+    if not updated:
+        raise ReviewNotAppliedError("This batch would remove every file, so nothing was changed.")
+    return updated, revert_count, removed - {sanitize_rel_path(f["path"]) for f in updated}
+
+
+async def _commit_and_verify(
+    *,
+    mission: Any,
+    metadata: dict[str, Any],
+    new_gen: dict[str, Any],
+    new_digest: str,
+    target_lang: str,
+    removed_paths: set[str],
+    settings: Any,
+) -> tuple[str, dict[str, Any]]:
+    """Commit and re-verify the revision; restore the workspace unless it may be kept."""
+    mission_id = mission.mission_id
+    ws_before = await asyncio.to_thread(
+        workspace_from_mission_metadata, metadata, settings=settings
+    )
+    prev_head = await asyncio.to_thread(ws_before.current_head) if ws_before is not None else None
+    try:
+        await asyncio.to_thread(
+            sync_generated_output_to_workspace,
+            mission_id,
+            metadata,
+            new_gen,
+            commit_message=f"mission {mission_id}: cto inline review revision",
+            settings=settings,
+            exact_files=True,
+            removed_paths=sorted(removed_paths),
+        )
+        qc_verdict, val_report = await _run_post_review_verification(
+            mission=mission,
+            mission_id=mission_id,
+            metadata=metadata,
+            new_gen=new_gen,
+            new_digest=new_digest,
+            target_lang=target_lang,
+            settings=settings,
+        )
+        # A parked mission is still being repaired, so it keeps the attempt and stays blocked.
+        reason = _revision_rejection_reason(qc_verdict, metadata)
+        if reason and mission.state == MissionState.complete:
+            raise ReviewNotAppliedError(
+                f"{reason}, so the revision was discarded and the delivered code is unchanged."
+            )
+    except BaseException:
+        await asyncio.to_thread(_rollback_workspace_head, ws_before, prev_head)
+        raise
+    return qc_verdict, val_report
+
+
+def _record_review_event(
+    metadata: dict[str, Any], *, state: MissionState, agent_id: str, details: dict[str, Any]
+) -> None:
+    """Record the review without hiding a completion block that still needs resolving."""
+    was_blocked = is_completion_blocked(state, metadata) or (
+        state == MissionState.verified
+        and bool(metadata.get("completion_blocked"))
+        and metadata.get("last_chain_event_type") == _REVIEW_APPLIED_EVENT
+    )
+    append_chain_event(
+        metadata, event_type=_REVIEW_APPLIED_EVENT, agent_id=agent_id, details=details
+    )
+    if was_blocked:
+        # Alerts and resolve-qc-block key off this marker; the trace keeps both events.
+        metadata["last_chain_event_type"] = COMPLETION_BLOCKED_EVENT
+
+
+async def _apply_review_revision(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    primary_art: dict[str, Any] | None,
+    base_fp: str,
+    hunk_reverts: list[dict[str, Any]] | None,
+    comments: list[dict[str, Any]],
+    operator_id: str,
+) -> dict[str, Any]:
+    mission_id = mission.mission_id
     metadata = with_chain_defaults(copy.deepcopy(mission.metadata), mission.requested_target_language)
     raw_old_gen = metadata.get("generated_output")
     old_gen: dict[str, Any] = dict(raw_old_gen) if isinstance(raw_old_gen, dict) else {}
     target_lang = str(
         mission.requested_target_language or old_gen.get("language") or "python"
     ).strip().lower()
-    files_list, baselines = await asyncio.to_thread(
-        _extract_current_files_and_baselines, mission, metadata, primary_art, settings
+    old_digest = (
+        compute_artifact_digest(old_gen)
+        if old_gen
+        else str((primary_art or {}).get("digest_sha256") or "")
     )
-    old_digest = compute_artifact_digest(old_gen) if old_gen else str((primary_art or {}).get("digest_sha256") or "")
-
-    updated_files, revert_count = _apply_file_hunk_reverts(files_list, baselines, hunk_reverts)
-    clean_comments = [c for c in (comments or []) if isinstance(c, dict) and str(c.get("instruction") or "").strip()]
-    if clean_comments:
-        updated_files = await _invoke_specialist_review_repair(
-            mission=mission,
-            metadata=metadata,
-            current_files=updated_files,
-            comments=clean_comments,
-            target_language=target_lang,
-        )
-
-    serialized = serialize_file_tree(updated_files) if len(updated_files) > 1 else (
-        updated_files[0]["content"] if updated_files else ""
+    updated_files, revert_count, removed_paths = await _revise_files(
+        mission=mission,
+        metadata=metadata,
+        primary_art=primary_art,
+        hunk_reverts=hunk_reverts,
+        comments=comments,
+        target_lang=target_lang,
+        settings=settings,
     )
+
+    serialized = (
+        serialize_file_tree(updated_files) if len(updated_files) > 1 else updated_files[0]["content"]
+    )
+    paths = {f["path"] for f in updated_files}
+    old_name = str(old_gen.get("filename") or "")
     new_gen: dict[str, Any] = {
         **old_gen,
         "language": target_lang,
-        "filename": str(old_gen.get("filename") or (updated_files[0]["path"] if updated_files else "main.py")),
+        "filename": (
+            old_name if old_name and old_name not in removed_paths else sorted(paths)[0]
+        ),
         "generated_code": serialized,
         "code": serialized,
         "code_length_chars": len(serialized),
@@ -664,39 +827,25 @@ async def _apply_cto_review_batch_locked(
     metadata["generated_output"] = new_gen
     metadata.pop("equivalence_report", None)
     metadata.pop("security_compliance_report", None)
-
-    ws_before = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
-    prev_head = await asyncio.to_thread(ws_before.current_head) if ws_before is not None else None
-    await asyncio.to_thread(
-        sync_generated_output_to_workspace,
-        mission_id,
-        metadata,
-        new_gen,
-        commit_message=f"mission {mission_id}: cto inline review revision",
+    qc_verdict, val_report = await _commit_and_verify(
+        mission=mission,
+        metadata=metadata,
+        new_gen=new_gen,
+        new_digest=new_digest,
+        target_lang=target_lang,
+        removed_paths=removed_paths,
         settings=settings,
     )
-    try:
-        qc_verdict, val_report = await _run_post_review_verification(
-            mission_id=mission_id,
-            metadata=metadata,
-            new_gen=new_gen,
-            new_digest=new_digest,
-            target_lang=target_lang,
-            settings=settings,
-        )
-    except Exception:
-        await asyncio.to_thread(_rollback_workspace_head, ws_before, prev_head)
-        raise
 
     specialist_id = str(
         metadata.get("assigned_specialist_agent_id") or resolve_specialist_agent_id(target_lang)
     )
-    append_chain_event(
+    _record_review_event(
         metadata,
-        event_type="MISSION_CTO_REVIEW_APPLIED",
+        state=mission.state,
         agent_id=specialist_id,
         details={
-            "comment_count": len(clean_comments),
+            "comment_count": len(comments),
             "hunk_revert_count": revert_count,
             "old_artifact_digest": old_digest,
             "new_artifact_digest": new_digest,
@@ -709,6 +858,7 @@ async def _apply_cto_review_batch_locked(
     persisted.metadata = metadata
     if build_artifact_support.mission_requires_build_artifact(metadata):
         persisted = await _ensure_verified_build_artifact(app=app, settings=settings, mission=persisted)
+        await asyncio.to_thread(_remove_delivered_files, settings, mission_id, removed_paths)
 
     new_artifacts = await asyncio.to_thread(storage.list_build_artifacts, settings, mission_id, 25)
     new_fp = compute_mission_revision_fingerprint(mission_id, _select_primary_code_artifact(new_artifacts))
@@ -717,11 +867,11 @@ async def _apply_cto_review_batch_locked(
         "schema_version": REVIEW_REVISION_SCHEMA_VERSION,
         "review_batch_id": batch_id,
         "mission_id": mission_id,
-        "base_revision_fingerprint": base_revision_fingerprint,
+        "base_revision_fingerprint": base_fp,
         "new_revision_fingerprint": new_fp,
         "old_artifact_digest": old_digest,
         "new_artifact_digest": new_digest,
-        "applied_comment_count": len(clean_comments),
+        "applied_comment_count": len(comments),
         "reverted_hunk_count": revert_count,
         "qc_verdict": qc_verdict,
         "receipts_verified_count": int(val_report.get("verified_count") or 0),
@@ -730,13 +880,13 @@ async def _apply_cto_review_batch_locked(
     await _persist_review_batch_safe(
         settings=settings,
         mission_id=mission_id,
-        base_fp=base_revision_fingerprint,
+        base_fp=base_fp,
         new_fp=new_fp,
         old_digest=old_digest,
         new_digest=new_digest,
         qc_verdict=qc_verdict,
         hunk_reverts=hunk_reverts,
-        comments=clean_comments,
+        comments=comments,
         report=report,
         operator_id=operator_id,
         batch_id=batch_id,
@@ -748,11 +898,11 @@ async def _apply_cto_review_batch_locked(
             mission=persisted,
             agent_id=specialist_id,
             service_name="orchestrator",
-            event_type="MISSION_CTO_REVIEW_APPLIED",
+            event_type=_REVIEW_APPLIED_EVENT,
             object_type="review_batch",
             object_id=batch_id,
             payload_summary={
-                "applied_comment_count": len(clean_comments),
+                "applied_comment_count": len(comments),
                 "reverted_hunk_count": revert_count,
                 "qc_verdict": qc_verdict,
             },

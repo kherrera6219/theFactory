@@ -162,7 +162,11 @@ def redact_error_value(value: Any) -> Any:
     if isinstance(value, tuple):
         return [redact_error_value(item) for item in value]
     if isinstance(value, dict):
-        return {str(k): redact_error_value(v) for k, v in value.items()}
+        # "vault" holds provider API keys, whose formats redact_pii may not recognize.
+        return {
+            str(k): "[REDACTED]" if str(k).lower() == "vault" else redact_error_value(v)
+            for k, v in value.items()
+        }
     return value
 
 

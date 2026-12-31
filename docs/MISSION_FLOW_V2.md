@@ -90,6 +90,14 @@ A blocked mission can remain at `VERIFIED`. A QC decision request, spend pause a
 
 **Post-repair gate enforcement.** After a successful runtime repair, `_advance_verified_to_complete` forces fresh post-repair equivalence and security-compliance reports (`force_refresh=True` on `_prepare_security_compliance_report`) and enforces both readiness flags via `_record_verified_gate_block()`. If either gate fails, it quarantines the output, sets `completion_blocked=True` / `block_reason`, syncs Neo4j, and holds the mission at `VERIFIED`. Operators should still inspect the final reports, artifact digest, and whether each check was enforced, advisory, skipped, or not executed before approving delivery.
 
+### CTO inline review of a finished build
+
+`cto_review_repair.py` applies hunk reverts and review comments to a COMPLETE mission or a parked VERIFIED one, then reruns runtime QC, preservation, equivalence, requirement validation and the security scan.
+
+- **COMPLETE mission:** a revision that fails any of these checks is discarded, and the delivered code stays as it was.
+- **Parked VERIFIED mission:** the attempt is kept, and the mission stays blocked until its block is resolved.
+- **No change:** a batch that changes nothing returns HTTP 409 with the reason.
+
 ## Brownfield workspaces and delivery
 
 - [Workspace](../services/orchestrator/orchestrator/workspace.py) keeps the imported baseline separate from the mission edits. Use the recorded revision to compare the change set.

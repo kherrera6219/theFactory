@@ -294,6 +294,18 @@
             "minimum": 1.0,
             "title": "Max Repair Attempts",
             "type": "integer"
+          },
+          "vault": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault"
           }
         },
         "required": [

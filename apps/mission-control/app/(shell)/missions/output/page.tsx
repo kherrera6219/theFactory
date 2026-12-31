@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useArtifactData } from './hooks/useArtifactData';
@@ -31,16 +31,16 @@ import {
   type MissionPreviewSession,
 } from '../../../lib/api-client';
 import { copyToClipboard } from '../../../lib/clipboard';
+import {
+  REVIEW_REQUEST_TIMEOUT_MS,
+  describeReviewFailure,
+  describeRevisionResult,
+  isUnknownReviewOutcome,
+  type ReviewRevisionReport,
+} from '../../../lib/review-revision';
 import type { HunkDecision, InlineCommentDraft } from '../../../lib/diff-hunks';
 
-type ApplyReviewResponse = {
-  report?: {
-    new_artifact_digest?: string;
-    qc_verdict?: string;
-    applied_comment_count?: number;
-    reverted_hunk_count?: number;
-  };
-};
+type ApplyReviewResponse = { report?: ReviewRevisionReport };
 
 /**
  * Full-page Output viewer — the dedicated IDE workspace for "show me what you built".
@@ -288,34 +288,38 @@ function OutputPageContent({ onRevisionApplied }: { onRevisionApplied: (summary:
       .map(([hunkId]) => ({ file_path: fp, hunk_id: hunkId })),
   );
 
+  // Kept only while a request's outcome is unknown, so a retry replays its result
+  // instead of paying for the same revision twice.
+  const pendingReviewRef = useRef<{ body: string; key: string } | null>(null);
+
   const submitReviewBatch = useCallback(
     async (commentsToApply: InlineCommentDraft[], revertsToApply: Array<{ file_path: string; hunk_id: string }>) => {
       if (!missionId || (commentsToApply.length === 0 && revertsToApply.length === 0)) return;
       setApplyingReview(true);
       setReviewError(null);
+      const body = JSON.stringify({
+        base_revision_fingerprint: revisionFingerprint,
+        hunk_reverts: revertsToApply,
+        comments: commentsToApply,
+      });
+      const pending = pendingReviewRef.current;
+      const key = pending?.body === body ? pending.key : buildIdempotencyKey();
+      pendingReviewRef.current = { body, key };
       try {
         const res = await fetchJson<ApplyReviewResponse>(
           missionApiUrl(`/v1/missions/${encodeURIComponent(missionId)}/apply-review-comments`),
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Idempotency-Key': buildIdempotencyKey(),
-            },
-            body: JSON.stringify({
-              base_revision_fingerprint: revisionFingerprint,
-              hunk_reverts: revertsToApply,
-              comments: commentsToApply,
-            }),
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+            body,
+            timeoutMs: REVIEW_REQUEST_TIMEOUT_MS,
           },
         );
-        const rep = res.report ?? {};
-        const digestShort = (rep.new_artifact_digest ?? '').slice(0, 12);
-        onRevisionApplied(
-          `Revision applied (QC: ${rep.qc_verdict ?? 'PASS'}${digestShort ? ` · ${digestShort}` : ''}) — re-verify before accepting.`,
-        );
+        pendingReviewRef.current = null;
+        onRevisionApplied(describeRevisionResult(res.report));
       } catch (err) {
-        setReviewError(err instanceof Error ? err.message : 'Failed to apply review revisions.');
+        if (!isUnknownReviewOutcome(err)) pendingReviewRef.current = null;
+        setReviewError(describeReviewFailure(err));
       } finally {
         setApplyingReview(false);
       }
