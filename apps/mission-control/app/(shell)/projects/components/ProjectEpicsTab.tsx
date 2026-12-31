@@ -21,6 +21,14 @@ type PrototypeViewRecord = {
   view_id: string;
   title: string;
   approval_status: "pending" | "approved" | "rejected";
+  kind?: string;
+  component_references?: string[];
+  states?: Record<string, { summary?: string }>;
+};
+
+type EpicContract = {
+  api_endpoints?: { method?: string; path?: string; summary?: string }[];
+  sql_migrations?: { version?: string; up_sql?: string }[];
 };
 
 type EpicRecord = {
@@ -29,6 +37,8 @@ type EpicRecord = {
   title: string;
   state: string;
   contract_digest: string | null;
+  contract?: EpicContract;
+  budget_cap_usd?: number | null;
   enable_designer_prototype: boolean;
   prototype?: { views?: PrototypeViewRecord[] };
   integration_report?: {
@@ -39,6 +49,44 @@ type EpicRecord = {
   };
   components?: EpicComponentRecord[];
 };
+
+/** What the operator is agreeing to, shown before the approve button. */
+function EpicContractReview({ epic }: { epic: EpicRecord }) {
+  const endpoints = epic.contract?.api_endpoints ?? [];
+  const migrations = epic.contract?.sql_migrations ?? [];
+  const reserved = (epic.components ?? []).reduce((sum, c) => sum + (c.reserved_usd || 0), 0);
+  return (
+    <section aria-label={`Contract for ${epic.title}`} data-testid="epic-contract-review">
+      <h3>Contract to approve</h3>
+      <p>
+        Up to ${reserved.toFixed(2)} for {(epic.components ?? []).length} components
+        {typeof epic.budget_cap_usd === "number"
+          ? `, within a $${epic.budget_cap_usd.toFixed(2)} budget.`
+          : ". No overall budget is set."}
+      </p>
+      <h4>API</h4>
+      <ul>
+        {endpoints.map((ep, index) => (
+          <li key={`${ep.method}-${ep.path}-${index}`}>
+            <code>
+              {ep.method} {ep.path}
+            </code>
+            {ep.summary ? ` ${ep.summary}` : ""}
+          </li>
+        ))}
+        {endpoints.length === 0 && <li>No endpoints</li>}
+      </ul>
+      <h4>Database changes</h4>
+      {migrations.map((mig, index) => (
+        <details key={`${mig.version}-${index}`}>
+          <summary>{mig.version || `Migration ${index + 1}`}</summary>
+          <pre className="code-block">{mig.up_sql}</pre>
+        </details>
+      ))}
+      {migrations.length === 0 && <p>None</p>}
+    </section>
+  );
+}
 
 function isEpicsDisabledError(err: unknown): boolean {
   if (err instanceof ApiError && err.statusCode === 409) {
@@ -378,6 +426,22 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                       <span className="preview-chip">
                         {v.title}: {v.approval_status}
                       </span>
+                      <details>
+                        <summary>What {v.title} contains</summary>
+                        <p>
+                          {v.kind ? `Type: ${v.kind}. ` : ""}
+                          {(v.component_references ?? []).length > 0
+                            ? `Uses: ${(v.component_references ?? []).join(", ")}.`
+                            : ""}
+                        </p>
+                        <ul>
+                          {Object.entries(v.states ?? {}).map(([name, state]) => (
+                            <li key={name}>
+                              {name}: {state.summary ?? "no description"}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                       <button
                         type="button"
                         className="secondary-button compact-btn--xs"
@@ -386,10 +450,21 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                       >
                         Approve View
                       </button>
+                      <button
+                        type="button"
+                        className="secondary-button compact-btn--xs"
+                        disabled={submitting || featureDisabled || v.approval_status === "rejected"}
+                        aria-label={`Reject ${v.title}`}
+                        onClick={() => void handlePrototypeDecision(epic.epic_id, v.view_id, "rejected")}
+                      >
+                        Reject View
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
+
+              {epic.state === "AWAITING_RFC_APPROVAL" && <EpicContractReview epic={epic} />}
 
               <div className="inline-actions">
                 {epic.state === "AWAITING_RFC_APPROVAL" && (

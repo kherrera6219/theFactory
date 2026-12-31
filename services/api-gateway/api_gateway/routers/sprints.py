@@ -16,6 +16,12 @@ from ..proxy_helpers import (
 
 _EMPTY_BODY = Body(default=None)
 
+# Seconds. Git work copies whole repositories, and a merge re-runs the project's checks.
+_PLAN_TIMEOUT_SECONDS = 30.0
+_GIT_TIMEOUT_SECONDS = 90.0
+# Below Mission Control's 280 s proxy limit, so the operator sees the real result.
+_MERGE_TIMEOUT_SECONDS = 270.0
+
 
 def _gw() -> Any:
     mod = sys.modules.get("api_gateway.main")
@@ -123,6 +129,7 @@ async def upsert_project_repo_binding(
             gw,
             f"/internal/projects/{safe_pid}/repo-binding",
             json_body=payload.model_dump(),
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -145,6 +152,7 @@ async def sync_project_repo_binding(
             gw,
             f"/internal/projects/{safe_pid}/repo-binding/sync",
             json_body=payload or {},
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -168,6 +176,7 @@ async def push_mission_local_branch(
             gw,
             f"/missions/{safe_mid}/push-local-branch",
             json_body=body,
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -213,6 +222,7 @@ async def create_project_sprint(
             gw,
             f"/internal/projects/{safe_pid}/sprints",
             json_body=payload.model_dump(exclude_none=True),
+            timeout=_PLAN_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -258,6 +268,7 @@ async def approve_project_sprint_sow(
             gw,
             f"/internal/projects/{safe_pid}/sprints/{safe_sid}/approve-sow",
             json_body=body,
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -280,6 +291,7 @@ async def dispatch_project_sprint_wave(
         await call_proxy_post_with_identity(
             gw,
             f"/internal/projects/{safe_pid}/sprints/{safe_sid}/dispatch",
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -351,6 +363,7 @@ async def enqueue_project_merge_queue(
             gw,
             f"/internal/projects/{safe_pid}/merge-queue",
             json_body=payload.model_dump(exclude_none=True),
+            timeout=_PLAN_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -371,6 +384,7 @@ async def process_next_project_merge_queue(
         await call_proxy_post_with_identity(
             gw,
             f"/internal/projects/{safe_pid}/merge-queue/process-next",
+            timeout=_MERGE_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )
@@ -393,6 +407,7 @@ async def resolve_merge_queue_conflict(
         await call_proxy_post_with_identity(
             gw,
             f"/internal/projects/{safe_pid}/merge-queue/{safe_qid}/resolve-conflict",
+            timeout=_GIT_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )

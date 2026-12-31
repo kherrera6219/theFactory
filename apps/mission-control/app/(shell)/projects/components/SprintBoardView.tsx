@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { Panel } from "../../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../../components/status";
+import { isFeatureDisabled } from "../../../lib/feature-disabled";
 import {
   useSprintTranslation,
   type SprintMessageKey,
@@ -57,6 +58,27 @@ const KANBAN_COLUMNS: ReadonlyArray<{
   { key: "shipped", labelKey: "sprint.col.shipped" },
 ];
 
+const IDLE_REASONS: Record<string, string> = {
+  sprint_not_active: "This sprint is not active.",
+  all_slots_in_use: "All engineering slots are in use. Try again when a ticket finishes.",
+  source_unavailable: "The project's source code is not available, so nothing was started.",
+  no_ready_tickets: "No tickets are ready. They may be waiting for another ticket to finish.",
+  sprint_dispatch_lease_busy: "Another launch is already running for this sprint.",
+};
+
+type DispatchResult = {
+  launched_mission_ids?: string[];
+  reason?: string;
+  held?: { sprint_item_id: string; reason: string }[];
+};
+
+function describeDispatch(result: DispatchResult): string {
+  const count = result.launched_mission_ids?.length ?? 0;
+  if (count > 0) return `Started ${count} ${count === 1 ? "ticket" : "tickets"}.`;
+  const heldReason = result.held?.[0]?.reason;
+  return heldReason ?? IDLE_REASONS[result.reason ?? ""] ?? "No tickets were started.";
+}
+
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
 }
@@ -105,6 +127,13 @@ export function SprintBoardView({
   const [busy, setBusy] = useState(false);
   const [featureDisabled, setFeatureDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmUnpriced, setConfirmUnpriced] = useState(false);
+
+  useEffect(() => {
+    setNotice(null);
+    setConfirmUnpriced(false);
+  }, [activeSprintId]);
 
   useEffect(() => {
     activeSprintIdRef.current = activeSprintId;
@@ -127,7 +156,7 @@ export function SprintBoardView({
         if (!resp.ok) {
           const detail = await parseResponseError(resp);
           if (effectiveSignal?.aborted) return;
-          if (resp.status === 409) {
+          if (isFeatureDisabled(resp.status, detail)) {
             setFeatureDisabled(true);
           }
           setError(detail);
@@ -173,7 +202,7 @@ export function SprintBoardView({
           setSprints([]);
           setActiveSprintId(null);
           setItems([]);
-          if (resp.status === 409) {
+          if (isFeatureDisabled(resp.status, detail)) {
             setFeatureDisabled(true);
           }
           setError(detail);
@@ -238,27 +267,38 @@ export function SprintBoardView({
   const activeSprint =
     sprints.find((s) => s.sprint_id === activeSprintId) ?? null;
 
+  const hasUnknownCost =
+    activeSprint !== null && typeof activeSprint.quoted_likely_usd !== "number";
+
   async function handleApproveSow() {
     if (!projectId || !activeSprintId || featureDisabled) return;
+    if (hasUnknownCost && !confirmUnpriced) {
+      setConfirmUnpriced(true);
+      return;
+    }
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const resp = await fetch(
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/approve-sow`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ unpriced_ack: true, dispatch_wave: true }),
+          body: JSON.stringify({ unpriced_ack: hasUnknownCost, dispatch_wave: true }),
         },
       );
       if (!resp.ok) {
         const detail = await parseResponseError(resp);
-        if (resp.status === 409) {
+        if (isFeatureDisabled(resp.status, detail)) {
           setFeatureDisabled(true);
         }
         throw new Error(detail);
       }
+      const data = (await resp.json().catch(() => ({}))) as { dispatch?: DispatchResult };
+      setConfirmUnpriced(false);
       await loadBoard(projectId, activeSprintId);
+      if (data.dispatch) setNotice(describeDispatch(data.dispatch));
     } catch (err) {
       setError(err instanceof Error ? err.message : "SOW approval failed.");
     } finally {
@@ -270,6 +310,7 @@ export function SprintBoardView({
     if (!projectId || !activeSprintId || featureDisabled) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const resp = await fetch(
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/dispatch`,
@@ -277,14 +318,40 @@ export function SprintBoardView({
       );
       if (!resp.ok) {
         const detail = await parseResponseError(resp);
-        if (resp.status === 409) {
+        if (isFeatureDisabled(resp.status, detail)) {
           setFeatureDisabled(true);
         }
         throw new Error(detail);
       }
+      const result = (await resp.json().catch(() => ({}))) as DispatchResult;
       await loadBoard(projectId, activeSprintId);
+      setNotice(describeDispatch(result));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Wave dispatch failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRetry(item: SprintItemRecord) {
+    if (!projectId || !activeSprintId || featureDisabled) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const resp = await fetch(
+        `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/items/${encodeURIComponent(item.sprint_item_id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ column_state: "sow_quoted" }),
+        },
+      );
+      if (!resp.ok) throw new Error(await parseResponseError(resp));
+      await loadBoard(projectId, activeSprintId);
+      setNotice(`"${item.title}" is ready to start again with the next wave.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Retry failed.");
     } finally {
       setBusy(false);
     }
@@ -363,7 +430,9 @@ export function SprintBoardView({
                 disabled={busy || featureDisabled}
                 onClick={() => void handleApproveSow()}
               >
-                {ts("sprint.approveSowButton")}
+                {confirmUnpriced
+                  ? "Approve with unknown cost"
+                  : ts("sprint.approveSowButton")}
               </button>
             )}
             {activeSprint.status === "active" && (
@@ -401,6 +470,19 @@ export function SprintBoardView({
         </SystemMessage>
       )}
 
+      {confirmUnpriced && hasUnknownCost && (
+        <SystemMessage tone="warning" title="Some ticket costs are unknown">
+          At least one ticket uses a model with no known price, so this sprint has no total.
+          Choose the approve button again to continue anyway.
+        </SystemMessage>
+      )}
+
+      {notice && (
+        <SystemMessage tone="info" title="Sprint update">
+          {notice}
+        </SystemMessage>
+      )}
+
       {loading && (
         <p className="muted" role="status">
           Loading sprints…
@@ -421,8 +503,10 @@ export function SprintBoardView({
               <strong>Branch:</strong> {activeSprint.integration_branch}
             </span>
             <span>
-              <strong>SOW Quote:</strong> $
-              {(activeSprint.quoted_likely_usd ?? 0).toFixed(4)}
+              <strong>SOW Quote:</strong>{" "}
+              {typeof activeSprint.quoted_likely_usd === "number"
+                ? `$${activeSprint.quoted_likely_usd.toFixed(4)}`
+                : "Unknown"}
             </span>
             {typeof activeSprint.budget_cap_usd === "number" && (
               <span>
@@ -466,9 +550,11 @@ export function SprintBoardView({
                             {ts("sprint.waveBadge", { wave: ticket.wave_index })}
                           </span>
                           <span>{ticket.requested_target_language}</span>
-                          {typeof ticket.quoted_likely_usd === "number" && (
-                            <span>${ticket.quoted_likely_usd.toFixed(4)}</span>
-                          )}
+                          <span>
+                            {typeof ticket.quoted_likely_usd === "number"
+                              ? `$${ticket.quoted_likely_usd.toFixed(4)}`
+                              : "Cost unknown"}
+                          </span>
                         </div>
                         {ticket.blocker_reason && (
                           <div className="sprint-blocker-banner">
@@ -483,6 +569,16 @@ export function SprintBoardView({
                             >
                               Output
                             </Link>
+                            {col.key === "in_engineering" && ticket.blocker_reason && (
+                              <button
+                                type="button"
+                                disabled={busy || featureDisabled}
+                                aria-label={`Retry ${ticket.title}`}
+                                onClick={() => void handleRetry(ticket)}
+                              >
+                                Retry
+                              </button>
+                            )}
                             {col.key === "cto_review" && (
                               <button
                                 type="button"
