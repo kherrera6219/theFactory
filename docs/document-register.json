@@ -761,6 +761,15 @@
       "changes": {
         "TF-23-003": "1.0.6"
       }
+    },
+    {
+      "release": "2026.12.31.2",
+      "application": "3.1.1",
+      "summary": "Add the Gemini Neon swarm plan for Docker removal and Rust conversion and link it from the active TODO list.",
+      "changes": {
+        "TF-26-001": "1.2.0",
+        "TF-26-007": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -2564,13 +2573,13 @@
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.2",
+      "version": "1.2.0",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6fe82bdd789c377c81c84d38dd97c5c21e525090fc12468c990075ae53202f0f",
-      "modified": "2026-12-23"
+      "sha256": "375597248eb76e29e0c3fcdcd83c57481ab57480e51c884976cb5d1b863db9f6",
+      "modified": "2026-12-31"
     },
     "TF-26-002": {
       "path": "docs/WORK_QUEUE.md",
@@ -5205,6 +5214,17 @@
       "title": "API Versioning, Pagination, Idempotency & Error Contract",
       "sha256": "c2ce70d8afb5464fe5c36bdbcee2b56e60bc446238ef42a23ffdc9dc70c6f05f",
       "modified": "2026-12-25"
+    },
+    "TF-26-007": {
+      "path": "docs/theFactory_Gemini_Neon_Swarm_Handoff.md",
+      "owner": "Product",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "theFactory v4.0 — Gemini Neon swarm handoff",
+      "sha256": "d9595f32b5aa608b87d7a9c7c5676f54a5c3c9362c449bca94d3623cc6ebd5d8",
+      "modified": "2026-12-31"
     }
   }
 }

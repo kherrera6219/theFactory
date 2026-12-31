@@ -1,17 +1,17 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.31.1
+Document version: 2026.12.31.2
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**435 registered documents**. Archived (195) / Draft (88) / In Review (152)
+**436 registered documents**. Archived (195) / Draft (89) / In Review (152)
 
 ## Sections
 
@@ -43,7 +43,7 @@ Start with the handbook for a task. Search this page by title or permanent ID. A
 | 23 | [Configuration and environment variables](#section-23) | 3 |
 | 24 | [Architecture decision records](#section-24) | 7 |
 | 25 | [Release management and change history](#section-25) | 4 |
-| 26 | [Product roadmap and future development](#section-26) | 6 |
+| 26 | [Product roadmap and future development](#section-26) | 7 |
 | 27 | [Glossary, acronyms and terminology](#section-27) | 1 |
 | 28 | [Appendices and technical references](#section-28) | 8 |
 | 99 | [Historical and archived documentation](#section-99) | 195 |
@@ -480,12 +480,13 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.2 | Draft | Product |
+| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.2.0 | Draft | Product |
 | TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.1 | Draft | Product |
 | TF-26-003 | [The 10/10 Enterprise Upgrade Plan: theFactory (HGR)](TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md) | 1.0.0 | Draft | Product |
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-005 | [theFactory   Phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-006 | [theFactory — Upgrade & Reconciliation Plan (2026-08-01)](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) | 1.0.0 | Draft | Product |
+| TF-26-007 | [theFactory v4.0 — Gemini Neon swarm handoff](theFactory_Gemini_Neon_Swarm_Handoff.md) | 1.0.0 | Draft | Product |
 
 ## Section 27
 

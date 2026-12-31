@@ -1,13 +1,20 @@
 # Documentation revision history
 
-Document version: 2026.12.31.1
+Document version: 2026.12.31.2
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.31.2 · Application 3.1.1
+
+Add the Gemini Neon swarm plan for Docker removal and Rust conversion and link it from the active TODO list.
+
+- TF-26-001 · 1.2.0 · Current TODO
+- TF-26-007 · 1.0.0 · theFactory v4.0 — Gemini Neon swarm handoff
 
 ## 2026.12.31.1 · Application 3.1.1
 

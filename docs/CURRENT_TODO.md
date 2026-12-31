@@ -1,13 +1,20 @@
 # Current TODO
 
-Document version: 2026.12.23
-Last updated: 2026-12-23
+Document version: 2026.12.31
+Last updated: 2026-12-31
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
 This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
+
+## Read first for the v4.0 Docker removal and Rust conversion
+
+- [ ] **Gemini Neon coordinator and reviewers** — Read the [full swarm handoff and execution plan](theFactory_Gemini_Neon_Swarm_Handoff.md) (TF-26-007) before assigning or editing code for this migration.
+- [ ] Start with **00.1**. Compare the current checkout with the plan’s baseline, preserve local changes and verify the status of PR #852 before assigning release work.
+
+Follow the plan’s dependency order and record evidence against the 39 work orders. Keep generated code isolated throughout the migration. The target is a Windows installer with no Docker or WSL dependency.
 
 ## Licensing transition (2026-12-21)
 
