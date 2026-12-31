@@ -178,6 +178,7 @@ def upsert_project_epic(
                     END,
                     metadata_json = project_epics.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
+                WHERE project_epics.project_id = EXCLUDED.project_id
                 RETURNING
                     epic_id, project_id, title, state,
                     require_human_rfc_approval, enable_designer_prototype,
@@ -202,6 +203,8 @@ def upsert_project_epic(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"epic {eid!r} already belongs to a different project")
     return _row_to_epic(row)
 
 
@@ -262,9 +265,30 @@ def list_project_epics(
                 (pid, safe_limit),
             )
             rows = cur.fetchall()
-    epics = [_row_to_epic(row) for row in rows]
+            epics = [_row_to_epic(row) for row in rows]
+            if not epics:
+                return []
+            epic_ids = [str(item["epic_id"]) for item in epics]
+            cur.execute(
+                """
+                SELECT epic_id, component_id, title, target_language, subpath,
+                       depends_on_json, estimated_usd, reserved_usd,
+                       expected_contract_digest, output_revision,
+                       child_mission_id, sow_id, status, unit_passed,
+                       metadata_json, updated_at
+                FROM project_epic_components
+                WHERE epic_id = ANY(%s)
+                ORDER BY epic_id ASC, component_id ASC
+                """,
+                (epic_ids,),
+            )
+            comp_rows = cur.fetchall()
+    components_by_epic: dict[str, list[dict[str, Any]]] = {}
+    for comp_row in comp_rows:
+        comp = _row_to_epic_component(comp_row)
+        components_by_epic.setdefault(str(comp["epic_id"]), []).append(comp)
     for item in epics:
-        item["components"] = list_epic_components(None, str(item["epic_id"]))  # type: ignore[arg-type]
+        item["components"] = components_by_epic.get(str(item["epic_id"]), [])
     return epics
 
 
@@ -516,6 +540,7 @@ def upsert_workflow_recording(
                     retention_days = EXCLUDED.retention_days,
                     deleted = EXCLUDED.deleted,
                     updated_at = NOW()
+                WHERE project_workflow_recordings.project_id = EXCLUDED.project_id
                 RETURNING
                     recording_id, project_id, mission_id, workflow_name,
                     backend_mode, recording_json, compiled_spec_text,
@@ -536,6 +561,8 @@ def upsert_workflow_recording(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"workflow recording {rec_id!r} already belongs to a different project")
     return _row_to_workflow_recording(row)
 
 

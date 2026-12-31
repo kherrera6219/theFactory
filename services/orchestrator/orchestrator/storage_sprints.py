@@ -88,7 +88,8 @@ def _row_to_merge_queue_item(row: Any) -> dict[str, Any]:
         "base_commit_before": row[9], "rebased_commit": row[10], "status": row[11],
         "position": int(row[12] or 1), "conflict_files": _json_to_list(row[13]),
         "gate_report": _json_to_dict(row[14]), "enqueued_by": row[15],
-        "enqueued_at": _to_iso(row[16]), "completed_at": _to_iso(row[17]),
+        "enqueued_at": _to_iso(row[16]),
+        "completed_at": _to_iso(row[17]) if row[17] is not None else None,
     }
 
 
@@ -297,6 +298,7 @@ def create_project_sprint(
                     END,
                     metadata_json = project_sprints.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
+                WHERE project_sprints.project_id = EXCLUDED.project_id
                 RETURNING {_SPRINT_COLS}
                 """,
                 (
@@ -319,6 +321,8 @@ def create_project_sprint(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"sprint {sid!r} already belongs to a different project")
     return _row_to_sprint(row)
 
 
@@ -501,6 +505,7 @@ def upsert_sprint_item(
                     blocker_reason = EXCLUDED.blocker_reason,
                     metadata_json = project_sprint_items.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
+                WHERE project_sprint_items.project_id = EXCLUDED.project_id
                 RETURNING {_SPRINT_ITEM_COLS}
                 """,
                 (
@@ -528,6 +533,8 @@ def upsert_sprint_item(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"sprint item {iid!r} already belongs to a different project")
     return _row_to_sprint_item(row)
 
 
@@ -656,6 +663,7 @@ def enqueue_merge_queue_item(
     with get_connection() as conn:
         with conn.transaction(), conn.cursor() as cur:
             _ensure_project_row(cur, pid)
+            cur.execute("SELECT 1 FROM projects WHERE project_id = %s FOR UPDATE", (pid,))
             cur.execute(
                 """
                 SELECT COALESCE(MAX(position), 0) + 1

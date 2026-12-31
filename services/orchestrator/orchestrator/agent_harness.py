@@ -22,7 +22,7 @@ from typing import Any
 
 from shared_runtime.pii_guard import redact_pii
 
-from . import knowledge_lake, storage
+from . import knowledge_lake
 from .agent_tools import (
     ToolExecutionContext,
     ToolRegistry,
@@ -247,32 +247,37 @@ async def _stock_citations_to_knowledge(
     settings: Any,
     language: str,
     mission_id: str,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
 ) -> None:
     if not citations or settings is None:
         return
     now_iso = datetime.now(UTC).isoformat()
+    safe_mid = str(mission_id or "").strip() or "agent-session"
     for cite in citations:
         url = str(cite.get("url") or "").strip()
         if not url:
             continue
         title = str(cite.get("title") or url).strip()
         snippet = str(cite.get("snippet") or title).strip()
-        kid = f"citation.{language}.{hashlib.sha256(url.encode('utf-8')).hexdigest()[:12]}"
-        payload = {
-            "title": title,
-            "source_url": url,
-            "combined_text": f"{title}\nSource: {url}\n{snippet}",
-            "mission_id": mission_id,
-            "retrieved_at": now_iso,
-        }
+        topic = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+        raw_summary = f"{title}\nSource: {url}\n{snippet}"
         try:
             await asyncio.to_thread(
-                storage.upsert_knowledge,
-                settings,
-                knowledge_lake._KNOWLEDGE_LAKE_ID,
-                kid,
-                payload,
-                now_iso,
+                knowledge_lake.index_mission_lesson,
+                settings=settings,
+                mission_id=safe_mid,
+                category="web_citation",
+                topic=topic,
+                language=language,
+                summary=raw_summary,
+                details={
+                    "title": title,
+                    "source_url": url,
+                    "retrieved_at": now_iso,
+                },
+                project_id=project_id,
+                tenant_id=tenant_id,
             )
         except Exception as exc:
             LOGGER.debug("Citation knowledge stock skipped (%s): %s", url, exc)
@@ -503,6 +508,8 @@ async def _apply_turn_accounting(
     settings: Any,
     target_language: str,
     mission_id: str,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
 ) -> bool:
     """Update usage/cost/citations for *turn*; return True if blocked by inbound safety."""
     result.provider, result.model = used_adapter.provider, used_adapter.model
@@ -522,7 +529,12 @@ async def _apply_turn_accounting(
         result.final_text = turn.text
     if new_cites := _record_turn_citations(turn, seen_citation_urls, citations_accum):
         await _stock_citations_to_knowledge(
-            new_cites, settings=settings, language=target_language, mission_id=mission_id
+            new_cites,
+            settings=settings,
+            language=target_language,
+            mission_id=mission_id,
+            project_id=project_id,
+            tenant_id=tenant_id,
         )
     return False
 
@@ -554,6 +566,8 @@ async def _run_activation_turn(
     executed_tool_ids: set[str],
     completion_check: Callable[[ActivationResult], Any] | None,
     flush_state: Callable[[], Any],
+    project_id: str | None = None,
+    tenant_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], int, bool]:
     """Run one harness turn; return ``(messages, turn_idx, should_stop)``."""
     elapsed_now = time.monotonic() - t0
@@ -589,6 +603,7 @@ async def _run_activation_turn(
         turn=turn, used_adapter=used_adapter, result=result,
         seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
         settings=settings, target_language=target_language, mission_id=mission_id,
+        project_id=project_id, tenant_id=tenant_id,
     ):
         return messages, turn_idx, True
     turn_record: dict[str, Any] = {
@@ -784,6 +799,8 @@ async def run_activation(
                 seen_citation_urls=seen_citation_urls, citations_accum=citations_accum,
                 executed_tool_ids=executed_tool_ids, completion_check=completion_check,
                 flush_state=_flush_state,
+                project_id=str(mission_metadata.get("project_id") or "").strip() or None if isinstance(mission_metadata, dict) else None,
+                tenant_id=str(mission_metadata.get("tenant_id") or "").strip() or None if isinstance(mission_metadata, dict) else None,
             )
 
         await _flush_state()

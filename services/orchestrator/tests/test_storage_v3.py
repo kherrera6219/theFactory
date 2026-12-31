@@ -194,4 +194,4 @@ def test_diagnostics_tables_and_fallback_migration_version(monkeypatch: pytest.M
     for tbl in ("project_decisions", "project_accepted_versions", "knowledge_packs", "knowledge_snapshots", "agent_runtime_events"):
         assert tbl in storage_core._DIAGNOSTIC_TABLES
     monkeypatch.setattr(storage_core.migrations, "_load_migrations", lambda _d: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert storage_core._load_default_migration_meta() == ("017", 17)
+    assert storage_core._load_default_migration_meta() == ("021", 21)

@@ -10,14 +10,22 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
+import shlex
 import subprocess
 import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
 
 
 @dataclass(frozen=True)
@@ -27,6 +35,8 @@ class BackupStep:
     artifact_name: str
     command: list[str] | None = None
     source_path: str | None = None
+    env_forward: tuple[str, ...] = ()
+    metadata: dict[str, Any] | None = None
 
 
 def sha256_file(path: Path) -> str:
@@ -37,84 +47,262 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _validate_safe_segment(value: str, *, label: str) -> str:
+    cleaned = str(value or "").strip()
+    if not _SAFE_SEGMENT_RE.fullmatch(cleaned) or ".." in cleaned:
+        raise ValueError(f"invalid {label}: {value!r}")
+    return cleaned
+
+
+def _env_truthy(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in _TRUTHY
+
+
+def _resolve_redis_auth_and_tls() -> tuple[dict[str, str], list[str], tuple[str, ...]]:
+    """Build Redis subprocess env overrides and TLS flags without leaking secrets in argv."""
+    env_overrides: dict[str, str] = {}
+    env_forward: list[str] = []
+    redis_auth = os.getenv("REDISCLI_AUTH", "").strip() or os.getenv("REDIS_PASSWORD", "").strip()
+    if redis_auth:
+        env_overrides["REDISCLI_AUTH"] = redis_auth
+        env_forward.append("REDISCLI_AUTH")
+
+    tls_flags: list[str] = []
+    redis_url = os.getenv("REDIS_URL", "").strip().lower()
+    cacert = os.getenv("REDIS_TLS_CACERT", "").strip() or os.getenv("REDIS_CACERT", "").strip()
+    cert = os.getenv("REDIS_TLS_CERT", "").strip()
+    key = os.getenv("REDIS_TLS_KEY", "").strip()
+    tls_enabled = (
+        _env_truthy("REDIS_TLS")
+        or _env_truthy("REDIS_TLS_ENABLED")
+        or redis_url.startswith("rediss://")
+        or bool(cacert)
+    )
+    if tls_enabled:
+        tls_flags.append("--tls")
+        if cacert:
+            tls_flags.extend(["--cacert", cacert])
+        if cert:
+            tls_flags.extend(["--cert", cert])
+        if key:
+            tls_flags.extend(["--key", key])
+    return env_overrides, tls_flags, tuple(env_forward)
+
+
+def _build_postgres_command(
+    compose: list[str], *, postgres_user: str | None = None, postgres_db: str | None = None
+) -> list[str]:
+    user = (postgres_user if postgres_user is not None else os.getenv("POSTGRES_USER", "")).strip()
+    db = (postgres_db if postgres_db is not None else os.getenv("POSTGRES_DB", "")).strip()
+    if user and db:
+        return [*compose, "exec", "-T", "postgres", "pg_dump", "-U", user, "-d", db]
+    return [
+        *compose,
+        "exec",
+        "-T",
+        "postgres",
+        "sh",
+        "-c",
+        'exec pg_dump -U "${POSTGRES_USER:?POSTGRES_USER is required}" -d "${POSTGRES_DB:?POSTGRES_DB is required}"',
+    ]
+
+
+def _build_neo4j_step(
+    compose: list[str],
+    *,
+    timestamp: str,
+    neo4j_mode: str | None = None,
+    neo4j_database: str | None = None,
+) -> BackupStep:
+    mode = (neo4j_mode or os.getenv("NEO4J_BACKUP_MODE", "dump") or "dump").strip().lower()
+    db = _validate_safe_segment(
+        neo4j_database or os.getenv("NEO4J_DATABASE", "neo4j") or "neo4j", label="neo4j_database"
+    )
+    if mode not in {"dump", "apoc_json", "cypher_json"}:
+        raise ValueError(f"unsupported neo4j backup mode: {mode!r}")
+    if mode == "dump":
+        return BackupStep(
+            name="neo4j_export",
+            kind="command",
+            artifact_name=f"neo4j_{timestamp}.dump",
+            command=[
+                *compose,
+                "exec",
+                "-T",
+                "neo4j",
+                "neo4j-admin",
+                "database",
+                "dump",
+                db,
+                "--to-stdout",
+            ],
+            metadata={"mode": "dump", "database": db},
+        )
+    if mode == "apoc_json":
+        env_forward: list[str] = []
+        exec_env_args: list[str] = []
+        for var in ("NEO4J_USERNAME", "NEO4J_PASSWORD"):
+            if os.getenv(var, "").strip():
+                env_forward.append(var)
+                exec_env_args.extend(["-e", var])
+        return BackupStep(
+            name="neo4j_export",
+            kind="command",
+            artifact_name=f"neo4j_{timestamp}.json",
+            command=[
+                *compose,
+                "exec",
+                "-T",
+                *exec_env_args,
+                "neo4j",
+                "cypher-shell",
+                "--database",
+                db,
+                "--format",
+                "plain",
+                "CALL apoc.export.json.all(null, {stream: true, useTypes: true}) YIELD data RETURN data;",
+            ],
+            env_forward=tuple(env_forward),
+            metadata={"mode": "apoc_json", "database": db},
+        )
+    http_url = os.getenv("NEO4J_HTTP_URL", "http://127.0.0.1:7474").strip().rstrip("/")
+    return BackupStep(
+        name="neo4j_export",
+        kind="neo4j_cypher_json",
+        artifact_name=f"neo4j_{timestamp}.json",
+        metadata={"mode": "cypher_json", "database": db, "url": http_url},
+    )
+
+
+def _resolve_local_store_paths(
+    *,
+    vault_path: Path | None,
+    workspace_dir: Path | None,
+    delivery_dir: Path | None,
+    repo_mirrors_dir: Path | None,
+) -> tuple[Path, Path, Path, Path]:
+    resolved_vault = vault_path or (REPO_ROOT / "data" / "vault")
+    resolved_ws = workspace_dir or (REPO_ROOT / "workspaces")
+    env_delivery = os.getenv("DELIVERY_DIR", "").strip()
+    base_delivery = delivery_dir or (Path(env_delivery) if env_delivery else REPO_ROOT / "output")
+    artifact_store = base_delivery / ".artifact-store"
+    env_mirrors = os.getenv("REPO_MIRRORS_DIR", "").strip()
+    env_sandbox = os.getenv("SANDBOX_WORKSPACE_ROOT", "").strip()
+    if repo_mirrors_dir is not None:
+        resolved_mirrors = repo_mirrors_dir
+    elif env_mirrors:
+        resolved_mirrors = Path(env_mirrors)
+    elif env_sandbox:
+        resolved_mirrors = Path(env_sandbox) / "repo-mirrors"
+    else:
+        resolved_mirrors = resolved_ws.parent / "repo-mirrors"
+    return resolved_vault, resolved_ws, artifact_store, resolved_mirrors
+
+
 def build_backup_plan(
     *,
     output_dir: Path,
     compose_file: Path,
     timestamp: str,
     qdrant_collection: str = "mission_knowledge",
+    qdrant_url: str | None = None,
+    milvus_url: str | None = None,
+    milvus_db_name: str | None = None,
+    milvus_backup_cmd: list[str] | None = None,
+    neo4j_mode: str | None = None,
+    neo4j_database: str | None = None,
+    postgres_user: str | None = None,
+    postgres_db: str | None = None,
     vault_path: Path | None = None,
     workspace_dir: Path | None = None,
+    delivery_dir: Path | None = None,
+    repo_mirrors_dir: Path | None = None,
 ) -> list[BackupStep]:
-    """Return ordered backup steps covering all 6 DBs plus vault & workspace."""
+    """Return ordered backup steps covering all 6 DBs plus local FS & git mirror stores."""
     compose = ["docker", "compose", "-f", str(compose_file)]
-    pg_file = output_dir / f"postgres_{timestamp}.sql"
-    redis_file = output_dir / f"redis_{timestamp}.rdb"
-    neo4j_file = output_dir / f"neo4j_{timestamp}.cypher"
-    milvus_file = output_dir / f"milvus_{timestamp}.json"
-    seaweed_file = output_dir / f"seaweedfs_{timestamp}.tar.gz"
-    qdrant_file = output_dir / f"qdrant_{timestamp}.json"
+    safe_collection = _validate_safe_segment(qdrant_collection, label="qdrant_collection")
+    resolved_qdrant_url = (qdrant_url or os.getenv("QDRANT_URL", "http://127.0.0.1:6333") or "").strip().rstrip("/")
+    resolved_milvus_url = (milvus_url or os.getenv("MILVUS_URL", "http://127.0.0.1:19530") or "").strip().rstrip("/")
+    resolved_milvus_db = (milvus_db_name or os.getenv("MILVUS_DB_NAME", "") or "").strip()
+    env_milvus_cmd = os.getenv("MILVUS_BACKUP_CMD", "").strip()
+    effective_milvus_cmd = (
+        list(milvus_backup_cmd) if milvus_backup_cmd else (shlex.split(env_milvus_cmd) if env_milvus_cmd else None)
+    )
+    _, redis_tls_flags, redis_env_forward = _resolve_redis_auth_and_tls()
+    redis_exec_env_args = [arg for var in redis_env_forward for arg in ("-e", var)]
+    resolved_vault, resolved_ws, artifact_store_dir, mirrors_dir = _resolve_local_store_paths(
+        vault_path=vault_path,
+        workspace_dir=workspace_dir,
+        delivery_dir=delivery_dir,
+        repo_mirrors_dir=repo_mirrors_dir,
+    )
+    milvus_step = (
+        BackupStep(
+            name="milvus_export",
+            kind="command",
+            artifact_name=f"milvus_{timestamp}.tar.gz",
+            command=effective_milvus_cmd,
+            metadata={"mode": "backup_cmd"},
+        )
+        if effective_milvus_cmd
+        else BackupStep(
+            name="milvus_export",
+            kind="milvus_export",
+            artifact_name=f"milvus_{timestamp}.json",
+            metadata={"mode": "rest_export", "url": resolved_milvus_url, "db_name": resolved_milvus_db},
+        )
+    )
     return [
         BackupStep(
             name="postgres",
             kind="command",
-            artifact_name=pg_file.name,
-            command=[*compose, "exec", "-T", "postgres", "pg_dump", "-U", "postgres", "-d", "ulr"],
+            artifact_name=f"postgres_{timestamp}.sql",
+            command=_build_postgres_command(compose, postgres_user=postgres_user, postgres_db=postgres_db),
         ),
         BackupStep(
             name="qdrant_snapshot",
-            kind="command",
-            artifact_name=qdrant_file.name,
-            command=[
-                "curl",
-                "-sf",
-                "-X",
-                "POST",
-                f"http://127.0.0.1:6333/collections/{qdrant_collection}/snapshots",
-            ],
+            kind="qdrant_snapshot",
+            artifact_name=f"qdrant_{timestamp}.snapshot",
+            metadata={"url": resolved_qdrant_url, "collection": safe_collection},
         ),
-        BackupStep(
-            name="neo4j_export",
-            kind="command",
-            artifact_name=neo4j_file.name,
-            command=[
-                *compose,
-                "exec",
-                "-T",
-                "neo4j",
-                "cypher-shell",
-                "MATCH (n) RETURN count(n) AS node_count;",
-            ],
-        ),
-        BackupStep(
-            name="milvus_export",
-            kind="command",
-            artifact_name=milvus_file.name,
-            command=["curl", "-sf", "http://127.0.0.1:19530/v2/vectordb/collections/list"],
-        ),
+        _build_neo4j_step(compose, timestamp=timestamp, neo4j_mode=neo4j_mode, neo4j_database=neo4j_database),
+        milvus_step,
         BackupStep(
             name="seaweedfs_export",
             kind="command",
-            artifact_name=seaweed_file.name,
+            artifact_name=f"seaweedfs_{timestamp}.tar.gz",
             command=[*compose, "exec", "-T", "object-store", "tar", "czf", "-", "/data"],
         ),
         BackupStep(
             name="redis",
             kind="command",
-            artifact_name=redis_file.name,
-            command=[*compose, "exec", "-T", "redis", "redis-cli", "--rdb", "-"],
+            artifact_name=f"redis_{timestamp}.rdb",
+            command=[*compose, "exec", "-T", *redis_exec_env_args, "redis", "redis-cli", *redis_tls_flags, "--rdb", "-"],
+            env_forward=redis_env_forward,
         ),
         BackupStep(
             name="vault_archive",
             kind="archive",
             artifact_name=f"vault_{timestamp}.tar.gz",
-            source_path=str(vault_path or (REPO_ROOT / "data" / "vault")),
+            source_path=str(resolved_vault),
         ),
         BackupStep(
             name="workspace_archive",
             kind="archive",
             artifact_name=f"workspace_{timestamp}.tar.gz",
-            source_path=str(workspace_dir or (REPO_ROOT / "workspaces")),
+            source_path=str(resolved_ws),
+        ),
+        BackupStep(
+            name="artifact_store_archive",
+            kind="archive",
+            artifact_name=f"artifact_store_{timestamp}.tar.gz",
+            source_path=str(artifact_store_dir),
+        ),
+        BackupStep(
+            name="repo_mirrors_archive",
+            kind="archive",
+            artifact_name=f"repo_mirrors_{timestamp}.tar.gz",
+            source_path=str(mirrors_dir),
         ),
     ]
 
@@ -132,6 +320,211 @@ def _archive_directory(source: Path, destination: Path) -> dict[str, Any]:
     }
 
 
+def _http_json_request(
+    url: str,
+    *,
+    method: str = "POST",
+    payload: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: int = 120,
+) -> dict[str, Any]:
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    data: bytes | None = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        req_headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)  # noqa: S310
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310  # nosec B310
+        body = resp.read()
+    parsed = json.loads(body.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"expected JSON object from {url}")
+    return parsed
+
+
+def _backup_qdrant_snapshot(step: BackupStep, destination: Path) -> dict[str, Any]:
+    meta = step.metadata or {}
+    base_url = str(meta.get("url", "http://127.0.0.1:6333")).rstrip("/")
+    collection = _validate_safe_segment(str(meta.get("collection", "")), label="qdrant_collection")
+    headers: dict[str, str] = {}
+    api_key = os.getenv("QDRANT_API_KEY", "").strip()
+    if api_key:
+        headers["api-key"] = api_key
+    quoted_col = urllib.parse.quote(collection, safe="")
+    create_url = f"{base_url}/collections/{quoted_col}/snapshots"
+    try:
+        created = _http_json_request(create_url, method="POST", payload={}, headers=headers)
+        snapshot_name = _validate_safe_segment(
+            str((created.get("result") or {}).get("name", "")), label="qdrant_snapshot_name"
+        )
+        quoted_snap = urllib.parse.quote(snapshot_name, safe="")
+        download_url = f"{base_url}/collections/{quoted_col}/snapshots/{quoted_snap}"
+        req = urllib.request.Request(download_url, headers=headers, method="GET")  # noqa: S310
+        with urllib.request.urlopen(req, timeout=600) as resp, destination.open("wb") as out:  # noqa: S310  # nosec B310
+            while chunk := resp.read(1024 * 1024):
+                out.write(chunk)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        destination.unlink(missing_ok=True)
+        return {"status": "error", "error": f"qdrant_snapshot_failed: {exc}"}
+    size_bytes = destination.stat().st_size
+    if size_bytes == 0:
+        destination.unlink(missing_ok=True)
+        return {"status": "error", "error": "qdrant_snapshot_empty"}
+    return {
+        "status": "ok",
+        "artifact": destination.name,
+        "snapshot_name": snapshot_name,
+        "size_bytes": size_bytes,
+        "sha256": sha256_file(destination),
+    }
+
+
+def _neo4j_auth_headers() -> dict[str, str]:
+    import base64
+
+    user = os.getenv("NEO4J_USERNAME", "").strip()
+    password = os.getenv("NEO4J_PASSWORD", "").strip()
+    if not (user and password):
+        return {}
+    token = base64.b64encode(f"{user}:{password}".encode()).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _backup_neo4j_cypher_json(step: BackupStep, destination: Path) -> dict[str, Any]:
+    meta = step.metadata or {}
+    base_url = str(meta.get("url", "http://127.0.0.1:7474")).rstrip("/")
+    db = _validate_safe_segment(str(meta.get("database", "neo4j")), label="neo4j_database")
+    tx_url = f"{base_url}/db/{urllib.parse.quote(db, safe='')}/tx/commit"
+    payload = {
+        "statements": [
+            {"statement": "MATCH (n) RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props"},
+            {
+                "statement": (
+                    "MATCH (a)-[r]->(b) RETURN elementId(r) AS id, type(r) AS type, "
+                    "elementId(a) AS start_id, elementId(b) AS end_id, properties(r) AS props"
+                )
+            },
+        ]
+    }
+    try:
+        data = _http_json_request(tx_url, method="POST", payload=payload, headers=_neo4j_auth_headers(), timeout=300)
+        errors = data.get("errors") or []
+        if errors:
+            return {"status": "error", "error": f"neo4j_cypher_errors: {errors[:3]}"}
+        results = data.get("results") or []
+        if len(results) < 2:
+            return {"status": "error", "error": "neo4j_cypher_incomplete_response"}
+        nodes = [row.get("row") for row in (results[0].get("data") or [])]
+        rels = [row.get("row") for row in (results[1].get("data") or [])]
+        export_doc = {
+            "schema_version": "neo4j_cypher_export.v1",
+            "database": db,
+            "nodes": nodes,
+            "relationships": rels,
+        }
+        destination.write_text(json.dumps(export_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        destination.unlink(missing_ok=True)
+        return {"status": "error", "error": f"neo4j_export_failed: {exc}"}
+    return {
+        "status": "ok",
+        "artifact": destination.name,
+        "node_count": len(nodes),
+        "relationship_count": len(rels),
+        "size_bytes": destination.stat().st_size,
+        "sha256": sha256_file(destination),
+    }
+
+
+def _milvus_post(
+    url: str, payload: dict[str, Any], headers: dict[str, str]
+) -> dict[str, Any]:
+    resp = _http_json_request(url, method="POST", payload=payload, headers=headers, timeout=300)
+    code = resp.get("code", 0)
+    if code not in (0, None):
+        raise ValueError(f"milvus error code {code} at {url}: {resp.get('message', '')}")
+    return resp
+
+
+def _export_milvus_collection(
+    base_url: str,
+    collection: str,
+    *,
+    db_name: str,
+    headers: dict[str, str],
+    batch_size: int = 1000,
+) -> dict[str, Any]:
+    base_payload: dict[str, Any] = {"collectionName": collection}
+    if db_name:
+        base_payload["dbName"] = db_name
+    desc_resp = _milvus_post(f"{base_url}/v2/vectordb/collections/describe", base_payload, headers)
+    entities: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        query_payload = {
+            **base_payload,
+            "filter": "",
+            "outputFields": ["*"],
+            "limit": batch_size,
+            "offset": offset,
+        }
+        page = _milvus_post(f"{base_url}/v2/vectordb/entities/query", query_payload, headers)
+        rows = page.get("data")
+        if not isinstance(rows, list):
+            raise ValueError(f"invalid milvus query payload for collection {collection!r}")
+        entities.extend(rows)
+        if len(rows) < batch_size:
+            break
+        offset += len(rows)
+    return {"name": collection, "schema": desc_resp.get("data") or {}, "entities": entities}
+
+
+def _backup_milvus_export(step: BackupStep, destination: Path) -> dict[str, Any]:
+    meta = step.metadata or {}
+    base_url = str(meta.get("url", "http://127.0.0.1:19530")).rstrip("/")
+    db_name = str(meta.get("db_name", "")).strip()
+    headers: dict[str, str] = {}
+    token = os.getenv("MILVUS_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    list_payload: dict[str, Any] = {"dbName": db_name} if db_name else {}
+    try:
+        list_resp = _milvus_post(f"{base_url}/v2/vectordb/collections/list", list_payload, headers)
+        names = list_resp.get("data")
+        if not isinstance(names, list):
+            return {"status": "error", "error": "milvus_invalid_collection_list"}
+        collections = [
+            _export_milvus_collection(base_url, str(name), db_name=db_name, headers=headers)
+            for name in names
+        ]
+        export_doc = {
+            "schema_version": "milvus_export.v1",
+            "database": db_name or "default",
+            "collections": collections,
+        }
+        destination.write_text(json.dumps(export_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        destination.unlink(missing_ok=True)
+        return {"status": "error", "error": f"milvus_export_failed: {exc}"}
+    entity_count = sum(len(col["entities"]) for col in collections)
+    return {
+        "status": "ok",
+        "artifact": destination.name,
+        "collection_count": len(collections),
+        "entity_count": entity_count,
+        "size_bytes": destination.stat().st_size,
+        "sha256": sha256_file(destination),
+    }
+
+
+def _build_subprocess_env(step: BackupStep) -> dict[str, str]:
+    env = dict(os.environ)
+    if step.name == "redis":
+        redis_overrides, _, _ = _resolve_redis_auth_and_tls()
+        env.update(redis_overrides)
+    return env
+
+
 def _execute_command_step(step: BackupStep, destination: Path) -> dict[str, Any]:
     if not step.command:
         return {"status": "skipped", "reason": "no_command"}
@@ -140,6 +533,7 @@ def _execute_command_step(step: BackupStep, destination: Path) -> dict[str, Any]
         capture_output=True,
         check=False,
         timeout=600,
+        env=_build_subprocess_env(step),
     )
     if proc.returncode != 0:
         return {
@@ -147,6 +541,8 @@ def _execute_command_step(step: BackupStep, destination: Path) -> dict[str, Any]
             "returncode": proc.returncode,
             "stderr": proc.stderr.decode("utf-8", errors="replace")[:500],
         }
+    if not proc.stdout:
+        return {"status": "error", "error": "empty_backup_artifact"}
     destination.write_bytes(proc.stdout)
     return {
         "status": "ok",
@@ -156,14 +552,36 @@ def _execute_command_step(step: BackupStep, destination: Path) -> dict[str, Any]
     }
 
 
+def _execute_step(step: BackupStep, destination: Path) -> dict[str, Any]:
+    if step.kind == "archive" and step.source_path:
+        return _archive_directory(Path(step.source_path), destination)
+    if step.kind == "qdrant_snapshot":
+        return _backup_qdrant_snapshot(step, destination)
+    if step.kind == "neo4j_cypher_json":
+        return _backup_neo4j_cypher_json(step, destination)
+    if step.kind == "milvus_export":
+        return _backup_milvus_export(step, destination)
+    return _execute_command_step(step, destination)
+
+
 def run_backup(
     *,
     output_dir: Path,
     compose_file: Path,
     execute: bool = False,
     qdrant_collection: str = "mission_knowledge",
+    qdrant_url: str | None = None,
+    milvus_url: str | None = None,
+    milvus_db_name: str | None = None,
+    milvus_backup_cmd: list[str] | None = None,
+    neo4j_mode: str | None = None,
+    neo4j_database: str | None = None,
+    postgres_user: str | None = None,
+    postgres_db: str | None = None,
     vault_path: Path | None = None,
     workspace_dir: Path | None = None,
+    delivery_dir: Path | None = None,
+    repo_mirrors_dir: Path | None = None,
     timestamp: str | None = None,
 ) -> dict[str, Any]:
     """Run or dry-run the full-stack backup and emit a SHA-256 manifest."""
@@ -173,8 +591,18 @@ def run_backup(
         compose_file=compose_file,
         timestamp=ts,
         qdrant_collection=qdrant_collection,
+        qdrant_url=qdrant_url,
+        milvus_url=milvus_url,
+        milvus_db_name=milvus_db_name,
+        milvus_backup_cmd=milvus_backup_cmd,
+        neo4j_mode=neo4j_mode,
+        neo4j_database=neo4j_database,
+        postgres_user=postgres_user,
+        postgres_db=postgres_db,
         vault_path=vault_path,
         workspace_dir=workspace_dir,
+        delivery_dir=delivery_dir,
+        repo_mirrors_dir=repo_mirrors_dir,
     )
     entries: list[dict[str, Any]] = []
     if execute:
@@ -190,13 +618,11 @@ def run_backup(
                     "status": "dry_run",
                     "command": step.command,
                     "source_path": step.source_path,
+                    "env_forward": list(step.env_forward),
                 }
             )
             continue
-        if step.kind == "archive" and step.source_path:
-            result = _archive_directory(Path(step.source_path), dest)
-        else:
-            result = _execute_command_step(step, dest)
+        result = _execute_step(step, dest)
         entries.append({"name": step.name, "kind": step.kind, **result})
 
     manifest: dict[str, Any] = {
@@ -233,8 +659,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Docker Compose file path.",
     )
     parser.add_argument("--qdrant-collection", default="mission_knowledge")
+    parser.add_argument("--qdrant-url", default=None)
+    parser.add_argument("--milvus-url", default=None)
+    parser.add_argument("--milvus-db-name", default=None)
+    parser.add_argument("--neo4j-mode", choices=("dump", "apoc_json", "cypher_json"), default=None)
+    parser.add_argument("--neo4j-database", default=None)
+    parser.add_argument("--postgres-user", default=None)
+    parser.add_argument("--postgres-db", default=None)
     parser.add_argument("--vault-path", type=Path, default=None)
     parser.add_argument("--workspace-dir", type=Path, default=None)
+    parser.add_argument("--delivery-dir", type=Path, default=None)
+    parser.add_argument("--repo-mirrors-dir", type=Path, default=None)
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--dry-run",
@@ -254,8 +689,17 @@ def main(argv: list[str] | None = None) -> int:
         compose_file=args.compose_file,
         execute=bool(args.execute),
         qdrant_collection=args.qdrant_collection,
+        qdrant_url=args.qdrant_url,
+        milvus_url=args.milvus_url,
+        milvus_db_name=args.milvus_db_name,
+        neo4j_mode=args.neo4j_mode,
+        neo4j_database=args.neo4j_database,
+        postgres_user=args.postgres_user,
+        postgres_db=args.postgres_db,
         vault_path=args.vault_path,
         workspace_dir=args.workspace_dir,
+        delivery_dir=args.delivery_dir,
+        repo_mirrors_dir=args.repo_mirrors_dir,
     )
     print(json.dumps(manifest, indent=2, sort_keys=True))
     has_error = any(step.get("status") == "error" for step in manifest["steps"])

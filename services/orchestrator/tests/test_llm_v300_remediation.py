@@ -280,7 +280,7 @@ def test_cost_ledger_rate_lookup_thinking_tokens_mixed_cache_and_pooled_sum(
     # Total cached = 1000, denom = 1000 (Gemini) + (500 + 500) (Anthropic) = 2000 => 50.0%
     assert summary["cache_hit_pct"] == 50.0
 
-    # Fast single-query spend reservation uses pooled read connection + per-mission lock
+    # Fast single-query spend reservation uses pooled primary connection + per-mission lock
     executed_sql: list[str] = []
 
     class _FakeCur:
@@ -307,7 +307,7 @@ def test_cost_ledger_rate_lookup_thinking_tokens_mixed_cache_and_pooled_sum(
         def cursor(self) -> _FakeCur:
             return _FakeCur()
 
-    monkeypatch.setattr(ledger, "_open_read_conn", lambda _s: _FakeConn())
+    monkeypatch.setattr(ledger, "_open_write_conn", lambda _s: _FakeConn())
     ledger.register_mission_spend_policy("m-fast-sum", cap_usd=1.0, policy="pause")
     try:
         ok, reason = asyncio.run(

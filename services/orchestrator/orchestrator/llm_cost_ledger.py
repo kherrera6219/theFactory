@@ -208,6 +208,30 @@ _INSERT_V013_COLS = f"{_INSERT_BASE_COLS}, thinking_tokens, duration_ms, phase_c
 _INSERT_V014_COLS = f"{_INSERT_V013_COLS}, cached_input_tokens, cache_write_tokens, uncached_cost_usd"
 
 
+def _is_undefined_column_error(exc: BaseException) -> bool:
+    """Return True only for PostgreSQL missing/undefined-column errors (SQLSTATE 42703)."""
+    try:
+        import psycopg.errors  # noqa: PLC0415
+
+        if isinstance(exc, psycopg.errors.UndefinedColumn):
+            return True
+    except ImportError:
+        LOGGER.debug("psycopg.errors unavailable while classifying DB error", exc_info=True)
+    if getattr(exc, "sqlstate", None) == "42703":
+        return True
+    msg = str(exc).lower()
+    return "undefinedcolumn" in msg or ("column" in msg and "does not exist" in msg)
+
+
+def _rollback_if_needed(conn: Any) -> None:
+    """Rollback only when connection is not in autocommit mode."""
+    if getattr(conn, "autocommit", False) is True:
+        return
+    rollback = getattr(conn, "rollback", None)
+    if callable(rollback):
+        rollback()
+
+
 def _insert_usage_sync(
     settings: Any, mission_id: str, agent_id: str, provider: str, model: str,
     input_tokens: int, output_tokens: int, total: int, cost: float | None,
@@ -242,10 +266,10 @@ def _insert_usage_sync(
                 try:
                     cur.execute(sql, params)
                     return
-                except Exception:  # noqa: BLE001
-                    if idx == len(variants) - 1:
+                except Exception as exc:  # noqa: BLE001
+                    if idx == len(variants) - 1 or not _is_undefined_column_error(exc):
                         raise
-                    conn.rollback()
+                    _rollback_if_needed(conn)
 
 
 async def record_llm_usage(
@@ -370,8 +394,8 @@ def _fetch_usage_rows_sync(settings: Any, mission_id: str) -> list:
 
 
 def _fetch_mission_spend_total_sync(settings: Any, mission_id: str) -> float | None:
-    """Single-query SUM(estimated_cost_usd) for fast atomic spend reservations."""
-    with _open_read_conn(settings) as conn:
+    """Single-query primary-DB SUM(estimated_cost_usd) for atomic spend reservations."""
+    with _open_write_conn(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -406,7 +430,13 @@ def _fetch_routing_sources_sync(settings: Any, mission_id: str) -> list[str]:
             return [str(row[0]) for row in cur.fetchall() if row and row[0]]
 
 
-def _fetch_activation_rows_sync(settings: Any, mission_id: str) -> list[dict[str, Any]]:
+_MAX_ACTIVATION_ROWS = 500
+
+
+def _fetch_activation_rows_sync(
+    settings: Any, mission_id: str, limit: int = _MAX_ACTIVATION_ROWS
+) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(int(limit or _MAX_ACTIVATION_ROWS), 2000))
     with _open_read_conn(settings) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -417,8 +447,9 @@ def _fetch_activation_rows_sync(settings: Any, mission_id: str) -> list[dict[str
                 FROM llm_usage_events
                 WHERE mission_id = %s
                 ORDER BY created_at ASC
+                LIMIT %s
                 """,
-                (mission_id,),
+                (mission_id, safe_limit),
             )
             activations: list[dict[str, Any]] = []
             for row in cur.fetchall():
@@ -781,25 +812,46 @@ def evaluate_mission_budget_status(
     cap_usd: float | None = None,
     warn_threshold_pct: float = 75.0,
 ) -> dict[str, Any]:
-    """Evaluate mission spend against its cap and flag warnings at >= 75%."""
+    """Evaluate mission spend against its cap and flag warnings at >= 75% or unknown pricing."""
     usage = usage_summary if isinstance(usage_summary, dict) else {}
     raw_cost = usage.get("estimated_cost_usd")
-    spent_usd = float(raw_cost) if raw_cost is not None else 0.0
+    unknown_count = int(usage.get("unknown_pricing_count") or 0)
+    pricing_unknown = unknown_count > 0 or (
+        "estimated_cost_usd" in usage and raw_cost is None
+    )
+    spent_usd: float | None = (
+        float(raw_cost) if raw_cost is not None else (None if pricing_unknown else 0.0)
+    )
     effective_cap = float(cap_usd) if cap_usd is not None and float(cap_usd) > 0 else None
-    pct_used = round((spent_usd / effective_cap) * 100.0, 2) if effective_cap else None
-    warning = bool(pct_used is not None and pct_used >= float(warn_threshold_pct))
-    exceeded = bool(pct_used is not None and pct_used >= 100.0)
-    status = "exceeded" if exceeded else ("warning" if warning else "ok")
+    pct_used = (
+        round((spent_usd / effective_cap) * 100.0, 2)
+        if effective_cap and spent_usd is not None and not pricing_unknown
+        else None
+    )
+    exceeded = bool(
+        not pricing_unknown and pct_used is not None and pct_used >= 100.0
+    )
+    warning = bool(
+        pricing_unknown or (pct_used is not None and pct_used >= float(warn_threshold_pct))
+    )
+    if exceeded:
+        status = "exceeded"
+    elif pricing_unknown:
+        status = "unknown"
+    elif warning:
+        status = "warning"
+    else:
+        status = "ok"
     return {
         "agent_id": "AGENT-04-ACCOUNTANT",
-        "spent_usd": round(spent_usd, 6),
+        "spent_usd": round(spent_usd, 6) if spent_usd is not None else None,
         "cap_usd": round(effective_cap, 6) if effective_cap is not None else None,
         "pct_used": pct_used,
         "warn_threshold_pct": float(warn_threshold_pct),
         "warning": warning,
         "exceeded": exceeded,
         "status": status,
-        "unknown_pricing_count": int(usage.get("unknown_pricing_count") or 0),
+        "unknown_pricing_count": unknown_count,
     }
 
 
@@ -836,11 +888,13 @@ def build_cost_efficiency_report(
     total_tokens = int(usage.get("total_tokens") or 0)
     call_count = int(usage.get("call_count") or 0)
     cost_per_1k_tokens = (
-        round((total_cost / total_tokens) * 1000.0, 6) if total_tokens > 0 else 0.0
+        round((total_cost / total_tokens) * 1000.0, 6)
+        if total_cost is not None and total_tokens > 0
+        else None
     )
     variance_usd = (
         round(total_cost - float(estimated_cost_usd), 6)
-        if estimated_cost_usd is not None
+        if total_cost is not None and estimated_cost_usd is not None
         else None
     )
     recommendations: list[str] = []

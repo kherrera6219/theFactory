@@ -7,6 +7,7 @@ Executive Decision Inbox proposals requiring explicit human CTO approval.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -23,6 +24,7 @@ from .storage_core import (
     safe_pg_json_dumps,
 )
 
+LOGGER = logging.getLogger(__name__)
 ALLOWED_ROUTING_MODES = frozenset({"local_ollama", "tier4_economy", "tiered_standard"})
 ALLOWED_PROPOSAL_KINDS = frozenset({
     "cve_dep_hygiene", "dep_absorption_patch", "security_license_finding",
@@ -202,8 +204,8 @@ def _query_rolling_spend(cur: Any, project_id: str, *, hours: int) -> tuple[floa
     cutoff = datetime.now(UTC) - timedelta(hours=max(1, int(hours)))
     cur.execute(
         "SELECT COALESCE(SUM(e.estimated_cost_usd), 0.0), COALESCE(BOOL_AND(e.pricing_known), TRUE) "
-        "FROM nightshift_runs r LEFT JOIN llm_usage_events e ON e.mission_id = r.system_mission_id "
-        "WHERE r.project_id = %s AND r.started_at >= %s",
+        "FROM nightshift_runs r JOIN llm_usage_events e ON e.mission_id = r.system_mission_id "
+        "WHERE r.project_id = %s AND e.created_at >= %s",
         (project_id, cutoff),
     )
     row = cur.fetchone()
@@ -229,6 +231,7 @@ def create_nightshift_run_with_budget_lock(
 
     with get_connection() as conn, conn.transaction(), conn.cursor() as cur:
         _ensure_project_parent(cur, pid)
+        cur.execute("SELECT 1 FROM projects WHERE project_id = %s FOR UPDATE", (pid,))
         cur.execute(f"SELECT {_POLICY_COLS} FROM nightshift_project_policies WHERE project_id = %s FOR UPDATE", (pid,))
         pol_row = cur.fetchone()
         policy = _row_to_policy(pol_row) if pol_row is not None else default_nightshift_policy(pid, settings=settings)
@@ -422,11 +425,13 @@ def get_nightshift_global_digest(settings: Settings) -> dict[str, Any]:
                 "FROM nightshift_runs"
             )
             spend_totals = cur.fetchone() or (0.0, 0.0, 0)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("failed to load nightshift global digest: %s", exc)
         return {
             "scheduler_enabled": scheduler_enabled, "enabled_projects_count": 0, "pending_proposals_count": 0,
             "high_critical_pending_count": 0, "approved_missions_count": 0, "spent_24h_usd": 0.0, "spent_7d_usd": 0.0,
             "total_nightly_cap_usd": 0.0, "total_weekly_cap_usd": 0.0, "budget_capped_runs_24h": 0,
+            "degraded": True, "error": type(exc).__name__,
         }
     return {
         "scheduler_enabled": scheduler_enabled,
@@ -439,4 +444,5 @@ def get_nightshift_global_digest(settings: Settings) -> dict[str, Any]:
         "total_nightly_cap_usd": round(float(pol_totals[1] or 0.0), 4),
         "total_weekly_cap_usd": round(float(pol_totals[2] or 0.0), 4),
         "budget_capped_runs_24h": int(spend_totals[2] or 0),
+        "degraded": False,
     }

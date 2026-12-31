@@ -204,6 +204,67 @@ def cluster_project_lessons(
     return candidates
 
 
+def _extract_mission_summary_fields(m_row: Any) -> tuple[str, str]:
+    """Extract ``(mission_id, project_id)`` from a ``MissionRecord`` or dict stub."""
+    if isinstance(m_row, dict):
+        raw_meta = m_row.get("metadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        row_pid = str(m_row.get("project_id") or meta.get("project_id") or "").strip()
+        mid = str(m_row.get("mission_id") or "").strip()
+        return mid, row_pid
+    raw_meta = getattr(m_row, "metadata", None)
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    row_pid = str(getattr(m_row, "project_id", None) or meta.get("project_id") or "").strip()
+    mid = str(getattr(m_row, "mission_id", None) or "").strip()
+    return mid, row_pid
+
+
+def _fetch_lessons_for_missions(settings: Any, mission_ids: list[str]) -> list[dict[str, Any]]:
+    """Batch-fetch mission lessons in one PG query when unpatched, else via ``list_knowledge``."""
+    if not mission_ids:
+        return []
+    from . import storage_core, storage_logicnodes  # noqa: PLC0415
+
+    if (
+        storage.list_knowledge is storage_logicnodes.list_knowledge
+        and getattr(storage_core, "_pool", None) is not None
+    ):
+        batch_limit = min(len(mission_ids) * 50, 2500)
+        try:
+            with storage_core.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT mission_id, knowledge_id, content_json, created_at
+                        FROM mission_knowledge
+                        WHERE mission_id = ANY(%s)
+                        ORDER BY created_at DESC
+                        LIMIT %s
+                        """,
+                        (mission_ids, batch_limit),
+                    )
+                    rows = cur.fetchall()
+            return [
+                {
+                    "mission_id": row[0],
+                    "knowledge_id": row[1],
+                    "content": storage_core._json_to_dict(row[2]),
+                    "created_at": storage_core._to_iso(row[3]),
+                }
+                for row in rows
+            ]
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Batch lesson fetch fell back to per-mission reads: %s", exc)
+
+    lesson_rows: list[dict[str, Any]] = []
+    for mid in mission_ids:
+        try:
+            lesson_rows.extend(storage.list_knowledge(settings, mid, limit=50))
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("Skipping lesson fetch for mission %s: %s", mid, exc)
+    return lesson_rows
+
+
 def discover_postmortem_candidates(
     settings: Any,
     *,
@@ -216,35 +277,38 @@ def discover_postmortem_candidates(
     if settings is not None and not getattr(settings, "postmortem_playbook_drafts_enabled", True):
         return []
     clean_pid = normalize_project_id(project_id)
-    lesson_rows: list[dict[str, Any]] = []
+    clean_tid = str(tenant_id or "").strip()
+    summary_limit = max(50, min(int(mission_limit) * 2, 200))
     try:
-        summaries = storage.list_missions_summary(settings, limit=200)
+        summaries = storage.list_missions_summary(
+            settings,
+            project_id=clean_pid,
+            tenant_id=clean_tid or None,
+            limit=summary_limit,
+        )
+    except TypeError:
+        try:
+            summaries = storage.list_missions_summary(settings, limit=200)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("discover_postmortem_candidates mission scan skipped: %s", exc)
+            return []
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("discover_postmortem_candidates mission scan skipped: %s", exc)
         return []
 
     matched_mids: list[str] = []
     for m_row in summaries:
-        if not isinstance(m_row, dict):
-            continue
-        meta = m_row.get("metadata") if isinstance(m_row.get("metadata"), dict) else {}
-        row_pid = str(m_row.get("project_id") or meta.get("project_id") or "").strip()
-        if row_pid and normalize_project_id(row_pid) == clean_pid:
-            mid = str(m_row.get("mission_id") or "").strip()
-            if mid:
-                matched_mids.append(mid)
+        mid, row_pid = _extract_mission_summary_fields(m_row)
+        if row_pid and normalize_project_id(row_pid) == clean_pid and mid:
+            matched_mids.append(mid)
         if len(matched_mids) >= mission_limit:
             break
 
-    for mid in matched_mids:
-        try:
-            lesson_rows.extend(storage.list_knowledge(settings, mid, limit=50))
-        except Exception as exc:  # noqa: BLE001
-            LOGGER.debug("Skipping lesson fetch for mission %s: %s", mid, exc)
+    lesson_rows = _fetch_lessons_for_missions(settings, matched_mids)
     return cluster_project_lessons(
         lesson_rows,
         project_id=clean_pid,
-        tenant_id=tenant_id,
+        tenant_id=clean_tid,
         min_recurrence=min_recurrence,
     )
 

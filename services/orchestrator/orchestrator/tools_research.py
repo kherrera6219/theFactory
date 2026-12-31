@@ -15,6 +15,9 @@ from urllib.parse import urlparse
 import httpcore
 import httpx
 
+from shared_runtime.pii_guard import redact_pii
+from shared_runtime.prompt_guard import check_prompt
+
 from .tools_types import (
     _MAX_FETCH_BYTES,
     _SUPPORT_DELEGATION_ROLES,
@@ -216,32 +219,66 @@ async def _tool_knowledge_save(
             is_error=True,
         )
 
-    knowledge_id = (
-        f"agent.{language}.{hashlib.sha256(title.encode('utf-8')).hexdigest()[:12]}"
-    )
+    topic_slug = hashlib.sha256(title.encode("utf-8")).hexdigest()[:12]
+    inj = check_prompt(f"{title}\n{content}\n{source_url}\n{file_ref}")
+    if inj.is_suspicious and inj.risk_level in {"high", "critical"}:
+        LOGGER.warning(
+            "knowledge.save blocked suspicious payload (%s) for mission=%s",
+            inj.summary,
+            ctx.mission_id,
+        )
+        return ToolResult(
+            call_id,
+            "knowledge.save",
+            f"Knowledge entry rejected by prompt safety guard ({inj.risk_level}: {inj.summary}).",
+            is_error=True,
+        )
+
+    safe_title, _ = redact_pii(title)
+    safe_content, _ = redact_pii(content)
+    safe_source_url = redact_pii(source_url)[0] if source_url else ""
+    safe_file_ref = redact_pii(file_ref)[0] if file_ref else ""
+    project_id = str(getattr(ctx, "project_id", "") or "").strip() or None
+    tenant_id = str(getattr(ctx, "tenant_id", "") or "").strip() or None
+    saved_at = datetime.now(UTC).isoformat()
+
+    knowledge_id = f"lesson.agent_note.{language}.{(ctx.mission_id or 'agent-session')[:16]}.{topic_slug}"
     payload = {
-        "title": title,
+        "title": safe_title,
         "language": language,
-        "source_url": source_url or None,
-        "file_ref": file_ref or None,
-        "combined_text": content,
+        "source_url": safe_source_url or None,
+        "file_ref": safe_file_ref or None,
+        "combined_text": f"{safe_title}\n{safe_content}",
         "saved_by": ctx.agent_id,
         "mission_id": ctx.mission_id,
-        "saved_at": datetime.now(UTC).isoformat(),
+        "project_id": project_id,
+        "tenant_id": tenant_id,
+        "saved_at": saved_at,
     }
     persisted = False
     if ctx.settings is not None:
         facade = _agent_tools()
         try:
-            await asyncio.to_thread(
-                facade.storage.upsert_knowledge,
-                ctx.settings,
-                facade.knowledge_lake._KNOWLEDGE_LAKE_ID,
-                knowledge_id,
-                payload,
-                payload["saved_at"],
+            persisted = bool(
+                await asyncio.to_thread(
+                    facade.knowledge_lake.index_mission_lesson,
+                    settings=ctx.settings,
+                    mission_id=ctx.mission_id or "agent-session",
+                    category="agent_note",
+                    topic=topic_slug,
+                    language=language,
+                    summary=f"{safe_title}\n{safe_content}",
+                    details={
+                        "title": safe_title,
+                        "source_url": safe_source_url or None,
+                        "file_ref": safe_file_ref or None,
+                        "saved_by": ctx.agent_id,
+                        "saved_at": saved_at,
+                    },
+                    project_id=project_id,
+                    tenant_id=tenant_id,
+                )
             )
-            persisted = True
         except Exception as exc:
             LOGGER.warning("knowledge.save persistence error: %s", exc)
     return ToolResult(

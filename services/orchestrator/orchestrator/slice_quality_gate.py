@@ -134,7 +134,12 @@ def validate_slice_files(
     severe_modularity = [
         m for m in modularity_findings if m["level"] == "decomposition_required"
     ]
-    passed = not missing_files and not truncated_files
+    passed = (
+        not missing_files
+        and not truncated_files
+        and not files_with_cross_errors
+        and cross_file_check_error is None
+    )
     return {
         "slice_id": slice_id,
         "passed": passed,

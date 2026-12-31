@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -22,6 +23,43 @@ except ModuleNotFoundError:
 # instead of racing on the schema_migrations primary key.
 MIGRATION_ADVISORY_LOCK_ID = 12345678
 LOGGER = logging.getLogger(__name__)
+_CONCURRENTLY_RE = re.compile(
+    r"\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b",
+    re.IGNORECASE,
+)
+
+
+def _uses_transaction(sql: str) -> bool:
+    """Return False when a migration opts out via ``-- notx`` or uses ``CONCURRENTLY``."""
+    for raw_line in sql.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("--"):
+            if line[2:].strip().lower() == "notx":
+                return False
+            continue
+        break
+    return _CONCURRENTLY_RE.search(sql) is None
+
+
+def _execute_migration_script(cur: Any, script: MigrationScript) -> None:
+    cur.execute(script.sql)
+    cur.execute(
+        """
+        INSERT INTO schema_migrations (version, name, checksum)
+        VALUES (%s, %s, %s)
+        """,
+        (script.version, script.name, script.checksum),
+    )
+
+
+def _apply_single_migration(conn: Any, cur: Any, script: MigrationScript) -> None:
+    if _uses_transaction(script.sql):
+        with conn.transaction():
+            _execute_migration_script(cur, script)
+    else:
+        _execute_migration_script(cur, script)
 
 
 @dataclass(frozen=True)
@@ -127,14 +165,7 @@ def apply_migrations(
                             )
                         continue
 
-                    cur.execute(script.sql)
-                    cur.execute(
-                        """
-                        INSERT INTO schema_migrations (version, name, checksum)
-                        VALUES (%s, %s, %s)
-                        """,
-                        (script.version, script.name, script.checksum),
-                    )
+                    _apply_single_migration(conn, cur, script)
             finally:
                 try:
                     cur.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_ADVISORY_LOCK_ID,))

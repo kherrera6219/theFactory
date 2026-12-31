@@ -68,16 +68,25 @@ def _open_from_versions(
 
 def _open_from_project_missions(settings: Any, pid: str) -> MissionWorkspace | None:
     try:
-        summaries = storage.list_missions_summary(settings, limit=200)
+        summaries = storage.list_missions_summary(settings, project_id=pid, limit=200)
+    except TypeError:
+        try:
+            summaries = storage.list_missions_summary(settings, limit=200)
+        except Exception:  # noqa: BLE001
+            return None
     except Exception:  # noqa: BLE001
         return None
     for m_row in summaries:
-        if not isinstance(m_row, dict):
-            continue
-        meta = m_row.get("metadata") if isinstance(m_row.get("metadata"), dict) else {}
-        row_pid = str(m_row.get("project_id") or meta.get("project_id") or "").strip()
+        if isinstance(m_row, dict):
+            raw_meta = m_row.get("metadata")
+            meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+            row_pid = str(m_row.get("project_id") or meta.get("project_id") or "").strip()
+        else:
+            raw_meta = getattr(m_row, "metadata", None)
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            row_pid = str(getattr(m_row, "project_id", None) or meta.get("project_id") or "").strip()
         if row_pid and normalize_project_id(row_pid) == pid:
-            ws = workspace_from_mission_metadata(meta, settings=settings)
+            ws: MissionWorkspace | None = workspace_from_mission_metadata(meta, settings=settings)
             if ws is not None:
                 return ws
     return None

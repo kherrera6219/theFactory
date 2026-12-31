@@ -262,14 +262,29 @@ def _verify_non_overlapping_spans(rel_path: str, resolved: list[MatchedHunkSpan]
     return ordered
 
 
+def _normalize_syntax_issue(issue: str) -> str:
+    """Normalize ``python_syntax_error:<msg>:L<line>`` by stripping volatile line numbers."""
+    if issue.startswith("python_syntax_error:"):
+        head, sep, tail = issue.rpartition(":L")
+        if sep and tail.isdigit():
+            return head
+    return issue
+
+
 def _verify_not_truncated(rel_path: str, source_lf: str, updated_lf: str) -> None:
-    pre_issues = set(detect_truncated_source(rel_path, source_lf)) if source_lf else set()
-    post_issues = [
-        issue
-        for issue in detect_truncated_source(rel_path, updated_lf)
-        if not issue.startswith("python_syntax_error:") or not pre_issues
-    ]
-    new_issues = [i for i in post_issues if i not in pre_issues or not i.startswith("python_syntax_error:")]
+    pre_issues = detect_truncated_source(rel_path, source_lf) if source_lf else []
+    post_issues = detect_truncated_source(rel_path, updated_lf)
+    pre_issue_set = set(pre_issues)
+    pre_syntax_errors = [i for i in pre_issues if i.startswith("python_syntax_error:")]
+    pre_syntax_norm = {_normalize_syntax_issue(i) for i in pre_syntax_errors}
+
+    new_issues: list[str] = []
+    for issue in post_issues:
+        if issue.startswith("python_syntax_error:"):
+            if not pre_syntax_errors or _normalize_syntax_issue(issue) not in pre_syntax_norm:
+                new_issues.append(issue)
+        elif issue not in pre_issue_set:
+            new_issues.append(issue)
     if _ELLIPSIS_PLACEHOLDER_RE.search(updated_lf) and not _ELLIPSIS_PLACEHOLDER_RE.search(source_lf):
         new_issues.append("contains_ellipsis_placeholder")
     if new_issues:

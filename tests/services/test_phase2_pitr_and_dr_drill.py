@@ -135,6 +135,16 @@ def _install_common_mocks(
 
     monkeypatch.setattr(run_dr_drill, "_create_temp_database", fake_create)
     monkeypatch.setattr(run_dr_drill, "_drop_temp_database", fake_drop)
+    monkeypatch.setattr(
+        run_dr_drill,
+        "_verify_audit_protections",
+        lambda _url: {
+            "valid": True,
+            "tables_checked": list(run_dr_drill._AUDIT_TABLES),
+            "triggers_missing": [],
+            "privilege_issues": [],
+        },
+    )
     monkeypatch.setattr(run_dr_drill.subprocess, "run", fake_run)
 
     if checksum_override is not None:
@@ -155,6 +165,7 @@ def test_run_dr_drill_happy_path_and_cli_json(
         [
             "--postgres-url",
             "postgresql://postgres:pw@127.0.0.1:5432/ulr",
+            "--seed-canary",
             "--json",
             "--output",
             str(out_file),
@@ -192,7 +203,10 @@ def test_run_dr_drill_checksum_mismatch_fails(monkeypatch: pytest.MonkeyPatch) -
 def test_run_dr_drill_tampered_chain_fails_and_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
     events = _install_common_mocks(monkeypatch, chain_valid=False, checked_count=1, mission_exists=False)
 
-    report = run_dr_drill.run_dr_drill(postgres_url="postgresql://postgres:pw@127.0.0.1:5432/ulr")
+    report = run_dr_drill.run_dr_drill(
+        postgres_url="postgresql://postgres:pw@127.0.0.1:5432/ulr",
+        seed_canary=True,
+    )
 
     assert report["ok"] is False
     assert report["audit_chain_valid"] is False

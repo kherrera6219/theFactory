@@ -57,6 +57,7 @@ jobs:
         run: |
           python scripts/run_dr_drill.py \
             --postgres-url "postgresql://postgres:postgres_ci_only@127.0.0.1:5432/ulr" \
+            --seed-canary \
             --json \
             --output dr-drill-report.json \
             --max-rto-seconds 60

@@ -331,6 +331,17 @@ _DIAGNOSTIC_TABLES: tuple[str, ...] = (
     "project_work_items",
     "project_decisions",
     "project_accepted_versions",
+    "project_repo_bindings",
+    "project_sprints",
+    "project_sprint_items",
+    "project_merge_queue",
+    "project_epics",
+    "project_epic_components",
+    "mission_review_batches",
+    "project_workflow_recordings",
+    "nightshift_project_policies",
+    "nightshift_runs",
+    "nightshift_proposals",
     "knowledge_packs",
     "knowledge_revisions",
     "knowledge_documents",
@@ -385,7 +396,7 @@ def _load_default_migration_meta() -> tuple[str, int]:
             return scripts[-1].version, len(scripts)
     except Exception as exc:
         logger.debug("failed to load migration scripts for diagnostics: %s", exc)
-    return "017", 17
+    return "021", 21
 
 
 def _query_table_diagnostics(

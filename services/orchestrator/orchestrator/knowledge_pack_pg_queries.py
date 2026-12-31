@@ -108,7 +108,8 @@ class _PostgresKnowledgePackQueriesMixin:
                 row = cur.fetchone()
         return self._row_to_import(row) if row else None
 
-    def list_revisions(self, pack_key: str) -> list[dict[str, Any]]:
+    def list_revisions(self, pack_key: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 500))
         with _get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -119,8 +120,9 @@ class _PostgresKnowledgePackQueriesMixin:
                     FROM knowledge_revisions
                     WHERE pack_key = %s
                     ORDER BY created_at DESC
+                    LIMIT %s
                     """,
-                    (pack_key,),
+                    (pack_key, safe_limit),
                 )
                 rows = cur.fetchall()
         return [
@@ -143,8 +145,13 @@ class _PostgresKnowledgePackQueriesMixin:
         ]
 
     def list_jobs(
-        self, *, revision_id: str | None = None, state: str | None = None
+        self,
+        *,
+        revision_id: str | None = None,
+        state: str | None = None,
+        limit: int = 500,
     ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 2000))
         with _get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -155,8 +162,9 @@ class _PostgresKnowledgePackQueriesMixin:
                     WHERE (%s::text IS NULL OR revision_id = %s)
                       AND (%s::text IS NULL OR state = %s)
                     ORDER BY created_at ASC
+                    LIMIT %s
                     """,
-                    (revision_id, revision_id, state, state),
+                    (revision_id, revision_id, state, state, safe_limit),
                 )
                 rows = cur.fetchall()
         return [
@@ -211,7 +219,9 @@ class _PostgresKnowledgePackQueriesMixin:
         owner: str,
         snapshot_id: str | None = None,
         review_import_id: str | None = None,
+        limit: int = 500,
     ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 2000))
         with _get_connection() as conn:
             with conn.cursor() as cur:
                 if review_import_id:
@@ -225,8 +235,9 @@ class _PostgresKnowledgePackQueriesMixin:
                         JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
                         WHERE i.import_id = %s AND i.scope = %s AND i.owner = %s
                           AND d.revoked = FALSE
+                        LIMIT %s
                         """,
-                        (review_import_id, scope, owner),
+                        (review_import_id, scope, owner, safe_limit),
                     )
                 elif snapshot_id:
                     cur.execute(
@@ -243,8 +254,9 @@ class _PostgresKnowledgePackQueriesMixin:
                         WHERE s.snapshot_id = %s AND s.scope = %s AND s.owner = %s
                           AND p.scope = %s AND p.owner = %s
                           AND r.state <> 'revoked' AND d.revoked = FALSE
+                        LIMIT %s
                         """,
-                        (snapshot_id, scope, owner, scope, owner),
+                        (snapshot_id, scope, owner, scope, owner, safe_limit),
                     )
                 else:
                     cur.execute(
@@ -258,8 +270,9 @@ class _PostgresKnowledgePackQueriesMixin:
                         JOIN knowledge_documents d ON d.doc_version_id = m.doc_version_id
                         WHERE p.scope = %s AND p.owner = %s
                           AND r.state = 'published' AND d.revoked = FALSE
+                        LIMIT %s
                         """,
-                        (scope, owner),
+                        (scope, owner, safe_limit),
                     )
                 rows = cur.fetchall()
         return [
@@ -473,8 +486,11 @@ class _PostgresKnowledgePackQueriesMixin:
             for r in rows
         ]
 
-    def list_document_chunks(self, doc_version_id: str) -> list[dict[str, Any]]:
+    def list_document_chunks(
+        self, doc_version_id: str, *, limit: int = 500
+    ) -> list[dict[str, Any]]:
         """Return ordered V015 ``knowledge_chunks`` for one document version."""
+        safe_limit = max(1, min(int(limit), 2000))
         with _get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -484,8 +500,9 @@ class _PostgresKnowledgePackQueriesMixin:
                     FROM knowledge_chunks
                     WHERE doc_version_id = %s
                     ORDER BY seq ASC
+                    LIMIT %s
                     """,
-                    (doc_version_id,),
+                    (doc_version_id, safe_limit),
                 )
                 rows = cur.fetchall()
         return [

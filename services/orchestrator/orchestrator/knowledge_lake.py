@@ -13,20 +13,41 @@ from typing import Any
 from urllib.request import urlopen  # noqa: S310 — patched in tests; only http/https used
 
 from shared_runtime.agent_auth import agent_hmac_secret, sign_agent_message
-from shared_runtime.pii_guard import redact_pii
-from shared_runtime.prompt_guard import check_prompt
 
 # PostgreSQL is the source of truth for knowledge reads/writes. ``get_knowledge``,
 # ``list_knowledge`` and ``upsert_knowledge`` are re-exported into this module's
 # namespace so the query functions below resolve them as module globals.
+from . import storage as _storage_mod
+from .knowledge_lake_scope import (
+    KNOWLEDGE_LAKE_ID as _KNOWLEDGE_LAKE_ID,
+)
+from .knowledge_lake_scope import (
+    authorized_vector_scopes as _authorized_vector_scopes,
+)
+from .knowledge_lake_scope import (
+    build_lesson_record as _build_lesson_record,
+)
+from .knowledge_lake_scope import (
+    collect_keyword_records as _collect_keyword_records_impl,
+)
+from .knowledge_lake_scope import (
+    merge_milvus_scope_hits as _merge_milvus_scope_hits,
+)
+from .knowledge_lake_scope import (
+    optional_scope_kwargs as _optional_scope_kwargs,
+)
+from .knowledge_lake_scope import (
+    parse_qdrant_hits as _parse_qdrant_hits,
+)
+from .knowledge_lake_scope import (
+    score_keyword_records as _score_keyword_records,
+)
 from .storage import get_knowledge, list_knowledge, upsert_knowledge
 
 _DEFAULT_LIST_KNOWLEDGE = list_knowledge
+_DEFAULT_UPSERT_KNOWLEDGE = upsert_knowledge
 
 LOGGER = logging.getLogger(__name__)
-
-# Sentinel mission_id used for global Knowledge Lake entries (shared across missions)
-_KNOWLEDGE_LAKE_ID = "__knowledge_lake__"
 
 # Maximum characters returned by get_language_context to avoid bloating prompts
 _MAX_CONTEXT_CHARS = 8_000
@@ -124,8 +145,12 @@ def search_hybrid(
     concept: str,
     top_k: int = 5,
     k: int = 60,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Reciprocal Rank Fusion (RRF) hybrid search over Knowledge Lake docs.
+    """Reciprocal Rank Fusion (RRF) hybrid search over Knowledge Lake docs and scoped lessons.
 
     Executes dense vector search (when semantic embeddings are enabled in Qdrant)
     and sparse lexical search (PostgreSQL token/keyword overlap), fusing the
@@ -137,6 +162,12 @@ def search_hybrid(
     """
     language_key = language.strip().lower()
     concept_key = concept.strip().lower()
+    scope_kwargs = _optional_scope_kwargs(
+        mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        scope_id=scope_id,
+    )
 
     vector_results: list[dict[str, Any]] = []
     if _semantic_search_enabled(settings):
@@ -145,6 +176,7 @@ def search_hybrid(
             language_key=language_key,
             concept_key=concept_key,
             top_k=top_k * 2,
+            **scope_kwargs,
         )
 
     keyword_results = _keyword_search(
@@ -152,6 +184,7 @@ def search_hybrid(
         language_key=language_key,
         concept_key=concept_key,
         top_k=top_k * 2,
+        **scope_kwargs,
     )
 
     if vector_results and keyword_results:
@@ -168,8 +201,12 @@ def query_documentation(
     concept: str,
     top_k: int = 5,
     hybrid: bool = False,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Semantic search over Knowledge Lake docs for *language* and *concept*.
+    """Semantic search over Knowledge Lake docs (and authorized scoped lessons).
 
     Returns a list of matching records ordered by relevance (descending).
     Each record: ``{"knowledge_id": str, "content": dict, "score": float}``.
@@ -178,12 +215,19 @@ def query_documentation(
     When *hybrid* is False (default), attempts vector similarity search first and
     falls back to PostgreSQL keyword filter.
     """
+    scope_kwargs = _optional_scope_kwargs(
+        mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        scope_id=scope_id,
+    )
     if hybrid:
         return search_hybrid(
             settings=settings,
             language=language,
             concept=concept,
             top_k=top_k,
+            **scope_kwargs,
         )
 
     language_key = language.strip().lower()
@@ -199,16 +243,18 @@ def query_documentation(
             language_key=language_key,
             concept_key=concept_key,
             top_k=top_k,
+            **scope_kwargs,
         )
         if results:
             return results
 
-    # PostgreSQL keyword search over the global knowledge lake.
+    # PostgreSQL keyword search over the global knowledge lake and authorized scopes.
     return _keyword_search(
         settings=settings,
         language_key=language_key,
         concept_key=concept_key,
         top_k=top_k,
+        **scope_kwargs,
     )
 
 
@@ -278,34 +324,6 @@ def index_documentation(
     return True
 
 
-def _lesson_scope_id(
-    *,
-    mission_id: str,
-    project_id: str | None = None,
-    tenant_id: str | None = None,
-) -> str:
-    """Partition mission lessons by tenant/project — never global ``__knowledge_lake__``."""
-    clean_tenant = str(tenant_id or "").strip()
-    clean_project = str(project_id or "").strip()
-    if clean_tenant and clean_project:
-        return f"tenant:{clean_tenant}:project:{clean_project}"
-    if clean_tenant:
-        return f"tenant:{clean_tenant}:mission:{mission_id}"
-    if clean_project:
-        return f"project:{clean_project}"
-    return f"mission:{mission_id}"
-
-
-def _redact_lesson_details(details: Any) -> Any:
-    if isinstance(details, str):
-        return redact_pii(details)[0]
-    if isinstance(details, dict):
-        return {str(k): _redact_lesson_details(v) for k, v in details.items()}
-    if isinstance(details, list):
-        return [_redact_lesson_details(item) for item in details]
-    return details
-
-
 def index_mission_lesson(
     *,
     settings: Any,
@@ -318,84 +336,32 @@ def index_mission_lesson(
     project_id: str | None = None,
     tenant_id: str | None = None,
 ) -> bool:
-    """Persist a sanitized, tenant/project-partitioned mission lesson.
-
-    Redacts PII and blocks prompt-injection payloads before persistence, and
-    scopes writes to the mission's own partition (never global
-    ``__knowledge_lake__``) to prevent cross-tenant leakage and poisoning.
-    """
-    import hashlib
+    """Persist a sanitized, tenant/project-partitioned mission lesson."""
     from datetime import UTC, datetime
 
-    cat = str(category or "lesson").strip().lower().replace(" ", "_")
-    lang = str(language or "general").strip().lower()
-    slug = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in str(topic or mission_id))[:48].strip("_") or "item"
-    knowledge_id = f"lesson.{cat}.{lang}.{mission_id[:16]}.{slug}"
-    raw_text = str(summary or "").strip()
-    if not raw_text:
-        return False
-
-    inj = check_prompt(raw_text)
-    if inj.is_suspicious and inj.risk_level in {"high", "critical"}:
-        LOGGER.warning(
-            "knowledge_lake.index_mission_lesson blocked suspicious payload (%s) for %s",
-            inj.summary,
-            knowledge_id,
-        )
-        return False
-
-    combined_text, _ = redact_pii(raw_text)
-    safe_details = _redact_lesson_details(details) if isinstance(details, dict) else {}
-    scope_id = _lesson_scope_id(
+    built = _build_lesson_record(
         mission_id=mission_id,
+        category=category,
+        topic=topic,
+        language=language,
+        summary=summary,
+        details=details,
         project_id=project_id,
         tenant_id=tenant_id,
     )
-    payload: dict[str, Any] = {
-        "language": lang,
-        "category": cat,
-        "kind": "mission_lesson",
-        "mission_id": mission_id,
-        "project_id": str(project_id or mission_id),
-        "tenant_id": str(tenant_id or ""),
-        "scope_id": scope_id,
-        "topic": slug,
-        "combined_text": combined_text[:4000],
-        "details": safe_details,
-        "hash": hashlib.sha256(combined_text.encode("utf-8")).hexdigest()[:16],
-    }
+    if built is None:
+        return False
+    knowledge_id, scope_id, payload = built
     created_at = datetime.now(UTC).isoformat()
     try:
-        upsert_knowledge(
-            settings,
-            mission_id,
-            knowledge_id,
-            payload,
-            created_at,
-        )
+        writer = _storage_mod.upsert_knowledge if upsert_knowledge is _DEFAULT_UPSERT_KNOWLEDGE else upsert_knowledge
+        writer(settings, mission_id, knowledge_id, payload, created_at)
     except Exception as exc:  # noqa: BLE001
-        LOGGER.warning(
-            "knowledge_lake.index_mission_lesson failed for %s: %s",
-            knowledge_id,
-            exc,
-            exc_info=True,
-        )
+        LOGGER.warning("knowledge_lake.index_mission_lesson failed for %s: %s", knowledge_id, exc, exc_info=True)
         return False
 
-    _mirror_to_qdrant(
-        settings=settings,
-        knowledge_id=knowledge_id,
-        payload=payload,
-        created_at=created_at,
-        scope_id=scope_id,
-    )
-    _mirror_to_milvus(
-        settings=settings,
-        knowledge_id=knowledge_id,
-        payload=payload,
-        created_at=created_at,
-        scope_id=scope_id,
-    )
+    _mirror_to_qdrant(settings=settings, knowledge_id=knowledge_id, payload=payload, created_at=created_at, scope_id=scope_id)
+    _mirror_to_milvus(settings=settings, knowledge_id=knowledge_id, payload=payload, created_at=created_at, scope_id=scope_id)
     return True
 
 
@@ -407,10 +373,20 @@ def query_agent_context(
     categories: list[str] | None = None,
     top_k: int = 4,
     max_chars: int = 1800,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> str:
     """Return compact, untrusted-delimited Knowledge Lake guidance for Support Ring agents."""
     if settings is None or not str(query or "").strip():
         return ""
+    scope_kwargs = _optional_scope_kwargs(
+        mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        scope_id=scope_id,
+    )
     try:
         hits = query_documentation(
             settings=settings,
@@ -418,6 +394,7 @@ def query_agent_context(
             concept=str(query),
             top_k=max(1, min(int(top_k or 4), 10)),
             hybrid=True,
+            **scope_kwargs,
         )
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("knowledge_lake.query_agent_context error: %s", exc)
@@ -806,14 +783,41 @@ def _protocol_bus_api_key(settings: Any) -> str:
     )
 
 
+def _collect_keyword_records(
+    *,
+    settings: Any,
+    scan_limit: int,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Collect global lake rows plus authorized tenant/project/mission lesson rows."""
+    return _collect_keyword_records_impl(
+        settings=settings,
+        scan_limit=scan_limit,
+        list_knowledge_fn=list_knowledge,
+        default_list_knowledge=_DEFAULT_LIST_KNOWLEDGE,
+        storage_mod=_storage_mod,
+        mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
+        scope_id=scope_id,
+    )
+
+
 def _milvus_vector_search(
     *,
     settings: Any,
     language_key: str,
     concept_key: str,
     top_k: int,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Fallback vector search over mirrored Milvus knowledge collection."""
+    """Fallback vector search over global and authorized-scope Milvus records."""
     if not getattr(settings, "milvus_enabled", False):
         return []
     try:
@@ -831,27 +835,18 @@ def _milvus_vector_search(
         )
         if not query_vector:
             return []
-        rows = milvus_search(
-            settings,
-            query_vector,
-            mission_id=_KNOWLEDGE_LAKE_ID,
-            top_k=max(top_k * 2, top_k),
+        scope_kwargs = _optional_scope_kwargs(
+            mission_id=mission_id, project_id=project_id, tenant_id=tenant_id, scope_id=scope_id
         )
+        scopes = _authorized_vector_scopes(**scope_kwargs)
+        rows = _merge_milvus_scope_hits(settings, milvus_search, query_vector, scopes, top_k, scope_kwargs)
         filtered: list[dict[str, Any]] = []
         for item in rows:
-            raw_content = item.get("content")
-            content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
+            content: dict[str, Any] = item["content"] if isinstance(item.get("content"), dict) else {}
             item_lang = str(content.get("language") or "").strip().lower()
             if language_key and item_lang and item_lang != language_key:
                 continue
-            filtered.append(
-                {
-                    "knowledge_id": str(item.get("knowledge_id", "")),
-                    "content": content,
-                    "score": float(item.get("score", 0.0)),
-                    "backend": "milvus",
-                }
-            )
+            filtered.append({"knowledge_id": str(item.get("knowledge_id", "")), "content": content, "score": float(item.get("score", 0.0)), "backend": "milvus"})
             if len(filtered) >= top_k:
                 break
         return filtered
@@ -866,8 +861,16 @@ def _vector_search(
     language_key: str,
     concept_key: str,
     top_k: int,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Query Qdrant /points/search, falling back to Milvus when disabled/empty/failing."""
+    scope_kwargs = _optional_scope_kwargs(
+        mission_id=mission_id, project_id=project_id, tenant_id=tenant_id, scope_id=scope_id
+    )
+    scopes = _authorized_vector_scopes(**scope_kwargs)
     if getattr(settings, "qdrant_enabled", False):
         try:
             from .knowledge_embeddings import vector_for_content
@@ -884,6 +887,7 @@ def _vector_search(
             )
             if not query_vector:
                 return []
+            scope_match = {"value": _KNOWLEDGE_LAKE_ID} if len(scopes) == 1 else {"any": scopes}
             response = _request_json(
                 settings,
                 "POST",
@@ -892,45 +896,17 @@ def _vector_search(
                     "vector": query_vector,
                     "limit": top_k,
                     "with_payload": True,
-                    "filter": {
-                        "must": [
-                            {"key": "mission_id", "match": {"value": _KNOWLEDGE_LAKE_ID}},
-                            {"key": "content.language", "match": {"value": language_key}},
-                        ]
-                    },
+                    "filter": {"must": [{"key": "mission_id", "match": scope_match}, {"key": "content.language", "match": {"value": language_key}}]},
                 },
             )
-            results = response.get("result", [])
-            if isinstance(results, list) and results:
-                output: list[dict[str, Any]] = []
-                for hit in results:
-                    if not isinstance(hit, dict):
-                        continue
-                    payload = hit.get("payload") or {}
-                    content = payload.get("content") or {}
-                    if isinstance(content, str):
-                        import json as _json
-                        try:
-                            content = _json.loads(content)
-                        except Exception:
-                            content = {}
-                    output.append({
-                        "knowledge_id": str(payload.get("knowledge_id", "")),
-                        "content": content,
-                        "score": float(hit.get("score", 0.0)),
-                    })
-                if output:
-                    return output
+            output = _parse_qdrant_hits(response.get("result", []), scope_kwargs)
+            if output:
+                return output
         except Exception as exc:
-            LOGGER.warning(
-                "knowledge_lake._vector_search Qdrant error: %s", exc, exc_info=True
-            )
+            LOGGER.warning("knowledge_lake._vector_search Qdrant error: %s", exc, exc_info=True)
 
     return _milvus_vector_search(
-        settings=settings,
-        language_key=language_key,
-        concept_key=concept_key,
-        top_k=top_k,
+        settings=settings, language_key=language_key, concept_key=concept_key, top_k=top_k, **scope_kwargs
     )
 
 
@@ -940,49 +916,23 @@ def _keyword_search(
     language_key: str,
     concept_key: str,
     top_k: int,
+    mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str | None = None,
+    scope_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Scroll-based keyword overlap fallback when vector search yields nothing."""
+    """Scroll-based keyword overlap fallback across global docs and authorized lessons."""
     try:
         scan_limit = max(200, int(os.getenv("KNOWLEDGE_LAKE_KEYWORD_SCAN_LIMIT", "2000") or 2000))
-        records = list_knowledge(settings, _KNOWLEDGE_LAKE_ID, limit=scan_limit)
+        records = _collect_keyword_records(
+            settings=settings,
+            scan_limit=scan_limit,
+            mission_id=mission_id,
+            project_id=project_id,
+            tenant_id=tenant_id,
+            scope_id=scope_id,
+        )
     except Exception as exc:
         LOGGER.debug("knowledge_lake._keyword_search list error: %s", exc)
         return []
-
-    import re as _re
-    _tok = _re.compile(r"\w+")
-
-    scored: list[tuple[float, dict[str, Any]]] = []
-    concept_tokens = set(_tok.findall(concept_key.lower()))
-
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        content = record.get("content") or {}
-        if not isinstance(content, dict):
-            continue
-        if str(content.get("language") or "").lower() != language_key:
-            continue
-
-        combined_text = str(content.get("combined_text") or "").lower()
-        knowledge_id = str(record.get("knowledge_id") or "").lower()
-        text_tokens = set(_tok.findall(combined_text))
-        overlap = len(concept_tokens & text_tokens)
-        id_overlap = len(concept_tokens & set(_tok.findall(knowledge_id)))
-        exact_bonus = 0.0
-        if concept_key.lower().strip() and (
-            concept_key.lower().strip() in combined_text
-            or concept_key.lower().strip() in knowledge_id
-        ):
-            exact_bonus = 3.0
-        score = (overlap + id_overlap * 2 + exact_bonus) / max(len(concept_tokens), 1)
-
-        if score > 0:
-            scored.append((score, {
-                "knowledge_id": record.get("knowledge_id", ""),
-                "content": content,
-                "score": round(score, 4),
-            }))
-
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return [item for _, item in scored[:top_k]]
+    return _score_keyword_records(records, language_key=language_key, concept_key=concept_key, top_k=top_k)

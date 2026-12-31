@@ -49,7 +49,7 @@ def upsert_audit_report(
     report: dict[str, Any],
     created_at: str,
 ) -> dict[str, Any]:
-    """Insert or update an audit report for a mission."""
+    """Insert an immutable audit report for a mission; return existing row on conflict."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -62,10 +62,7 @@ def upsert_audit_report(
                     created_at
                 )
                 VALUES (%s, %s, %s, %s::jsonb, %s::timestamptz)
-                ON CONFLICT (mission_id, audit_id) DO UPDATE SET
-                    status = EXCLUDED.status,
-                    report_json = EXCLUDED.report_json,
-                    created_at = EXCLUDED.created_at
+                ON CONFLICT (mission_id, audit_id) DO NOTHING
                 RETURNING mission_id, audit_id, status, report_json, created_at
                 """,
                 (
@@ -77,6 +74,21 @@ def upsert_audit_report(
                 ),
             )
             row = cur.fetchone()
+            if row is None:
+                cur.execute(
+                    """
+                    SELECT mission_id, audit_id, status, report_json, created_at
+                    FROM mission_audit_reports
+                    WHERE mission_id = %s AND audit_id = %s
+                    """,
+                    (mission_id, audit_id),
+                )
+                row = cur.fetchone()
+
+    if row is None:
+        raise RuntimeError(
+            f"audit report conflict without existing row: {mission_id}/{audit_id}"
+        )
 
     return {
         "mission_id": row[0],

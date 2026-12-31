@@ -60,12 +60,34 @@ class FakeCursor:
         return False
 
 
+class FakeTxn:
+    def __init__(self, conn: "FakeConn") -> None:
+        self._conn = conn
+
+    def __enter__(self) -> "FakeTxn":
+        self._conn.transactions_started += 1
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if exc_type is not None:
+            self._conn.transactions_rolled_back += 1
+        else:
+            self._conn.transactions_committed += 1
+        return False
+
+
 class FakeConn:
     def __init__(self, cursor: FakeCursor) -> None:
         self._cursor = cursor
+        self.transactions_started = 0
+        self.transactions_committed = 0
+        self.transactions_rolled_back = 0
 
     def cursor(self) -> FakeCursor:
         return self._cursor
+
+    def transaction(self) -> FakeTxn:
+        return FakeTxn(self)
 
     def __enter__(self) -> "FakeConn":
         return self

@@ -15,6 +15,7 @@ Design guarantees:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -250,6 +251,42 @@ def _fetch_mission_child_sections(
     return state_events, audit_reports, action_events, usage_events
 
 
+_V310_EXPORT_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("review_approvals", "SELECT approval_id, scope, fingerprint, summary, metadata_json, storage_backend, approved_at, expires_at FROM review_approvals WHERE metadata_json->>'mission_id' = ANY(%s) ORDER BY approved_at DESC LIMIT 1000", "m"),
+    ("mission_build_artifacts", "SELECT mission_id, artifact_id, artifact_type, stage, status, storage_backend, storage_ref, digest_sha256, size_bytes, created_at FROM mission_build_artifacts WHERE mission_id = ANY(%s) ORDER BY created_at DESC LIMIT 1000", "m"),
+    ("mission_runtime_qc", "SELECT mission_id, execution_type, verdict, qc_verdict, exit_code, language, filename, created_at FROM mission_runtime_qc WHERE mission_id = ANY(%s) ORDER BY created_at DESC LIMIT 1000", "m"),
+    ("project_epic_components", "SELECT epic_id, component_id, title, target_language, subpath, child_mission_id, status, updated_at FROM project_epic_components WHERE child_mission_id = ANY(%s) ORDER BY updated_at DESC LIMIT 1000", "m"),
+    ("mission_review_batches", "SELECT review_batch_id, mission_id, status, created_by, created_at FROM mission_review_batches WHERE mission_id = ANY(%s) ORDER BY created_at DESC LIMIT 1000", "m"),
+    ("project_sprints", "SELECT sprint_id, project_id, title, status, base_branch, integration_branch, created_at, updated_at FROM project_sprints WHERE project_id = ANY(%s) ORDER BY updated_at DESC LIMIT 500", "p"),
+    ("project_epics", "SELECT epic_id, project_id, title, state, created_at, updated_at FROM project_epics WHERE project_id = ANY(%s) ORDER BY updated_at DESC LIMIT 500", "p"),
+    ("project_sprint_items", "SELECT sprint_item_id, sprint_id, project_id, title, column_state, mission_id, updated_at FROM project_sprint_items WHERE mission_id = ANY(%s) OR project_id = ANY(%s) ORDER BY updated_at DESC LIMIT 1000", "mp"),
+    ("project_merge_queue", "SELECT queue_id, project_id, sprint_id, sprint_item_id, mission_id, source_branch, target_branch, status, position, enqueued_by, enqueued_at, completed_at FROM project_merge_queue WHERE mission_id = ANY(%s) OR project_id = ANY(%s) ORDER BY enqueued_at DESC LIMIT 1000", "mp"),
+    ("project_workflow_recordings", "SELECT recording_id, project_id, mission_id, workflow_name, backend_mode, deleted, captured_at, updated_at FROM project_workflow_recordings WHERE mission_id = ANY(%s) OR project_id = ANY(%s) ORDER BY updated_at DESC LIMIT 500", "mp"),
+    ("nightshift_runs", "SELECT run_id, system_mission_id, project_id, routing_mode, status, allocated_cap_usd, spent_usd, started_at, completed_at FROM nightshift_runs WHERE system_mission_id = ANY(%s) OR project_id = ANY(%s) ORDER BY started_at DESC LIMIT 500", "mp"),
+    ("nightshift_proposals", "SELECT proposal_id, run_id, project_id, proposal_kind, severity, title, state, spawned_mission_id, decided_by, decided_at, created_at FROM nightshift_proposals WHERE spawned_mission_id = ANY(%s) OR project_id = ANY(%s) ORDER BY created_at DESC LIMIT 1000", "mp"),
+)
+
+
+def _fetch_v310_export_sections(
+    cur: Any,
+    mission_ids: list[str],
+    project_ids: list[str],
+    errors: list[dict[str, str]],
+) -> dict[str, list[dict[str, Any]]]:
+    sections: dict[str, list[dict[str, Any]]] = {}
+    for label, sql, mode in _V310_EXPORT_SPECS:
+        if mode == "m":
+            params: tuple[Any, ...] | None = (mission_ids,) if mission_ids else None
+        elif mode == "p":
+            params = (project_ids,) if project_ids else None
+        else:
+            params = (mission_ids, project_ids) if (mission_ids or project_ids) else None
+        sections[label] = (
+            _query_rows_safe(cur, sql, params, label, errors) if params is not None else []
+        )
+    return sections
+
+
 def export_subject_data(
     settings: Settings,
     *,
@@ -312,6 +349,9 @@ def export_subject_data(
                     "project_decisions",
                     errors,
                 )
+            v310_sections = _fetch_v310_export_sections(
+                cur, mission_ids, project_ids, errors
+            )
 
     bundle = {
         "schema_version": "dsar_export.v1",
@@ -330,6 +370,7 @@ def export_subject_data(
         "agent_action_events": action_events,
         "llm_usage_events": usage_events,
         "project_decisions": decisions,
+        **v310_sections,
         "errors": errors,
     }
     return _sanitize_for_export(  # type: ignore[no-any-return]
@@ -347,6 +388,8 @@ _ERASABLE_PG_TABLES: tuple[str, ...] = (
     "mission_logicnodes",
     "mission_pod_assignments",
     "mission_state_events",
+    "mission_review_batches",
+    "project_workflow_recordings",
     "knowledge_snapshots",
     "project_accepted_versions",
     "project_work_items",
@@ -368,6 +411,63 @@ _ERASABLE_PG_CUSTOM_QUERIES: tuple[tuple[str, str, int], ...] = (
     (
         "mission_knowledge_lessons",
         "DELETE FROM mission_knowledge WHERE content_json->>'mission_id' = %s",
+        1,
+    ),
+    (
+        "project_epic_components",
+        "UPDATE project_epic_components "
+        "SET child_mission_id = NULL, output_revision = NULL, "
+        "metadata_json = jsonb_build_object('erased', true, 'erased_at', NOW()), "
+        "updated_at = NOW() WHERE child_mission_id = %s",
+        1,
+    ),
+    (
+        "project_sprint_items",
+        "UPDATE project_sprint_items "
+        "SET objective = '[ERASED BY DSAR]', blocker_reason = NULL, "
+        "approval_receipt_json = '{}'::jsonb, "
+        "metadata_json = jsonb_build_object('erased', true, 'erased_at', NOW()), "
+        "updated_at = NOW() WHERE mission_id = %s",
+        1,
+    ),
+    (
+        "project_sprints",
+        "UPDATE project_sprints "
+        "SET epic_prompt = '[ERASED BY DSAR]', plan_json = '{}'::jsonb, "
+        "metadata_json = jsonb_build_object('erased', true, 'erased_at', NOW()), "
+        "updated_at = NOW() "
+        "WHERE sprint_id IN ("
+        "SELECT DISTINCT sprint_id FROM project_sprint_items WHERE mission_id = %s"
+        ") AND NOT EXISTS ("
+        "SELECT 1 FROM project_sprint_items other "
+        "WHERE other.sprint_id = project_sprints.sprint_id "
+        "AND other.mission_id IS DISTINCT FROM %s"
+        ")",
+        2,
+    ),
+    (
+        "project_merge_queue",
+        "UPDATE project_merge_queue "
+        "SET source_branch = '[ERASED]', conflict_files_json = '[]'::jsonb, "
+        "gate_report_json = jsonb_build_object('erased', true, 'erased_at', NOW()), "
+        "enqueued_by = '[ERASED]' WHERE mission_id = %s",
+        1,
+    ),
+    (
+        "nightshift_proposals",
+        "UPDATE nightshift_proposals "
+        "SET title = '[ERASED BY DSAR]', summary = '[ERASED BY DSAR]', "
+        "evidence_json = '{}'::jsonb, proposed_patch_text = NULL, "
+        "decided_by = NULL, spawned_mission_id = NULL, updated_at = NOW() "
+        "WHERE spawned_mission_id = %s "
+        "OR run_id IN (SELECT run_id FROM nightshift_runs WHERE system_mission_id = %s)",
+        2,
+    ),
+    (
+        "nightshift_runs",
+        "UPDATE nightshift_runs "
+        "SET jobs_summary_json = jsonb_build_object('erased', true, 'erased_at', NOW()) "
+        "WHERE system_mission_id = %s",
         1,
     ),
 )
@@ -591,6 +691,13 @@ def _erase_object_store(settings: Settings, mission_id: str) -> dict[str, Any]:
         return {"status": "error", "error": type(exc).__name__}
 
 
+def _redis_key_matches_mission(key: Any, mission_id: str) -> bool:
+    """Match *mission_id* only on non-identifier boundaries to avoid prefix collisions."""
+    text = key.decode("utf-8", errors="ignore") if isinstance(key, bytes) else str(key)
+    boundary_re = re.compile(rf"(?:^|[^A-Za-z0-9_-]){re.escape(mission_id)}(?:$|[^A-Za-z0-9_-])")
+    return bool(boundary_re.search(text))
+
+
 def _erase_redis(settings: Settings, mission_id: str) -> dict[str, Any]:
     redis_url = str(getattr(settings, "redis_url", "") or "").strip()
     if not redis_url:
@@ -601,9 +708,23 @@ def _erase_redis(settings: Settings, mission_id: str) -> dict[str, Any]:
 
         client = redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
         deleted = 0
-        for key in client.scan_iter(match=f"*{mission_id}*", count=200):
-            client.delete(key)
-            deleted += 1
+        seen: set[Any] = set()
+        patterns = (
+            f"mission-vault:{mission_id}",
+            f"mission:{mission_id}",
+            f"mission:{mission_id}:*",
+            f"mission-lease:{mission_id}*",
+            f"checkpoint:{mission_id}:*",
+            f"idempotency:*:{mission_id}*",
+            f"cache:*:{mission_id}*",
+        )
+        for pattern in patterns:
+            for key in client.scan_iter(match=pattern, count=200):
+                if key in seen or not _redis_key_matches_mission(key, mission_id):
+                    continue
+                seen.add(key)
+                client.delete(key)
+                deleted += 1
         return {"status": "erased", "deleted_keys": deleted}
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("dsar redis erase failed for %s: %s", mission_id, exc)
@@ -637,13 +758,77 @@ def _erase_local_path_if_contained(root: Path, target: Path) -> bool:
     return False
 
 
+def _sidecar_has_legal_hold(meta_path: Path) -> bool:
+    if not meta_path.is_file():
+        return False
+    try:
+        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(loaded, dict) and loaded.get("legal_hold") is True
+
+
+def _erase_single_artifact_entry(fpath: Path) -> tuple[bool, int]:
+    """Delete one non-held artifact or sidecar file; return ``(removed, held)``."""
+    if fpath.name.endswith(".meta.json"):
+        if _sidecar_has_legal_hold(fpath):
+            return False, 0
+        fpath.unlink()
+        return True, 0
+    if _sidecar_has_legal_hold(Path(f"{fpath}.meta.json")):
+        return False, 1
+    fpath.unlink()
+    return True, 0
+
+
+def _validate_contained_path(root: Path, target: Path) -> bool:
+    """Validate realpath containment; return True if symlink was unlinked directly."""
+    root_real = os.path.realpath(str(root))
+    target_abs = os.path.abspath(str(target))
+    if not target_abs.startswith(os.path.abspath(str(root)) + os.sep):
+        raise ValueError("refusing to erase path outside allowed root")
+    if target.is_symlink():
+        target.unlink()
+        return True
+    if not target.exists():
+        return False
+    target_real = os.path.realpath(str(target))
+    if not target_real.startswith(root_real + os.sep):
+        raise ValueError("refusing to erase path resolving outside allowed root")
+    return False
+
+
+def _erase_local_artifact_dir_respecting_legal_hold(root: Path, target: Path) -> tuple[bool, int]:
+    if _validate_contained_path(root, target):
+        return True, 0
+    if not target.exists():
+        return False, 0
+    if target.is_file():
+        return _erase_single_artifact_entry(target)
+    removed_any = False
+    held = 0
+    for dirpath, _dirnames, filenames in os.walk(target, topdown=False):
+        cur_dir = Path(dirpath)
+        for name in filenames:
+            did_remove, held_inc = _erase_single_artifact_entry(cur_dir / name)
+            removed_any = removed_any or did_remove
+            held += held_inc
+        if not any(cur_dir.iterdir()):
+            cur_dir.rmdir()
+    return removed_any, held
+
+
 def _filesystem_erasure_targets(settings: Settings, mission_id: str) -> list[tuple[str, Path, Path]]:
     delivery_dir = Path(getattr(settings, "delivery_dir", "output"))
     ws_root = Path(getattr(settings, "workspace_root", "workspaces"))
+    prefix = str(getattr(settings, "object_storage_prefix", "missions") or "missions").strip("/")
+    artifact_store_root = delivery_dir / ".artifact-store"
+    artifact_store_base = artifact_store_root / prefix if prefix else artifact_store_root
     targets: list[tuple[str, Path, Path]] = [
         ("sow", delivery_dir / ".sow", delivery_dir / ".sow" / f"{mission_id}.json"),
         ("delivery", delivery_dir, delivery_dir / mission_id),
         ("blocked", delivery_dir / ".blocked", delivery_dir / ".blocked" / mission_id),
+        ("local_artifact_store", artifact_store_base, artifact_store_base / mission_id),
         ("workspace", ws_root, ws_root / mission_id),
     ]
     dep_cache_raw = str(
@@ -668,15 +853,25 @@ def _filesystem_erasure_targets(settings: Settings, mission_id: str) -> list[tup
 def _erase_filesystem(settings: Settings, mission_id: str) -> dict[str, Any]:
     removed: list[str] = []
     errors: list[str] = []
+    legal_hold_retained = 0
     for label, root, target in _filesystem_erasure_targets(settings, mission_id):
         if not root.is_dir():
             continue
         try:
-            if _erase_local_path_if_contained(root, target):
+            if label == "local_artifact_store":
+                did_remove, held = _erase_local_artifact_dir_respecting_legal_hold(root, target)
+                legal_hold_retained += held
+                if did_remove:
+                    removed.append(str(target))
+            elif _erase_local_path_if_contained(root, target):
                 removed.append(str(target))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{label}:{type(exc).__name__}")
-    return {"status": "erased" if not errors else "partial", "removed": removed, "errors": errors}
+    status = "partial" if (errors or legal_hold_retained) else "erased"
+    payload: dict[str, Any] = {"status": status, "removed": removed, "errors": errors}
+    if legal_hold_retained:
+        payload["legal_hold_retained"] = legal_hold_retained
+    return payload
 
 
 def erase_mission_data(

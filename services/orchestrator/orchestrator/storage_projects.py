@@ -216,6 +216,7 @@ def upsert_work_item(
                     evidence_ref = COALESCE(EXCLUDED.evidence_ref, project_work_items.evidence_ref),
                     metadata_json = project_work_items.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
+                WHERE project_work_items.project_id = EXCLUDED.project_id
                 RETURNING
                     work_item_id, project_id, title, status, source,
                     mission_id, sort_order, evidence_ref, metadata_json,
@@ -234,6 +235,8 @@ def upsert_work_item(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"work item {wid!r} already belongs to a different project")
     return _row_to_work_item(row)
 
 
@@ -426,6 +429,7 @@ def upsert_project_decision(
                     ),
                     metadata_json = project_decisions.metadata_json || EXCLUDED.metadata_json,
                     updated_at = NOW()
+                WHERE project_decisions.project_id = EXCLUDED.project_id
                 RETURNING
                     decision_id, project_id, decision_key, title, value, rationale,
                     source, owner, effective_revision, status, supersedes_decision_id,
@@ -447,6 +451,8 @@ def upsert_project_decision(
                 ),
             )
             row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"decision {did!r} already belongs to a different project")
     return _row_to_decision(row)
 
 

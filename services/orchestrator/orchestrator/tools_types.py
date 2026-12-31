@@ -231,21 +231,21 @@ def resolve_allowed_native_tools(
     capabilities: ModelCapabilities,
     data_classification: str | None,
     requested_native_tools: list[str] | None = None,
+    settings: Any = None,
 ) -> list[str]:
-    """Filter provider-hosted native tools by capability and data classification.
+    """Filter provider-hosted native tools by capability, policy flags, and classification.
 
     Provider-hosted code execution / file sandboxes are permitted ONLY for
-    ``PUBLIC`` and ``TIER_1_INTERNAL`` missions. Higher-sensitivity missions
-    must keep code inside the factory's networkless local sandbox.
+    ``PUBLIC`` and ``TIER_1_INTERNAL`` missions when local-only enforcement is off.
+    Hosted network tools (search/URL fetch) are also blocked whenever
+    ``is_egress_blocked()`` returns True (``LOCAL_ONLY_LLM_ENFORCED``,
+    ``RESEARCH_MODE=offline``, or restricted classifications).
     """
     classification = str(data_classification or "TIER_1_INTERNAL").strip().upper()
-    allow_hosted_code = classification in _LOW_RISK_CLASSIFICATIONS
-    allow_hosted_network = classification not in {
-        "TIER_3_REGULATED",
-        "TIER_3_RESTRICTED",
-        "RESTRICTED",
-        "SECRET",
-    }
+    egress_blocked, egress_reason = is_egress_blocked(classification, settings)
+    local_only = "local_only" in egress_reason.lower()
+    allow_hosted_code = (classification in _LOW_RISK_CLASSIFICATIONS) and not local_only
+    allow_hosted_network = not egress_blocked
 
     candidates = (
         list(requested_native_tools)
