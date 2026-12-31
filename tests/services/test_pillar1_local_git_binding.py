@@ -362,7 +362,11 @@ async def test_workspace_binding_api_and_routes(
         requested_target_language="python",
         project_id="proj-1",
         state=MissionState.complete,
-        metadata={"project_id": "proj-1", "workspace": {"workspace_id": ws_id}},
+        metadata={
+            "project_id": "proj-1",
+            "workspace": {"workspace_id": ws_id},
+            "security_compliance_report": {"blocking": False},
+        },
         created_at=datetime.now(UTC),
     )
     pushed = await workspace_binding_api.push_verified_mission_branch(

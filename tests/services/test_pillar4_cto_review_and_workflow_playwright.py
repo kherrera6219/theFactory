@@ -296,6 +296,7 @@ def test_apply_cto_review_batch_and_routes(
     assert rep1["qc_verdict"] == "PASS"
     assert rep1["new_revision_fingerprint"] != live_fp
     assert "999" not in ws.read_file("src/calc.py")
+    assert isinstance(mission.metadata.get("security_compliance_report"), dict)
 
     # 2) Surgical @specialist + @AGENT-10-TESTER inline comment batch
     monkeypatch.setattr(

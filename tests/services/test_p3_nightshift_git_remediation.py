@@ -531,7 +531,11 @@ async def test_p5_7_mirror_prepared_then_host_push_confirmation(
         requested_target_language="python",
         project_id="proj-p57",
         state=MissionState.complete,
-        metadata={"project_id": "proj-p57", "workspace": {"workspace_id": ws.workspace_id}},
+        metadata={
+            "project_id": "proj-p57",
+            "workspace": {"workspace_id": ws.workspace_id},
+            "security_compliance_report": {"blocking": False},
+        },
         created_at=datetime.now(UTC),
     )
 

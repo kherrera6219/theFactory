@@ -36,6 +36,7 @@ from .mission_flow_v2.phases_runtime import _evaluate_workspace_preservation
 from .models import MissionState
 from .rqca_agent import RQCA_HARNESS_VERSION, run_runtime_qc
 from .rqca_repair import _prioritize_repair_files, merge_repaired_files, summarize_bundle_symbols
+from .security_compliance import build_security_compliance_report
 from .tools_types import wrap_untrusted_content
 from .workspace import _run_git, sync_generated_output_to_workspace, workspace_from_mission_metadata
 
@@ -328,6 +329,12 @@ def _read_workspace_files_and_baselines(
         p = sanitize_rel_path(entry["path"])
         if not p:
             continue
+        # Text-only bundle: a lossy decode here would be written back and committed.
+        # Files left out of the bundle stay untouched in the workspace.
+        try:
+            (ws.workspace_dir / p).read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            continue
         ws_files.append({"path": p, "content": ws.read_file(p)})
         try:
             baselines[p] = ws.read_file(p, revision=ws.base_commit)
@@ -502,6 +509,14 @@ async def _run_post_review_verification(
         build_tier=str(metadata.get("build_tier") or "full_v1"),
     )
     metadata["requirement_validation_report"] = val_report
+    # The push gate needs a scan of the revised code, not of the one it replaced.
+    metadata["security_compliance_report"] = build_security_compliance_report(
+        mission_id=mission_id,
+        metadata=metadata,
+        enforcement_enabled=bool(
+            getattr(settings, "mission_security_compliance_enforcement_enabled", False)
+        ),
+    )
     return qc_verdict, val_report
 
 

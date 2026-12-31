@@ -76,6 +76,11 @@ def _assert_mission_verified_for_push(mission: Any, metadata: dict[str, Any]) ->
             status_code=409,
             detail="Baseline preservation gate regressed; branch push blocked.",
         )
+    if not isinstance(metadata.get("security_compliance_report"), dict):
+        raise HTTPException(
+            status_code=409,
+            detail="Security compliance report is missing for this revision; branch push refused.",
+        )
     for gate_key, label in (
         ("security_compliance_report", "Security compliance"),
         ("requirement_validation_report", "Requirement validation"),
