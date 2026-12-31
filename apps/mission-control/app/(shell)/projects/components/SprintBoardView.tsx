@@ -11,6 +11,7 @@ import {
   type SprintMessageKey,
 } from "../../../lib/i18n-slices/sprints";
 import { SprintPlannerModal } from "./SprintPlannerModal";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 export type SprintColumnKey =
   | "backlog"
@@ -116,6 +117,7 @@ export function SprintBoardView({
   projectId,
   onOpenMergeQueue,
 }: SprintBoardViewProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [sprints, setSprints] = useState<SprintSummaryRecord[]>([]);
   const [activeSprintId, setActiveSprintId] = useState<string | null>(null);
@@ -178,11 +180,11 @@ export function SprintBoardView({
       } catch (err) {
         if (isAbortError(err) || effectiveSignal?.aborted) return;
         setError(
-          err instanceof Error ? err.message : "Unable to load sprint board.",
+          err instanceof Error ? err.message : ui("Unable to load sprint board."),
         );
       }
     },
-    [],
+    [ui],
   );
 
   const loadSprints = useCallback(
@@ -226,14 +228,14 @@ export function SprintBoardView({
         }
       } catch (err) {
         if (isAbortError(err) || signal?.aborted) return;
-        setError(err instanceof Error ? err.message : "Unable to load sprints.");
+        setError(err instanceof Error ? err.message : ui("Unable to load sprints."));
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
         }
       }
     },
-    [loadBoard],
+    [loadBoard, ui],
   );
 
   useEffect(() => {
@@ -257,7 +259,7 @@ export function SprintBoardView({
   if (!projectId) {
     return (
       <Panel title={ts("projects.tab.sprints")} className="projects-full-span">
-        <EmptyState title="Select a project to view its Sprint Board" compact>
+        <EmptyState title={ui("Select a project to view its Sprint Board")} compact>
           {ts("sprint.emptyBody")}
         </EmptyState>
       </Panel>
@@ -300,7 +302,7 @@ export function SprintBoardView({
       await loadBoard(projectId, activeSprintId);
       if (data.dispatch) setNotice(describeDispatch(data.dispatch));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SOW approval failed.");
+      setError(err instanceof Error ? err.message : ui("SOW approval failed."));
     } finally {
       setBusy(false);
     }
@@ -327,7 +329,7 @@ export function SprintBoardView({
       await loadBoard(projectId, activeSprintId);
       setNotice(describeDispatch(result));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Wave dispatch failed.");
+      setError(err instanceof Error ? err.message : ui("Wave dispatch failed."));
     } finally {
       setBusy(false);
     }
@@ -349,9 +351,9 @@ export function SprintBoardView({
       );
       if (!resp.ok) throw new Error(await parseResponseError(resp));
       await loadBoard(projectId, activeSprintId);
-      setNotice(`"${item.title}" is ready to start again with the next wave.`);
+      setNotice(ui("\"{0}\" is ready to start again with the next wave.", item.title));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Retry failed.");
+      setError(err instanceof Error ? err.message : ui("Retry failed."));
     } finally {
       setBusy(false);
     }
@@ -382,7 +384,7 @@ export function SprintBoardView({
       await loadBoard(projectId, activeSprint.sprint_id);
       onOpenMergeQueue?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Merge Queue enqueue failed.");
+      setError(err instanceof Error ? err.message : ui("Merge Queue enqueue failed."));
     } finally {
       setBusy(false);
     }
@@ -397,7 +399,7 @@ export function SprintBoardView({
         <div className="inline-actions">
           {sprints.length > 0 && (
             <select
-              aria-label="Select active sprint"
+              aria-label={ui("Select active sprint")}
               value={activeSprintId ?? ""}
               onChange={(e) => {
                 const next = e.target.value;
@@ -431,7 +433,7 @@ export function SprintBoardView({
                 onClick={() => void handleApproveSow()}
               >
                 {confirmUnpriced
-                  ? "Approve with unknown cost"
+                  ? ui("Approve with unknown cost")
                   : ts("sprint.approveSowButton")}
               </button>
             )}
@@ -458,34 +460,35 @@ export function SprintBoardView({
       </div>
 
       {featureDisabled && (
-        <SystemMessage tone="warning" title="Sprint Board disabled">
-          {error ? `${error} ` : ""}Set <code>SPRINT_BOARD_ENABLED=true</code> on
-          the orchestrator service to enable sprint planning and dispatch.
+        <SystemMessage tone="warning" title={ui("Sprint Board disabled")}>
+          {error ? `${error} ` : ""}{ui(
+            "Set {0} on the orchestrator service to enable sprint planning and dispatch.",
+            "SPRINT_BOARD_ENABLED=true",
+          )}
         </SystemMessage>
       )}
 
       {error && !featureDisabled && (
-        <SystemMessage tone="critical" title="Sprint Board error">
+        <SystemMessage tone="critical" title={ui("Sprint Board error")}>
           {error}
         </SystemMessage>
       )}
 
       {confirmUnpriced && hasUnknownCost && (
-        <SystemMessage tone="warning" title="Some ticket costs are unknown">
-          At least one ticket uses a model with no known price, so this sprint has no total.
-          Choose the approve button again to continue anyway.
+        <SystemMessage tone="warning" title={ui("Some ticket costs are unknown")}>
+          {ui("At least one ticket uses a model with no known price, so this sprint has no total. Choose the approve button again to continue anyway.")}
         </SystemMessage>
       )}
 
       {notice && (
-        <SystemMessage tone="info" title="Sprint update">
+        <SystemMessage tone="info" title={ui("Sprint update")}>
           {notice}
         </SystemMessage>
       )}
 
       {loading && (
         <p className="muted" role="status">
-          Loading sprints…
+          {ui("Loading sprints…")}
         </p>
       )}
 
@@ -497,20 +500,20 @@ export function SprintBoardView({
         <>
           <div className="sprint-kpi-strip">
             <span>
-              <strong>Sprint:</strong> {activeSprint.title}
+              <strong>{ui("Sprint:")}</strong> {activeSprint.title}
             </span>
             <span>
-              <strong>Branch:</strong> {activeSprint.integration_branch}
+              <strong>{ui("Branch:")}</strong> {activeSprint.integration_branch}
             </span>
             <span>
-              <strong>SOW Quote:</strong>{" "}
+              <strong>{ui("SOW Quote:")}</strong>{" "}
               {typeof activeSprint.quoted_likely_usd === "number"
                 ? `$${activeSprint.quoted_likely_usd.toFixed(4)}`
-                : "Unknown"}
+                : ui("Unknown")}
             </span>
             {typeof activeSprint.budget_cap_usd === "number" && (
               <span>
-                <strong>Budget Cap:</strong> $
+                <strong>{ui("Budget Cap:")}</strong> $
                 {activeSprint.budget_cap_usd.toFixed(2)}
               </span>
             )}
@@ -524,7 +527,7 @@ export function SprintBoardView({
           <div
             className="sprint-kanban-grid"
             role="region"
-            aria-label="Six-column CEO Sprint Kanban board"
+            aria-label={ui("Six-column CEO Sprint Kanban board")}
           >
             {KANBAN_COLUMNS.map((col) => {
               const colItems = items.filter((i) => i.column_state === col.key);
@@ -553,7 +556,7 @@ export function SprintBoardView({
                           <span>
                             {typeof ticket.quoted_likely_usd === "number"
                               ? `$${ticket.quoted_likely_usd.toFixed(4)}`
-                              : "Cost unknown"}
+                              : ui("Cost unknown")}
                           </span>
                         </div>
                         {ticket.blocker_reason && (
@@ -567,16 +570,16 @@ export function SprintBoardView({
                               href={`/missions/output?id=${encodeURIComponent(ticket.mission_id)}`}
                               className="secondary-button shell-link-button"
                             >
-                              Output
+                              {ui("Output")}
                             </Link>
                             {col.key === "in_engineering" && ticket.blocker_reason && (
                               <button
                                 type="button"
                                 disabled={busy || featureDisabled}
-                                aria-label={`Retry ${ticket.title}`}
+                                aria-label={ui("Retry {0}", ticket.title)}
                                 onClick={() => void handleRetry(ticket)}
                               >
-                                Retry
+                                {ui("Retry")}
                               </button>
                             )}
                             {col.key === "cto_review" && (

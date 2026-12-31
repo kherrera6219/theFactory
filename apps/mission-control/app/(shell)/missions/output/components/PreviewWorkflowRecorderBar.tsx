@@ -5,6 +5,7 @@ import type { RecordedWorkflowStep } from "../../../../api/local/_lib/preview-in
 import { fetchJson, missionApiUrl } from "../../../../lib/api-client";
 import { useEpicsReviewI18n } from "../../../../lib/i18n-slices/epics-review";
 import type { PreviewInspectorMode } from "../hooks/usePreviewInspectorBridge";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 interface PreviewWorkflowRecorderBarProps {
   missionId: string;
@@ -37,6 +38,7 @@ export function PreviewWorkflowRecorderBar({
   onClearSteps,
   onReplayCompleted,
 }: PreviewWorkflowRecorderBarProps) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const baseId = useId();
   const [consentGranted, setConsentGranted] = useState(false);
@@ -73,7 +75,7 @@ export function PreviewWorkflowRecorderBar({
       setSavedRecording(saved);
       onSelectMode("off");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save workflow recording.");
+      setError(err instanceof Error ? err.message : ui("Failed to save workflow recording."));
     } finally {
       setBusy(false);
     }
@@ -103,7 +105,7 @@ export function PreviewWorkflowRecorderBar({
       setReplayResult(res);
       onReplayCompleted?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sandbox replay failed.");
+      setError(err instanceof Error ? err.message : ui("Sandbox replay failed."));
     } finally {
       setBusy(false);
     }
@@ -118,8 +120,8 @@ export function PreviewWorkflowRecorderBar({
     >
       <div className="cto-comment-controls">
         <strong>{tr("preview.recorderTitle")}</strong>
-        <span className="preview-chip">{steps.length} step(s)</span>
-        <span className="preview-chip">Fixture / Offline Sandbox</span>
+        <span className="preview-chip">{ui("{0} step(s)", steps.length)}</span>
+        <span className="preview-chip">{ui("Fixture / Offline Sandbox")}</span>
       </div>
 
       <label htmlFor={`${baseId}-consent`} style={{ fontSize: "var(--text-xs)" }}>
@@ -141,24 +143,24 @@ export function PreviewWorkflowRecorderBar({
 
       <div className="cto-comment-controls">
         <label htmlFor={`${baseId}-wfname`} className="sr-only">
-          Workflow name
+          {ui("Workflow name")}
         </label>
         <input
           id={`${baseId}-wfname`}
           type="text"
           value={workflowName}
           onChange={(e) => setWorkflowName(e.target.value)}
-          placeholder="Workflow name"
+          placeholder={ui("Workflow name")}
         />
         <label htmlFor={`${baseId}-exp`} className="sr-only">
-          Expected outcome UI text
+          {ui("Expected outcome UI text")}
         </label>
         <input
           id={`${baseId}-exp`}
           type="text"
           value={expectedText}
           onChange={(e) => setExpectedText(e.target.value)}
-          placeholder="Expected UI text (optional)"
+          placeholder={ui("Expected UI text (optional)")}
         />
         <button
           type="button"
@@ -182,7 +184,7 @@ export function PreviewWorkflowRecorderBar({
             className="secondary-button compact-btn--xs"
             onClick={onClearSteps}
           >
-            Clear
+            {ui("Clear")}
           </button>
         )}
       </div>
@@ -216,7 +218,7 @@ export function PreviewWorkflowRecorderBar({
                 checked={commitToWorkspace}
                 onChange={(e) => setCommitToWorkspace(e.target.checked)}
               />{" "}
-              Commit .spec.ts to workspace
+              {ui("Commit .spec.ts to workspace")}
             </label>
             <button
               type="button"
@@ -243,8 +245,14 @@ export function PreviewWorkflowRecorderBar({
           }
           style={{ fontSize: "var(--text-xs)" }}
         >
-          Replay {replayResult.status}: {replayResult.reason || "Verified in sandbox-browser:1"}
-          {replayResult.committed_spec_path ? ` · Committed ${replayResult.committed_spec_path}` : ""}
+          {ui(
+            "Replay {0}: {1}",
+            replayResult.status,
+            replayResult.reason || ui("Verified in sandbox-browser:1"),
+          )}
+          {replayResult.committed_spec_path
+            ? ` · ${ui("Committed {0}", replayResult.committed_spec_path)}`
+            : ""}
           {replayResult.status === "needs_remap_confirmation" && (
             <button
               type="button"
@@ -252,7 +260,7 @@ export function PreviewWorkflowRecorderBar({
               style={{ marginInlineStart: "var(--space-2)" }}
               onClick={() => void handleReplay(true)}
             >
-              Confirm Selector Remap
+              {ui("Confirm Selector Remap")}
             </button>
           )}
         </div>

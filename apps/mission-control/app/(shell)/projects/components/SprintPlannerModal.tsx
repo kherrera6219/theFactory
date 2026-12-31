@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { SystemMessage } from "../../../components/status";
 import { useSprintTranslation } from "../../../lib/i18n-slices/sprints";
 import { SUPPORTED_TARGET_LANGUAGES } from "../../../lib/language";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 interface SprintPlannerModalProps {
   projectId: string;
@@ -28,6 +29,7 @@ export function SprintPlannerModal({
   onClose,
   onCreated,
 }: SprintPlannerModalProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [title, setTitle] = useState("");
   const [epicPrompt, setEpicPrompt] = useState("");
@@ -101,7 +103,7 @@ export function SprintPlannerModal({
     setError(null);
     const parsedCap = budgetCap.trim() ? Number(budgetCap.trim()) : undefined;
     if (parsedCap !== undefined && (!Number.isFinite(parsedCap) || parsedCap <= 0)) {
-      setError("Budget cap must be a positive USD number.");
+      setError(ui("Budget cap must be a positive USD number."));
       setSubmitting(false);
       return;
     }
@@ -135,7 +137,7 @@ export function SprintPlannerModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create Sprint plan.");
+      setError(err instanceof Error ? err.message : ui("Unable to create Sprint plan."));
     } finally {
       setSubmitting(false);
     }
@@ -158,7 +160,7 @@ export function SprintPlannerModal({
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Q1 Billing & Audit Refactor"
+            placeholder={ui("Q1 Billing & Audit Refactor")}
           />
 
           <label htmlFor="sprint-lang-select">{ts("sprint.langLabel")}</label>
@@ -202,7 +204,7 @@ export function SprintPlannerModal({
               className="primary-button"
               disabled={submitting || !title.trim() || !epicPrompt.trim()}
             >
-              {submitting ? "Planning..." : ts("sprint.submitPlan")}
+              {submitting ? ui("Planning...") : ts("sprint.submitPlan")}
             </button>
             <button
               type="button"
@@ -215,7 +217,7 @@ export function SprintPlannerModal({
         </form>
 
         {error && (
-          <SystemMessage tone="critical" title="Sprint planning error">
+          <SystemMessage tone="critical" title={ui("Sprint planning error")}>
             {error}
           </SystemMessage>
         )}

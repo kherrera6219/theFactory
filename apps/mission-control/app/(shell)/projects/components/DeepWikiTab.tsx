@@ -12,6 +12,7 @@ import { Panel } from "../../../components/panel";
 import { StatusBadge } from "../../../components/status";
 import { fetchJson, missionApiUrl } from "../../../lib/api-client";
 import { useDeepWikiMemoryT } from "../../../lib/i18n-slices/deepwiki-memory";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 export interface DeepWikiSymbolItem {
   name: string;
@@ -98,6 +99,7 @@ export function DeepWikiTab({
   versionId,
   initialData = null,
 }: DeepWikiTabProps) {
+  const ui = useCompanyUi();
   const tm = useDeepWikiMemoryT();
   const [wiki, setWiki] = useState<DeepWikiAtlasResponse | null>(initialData);
   const [subView, setSubView] = useState<WikiSubView>("module_graph");
@@ -304,14 +306,14 @@ export function DeepWikiTab({
           )}
 
           {subView === "modules" && (
-            <table className="data-table" aria-label="DeepWiki module architecture table">
+            <table className="data-table" aria-label={ui("DeepWiki module architecture table")}>
               <thead>
                 <tr>
-                  <th scope="col">Module</th>
-                  <th scope="col">Language</th>
-                  <th scope="col">Extractor</th>
-                  <th scope="col">Fan-In</th>
-                  <th scope="col">Symbols</th>
+                  <th scope="col">{ui("Module")}</th>
+                  <th scope="col">{ui("Language")}</th>
+                  <th scope="col">{ui("Extractor")}</th>
+                  <th scope="col">{ui("Fan-In")}</th>
+                  <th scope="col">{ui("Symbols")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -340,14 +342,14 @@ export function DeepWikiTab({
             filteredRules.length === 0 ? (
               <p className="muted">{tm("wiki.noRules")}</p>
             ) : (
-              <table className="data-table" aria-label="Business-Rule Dictionary">
+              <table className="data-table" aria-label={ui("Business-Rule Dictionary")}>
                 <thead>
                   <tr>
-                    <th scope="col">Rule ID</th>
-                    <th scope="col">Title</th>
-                    <th scope="col">Dialect / Lang</th>
-                    <th scope="col">Analyst</th>
-                    <th scope="col">Source Location</th>
+                    <th scope="col">{ui("Rule ID")}</th>
+                    <th scope="col">{ui("Title")}</th>
+                    <th scope="col">{ui("Dialect / Lang")}</th>
+                    <th scope="col">{ui("Analyst")}</th>
+                    <th scope="col">{ui("Source Location")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -358,7 +360,7 @@ export function DeepWikiTab({
                         <strong>{rl.title}</strong>
                         {rl.unsupported_hazards.length > 0 && (
                           <div className="muted">
-                            Hazards: {rl.unsupported_hazards.join(", ")}
+                            {ui("Hazards: {0}", rl.unsupported_hazards.join(", "))}
                           </div>
                         )}
                       </td>

@@ -31,6 +31,7 @@ import {
   type MissionPreviewSession,
 } from '../../../lib/api-client';
 import { copyToClipboard } from '../../../lib/clipboard';
+import { useCompanyUi } from '../../../lib/i18n-slices/company-ui';
 import {
   REVIEW_REQUEST_TIMEOUT_MS,
   describeReviewFailure,
@@ -48,6 +49,7 @@ type ApplyReviewResponse = { report?: ReviewRevisionReport };
  * Route: /missions/output?id={missionId}
  */
 function OutputPageContent({ onRevisionApplied }: { onRevisionApplied: (summary: string) => void }) {
+  const ui = useCompanyUi();
   const { t } = useLocale();
   const searchParams = useSearchParams();
   const missionId = searchParams.get('id') ?? '';
@@ -316,15 +318,15 @@ function OutputPageContent({ onRevisionApplied }: { onRevisionApplied: (summary:
           },
         );
         pendingReviewRef.current = null;
-        onRevisionApplied(describeRevisionResult(res.report));
+        onRevisionApplied(describeRevisionResult(res.report, ui));
       } catch (err) {
         if (!isUnknownReviewOutcome(err)) pendingReviewRef.current = null;
-        setReviewError(describeReviewFailure(err));
+        setReviewError(describeReviewFailure(err, ui));
       } finally {
         setApplyingReview(false);
       }
     },
-    [missionId, onRevisionApplied, revisionFingerprint],
+    [missionId, onRevisionApplied, revisionFingerprint, ui],
   );
 
   if (!missionId) {

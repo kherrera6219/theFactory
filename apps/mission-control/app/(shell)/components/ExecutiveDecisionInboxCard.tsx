@@ -8,6 +8,7 @@ import { StatusBadge, SystemMessage } from "../../components/status";
 import { fetchJson, missionApiUrl } from "../../lib/api-client";
 import { useNightshiftI18n } from "../../lib/i18n-slices/nightshift-runtime";
 import { shortMissionId } from "../../lib/mission-status";
+import { useCompanyUi } from "../../lib/i18n-slices/company-ui";
 
 export type NightShiftDigest = {
   /** True when the database could not be read, so the totals below are placeholders. */
@@ -60,6 +61,7 @@ function defaultSpendCap(estimatedCost: number): string {
 }
 
 export function ExecutiveDecisionInboxCard() {
+  const ui = useCompanyUi();
   const { tn } = useNightshiftI18n();
   const baseId = useId();
   const [inbox, setInbox] = useState<NightShiftInboxResponse | null>(null);
@@ -131,7 +133,7 @@ export function ExecutiveDecisionInboxCard() {
   async function handleConfirmApprove(proposal: NightShiftProposal) {
     const parsedCap = Number(spendCapInput.trim());
     if (!Number.isFinite(parsedCap) || parsedCap < 0.05 || parsedCap > 250) {
-      setConfirmError("Spend cap must be a valid USD amount between $0.05 and $250.00.");
+      setConfirmError(ui("Spend cap must be a valid USD amount between $0.05 and $250.00."));
       return;
     }
 
@@ -156,7 +158,7 @@ export function ExecutiveDecisionInboxCard() {
       closeApproveConfirm();
       await loadInbox();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to launch approved fix mission.");
+      setActionError(err instanceof Error ? err.message : ui("Unable to launch approved fix mission."));
     } finally {
       setBusyId(null);
     }
@@ -178,7 +180,7 @@ export function ExecutiveDecisionInboxCard() {
       }
       await loadInbox();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Unable to update proposal state.");
+      setActionError(err instanceof Error ? err.message : ui("Unable to update proposal state."));
     } finally {
       setBusyId(null);
     }
@@ -207,7 +209,7 @@ export function ExecutiveDecisionInboxCard() {
       </div>
 
       {actionError && (
-        <SystemMessage tone="critical" title="Action failed">
+        <SystemMessage tone="critical" title={ui("Action failed")}>
           {actionError}
         </SystemMessage>
       )}
@@ -261,10 +263,10 @@ export function ExecutiveDecisionInboxCard() {
                     }}
                   >
                     <strong id={dialogTitleId}>
-                      Confirm Billable Fix Mission (Est. ${proposal.estimated_fix_cost_usd.toFixed(2)})
+                      {ui("Confirm Billable Fix Mission (Est. ${0})", proposal.estimated_fix_cost_usd.toFixed(2))}
                     </strong>
                     <label className="nightshift-field" htmlFor={capInputId}>
-                      <span>Spend Cap (USD)</span>
+                      <span>{ui("Spend Cap (USD)")}</span>
                       <input
                         ref={capInputRef}
                         id={capInputId}
@@ -278,7 +280,7 @@ export function ExecutiveDecisionInboxCard() {
                       />
                     </label>
                     <label className="nightshift-field" htmlFor={noteInputId}>
-                      <span>Operator Note (optional)</span>
+                      <span>{ui("Operator Note (optional)")}</span>
                       <textarea
                         id={noteInputId}
                         rows={2}
@@ -286,7 +288,7 @@ export function ExecutiveDecisionInboxCard() {
                         value={operatorNote}
                         disabled={isBusy}
                         onChange={(e) => setOperatorNote(e.target.value)}
-                        placeholder="Optional guidance for the fix mission…"
+                        placeholder={ui("Optional guidance for the fix mission…")}
                       />
                     </label>
                     {confirmError && (
@@ -300,7 +302,7 @@ export function ExecutiveDecisionInboxCard() {
                         className="primary-button"
                         disabled={isBusy}
                       >
-                        {isBusy ? tn("inbox.approving") : "Confirm & Launch Fix Mission"}
+                        {isBusy ? tn("inbox.approving") : ui("Confirm & Launch Fix Mission")}
                       </button>
                       <button
                         type="button"
@@ -308,7 +310,7 @@ export function ExecutiveDecisionInboxCard() {
                         disabled={isBusy}
                         onClick={closeApproveConfirm}
                       >
-                        Cancel
+                        {ui("Cancel")}
                       </button>
                     </div>
                   </form>

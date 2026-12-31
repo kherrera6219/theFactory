@@ -11,6 +11,7 @@ import {
 } from "../../../../lib/diff-hunks";
 import { useEpicsReviewI18n } from "../../../../lib/i18n-slices/epics-review";
 import { InlineCommentComposer } from "./InlineCommentComposer";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 interface CtoDiffReviewPaneProps {
   filePath: string;
@@ -35,6 +36,7 @@ export function CtoDiffReviewPane({
   onAddComment,
   onRemoveComment,
 }: CtoDiffReviewPaneProps) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const [layout, setLayout] = useState<DiffLayoutMode>("unified");
   const [selection, setSelection] = useState<{
@@ -73,7 +75,7 @@ export function CtoDiffReviewPane({
                 <button
                   type="button"
                   className="cto-line-btn"
-                  aria-label={`Comment on old line ${pair.left.oldLine ?? idx + 1}`}
+                  aria-label={ui("Comment on old line {0}", pair.left.oldLine ?? idx + 1)}
                   onClick={(e) =>
                     handleLineClick(pair.left?.oldLine ?? idx + 1, "old", e.shiftKey)
                   }
@@ -97,7 +99,7 @@ export function CtoDiffReviewPane({
                 <button
                   type="button"
                   className="cto-line-btn"
-                  aria-label={`Comment on new line ${pair.right.newLine ?? idx + 1}`}
+                  aria-label={ui("Comment on new line {0}", pair.right.newLine ?? idx + 1)}
                   onClick={(e) =>
                     handleLineClick(pair.right?.newLine ?? idx + 1, "new", e.shiftKey)
                   }
@@ -139,7 +141,7 @@ export function CtoDiffReviewPane({
             <button
               type="button"
               className="cto-line-btn"
-              aria-label={`Select line ${lineNo} for inline review`}
+              aria-label={ui("Select line {0} for inline review", lineNo)}
               onClick={(e) => handleLineClick(lineNo, side, e.shiftKey)}
             >
               {lineNo}
@@ -156,7 +158,7 @@ export function CtoDiffReviewPane({
   return (
     <div data-testid="cto-diff-review-pane">
       <div className="cto-review-subbar">
-        <div className="inline-actions" role="group" aria-label="Diff layout toggle">
+        <div className="inline-actions" role="group" aria-label={ui("Diff layout toggle")}>
           <button
             type="button"
             className={`${layout === "unified" ? "primary-button" : "secondary-button"} compact-btn--xs`}
@@ -212,7 +214,7 @@ export function CtoDiffReviewPane({
               type="button"
               className="secondary-button compact-btn--xs"
               onClick={() => onRemoveComment(cmt.comment_id)}
-              aria-label={`Remove comment ${cmt.comment_id}`}
+              aria-label={ui("Remove comment {0}", cmt.comment_id)}
             >
               ×
             </button>
