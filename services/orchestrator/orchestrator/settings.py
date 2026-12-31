@@ -177,6 +177,7 @@ class Settings:
     mission_fallback_policy: str = "auto"
     agent_harness_enabled_roles: str = ""
     dependency_provisioner_url: str = ""
+    dependency_provisioner_api_key: str = ""
     dependency_provisioner_internal_mirror_url: str = ""
     dep_cache_root: str = ""
     worker_service_api_keys: tuple[str, ...] = ()
@@ -667,6 +668,7 @@ def load_settings() -> Settings:
         ),
         agent_harness_enabled_roles=os.getenv("AGENT_HARNESS_ENABLED_ROLES", "").strip(),
         dependency_provisioner_url=os.getenv("DEPENDENCY_PROVISIONER_URL", "").strip(),
+        dependency_provisioner_api_key=os.getenv("DEPENDENCY_PROVISIONER_API_KEY", "").strip(),
         dependency_provisioner_internal_mirror_url=os.getenv(
             "DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL", ""
         ).strip(),

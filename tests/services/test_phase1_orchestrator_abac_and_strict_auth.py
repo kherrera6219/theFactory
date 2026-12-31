@@ -16,8 +16,17 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "orchestrator"))
 
 from orchestrator import audit_events, auth, compliance_dsar, storage  # noqa: E402
-from orchestrator.auth import AuthContext, enforce_mission_tenant_access, require_roles  # noqa: E402
-from orchestrator.models import MissionCreate, MissionRecord, MissionState, MissionStateUpdate  # noqa: E402
+from orchestrator.auth import (  # noqa: E402
+    AuthContext,
+    enforce_mission_tenant_access,
+    require_roles,
+)
+from orchestrator.models import (  # noqa: E402
+    MissionCreate,
+    MissionRecord,
+    MissionState,
+    MissionStateUpdate,
+)
 from orchestrator.routes import missions as missions_facade  # noqa: E402
 from orchestrator.routes import missions_crud, operations_projects  # noqa: E402
 from orchestrator.settings import Settings, load_settings  # noqa: E402

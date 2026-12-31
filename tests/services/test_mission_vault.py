@@ -65,6 +65,29 @@ def test_store_skips_empty_vault_and_missing_redis() -> None:
     assert asyncio.run(load_vault(FakeRedis(), "absent")) == {}
 
 
+def test_strict_env_requires_encryption_key_and_rejects_plaintext(monkeypatch) -> None:
+    import pytest
+
+    redis = FakeRedis()
+    for env_name in ("production", "prod", "staging"):
+        monkeypatch.setenv("ENVIRONMENT", env_name)
+        monkeypatch.delenv("MISSION_VAULT_ENCRYPTION_KEY", raising=False)
+        with pytest.raises(RuntimeError, match="MISSION_VAULT_ENCRYPTION_KEY"):
+            asyncio.run(store_vault(redis, "m-strict", {"gemini_api_key": "k"}))
+        with pytest.raises(RuntimeError, match="MISSION_VAULT_ENCRYPTION_KEY"):
+            asyncio.run(load_vault(redis, "m-strict"))
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("MISSION_VAULT_ENCRYPTION_KEY", "a" * 64)
+    assert asyncio.run(store_vault(redis, "m-enc-ok", {"gemini_api_key": "k"})) is True
+    assert redis.data[vault_key("m-enc-ok")].startswith("enc:v1:")
+    assert asyncio.run(load_vault(redis, "m-enc-ok")) == {"gemini_api_key": "k"}
+
+    redis.data[vault_key("m-plain")] = json.dumps({"gemini_api_key": "plain-secret"})
+    with pytest.raises(RuntimeError, match="unencrypted"):
+        asyncio.run(load_vault(redis, "m-plain"))
+
+
 def test_redis_failure_never_leaks_secret_in_logs(caplog) -> None:
     class Boom(FakeRedis):
         async def set(self, *args, **kwargs):  # type: ignore[override]

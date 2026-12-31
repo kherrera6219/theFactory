@@ -194,3 +194,28 @@ def test_docker_proxy_and_mission_control_runtime_hardening() -> None:
     mc = services["mission-control"]
     assert mc.get("read_only") is True
     assert set(mc.get("tmpfs") or []) >= {"/tmp", "/app/.next/cache"}
+
+
+def test_dedicated_provisioner_runner_and_vault_keys_in_compose() -> None:
+    """Base and prod compose isolate provisioner/runner keys and require vault key in prod."""
+    base_services = _load_compose_services()
+    prov_env = base_services["dependency-provisioner"]["environment"]
+    assert "INTERNAL_SERVICE_API_KEY" not in prov_env
+    assert "DEPENDENCY_PROVISIONER_API_KEY" in prov_env
+    assert "DEPENDENCY_PROVISIONER_API_KEY" in base_services["orchestrator"]["environment"]
+
+    prod_compose = yaml.safe_load((ROOT / "deploy" / "docker-compose.prod.yaml").read_text(encoding="utf-8"))
+    prod_services = prod_compose["services"]
+
+    for svc_name, var_name in (
+        ("sandbox-runner", "SANDBOX_RUNNER_API_KEY"),
+        ("dependency-provisioner", "DEPENDENCY_PROVISIONER_API_KEY"),
+        ("api-gateway", "MISSION_VAULT_ENCRYPTION_KEY"),
+        ("orchestrator", "MISSION_VAULT_ENCRYPTION_KEY"),
+        ("orchestrator", "SANDBOX_RUNNER_API_KEY"),
+        ("orchestrator", "DEPENDENCY_PROVISIONER_API_KEY"),
+    ):
+        val = str(prod_services[svc_name]["environment"].get(var_name, ""))
+        assert val.startswith(f"${{{var_name}:?"), (svc_name, var_name, val)
+
+    assert prod_services["sandbox-runner"]["environment"].get("INTERNAL_SERVICE_API_KEY") == ""

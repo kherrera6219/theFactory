@@ -1,7 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import {
   fetchUpstreamWithTimeout,
@@ -38,6 +40,29 @@ const SAFE_FACTORY_PUSH_BRANCH_RE =
   /^factory\/(?:sprint-[a-z0-9][a-z0-9._-]{0,48}\/)?[a-z0-9][a-z0-9._-]{0,80}$/;
 const SAFE_PROJECT_SLUG_RE = /[^a-zA-Z0-9._-]+/g;
 const GIT_TIMEOUT_MS = 45_000;
+const GIT_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
+
+const HARDENED_GIT_FLAGS = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.pager=cat",
+  "-c",
+  "diff.external=",
+  "-c",
+  "core.sshCommand=/bin/false",
+  "-c",
+  "filter.lfs.clean=",
+  "-c",
+  "filter.lfs.smudge=",
+  "-c",
+  "filter.lfs.process=",
+];
 
 export function orchestratorInternalBaseUrl(): string {
   return process.env.ORCHESTRATOR_INTERNAL_BASE_URL?.trim() || "http://localhost:8101";
@@ -79,27 +104,122 @@ function sanitizedGitEnv(): NodeJS.ProcessEnv {
   };
 }
 
-export function runHostGit(args: string[], cwd?: string): string {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-c",
-      "protocol.ext.allow=never",
-      "-c",
-      "core.fsmonitor=false",
-      ...args,
-    ],
-    {
-      cwd,
-      env: sanitizedGitEnv(),
-      encoding: "utf-8",
-      timeout: GIT_TIMEOUT_MS,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  ).trim();
+export async function runHostGit(args: string[], cwd?: string): Promise<string> {
+  const { stdout } = await execFileAsync("git", [...HARDENED_GIT_FLAGS, ...args], {
+    cwd,
+    env: sanitizedGitEnv(),
+    encoding: "utf-8",
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
+    windowsHide: true,
+  });
+  return stdout.trim();
+}
+
+function normalizePathForCompare(target: string): string {
+  const resolved = path.resolve(target);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isPathWithinRoot(candidate: string, root: string): boolean {
+  const normCandidate = normalizePathForCompare(candidate);
+  const normRoot = normalizePathForCompare(root);
+  const rel = path.relative(normRoot, normCandidate);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function canonicalizeRoot(root: string): string {
+  const resolved = path.resolve(root);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function sensitiveDeniedRoots(): string[] {
+  const denied: string[] = [
+    "/etc",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/sbin",
+    "/usr/sbin",
+    "/root",
+    "/var/run",
+    "/run",
+  ];
+  if (process.platform === "win32") {
+    const systemRoot = process.env.SystemRoot?.trim() || "C:\\Windows";
+    denied.push(
+      systemRoot,
+      process.env.ProgramFiles?.trim() || "C:\\Program Files",
+      process.env["ProgramFiles(x86)"]?.trim() || "C:\\Program Files (x86)",
+      process.env.ProgramData?.trim() || "C:\\ProgramData",
+      "C:\\Recovery",
+      "C:\\System Volume Information",
+    );
+  }
+  const home = os.homedir()?.trim();
+  if (home) {
+    denied.push(
+      path.join(home, ".ssh"),
+      path.join(home, ".aws"),
+      path.join(home, ".gnupg"),
+      path.join(home, ".kube"),
+      path.join(home, ".docker"),
+      path.join(home, ".azure"),
+      path.join(home, ".config", "gcloud"),
+    );
+    if (process.platform === "win32") {
+      denied.push(
+        path.join(home, "AppData", "Roaming", "Microsoft", "Credentials"),
+        path.join(home, "AppData", "Roaming", "Microsoft", "Protect"),
+        path.join(home, "AppData", "Roaming", "Microsoft", "Crypto"),
+        path.join(home, "AppData", "Local", "Microsoft", "Credentials"),
+        path.join(home, "AppData", "Roaming", "gcloud"),
+      );
+    }
+  }
+  return denied;
+}
+
+export function resolveAllowedHostGitRoots(): string[] {
+  const raw = process.env.GIT_BRIDGE_ALLOWED_ROOTS?.trim();
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && path.isAbsolute(entry))
+    .map((entry) => canonicalizeRoot(entry));
+}
+
+function assertHostRepoPathAllowed(realRepoPath: string): void {
+  const resolved = path.resolve(realRepoPath);
+  if (path.dirname(resolved) === resolved) {
+    throw new HostGitBridgeError(
+      403,
+      "Filesystem root cannot be bound as a host Git repository.",
+    );
+  }
+  for (const denied of sensitiveDeniedRoots()) {
+    if (isPathWithinRoot(resolved, denied) || isPathWithinRoot(resolved, canonicalizeRoot(denied))) {
+      throw new HostGitBridgeError(
+        403,
+        "Host repository path is inside a restricted system or credential directory.",
+      );
+    }
+  }
+  const allowedRoots = resolveAllowedHostGitRoots();
+  if (allowedRoots.length > 0 && !allowedRoots.some((root) => isPathWithinRoot(resolved, root))) {
+    throw new HostGitBridgeError(
+      403,
+      "Host repository path is outside GIT_BRIDGE_ALLOWED_ROOTS.",
+    );
+  }
 }
 
 export function validateFactoryPushBranch(branchName: string): string {
@@ -120,12 +240,12 @@ export function validateFactoryPushBranch(branchName: string): string {
   return cleaned;
 }
 
-export function validateAndInspectHostGitRepo(rawHostPath: string): {
+export async function validateAndInspectHostGitRepo(rawHostPath: string): Promise<{
   realRepoPath: string;
   detectedBranch: string;
   dirtyTreeDetected: boolean;
   headCommit: string;
-} {
+}> {
   const trimmed = rawHostPath.trim();
   if (
     !trimmed ||
@@ -159,15 +279,17 @@ export function validateAndInspectHostGitRepo(rawHostPath: string): {
     throw new HostGitBridgeError(404, "Host repository directory does not exist.");
   }
 
+  assertHostRepoPathAllowed(realRepoPath);
+
   try {
-    runHostGit(["-C", realRepoPath, "rev-parse", "--git-dir"]);
+    await runHostGit(["-C", realRepoPath, "rev-parse", "--git-dir"]);
   } catch {
     throw new HostGitBridgeError(400, "Selected directory is not a valid Git repository.");
   }
 
   let headCommit = "";
   try {
-    headCommit = runHostGit(["-C", realRepoPath, "rev-parse", "HEAD"]);
+    headCommit = await runHostGit(["-C", realRepoPath, "rev-parse", "HEAD"]);
   } catch {
     throw new HostGitBridgeError(
       400,
@@ -177,7 +299,7 @@ export function validateAndInspectHostGitRepo(rawHostPath: string): {
 
   let detectedBranch = "main";
   try {
-    const sym = runHostGit(["-C", realRepoPath, "symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const sym = await runHostGit(["-C", realRepoPath, "symbolic-ref", "--quiet", "--short", "HEAD"]);
     if (sym && branchLooksValid(sym)) {
       detectedBranch = sym;
     }
@@ -185,7 +307,13 @@ export function validateAndInspectHostGitRepo(rawHostPath: string): {
     // Detached HEAD; fall back to default "main" ref name for mirror tracking.
   }
 
-  const porcelain = runHostGit(["-C", realRepoPath, "status", "--porcelain"]);
+  const porcelain = await runHostGit([
+    "-C",
+    realRepoPath,
+    "--no-optional-locks",
+    "status",
+    "--porcelain",
+  ]);
   return {
     realRepoPath,
     detectedBranch,
@@ -256,20 +384,20 @@ function mirrorPathsForBinding(bindingId: string): {
   return { mirrorRelPath, mirrorHostDir };
 }
 
-function fetchHostCommitsIntoBareMirror(params: {
+async function fetchHostCommitsIntoBareMirror(params: {
   realRepoPath: string;
   mirrorHostDir: string;
   branch: string;
-}): string {
+}): Promise<string> {
   if (!fs.existsSync(path.join(params.mirrorHostDir, "HEAD"))) {
     fs.mkdirSync(params.mirrorHostDir, { recursive: true });
-    runHostGit(["init", "--bare", params.mirrorHostDir]);
-    runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "core.hooksPath", "/dev/null"]);
-    runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "gc.auto", "0"]);
+    await runHostGit(["init", "--bare", params.mirrorHostDir]);
+    await runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "core.hooksPath", "/dev/null"]);
+    await runHostGit([`--git-dir=${params.mirrorHostDir}`, "config", "gc.auto", "0"]);
   }
 
   try {
-    runHostGit([
+    await runHostGit([
       `--git-dir=${params.mirrorHostDir}`,
       "fetch",
       "--prune",
@@ -278,7 +406,7 @@ function fetchHostCommitsIntoBareMirror(params: {
       `+refs/heads/${params.branch}:refs/heads/${params.branch}`,
     ]);
   } catch {
-    runHostGit([
+    await runHostGit([
       `--git-dir=${params.mirrorHostDir}`,
       "fetch",
       "--no-tags",
@@ -286,7 +414,7 @@ function fetchHostCommitsIntoBareMirror(params: {
       `+HEAD:refs/heads/${params.branch}`,
     ]);
   }
-  runHostGit([
+  await runHostGit([
     `--git-dir=${params.mirrorHostDir}`,
     "symbolic-ref",
     "HEAD",
@@ -302,7 +430,7 @@ export async function bindAndSyncHostRepo(params: {
   branch?: string;
   subdirectory?: string;
 }): Promise<{ status: number; data: Record<string, unknown> }> {
-  const inspected = validateAndInspectHostGitRepo(params.hostPath);
+  const inspected = await validateAndInspectHostGitRepo(params.hostPath);
   const baseName = path.basename(inspected.realRepoPath) || "local-repo";
   const rawProjectId = (params.projectId || params.displayName || baseName)
     .trim()
@@ -319,7 +447,7 @@ export async function bindAndSyncHostRepo(params: {
   const existing = findBoundRepoEntry({ projectId });
   const bindingId = existing?.binding_id || `bind-${projectId.slice(0, 32)}-${pathDigest}`;
   const { mirrorRelPath, mirrorHostDir } = mirrorPathsForBinding(bindingId);
-  const syncedCommit = fetchHostCommitsIntoBareMirror({
+  const syncedCommit = await fetchHostCommitsIntoBareMirror({
     realRepoPath: inspected.realRepoPath,
     mirrorHostDir,
     branch: targetBranch,
@@ -428,10 +556,11 @@ export async function pushVerifiedBranchToHostRepo(params: {
   if (!fs.existsSync(bound.host_repo_realpath)) {
     throw new HostGitBridgeError(404, "Bound host repository path is no longer present on disk.");
   }
+  assertHostRepoPathAllowed(fs.realpathSync(bound.host_repo_realpath));
 
   let checkedOutBranch = "";
   try {
-    checkedOutBranch = runHostGit([
+    checkedOutBranch = await runHostGit([
       "-C",
       bound.host_repo_realpath,
       "symbolic-ref",
@@ -452,7 +581,7 @@ export async function pushVerifiedBranchToHostRepo(params: {
   const { mirrorHostDir } = mirrorPathsForBinding(bound.binding_id);
   const refspec = `${params.forceUpdate ? "+" : ""}refs/heads/${validatedBranch}:refs/heads/${validatedBranch}`;
   try {
-    runHostGit([
+    await runHostGit([
       `--git-dir=${mirrorHostDir}`,
       "push",
       "--no-verify",

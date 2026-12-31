@@ -58,8 +58,26 @@ class ProvisionRequest(BaseModel):
     execute_fetch: bool = False
 
 
-def _expected_service_key() -> str:
-    key = os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+_STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+
+
+def _is_strict_environment(settings: Any = None) -> bool:
+    env = str(
+        getattr(settings, "environment", "") or os.getenv("ENVIRONMENT", "development")
+    ).strip().lower()
+    return env in _STRICT_ENVIRONMENTS
+
+
+def _expected_service_key(settings: Any = None) -> str:
+    dedicated = str(
+        getattr(settings, "dependency_provisioner_api_key", "")
+        or os.getenv("DEPENDENCY_PROVISIONER_API_KEY", "")
+    ).strip()
+    key = (
+        dedicated
+        if _is_strict_environment(settings)
+        else (dedicated or os.getenv("INTERNAL_SERVICE_API_KEY", "").strip())
+    )
     if not key or key.lower().startswith("change_me"):
         return ""
     return key

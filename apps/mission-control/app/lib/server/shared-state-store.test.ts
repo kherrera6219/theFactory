@@ -12,6 +12,7 @@ import {
   isSharedRedisConfigured,
   setExKey,
   setNxExKey,
+  SharedStateUnavailableError,
 } from "./shared-state-store";
 
 type MockRedisOptions = {
@@ -397,5 +398,35 @@ describe("shared-state-store", () => {
   it("supports setNxExKey in memory mode", async () => {
     expect(await setNxExKey("mc:mem:nx", "1", 60)).toBe(true);
     expect(await setNxExKey("mc:mem:nx", "1", 60)).toBe(false);
+  });
+
+  it("throws SharedStateUnavailableError on failClosedInProd reads when Redis is unreachable in production", async () => {
+    const probe = net.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const closedPort = (probe.address() as net.AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+    const secret = "PROD_STRICT_REDIS_SECRET";
+    process.env.MISSION_CONTROL_REDIS_URL = `redis://admin:${secret}@127.0.0.1:${closedPort}/0`;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    // Non-production keeps memory fallback
+    (process.env as Record<string, string | undefined>).NODE_ENV = "test";
+    expect(await getKey("mc:revoked:sid:abc", { failClosedInProd: true })).toBeNull();
+
+    // Production fails closed
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    await expect(
+      getKey("mc:revoked:sid:abc", { failClosedInProd: true }),
+    ).rejects.toBeInstanceOf(SharedStateUnavailableError);
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const logged = String(warnSpy.mock.calls[0]?.[0] ?? "");
+    expect(logged).not.toContain(secret);
+    expect(JSON.parse(logged)).toMatchObject({
+      level: "warn",
+      event: "redis_fail_closed",
+      backend: "unavailable",
+    });
   });
 });

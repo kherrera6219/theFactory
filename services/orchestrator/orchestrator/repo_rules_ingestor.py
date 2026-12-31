@@ -72,12 +72,31 @@ def _slugify_key(section: str, index: int) -> str:
     return f"repo_rule.{base}_{index:02d}"
 
 
+def _fence_marker(line: str) -> str | None:
+    if line.startswith("```"):
+        return "```"
+    if line.startswith("~~~"):
+        return "~~~"
+    return None
+
+
 def _extract_markdown_rules(rel_path: str, text: str) -> list[dict[str, Any]]:
     section = "general"
     extracted: list[dict[str, Any]] = []
+    in_fence = False
+    active_fence = ""
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
-        if not line or line.startswith("```"):
+        marker = _fence_marker(line)
+        if marker is not None:
+            if not in_fence:
+                in_fence = True
+                active_fence = marker
+            elif marker == active_fence:
+                in_fence = False
+                active_fence = ""
+            continue
+        if in_fence or not line:
             continue
         h_match = _HEADING_LINE_RE.match(line)
         if h_match:
@@ -105,7 +124,7 @@ def _extract_markdown_rules(rel_path: str, text: str) -> list[dict[str, Any]]:
 def _audit_candidate_rule(raw_text: str) -> tuple[bool, str, str]:
     """Run the 4 pre-staging security gates; return ``(is_safe, clean_value, reject_reason)``."""
     inj = check_prompt(raw_text)
-    if inj.is_suspicious and inj.risk_level in {"high", "critical"}:
+    if inj.is_suspicious and inj.risk_level in {"medium", "high", "critical"}:
         return False, "", f"prompt_guard:{inj.summary}"
 
     inbound_flags = check_inbound_response(raw_text, "repo_convention_import")

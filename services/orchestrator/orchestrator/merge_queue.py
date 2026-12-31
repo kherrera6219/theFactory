@@ -38,6 +38,7 @@ from .workspace_git_worktree import (
     project_repo_hub_lock,
     remove_worktree_workspace,
     resolve_project_hub_paths,
+    validate_factory_push_branch,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -78,7 +79,7 @@ def enqueue_verified_mission(
         sprint = storage_sprints.fetch_project_sprint(settings, pid, sprint_id)
         if isinstance(sprint, dict):
             resolved_target = str(sprint.get("integration_branch") or "").strip()
-    resolved_target = resolved_target or "factory/main"
+    resolved_target = validate_factory_push_branch(resolved_target or "factory/main")
 
     queue_item = storage_sprints.enqueue_merge_queue_item(
         settings,

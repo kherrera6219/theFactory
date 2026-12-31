@@ -14,7 +14,7 @@ from ..knowledge_postmortem import (
     resolve_project_pack_owner,
     synthesize_and_stage_postmortem_pack,
 )
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+from ._deps import ADMIN_AUTH_DEP, INTERNAL_AUTH_DEP, require_admin_role
 from .knowledge_packs import (
     _actor_id,
     _build_scope_authorizer,
@@ -85,9 +85,10 @@ def list_postmortem_candidates(
 def promote_postmortem_candidate(
     body: PromotePostmortemRequest,
     request: Request,
-    auth: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = ADMIN_AUTH_DEP,
 ) -> dict[str, Any]:
     """Synthesize a custom project draft Knowledge Pack and stage it (`state='staged'`)."""
+    require_admin_role(auth, action="postmortem pack promotion")
     settings = _ensure_postmortem_enabled(request)
     tenant_id = str(getattr(auth, "tenant_id", "") or "").strip()
     owner = resolve_project_pack_owner(body.project_id, tenant_id)

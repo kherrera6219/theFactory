@@ -31,6 +31,7 @@ import {
   loadBoundReposRegistry,
   orchestratorInternalBaseUrl,
   pushVerifiedBranchToHostRepo,
+  resolveAllowedHostGitRoots,
   resolveBoundReposRegistryPath,
   resolveSandboxWorkspaceHostRoot,
   runHostGit,
@@ -125,33 +126,74 @@ describe("host-git-bridge & API routes", () => {
       expect(() => validateFactoryPushBranch(bad)).toThrow(HostGitBridgeError);
     }
 
-    expect(() => validateAndInspectHostGitRepo("relative/path")).toThrow(HostGitBridgeError);
-    expect(() => validateAndInspectHostGitRepo("\\\\server\\share")).toThrow(HostGitBridgeError);
-    expect(() => validateAndInspectHostGitRepo(path.join(tempRoot, "..", "escape") + "/..")).toThrow(
-      HostGitBridgeError,
-    );
-    expect(() => validateAndInspectHostGitRepo(path.join(tempRoot, "missing"))).toThrow(
+    await expect(validateAndInspectHostGitRepo("relative/path")).rejects.toThrow(HostGitBridgeError);
+    await expect(validateAndInspectHostGitRepo("\\\\server\\share")).rejects.toThrow(HostGitBridgeError);
+    await expect(
+      validateAndInspectHostGitRepo(path.join(tempRoot, "..", "escape") + "/.."),
+    ).rejects.toThrow(HostGitBridgeError);
+    await expect(validateAndInspectHostGitRepo(path.join(tempRoot, "missing"))).rejects.toThrow(
       HostGitBridgeError,
     );
 
     const plainDir = path.join(tempRoot, "plain");
     fs.mkdirSync(plainDir);
-    expect(() => validateAndInspectHostGitRepo(plainDir)).toThrow(HostGitBridgeError);
+    await expect(validateAndInspectHostGitRepo(plainDir)).rejects.toThrow(HostGitBridgeError);
 
     const emptyGit = path.join(tempRoot, "empty-git");
     fs.mkdirSync(emptyGit);
     execFileSync("git", ["init"], { cwd: emptyGit, stdio: "ignore" });
-    expect(() => validateAndInspectHostGitRepo(emptyGit)).toThrow(HostGitBridgeError);
+    await expect(validateAndInspectHostGitRepo(emptyGit)).rejects.toThrow(HostGitBridgeError);
 
     const hostRepo = path.join(tempRoot, "my-app");
     const c1 = initTempGitRepo(hostRepo);
     fs.writeFileSync(path.join(hostRepo, "index.ts"), "// DIRTY EDIT\n", "utf-8");
 
-    const inspected = validateAndInspectHostGitRepo(hostRepo);
+    const inspected = await validateAndInspectHostGitRepo(hostRepo);
     expect(inspected.detectedBranch).toBe("main");
     expect(inspected.dirtyTreeDetected).toBe(true);
     expect(inspected.headCommit).toBe(c1);
     expect(fs.readFileSync(path.join(hostRepo, "index.ts"), "utf-8")).toBe("// DIRTY EDIT\n");
+  });
+
+  it("enforces GIT_BRIDGE_ALLOWED_ROOTS and blocks sensitive system/credential directories", async () => {
+    const allowedDir = path.join(tempRoot, "allowed");
+    const outsideDir = path.join(tempRoot, "outside");
+    const allowedRepo = path.join(allowedDir, "app");
+    const outsideRepo = path.join(outsideDir, "secret-app");
+    initTempGitRepo(allowedRepo);
+    initTempGitRepo(outsideRepo);
+
+    expect(resolveAllowedHostGitRoots()).toEqual([]);
+    process.env.GIT_BRIDGE_ALLOWED_ROOTS = allowedDir;
+    expect(resolveAllowedHostGitRoots()).toHaveLength(1);
+
+    const ok = await validateAndInspectHostGitRepo(allowedRepo);
+    expect(ok.detectedBranch).toBe("main");
+    await expect(validateAndInspectHostGitRepo(outsideRepo)).rejects.toMatchObject({
+      status: 403,
+    });
+
+    delete process.env.GIT_BRIDGE_ALLOWED_ROOTS;
+
+    // Filesystem root is always denied
+    const fsRoot = path.parse(tempRoot).root;
+    await expect(validateAndInspectHostGitRepo(fsRoot)).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // Sensitive credential dir (~/.ssh) is denied if it exists
+    const sshDir = path.join(os.homedir(), ".ssh");
+    if (fs.existsSync(sshDir)) {
+      await expect(validateAndInspectHostGitRepo(sshDir)).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+    const sysDir = process.platform === "win32" ? process.env.SystemRoot || "C:\\Windows" : "/etc";
+    if (fs.existsSync(sysDir)) {
+      await expect(validateAndInspectHostGitRepo(sysDir)).rejects.toMatchObject({
+        status: 403,
+      });
+    }
   });
 
   it("binds bare mirror offline & via upstream, syncs incrementally, and pushes verified factory/* branches safely", async () => {
@@ -212,7 +254,7 @@ describe("host-git-bridge & API routes", () => {
       "repo-mirrors",
       foundByProj!.mirror_rel_path,
     );
-    runHostGit([`--git-dir=${mirrorDir}`, "update-ref", "refs/heads/factory/m-ok", c1]);
+    await runHostGit([`--git-dir=${mirrorDir}`, "update-ref", "refs/heads/factory/m-ok", c1]);
 
     const pushRes = await pushVerifiedBranchToHostRepo({
       missionId: "m-ok",
@@ -223,7 +265,7 @@ describe("host-git-bridge & API routes", () => {
     expect(pushRes.status).toBe(200);
     expect(pushRes.data.host_pushed).toBe(true);
     expect(
-      runHostGit(["-C", hostRepo, "rev-parse", "refs/heads/factory/m-ok"]),
+      await runHostGit(["-C", hostRepo, "rev-parse", "refs/heads/factory/m-ok"]),
     ).toBe(c1);
     // Dirty working tree file remains untouched!
     expect(fs.readFileSync(path.join(hostRepo, "index.ts"), "utf-8")).toBe("// UNCOMMITTED\n");
@@ -237,7 +279,7 @@ describe("host-git-bridge & API routes", () => {
 
     // Checked-out target branch guard rejects with 409
     fs.writeFileSync(path.join(hostRepo, "index.ts"), "export const v = 1;\n", "utf-8");
-    runHostGit(["-C", hostRepo, "checkout", "factory/m-ok"]);
+    await runHostGit(["-C", hostRepo, "checkout", "factory/m-ok"]);
     await expect(
       pushVerifiedBranchToHostRepo({
         missionId: "m-ok",
@@ -245,7 +287,7 @@ describe("host-git-bridge & API routes", () => {
         branchName: "factory/m-ok",
       }),
     ).rejects.toThrow(/currently checked out/);
-    runHostGit(["-C", hostRepo, "checkout", "main"]);
+    await runHostGit(["-C", hostRepo, "checkout", "main"]);
 
     // 3. Exercise bind/route.ts, sync/route.ts, and push-branch/route.ts POST handlers
     const bindReqOk = new Request("http://localhost/api/local/git-bridge/bind", {

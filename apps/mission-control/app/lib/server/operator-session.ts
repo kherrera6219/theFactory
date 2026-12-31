@@ -2,7 +2,12 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 
 import { NextResponse } from "next/server";
 
-import { getKey, isSharedRedisConfigured, setExKey } from "./shared-state-store";
+import {
+  getKey,
+  isSharedRedisConfigured,
+  setExKey,
+  SharedStateUnavailableError,
+} from "./shared-state-store";
 
 export const OPERATOR_SESSION_COOKIE_NAME = "mission-control-operator-session";
 export const DESKTOP_AUTH_HEADER = "x-desktop-auth";
@@ -111,7 +116,7 @@ export async function isOperatorSessionRevokedAsync(
   if (!isSharedRedisConfigured()) {
     return false;
   }
-  const stored = await getKey(revokedSidSharedKey(sid));
+  const stored = await getKey(revokedSidSharedKey(sid), { failClosedInProd: true });
   if (stored === null) {
     return false;
   }
@@ -342,8 +347,15 @@ export async function getOperatorSessionFromCookieValueAsync(
   if (!session) {
     return null;
   }
-  if (await isOperatorSessionRevokedAsync(session.sid)) {
-    return null;
+  try {
+    if (await isOperatorSessionRevokedAsync(session.sid)) {
+      return null;
+    }
+  } catch (err) {
+    if (err instanceof SharedStateUnavailableError) {
+      return null;
+    }
+    throw err;
   }
   return session;
 }
@@ -353,11 +365,31 @@ export function getOperatorSessionFromRequest(request: Request): OperatorSession
   return getOperatorSessionFromCookieValue(cookies[OPERATOR_SESSION_COOKIE_NAME]);
 }
 
-export async function getOperatorSessionFromRequestAsync(
+async function resolveSessionOrUnavailable(
   request: Request,
 ): Promise<OperatorSessionPayload | null> {
   const cookies = parseCookieHeader(request.headers.get("cookie"));
-  return getOperatorSessionFromCookieValueAsync(cookies[OPERATOR_SESSION_COOKIE_NAME]);
+  const session = getOperatorSessionFromCookieValue(cookies[OPERATOR_SESSION_COOKIE_NAME]);
+  if (!session) {
+    return null;
+  }
+  if (await isOperatorSessionRevokedAsync(session.sid)) {
+    return null;
+  }
+  return session;
+}
+
+export async function getOperatorSessionFromRequestAsync(
+  request: Request,
+): Promise<OperatorSessionPayload | null> {
+  try {
+    return await resolveSessionOrUnavailable(request);
+  } catch (err) {
+    if (err instanceof SharedStateUnavailableError) {
+      return null;
+    }
+    throw err;
+  }
 }
 
 export function getDesktopAuthToken(): string {
@@ -408,8 +440,21 @@ export function requireOperatorRequestSession(request: Request): NextResponse | 
 export async function requireOperatorRequestSessionAsync(
   request: Request,
 ): Promise<NextResponse | null> {
-  if (await hasOperatorSessionAsync(request)) {
+  if (isOperatorSessionBypassed() || hasValidDesktopAuthHeader(request)) {
     return null;
+  }
+  try {
+    if ((await resolveSessionOrUnavailable(request)) !== null) {
+      return null;
+    }
+  } catch (err) {
+    if (err instanceof SharedStateUnavailableError) {
+      return NextResponse.json(
+        { detail: "Session verification is temporarily unavailable." },
+        { status: 503 },
+      );
+    }
+    throw err;
   }
   return operatorSessionUnauthorizedResponse();
 }

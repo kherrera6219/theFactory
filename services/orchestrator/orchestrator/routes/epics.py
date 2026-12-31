@@ -13,7 +13,7 @@ from .. import epic_orchestrator, storage_epics
 from ..auth import AuthContext
 from ..project_bus import ComponentCycleError, UnresolvedContractChangeError
 from ..sow_store import StaleBaseError
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, enforce_project_tenant_access
 
 router = APIRouter()
 
@@ -98,12 +98,19 @@ async def list_epics_endpoint(
     request: Request,
     project_id: str,
     limit: int = Query(default=50, ge=1, le=200),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main  # noqa: PLC0415
 
     safe_pid = _clean_id(project_id, "project_id")
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="epic",
+    )
     return await asyncio.to_thread(
         storage_epics.list_project_epics, request.app.state.settings, safe_pid, limit=limit
     )
@@ -114,7 +121,7 @@ async def create_epic_endpoint(
     request: Request,
     project_id: str,
     payload: EpicCreatePayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -122,6 +129,9 @@ async def create_epic_endpoint(
     settings = request.app.state.settings
     _require_epics_enabled(settings)
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
+    )
     try:
         return await epic_orchestrator.create_fullstack_epic(
             settings=settings,
@@ -146,13 +156,20 @@ async def get_epic_endpoint(
     request: Request,
     project_id: str,
     epic_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
     safe_pid = _clean_id(project_id, "project_id")
     safe_eid = _clean_id(epic_id, "epic_id")
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="epic",
+    )
     epic = await asyncio.to_thread(
         storage_epics.fetch_project_epic, request.app.state.settings, safe_pid, safe_eid
     )
@@ -167,7 +184,7 @@ async def approve_epic_rfc_endpoint(
     project_id: str,
     epic_id: str,
     payload: EpicRfcApprovePayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -176,13 +193,17 @@ async def approve_epic_rfc_endpoint(
     settings = request.app.state.settings
     _require_epics_enabled(settings)
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
+    )
+    actor = str(auth.operator_id or payload.approved_by or "operator").strip() or "operator"
     try:
         return await epic_orchestrator.approve_epic_rfc(
             app=request.app,
             settings=settings,
             project_id=safe_pid,
             epic_id=safe_eid,
-            approved_by=payload.approved_by,
+            approved_by=actor,
             spawn_children=payload.spawn_children,
             start_lifecycle=payload.start_lifecycle,
         )
@@ -198,7 +219,7 @@ async def review_epic_prototype_endpoint(
     project_id: str,
     epic_id: str,
     payload: EpicPrototypeReviewPayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -207,6 +228,10 @@ async def review_epic_prototype_endpoint(
     settings = request.app.state.settings
     _require_epics_enabled(settings)
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
+    )
+    actor = str(auth.operator_id or payload.reviewer or "operator").strip() or "operator"
     try:
         return await epic_orchestrator.review_epic_prototype_view(
             app=request.app,
@@ -216,7 +241,7 @@ async def review_epic_prototype_endpoint(
             view_id=payload.view_id,
             decision=payload.decision,
             comment=payload.comment,
-            reviewer=payload.reviewer,
+            reviewer=actor,
             spawn_children=payload.spawn_children,
             start_lifecycle=payload.start_lifecycle,
         )
@@ -232,7 +257,7 @@ async def amend_epic_contract_endpoint(
     project_id: str,
     epic_id: str,
     payload: EpicContractAmendPayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -241,6 +266,9 @@ async def amend_epic_contract_endpoint(
     settings = request.app.state.settings
     _require_epics_enabled(settings)
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
+    )
     try:
         return await epic_orchestrator.amend_epic_contract(
             settings=settings,
@@ -263,7 +291,7 @@ async def verify_epic_integration_endpoint(
     request: Request,
     project_id: str,
     epic_id: str,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -272,6 +300,9 @@ async def verify_epic_integration_endpoint(
     settings = request.app.state.settings
     _require_epics_enabled(settings)
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
+    )
     try:
         return await epic_orchestrator.verify_epic_integration(
             app=request.app,

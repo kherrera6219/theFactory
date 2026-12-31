@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import os
 import re
 import uuid
@@ -19,16 +20,106 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from .. import storage_nightshift, storage_projects
+from ..audit_events import record_audit_event
 from ..auth import AuthContext
 from ..models import MissionCreate, MissionType, OutputMode
 from ..nightshift_scheduler import execute_project_nightshift_run
 from ..review_policy import _review_approval_digest
 from ..tools_types import wrap_untrusted_content
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+from ._deps import (
+    INTERNAL_AUTH_DEP,
+    MUTATION_AUTH_DEP,
+    enforce_project_tenant_access,
+    is_tenant_scoped_caller,
+    resolve_project_tenant_id,
+)
 from .missions_crud import create_mission
 
+LOGGER = logging.getLogger(__name__)
 router = APIRouter()
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_STRICT_ENVS = frozenset({"production", "prod", "staging"})
+
+
+def _actor_label(auth: AuthContext, fallback: str = "cto-operator") -> str:
+    return str(getattr(auth, "operator_id", None) or fallback).strip() or "cto-operator"
+
+
+async def _emit_nightshift_audit(
+    app: Any,
+    *,
+    event_type: str,
+    project_id: str,
+    actor: str,
+    mission_id: str | None = None,
+    mission: Any = None,
+    status: str = "SUCCESS",
+    summary: dict[str, Any] | None = None,
+) -> None:
+    payload_summary = {"project_id": project_id, "actor": actor, **(summary or {})}
+    LOGGER.info(
+        "nightshift_audit event=%s project_id=%s actor=%s status=%s mission_id=%s",
+        event_type,
+        project_id,
+        actor,
+        status,
+        mission_id or "",
+    )
+    target_mid = mission_id or (getattr(mission, "mission_id", None) if mission is not None else None)
+    if not target_mid:
+        return
+    try:
+        await record_audit_event(
+            app,
+            mission_id=str(target_mid),
+            mission=mission,
+            agent_id="AGENT-02-CEO",
+            service_name="orchestrator",
+            event_type=event_type,
+            status=status,
+            object_type="nightshift",
+            object_id=project_id,
+            payload_summary=payload_summary,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning(
+            "nightshift_audit_write_failed event=%s project_id=%s err=%s",
+            event_type,
+            project_id,
+            exc,
+        )
+
+
+def _filter_inbox_for_tenant(
+    settings: Any,
+    auth: AuthContext,
+    proposals: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """Filter inbox proposals and build tenant-scoped digest counts when isolation is active."""
+    if not is_tenant_scoped_caller(settings, auth):
+        return proposals, None
+    if not auth.tenant_id:
+        raise HTTPException(status_code=403, detail="cross-tenant nightshift inbox access denied")
+    tenant_cache: dict[str, str | None] = {}
+    visible: list[dict[str, Any]] = []
+    for item in proposals:
+        item_pid = str(item.get("project_id") or "").strip()
+        if item_pid not in tenant_cache:
+            tenant_cache[item_pid] = resolve_project_tenant_id(settings, item_pid)
+        if tenant_cache[item_pid] == auth.tenant_id:
+            visible.append(item)
+    pending = [p for p in visible if p.get("state") == "pending_cto"]
+    high_crit = [p for p in pending if str(p.get("severity") or "").lower() in {"critical", "high"}]
+    approved = [p for p in visible if p.get("state") == "approved_mission_launched"]
+    scoped_digest: dict[str, Any] = {
+        "tenant_scoped": True,
+        "tenant_id": auth.tenant_id,
+        "scheduler_enabled": bool(getattr(settings, "nightshift_scheduler_enabled", False)),
+        "pending_proposals_count": len(pending),
+        "high_critical_pending_count": len(high_crit),
+        "approved_missions_count": len(approved),
+    }
+    return visible, scoped_digest
 
 
 def _clean_id(value: str, label: str) -> str:
@@ -127,6 +218,13 @@ async def get_project_nightshift_policy(
 
     pid = _clean_id(project_id, "project_id")
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        _,
+        pid,
+        resource_label="nightshift_policy",
+    )
     return await asyncio.to_thread(
         storage_nightshift.get_nightshift_policy, request.app.state.settings, pid
     )
@@ -146,6 +244,13 @@ async def put_project_nightshift_policy(
     pid = _clean_id(project_id, "project_id")
     await _main._ensure_db_ready(request.app)
     settings = request.app.state.settings
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        _,
+        pid,
+        resource_label="nightshift_policy",
+    )
     verified = payload.manual_path_verified
     if verified is None:
         versions = await asyncio.to_thread(
@@ -153,7 +258,7 @@ async def put_project_nightshift_policy(
         )
         verified = len(versions) > 0
     try:
-        return await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             storage_nightshift.upsert_nightshift_policy,
             settings,
             project_id=pid,
@@ -171,6 +276,22 @@ async def put_project_nightshift_policy(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    event_type = "nightshift.emergency_stop" if payload.emergency_stopped else "nightshift.policy_updated"
+    await _emit_nightshift_audit(
+        request.app,
+        event_type=event_type,
+        project_id=pid,
+        actor=_actor_label(_),
+        mission_id=f"system-nightshift-policy-{pid}",
+        summary={
+            "enabled": payload.enabled,
+            "emergency_stopped": payload.emergency_stopped,
+            "nightly_cap_usd": payload.nightly_cap_usd,
+            "weekly_cap_usd": payload.weekly_cap_usd,
+            "routing_mode": payload.routing_mode,
+        },
+    )
+    return updated
 
 
 @router.post("/internal/projects/{project_id}/nightshift/trigger-dry-run")
@@ -184,11 +305,30 @@ async def trigger_project_nightshift_dry_run(
 
     pid = _clean_id(project_id, "project_id")
     await _main._ensure_db_ready(request.app)
-    return await execute_project_nightshift_run(
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        _,
+        pid,
+        resource_label="nightshift",
+    )
+    result = await execute_project_nightshift_run(
         request.app,
         project_id=pid,
         ignore_active_missions=True,
     )
+    raw_run = result.get("run") if isinstance(result, dict) else None
+    run_info: dict[str, Any] = raw_run if isinstance(raw_run, dict) else {}
+    await _emit_nightshift_audit(
+        request.app,
+        event_type="nightshift.dry_run",
+        project_id=pid,
+        actor=_actor_label(_),
+        mission_id=str(run_info.get("system_mission_id") or "") or None,
+        status="SUCCESS" if result.get("executed") else "SKIPPED",
+        summary={"reason": result.get("reason"), "executed": bool(result.get("executed"))},
+    )
+    return result
 
 
 @router.get("/internal/nightshift/inbox")
@@ -203,24 +343,34 @@ async def get_nightshift_inbox(
     import orchestrator.main as _main
 
     await _main._ensure_db_ready(request.app)
+    settings = request.app.state.settings
     clean_pid = _clean_id(project_id, "project_id") if project_id else None
-    proposals, digest = await asyncio.gather(
-        asyncio.to_thread(
-            storage_nightshift.list_nightshift_proposals,
-            request.app.state.settings,
-            project_id=clean_pid,
-            state=state,
-            limit=limit,
-        ),
-        asyncio.to_thread(
-            storage_nightshift.get_nightshift_global_digest,
-            request.app.state.settings,
-        ),
+    if clean_pid:
+        await asyncio.to_thread(
+            enforce_project_tenant_access,
+            settings,
+            _,
+            clean_pid,
+            resource_label="nightshift_inbox",
+        )
+    proposals = await asyncio.to_thread(
+        storage_nightshift.list_nightshift_proposals,
+        settings,
+        project_id=clean_pid,
+        state=state,
+        limit=limit,
     )
+    visible_proposals, scoped_digest = await asyncio.to_thread(
+        _filter_inbox_for_tenant, settings, _, proposals
+    )
+    if scoped_digest is None:
+        digest = await asyncio.to_thread(storage_nightshift.get_nightshift_global_digest, settings)
+    else:
+        digest = scoped_digest
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "digest": digest,
-        "proposals": proposals,
+        "proposals": visible_proposals,
     }
 
 
@@ -232,7 +382,12 @@ def _mission_type_for_proposal(kind: str) -> tuple[MissionType, OutputMode]:
     return MissionType.debug_repair, OutputMode.apply_patch
 
 
-def _compute_approval_hmac(proposal: dict[str, Any], decided_by: str) -> str:
+def _compute_approval_hmac(
+    proposal: dict[str, Any],
+    decided_by: str,
+    *,
+    settings: Any = None,
+) -> str:
     payload_digest = _review_approval_digest(
         {
             "proposal_id": proposal["proposal_id"],
@@ -244,7 +399,20 @@ def _compute_approval_hmac(proposal: dict[str, Any], decided_by: str) -> str:
     )
     secret = os.getenv("APPROVAL_HMAC_SECRET", "").strip()
     if not secret:
-        return payload_digest
+        env = str(
+            getattr(settings, "environment", None) or os.getenv("ENVIRONMENT", "development")
+        ).strip().lower()
+        if env in _STRICT_ENVS:
+            raise HTTPException(
+                status_code=503,
+                detail="APPROVAL_HMAC_SECRET must be configured in non-development environments",
+            )
+        LOGGER.warning(
+            "APPROVAL_HMAC_SECRET unset in %s; emitting explicit unsigned dev digest for proposal %s",
+            env,
+            proposal.get("proposal_id"),
+        )
+        return f"unsigned-dev-sha256:{payload_digest}"
     return hmac.new(secret.encode("utf-8"), payload_digest.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -266,17 +434,38 @@ async def approve_nightshift_proposal(
     )
     if proposal is None:
         raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        _auth,
+        str(proposal["project_id"]),
+        resource_label="nightshift_proposal",
+    )
     if proposal["state"] == "approved_mission_launched":
         raise HTTPException(
             status_code=409,
             detail=f"Proposal already launched mission {proposal.get('spawned_mission_id')}",
         )
 
+    actor = _actor_label(_auth, payload.decided_by)
+    # Verify HMAC configuration BEFORE spawning a mission so strict envs fail closed cleanly.
+    sig = _compute_approval_hmac(proposal, actor, settings=settings)
+
     m_type, out_mode = _mission_type_for_proposal(proposal["proposal_kind"])
     cap_usd = (
         float(payload.spend_cap_usd)
         if payload.spend_cap_usd is not None
         else max(0.25, float(proposal["estimated_fix_cost_usd"] or 0.50) * 1.5)
+    )
+    wrapped_title = wrap_untrusted_content(
+        str(proposal.get("title") or "")[:300],
+        source=f"nightshift_proposal:{proposal['proposal_id']}",
+        kind="proposal_title",
+    )
+    wrapped_summary = wrap_untrusted_content(
+        str(proposal.get("summary") or "")[:2000],
+        source=f"nightshift_proposal:{proposal['proposal_id']}",
+        kind="proposal_summary",
     )
     wrapped_patch = (
         wrap_untrusted_content(
@@ -288,11 +477,16 @@ async def approve_nightshift_proposal(
         else ""
     )
     prompt_lines = [
-        f"Remediate CTO-approved Night Shift proposal {proposal['proposal_id']}: {proposal['title']}",
-        f"Summary: {proposal['summary']}",
+        f"Remediate CTO-approved Night Shift proposal {proposal['proposal_id']}:\n{wrapped_title}",
+        f"Summary:\n{wrapped_summary}",
     ]
     if payload.operator_note:
-        prompt_lines.append(f"CTO direction: {payload.operator_note}")
+        wrapped_note = wrap_untrusted_content(
+            str(payload.operator_note)[:1000],
+            source=f"nightshift_operator_note:{proposal['proposal_id']}",
+            kind="operator_note",
+        )
+        prompt_lines.append(f"CTO direction:\n{wrapped_note}")
     if wrapped_patch:
         prompt_lines.append(f"Verified disposable trial diff context:\n{wrapped_patch}")
 
@@ -309,19 +503,31 @@ async def approve_nightshift_proposal(
             "nightshift_base_commit": proposal.get("base_git_commit"),
             "spend_cap_usd": round(cap_usd, 4),
             "spend_cap_policy": "pause",
+            **({"tenant_id": _auth.tenant_id} if _auth.tenant_id else {}),
         },
     )
     created_mission = await create_mission(request, mission_req, _auth=_auth)
-    sig = _compute_approval_hmac(proposal, payload.decided_by)
     updated = await asyncio.to_thread(
         storage_nightshift.update_nightshift_proposal_decision,
         settings,
         proposal_id=pid_clean,
         state="approved_mission_launched",
-        decided_by=payload.decided_by,
+        decided_by=actor,
         spawned_mission_id=created_mission.mission_id,
         approval_hmac=sig,
         suppress_fingerprint=False,
+    )
+    await _emit_nightshift_audit(
+        request.app,
+        event_type="nightshift.proposal_approved",
+        project_id=str(proposal["project_id"]),
+        actor=actor,
+        mission=created_mission,
+        summary={
+            "proposal_id": pid_clean,
+            "spawned_mission_id": created_mission.mission_id,
+            "approval_hmac_signed": not sig.startswith("unsigned-dev-sha256:"),
+        },
     )
     return {
         "proposal": updated,
@@ -342,16 +548,42 @@ async def dismiss_nightshift_proposal(
 
     pid_clean = _clean_id(proposal_id, "proposal_id")
     await _main._ensure_db_ready(request.app)
+    settings = request.app.state.settings
+    existing = await asyncio.to_thread(
+        storage_nightshift.get_nightshift_proposal, settings, pid_clean
+    )
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        _,
+        str(existing["project_id"]),
+        resource_label="nightshift_proposal",
+    )
+    actor = _actor_label(_, payload.decided_by)
     updated = await asyncio.to_thread(
         storage_nightshift.update_nightshift_proposal_decision,
-        request.app.state.settings,
+        settings,
         proposal_id=pid_clean,
         state=payload.action,
-        decided_by=payload.decided_by,
+        decided_by=actor,
         suppress_fingerprint=(
             payload.action == "dismissed" and payload.suppress_future_duplicates
         ),
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+    await _emit_nightshift_audit(
+        request.app,
+        event_type=f"nightshift.proposal_{payload.action}",
+        project_id=str(existing["project_id"]),
+        actor=actor,
+        mission_id=f"system-nightshift-proposal-{pid_clean}",
+        summary={
+            "proposal_id": pid_clean,
+            "action": payload.action,
+            "suppress_future_duplicates": bool(payload.suppress_future_duplicates),
+        },
+    )
     return {"proposal": updated}

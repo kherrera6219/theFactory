@@ -18,7 +18,7 @@ from ..workspace import (
     WorkspaceSecurityError,
     workspace_from_mission_metadata,
 )
-from ._deps import INTERNAL_AUTH_DEP
+from ._deps import INTERNAL_AUTH_DEP, enforce_project_tenant_access, enforce_tenant_access
 
 router = APIRouter(tags=["deepwiki"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -120,6 +120,24 @@ async def get_workspace_deepwiki(
     safe_ws = _validate_id(workspace_id, "workspace_id")
     try:
         ws = await asyncio.to_thread(MissionWorkspace.open, safe_ws, settings=settings)
+        ws_meta = ws.metadata if isinstance(ws.metadata, dict) else {}
+        ws_pid = str(ws_meta.get("project_id") or "").strip()
+        if ws_pid:
+            await asyncio.to_thread(
+                enforce_project_tenant_access,
+                settings,
+                _auth,
+                ws_pid,
+                record_tenant=ws_meta.get("tenant_id"),
+                resource_label="workspace",
+            )
+        else:
+            enforce_tenant_access(
+                settings,
+                _auth,
+                ws_meta.get("tenant_id"),
+                resource_label="workspace",
+            )
         return await asyncio.to_thread(
             build_workspace_deepwiki,
             ws,
@@ -190,6 +208,13 @@ async def get_project_deepwiki(
     settings = _resolve_settings(request)
     safe_pid = _validate_id(project_id, "project_id")
     safe_vid = _validate_id(version_id, "version_id") if version_id else None
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        _auth,
+        safe_pid,
+        resource_label="project",
+    )
     try:
         ws, pinned_commit = await asyncio.to_thread(
             _resolve_project_workspace, settings, safe_pid, safe_vid

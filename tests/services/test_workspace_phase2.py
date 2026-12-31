@@ -313,9 +313,10 @@ def test_orchestrator_and_gateway_workspace_routes(
 
     auth_ctx = orchestrator_auth.AuthContext(
         api_key="test-internal-key",
-        roles={"internal", "read"},
+        roles={"internal", "mutate", "read"},
     )
     app.dependency_overrides[orchestrator_main.INTERNAL_AUTH] = lambda: auth_ctx
+    app.dependency_overrides[orchestrator_main.MUTATION_AUTH] = lambda: auth_ctx
 
     mission_store: dict[str, MissionRecord] = {}
 

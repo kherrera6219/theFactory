@@ -253,10 +253,19 @@ def _resolve_runner_hardening(requested_runtime: str | None = None) -> tuple[str
     return server_runtime or validated_req, seccomp_profile
 
 
+_STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+
+
+def _is_strict_environment() -> bool:
+    return os.getenv("ENVIRONMENT", "development").strip().lower() in _STRICT_ENVIRONMENTS
+
+
 def _expected_key() -> str:
+    dedicated = os.getenv("SANDBOX_RUNNER_API_KEY", "").strip()
     key = (
-        os.getenv("SANDBOX_RUNNER_API_KEY", "").strip()
-        or os.getenv("INTERNAL_SERVICE_API_KEY", "").strip()
+        dedicated
+        if _is_strict_environment()
+        else (dedicated or os.getenv("INTERNAL_SERVICE_API_KEY", "").strip())
     )
     if not key or key.lower().startswith("change_me"):
         return ""

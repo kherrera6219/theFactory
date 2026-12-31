@@ -70,9 +70,24 @@ services:
       AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:?OBJECT_STORAGE_ACCESS_KEY must be set explicitly in production; the base compose default is not allowed}
       AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:?OBJECT_STORAGE_SECRET_KEY must be set explicitly in production; the base compose default is not allowed}
 
+  sandbox-runner:
+    environment:
+      ENVIRONMENT: production
+      # Dedicated runner key required in production — never fall back to INTERNAL_SERVICE_API_KEY.
+      SANDBOX_RUNNER_API_KEY: ${SANDBOX_RUNNER_API_KEY:?SANDBOX_RUNNER_API_KEY must be set explicitly in production}
+      INTERNAL_SERVICE_API_KEY: ""
+
+  dependency-provisioner:
+    environment:
+      ENVIRONMENT: production
+      # Dedicated provisioner key required in production — isolated from INTERNAL_SERVICE_API_KEY.
+      DEPENDENCY_PROVISIONER_API_KEY: ${DEPENDENCY_PROVISIONER_API_KEY:?DEPENDENCY_PROVISIONER_API_KEY must be set explicitly in production}
+
   api-gateway:
     environment:
       ENVIRONMENT: production
+      # No default fallback in production — mission vault keys must be encrypted at rest in Redis.
+      MISSION_VAULT_ENCRYPTION_KEY: ${MISSION_VAULT_ENCRYPTION_KEY:?MISSION_VAULT_ENCRYPTION_KEY must be set explicitly in production}
       # No default fallback in production — the base compose file's
       # localhost:3100 dev default must never be used as a production CORS
       # origin. Set to the real Mission Control origin(s), comma-separated.
@@ -129,6 +144,10 @@ services:
       # if this is left as "shared" while ENVIRONMENT=production.
       AGENT_SERVICE_KEY_MODE: strict
       TENANT_ISOLATION_ENABLED: "${TENANT_ISOLATION_ENABLED:-true}"
+      # --- dedicated internal keys & vault encryption (fail closed in prod) ---
+      MISSION_VAULT_ENCRYPTION_KEY: ${MISSION_VAULT_ENCRYPTION_KEY:?MISSION_VAULT_ENCRYPTION_KEY must be set explicitly in production}
+      SANDBOX_RUNNER_API_KEY: ${SANDBOX_RUNNER_API_KEY:?SANDBOX_RUNNER_API_KEY must be set explicitly in production}
+      DEPENDENCY_PROVISIONER_API_KEY: ${DEPENDENCY_PROVISIONER_API_KEY:?DEPENDENCY_PROVISIONER_API_KEY must be set explicitly in production}
       # --- internal mTLS ---
       INTERNAL_MTLS_ENABLED: "${INTERNAL_MTLS_ENABLED:-true}"
       INTERNAL_MTLS_CA_CERT: /run/internal-certs/ca.crt

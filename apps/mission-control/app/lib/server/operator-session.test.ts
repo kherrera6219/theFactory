@@ -26,7 +26,7 @@ import {
   shouldRotateOperatorSession,
   verifyOperatorAdminKey,
 } from "./operator-session";
-import { clearLocalSharedStateForTest } from "./shared-state-store";
+import { clearLocalSharedStateForTest, SharedStateUnavailableError } from "./shared-state-store";
 
 describe("operator session helpers", () => {
   const originalNodeEnv = process.env.NODE_ENV;
@@ -303,5 +303,31 @@ describe("operator session helpers", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("fails closed in production when Redis is unreachable during revocation checks", async () => {
+    const net = await import("node:net");
+    const probe = net.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const closedPort = (probe.address() as import("node:net").AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+    process.env.MISSION_CONTROL_REDIS_URL = `redis://127.0.0.1:${closedPort}`;
+    process.env.MISSION_CONTROL_SESSION_SECRET = "prod-revoke-secret";
+    process.env.MISSION_CONTROL_SESSION_TTL_SECONDS = "3600";
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+
+    const token = createOperatorSessionToken(Date.now(), "operator");
+    const session = getOperatorSessionFromCookieValue(token)!;
+    const req = new Request("http://localhost/api/gateway/v1/missions", {
+      headers: { cookie: `${OPERATOR_SESSION_COOKIE_NAME}=${token}` },
+    });
+
+    await expect(isOperatorSessionRevokedAsync(session.sid)).rejects.toBeInstanceOf(
+      SharedStateUnavailableError,
+    );
+    expect(await getOperatorSessionFromCookieValueAsync(token)).toBeNull();
+    expect(await hasOperatorSessionAsync(req)).toBe(false);
+    expect((await requireOperatorRequestSessionAsync(req))?.status).toBe(503);
   });
 });

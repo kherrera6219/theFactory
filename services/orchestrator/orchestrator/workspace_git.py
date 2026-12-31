@@ -154,6 +154,9 @@ def validate_workspace_rel_path(rel_path: str) -> str:
     if (
         cleaned == ".git"
         or cleaned.startswith(".git/")
+        or cleaned == WORKSPACE_INTERNAL_DIR
+        or cleaned.startswith(f"{WORKSPACE_INTERNAL_DIR}/")
+        or WORKSPACE_INTERNAL_DIR in parts
         or cleaned == WORKSPACE_META_FILENAME
     ):
         raise WorkspaceSecurityError(f"Reserved metadata path is forbidden: {raw!r}")

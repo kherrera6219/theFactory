@@ -3,7 +3,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { deleteKey, getKey, setExKey } from "../../../lib/server/shared-state-store";
-import { folderExists, resolveMissionOutputFolder } from "./output-folders";
+import { resolveMissionOutputFolder, resolveRealOutputDirectory } from "./output-folders";
 
 export const PREVIEW_TTL_MS = 15 * 60 * 1000;
 export const MAX_ACTIVE_PREVIEW_SESSIONS = 4;
@@ -56,8 +56,10 @@ export function reapExpiredPreviewSessions(now = Date.now()): void {
 }
 
 export function inspectMissionPreviewTarget(missionId: string): PreviewTargetInfo {
-  const { targetPath } = resolveMissionOutputFolder(missionId);
-  if (!folderExists(targetPath)) {
+  const folder = resolveMissionOutputFolder(missionId);
+  const { targetPath } = folder;
+  const realTargetPath = resolveRealOutputDirectory(folder);
+  if (!realTargetPath) {
     return {
       available: false,
       mode: "non_ui",
@@ -69,31 +71,39 @@ export function inspectMissionPreviewTarget(missionId: string): PreviewTargetInf
     };
   }
 
-  const distDir = path.join(targetPath, "dist");
+  const distDir = path.join(realTargetPath, "dist");
   const distIndex = path.join(distDir, "index.html");
   if (existsSync(distIndex)) {
-    return {
-      available: true,
-      mode: "web",
-      targetPath,
-      serveRoot: distDir,
-      entryFile: "index.html",
-      hasDistBuild: true,
-      needsBuildHint: false,
-    };
+    try {
+      const realDistDir = realpathSync(distDir);
+      const distRel = path.relative(realTargetPath, realDistDir);
+      if (distRel && !distRel.startsWith("..") && !path.isAbsolute(distRel)) {
+        return {
+          available: true,
+          mode: "web",
+          targetPath: realTargetPath,
+          serveRoot: realDistDir,
+          entryFile: "index.html",
+          hasDistBuild: true,
+          needsBuildHint: false,
+        };
+      }
+    } catch {
+      // Fall through if dist cannot be resolved safely.
+    }
   }
 
-  const rootIndex = path.join(targetPath, "index.html");
+  const rootIndex = path.join(realTargetPath, "index.html");
   let needsBuildHint = false;
   if (existsSync(rootIndex)) {
-    const hasSrcDir = existsSync(path.join(targetPath, "src"));
-    const hasPackageJson = existsSync(path.join(targetPath, "package.json"));
+    const hasSrcDir = existsSync(path.join(realTargetPath, "src"));
+    const hasPackageJson = existsSync(path.join(realTargetPath, "package.json"));
     needsBuildHint = hasSrcDir && hasPackageJson;
     return {
       available: true,
       mode: "web",
-      targetPath,
-      serveRoot: targetPath,
+      targetPath: realTargetPath,
+      serveRoot: realTargetPath,
       entryFile: "index.html",
       hasDistBuild: false,
       needsBuildHint,
@@ -101,7 +111,7 @@ export function inspectMissionPreviewTarget(missionId: string): PreviewTargetInf
   }
 
   try {
-    const entries = readdirSync(targetPath, { withFileTypes: true });
+    const entries = readdirSync(realTargetPath, { withFileTypes: true });
     const htmlEntry = entries.find(
       (entry) => entry.isFile() && /\.(?:html|htm)$/i.test(entry.name),
     );
@@ -109,8 +119,8 @@ export function inspectMissionPreviewTarget(missionId: string): PreviewTargetInf
       return {
         available: true,
         mode: "web",
-        targetPath,
-        serveRoot: targetPath,
+        targetPath: realTargetPath,
+        serveRoot: realTargetPath,
         entryFile: htmlEntry.name,
         hasDistBuild: false,
         needsBuildHint: false,
@@ -123,8 +133,8 @@ export function inspectMissionPreviewTarget(missionId: string): PreviewTargetInf
   return {
     available: true,
     mode: "non_ui",
-    targetPath,
-    serveRoot: targetPath,
+    targetPath: realTargetPath,
+    serveRoot: realTargetPath,
     entryFile: null,
     hasDistBuild: false,
     needsBuildHint: false,

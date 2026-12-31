@@ -17,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from shared_runtime.agent_keys import PLACEHOLDER_SERVICE_API_KEYS, validate_key_strength  # noqa: E402
+from shared_runtime.agent_keys import (  # noqa: E402
+    PLACEHOLDER_SERVICE_API_KEYS,
+    validate_key_strength,
+)
 
 SECRET_KEY_RE = re.compile(r"(KEY|SECRET|PASSWORD|TOKEN)", re.IGNORECASE)
 NON_SECRET_SUFFIX_RE = re.compile(r"(?:_AT|_MODE|_SOURCE|_PATH|_FILE|_DIR|_ENABLED|_COUNT|_LIMIT|_TIMEOUT|_TTL|_SECONDS|_DAYS|_HEADER|_ALG|_ALGORITHM|_ALGORITHMS)$", re.IGNORECASE)

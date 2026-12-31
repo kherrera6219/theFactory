@@ -54,7 +54,9 @@ from shared_runtime.structured_logging import (
 )
 
 from .auth_helpers import caller_identity_headers as _caller_identity_headers  # noqa: F401
-from .auth_helpers import claim_includes_required_role as _claim_includes_required_role  # noqa: F401
+from .auth_helpers import (
+    claim_includes_required_role as _claim_includes_required_role,  # noqa: F401
+)
 from .auth_helpers import classify_auth_failure_reason as _classify_auth_failure_reason
 from .auth_helpers import configured_cors_origins as _configured_cors_origins
 from .auth_helpers import decode_oidc_token as _decode_oidc_token  # noqa: F401
@@ -66,20 +68,30 @@ from .auth_helpers import match_gateway_api_key as _match_gateway_api_key  # noq
 from .auth_helpers import operator_header_from_auth as _operator_header_from_auth  # noqa: F401
 from .auth_helpers import require_admin_access as _require_admin_access  # noqa: F401
 from .auth_helpers import require_api_key_role as _require_api_key_role  # noqa: F401
-from .auth_helpers import require_compliance_read_access as _require_compliance_read_access  # noqa: F401
-from .auth_helpers import require_internal_service_api_key as _require_internal_service_api_key  # noqa: F401
+from .auth_helpers import (
+    require_compliance_read_access as _require_compliance_read_access,  # noqa: F401
+)
+from .auth_helpers import (
+    require_internal_service_api_key as _require_internal_service_api_key,  # noqa: F401
+)
 from .auth_helpers import require_mutation_access as _require_mutation_access  # noqa: F401
 from .auth_helpers import require_operator_access as _require_operator_access  # noqa: F401
 from .auth_helpers import require_reader_access as _require_reader_access  # noqa: F401
-from .auth_helpers import resolve_mutation_forward_headers as _resolve_mutation_forward_headers  # noqa: F401
+from .auth_helpers import (
+    resolve_mutation_forward_headers as _resolve_mutation_forward_headers,  # noqa: F401
+)
 from .auth_helpers import route_prefix as _route_prefix
 from .auth_helpers import tokens_from_claim_value as _tokens_from_claim_value  # noqa: F401
 from .auth_helpers import validate_startup_auth_config as _validate_startup_auth_config
 from .idempotency import install_idempotency_middleware
 from .llm_preview_helpers import _GEMINI_3_MODEL_PATTERN  # noqa: F401
-from .llm_preview_helpers import anthropic_builder_preview as _anthropic_builder_preview  # noqa: F401
+from .llm_preview_helpers import (
+    anthropic_builder_preview as _anthropic_builder_preview,  # noqa: F401
+)
 from .llm_preview_helpers import build_builder_prompt as _build_builder_prompt  # noqa: F401
-from .llm_preview_helpers import build_offline_builder_preview as _build_offline_builder_preview  # noqa: F401
+from .llm_preview_helpers import (
+    build_offline_builder_preview as _build_offline_builder_preview,  # noqa: F401
+)
 from .llm_preview_helpers import collect_distinct_lines as _collect_distinct_lines  # noqa: F401
 from .llm_preview_helpers import dispatch_llm_preview as _dispatch_llm_preview  # noqa: F401
 from .llm_preview_helpers import extract_anthropic_text as _extract_anthropic_text  # noqa: F401
@@ -89,7 +101,9 @@ from .llm_preview_helpers import gemini_builder_preview as _gemini_builder_previ
 from .llm_preview_helpers import is_gemini_3_model as _is_gemini_3_model  # noqa: F401
 from .llm_preview_helpers import normalize_builder_text as _normalize_builder_text  # noqa: F401
 from .llm_preview_helpers import openai_builder_preview as _openai_builder_preview  # noqa: F401
-from .llm_preview_helpers import resolve_preview_model_route as _resolve_preview_model_route  # noqa: F401
+from .llm_preview_helpers import (
+    resolve_preview_model_route as _resolve_preview_model_route,  # noqa: F401
+)
 from .llm_preview_helpers import to_gemini_thinking_level as _to_gemini_thinking_level  # noqa: F401
 from .metrics import (  # noqa: F401
     AUTH_FAILURES_TOTAL,
@@ -102,7 +116,9 @@ from .metrics import (  # noqa: F401
 )
 from .metrics import get_or_create_counter as _counter  # noqa: F401
 from .metrics import get_or_create_histogram as _histogram  # noqa: F401
-from .metrics import registered_prometheus_collector as _registered_prometheus_collector  # noqa: F401
+from .metrics import (
+    registered_prometheus_collector as _registered_prometheus_collector,  # noqa: F401
+)
 from .middleware import (  # noqa: F401
     INTERNAL_MTLS_CA_CERT,
     INTERNAL_MTLS_CLIENT_CERT,
@@ -113,8 +129,12 @@ from .middleware import (  # noqa: F401
     build_mtls_ssl_context,
     validate_strict_oidc_claims,
 )
-from .mission_helpers import active_lifecycle_engine_name as _active_lifecycle_engine_name  # noqa: F401
-from .mission_helpers import apply_mission_classification as _apply_mission_classification  # noqa: F401
+from .mission_helpers import (
+    active_lifecycle_engine_name as _active_lifecycle_engine_name,  # noqa: F401
+)
+from .mission_helpers import (
+    apply_mission_classification as _apply_mission_classification,  # noqa: F401
+)
 from .mission_helpers import build_envelope as _build_envelope  # noqa: F401
 from .mission_helpers import derive_caller_scope as _derive_caller_scope  # noqa: F401
 from .mission_helpers import emit_intake_telemetry as _emit_intake_telemetry  # noqa: F401
@@ -129,13 +149,19 @@ from .mission_helpers import normalize_language as _normalize_language  # noqa: 
 from .mission_helpers import normalize_mission_metadata as _normalize_mission_metadata  # noqa: F401
 from .mission_helpers import normalize_project_id as _normalize_project_id  # noqa: F401
 from .mission_helpers import parse_date_time_value as _parse_date_time  # noqa: F401
-from .mission_helpers import prepare_initial_mission_payload as _prepare_initial_mission_payload  # noqa: F401
-from .mission_helpers import reconcile_idempotent_mission as _reconcile_idempotent_mission  # noqa: F401
+from .mission_helpers import (
+    prepare_initial_mission_payload as _prepare_initial_mission_payload,  # noqa: F401
+)
+from .mission_helpers import (
+    reconcile_idempotent_mission as _reconcile_idempotent_mission,  # noqa: F401
+)
 from .mission_helpers import request_hash as _request_hash  # noqa: F401
 from .mission_helpers import resolve_pod_manager_agent as _resolve_pod_manager_agent  # noqa: F401
 from .mission_helpers import resolve_project_id as _resolve_project_id  # noqa: F401
 from .mission_helpers import save_idempotency_record as _save_idempotency_record  # noqa: F401
-from .mission_helpers import should_block_prompt_input_scan as _should_block_prompt_input_scan  # noqa: F401
+from .mission_helpers import (
+    should_block_prompt_input_scan as _should_block_prompt_input_scan,  # noqa: F401
+)
 from .mission_helpers import validate_gateway_envelope as _validate_envelope  # noqa: F401
 from .openapi import OPENAPI_TAGS as _OPENAPI_TAGS
 from .openapi import PUBLIC_PATHS as _PUBLIC_PATHS  # noqa: F401
@@ -147,16 +173,24 @@ from .proxy_helpers import (  # noqa: F401
     _STRUCTURED_ERROR_KEYS,
     InMemorySlidingWindowLimiter,
 )
-from .proxy_helpers import call_proxy_get_with_identity as _call_proxy_get_with_identity  # noqa: F401
-from .proxy_helpers import call_proxy_patch_with_identity as _call_proxy_patch_with_identity  # noqa: F401
-from .proxy_helpers import call_proxy_post_with_identity as _call_proxy_post_with_identity  # noqa: F401
+from .proxy_helpers import (
+    call_proxy_get_with_identity as _call_proxy_get_with_identity,  # noqa: F401
+)
+from .proxy_helpers import (
+    call_proxy_patch_with_identity as _call_proxy_patch_with_identity,  # noqa: F401
+)
+from .proxy_helpers import (
+    call_proxy_post_with_identity as _call_proxy_post_with_identity,  # noqa: F401
+)
 from .proxy_helpers import check_rate_limit as _check_rate_limit
 from .proxy_helpers import client_identifier as _client_identifier
 from .proxy_helpers import create_internal_client as _create_internal_client  # noqa: F401
 from .proxy_helpers import create_shared_http_client as _create_shared_http_client
 from .proxy_helpers import dependency_status as _dependency_status  # noqa: F401
 from .proxy_helpers import extract_upstream_detail as _extract_upstream_detail  # noqa: F401
-from .proxy_helpers import is_internal_object_store_url as _is_internal_object_store_url  # noqa: F401
+from .proxy_helpers import (
+    is_internal_object_store_url as _is_internal_object_store_url,  # noqa: F401
+)
 from .proxy_helpers import proxy_delete_internal as _proxy_delete_internal  # noqa: F401
 from .proxy_helpers import proxy_get_internal as _proxy_get_internal  # noqa: F401
 from .proxy_helpers import proxy_patch_internal as _proxy_patch_internal  # noqa: F401

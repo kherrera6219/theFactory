@@ -25,6 +25,29 @@ VAULT_METADATA_KEY = "vault"
 VAULT_TTL_SECONDS = 72 * 3600
 _ENVELOPE_PREFIX = "enc:v1:"
 _AES_NONCE_BYTES = 12
+_STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+
+
+def _is_strict_environment() -> bool:
+    """Return True when ``ENVIRONMENT`` indicates production or staging."""
+    return os.getenv("ENVIRONMENT", "development").strip().lower() in _STRICT_ENVIRONMENTS
+
+
+def _require_vault_key(*, strict_env: bool) -> bytes | None:
+    """Resolve the AES-256 vault key; fail closed in production/staging if unset."""
+    key = _resolve_encryption_key()
+    if key is None and strict_env:
+        raise RuntimeError(
+            "MISSION_VAULT_ENCRYPTION_KEY must be set in production/staging environments"
+        )
+    return key
+
+
+def _decode_raw_vault(mission_id: str, raw_str: str, key: bytes | None) -> dict[str, str]:
+    if raw_str.startswith(_ENVELOPE_PREFIX):
+        return _decrypt_vault_payload(mission_id, raw_str, key)
+    parsed = json.loads(raw_str)
+    return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
 
 
 def _resolve_encryption_key() -> bytes | None:
@@ -122,13 +145,14 @@ async def store_vault(redis_client: Any, mission_id: str, vault: dict[str, str])
     """Persist ``vault`` for ``mission_id`` with a TTL. Returns False if nothing stored.
 
     When ``MISSION_VAULT_ENCRYPTION_KEY`` is set, stores an AES-256-GCM envelope
-    authenticated with ``mission_id`` as AAD.
+    authenticated with ``mission_id`` as AAD. In production/staging environments,
+    raises ``RuntimeError`` when ``MISSION_VAULT_ENCRYPTION_KEY`` is unset.
     """
     if not vault or redis_client is None:
         return False
+    key = _require_vault_key(strict_env=_is_strict_environment())
     try:
         serialized = json.dumps(vault)
-        key = _resolve_encryption_key()
         stored_value = (
             _encrypt_vault_payload(mission_id, serialized, key) if key is not None else serialized
         )
@@ -142,24 +166,31 @@ async def store_vault(redis_client: Any, mission_id: str, vault: dict[str, str])
 async def load_vault(redis_client: Any, mission_id: str) -> dict[str, str]:
     """Load and TTL-refresh the vault for ``mission_id``; empty dict when absent.
 
-    Transparently reads both AES-256-GCM envelopes (``enc:v1:...``) and legacy
-    plaintext JSON payloads.
+    In production/staging environments, requires ``MISSION_VAULT_ENCRYPTION_KEY``
+    and refuses unencrypted payloads lacking the ``enc:v1:`` envelope prefix.
     """
     if redis_client is None:
         return {}
+    strict_env = _is_strict_environment()
+    key = _require_vault_key(strict_env=strict_env)
     try:
         raw = await redis_client.get(vault_key(mission_id))
         if not raw:
             return {}
-        await redis_client.expire(vault_key(mission_id), VAULT_TTL_SECONDS)
         raw_str = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
-        if raw_str.startswith(_ENVELOPE_PREFIX):
-            return _decrypt_vault_payload(mission_id, raw_str, _resolve_encryption_key())
-        parsed = json.loads(raw_str)
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("mission vault load failed for %s: %s", mission_id, type(exc).__name__)
         return {}
-    return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+    if not raw_str.startswith(_ENVELOPE_PREFIX) and strict_env:
+        raise RuntimeError(
+            f"Refusing unencrypted mission vault payload for {mission_id} in production/staging"
+        )
+    try:
+        await redis_client.expire(vault_key(mission_id), VAULT_TTL_SECONDS)
+        return _decode_raw_vault(mission_id, raw_str, key)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("mission vault load failed for %s: %s", mission_id, type(exc).__name__)
+        return {}
 
 
 async def delete_vault(redis_client: Any, mission_id: str) -> bool:

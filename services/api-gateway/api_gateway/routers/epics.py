@@ -54,6 +54,25 @@ async def list_project_epics(
     )
 
 
+def _collect_epic_scan_fields(payload: dict[str, Any]) -> list[tuple[str, str]]:
+    """Collect free-text epic fields that must pass prompt-injection screening."""
+    fields: list[tuple[str, str]] = []
+    for key in ("title", "prompt"):
+        val = str(payload.get(key) or "").strip()
+        if len(val) >= 3:
+            fields.append((key, val))
+    components = payload.get("components")
+    if isinstance(components, list):
+        for idx, comp in enumerate(components):
+            if not isinstance(comp, dict):
+                continue
+            for key in ("title", "prompt"):
+                val = str(comp.get(key) or "").strip()
+                if len(val) >= 3:
+                    fields.append((f"components[{idx}].{key}", val))
+    return fields
+
+
 async def create_project_epic(
     project_id: str,
     payload: dict[str, Any],
@@ -63,13 +82,15 @@ async def create_project_epic(
     gw = _gw()
     gw._require_mutation_access(x_api_key=x_api_key, authorization=authorization)
     safe_pid = gw._validate_path_identifier(project_id, "project_id")
-    prompt = str(payload.get("prompt") or "").strip()
-    if len(prompt) >= 3:
-        scan = gw._build_prompt_input_scan(MissionCreate(prompt=prompt))
+    for field_name, field_text in _collect_epic_scan_fields(payload):
+        scan = gw._build_prompt_input_scan(MissionCreate(prompt=field_text))
         if gw._should_block_prompt_input_scan(scan):
             raise HTTPException(
                 status_code=422,
-                detail=f"epic prompt failed prompt-injection validation ({scan['max_risk_level']} risk)",
+                detail=(
+                    f"epic {field_name} failed prompt-injection validation "
+                    f"({scan['max_risk_level']} risk)"
+                ),
             )
     headers = _identity_headers(gw, x_api_key=x_api_key, authorization=authorization, role="mutate")
     return cast(

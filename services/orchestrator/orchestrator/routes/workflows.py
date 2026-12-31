@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from .. import storage_epics, workflow_playwright
 from ..auth import AuthContext
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP
+from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, enforce_project_tenant_access
 
 router = APIRouter()
 
@@ -54,13 +54,20 @@ async def list_project_workflows_endpoint(
     mission_id: str | None = Query(default=None, max_length=128),
     include_deleted: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> list[dict[str, Any]]:
     import orchestrator.main as _main  # noqa: PLC0415
 
     safe_pid = _clean_id(project_id, "project_id")
     safe_mid = _clean_id(mission_id, "mission_id") if mission_id else None
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="workflow",
+    )
     return await asyncio.to_thread(
         storage_epics.list_workflow_recordings,
         request.app.state.settings,
@@ -76,7 +83,7 @@ async def create_project_workflow_endpoint(
     request: Request,
     project_id: str,
     payload: WorkflowRecordCreatePayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -89,6 +96,13 @@ async def create_project_workflow_endpoint(
             detail="Live Preview workflow recorder is disabled by PREVIEW_INSPECTOR_RECORDER_ENABLED.",
         )
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        auth,
+        safe_pid,
+        resource_label="workflow",
+    )
     try:
         return await workflow_playwright.sanitize_and_record_workflow(
             app=request.app,
@@ -115,13 +129,20 @@ async def get_project_workflow_endpoint(
     request: Request,
     project_id: str,
     recording_id: str,
-    _: AuthContext = INTERNAL_AUTH_DEP,
+    auth: AuthContext = INTERNAL_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
     safe_pid = _clean_id(project_id, "project_id")
     safe_rid = _clean_id(recording_id, "recording_id")
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="workflow",
+    )
     rec = await asyncio.to_thread(
         storage_epics.fetch_workflow_recording, request.app.state.settings, safe_pid, safe_rid
     )
@@ -136,7 +157,7 @@ async def replay_project_workflow_endpoint(
     project_id: str,
     recording_id: str,
     payload: WorkflowReplayRequestPayload,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
@@ -144,6 +165,13 @@ async def replay_project_workflow_endpoint(
     safe_rid = _clean_id(recording_id, "recording_id")
     safe_mid = _clean_id(payload.mission_id, "mission_id") if payload.mission_id else None
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="workflow",
+    )
     try:
         return await workflow_playwright.execute_workflow_in_browser_sandbox(
             app=request.app,
@@ -163,13 +191,20 @@ async def delete_project_workflow_endpoint(
     request: Request,
     project_id: str,
     recording_id: str,
-    _: AuthContext = MUTATION_AUTH_DEP,
+    auth: AuthContext = MUTATION_AUTH_DEP,
 ) -> dict[str, Any]:
     import orchestrator.main as _main  # noqa: PLC0415
 
     safe_pid = _clean_id(project_id, "project_id")
     safe_rid = _clean_id(recording_id, "recording_id")
     await _main._ensure_db_ready(request.app)
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        request.app.state.settings,
+        auth,
+        safe_pid,
+        resource_label="workflow",
+    )
     try:
         return await workflow_playwright.purge_workflow_recording(
             settings=request.app.state.settings,

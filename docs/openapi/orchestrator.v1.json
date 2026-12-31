@@ -2198,6 +2198,86 @@
         "title": "QueryRequest",
         "type": "object"
       },
+      "RepoBindingSyncBody": {
+        "additionalProperties": false,
+        "description": "Strict allowlist of caller-mutable fields when delta-syncing a bound Git mirror.",
+        "properties": {
+          "dirty_tree_detected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dirty Tree Detected"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "display_path": {
+            "anyOf": [
+              {
+                "maxLength": 260,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "max_files": {
+            "anyOf": [
+              {
+                "maximum": 800.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Files"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "subdirectory": {
+            "anyOf": [
+              {
+                "maxLength": 250,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subdirectory"
+          }
+        },
+        "title": "RepoBindingSyncBody",
+        "type": "object"
+      },
       "RepoBindingUpsertBody": {
         "properties": {
           "binding_id": {
@@ -11219,8 +11299,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/RepoBindingSyncBody"
                   },
                   {
                     "type": "null"

@@ -30,6 +30,7 @@ from .dependency_provisioner_api import (
     ProvisionRequest,
     _authorize,
     _expected_service_key,
+    _is_strict_environment,
     _provisioner_url,
     _sanitize_provision_workspace_dir,
     build_provisioner_app,
@@ -728,7 +729,12 @@ async def request_workspace_provisioning(
 ) -> dict[str, Any]:
     """Provision dependencies via the dedicated ``dependency-provisioner`` service or locally."""
     base_url = _provisioner_url(settings)
-    api_key = _expected_service_key()
+    api_key = _expected_service_key(settings)
+    if base_url and not api_key and _is_strict_environment(settings):
+        raise RuntimeError(
+            "DEPENDENCY_PROVISIONER_API_KEY must be set in production/staging "
+            "when DEPENDENCY_PROVISIONER_URL is configured"
+        )
     dep_list = [str(item).strip() for item in declared_dependencies if str(item).strip()]
     if base_url and api_key:
         try:

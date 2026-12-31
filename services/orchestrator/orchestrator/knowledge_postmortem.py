@@ -81,8 +81,14 @@ def resolve_custom_packs_dir(settings: Any = None) -> Path:
     return out
 
 
-def _project_pack_id(project_id: str) -> str:
+def _project_pack_id(project_id: str, tenant_id: str = "") -> str:
     slug = _SAFE_SLUG_RE.sub("-", normalize_project_id(project_id).lower()).strip("-")[:48] or "default"
+    clean_tid = str(tenant_id or "").strip()
+    if clean_tid:
+        owner = resolve_project_pack_owner(project_id, clean_tid)
+        digest = hashlib.sha256(owner.encode("utf-8")).hexdigest()[:10]
+        tenant_slug = _SAFE_SLUG_RE.sub("-", clean_tid.lower()).strip("-")[:16] or "tenant"
+        return f"house-{tenant_slug}-{slug[:28]}-{digest}-playbooks"
     return f"house-{slug}-playbooks"
 
 
@@ -182,7 +188,7 @@ def cluster_project_lessons(
                 "candidate_id": bucket["candidate_id"],
                 "project_id": clean_pid,
                 "owner": resolve_project_pack_owner(clean_pid, clean_tid),
-                "pack_id": _project_pack_id(clean_pid),
+                "pack_id": _project_pack_id(clean_pid, clean_tid),
                 "category": bucket["category"],
                 "language": bucket["language"],
                 "topic": bucket["topic"],
@@ -291,7 +297,7 @@ def synthesize_and_stage_postmortem_pack(
 
     clean_pid = normalize_project_id(project_id)
     owner = resolve_project_pack_owner(clean_pid, tenant_id)
-    pack_id = _project_pack_id(clean_pid)
+    pack_id = _project_pack_id(clean_pid, tenant_id)
     custom_root = resolve_custom_packs_dir(settings)
     if custom_root not in service.extra_catalog_dirs:
         service.extra_catalog_dirs = (*service.extra_catalog_dirs, custom_root)

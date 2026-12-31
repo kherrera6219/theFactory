@@ -85,6 +85,16 @@ type RespParseResult =
   | { complete: false }
   | { complete: true; value: RespValue; bytesConsumed: number };
 
+export class SharedStateUnavailableError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string, message = "Shared state store is unavailable.") {
+    super(message);
+    this.name = "SharedStateUnavailableError";
+    this.reason = reason;
+  }
+}
+
 class RespProtocolError extends Error {
   constructor(message: string) {
     super(message);
@@ -689,7 +699,32 @@ export async function setExKey(key: string, value: string, ttlSec: number): Prom
   }
 }
 
-export async function getKey(key: string): Promise<string | null> {
+export type GetKeyOptions = {
+  /**
+   * When true and NODE_ENV === "production" with a configured Redis URL,
+   * throw SharedStateUnavailableError instead of falling back to an empty
+   * in-memory store on Redis outage.
+   */
+  failClosedInProd?: boolean;
+};
+
+function logProdFailClosedWarning(reason: string, nowMs = Date.now()): void {
+  if (process.env.NODE_ENV !== "production" || !isSharedRedisConfigured()) {
+    return;
+  }
+  console.warn(
+    JSON.stringify({
+      level: "warn",
+      component: "mission-control.shared-state-store",
+      event: "redis_fail_closed",
+      backend: "unavailable",
+      reason,
+      ts: new Date(nowMs).toISOString(),
+    }),
+  );
+}
+
+export async function getKey(key: string, options?: GetKeyOptions): Promise<string | null> {
   if (!key) {
     return null;
   }
@@ -703,7 +738,12 @@ export async function getKey(key: string): Promise<string | null> {
       return typeof reply === "string" ? reply : null;
     });
   } catch (err) {
-    logProdFallbackWarning(sanitizeErrorReason(err));
+    const reason = sanitizeErrorReason(err);
+    if (options?.failClosedInProd && process.env.NODE_ENV === "production") {
+      logProdFailClosedWarning(reason);
+      throw new SharedStateUnavailableError(reason);
+    }
+    logProdFallbackWarning(reason);
     return memoryGet(key);
   }
 }

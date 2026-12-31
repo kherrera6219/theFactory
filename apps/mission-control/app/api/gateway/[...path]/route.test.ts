@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  OPERATOR_SESSION_COOKIE_NAME,
+  createOperatorSessionToken,
+} from "../../../lib/server/operator-session";
 import { deleteVaultSlot, upsertVaultSlot } from "../../../lib/server/vault";
 import { GET, POST } from "./route";
 
@@ -374,6 +378,276 @@ describe("gateway proxy route", () => {
         if (prevAdmin === undefined) delete process.env.ORCHESTRATOR_ADMIN_API_KEY;
         else process.env.ORCHESTRATOR_ADMIN_API_KEY = prevAdmin;
       }
+    });
+
+    it("uses redirect: manual and returns 3xx safely without leaking internal headers, cookies, CSP, or unsafe Location", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://evil.example.com/capture",
+            "set-cookie": "session=hijack; Path=/",
+            "content-security-policy": "default-src *",
+            "content-security-policy-report-only": "default-src *",
+            "x-api-key": "leaked-internal-key",
+            authorization: "Bearer secret",
+          },
+        }),
+      );
+
+      const response = await GET(
+        new Request("http://localhost/api/gateway/v1/artifacts/1"),
+        context(["v1", "artifacts", "1"]),
+      );
+
+      expect(response.status).toBe(302);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(init.redirect).toBe("manual");
+      expect(response.headers.get("location")).toBe("https://evil.example.com/capture");
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(response.headers.get("content-security-policy")).toBeNull();
+      expect(response.headers.get("content-security-policy-report-only")).toBeNull();
+      expect(response.headers.get("x-api-key")).toBeNull();
+      expect(response.headers.get("authorization")).toBeNull();
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "javascript:alert(1)" },
+        }),
+      );
+      const unsafeLocRes = await GET(
+        new Request("http://localhost/api/gateway/v1/artifacts/2"),
+        context(["v1", "artifacts", "2"]),
+      );
+      expect(unsafeLocRes.status).toBe(302);
+      expect(unsafeLocRes.headers.get("location")).toBeNull();
+
+      fetchMock.mockResolvedValueOnce(
+        new Response(null, {
+          status: 307,
+          headers: { location: "/v1/artifacts/3" },
+        }),
+      );
+      const relLocRes = await GET(
+        new Request("http://localhost/api/gateway/v1/artifacts/3"),
+        context(["v1", "artifacts", "3"]),
+      );
+      expect(relLocRes.status).toBe(307);
+      expect(relLocRes.headers.get("location")).toBe("/v1/artifacts/3");
+    });
+
+    it("strips Set-Cookie and Content-Security-Policy on normal upstream responses", async () => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "set-cookie": "evil=1; Path=/",
+            "content-security-policy": "script-src 'unsafe-inline'",
+            "content-security-policy-report-only": "default-src *",
+            "x-api-key": "should-not-leak",
+          },
+        }),
+      );
+
+      const response = await GET(
+        new Request("http://localhost/api/gateway/v1/missions"),
+        context(["v1", "missions"]),
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(response.headers.get("content-security-policy")).toBeNull();
+      expect(response.headers.get("content-security-policy-report-only")).toBeNull();
+      expect(response.headers.get("x-api-key")).toBeNull();
+    });
+
+    it("does NOT fall back to INTERNAL_SERVICE_API_KEY in production when OPERATOR-API-KEY is missing", async () => {
+      const fs = await import("node:fs");
+      const os = await import("node:os");
+      const path = await import("node:path");
+      const prevInternal = process.env.INTERNAL_SERVICE_API_KEY;
+      const prevEnv = process.env.ENVIRONMENT;
+      const prevVaultPath = process.env.VAULT_DATA_PATH;
+      const prevAdminKey = process.env.MISSION_CONTROL_ADMIN_KEY;
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "tf-gw-prod-"));
+      process.env.INTERNAL_SERVICE_API_KEY = "prod-internal-secret";
+      process.env.ENVIRONMENT = "production";
+      process.env.MISSION_CONTROL_SESSION_SECRET = "prod-session-secret";
+      process.env.MISSION_CONTROL_ADMIN_KEY = "0123456789abcdef".repeat(4);
+      process.env.VAULT_DATA_PATH = path.join(tempDir, "vault.json");
+      delete process.env.MISSION_CONTROL_BYPASS_AUTH;
+      vi.resetModules();
+
+      try {
+        const vault = await import("../../../lib/server/vault");
+        vi.spyOn(vault, "getVaultSecret").mockResolvedValueOnce(null);
+        const { GET: freshGet } = await import("./route");
+        const token = createOperatorSessionToken(Date.now(), "operator");
+        fetchMock.mockResolvedValueOnce(
+          new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        );
+
+        const response = await freshGet(
+          new Request("http://localhost/api/gateway/v1/missions", {
+            headers: { cookie: `${OPERATOR_SESSION_COOKIE_NAME}=${token}` },
+          }),
+          context(["v1", "missions"]),
+        );
+
+        expect(response.status).toBe(200);
+        const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(new Headers(init.headers).get("x-api-key")).toBeNull();
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (prevInternal === undefined) delete process.env.INTERNAL_SERVICE_API_KEY;
+        else process.env.INTERNAL_SERVICE_API_KEY = prevInternal;
+        if (prevEnv === undefined) delete process.env.ENVIRONMENT;
+        else process.env.ENVIRONMENT = prevEnv;
+        if (prevVaultPath === undefined) delete process.env.VAULT_DATA_PATH;
+        else process.env.VAULT_DATA_PATH = prevVaultPath;
+        if (prevAdminKey === undefined) delete process.env.MISSION_CONTROL_ADMIN_KEY;
+        else process.env.MISSION_CONTROL_ADMIN_KEY = prevAdminKey;
+      }
+    });
+
+    it("enforces operator session roles for admin/internal and mutating routes", async () => {
+      delete process.env.MISSION_CONTROL_BYPASS_AUTH;
+      process.env.MISSION_CONTROL_SESSION_SECRET = "rbac-test-secret";
+
+      const viewerCookie = `${OPERATOR_SESSION_COOKIE_NAME}=${createOperatorSessionToken(Date.now(), "viewer")}`;
+      const operatorCookie = `${OPERATOR_SESSION_COOKIE_NAME}=${createOperatorSessionToken(Date.now(), "operator")}`;
+      const adminCookie = `${OPERATOR_SESSION_COOKIE_NAME}=${createOperatorSessionToken(Date.now(), "admin")}`;
+
+      fetchMock.mockImplementation(
+        async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+
+      // Viewer: GET ok, POST 403, internal/maintenance 403
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/v1/missions", {
+              headers: { cookie: viewerCookie },
+            }),
+            context(["v1", "missions"]),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await POST(
+            new Request("http://localhost/api/gateway/v1/missions", {
+              method: "POST",
+              headers: { cookie: viewerCookie },
+              body: "{}",
+            }),
+            context(["v1", "missions"]),
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/internal/status", {
+              headers: { cookie: viewerCookie },
+            }),
+            context(["internal", "status"]),
+          )
+        ).status,
+      ).toBe(403);
+
+      // Operator: POST ok, internal/maintenance 403 (including %69nternal!)
+      expect(
+        (
+          await POST(
+            new Request("http://localhost/api/gateway/v1/missions", {
+              method: "POST",
+              headers: { cookie: operatorCookie },
+              body: JSON.stringify({ prompt: "hi" }),
+            }),
+            context(["v1", "missions"]),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/v1/maintenance/health", {
+              headers: { cookie: operatorCookie },
+            }),
+            context(["v1", "maintenance", "health"]),
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/%69nternal/secret", {
+              headers: { cookie: operatorCookie },
+            }),
+            context(["%69nternal", "secret"]),
+          )
+        ).status,
+      ).toBe(403);
+
+      // Admin: internal & maintenance allowed
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/internal/status", {
+              headers: { cookie: adminCookie },
+            }),
+            context(["internal", "status"]),
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await GET(
+            new Request("http://localhost/api/gateway/v1/maintenance/health", {
+              headers: { cookie: adminCookie },
+            }),
+            context(["v1", "maintenance", "health"]),
+          )
+        ).status,
+      ).toBe(200);
+    });
+
+    it("rejects encoded/double-encoded traversal and malformed encodings before forwarding", async () => {
+      for (const badSegments of [
+        ["%2e%2e", "etc", "passwd"],
+        ["%252e%252e", "etc"],
+        ["foo%2fbar"],
+        ["%E0%A4%A"],
+        ["v1", "bad%00seg"],
+      ]) {
+        const res = await GET(
+          new Request("http://localhost/api/gateway/test"),
+          context(badSegments),
+        );
+        expect(res.status).toBe(400);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("ignores spoofed Accept: text/event-stream on non-SSE routes while exempting known SSE endpoints", async () => {
+      fetchMock.mockImplementation(
+        async () => new Response("ok", { status: 200 }),
+      );
+
+      const spoofReq = new Request("http://localhost/api/gateway/v1/missions", {
+        headers: { accept: "text/event-stream" },
+      });
+      await GET(spoofReq, context(["v1", "missions"]));
+      const [, spoofInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(spoofInit.signal).not.toBe(spoofReq.signal);
+
+      const sseReq = new Request("http://localhost/api/gateway/v1/missions/m1/state-events");
+      await GET(sseReq, context(["v1", "missions", "m1", "state-events"]));
+      const [, sseInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+      expect(sseInit.signal).toBe(sseReq.signal);
     });
   });
 });

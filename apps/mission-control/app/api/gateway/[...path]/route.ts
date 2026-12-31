@@ -1,4 +1,8 @@
-import { requireOperatorRequestSessionAsync } from "../../../lib/server/operator-session";
+import {
+  getOperatorSessionFromRequestAsync,
+  requireOperatorRequestSessionAsync,
+  type OperatorSessionRole,
+} from "../../../lib/server/operator-session";
 import { isUpstreamTimeoutError } from "../../../lib/server/upstream-fetch";
 import { getMissionVaultContext, getVaultSecret } from "../../../lib/server/vault";
 
@@ -23,27 +27,88 @@ const gatewayBase = (process.env.MISSION_API_BASE_URL ?? DEFAULT_GATEWAY_BASE).t
 // orchestrator-level auth rather than a user-facing operator key.
 const INTERNAL_SERVICE_API_KEY = (process.env.INTERNAL_SERVICE_API_KEY ?? "").trim();
 
+const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const SSE_LEAF_SEGMENTS = new Set(["state-events", "stream", "events", "sse"]);
+const STRIPPED_RESPONSE_HEADERS = [
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "set-cookie",
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "x-api-key",
+  "authorization",
+  "proxy-authorization",
+];
+
 type RouteContext = {
   params: Promise<{ path?: string[] }>;
 };
 
-function targetUrl(pathSegments: string[] | undefined, requestUrl: string): string {
-  const baseUrl = new URL(gatewayBase.endsWith("/") ? gatewayBase : `${gatewayBase}/`);
-  const segments = (pathSegments ?? []).map((segment) => String(segment));
-  if (
-    segments.some(
-      (segment) =>
-        segment === "" ||
-        segment === "." ||
-        segment === ".." ||
-        segment.includes("\\") ||
-        segment.includes("\0") ||
-        segment.startsWith("/"),
-    )
-  ) {
-    throw new Error("Invalid gateway proxy path segment.");
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
   }
-  const joined = segments.join("/");
+  return false;
+}
+
+function isInvalidDecodedSegment(segment: string): boolean {
+  return (
+    segment === "" ||
+    segment === "." ||
+    segment === ".." ||
+    segment.includes("/") ||
+    segment.includes("\\") ||
+    hasControlChar(segment)
+  );
+}
+
+function normalizeAndValidatePathSegments(pathSegments: string[] | undefined): string[] {
+  const rawSegments = (pathSegments ?? []).map((segment) => String(segment));
+  const normalized: string[] = [];
+  for (const raw of rawSegments) {
+    if (
+      raw === "" ||
+      raw === "." ||
+      raw === ".." ||
+      raw.includes("/") ||
+      raw.includes("\\") ||
+      hasControlChar(raw)
+    ) {
+      throw new Error("Invalid gateway proxy path segment.");
+    }
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      throw new Error("Invalid gateway proxy path encoding.");
+    }
+    if (isInvalidDecodedSegment(decoded)) {
+      throw new Error("Invalid gateway proxy path segment.");
+    }
+    // Reject double-encoded traversal, separators, or control characters.
+    let twiceDecoded = decoded;
+    try {
+      twiceDecoded = decodeURIComponent(decoded);
+    } catch {
+      throw new Error("Invalid gateway proxy path encoding.");
+    }
+    if (twiceDecoded !== decoded && isInvalidDecodedSegment(twiceDecoded)) {
+      throw new Error("Invalid gateway proxy path segment.");
+    }
+    normalized.push(decoded);
+  }
+  return normalized;
+}
+
+function targetUrl(normalizedSegments: string[], requestUrl: string): string {
+  const baseUrl = new URL(gatewayBase.endsWith("/") ? gatewayBase : `${gatewayBase}/`);
+  const joined = normalizedSegments.map((segment) => encodeURIComponent(segment)).join("/");
   const request = new URL(requestUrl);
   const target = new URL(joined, baseUrl);
   if (target.origin !== baseUrl.origin) {
@@ -51,6 +116,55 @@ function targetUrl(pathSegments: string[] | undefined, requestUrl: string): stri
   }
   target.search = request.search;
   return target.toString();
+}
+
+function isKnownSseStreamPath(segments: string[]): boolean {
+  if (segments.length === 0) {
+    return false;
+  }
+  if (segments[0] === "v1" && segments[1] === "stream") {
+    return true;
+  }
+  return SSE_LEAF_SEGMENTS.has(segments[segments.length - 1]);
+}
+
+function isRoleAllowed(
+  role: OperatorSessionRole,
+  params: { isAdminRoute: boolean; isInternalRoute: boolean; method: string },
+): boolean {
+  if (params.isAdminRoute || params.isInternalRoute) {
+    return role === "admin";
+  }
+  if (!READ_ONLY_METHODS.has(params.method)) {
+    return role === "admin" || role === "operator";
+  }
+  return true;
+}
+
+function sanitizeResponseHeaders(upstreamHeaders: Headers, status: number): Headers {
+  const responseHeaders = new Headers(upstreamHeaders);
+  for (const name of STRIPPED_RESPONSE_HEADERS) {
+    responseHeaders.delete(name);
+  }
+  if (status >= 300 && status < 400) {
+    const location = responseHeaders.get("location");
+    if (location !== null) {
+      const trimmed = location.trim();
+      if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+        responseHeaders.set("location", trimmed);
+      } else {
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            responseHeaders.delete("location");
+          }
+        } catch {
+          responseHeaders.delete("location");
+        }
+      }
+    }
+  }
+  return responseHeaders;
 }
 
 function forwardedHeaders(request: Request): Headers {
@@ -77,7 +191,31 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   }
 
   const { path } = await context.params;
+  let normalizedPath: string[];
+  try {
+    normalizedPath = normalizeAndValidatePathSegments(path);
+  } catch (err) {
+    return Response.json(
+      { detail: err instanceof Error ? err.message : "Invalid gateway proxy path." },
+      { status: 400 },
+    );
+  }
+
   const method = request.method.toUpperCase();
+  const isInternalRoute = normalizedPath[0] === "internal";
+  const isAdminRoute = normalizedPath[0] === "v1" && normalizedPath[1] === "maintenance";
+
+  const session = await getOperatorSessionFromRequestAsync(request);
+  if (
+    session?.role &&
+    !isRoleAllowed(session.role, { isAdminRoute, isInternalRoute, method })
+  ) {
+    return Response.json(
+      { detail: "Insufficient operator role for this route." },
+      { status: 403 },
+    );
+  }
+
   const body = method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
 
   const headers = forwardedHeaders(request);
@@ -89,9 +227,6 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   let injectedStaleableOperatorKey = false;
 
   if (!headers.has("x-api-key")) {
-    // /internal/* routes are orchestrator-internal and require INTERNAL_SERVICE_API_KEY.
-    const isInternalRoute = Array.isArray(path) && path[0] === "internal";
-    const isAdminRoute = Array.isArray(path) && path[0] === "v1" && path[1] === "maintenance";
     const adminApiKey = (process.env.ORCHESTRATOR_ADMIN_API_KEY ?? "").trim();
     const operatorKey = await getVaultSecret("OPERATOR-API-KEY");
 
@@ -105,14 +240,20 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       headers.set("x-api-key", operatorKey);
       injectedStaleableOperatorKey =
         Boolean(INTERNAL_SERVICE_API_KEY) && operatorKey !== INTERNAL_SERVICE_API_KEY;
-    } else if (INTERNAL_SERVICE_API_KEY) {
-      // Local unlocked mode: no vault key, fallback to internal key for everything.
+    } else if (INTERNAL_SERVICE_API_KEY && isLocalDevKeySelfHealAllowed()) {
+      // Local unlocked dev mode only: no vault key, fallback to internal key.
       headers.set("x-api-key", INTERNAL_SERVICE_API_KEY);
     }
   }
 
   let requestBody = body;
-  if (method === "POST" && path && path.length === 2 && path[0] === "v1" && path[1] === "missions" && body) {
+  if (
+    method === "POST" &&
+    normalizedPath.length === 2 &&
+    normalizedPath[0] === "v1" &&
+    normalizedPath[1] === "missions" &&
+    body
+  ) {
     try {
       const decoder = new TextDecoder("utf-8");
       const text = decoder.decode(body);
@@ -141,7 +282,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
 
   let resolvedUrl: string;
   try {
-    resolvedUrl = targetUrl(path, request.url);
+    resolvedUrl = targetUrl(normalizedPath, request.url);
   } catch (err) {
     return Response.json(
       { detail: err instanceof Error ? err.message : "Invalid gateway proxy path." },
@@ -149,9 +290,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     );
   }
 
-  const isSseStream =
-    (Array.isArray(path) && path[0] === "v1" && path[1] === "stream") ||
-    (request.headers.get("accept") ?? "").toLowerCase().includes("text/event-stream");
+  const isSseStream = isKnownSseStreamPath(normalizedPath);
   const proxyTimeoutMs = Math.max(
     1_000,
     Number(process.env.GATEWAY_PROXY_TIMEOUT_MS ?? 120_000) || 120_000,
@@ -173,6 +312,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       headers,
       body: requestBody,
       cache: "no-store",
+      redirect: "manual",
       signal: buildUpstreamSignal(),
     });
 
@@ -192,16 +332,16 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
         headers: retryHeaders,
         body: requestBody,
         cache: "no-store",
+        redirect: "manual",
         signal: buildUpstreamSignal(),
       });
     }
 
-    // Forward the upstream response verbatim, preserving its HTTP status code
-    // so callers can branch on it (404 → 404, 500 → 500, 503 → 503). The body
-    // is streamed through unchanged for both success and error responses.
-    const responseHeaders = new Headers(upstream.headers);
-    responseHeaders.delete("content-encoding");
-    responseHeaders.delete("content-length");
+    // Forward the upstream response preserving its HTTP status code
+    // (404 -> 404, 500 -> 500, 503 -> 503, 3xx returned safely without
+    // following cross-origin redirects with x-api-key), while stripping
+    // cookies, CSP overrides, hop-by-hop headers, and credential headers.
+    const responseHeaders = sanitizeResponseHeaders(upstream.headers, upstream.status);
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,

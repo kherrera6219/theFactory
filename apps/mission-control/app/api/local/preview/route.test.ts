@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,6 +11,7 @@ import { evaluateRequest } from "../../../lib/server/request-origin-guard";
 import {
   clearAllPreviewSessionsForTest,
   deletePreviewSessionFromSharedStore,
+  inspectMissionPreviewTarget,
   lookupPreviewSessionFromSharedStore,
   startPreviewSession,
   syncPreviewSessionToSharedStore,
@@ -257,5 +258,64 @@ describe("local preview session API & asset serving", () => {
     await deletePreviewSessionFromSharedStore("bad-token");
     await deletePreviewSessionFromSharedStore(session!.token);
     expect(await lookupPreviewSessionFromSharedStore(session!.token)).toBeNull();
+  });
+
+  it("rejects symlinked mission output directories and escaped dist subdirectories", () => {
+    const outsideRoot = mkdtempSync(path.join(os.tmpdir(), "tf-preview-outside-"));
+    try {
+      mkdirSync(outsideRoot, { recursive: true });
+      writeFileSync(path.join(outsideRoot, "index.html"), "<html>outside</html>", "utf8");
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const symlinkMissionId = "mission-symlink-escape";
+      symlinkSync(outsideRoot, path.join(tempRoot, symlinkMissionId), linkType);
+
+      const escapedTarget = inspectMissionPreviewTarget(symlinkMissionId);
+      expect(escapedTarget.available).toBe(false);
+      expect(startPreviewSession(symlinkMissionId)).toBeNull();
+
+      // Mission dir inside output root with a dist symlink escaping outside
+      const distEscapeId = "mission-dist-escape";
+      const distEscapeDir = path.join(tempRoot, distEscapeId);
+      mkdirSync(distEscapeDir, { recursive: true });
+      symlinkSync(outsideRoot, path.join(distEscapeDir, "dist"), linkType);
+
+      const distEscapeTarget = inspectMissionPreviewTarget(distEscapeId);
+      expect(distEscapeTarget.available).toBe(true);
+      expect(distEscapeTarget.hasDistBuild).toBe(false);
+      expect(distEscapeTarget.mode).toBe("non_ui");
+
+      // Missing mission folder
+      expect(inspectMissionPreviewTarget("mission-does-not-exist").available).toBe(false);
+
+      // Root index.html with src + package.json sets needsBuildHint
+      const rootAppId = "mission-root-app";
+      const rootAppDir = path.join(tempRoot, rootAppId);
+      mkdirSync(path.join(rootAppDir, "src"), { recursive: true });
+      writeFileSync(path.join(rootAppDir, "index.html"), "<html>app</html>", "utf8");
+      writeFileSync(path.join(rootAppDir, "package.json"), "{}", "utf8");
+      expect(inspectMissionPreviewTarget(rootAppId)).toMatchObject({
+        available: true,
+        mode: "web",
+        entryFile: "index.html",
+        hasDistBuild: false,
+        needsBuildHint: true,
+      });
+
+      // Standalone html entry without index.html
+      const htmlOnlyId = "mission-html-only";
+      const htmlOnlyDir = path.join(tempRoot, htmlOnlyId);
+      mkdirSync(htmlOnlyDir, { recursive: true });
+      writeFileSync(path.join(htmlOnlyDir, "demo.html"), "<html>demo</html>", "utf8");
+      expect(inspectMissionPreviewTarget(htmlOnlyId)).toMatchObject({
+        available: true,
+        mode: "web",
+        entryFile: "demo.html",
+        hasDistBuild: false,
+        needsBuildHint: false,
+      });
+    } finally {
+      rmSync(outsideRoot, { recursive: true, force: true });
+    }
   });
 });
