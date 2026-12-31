@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -37,13 +38,45 @@ _provider_half_open_deadlines: dict[str, float] = {}
 _provider_half_open_in_flight: set[str] = set()
 _circuit_redis_client: Any = None
 _CIRCUIT_REDIS_PREFIX = "factory:cb:"
+_CIRCUIT_REDIS_CACHE_TTL_SECONDS = max(
+    0.5, float(os.getenv("CIRCUIT_REDIS_CACHE_TTL_SECONDS", "5.0"))
+)
+_redis_open_until_cache: dict[str, tuple[float | None, float]] = {}
+_redis_refresh_in_flight: set[str] = set()
+_background_tasks: set[asyncio.Task[Any]] = set()
 
 
 def configure_circuit_breaker_redis(redis_client: Any | None) -> None:
-    """Attach (or detach) an optional sync Redis client for shared circuit state."""
+    """Attach (or detach) an optional sync Redis client for shared circuit state.
+
+    NOTE: Production defaults to per-replica in-memory breakers (this client is
+    intentionally unwired by default). When a sync Redis client is attached,
+    hot-path ``is_circuit_open()`` calls never perform blocking Redis I/O inside
+    an active asyncio event loop; they consult a short-TTL in-memory snapshot
+    and refresh via the event loop's executor.
+    """
     global _circuit_redis_client
     with _CIRCUIT_LOCK:
         _circuit_redis_client = redis_client
+        _redis_open_until_cache.clear()
+        _redis_refresh_in_flight.clear()
+
+
+def _running_event_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _dispatch_redis_write(coro_fn: Any, *args: Any) -> None:
+    loop = _running_event_loop()
+    if loop is None:
+        coro_fn(*args)
+        return
+    task = loop.create_task(asyncio.to_thread(coro_fn, *args))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 def _redis_write_open_until(provider_name: str, open_until: float, ttl_seconds: float) -> None:
@@ -55,6 +88,9 @@ def _redis_write_open_until(provider_name: str, open_until: float, ttl_seconds: 
         client.set(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}", f"{open_until:.3f}", ex=ttl)
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("Circuit breaker Redis write skipped for %s: %s", provider_name, exc)
+    else:
+        with _CIRCUIT_LOCK:
+            _redis_open_until_cache[provider_name] = (open_until, time.monotonic())
 
 
 def _redis_clear_open_until(provider_name: str) -> None:
@@ -65,20 +101,69 @@ def _redis_clear_open_until(provider_name: str) -> None:
         client.delete(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}")
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("Circuit breaker Redis clear skipped for %s: %s", provider_name, exc)
+    else:
+        with _CIRCUIT_LOCK:
+            _redis_open_until_cache[provider_name] = (None, time.monotonic())
 
 
 def _redis_read_open_until(provider_name: str) -> float | None:
+    """Explicit blocking Redis read for sync callers and background thread workers."""
     client = _circuit_redis_client
     if client is None:
         return None
     try:
         raw = client.get(f"{_CIRCUIT_REDIS_PREFIX}{provider_name}")
-        if raw is None:
-            return None
-        return float(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+        value = (
+            float(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+            if raw is not None
+            else None
+        )
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("Circuit breaker Redis read skipped for %s: %s", provider_name, exc)
         return None
+    with _CIRCUIT_LOCK:
+        _redis_open_until_cache[provider_name] = (value, time.monotonic())
+    return value
+
+
+def sync_circuit_from_redis(provider: str) -> float | None:
+    """Explicitly refresh *provider*'s cached circuit deadline from sync Redis."""
+    return _redis_read_open_until(_normalize_provider(provider))
+
+
+async def async_sync_circuit_from_redis(provider: str) -> float | None:
+    """Refresh *provider*'s cached circuit deadline off the asyncio event loop."""
+    return await asyncio.to_thread(sync_circuit_from_redis, provider)
+
+
+def _refresh_cached_remote_open_until(provider_name: str) -> float | None:
+    """Return cached Redis deadline without blocking an active asyncio event loop."""
+    with _CIRCUIT_LOCK:
+        client = _circuit_redis_client
+        cached = _redis_open_until_cache.get(provider_name)
+    if client is None:
+        return None
+    mono_now = time.monotonic()
+    if cached is not None and (mono_now - cached[1]) < _CIRCUIT_REDIS_CACHE_TTL_SECONDS:
+        return cached[0]
+    loop = _running_event_loop()
+    if loop is None:
+        return _redis_read_open_until(provider_name)
+    with _CIRCUIT_LOCK:
+        if provider_name not in _redis_refresh_in_flight:
+            _redis_refresh_in_flight.add(provider_name)
+
+            async def _bg_refresh() -> None:
+                try:
+                    await asyncio.to_thread(_redis_read_open_until, provider_name)
+                finally:
+                    with _CIRCUIT_LOCK:
+                        _redis_refresh_in_flight.discard(provider_name)
+
+            task = loop.create_task(_bg_refresh())
+            _background_tasks.add(task)
+            task.add_done_callback(_background_tasks.discard)
+    return cached[0] if cached is not None else None
 
 
 def _prune_expired_half_open_locked(provider_name: str, timestamp: float) -> None:
@@ -123,7 +208,7 @@ def is_circuit_open(provider: str, now: float | None = None) -> bool:
     """
     provider_name = _normalize_provider(provider)
     timestamp = time.time() if now is None else now
-    remote_open_until = _redis_read_open_until(provider_name)
+    remote_open_until = _refresh_cached_remote_open_until(provider_name)
     with _CIRCUIT_LOCK:
         _prune_expired_half_open_locked(provider_name, timestamp)
         if remote_open_until is not None and remote_open_until > _provider_open_until.get(
@@ -166,7 +251,7 @@ def record_failure(provider: str, now: float | None = None) -> None:
                 failures,
             )
     if opened_until is not None:
-        _redis_write_open_until(provider_name, opened_until, CIRCUIT_OPEN_SECONDS)
+        _dispatch_redis_write(_redis_write_open_until, provider_name, opened_until, CIRCUIT_OPEN_SECONDS)
 
 
 def record_success(provider: str) -> None:
@@ -177,7 +262,7 @@ def record_success(provider: str) -> None:
         _provider_open_until.pop(provider_name, None)
         _provider_quota_detail.pop(provider_name, None)
         _clear_half_open_locked(provider_name)
-    _redis_clear_open_until(provider_name)
+    _dispatch_redis_write(_redis_clear_open_until, provider_name)
 
 
 # A provider account out of money (a monthly spend cap, no credit) refuses every
@@ -203,7 +288,7 @@ def record_quota_exhausted(provider: str, detail: str, now: float | None = None)
         _provider_open_until[key] = opened_until
         _provider_failures[key] = CIRCUIT_OPEN_THRESHOLD
         _provider_quota_detail[key] = str(detail or "quota exhausted")[:300]
-    _redis_write_open_until(key, opened_until, QUOTA_OPEN_SECONDS)
+    _dispatch_redis_write(_redis_write_open_until, key, opened_until, QUOTA_OPEN_SECONDS)
     LOGGER.warning(
         "Circuit breaker OPEN for provider %s: account quota exhausted",
         _QUOTA_LOG_LABELS.get(key, "other"),
@@ -244,6 +329,8 @@ def reset_circuit_breakers() -> None:
         _provider_quota_detail.clear()
         _provider_half_open_deadlines.clear()
         _provider_half_open_in_flight.clear()
+        _redis_open_until_cache.clear()
+        _redis_refresh_in_flight.clear()
 
 
 def _record_provider_health(

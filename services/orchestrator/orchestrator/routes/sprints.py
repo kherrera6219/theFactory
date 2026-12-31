@@ -12,7 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_sprints
 from ..auth import AuthContext, enforce_mission_tenant_access
 from ..project_identity import normalize_project_id
-from ..workspace_binding_api import bind_or_sync_local_mirror_sync, push_verified_mission_branch
+from ..workspace_binding_api import (
+    bind_or_sync_local_mirror_sync,
+    confirm_host_git_branch_push,
+    push_verified_mission_branch,
+)
 from ..workspace_git_worktree import validate_factory_push_branch
 from ._deps import (
     INTERNAL_AUTH_DEP,
@@ -31,6 +35,22 @@ def _validate_id(raw: str, label: str) -> str:
     if not _SAFE_ROUTE_ID_RE.fullmatch(cleaned) or ".." in cleaned:
         raise HTTPException(status_code=400, detail=f"invalid {label}")
     return cleaned
+
+
+def _start_mission_lifecycles(app: Any, settings: Any, mission_ids: list[str]) -> None:
+    """Start lifecycle tasks on the FastAPI event loop for newly launched missions."""
+    if (
+        not mission_ids
+        or not bool(getattr(settings, "auto_transition_enabled", False))
+        or getattr(getattr(app, "state", None), "lifecycle_tasks", None) is None
+    ):
+        return
+    import orchestrator.main as _main
+
+    for mid in mission_ids:
+        cleaned = str(mid or "").strip()
+        if cleaned:
+            _main.start_lifecycle_task(app, cleaned)
 
 
 def _require_sprints_enabled(settings: Any) -> None:
@@ -75,6 +95,24 @@ class RepoBindingSyncBody(BaseModel):
 class PushLocalBranchBody(BaseModel):
     branch_name: str | None = Field(default=None, max_length=140)
     force_update: bool = False
+
+
+class PushLocalBranchConfirmBody(BaseModel):
+    """Strict payload confirming host-side push of a prepared ``factory/*`` branch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    branch_name: str = Field(min_length=1, max_length=140)
+    pushed_commit: str = Field(min_length=1, max_length=128)
+    binding_id: str = Field(min_length=1, max_length=128)
+    host_pushed: bool
+    version_id: str | None = Field(default=None, max_length=128)
+    failure_reason: str | None = Field(default=None, max_length=300)
+
+    @field_validator("branch_name")
+    @classmethod
+    def _validate_branch_name(cls, value: str) -> str:
+        return validate_factory_push_branch(str(value).strip())
 
 
 class SprintCreateBody(BaseModel):
@@ -245,6 +283,36 @@ async def push_mission_local_branch_route(
     )
 
 
+@router.post("/missions/{mission_id}/push-local-branch/confirm")
+async def confirm_mission_local_branch_push_route(
+    request: Request,
+    mission_id: str,
+    payload: PushLocalBranchConfirmBody,
+    auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Confirm the host-side outcome of pushing a prepared ``factory/*`` branch."""
+    import orchestrator.main as _main
+
+    safe_mid = _validate_id(mission_id, "mission_id")
+    app = request.app
+    await _main._ensure_db_ready(app)
+    mission = await _main._fetch_existing_mission(app, safe_mid)
+    enforce_mission_tenant_access(app.state.settings, auth, mission.metadata)
+    actor = str(auth.operator_id or "operator").strip() or "operator"
+    return await confirm_host_git_branch_push(
+        app=app,
+        settings=app.state.settings,
+        mission=mission,
+        branch_name=payload.branch_name,
+        pushed_commit=payload.pushed_commit,
+        binding_id=payload.binding_id,
+        host_pushed=payload.host_pushed,
+        version_id=payload.version_id,
+        failure_reason=payload.failure_reason,
+        actor_id=actor,
+    )
+
+
 @router.get("/internal/projects/{project_id}/sprints")
 async def list_project_sprints_route(
     request: Request,
@@ -375,15 +443,18 @@ async def approve_project_sprint_sow_route(
             unpriced_ack=req.unpriced_ack,
         )
         dispatch_res = (
-            await asyncio.to_thread(
-                sprint_dispatcher.dispatch_ready_sprint_wave,
+            await sprint_dispatcher.dispatch_ready_sprint_wave_guarded(
                 settings,
                 project_id=safe_pid,
                 sprint_id=safe_sid,
-                app=request.app,
+                redis_client=getattr(request.app.state, "redis", None),
             )
             if req.dispatch_wave
-            else {"launched": [], "active_in_engineering": 0}
+            else {"launched": [], "launched_mission_ids": [], "active_in_engineering": 0}
+        )
+        raw_mids = dispatch_res.get("launched_mission_ids")
+        _start_mission_lifecycles(
+            request.app, settings, list(raw_mids) if isinstance(raw_mids, list) else []
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -411,13 +482,17 @@ async def dispatch_project_sprint_wave_route(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="sprint"
     )
     try:
-        return await asyncio.to_thread(
-            sprint_dispatcher.dispatch_ready_sprint_wave,
+        dispatch_res = await sprint_dispatcher.dispatch_ready_sprint_wave_guarded(
             settings,
             project_id=safe_pid,
             sprint_id=safe_sid,
-            app=request.app,
+            redis_client=getattr(request.app.state, "redis", None),
         )
+        raw_mids = dispatch_res.get("launched_mission_ids")
+        _start_mission_lifecycles(
+            request.app, settings, list(raw_mids) if isinstance(raw_mids, list) else []
+        )
+        return dispatch_res
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -590,12 +665,16 @@ async def resolve_merge_queue_conflict_route(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="merge_queue"
     )
     try:
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             merge_queue.spawn_conflict_resolution_mission,
             settings,
             project_id=safe_pid,
             queue_id=safe_qid,
         )
+        repair_mid = str(res.get("repair_mission_id") or "").strip()
+        if repair_mid:
+            _start_mission_lifecycles(request.app, settings, [repair_mid])
+        return res
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

@@ -453,7 +453,10 @@ services:
       VERSION: "1"
       IMAGES: "1"
       VOLUMES: "0"
-      NETWORKS: "0"
+      # Default-deny Docker network API access. Multi-container Epic Compose E2E
+      # requires an opt-in overlay or DOCKER_PROXY_ALLOW_NETWORKS=1 because
+      # docker-compose creates an isolated `epic_internal` bridge network.
+      NETWORKS: "${DOCKER_PROXY_ALLOW_NETWORKS:-0}"
       EXEC: "0"
       AUTH: "0"
       SECRETS: "0"
@@ -499,6 +502,7 @@ services:
       WORKSPACE_ROOT: ${WORKSPACE_ROOT:-/sandbox-workspace/workspaces}
       DOCKER_BIN: ${DOCKER_BIN:-docker}
       DOCKER_HOST: tcp://docker-proxy:2375
+      DOCKER_PROXY_ALLOW_NETWORKS: "${DOCKER_PROXY_ALLOW_NETWORKS:-0}"
       INTERNAL_SERVICE_API_KEY: ${INTERNAL_SERVICE_API_KEY:-CHANGE_ME_local_dev_internal_service_key_32chars}
       SANDBOX_RUNNER_API_KEY: ${SANDBOX_RUNNER_API_KEY:-}
     depends_on:

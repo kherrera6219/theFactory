@@ -712,7 +712,7 @@
             "type": "boolean"
           },
           "start_lifecycle": {
-            "default": false,
+            "default": true,
             "title": "Start Lifecycle",
             "type": "boolean"
           },
@@ -746,7 +746,7 @@
             "type": "boolean"
           },
           "start_lifecycle": {
-            "default": false,
+            "default": true,
             "title": "Start Lifecycle",
             "type": "boolean"
           }
@@ -2121,6 +2121,66 @@
           }
         },
         "title": "PushLocalBranchBody",
+        "type": "object"
+      },
+      "PushLocalBranchConfirmBody": {
+        "additionalProperties": false,
+        "description": "Strict payload confirming host-side push of a prepared ``factory/*`` branch.",
+        "properties": {
+          "binding_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Binding Id",
+            "type": "string"
+          },
+          "branch_name": {
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Branch Name",
+            "type": "string"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "host_pushed": {
+            "title": "Host Pushed",
+            "type": "boolean"
+          },
+          "pushed_commit": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Pushed Commit",
+            "type": "string"
+          },
+          "version_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Id"
+          }
+        },
+        "required": [
+          "branch_name",
+          "pushed_commit",
+          "binding_id",
+          "host_pushed"
+        ],
+        "title": "PushLocalBranchConfirmBody",
         "type": "object"
       },
       "QueryRequest": {
@@ -15190,6 +15250,106 @@
           }
         },
         "summary": "Push Mission Local Branch Route"
+      }
+    },
+    "/missions/{mission_id}/push-local-branch/confirm": {
+      "post": {
+        "description": "Confirm the host-side outcome of pushing a prepared ``factory/*`` branch.",
+        "operationId": "confirm_mission_local_branch_push_route_missions__mission_id__push_local_branch_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mission_id",
+            "required": true,
+            "schema": {
+              "title": "Mission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-api-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-tenant-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Tenant-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-operator-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Operator-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushLocalBranchConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Mission Local Branch Push Route Missions  Mission Id  Push Local Branch Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Mission Local Branch Push Route"
       }
     },
     "/missions/{mission_id}/resolve-qc-block": {

@@ -13,6 +13,7 @@ import asyncio
 import copy
 import logging
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,9 +37,26 @@ from .models import MissionState
 from .rqca_agent import RQCA_HARNESS_VERSION, run_runtime_qc
 from .rqca_repair import _prioritize_repair_files, merge_repaired_files, summarize_bundle_symbols
 from .tools_types import wrap_untrusted_content
-from .workspace import sync_generated_output_to_workspace, workspace_from_mission_metadata
+from .workspace import _run_git, sync_generated_output_to_workspace, workspace_from_mission_metadata
 
 LOGGER = logging.getLogger(__name__)
+_MAX_REVIEW_LOCKS = 256
+_REVIEW_MISSION_LOCKS: OrderedDict[str, asyncio.Lock] = OrderedDict()
+
+
+def _get_mission_review_lock(mission_id: str) -> asyncio.Lock:
+    existing = _REVIEW_MISSION_LOCKS.get(mission_id)
+    if existing is not None:
+        _REVIEW_MISSION_LOCKS.move_to_end(mission_id)
+        return existing
+    if len(_REVIEW_MISSION_LOCKS) >= _MAX_REVIEW_LOCKS:
+        for key, candidate in list(_REVIEW_MISSION_LOCKS.items()):
+            if not candidate.locked():
+                _REVIEW_MISSION_LOCKS.pop(key, None)
+                break
+    lock = asyncio.Lock()
+    _REVIEW_MISSION_LOCKS[mission_id] = lock
+    return lock
 
 REVIEW_REVISION_SCHEMA_VERSION = "review_revision_report.v1"
 
@@ -511,7 +529,7 @@ async def _persist_review_batch_safe(
             new_revision_fingerprint=new_fp,
             old_artifact_digest=old_digest,
             new_artifact_digest=new_digest,
-            status="blocked" if qc_verdict == "FAIL" else "applied",
+            status="applied" if qc_verdict in {"PASS", "SKIPPED"} else "blocked",
             hunk_reverts=list(hunk_reverts or []),
             comments=comments,
             result=report,
@@ -519,7 +537,7 @@ async def _persist_review_batch_safe(
             review_batch_id=batch_id,
         )
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("skipping mission_review_batches DB row in non-PG test mode: %s", exc)
+        LOGGER.warning("failed to persist mission_review_batches row for %s: %s", mission_id, exc)
 
 
 def _select_primary_code_artifact(artifacts: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -527,6 +545,15 @@ def _select_primary_code_artifact(artifacts: list[dict[str, Any]]) -> dict[str, 
         (a for a in artifacts if str(a.get("artifact_type") or "") == "generated_code"),
         artifacts[0] if artifacts else None,
     )
+
+
+def _rollback_workspace_head(ws: Any, prev_head: str | None) -> None:
+    if ws is None or not prev_head:
+        return
+    try:
+        _run_git(ws.workspace_dir, ["reset", "--hard", prev_head], check=False)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("failed rolling back workspace %s to %s: %s", ws.workspace_id, prev_head, exc)
 
 
 async def apply_cto_review_batch(
@@ -542,6 +569,29 @@ async def apply_cto_review_batch(
 ) -> dict[str, Any]:
     """Apply hunk reverts + inline ``@specialist`` comments, rotate digests, and re-verify QC."""
     del max_repair_attempts
+    review_lock = _get_mission_review_lock(mission_id)
+    async with review_lock:
+        return await _apply_cto_review_batch_locked(
+            app=app,
+            settings=settings,
+            mission_id=mission_id,
+            base_revision_fingerprint=base_revision_fingerprint,
+            hunk_reverts=hunk_reverts,
+            comments=comments,
+            operator_id=operator_id,
+        )
+
+
+async def _apply_cto_review_batch_locked(
+    *,
+    app: Any,
+    settings: Any,
+    mission_id: str,
+    base_revision_fingerprint: str,
+    hunk_reverts: list[dict[str, Any]] | None,
+    comments: list[dict[str, Any]] | None,
+    operator_id: str,
+) -> dict[str, Any]:
     mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
     if mission is None:
         raise KeyError(f"Mission {mission_id!r} not found")
@@ -600,6 +650,8 @@ async def apply_cto_review_batch(
     metadata.pop("equivalence_report", None)
     metadata.pop("security_compliance_report", None)
 
+    ws_before = await asyncio.to_thread(workspace_from_mission_metadata, metadata, settings=settings)
+    prev_head = await asyncio.to_thread(ws_before.current_head) if ws_before is not None else None
     await asyncio.to_thread(
         sync_generated_output_to_workspace,
         mission_id,
@@ -608,14 +660,18 @@ async def apply_cto_review_batch(
         commit_message=f"mission {mission_id}: cto inline review revision",
         settings=settings,
     )
-    qc_verdict, val_report = await _run_post_review_verification(
-        mission_id=mission_id,
-        metadata=metadata,
-        new_gen=new_gen,
-        new_digest=new_digest,
-        target_lang=target_lang,
-        settings=settings,
-    )
+    try:
+        qc_verdict, val_report = await _run_post_review_verification(
+            mission_id=mission_id,
+            metadata=metadata,
+            new_gen=new_gen,
+            new_digest=new_digest,
+            target_lang=target_lang,
+            settings=settings,
+        )
+    except Exception:
+        await asyncio.to_thread(_rollback_workspace_head, ws_before, prev_head)
+        raise
 
     specialist_id = str(
         metadata.get("assigned_specialist_agent_id") or resolve_specialist_agent_id(target_lang)

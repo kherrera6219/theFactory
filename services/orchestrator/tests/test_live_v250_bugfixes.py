@@ -186,6 +186,9 @@ async def test_security_qc_and_requirement_validation_block_enterprise_grade() -
     ):
         pkg = mock_pkg.return_value
         pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.merge_mission_metadata_fields = (
+            lambda _s, _id, fields: setattr(mission, "metadata", {**mission.metadata, **fields}) or mission
+        )
         pkg.storage.update_mission_metadata = (
             lambda _s, _id, md: setattr(mission, "metadata", md) or mission
         )
@@ -412,6 +415,9 @@ async def test_equivalence_block_sets_completion_blocked_and_quarantines() -> No
     ):
         pkg = mock_pkg.return_value
         pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.merge_mission_metadata_fields = (
+            lambda _s, _id, fields: setattr(mission, "metadata", {**mission.metadata, **fields}) or mission
+        )
         pkg.storage.update_mission_metadata = (
             lambda _s, _id, md: setattr(mission, "metadata", md) or mission
         )
@@ -684,6 +690,9 @@ async def test_post_repair_equivalence_failure_blocks_completion() -> None:
     ):
         pkg = mock_pkg.return_value
         pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.merge_mission_metadata_fields = (
+            lambda _s, _id, fields: setattr(mission, "metadata", {**mission.metadata, **fields}) or mission
+        )
         pkg.storage.update_mission_metadata = (
             lambda _s, _id, md: setattr(mission, "metadata", md) or mission
         )
@@ -754,6 +763,9 @@ async def test_post_repair_security_compliance_failure_blocks_completion() -> No
     ):
         pkg = mock_pkg.return_value
         pkg.storage.fetch_mission = lambda _s, _id: mission
+        pkg.storage.merge_mission_metadata_fields = (
+            lambda _s, _id, fields: setattr(mission, "metadata", {**mission.metadata, **fields}) or mission
+        )
         pkg.storage.update_mission_metadata = (
             lambda _s, _id, md: setattr(mission, "metadata", md) or mission
         )

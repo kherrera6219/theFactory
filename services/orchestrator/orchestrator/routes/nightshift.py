@@ -39,6 +39,143 @@ LOGGER = logging.getLogger(__name__)
 router = APIRouter()
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _STRICT_ENVS = frozenset({"production", "prod", "staging"})
+_MAX_PROPOSAL_LOCKS = 256
+_PROPOSAL_CLAIM_LOCKS: dict[str, asyncio.Lock] = {}
+_PROPOSAL_COLS_SQL = (
+    "proposal_id, run_id, project_id, base_version_id, base_git_commit, finding_fingerprint, "
+    "proposal_kind, severity, title, summary, agent_id, evidence_json, proposed_patch_text, "
+    "estimated_fix_cost_usd, run_spent_usd, state, spawned_mission_id, decided_by, decided_at, "
+    "approval_hmac, created_at, updated_at"
+)
+
+
+def _get_proposal_claim_lock(proposal_id: str) -> asyncio.Lock:
+    existing = _PROPOSAL_CLAIM_LOCKS.get(proposal_id)
+    if existing is not None:
+        return existing
+    if len(_PROPOSAL_CLAIM_LOCKS) >= _MAX_PROPOSAL_LOCKS:
+        for key, lock in list(_PROPOSAL_CLAIM_LOCKS.items()):
+            if not lock.locked():
+                _PROPOSAL_CLAIM_LOCKS.pop(key, None)
+                if len(_PROPOSAL_CLAIM_LOCKS) < _MAX_PROPOSAL_LOCKS:
+                    break
+    lock = asyncio.Lock()
+    _PROPOSAL_CLAIM_LOCKS[proposal_id] = lock
+    return lock
+
+
+def _is_native_proposal_update_fn() -> bool:
+    fn = getattr(storage_nightshift, "update_nightshift_proposal_decision", None)
+    return callable(fn) and getattr(fn, "__module__", None) == storage_nightshift.__name__
+
+
+def _claim_proposal_sync(
+    settings: Any,
+    *,
+    proposal_id: str,
+    actor: str,
+    mission_id: str,
+    approval_hmac: str,
+) -> dict[str, Any] | None:
+    """Atomically transition a ``pending_cto`` proposal to claimed before launching a mission."""
+    if _is_native_proposal_update_fn():
+        with (
+            storage_nightshift.get_connection() as conn,
+            conn.transaction(),
+            conn.cursor() as cur,
+        ):
+            cur.execute(
+                f"UPDATE nightshift_proposals SET state = 'approved_mission_launched', "
+                f"spawned_mission_id = %s, decided_by = %s, decided_at = NOW(), "
+                f"approval_hmac = %s, updated_at = NOW() "
+                f"WHERE proposal_id = %s AND state = 'pending_cto' "
+                f"RETURNING {_PROPOSAL_COLS_SQL}",
+                (
+                    mission_id,
+                    str(actor or "operator").strip()[:160],
+                    approval_hmac,
+                    proposal_id,
+                ),
+            )
+            row = cur.fetchone()
+        return storage_nightshift._row_to_proposal(row) if row is not None else None
+    return storage_nightshift.update_nightshift_proposal_decision(
+        settings,
+        proposal_id=proposal_id,
+        state="approved_mission_launched",
+        decided_by=actor,
+        spawned_mission_id=mission_id,
+        approval_hmac=approval_hmac,
+        suppress_fingerprint=False,
+    )
+
+
+def _rollback_proposal_claim_sync(
+    settings: Any,
+    *,
+    proposal_id: str,
+    claimed_mission_id: str,
+) -> None:
+    """Release an approval claim back to ``pending_cto`` if mission creation fails."""
+    if _is_native_proposal_update_fn():
+        with (
+            storage_nightshift.get_connection() as conn,
+            conn.transaction(),
+            conn.cursor() as cur,
+        ):
+            cur.execute(
+                "UPDATE nightshift_proposals SET state = 'pending_cto', "
+                "spawned_mission_id = NULL, decided_by = NULL, decided_at = NULL, "
+                "approval_hmac = NULL, updated_at = NOW() "
+                "WHERE proposal_id = %s AND state = 'approved_mission_launched' "
+                "AND spawned_mission_id = %s",
+                (proposal_id, claimed_mission_id),
+            )
+        return
+    storage_nightshift.update_nightshift_proposal_decision(
+        settings,
+        proposal_id=proposal_id,
+        state="pending_cto",
+        decided_by="system-rollback",
+        spawned_mission_id=None,
+        approval_hmac=None,
+        suppress_fingerprint=False,
+    )
+
+
+def _reconcile_spawned_mission_id_sync(
+    settings: Any,
+    *,
+    proposal_id: str,
+    claimed_mission_id: str,
+    actual_mission_id: str,
+    actor: str,
+    approval_hmac: str,
+) -> dict[str, Any] | None:
+    """Keep ``spawned_mission_id`` aligned if ``create_mission`` returns a different ID."""
+    if _is_native_proposal_update_fn():
+        with (
+            storage_nightshift.get_connection() as conn,
+            conn.transaction(),
+            conn.cursor() as cur,
+        ):
+            cur.execute(
+                f"UPDATE nightshift_proposals SET spawned_mission_id = %s, updated_at = NOW() "
+                f"WHERE proposal_id = %s AND spawned_mission_id = %s "
+                f"RETURNING {_PROPOSAL_COLS_SQL}",
+                (actual_mission_id, proposal_id, claimed_mission_id),
+            )
+            row = cur.fetchone()
+        return storage_nightshift._row_to_proposal(row) if row is not None else None
+    return storage_nightshift.update_nightshift_proposal_decision(
+        settings,
+        proposal_id=proposal_id,
+        state="approved_mission_launched",
+        decided_by=actor,
+        spawned_mission_id=actual_mission_id,
+        approval_hmac=approval_hmac,
+        suppress_fingerprint=False,
+    )
 
 
 def _actor_label(auth: AuthContext, fallback: str = "cto-operator") -> str:
@@ -416,41 +553,12 @@ def _compute_approval_hmac(
     return hmac.new(secret.encode("utf-8"), payload_digest.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-@router.post("/internal/nightshift/proposals/{proposal_id}/approve")
-async def approve_nightshift_proposal(
-    request: Request,
-    proposal_id: str,
+def _build_approval_mission_request(
+    proposal: dict[str, Any],
     payload: ProposalApproveRequest,
-    _auth: AuthContext = MUTATION_AUTH_DEP,
-) -> dict[str, Any]:
-    """Approve a read-only Night Shift proposal and launch a standard brownfield fix mission."""
-    import orchestrator.main as _main
-
-    pid_clean = _clean_id(proposal_id, "proposal_id")
-    await _main._ensure_db_ready(request.app)
-    settings = request.app.state.settings
-    proposal = await asyncio.to_thread(
-        storage_nightshift.get_nightshift_proposal, settings, pid_clean
-    )
-    if proposal is None:
-        raise HTTPException(status_code=404, detail="Night Shift proposal not found")
-    await asyncio.to_thread(
-        enforce_project_tenant_access,
-        settings,
-        _auth,
-        str(proposal["project_id"]),
-        resource_label="nightshift_proposal",
-    )
-    if proposal["state"] == "approved_mission_launched":
-        raise HTTPException(
-            status_code=409,
-            detail=f"Proposal already launched mission {proposal.get('spawned_mission_id')}",
-        )
-
-    actor = _actor_label(_auth, payload.decided_by)
-    # Verify HMAC configuration BEFORE spawning a mission so strict envs fail closed cleanly.
-    sig = _compute_approval_hmac(proposal, actor, settings=settings)
-
+    auth: AuthContext,
+    mission_id: str,
+) -> MissionCreate:
     m_type, out_mode = _mission_type_for_proposal(proposal["proposal_kind"])
     cap_usd = (
         float(payload.spend_cap_usd)
@@ -490,8 +598,8 @@ async def approve_nightshift_proposal(
     if wrapped_patch:
         prompt_lines.append(f"Verified disposable trial diff context:\n{wrapped_patch}")
 
-    mission_req = MissionCreate(
-        mission_id=f"mission-nsfix-{uuid.uuid4().hex[:12]}",
+    return MissionCreate(
+        mission_id=mission_id,
         project_id=proposal["project_id"],
         prompt="\n\n".join(prompt_lines),
         requested_target_language=payload.target_language,
@@ -503,20 +611,115 @@ async def approve_nightshift_proposal(
             "nightshift_base_commit": proposal.get("base_git_commit"),
             "spend_cap_usd": round(cap_usd, 4),
             "spend_cap_policy": "pause",
-            **({"tenant_id": _auth.tenant_id} if _auth.tenant_id else {}),
+            **({"tenant_id": auth.tenant_id} if auth.tenant_id else {}),
         },
     )
-    created_mission = await create_mission(request, mission_req, _auth=_auth)
-    updated = await asyncio.to_thread(
-        storage_nightshift.update_nightshift_proposal_decision,
-        settings,
-        proposal_id=pid_clean,
-        state="approved_mission_launched",
-        decided_by=actor,
-        spawned_mission_id=created_mission.mission_id,
-        approval_hmac=sig,
-        suppress_fingerprint=False,
+
+
+def _raise_for_non_pending_proposal(proposal: dict[str, Any]) -> None:
+    state = str(proposal.get("state") or "")
+    if state == "approved_mission_launched":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Proposal already launched mission {proposal.get('spawned_mission_id')}",
+        )
+    if state != "pending_cto":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Proposal is in state '{state}' and cannot be approved",
+        )
+
+
+@router.post("/internal/nightshift/proposals/{proposal_id}/approve")
+async def approve_nightshift_proposal(
+    request: Request,
+    proposal_id: str,
+    payload: ProposalApproveRequest,
+    _auth: AuthContext = MUTATION_AUTH_DEP,
+) -> dict[str, Any]:
+    """Approve a read-only Night Shift proposal and launch a standard brownfield fix mission."""
+    import orchestrator.main as _main
+
+    pid_clean = _clean_id(proposal_id, "proposal_id")
+    await _main._ensure_db_ready(request.app)
+    settings = request.app.state.settings
+    proposal = await asyncio.to_thread(
+        storage_nightshift.get_nightshift_proposal, settings, pid_clean
     )
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+    await asyncio.to_thread(
+        enforce_project_tenant_access,
+        settings,
+        _auth,
+        str(proposal["project_id"]),
+        resource_label="nightshift_proposal",
+    )
+    _raise_for_non_pending_proposal(proposal)
+
+    actor = _actor_label(_auth, payload.decided_by)
+    # Verify HMAC configuration BEFORE claiming or spawning so strict envs fail closed cleanly.
+    sig = _compute_approval_hmac(proposal, actor, settings=settings)
+    claimed_mission_id = f"mission-nsfix-{uuid.uuid4().hex[:12]}"
+    mission_req = _build_approval_mission_request(proposal, payload, _auth, claimed_mission_id)
+
+    lock = _get_proposal_claim_lock(pid_clean)
+    async with lock:
+        fresh = await asyncio.to_thread(
+            storage_nightshift.get_nightshift_proposal, settings, pid_clean
+        )
+        if fresh is None:
+            raise HTTPException(status_code=404, detail="Night Shift proposal not found")
+        _raise_for_non_pending_proposal(fresh)
+        updated = await asyncio.to_thread(
+            _claim_proposal_sync,
+            settings,
+            proposal_id=pid_clean,
+            actor=actor,
+            mission_id=claimed_mission_id,
+            approval_hmac=sig,
+        )
+        if updated is None:
+            conflict = await asyncio.to_thread(
+                storage_nightshift.get_nightshift_proposal, settings, pid_clean
+            )
+            if conflict is not None:
+                _raise_for_non_pending_proposal(conflict)
+            raise HTTPException(
+                status_code=409,
+                detail="Proposal was already claimed by another approval request",
+            )
+        try:
+            created_mission = await create_mission(request, mission_req, _auth=_auth)
+        except BaseException:
+            try:
+                await asyncio.to_thread(
+                    _rollback_proposal_claim_sync,
+                    settings,
+                    proposal_id=pid_clean,
+                    claimed_mission_id=claimed_mission_id,
+                )
+            except Exception as rollback_exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "nightshift proposal rollback failed proposal_id=%s mission_id=%s err=%s",
+                    pid_clean,
+                    claimed_mission_id,
+                    rollback_exc,
+                )
+            raise
+        if created_mission.mission_id != claimed_mission_id:
+            reconciled = await asyncio.to_thread(
+                _reconcile_spawned_mission_id_sync,
+                settings,
+                proposal_id=pid_clean,
+                claimed_mission_id=claimed_mission_id,
+                actual_mission_id=created_mission.mission_id,
+                actor=actor,
+                approval_hmac=sig,
+            )
+            if reconciled is not None:
+                updated = reconciled
+
     await _emit_nightshift_audit(
         request.app,
         event_type="nightshift.proposal_approved",

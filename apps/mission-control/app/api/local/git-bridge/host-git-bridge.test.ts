@@ -222,7 +222,8 @@ describe("host-git-bridge & API routes", () => {
 
     // 2. Upstream orchestrator bind + push-branch with checked-out branch safety guard
     process.env.INTERNAL_SERVICE_API_KEY = "internal-secret";
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const confirmCalls: Array<Record<string, unknown>> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/internal/workspaces/bind-mirror")) {
         return new Response(
@@ -234,6 +235,18 @@ describe("host-git-bridge & API routes", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
+      if (url.includes("/push-local-branch/confirm")) {
+        const parsedBody = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>;
+        confirmCalls.push(parsedBody);
+        return new Response(
+          JSON.stringify({
+            confirmed: parsedBody.host_pushed === true,
+            host_pushed: parsedBody.host_pushed === true,
+            audit_event_type: "LOCAL_GIT_BRANCH_PUSHED",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (url.includes("/missions/m-ok/push-local-branch")) {
         return new Response(
           JSON.stringify({
@@ -241,6 +254,8 @@ describe("host-git-bridge & API routes", () => {
             binding_id: foundByProj?.binding_id,
             branch_name: "factory/m-ok",
             pushed_commit: c1,
+            version_id: "ver-prep-1",
+            audit_event_type: "MIRROR_BRANCH_PREPARED",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -264,6 +279,16 @@ describe("host-git-bridge & API routes", () => {
     });
     expect(pushRes.status).toBe(200);
     expect(pushRes.data.host_pushed).toBe(true);
+    expect(pushRes.data.host_push_confirmed).toBe(true);
+    expect(pushRes.data.audit_event_type).toBe("LOCAL_GIT_BRANCH_PUSHED");
+    expect(confirmCalls).toContainEqual(
+      expect.objectContaining({
+        branch_name: "factory/m-ok",
+        pushed_commit: c1,
+        version_id: "ver-prep-1",
+        host_pushed: true,
+      }),
+    );
     expect(
       await runHostGit(["-C", hostRepo, "rev-parse", "refs/heads/factory/m-ok"]),
     ).toBe(c1);
@@ -277,7 +302,7 @@ describe("host-git-bridge & API routes", () => {
     });
     expect(blockedRes.status).toBe(409);
 
-    // Checked-out target branch guard rejects with 409
+    // Checked-out target branch guard rejects with 409 and reports host_pushed=false
     fs.writeFileSync(path.join(hostRepo, "index.ts"), "export const v = 1;\n", "utf-8");
     await runHostGit(["-C", hostRepo, "checkout", "factory/m-ok"]);
     await expect(
@@ -287,6 +312,14 @@ describe("host-git-bridge & API routes", () => {
         branchName: "factory/m-ok",
       }),
     ).rejects.toThrow(/currently checked out/);
+    expect(confirmCalls).toContainEqual(
+      expect.objectContaining({
+        branch_name: "factory/m-ok",
+        pushed_commit: c1,
+        host_pushed: false,
+        failure_reason: expect.stringContaining("currently checked out"),
+      }),
+    );
     await runHostGit(["-C", hostRepo, "checkout", "main"]);
 
     // 3. Exercise bind/route.ts, sync/route.ts, and push-branch/route.ts POST handlers
@@ -390,5 +423,54 @@ describe("host-git-bridge & API routes", () => {
     ).toBe(401);
 
     expect(fetchSpy).toHaveBeenCalled();
+  }, 20_000);
+
+  it("handles missing or failing confirm endpoint gracefully without losing host push status", async () => {
+    const hostRepo = path.join(tempRoot, "my-confirm-fallback");
+    const c1 = initTempGitRepo(hostRepo);
+    await bindAndSyncHostRepo({
+      hostPath: hostRepo,
+      projectId: "proj-confirm",
+      displayName: "Confirm Fallback",
+    });
+    const bound = findBoundRepoEntry({ projectId: "proj-confirm" });
+    expect(bound).not.toBeNull();
+
+    const mirrorDir = path.join(
+      resolveSandboxWorkspaceHostRoot(),
+      "repo-mirrors",
+      bound!.mirror_rel_path,
+    );
+    await runHostGit([`--git-dir=${mirrorDir}`, "update-ref", "refs/heads/factory/m-cf", c1]);
+
+    process.env.INTERNAL_SERVICE_API_KEY = "internal-secret";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/push-local-branch/confirm")) {
+        return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          project_id: "proj-confirm",
+          binding_id: bound?.binding_id,
+          branch_name: "factory/m-cf",
+          pushed_commit: c1,
+          audit_event_type: "MIRROR_BRANCH_PREPARED",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const res = await pushVerifiedBranchToHostRepo({
+      missionId: "m-cf",
+      projectId: "proj-confirm",
+      branchName: "factory/m-cf",
+    });
+    expect(res.status).toBe(200);
+    expect(res.data.host_pushed).toBe(true);
+    expect(res.data.host_push_confirmed).toBe(false);
+    expect(res.data.audit_event_type).toBe("MIRROR_BRANCH_PREPARED");
+    expect(warnSpy).toHaveBeenCalled();
   }, 20_000);
 });

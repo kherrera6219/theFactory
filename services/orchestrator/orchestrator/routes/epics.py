@@ -71,7 +71,7 @@ class EpicRfcApprovePayload(BaseModel):
 
     approved_by: str = Field(default="operator", min_length=1, max_length=160)
     spawn_children: bool = True
-    start_lifecycle: bool = False
+    start_lifecycle: bool = True
 
 
 class EpicPrototypeReviewPayload(BaseModel):
@@ -82,7 +82,7 @@ class EpicPrototypeReviewPayload(BaseModel):
     comment: str | None = Field(default=None, max_length=1000)
     reviewer: str = Field(default="operator", max_length=160)
     spawn_children: bool = True
-    start_lifecycle: bool = False
+    start_lifecycle: bool = True
 
 
 class EpicContractAmendPayload(BaseModel):

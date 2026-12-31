@@ -23,14 +23,15 @@ from typing import Any
 from .project_identity import normalize_project_id
 from .workspace_archive import verify_no_escaping_symlinks
 from .workspace_git import (
+    _WORKSPACE_GIT_LOCK_POOL,
     DEFAULT_SUBDIRECTORY,
     WORKSPACE_INTERNAL_DIR,
     WorkspaceError,
     WorkspaceSecurityError,
     _acquire_cross_process_lock_file,
     _enforce_local_import_root,
-    _get_workspace_thread_lock,
     _mission_branch_name,
+    _release_cross_process_lock_file,
     _resolve_workspace_dir,
     _rmtree_force,
     _run_git,
@@ -112,21 +113,18 @@ def project_repo_hub_lock(hub_git_dir: Path, *, timeout_seconds: float = 30.0) -
     when both are needed so nested lock acquisition is strictly ordered and deadlock-free.
     """
     hub_key = "hub:" + os.path.normcase(os.path.realpath(str(hub_git_dir)))
-    t_lock = _get_workspace_thread_lock(hub_key)
-    if not t_lock.acquire(timeout=max(1.0, float(timeout_seconds))):
-        raise WorkspaceError(f"Timed out acquiring project repo hub lock for {hub_git_dir}")
     lock_file = _hub_lock_path(hub_git_dir)
-    fd: int | None = None
-    try:
+    with _WORKSPACE_GIT_LOCK_POOL.acquire(
+        hub_key,
+        timeout_seconds=timeout_seconds,
+        error_cls=WorkspaceError,
+        label=f"project repo hub lock for {hub_git_dir}",
+    ):
         fd = _acquire_cross_process_lock_file(lock_file, hub_git_dir, timeout_seconds)
-        yield
-    finally:
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-            with contextlib.suppress(OSError):
-                lock_file.unlink(missing_ok=True)
-        t_lock.release()
+        try:
+            yield
+        finally:
+            _release_cross_process_lock_file(fd)
 
 
 def _run_bare_git(

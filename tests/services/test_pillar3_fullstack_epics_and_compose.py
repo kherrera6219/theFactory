@@ -25,6 +25,7 @@ from orchestrator import (
     sandbox_validators,
     storage,
     storage_epics,
+    storage_missions,
     storage_projects,
 )
 from orchestrator.auth import AuthContext
@@ -629,6 +630,11 @@ def _install_inmemory_epic_stores(
     )
     monkeypatch.setattr(
         storage, "upsert_mission", lambda _s, rec, _idem=None: missions_db.__setitem__(rec.mission_id, rec)
+    )
+    monkeypatch.setattr(
+        storage_missions,
+        "persist_intake_mission",
+        lambda _s, rec, _idem=None: missions_db.setdefault(rec.mission_id, rec) is rec,
     )
     monkeypatch.setattr(storage, "insert_mission_event", lambda *_a, **_k: None)
     monkeypatch.setattr(storage, "fetch_mission", lambda _s, mid: missions_db.get(mid))

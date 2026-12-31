@@ -2924,6 +2924,12 @@ async def test_advance_verified_to_complete_records_completion_block_and_emit_fa
             lambda _settings, _mission_id, metadata: setattr(mission, "metadata", metadata)
             or mission
         )
+        mock_storage.merge_mission_metadata_fields = (
+            lambda _settings, _mission_id, patch: setattr(
+                mission, "metadata", {**(mission.metadata or {}), **patch}
+            )
+            or mission
+        )
         mock_storage.insert_mission_event = (
             lambda _settings, _mission_id, _previous, _new, event_type: inserted_events.append(
                 event_type
@@ -3415,6 +3421,9 @@ class TestAdvanceMissionLifecycleV2:
             mock_storage.transition_mission_state = transition_mission_state
             mock_storage.fetch_mission = fetch_mission
             mock_storage.update_mission_metadata = update_metadata
+            mock_storage.merge_mission_metadata_fields = lambda _s, _m, patch: update_metadata(
+                _s, _m, {**(fetch_mission(_s, _m).metadata or {}), **patch}
+            )
             mock_storage.insert_mission_event = insert_mission_event
 
             with patch(
@@ -4464,6 +4473,12 @@ async def test_runtime_qc_block_records_a_readable_reason() -> None:
             lambda _s, _m, metadata, _mission=mission: setattr(_mission, "metadata", metadata)
             or _mission
         )
+        mock_storage.merge_mission_metadata_fields = (
+            lambda _s, _m, patch, _mission=mission: setattr(
+                _mission, "metadata", {**(_mission.metadata or {}), **patch}
+            )
+            or _mission
+        )
         with patch.object(
             orchestrator_mission_flow_v2_lifecycle,
             "_prepare_equivalence_report",
@@ -4537,6 +4552,12 @@ async def test_spend_cap_pause_is_not_reported_as_a_runtime_qc_failure() -> None
         )
         mock_storage.update_mission_metadata = (
             lambda _s, _m, metadata, _mission=mission: setattr(_mission, "metadata", metadata)
+            or _mission
+        )
+        mock_storage.merge_mission_metadata_fields = (
+            lambda _s, _m, patch, _mission=mission: setattr(
+                _mission, "metadata", {**(_mission.metadata or {}), **patch}
+            )
             or _mission
         )
         with patch.object(

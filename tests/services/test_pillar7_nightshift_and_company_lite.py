@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 import yaml
@@ -510,8 +510,8 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
     # Active daytime mission yielding + emergency stop checks
     monkeypatch.setattr(
         nightshift_scheduler.storage,
-        "list_missions",
-        lambda _s, limit=50: [
+        "list_missions_summary",
+        lambda _s, limit=50, exclude_system=True: [
             MissionRecord(
                 mission_id="mission-live-1", prompt="run", requested_target_language="python",
                 state=MissionState.running, metadata={}, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
@@ -592,7 +592,12 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
             "enabled_jobs": list(storage_nightshift.DEFAULT_ENABLED_JOBS),
         },
     )
-    monkeypatch.setattr(nightshift_scheduler.audit_events, "record_support_agent_action", MagicMock(), raising=False)
+    audit_spy = create_autospec(
+        nightshift_scheduler.audit_events.record_support_agent_action,
+        spec_set=True,
+    )
+    audit_spy.return_value = {"event_id": "evt-ns-1"}
+    monkeypatch.setattr(nightshift_scheduler.audit_events, "record_support_agent_action", audit_spy)
     rec_e2e = record_sample_workflow(
         project_id="proj-e2e", workflow_name="login",
         steps=[{"action": "click", "target": {"role": "button", "label": "Sign In"}}],
@@ -608,6 +613,12 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
         ignore_active_missions=True,
     )
     assert all5["executed"] is True
+    audit_spy.assert_awaited_once()
+    audit_call = audit_spy.await_args
+    assert audit_call.args[0] is app
+    assert audit_call.kwargs["mission_id"] == "system-nightshift-nsr-e2e1"
+    assert audit_call.kwargs["agent_id"] == "AGENT-04-ACCOUNTANT"
+    assert audit_call.kwargs["event_type"] == "NIGHTSHIFT_RUN_COMPLETED"
 
     monkeypatch.setattr(
         storage_nightshift, "create_nightshift_run_with_budget_lock",

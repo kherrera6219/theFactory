@@ -8,9 +8,11 @@ budget caps and writes strictly read-only proposals to the Executive Decision In
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import socket
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,10 @@ from .workspace import MissionWorkspace
 LOGGER = logging.getLogger(__name__)
 
 
+_LEASE_TTL_SECONDS = 60
+_LEASE_RENEW_INTERVAL_SECONDS = 20.0
+
+
 def _owner_id() -> str:
     return (
         os.getenv("ORCHESTRATOR_INSTANCE_ID", "").strip()
@@ -48,9 +54,17 @@ def _owner_id() -> str:
 
 def has_active_daytime_missions(settings: Any) -> bool:
     """Return True if any non-system user mission is currently queued or running."""
+    summary_fn = getattr(storage, "list_missions_summary", None)
     try:
-        missions = storage.list_missions(settings, 100)
-    except Exception:  # noqa: BLE001
+        if callable(summary_fn):
+            try:
+                missions = summary_fn(settings, limit=100, exclude_system=True)
+            except TypeError:
+                missions = summary_fn(settings, limit=100)
+        else:
+            missions = storage.list_missions(settings, 100)
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.warning("failed to inspect active daytime missions: %s", type(exc).__name__)
         return False
     active_states = {
         MissionState.intake,
@@ -141,6 +155,7 @@ async def execute_project_nightshift_run(
     disposable_root: Path | None = None
     proposals_created: list[dict[str, Any]] = []
     jobs_summary: dict[str, Any] = {"budget_snapshot": budget_info, "jobs_executed": []}
+    eff_routing = routing_mode
 
     try:
         disposable_ws, disp_root = await asyncio.to_thread(
@@ -164,6 +179,7 @@ async def execute_project_nightshift_run(
             routing_mode=routing_mode,
             ollama_model=policy.get("ollama_model"),
         ) as ctx:
+            eff_routing = str(ctx["effective_routing_mode"])
             candidates = await _run_enabled_jobs(
                 enabled_jobs=enabled_jobs,
                 run_id=run_id,
@@ -180,7 +196,6 @@ async def execute_project_nightshift_run(
                 repro_runner=repro_runner,
                 jobs_summary=jobs_summary,
             )
-            eff_routing = str(ctx["effective_routing_mode"])
 
         cfo_report = await summarize_nightshift_cfo_spend(
             settings=settings,
@@ -221,7 +236,7 @@ async def execute_project_nightshift_run(
             jobs_summary=jobs_summary,
         )
         await _record_nightshift_audit_action(
-            settings=settings,
+            app=app,
             sys_mission_id=sys_mission_id,
             project_id=project_id,
             run_id=run_id,
@@ -237,23 +252,45 @@ async def execute_project_nightshift_run(
             "proposals": proposals_created,
         }
     except Exception as exc:
+        err_type = type(exc).__name__
         LOGGER.exception("Night Shift run %s for project %s failed", run_id, project_id)
-        await summarize_nightshift_cfo_spend(
+        cfo_report = await summarize_nightshift_cfo_spend(
             settings=settings,
             system_mission_id=sys_mission_id,
             allocated_cap_usd=allocated_cap,
-            routing_mode=routing_mode,
+            routing_mode=eff_routing,
         )
+        spent_usd = float(cfo_report.get("spent_usd") or 0.0)
+        failure_summary = {
+            **jobs_summary,
+            "error": err_type,
+            "cfo_report": cfo_report,
+        }
         await asyncio.to_thread(
             storage_nightshift.finalize_nightshift_run,
             settings,
             run_id=run_id,
             project_id=project_id,
             status="failed",
-            spent_usd=0.0,
-            jobs_summary={"error": type(exc).__name__},
+            spent_usd=spent_usd,
+            jobs_summary=failure_summary,
         )
-        return {"executed": False, "reason": "run_failed", "error": type(exc).__name__}
+        await _record_nightshift_audit_action(
+            app=app,
+            sys_mission_id=sys_mission_id,
+            project_id=project_id,
+            run_id=run_id,
+            status="failed",
+            spent_usd=spent_usd,
+            proposals_count=len(proposals_created),
+        )
+        return {
+            "executed": False,
+            "reason": "run_failed",
+            "error": err_type,
+            "spent_usd": spent_usd,
+            "cfo_report": cfo_report,
+        }
     finally:
         await asyncio.to_thread(cleanup_disposable_nightshift_root, disposable_root)
 
@@ -327,7 +364,7 @@ async def _run_enabled_jobs(
 
 async def _record_nightshift_audit_action(
     *,
-    settings: Any,
+    app: FastAPI | None,
     sys_mission_id: str,
     project_id: str,
     run_id: str,
@@ -335,23 +372,105 @@ async def _record_nightshift_audit_action(
     spent_usd: float,
     proposals_count: int,
 ) -> None:
+    if app is None:
+        LOGGER.warning(
+            "nightshift audit event skipped for run %s (%s): app is None",
+            run_id,
+            project_id,
+        )
+        return
     record_fn = getattr(audit_events, "record_support_agent_action", None)
     if not callable(record_fn):
+        LOGGER.warning(
+            "nightshift audit event skipped for run %s (%s): record_support_agent_action unavailable",
+            run_id,
+            project_id,
+        )
         return
+    audit_status = "SUCCESS" if status == "completed" else status.upper()
+    payload_summary = {
+        "project_id": project_id,
+        "run_id": run_id,
+        "run_status": status,
+        "spent_usd": spent_usd,
+        "proposals_count": proposals_count,
+        "read_only": True,
+        "summary": (
+            f"Night Shift run {run_id} ({status}): "
+            f"${spent_usd:.4f}, {proposals_count} proposal(s)"
+        ),
+    }
     try:
         res = record_fn(
-            settings=settings,
+            app,
             mission_id=sys_mission_id,
-            project_id=project_id,
             agent_id="AGENT-04-ACCOUNTANT",
             event_type="NIGHTSHIFT_RUN_COMPLETED",
-            summary=f"Night Shift run {run_id} ({status}): ${spent_usd:.4f}, {proposals_count} proposal(s)",
-            details={"run_id": run_id, "status": status, "spent_usd": spent_usd, "read_only": True},
+            status=audit_status,
+            payload_summary=payload_summary,
+            object_type="nightshift_run",
         )
-        if hasattr(res, "__await__"):
+        if inspect.isawaitable(res):
             await res
     except Exception as exc:  # noqa: BLE001
-        LOGGER.debug("nightshift audit event skipped: %s", exc)
+        LOGGER.warning(
+            "nightshift audit event failed for run %s (%s): %s",
+            run_id,
+            project_id,
+            exc,
+        )
+
+
+async def _renew_lease_loop(
+    redis_client: Any,
+    lease: Any,
+    *,
+    ttl_seconds: int = _LEASE_TTL_SECONDS,
+    interval_seconds: float = _LEASE_RENEW_INTERVAL_SECONDS,
+) -> None:
+    """Periodically renew *lease* until cancelled or ownership is lost."""
+    while True:
+        await asyncio.sleep(interval_seconds)
+        renewed = await renew_distributed_lease(redis_client, lease, ttl_seconds)
+        if not renewed:
+            LOGGER.warning(
+                "nightshift scheduler lease renewal returned False for %s",
+                getattr(lease, "name", "nightshift-scheduler"),
+            )
+            return
+
+
+async def _run_project_with_lease_renewal(
+    app: FastAPI,
+    *,
+    project_id: str,
+    redis_client: Any,
+    lease: Any,
+    ttl_seconds: int = _LEASE_TTL_SECONDS,
+    renew_interval_seconds: float = _LEASE_RENEW_INTERVAL_SECONDS,
+) -> tuple[bool, dict[str, Any]]:
+    """Run one project Night Shift sweep while continuously renewing its leader lease."""
+    if redis_client is None or getattr(lease, "mode", "local") == "local":
+        return True, await execute_project_nightshift_run(app, project_id=project_id)
+    renewed = await renew_distributed_lease(redis_client, lease, ttl_seconds)
+    if not renewed:
+        LOGGER.warning("nightshift scheduler lost lease before starting %s", project_id)
+        return False, {"executed": False, "reason": "lease_lost", "project_id": project_id}
+    renewal_task = asyncio.create_task(
+        _renew_lease_loop(
+            redis_client,
+            lease,
+            ttl_seconds=ttl_seconds,
+            interval_seconds=renew_interval_seconds,
+        )
+    )
+    try:
+        result = await execute_project_nightshift_run(app, project_id=project_id)
+        return True, result
+    finally:
+        renewal_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await renewal_task
 
 
 async def nightshift_scheduler_loop(app: FastAPI) -> None:
@@ -370,7 +489,7 @@ async def nightshift_scheduler_loop(app: FastAPI) -> None:
                 redis_client,
                 "nightshift-scheduler",
                 owner_id=_owner_id(),
-                ttl_seconds=60,
+                ttl_seconds=_LEASE_TTL_SECONDS,
             ) as lease:
                 if not lease.acquired:
                     continue
@@ -384,11 +503,14 @@ async def nightshift_scheduler_loop(app: FastAPI) -> None:
                     limit=5,
                 )
                 for policy in due:
-                    if redis_client is not None and lease.mode != "local":
-                        await renew_distributed_lease(redis_client, lease, 60)
-                    await execute_project_nightshift_run(
-                        app, project_id=str(policy["project_id"])
+                    lease_ok, _ = await _run_project_with_lease_renewal(
+                        app,
+                        project_id=str(policy["project_id"]),
+                        redis_client=redis_client,
+                        lease=lease,
                     )
+                    if not lease_ok:
+                        break
         except asyncio.CancelledError:
             raise
         except Exception:

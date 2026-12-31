@@ -5,10 +5,12 @@ import logging
 import os
 import socket
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from fastapi import FastAPI, HTTPException
 
@@ -571,6 +573,87 @@ def _resolve_support_delta_kind(
     return None
 
 
+_DELTA_VERDICT_LOCKS: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, OrderedDict[str, list[Any]]
+] = WeakKeyDictionary()
+_MAX_DELTA_VERDICT_LOCKS = 256
+
+
+@asynccontextmanager
+async def _mission_delta_verdict_lock(mission_id: str) -> AsyncIterator[None]:
+    """Serialize concurrent in-process Delta verdict updates per mission without evicting active locks."""
+    loop = asyncio.get_running_loop()
+    pool = _DELTA_VERDICT_LOCKS.get(loop)
+    if pool is None:
+        pool = OrderedDict()
+        _DELTA_VERDICT_LOCKS[loop] = pool
+    entry = pool.get(mission_id)
+    if entry is None:
+        if len(pool) >= _MAX_DELTA_VERDICT_LOCKS:
+            for candidate_id, candidate_entry in list(pool.items()):
+                if candidate_entry[1] == 0 and not candidate_entry[0].locked():
+                    pool.pop(candidate_id, None)
+                    break
+        entry = [asyncio.Lock(), 0]
+        pool[mission_id] = entry
+    else:
+        pool.move_to_end(mission_id)
+    entry[1] += 1
+    lock: asyncio.Lock = entry[0]
+    try:
+        async with lock:
+            yield
+    finally:
+        current = pool.get(mission_id)
+        if current is entry:
+            current[1] -= 1
+
+
+async def _persist_support_delta_verdict(
+    settings: Any,
+    mission_id: str,
+    support_kind: str,
+    verdict_record: dict[str, Any],
+) -> MissionRecord | None:
+    """Atomically merge ``support_delta_verdicts[support_kind]`` under row/mission lock."""
+    from . import storage_missions
+
+    merge_fn = getattr(storage, "merge_mission_metadata_fields", None)
+    real_merge = getattr(storage_missions, "merge_mission_metadata_fields", None)
+    locked_update = getattr(storage_missions, "_locked_mission_metadata_update", None)
+    if merge_fn is real_merge and callable(locked_update):
+        def _merge_nested(metadata: dict[str, Any], _mission: MissionRecord) -> dict[str, Any]:
+            merged = dict(metadata)
+            existing_support = (
+                dict(merged["support_delta_verdicts"])
+                if isinstance(merged.get("support_delta_verdicts"), dict)
+                else {}
+            )
+            existing_support[support_kind] = verdict_record
+            merged["support_delta_verdicts"] = existing_support
+            return merged
+
+        return await asyncio.to_thread(locked_update, settings, mission_id, _merge_nested)
+
+    async with _mission_delta_verdict_lock(mission_id):
+        mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        if mission is None:
+            return None
+        existing_support = (
+            dict(mission.metadata["support_delta_verdicts"])
+            if isinstance(mission.metadata, dict)
+            and isinstance(mission.metadata.get("support_delta_verdicts"), dict)
+            else {}
+        )
+        existing_support[support_kind] = verdict_record
+        return await asyncio.to_thread(
+            storage.merge_mission_metadata_fields,
+            settings,
+            mission_id,
+            {"support_delta_verdicts": existing_support},
+        )
+
+
 async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -> None:
     """Delta lane handler: record a pod-audit verdict via row-locked metadata merge."""
     settings = app.state.settings
@@ -619,27 +702,19 @@ async def handle_delta_audit_verdict(message: dict[str, Any], *, app: FastAPI) -
     )
 
     if support_kind is not None:
-        mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
-        if mission is None:
-            LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
-            return
-        existing_support = (
-            dict(mission.metadata["support_delta_verdicts"])
-            if isinstance(mission.metadata, dict)
-            and isinstance(mission.metadata.get("support_delta_verdicts"), dict)
-            else {}
+        updated = await _persist_support_delta_verdict(
+            settings,
+            mission_id,
+            support_kind,
+            verdict_record,
         )
-        existing_support[support_kind] = verdict_record
-        updates: dict[str, Any] = {"support_delta_verdicts": existing_support}
     else:
-        updates = {DELTA_AUDIT_GATE_KEY: verdict_record}
-
-    updated = await asyncio.to_thread(
-        storage.merge_mission_metadata_fields,
-        settings,
-        mission_id,
-        updates,
-    )
+        updated = await asyncio.to_thread(
+            storage.merge_mission_metadata_fields,
+            settings,
+            mission_id,
+            {DELTA_AUDIT_GATE_KEY: verdict_record},
+        )
     if updated is None:
         LOGGER.warning("Delta verdict for unknown mission %s; ignoring", mission_id)
         return

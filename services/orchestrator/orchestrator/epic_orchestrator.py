@@ -12,13 +12,15 @@ Coordinates cross-department full-stack epics above individual missions:
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sqlite3
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import storage, storage_epics, storage_projects
+from . import storage, storage_epics, storage_missions, storage_projects
 from .audit_events import record_audit_event
 from .epic_contracts import (
     compute_epic_contract_digest,
@@ -246,11 +248,67 @@ def _spawn_single_specialist_child(
         state=MissionState.queued,
         created_at=datetime.now(UTC),
     )
-    storage.upsert_mission(settings, record, None)
-    storage.insert_mission_event(
-        settings, child_mission_id, MissionState.intake, MissionState.queued, "MISSION_QUEUED"
-    )
+    storage_missions.persist_intake_mission(settings, record, f"epic:{epic_id}:{cid}")
     return record, str(sow_doc["sow_id"])
+
+
+def _component_dep_ids(comp: dict[str, Any]) -> list[str]:
+    return [
+        str(d.get("component_id") if isinstance(d, dict) else d).strip()
+        for d in (comp.get("depends_on") or [])
+        if str(d.get("component_id") if isinstance(d, dict) else d).strip()
+    ]
+
+
+def _resolve_epic_spawn_outcome(
+    components: list[dict[str, Any]],
+    spawned_ids: list[str],
+    budget_blocked_ids: list[str],
+) -> tuple[str, dict[str, Any]]:
+    meta: dict[str, Any] = {"last_spawned_missions": spawned_ids}
+    if budget_blocked_ids:
+        meta["budget_blocked_components"] = budget_blocked_ids
+    if spawned_ids:
+        return "IN_PROGRESS", meta
+    has_active = any(
+        str(c.get("status") or "") in {"queued", "in_progress", "running"}
+        for c in components
+    )
+    if has_active:
+        return "IN_PROGRESS", meta
+    by_id = {str(c["component_id"]): c for c in components}
+    failing_deps = sorted(
+        {
+            dep_id
+            for c in components
+            if c.get("status") in {"pending", "invalidated"}
+            for dep_id in _component_dep_ids(c)
+            if by_id.get(dep_id, {}).get("status") in {"blocked", "failed"}
+            or by_id.get(dep_id, {}).get("unit_passed") is False
+            and by_id.get(dep_id, {}).get("status") not in {"pending", "invalidated"}
+        }
+    )
+    blocked_self = sorted(
+        str(c["component_id"])
+        for c in components
+        if c.get("status") in {"blocked", "failed"}
+    )
+    all_failing = sorted(set(failing_deps) | set(blocked_self))
+    if all_failing or budget_blocked_ids:
+        meta["blocking_dependency_ids"] = all_failing
+        meta["block_reason"] = (
+            "budget_cap_exceeded" if budget_blocked_ids and not all_failing else "upstream_dependency_blocked"
+        )
+        return "BLOCKED", meta
+    return "IN_PROGRESS", meta
+
+
+def _committed_epic_spend_usd(components: list[dict[str, Any]]) -> float:
+    return sum(
+        float(c.get("reserved_usd") or c.get("estimated_usd") or 0.0)
+        for c in components
+        if c.get("child_mission_id") or str(c.get("status") or "") in {"queued", "in_progress", "running", "verified"}
+    )
 
 
 async def spawn_ready_epic_child_missions(
@@ -271,21 +329,21 @@ async def spawn_ready_epic_child_missions(
     contract_files = materialize_frozen_contract_files(contract)
     components = epic.get("components") or []
     by_id = {str(c["component_id"]): c for c in components}
+    raw_cap = epic.get("budget_cap_usd")
+    budget_cap = float(raw_cap) if raw_cap is not None else None
+    committed_usd = _committed_epic_spend_usd(components)
 
     spawned_ids: list[str] = []
+    budget_blocked_ids: list[str] = []
     for comp in components:
         if comp.get("status") not in {"pending", "invalidated"}:
             continue
-        deps = [
-            str(d.get("component_id") if isinstance(d, dict) else d).strip()
-            for d in (comp.get("depends_on") or [])
-        ]
-        # Because the interface contract is frozen upfront, components without
-        # runtime artifact dependencies (or whose upstream components are verified) spawn now.
-        deps_ready = all(
-            by_id.get(dep_id, {}).get("unit_passed") is True for dep_id in deps if dep_id
-        )
-        if not deps_ready:
+        deps = _component_dep_ids(comp)
+        if not all(by_id.get(dep_id, {}).get("unit_passed") is True for dep_id in deps):
+            continue
+        comp_reserve = float(comp.get("reserved_usd") or comp.get("estimated_usd") or 0.0)
+        if budget_cap is not None and committed_usd + comp_reserve > budget_cap + 1e-9:
+            budget_blocked_ids.append(str(comp["component_id"]))
             continue
         record, sow_id = await asyncio.to_thread(
             _spawn_single_specialist_child,
@@ -294,6 +352,7 @@ async def spawn_ready_epic_child_missions(
             comp=comp,
             contract_files=contract_files,
         )
+        committed_usd += comp_reserve
         await asyncio.to_thread(
             storage_epics.upsert_epic_component,
             settings,
@@ -311,19 +370,27 @@ async def spawn_ready_epic_child_missions(
             status="queued",
         )
         spawned_ids.append(record.mission_id)
-        if start_lifecycle and app is not None:
+        if (
+            start_lifecycle
+            and app is not None
+            and bool(getattr(settings, "auto_transition_enabled", False))
+            and getattr(getattr(app, "state", None), "lifecycle_tasks", None) is not None
+        ):
             import orchestrator.main as _main  # noqa: PLC0415
 
             _main.start_lifecycle_task(app, record.mission_id)
 
+    next_state, epic_meta = _resolve_epic_spawn_outcome(
+        components, spawned_ids, budget_blocked_ids
+    )
     await asyncio.to_thread(
         storage_epics.upsert_project_epic,
         settings,
         project_id=pid,
         epic_id=epic_id,
         title=str(epic["title"]),
-        state="IN_PROGRESS",
-        metadata={"last_spawned_missions": spawned_ids},
+        state=next_state,
+        metadata=epic_meta,
     )
     return await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id) or {}
 
@@ -581,7 +648,8 @@ def _collect_child_component_files(
     files_map: dict[str, str] = {}
     ws = workspace_from_mission_metadata(meta, settings=settings)
     if ws is not None:
-        for rel in ws.modified_files("baseline"):
+        base_ref = ws.base_commit or "baseline"
+        for rel in ws.modified_files(base_ref):
             try:
                 files_map[rel] = ws.read_file(rel)
             except FileNotFoundError:
@@ -620,6 +688,18 @@ def _verify_sql_migrations_locally(migrations: list[dict[str, Any]]) -> dict[str
     return {"passed": True, "checked_records": applied}
 
 
+def _default_compose_check_command(lang: str) -> str:
+    if lang == "python":
+        return "python3 -m compileall -q /workspace"
+    if lang in {"typescript", "javascript"}:
+        return (
+            "node -e \"const fs=require('fs');"
+            "const f=fs.readdirSync('/workspace',{recursive:true});"
+            "if(!f.length)process.exit(1)\""
+        )
+    return "test -n \"$(find /workspace -type f -print -quit 2>/dev/null)\""
+
+
 async def _run_epic_e2e_sandbox_verification(
     *,
     settings: Any,
@@ -629,6 +709,7 @@ async def _run_epic_e2e_sandbox_verification(
     docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
     if bool(getattr(settings, "epic_compose_e2e_enabled", False)) and len(components) >= 2:
         svc_specs: list[ComposeServiceSpec] = []
+        any_configured_cmd = False
         for idx, comp in enumerate(components):
             lang = str(comp.get("target_language") or "python").lower()
             img = (
@@ -636,7 +717,16 @@ async def _run_epic_e2e_sandbox_verification(
                 if lang in {"typescript", "javascript"}
                 else "thefactory/sandbox-test-python:1"
             )
-            cmd = "ls -la /workspace >/dev/null"
+            raw_cm = comp.get("metadata")
+            comp_meta: dict[str, Any] = raw_cm if isinstance(raw_cm, dict) else {}
+            configured_cmd = str(
+                comp_meta.get("e2e_command") or comp_meta.get("test_command") or ""
+            ).strip()
+            if configured_cmd:
+                any_configured_cmd = True
+                cmd = configured_cmd
+            else:
+                cmd = _default_compose_check_command(lang)
             svc_specs.append(
                 ComposeServiceSpec(
                     name=f"svc{idx}",
@@ -657,9 +747,10 @@ async def _run_epic_e2e_sandbox_verification(
         res = await run_compose_spec_in_sandbox(spec)
         if not res.infrastructure_error:
             return {
-                "passed": res.succeeded,
+                "passed": bool(res.succeeded),
                 "backend_mode": "real",
-                "real_integration_verified": res.succeeded,
+                "real_integration_verified": bool(res.succeeded),
+                "compose_test_command_status": "EXECUTED" if any_configured_cmd else "NOT_EXECUTED",
                 "exit_code": res.exit_code,
                 "stderr_preview": res.stderr[:400],
                 "scenarios": len(svc_specs),
@@ -678,15 +769,35 @@ async def _run_epic_e2e_sandbox_verification(
         backend_mode="fixture",
         claimed_real_integration=False,
     )
-    passed = bool((res.succeeded or res.infrastructure_error) and honest)
+    passed = bool(res.succeeded and honest)
     return {
         "passed": passed,
+        "status": "error" if res.infrastructure_error else ("passed" if passed else "failed"),
         "backend_mode": "fixture",
         "real_integration_verified": False,
         "exit_code": res.exit_code,
         "infrastructure_note": res.infrastructure_error,
         "scenarios": 1,
     }
+
+
+def _materialize_assembled_components(
+    project_id: str,
+    integration_components: list[dict[str, Any]],
+    ws_parent: Path | None,
+) -> Path:
+    temp_root = Path(tempfile.mkdtemp(prefix=f"hgr-epic-{project_id[:16]}-", dir=ws_parent))
+    for comp in integration_components:
+        raw_files = comp.get("files")
+        files = raw_files if isinstance(raw_files, dict) else {}
+        for rel_path, content in files.items():
+            rel = str(rel_path).replace("\\", "/").lstrip("/")
+            if ".." in Path(rel).parts:
+                continue
+            target = temp_root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(content), encoding="utf-8")
+    return temp_root
 
 
 async def verify_epic_integration(
@@ -761,18 +872,18 @@ async def verify_epic_integration(
     ws_parent_raw = workspace_root()
     ws_parent = Path(ws_parent_raw) if ws_parent_raw and Path(ws_parent_raw).is_dir() else None
     mig_report = _verify_sql_migrations_locally(list(contract.get("sql_migrations") or []))
-    e2e_holder: dict[str, Any] = {}
-
-    def _capture_dir_and_check(temp_root: Path) -> dict[str, Any]:
-        e2e_res = asyncio.run(
-            _run_epic_e2e_sandbox_verification(
-                settings=settings,
-                assembled_dir=temp_root,
-                components=components,
-            )
+    assembled_dir = await asyncio.to_thread(
+        _materialize_assembled_components, pid, integration_components, ws_parent
+    )
+    try:
+        e2e_res = await _run_epic_e2e_sandbox_verification(
+            settings=settings,
+            assembled_dir=assembled_dir,
+            components=components,
         )
-        e2e_holder.update(e2e_res)
-        return e2e_res
+    finally:
+        await asyncio.to_thread(shutil.rmtree, assembled_dir, True)
+    e2e_holder: dict[str, Any] = dict(e2e_res)
 
     report = await asyncio.to_thread(
         run_project_integration,
@@ -781,7 +892,7 @@ async def verify_epic_integration(
         api_endpoints=list(contract.get("api_endpoints") or []),
         ui_consumers=discovered_consumers or list(contract.get("ui_consumers") or []),
         migration_check=lambda _root: mig_report,
-        e2e_check=_capture_dir_and_check,
+        e2e_check=lambda _root: e2e_res,
         workspace_root=ws_parent,
     )
     report["ownership_reports"] = ownership_reports

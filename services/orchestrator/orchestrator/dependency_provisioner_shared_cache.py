@@ -13,27 +13,19 @@ import hashlib
 import json
 import os
 import re
-import threading
-import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from .workspace_git import (
+    KeyedThreadLockPool,
+    _acquire_cross_process_lock_file,
+    _release_cross_process_lock_file,
+)
+
 SHARED_SENTINEL_FILENAME = ".thefactory_shared_manifest.json"
 _SAFE_LANG_RE = re.compile(r"[^a-z0-9]+")
-_SHARED_LOCKS_GUARD = threading.Lock()
-_SHARED_THREAD_LOCKS: dict[str, threading.Lock] = {}
-
-
-def _get_thread_lock(key: str) -> threading.Lock:
-    with _SHARED_LOCKS_GUARD:
-        lock = _SHARED_THREAD_LOCKS.get(key)
-        if lock is None:
-            if len(_SHARED_THREAD_LOCKS) >= 128:
-                _SHARED_THREAD_LOCKS.clear()
-            lock = threading.Lock()
-            _SHARED_THREAD_LOCKS[key] = lock
-        return lock
+_SHARED_LOCK_POOL = KeyedThreadLockPool(max_size=128)
 
 
 def is_shared_manifest_cache_enabled(explicit_flag: bool | None = None) -> bool:
@@ -115,39 +107,24 @@ def shared_manifest_cache_lock(
 ) -> Iterator[None]:
     """Serialize initial provisioning of a shared manifest cache directory across processes."""
     safe_sha = re.sub(r"[^a-f0-9]+", "", str(bundle_sha or "").lower())[:32]
-    t_lock = _get_thread_lock(f"dep-shared:{safe_sha}")
-    if not t_lock.acquire(timeout=max(1.0, float(timeout_seconds))):
-        raise TimeoutError(f"Timed out acquiring thread lock for shared dep cache {safe_sha}")
     lock_dir = Path(dep_cache_root) / ".locks"
     lock_file = lock_dir / f"{safe_sha}.lock"
-    fd: int | None = None
-    try:
-        with contextlib.suppress(OSError):
-            lock_dir.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + max(1.0, float(timeout_seconds))
-        while True:
-            try:
-                fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, f"{os.getpid()}:{time.time()}\n".encode())
-                break
-            except FileExistsError:
-                with contextlib.suppress(OSError):
-                    if (time.time() - lock_file.stat().st_mtime) > 180.0:
-                        lock_file.unlink(missing_ok=True)
-                        continue
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out waiting for shared dep cache lock {safe_sha}") from None
-                time.sleep(0.05)
-            except OSError:
-                break
-        yield
-    finally:
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-            with contextlib.suppress(OSError):
-                lock_file.unlink(missing_ok=True)
-        t_lock.release()
+    with _SHARED_LOCK_POOL.acquire(
+        f"dep-shared:{safe_sha}",
+        timeout_seconds=timeout_seconds,
+        error_cls=TimeoutError,
+        label=f"thread lock for shared dep cache {safe_sha}",
+    ):
+        fd = _acquire_cross_process_lock_file(
+            lock_file,
+            lock_dir,
+            timeout_seconds,
+            error_cls=TimeoutError,
+        )
+        try:
+            yield
+        finally:
+            _release_cross_process_lock_file(fd)
 
 
 def load_shared_manifest_result(

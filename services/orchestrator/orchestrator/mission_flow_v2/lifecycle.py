@@ -130,6 +130,96 @@ async def _delta_audit_gate(*, settings: Any, mission: Any) -> tuple[bool, dict[
     return True, {}
 
 
+async def _emit_blocked_redis_event(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+    event_type: str,
+    label: str,
+) -> None:
+    if app is None or emit_state_event_fn is None:
+        return
+    redis_ready = bool(getattr(app.state, "redis_ready", False))
+    redis_client = getattr(app.state, "redis", None)
+    if not (redis_ready and redis_client is not None):
+        return
+    try:
+        await emit_state_event_fn(
+            settings=settings,
+            validator=validator,
+            redis_client=redis_client,
+            mission=mission,
+            event_type=event_type,
+        )
+    except Exception as exc:
+        LOGGER.warning(
+            "v2: failed to emit %s block event for mission %s: %s",
+            label,
+            mission_id,
+            exc,
+            exc_info=True,
+        )
+
+
+async def _persist_blocked_mission_record(
+    *,
+    app: Any,
+    settings: Any,
+    validator: Any,
+    emit_state_event_fn: Any,
+    mission: Any,
+    mission_id: str,
+    meta: dict[str, Any],
+    report_id: str,
+    details: dict[str, Any],
+    db_event_types: tuple[str, ...],
+    redis_event_type: str,
+    label: str,
+) -> None:
+    """Persist block metadata via row-locked merge, quarantine, record events, and sync Neo4j/Redis."""
+    patch = {
+        "completion_blocked": True,
+        "block_reason": meta.get("block_reason"),
+        "chain_trace": meta.get("chain_trace"),
+        "last_chain_event_type": meta.get("last_chain_event_type"),
+        "last_chain_event_at": meta.get("last_chain_event_at"),
+    }
+    storage_mod = _pkg().storage
+    await asyncio.to_thread(
+        _merge_or_update_metadata,
+        storage_mod,
+        settings,
+        mission_id,
+        patch,
+        meta,
+    )
+    await asyncio.to_thread(quarantine_blocked_delivery, settings, mission_id)
+    for db_event in db_event_types:
+        await asyncio.to_thread(
+            storage_mod.insert_mission_event,
+            settings,
+            mission_id,
+            MissionState.verified,
+            MissionState.verified,
+            db_event,
+        )
+    await _sync_blocked_report_to_neo4j(settings, mission_id, report_id, details)
+    await _emit_blocked_redis_event(
+        app=app,
+        settings=settings,
+        validator=validator,
+        emit_state_event_fn=emit_state_event_fn,
+        mission=mission,
+        mission_id=mission_id,
+        event_type=redis_event_type,
+        label=label,
+    )
+
+
 async def _record_verified_gate_block(
     *,
     app: Any,
@@ -164,69 +254,20 @@ async def _record_verified_gate_block(
         agent_id=CEO_AGENT_ID,
         details=details,
     )
-    await asyncio.to_thread(
-        _pkg().storage.update_mission_metadata,
-        settings,
-        mission_id,
-        meta,
+    await _persist_blocked_mission_record(
+        app=app,
+        settings=settings,
+        validator=validator,
+        emit_state_event_fn=emit_state_event_fn,
+        mission=mission,
+        mission_id=mission_id,
+        meta=meta,
+        report_id=f"blocked-{gate_name}",
+        details=details,
+        db_event_types=("MISSION_COMPLETION_BLOCKED", event_type),
+        redis_event_type=event_type,
+        label=gate_name,
     )
-    await asyncio.to_thread(
-        quarantine_blocked_delivery,
-        settings,
-        mission_id,
-    )
-    await asyncio.to_thread(
-        _pkg().storage.insert_mission_event,
-        settings,
-        mission_id,
-        MissionState.verified,
-        MissionState.verified,
-        "MISSION_COMPLETION_BLOCKED",
-    )
-    await asyncio.to_thread(
-        _pkg().storage.insert_mission_event,
-        settings,
-        mission_id,
-        MissionState.verified,
-        MissionState.verified,
-        event_type,
-    )
-    if _setting_bool(settings, "neo4j_enabled", False):
-        try:
-            from datetime import UTC, datetime
-
-            from .. import neo4j_store as _neo4j
-
-            await asyncio.to_thread(
-                _neo4j.upsert_audit_report,
-                settings,
-                mission_id,
-                f"blocked-{gate_name}",
-                "BLOCKED",
-                dict(details),
-                datetime.now(UTC).isoformat(),
-            )
-        except Exception as neo_exc:  # noqa: BLE001
-            LOGGER.debug("neo4j sync on blocked mission %s skipped: %s", mission_id, neo_exc)
-    redis_ready = bool(getattr(app.state, "redis_ready", False))
-    redis_client = getattr(app.state, "redis", None)
-    if redis_ready and redis_client is not None:
-        try:
-            await emit_state_event_fn(
-                settings=settings,
-                validator=validator,
-                redis_client=redis_client,
-                mission=mission,
-                event_type=event_type,
-            )
-        except Exception as exc:
-            LOGGER.warning(
-                "v2: failed to emit %s block event for mission %s: %s",
-                gate_name,
-                mission_id,
-                exc,
-                exc_info=True,
-            )
     LOGGER.info(
         "v2: mission %s blocked by %s report %s",
         mission_id,
@@ -372,36 +413,20 @@ async def _record_completion_check_block(
     append_chain_event(
         metadata, event_type="MISSION_COMPLETION_BLOCKED", agent_id=CEO_AGENT_ID, details=details
     )
-    await asyncio.to_thread(_pkg().storage.update_mission_metadata, settings, mission_id, metadata)
-    await asyncio.to_thread(
-        _pkg().storage.insert_mission_event,
-        settings,
-        mission_id,
-        MissionState.verified,
-        MissionState.verified,
-        "MISSION_COMPLETION_BLOCKED",
+    await _persist_blocked_mission_record(
+        app=app,
+        settings=settings,
+        validator=validator,
+        emit_state_event_fn=emit_state_event_fn,
+        mission=mission,
+        mission_id=mission_id,
+        meta=metadata,
+        report_id=f"blocked-{details_dict.get('gate', 'completion')}",
+        details=details_dict,
+        db_event_types=("MISSION_COMPLETION_BLOCKED",),
+        redis_event_type="MISSION_COMPLETION_BLOCKED",
+        label="completion",
     )
-    await _sync_blocked_report_to_neo4j(
-        settings, mission_id, f"blocked-{details_dict.get('gate', 'completion')}", details_dict
-    )
-    redis_ready = bool(getattr(app.state, "redis_ready", False))
-    redis_client = getattr(app.state, "redis", None)
-    if redis_ready and redis_client is not None:
-        try:
-            await emit_state_event_fn(
-                settings=settings,
-                validator=validator,
-                redis_client=redis_client,
-                mission=mission,
-                event_type="MISSION_COMPLETION_BLOCKED",
-            )
-        except Exception as exc:
-            LOGGER.warning(
-                "v2: failed to emit completion block event for mission %s: %s",
-                mission_id,
-                exc,
-                exc_info=True,
-            )
     return False
 
 
@@ -411,6 +436,9 @@ async def _record_runtime_qc_block(
     mission: Any,
     mission_id: str,
     runtime_qc_report: dict[str, Any],
+    app: Any = None,
+    validator: Any = None,
+    emit_state_event_fn: Any = None,
 ) -> bool:
     qc_metadata = with_chain_defaults(mission.metadata, mission.requested_target_language)
     block_details, spend_cap_paused = _build_runtime_qc_block_details(qc_metadata, runtime_qc_report)
@@ -434,28 +462,25 @@ async def _record_runtime_qc_block(
         agent_id=CEO_AGENT_ID,
         details=block_details,
     )
-    await asyncio.to_thread(_pkg().storage.update_mission_metadata, settings, mission_id, qc_metadata)
-    await asyncio.to_thread(quarantine_blocked_delivery, settings, mission_id)
-    await asyncio.to_thread(
-        _pkg().storage.insert_mission_event,
-        settings,
-        mission_id,
-        MissionState.verified,
-        MissionState.verified,
-        "MISSION_COMPLETION_BLOCKED",
+    db_events = (
+        ("MISSION_COMPLETION_BLOCKED",)
+        if spend_cap_paused
+        else ("MISSION_COMPLETION_BLOCKED", "MISSION_RUNTIME_QC_BLOCKED")
     )
-    await _sync_blocked_report_to_neo4j(
-        settings, mission_id, f"blocked-{block_details.get('gate', 'completion')}", block_details
+    await _persist_blocked_mission_record(
+        app=app,
+        settings=settings,
+        validator=validator,
+        emit_state_event_fn=emit_state_event_fn,
+        mission=mission,
+        mission_id=mission_id,
+        meta=qc_metadata,
+        report_id=f"blocked-{block_details.get('gate', 'completion')}",
+        details=block_details,
+        db_event_types=db_events,
+        redis_event_type="MISSION_COMPLETION_BLOCKED",
+        label=str(block_details.get("gate") or "runtime_qc"),
     )
-    if not spend_cap_paused:
-        await asyncio.to_thread(
-            _pkg().storage.insert_mission_event,
-            settings,
-            mission_id,
-            MissionState.verified,
-            MissionState.verified,
-            "MISSION_RUNTIME_QC_BLOCKED",
-        )
     LOGGER.info(
         "v2: mission %s blocked by %s (qc=%s exit=%s)",
         mission_id,
@@ -618,7 +643,10 @@ async def _advance_verified_to_complete(
     )
     if not runtime_qc_ready:
         return await _record_runtime_qc_block(
+            app=app,
             settings=settings,
+            validator=validator,
+            emit_state_event_fn=emit_state_event_fn,
             mission=mission,
             mission_id=mission_id,
             runtime_qc_report=runtime_qc_report,

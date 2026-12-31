@@ -19,7 +19,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from shared_runtime.distributed_lock import acquire_distributed_lease
+from shared_runtime.distributed_lock import (
+    LeaseHandle,
+    acquire_distributed_lease,
+    renew_distributed_lease,
+)
 
 from . import storage_missions, storage_projects, storage_sprints
 from .audit_events import record_audit_event
@@ -247,6 +251,35 @@ async def _evaluate_mq_preservation(
     return {"verdict": "PRESERVED", "reason": "no_baseline_suite_configured"}
 
 
+def _resolve_mq_equivalence_report(
+    *,
+    mission_id: str,
+    meta: dict[str, Any],
+    pres_res: dict[str, Any],
+    rebased_digest: str,
+    rebased_needed: bool,
+) -> dict[str, Any]:
+    raw_equiv = meta.get("equivalence_report")
+    if isinstance(raw_equiv, dict) and raw_equiv:
+        if not rebased_needed or raw_equiv.get("artifact_digest") == rebased_digest:
+            return raw_equiv
+        return {
+            "report_id": f"mq-equivalence-stale-{mission_id}",
+            "passed": False,
+            "blocking": True,
+            "status": "stale_rebased_equivalence",
+            "expected_digest": rebased_digest,
+            "observed_digest": raw_equiv.get("artifact_digest"),
+        }
+    pres_verdict = str(pres_res.get("verdict") or "PRESERVED").upper()
+    return {
+        "report_id": f"mq-preservation-{mission_id}",
+        "passed": pres_verdict != "REGRESSED" and pres_res.get("blocking") is not True,
+        "blocking": bool(pres_res.get("blocking")),
+        "status": pres_verdict.lower(),
+    }
+
+
 def _evaluate_mq_validator_and_security(
     *,
     mission_id: str,
@@ -257,17 +290,33 @@ def _evaluate_mq_validator_and_security(
     rebased_digest: str,
     settings: Settings,
     custom_val: Any = None,
+    rebased_needed: bool = False,
 ) -> tuple[bool, dict[str, Any], dict[str, Any]]:
     raw_fc = meta.get("feature_contract")
     raw_mc = meta.get("mission_contract")
     effective_rqc = rqca_res if isinstance(rqca_res, dict) else meta.get("runtime_qc_report")
     raw_behav = meta.get("behavioural_report")
-    has_rebased_oracle = (
+    rqc_fresh = (
         isinstance(effective_rqc, dict)
         and effective_rqc.get("artifact_digest") == rebased_digest
-        and isinstance(raw_behav, dict)
+    )
+    behav_fresh = (
+        isinstance(raw_behav, dict)
         and raw_behav.get("artifact_digest") == rebased_digest
     )
+    has_rebased_oracle = rqc_fresh and behav_fresh
+    req_enforcement = bool(getattr(settings, "requirement_validation_enforcement_enabled", False))
+    if not isinstance(custom_val, dict) and rebased_needed and req_enforcement and not has_rebased_oracle:
+        stale_val = {
+            "verdict": "BLOCKED",
+            "blocking": True,
+            "reason": "stale_rebased_oracle",
+            "runtime_qc_digest_fresh": rqc_fresh,
+            "behavioural_digest_fresh": behav_fresh,
+            "rebased_artifact_digest": rebased_digest,
+        }
+        return False, stale_val, {"failure_gate": "stale_rebased_oracle"}
+
     if not isinstance(custom_val, dict):
         from . import llm_delegation as _preload_llm  # noqa: PLC0415
 
@@ -282,24 +331,21 @@ def _evaluate_mq_validator_and_security(
             mission_contract=raw_mc if isinstance(raw_mc, dict) else {},
             runtime_qc_report=effective_rqc if isinstance(effective_rqc, dict) else None,
             behavioural_report=raw_behav if isinstance(raw_behav, dict) else None,
-            enforcement_enabled=bool(
-                getattr(settings, "requirement_validation_enforcement_enabled", False)
-            )
-            and has_rebased_oracle,
+            enforcement_enabled=req_enforcement,
         )
     )
     if val_res.get("blocking") is True:
         return False, val_res, {"failure_gate": "requirement_validation"}
 
-    equiv = meta.get("equivalence_report")
-    if not isinstance(equiv, dict) or not equiv:
-        pres_verdict = str(pres_res.get("verdict") or "PRESERVED").upper()
-        equiv = {
-            "report_id": f"mq-preservation-{mission_id}",
-            "passed": pres_verdict != "REGRESSED" and pres_res.get("blocking") is not True,
-            "blocking": bool(pres_res.get("blocking")),
-            "status": pres_verdict.lower(),
-        }
+    equiv = _resolve_mq_equivalence_report(
+        mission_id=mission_id,
+        meta=meta,
+        pres_res=pres_res,
+        rebased_digest=rebased_digest,
+        rebased_needed=rebased_needed,
+    )
+    if equiv.get("status") == "stale_rebased_equivalence":
+        return False, val_res, {"equivalence_report": equiv, "failure_gate": "stale_rebased_equivalence"}
     sec_res = build_security_compliance_report(
         mission_id=mission_id,
         metadata={**meta, "generated_output": bundle, "equivalence_report": equiv},
@@ -370,6 +416,7 @@ async def _run_post_rebase_gates(
         rebased_digest=str(report["rebased_artifact_digest"]),
         settings=settings,
         custom_val=custom_val,
+        rebased_needed=rebased_needed,
     )
     report["requirement_validation"] = val_res
     report.update(extra)
@@ -499,6 +546,89 @@ async def _handle_conflict_or_gate_failure(
     return {"processed": True, "item": updated, "status": status}
 
 
+_MERGE_QUEUE_LEASE_TTL_SECONDS = 180
+_MERGE_QUEUE_LEASE_GRACE_SECONDS = 60
+
+
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text or text == "None":
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+async def _recover_stale_merge_queue_items(
+    settings: Settings,
+    pid: str,
+    *,
+    max_age_seconds: int = _MERGE_QUEUE_LEASE_TTL_SECONDS + _MERGE_QUEUE_LEASE_GRACE_SECONDS,
+) -> int:
+    now = datetime.now(UTC)
+    recovered = 0
+    for stale_status in ("rebasing", "verifying"):
+        rows = await asyncio.to_thread(
+            storage_sprints.list_merge_queue_items, settings, pid, status=stale_status, limit=50
+        )
+        for row in rows:
+            raw_gate = row.get("gate_report")
+            gate: dict[str, Any] = raw_gate if isinstance(raw_gate, dict) else {}
+            started = _parse_iso_utc(gate.get("lease_started_at") or row.get("enqueued_at"))
+            if started is None or (now - started).total_seconds() < float(max_age_seconds):
+                continue
+            updated_gate = {**gate, "recovered_from_status": stale_status, "recovered_at": now.isoformat()}
+            await asyncio.to_thread(
+                storage_sprints.update_merge_queue_item,
+                settings,
+                pid,
+                str(row["queue_id"]),
+                status="queued",
+                gate_report=updated_gate,
+            )
+            recovered += 1
+    if recovered:
+        LOGGER.warning("recovered %d stale merge queue item(s) for project %s", recovered, pid)
+    return recovered
+
+
+async def _run_under_lease_renewal(
+    redis_client: Any,
+    lease: LeaseHandle,
+    coro: Any,
+    *,
+    ttl_seconds: int = _MERGE_QUEUE_LEASE_TTL_SECONDS,
+) -> Any:
+    if lease.mode == "local" or redis_client is None:
+        return await coro
+    renew_interval = max(1.0, float(ttl_seconds) / 3.0)
+    work: asyncio.Task[Any] = asyncio.create_task(coro)
+    try:
+        while not work.done():
+            done, _ = await asyncio.wait({work}, timeout=renew_interval)
+            if done:
+                break
+            try:
+                renewed = await asyncio.wait_for(
+                    renew_distributed_lease(redis_client, lease, ttl_seconds),
+                    timeout=renew_interval,
+                )
+            except (TimeoutError, Exception):  # noqa: BLE001
+                renewed = False
+            if not renewed:
+                LOGGER.warning("lost merge-queue lease %s during gate verification", lease.name)
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                return None
+        return await work
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+
 async def process_next_merge_queue_item(
     settings: Settings,
     *,
@@ -512,10 +642,14 @@ async def process_next_merge_queue_item(
     """Process the next FIFO Merge Queue item for *project_id* under a distributed project lease."""
     pid = normalize_project_id(project_id)
     async with acquire_distributed_lease(
-        redis_client, f"merge-queue:{pid}", owner_id="AGENT-07-VC", ttl_seconds=180
+        redis_client,
+        f"merge-queue:{pid}",
+        owner_id="AGENT-07-VC",
+        ttl_seconds=_MERGE_QUEUE_LEASE_TTL_SECONDS,
     ) as lease:
         if not lease.acquired:
             return {"processed": False, "reason": "merge_queue_lease_busy"}
+        await _recover_stale_merge_queue_items(settings, pid)
         queued = await asyncio.to_thread(
             storage_sprints.list_merge_queue_items, settings, pid, status="queued", limit=1
         )
@@ -542,9 +676,18 @@ async def process_next_merge_queue_item(
             _prepare_hub_for_queue_item, settings,
             project_id=pid, source_ws=source_ws, target_branch=target_branch,
         )
+        raw_existing_gate = item.get("gate_report")
+        existing_gate: dict[str, Any] = (
+            raw_existing_gate if isinstance(raw_existing_gate, dict) else {}
+        )
         await asyncio.to_thread(
             storage_sprints.update_merge_queue_item,
-            settings, pid, qid, status="rebasing", base_commit_before=target_head,
+            settings,
+            pid,
+            qid,
+            status="rebasing",
+            base_commit_before=target_head,
+            gate_report={**existing_gate, "lease_started_at": datetime.now(UTC).isoformat()},
         )
         mq_ws, rebased_sha, conflicts = await asyncio.to_thread(
             _attempt_rebase_in_disposable_worktree,
@@ -561,14 +704,26 @@ async def process_next_merge_queue_item(
 
         try:
             await asyncio.to_thread(
-                storage_sprints.update_merge_queue_item, settings, pid, qid, status="verifying"
+                storage_sprints.update_merge_queue_item,
+                settings,
+                pid,
+                qid,
+                status="verifying",
+                gate_report={**existing_gate, "lease_started_at": datetime.now(UTC).isoformat()},
             )
-            gates_ok, gate_report = await _run_post_rebase_gates(
-                mq_ws=mq_ws, source_ws=source_ws, mission=mission,
-                rebased_needed=(source_ws.base_commit != target_head), settings=settings,
-                preservation_runner=preservation_runner, rqca_runner=rqca_runner,
-                validator_runner=validator_runner,
+            gate_result = await _run_under_lease_renewal(
+                redis_client,
+                lease,
+                _run_post_rebase_gates(
+                    mq_ws=mq_ws, source_ws=source_ws, mission=mission,
+                    rebased_needed=(source_ws.base_commit != target_head), settings=settings,
+                    preservation_runner=preservation_runner, rqca_runner=rqca_runner,
+                    validator_runner=validator_runner,
+                ),
             )
+            if gate_result is None:
+                return {"processed": False, "queue_id": qid, "reason": "merge_queue_lease_lost"}
+            gates_ok, gate_report = gate_result
             if not gates_ok:
                 return await _handle_conflict_or_gate_failure(
                     settings=settings, app=app, pid=pid, item=item, mission=mission,
@@ -609,8 +764,7 @@ def spawn_conflict_resolution_mission(
     hub_dir, _ = resolve_project_hub_paths(pid, settings=settings)
     ws: MissionWorkspace | None = None
     if (hub_dir / "HEAD").is_file() and q_item.get("base_commit_before"):
-        with project_repo_hub_lock(hub_dir):
-            pass
+        # create_worktree_from_hub acquires project_repo_hub_lock(hub_dir) internally.
         try:
             ws = MissionWorkspace.create_worktree_from_hub(
                 project_id=pid,

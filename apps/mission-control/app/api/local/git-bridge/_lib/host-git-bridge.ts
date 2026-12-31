@@ -500,6 +500,47 @@ export async function bindAndSyncHostRepo(params: {
   return { status: upstream.status, data: parsed };
 }
 
+async function reportHostPushOutcome(params: {
+  apiKey: string;
+  missionId: string;
+  branchName: string;
+  pushedCommit: string;
+  bindingId: string;
+  versionId?: string;
+  hostPushed: boolean;
+  failureReason?: string;
+}): Promise<{ confirmed: boolean; status: number }> {
+  const url = `${orchestratorInternalBaseUrl()}/missions/${encodeURIComponent(params.missionId)}/push-local-branch/confirm`;
+  try {
+    const resp = await fetchUpstreamWithTimeout(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": params.apiKey },
+      body: JSON.stringify({
+        branch_name: params.branchName,
+        pushed_commit: params.pushedCommit,
+        binding_id: params.bindingId,
+        ...(params.versionId ? { version_id: params.versionId } : {}),
+        host_pushed: params.hostPushed,
+        ...(params.failureReason ? { failure_reason: params.failureReason.slice(0, 300) } : {}),
+      }),
+      cache: "no-store",
+      timeoutMs: HEAVY_UPSTREAM_TIMEOUT_MS,
+    });
+    if (!resp.ok) {
+      console.warn(
+        `[host-git-bridge] push confirmation endpoint returned HTTP ${resp.status} for mission=${params.missionId} branch=${params.branchName} host_pushed=${params.hostPushed}`,
+      );
+      return { confirmed: false, status: resp.status };
+    }
+    return { confirmed: true, status: resp.status };
+  } catch (err) {
+    console.warn(
+      `[host-git-bridge] failed to report host push outcome for mission=${params.missionId} branch=${params.branchName}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return { confirmed: false, status: 0 };
+  }
+}
+
 export async function pushVerifiedBranchToHostRepo(params: {
   missionId: string;
   projectId?: string;
@@ -543,18 +584,41 @@ export async function pushVerifiedBranchToHostRepo(params: {
     typeof gateData.binding_id === "string" ? gateData.binding_id : params.bindingId;
   const resolvedProjectId =
     typeof gateData.project_id === "string" ? gateData.project_id : params.projectId;
+  const pushedCommit =
+    typeof gateData.pushed_commit === "string" ? gateData.pushed_commit : "";
+  const preparedVersionId =
+    typeof gateData.version_id === "string" ? gateData.version_id : undefined;
+  const reportFailure = async (reason: string) => {
+    console.warn(
+      `[host-git-bridge] host git push failed for mission=${params.missionId} branch=${validatedBranch}: ${reason}`,
+    );
+    if (resolvedBindingId && pushedCommit) {
+      await reportHostPushOutcome({
+        apiKey,
+        missionId: params.missionId,
+        branchName: validatedBranch,
+        pushedCommit,
+        bindingId: resolvedBindingId,
+        versionId: preparedVersionId,
+        hostPushed: false,
+        failureReason: reason,
+      });
+    }
+  };
+
   const bound = findBoundRepoEntry({
     bindingId: resolvedBindingId,
     projectId: resolvedProjectId,
   });
   if (!bound) {
-    throw new HostGitBridgeError(
-      404,
-      "No operator-registered local host repository found for this project binding.",
-    );
+    const reason = "No operator-registered local host repository found for this project binding.";
+    await reportFailure(reason);
+    throw new HostGitBridgeError(404, reason);
   }
   if (!fs.existsSync(bound.host_repo_realpath)) {
-    throw new HostGitBridgeError(404, "Bound host repository path is no longer present on disk.");
+    const reason = "Bound host repository path is no longer present on disk.";
+    await reportFailure(reason);
+    throw new HostGitBridgeError(404, reason);
   }
   assertHostRepoPathAllowed(fs.realpathSync(bound.host_repo_realpath));
 
@@ -572,10 +636,9 @@ export async function pushVerifiedBranchToHostRepo(params: {
     checkedOutBranch = "";
   }
   if (checkedOutBranch === validatedBranch) {
-    throw new HostGitBridgeError(
-      409,
-      `Branch '${validatedBranch}' is currently checked out in your local repo; switch branches first so your working tree stays untouched.`,
-    );
+    const reason = `Branch '${validatedBranch}' is currently checked out in your local repo; switch branches first so your working tree stays untouched.`;
+    await reportFailure(reason);
+    throw new HostGitBridgeError(409, reason);
   }
 
   const { mirrorHostDir } = mirrorPathsForBinding(bound.binding_id);
@@ -589,19 +652,35 @@ export async function pushVerifiedBranchToHostRepo(params: {
       refspec,
     ]);
   } catch (err) {
-    throw new HostGitBridgeError(
-      409,
+    const reason =
       err instanceof Error
         ? `Local branch push rejected: ${err.message}`
-        : "Local branch push rejected.",
-    );
+        : "Local branch push rejected.";
+    await reportFailure(reason);
+    throw new HostGitBridgeError(409, reason);
   }
+
+  const confirmation = pushedCommit
+    ? await reportHostPushOutcome({
+        apiKey,
+        missionId: params.missionId,
+        branchName: validatedBranch,
+        pushedCommit,
+        bindingId: bound.binding_id,
+        versionId: preparedVersionId,
+        hostPushed: true,
+      })
+    : { confirmed: false, status: 0 };
 
   return {
     status: 200,
     data: {
       ...gateData,
       host_pushed: true,
+      host_push_confirmed: confirmation.confirmed,
+      audit_event_type: confirmation.confirmed
+        ? "LOCAL_GIT_BRANCH_PUSHED"
+        : (gateData.audit_event_type ?? "MIRROR_BRANCH_PREPARED"),
       host_repo_name: path.basename(bound.host_repo_realpath),
     },
   };

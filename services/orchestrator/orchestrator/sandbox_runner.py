@@ -88,6 +88,12 @@ SANDBOX_ORPHANS_REAPED_TOTAL = _get_metric("sandbox_runner_orphans_reaped_total"
     "sandbox_runner_orphans_reaped_total",
     "Total orphaned sbx-* containers reaped by sandbox-runner",
 )
+SANDBOX_ORPHAN_NETWORKS_REAPED_TOTAL = _get_metric(
+    "sandbox_runner_orphan_networks_reaped_total"
+) or Counter(
+    "sandbox_runner_orphan_networks_reaped_total",
+    "Total orphaned sbx-cmp-*_epic_internal networks reaped by sandbox-runner",
+)
 SANDBOX_INFLIGHT_RUNS = _get_metric("sandbox_runner_inflight_executions") or Gauge(
     "sandbox_runner_inflight_executions",
     "Currently executing sandbox containers",
@@ -137,13 +143,57 @@ def _should_reap_container(
     return (now - created_at).total_seconds() >= float(max_age_seconds)
 
 
+async def reap_orphan_sandbox_networks(docker_bin: str = "docker") -> int:
+    """Reap orphaned ``sbx-cmp-*_epic_internal`` Docker networks with zero attached containers."""
+    safe_bin = validate_docker_bin(docker_bin)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            safe_bin,
+            "network",
+            "ls",
+            "--filter",
+            "name=sbx-cmp-",
+            "--format",
+            "{{.Name}}",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        return 0
+    try:
+        stdout_b, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+    except (TimeoutError, OSError):
+        with suppress(Exception):
+            proc.kill()
+        return 0
+    if proc.returncode != 0:
+        return 0
+    reaped = 0
+    for line in stdout_b.decode("utf-8", errors="replace").splitlines():
+        net_name = line.strip()
+        if not (net_name.startswith("sbx-cmp-") and net_name.endswith("_epic_internal")):
+            continue
+        code, count_raw = await _docker_quiet(
+            safe_bin, "network", "inspect", "--format", "{{len .Containers}}", net_name, timeout=5.0
+        )
+        if code != 0 or count_raw.strip() != "0":
+            continue
+        rm_code, _ = await _docker_quiet(safe_bin, "network", "rm", net_name, timeout=5.0)
+        if rm_code == 0:
+            reaped += 1
+    if reaped > 0:
+        SANDBOX_ORPHAN_NETWORKS_REAPED_TOTAL.inc(reaped)
+        LOGGER.warning("reaped %d orphaned sbx-cmp-*_epic_internal Docker network(s)", reaped)
+    return reaped
+
+
 async def reap_orphan_sandbox_containers(
     docker_bin: str = "docker",
     *,
     min_age_seconds: int | None = None,
     now: datetime | None = None,
 ) -> int:
-    """Reap orphaned ``sbx-*`` containers that outlived their execution timeout."""
+    """Reap orphaned ``sbx-*`` containers and unattached ``sbx-cmp-*_epic_internal`` networks."""
     safe_bin = validate_docker_bin(docker_bin)
     max_age = (
         int(min_age_seconds)
@@ -168,6 +218,7 @@ async def reap_orphan_sandbox_containers(
             proc.kill()
         return 0
     if proc.returncode != 0:
+        await reap_orphan_sandbox_networks(safe_bin)
         return 0
     ref_now = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     reaped = 0
@@ -188,6 +239,7 @@ async def reap_orphan_sandbox_containers(
     if reaped > 0:
         SANDBOX_ORPHANS_REAPED_TOTAL.inc(reaped)
         LOGGER.warning("reaped %d orphaned sbx-* sandbox container(s) (age>=%ds)", reaped, max_age)
+    await reap_orphan_sandbox_networks(safe_bin)
     return reaped
 
 
@@ -534,6 +586,24 @@ async def sandbox_execute(
     return result_to_payload(result)
 
 
+def _check_compose_networks_allowed() -> None:
+    """Fail fast with HTTP 503 when docker-proxy blocks Compose bridge network creation."""
+    docker_host = os.getenv("DOCKER_HOST", "").strip().lower()
+    if not docker_host.startswith("tcp://"):
+        return
+    raw_flag = os.getenv("DOCKER_PROXY_ALLOW_NETWORKS", "").strip().lower()
+    if raw_flag not in {"1", "true", "yes", "on"}:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Multi-container Epic Compose execution is disabled: docker-proxy "
+                "blocks Docker network creation (NETWORKS=0). Set "
+                "DOCKER_PROXY_ALLOW_NETWORKS=1 (with matching docker-proxy NETWORKS policy) "
+                "to opt in."
+            ),
+        )
+
+
 @app.post("/internal/sandbox/execute-compose")
 async def sandbox_execute_compose(
     payload: SandboxComposeExecuteRequest,
@@ -543,6 +613,8 @@ async def sandbox_execute_compose(
 ) -> dict[str, Any]:
     import sys  # noqa: PLC0415
 
+    _authorize(authorization)
+    _check_compose_networks_allowed()
     return await handle_sandbox_compose_execute(
         payload,
         runner_mod=sys.modules[__name__],

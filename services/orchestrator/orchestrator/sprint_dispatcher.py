@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from shared_runtime.distributed_lock import acquire_distributed_lease
 
 from . import storage_missions, storage_projects, storage_sprints
 from .broker_throttle import effective_parallel_workers
@@ -18,6 +21,7 @@ from .sow_store import save_approved_sow
 from .workspace import MissionWorkspace, WorkspaceError
 from .workspace_git_worktree import (
     ensure_project_bare_hub,
+    remove_worktree_workspace,
     resolve_mirror_git_dir,
     resolve_project_hub_paths,
 )
@@ -210,7 +214,6 @@ def _launch_single_sprint_item(
     pid: str,
     sprint: dict[str, Any],
     item: dict[str, Any],
-    app: Any,
 ) -> dict[str, Any]:
     sprint_id = str(sprint["sprint_id"])
     mission_id = f"mission-{uuid.uuid4().hex[:12]}"
@@ -218,36 +221,40 @@ def _launch_single_sprint_item(
     record = _build_sprint_child_mission(
         project_id=pid, sprint=sprint, item=item, mission_id=mission_id, ws=ws
     )
-    storage_missions.persist_intake_mission(
-        settings, record, f"sprint:{sprint_id}:{item['sprint_item_id']}"
-    )
-    if item.get("work_item_id"):
-        storage_projects.upsert_work_item(
-            settings,
-            project_id=pid,
-            work_item_id=str(item["work_item_id"]),
-            title=str(item["title"]),
-            status="in_progress",
-            source="sprint",
-            mission_id=mission_id,
-            sort_order=int(item.get("sort_order") or 0),
+    try:
+        storage_missions.persist_intake_mission(
+            settings, record, f"sprint:{sprint_id}:{item['sprint_item_id']}"
         )
-    updated_item = storage_sprints.transition_sprint_item_column(
-        settings,
-        sprint_id,
-        str(item["sprint_item_id"]),
-        column_state="in_engineering",
-        mission_id=mission_id,
-        clear_blocker=True,
-    )
-    if (
-        app is not None
-        and bool(getattr(settings, "auto_transition_enabled", False))
-        and getattr(getattr(app, "state", None), "lifecycle_tasks", None) is not None
-    ):
-        import orchestrator.main as _main
-
-        _main.start_lifecycle_task(app, mission_id)
+        if item.get("work_item_id"):
+            storage_projects.upsert_work_item(
+                settings,
+                project_id=pid,
+                work_item_id=str(item["work_item_id"]),
+                title=str(item["title"]),
+                status="in_progress",
+                source="sprint",
+                mission_id=mission_id,
+                sort_order=int(item.get("sort_order") or 0),
+            )
+        updated_item = storage_sprints.transition_sprint_item_column(
+            settings,
+            sprint_id,
+            str(item["sprint_item_id"]),
+            column_state="in_engineering",
+            mission_id=mission_id,
+            clear_blocker=True,
+        )
+    except Exception:
+        if ws is not None:
+            try:
+                remove_worktree_workspace(ws)
+            except Exception as cleanup_exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "failed cleaning up worktree %s after dispatch error: %s",
+                    ws.workspace_id,
+                    cleanup_exc,
+                )
+        raise
     return updated_item or {**item, "mission_id": mission_id, "column_state": "in_engineering"}
 
 
@@ -259,7 +266,13 @@ def dispatch_ready_sprint_wave(
     app: Any = None,
     max_parallel_override: int | None = None,
 ) -> dict[str, Any]:
-    """Launch ready single-specialist Sprint tickets up to the configured squad concurrency cap."""
+    """Launch ready single-specialist Sprint tickets up to the configured squad concurrency cap.
+
+    Never invokes ``start_lifecycle_task`` inside this synchronous helper so it is
+    safe to run via ``asyncio.to_thread``; async callers must start lifecycles on
+    the event loop using the returned ``launched_mission_ids``.
+    """
+    del app
     pid = normalize_project_id(project_id)
     sprint = storage_sprints.fetch_project_sprint(settings, pid, sprint_id)
     if sprint is None:
@@ -276,18 +289,60 @@ def dispatch_ready_sprint_wave(
     bounded_cap = max(1, min(4, effective_parallel_workers(raw_cap, agent_target="AGENT-02-CEO")))
     available_slots = max(0, bounded_cap - active_count)
     if sprint.get("status") != "active" or available_slots == 0:
-        return {"launched": [], "active_in_engineering": active_count, "cap": bounded_cap}
+        return {
+            "launched": [],
+            "launched_mission_ids": [],
+            "active_in_engineering": active_count,
+            "cap": bounded_cap,
+        }
 
     wave_candidates = _select_ready_wave_items(items, by_id)
     launched = [
-        _launch_single_sprint_item(settings, pid=pid, sprint=sprint, item=item, app=app)
+        _launch_single_sprint_item(settings, pid=pid, sprint=sprint, item=item)
         for item in wave_candidates[:available_slots]
+    ]
+    launched_mission_ids = [
+        str(item["mission_id"]) for item in launched if str(item.get("mission_id") or "").strip()
     ]
     return {
         "launched": launched,
+        "launched_mission_ids": launched_mission_ids,
         "active_in_engineering": active_count + len(launched),
         "cap": bounded_cap,
     }
+
+
+async def dispatch_ready_sprint_wave_guarded(
+    settings: Settings,
+    *,
+    project_id: str,
+    sprint_id: str,
+    redis_client: Any = None,
+    max_parallel_override: int | None = None,
+    ttl_seconds: int = 60,
+) -> dict[str, Any]:
+    """Run ``dispatch_ready_sprint_wave`` under a distributed per-sprint lease."""
+    pid = normalize_project_id(project_id)
+    async with acquire_distributed_lease(
+        redis_client,
+        f"sprint-dispatch:{pid}:{sprint_id}",
+        owner_id="AGENT-02-CEO",
+        ttl_seconds=ttl_seconds,
+    ) as lease:
+        if not lease.acquired:
+            return {
+                "launched": [],
+                "launched_mission_ids": [],
+                "active_in_engineering": 0,
+                "reason": "sprint_dispatch_lease_busy",
+            }
+        return await asyncio.to_thread(
+            dispatch_ready_sprint_wave,
+            settings,
+            project_id=pid,
+            sprint_id=sprint_id,
+            max_parallel_override=max_parallel_override,
+        )
 
 
 def _reconcile_single_engineering_item(

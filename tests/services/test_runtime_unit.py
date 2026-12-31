@@ -939,6 +939,11 @@ def test_advance_mission_lifecycle_blocks_completion_without_artifacts(monkeypat
         "update_mission_metadata",
         lambda *_args: _mission_record(MissionState.verified),
     )
+    monkeypatch.setattr(
+        runtime.storage,
+        "merge_mission_metadata_fields",
+        lambda *_args: _mission_record(MissionState.verified),
+    )
     monkeypatch.setattr(runtime.storage, "get_pod_assignment", lambda *_args: None)
     monkeypatch.setattr(runtime.storage, "list_logicnodes", lambda *_args: [])
     monkeypatch.setattr(

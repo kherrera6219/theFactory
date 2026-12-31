@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -34,6 +35,7 @@ from .workspace_git_worktree import (
 )
 
 _SAFE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
+LOGGER = logging.getLogger(__name__)
 
 
 def _require_binding_feature_enabled(settings: Any) -> None:
@@ -309,8 +311,15 @@ async def push_verified_mission_branch(
     branch_name: str | None = None,
     force_update: bool = False,
     actor_id: str = "operator",
+    host_pushed: bool = False,
 ) -> dict[str, Any]:
-    """Verify completion gates and push `factory/<slug>` to the project's bound local mirror."""
+    """Verify completion gates and prepare ``factory/<slug>`` in the bound local mirror.
+
+    When ``host_pushed`` is False (default), records a non-current accepted version and emits
+    ``MIRROR_BRANCH_PREPARED`` so ``LOCAL_GIT_BRANCH_PUSHED`` and ``promote_current=True`` are
+    only recorded after the host-side ``git push`` is confirmed via
+    :func:`confirm_host_git_branch_push`.
+    """
     _require_binding_feature_enabled(settings)
     raw_meta = getattr(mission, "metadata", None)
     metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
@@ -352,6 +361,8 @@ async def push_verified_mission_branch(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     pushed_commit = str(push_res["pushed_commit"])
+    is_confirmed_host_push = bool(host_pushed)
+    event_type = "LOCAL_GIT_BRANCH_PUSHED" if is_confirmed_host_push else "MIRROR_BRANCH_PREPARED"
     version_rec = await asyncio.to_thread(
         storage_projects.record_accepted_version,
         settings,
@@ -360,9 +371,14 @@ async def push_verified_mission_branch(
         workspace_id=ws.workspace_id,
         git_commit=pushed_commit,
         sow_digest=str(metadata.get("approved_sow_digest") or "") or None,
-        promote_current=True,
+        promote_current=is_confirmed_host_push,
         accepted_by=actor_id,
-        metadata={"pushed_local_branch": target_branch, "binding_id": binding["binding_id"]},
+        metadata={
+            "pushed_local_branch": target_branch,
+            "binding_id": binding["binding_id"],
+            "host_pushed": is_confirmed_host_push,
+            "mirror_prepared": True,
+        },
     )
     if app is not None:
         await record_audit_event(
@@ -371,7 +387,7 @@ async def push_verified_mission_branch(
             mission=mission,
             agent_id="AGENT-07-VC",
             service_name="orchestrator",
-            event_type="LOCAL_GIT_BRANCH_PUSHED",
+            event_type=event_type,
             object_type="local_git_branch",
             object_id=target_branch,
             payload_summary={
@@ -380,6 +396,7 @@ async def push_verified_mission_branch(
                 "branch_name": target_branch,
                 "pushed_commit": pushed_commit,
                 "version_id": version_rec["version_id"],
+                "host_pushed": is_confirmed_host_push,
             },
         )
     base_branch = str(binding.get("default_branch") or "main")
@@ -392,10 +409,141 @@ async def push_verified_mission_branch(
         "base_branch": base_branch,
         "pushed_commit": pushed_commit,
         "version_id": version_rec["version_id"],
+        "host_pushed": is_confirmed_host_push,
+        "mirror_prepared": True,
+        "audit_event_type": event_type,
         "pushed_at": datetime.now(UTC).isoformat(),
         "review_commands": [
             f"git diff {base_branch}...{target_branch}",
             f"git switch {target_branch}",
             f"git merge --ff-only {target_branch}",
         ],
+    }
+
+
+async def confirm_host_git_branch_push(
+    *,
+    app: Any,
+    settings: Any,
+    mission: Any,
+    branch_name: str,
+    pushed_commit: str,
+    binding_id: str,
+    host_pushed: bool,
+    version_id: str | None = None,
+    failure_reason: str | None = None,
+    actor_id: str = "operator",
+) -> dict[str, Any]:
+    """Promote accepted version and emit ``LOCAL_GIT_BRANCH_PUSHED`` after host push outcome."""
+    _require_binding_feature_enabled(settings)
+    raw_meta = getattr(mission, "metadata", None)
+    metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+    mission_id = str(getattr(mission, "mission_id", "") or "")
+    project_id = str(
+        getattr(mission, "project_id", "") or resolve_project_id(metadata, mission_id=mission_id)
+    )
+    try:
+        safe_branch = validate_factory_push_branch(branch_name)
+    except WorkspaceSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    clean_commit = str(pushed_commit or "").strip()
+    if not clean_commit:
+        raise HTTPException(status_code=400, detail="pushed_commit is required.")
+
+    if not host_pushed:
+        safe_reason = str(failure_reason or "host git push failed").strip()[:300]
+        LOGGER.warning(
+            "host git branch push failed mission=%s project=%s branch=%s reason=%s",
+            mission_id,
+            project_id,
+            safe_branch,
+            safe_reason,
+        )
+        if app is not None:
+            await record_audit_event(
+                app,
+                mission_id=mission_id,
+                mission=mission,
+                agent_id="AGENT-07-VC",
+                service_name="orchestrator",
+                event_type="LOCAL_GIT_BRANCH_PUSHED",
+                status="FAILED",
+                object_type="local_git_branch",
+                object_id=safe_branch,
+                payload_summary={
+                    "project_id": project_id,
+                    "binding_id": binding_id,
+                    "branch_name": safe_branch,
+                    "pushed_commit": clean_commit,
+                    "prepared_version_id": version_id,
+                    "host_pushed": False,
+                    "failure_reason": safe_reason,
+                },
+            )
+        return {
+            "confirmed": False,
+            "host_pushed": False,
+            "mission_id": mission_id,
+            "project_id": project_id,
+            "binding_id": binding_id,
+            "branch_name": safe_branch,
+            "pushed_commit": clean_commit,
+            "audit_event_type": "LOCAL_GIT_BRANCH_PUSHED",
+            "audit_status": "FAILED",
+            "failure_reason": safe_reason,
+        }
+
+    ws_id: str | None = None
+    ws_meta = metadata.get("workspace")
+    if isinstance(ws_meta, dict) and ws_meta.get("workspace_id"):
+        ws_id = str(ws_meta["workspace_id"])
+    version_rec = await asyncio.to_thread(
+        storage_projects.record_accepted_version,
+        settings,
+        project_id=project_id,
+        mission_id=mission_id,
+        workspace_id=ws_id,
+        git_commit=clean_commit,
+        sow_digest=str(metadata.get("approved_sow_digest") or "") or None,
+        promote_current=True,
+        accepted_by=actor_id,
+        metadata={
+            "pushed_local_branch": safe_branch,
+            "binding_id": binding_id,
+            "host_pushed": True,
+            **({"prepared_version_id": version_id} if version_id else {}),
+        },
+    )
+    if app is not None:
+        await record_audit_event(
+            app,
+            mission_id=mission_id,
+            mission=mission,
+            agent_id="AGENT-07-VC",
+            service_name="orchestrator",
+            event_type="LOCAL_GIT_BRANCH_PUSHED",
+            status="SUCCESS",
+            object_type="local_git_branch",
+            object_id=safe_branch,
+            payload_summary={
+                "project_id": project_id,
+                "binding_id": binding_id,
+                "branch_name": safe_branch,
+                "pushed_commit": clean_commit,
+                "version_id": version_rec["version_id"],
+                "host_pushed": True,
+            },
+        )
+    return {
+        "confirmed": True,
+        "host_pushed": True,
+        "mission_id": mission_id,
+        "project_id": project_id,
+        "binding_id": binding_id,
+        "branch_name": safe_branch,
+        "pushed_commit": clean_commit,
+        "version_id": version_rec["version_id"],
+        "audit_event_type": "LOCAL_GIT_BRANCH_PUSHED",
+        "audit_status": "SUCCESS",
     }

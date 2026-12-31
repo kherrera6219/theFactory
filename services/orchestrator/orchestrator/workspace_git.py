@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import ipaddress
 import json
@@ -16,7 +17,9 @@ import sys
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -258,8 +261,72 @@ def _resolve_git_timeout(timeout: float | None = None) -> float:
     return float(GIT_COMMAND_TIMEOUT_SECONDS)
 
 
-_WORKSPACE_GIT_LOCKS_GUARD = threading.Lock()
-_WORKSPACE_GIT_LOCKS: dict[str, threading.Lock] = {}
+@dataclass
+class _ThreadLockEntry:
+    lock: threading.Lock
+    refcount: int = 0
+
+
+class KeyedThreadLockPool:
+    """Bounded per-key thread lock registry that never evicts active locks."""
+
+    def __init__(self, max_size: int = 256) -> None:
+        self._max_size = max(1, int(max_size))
+        self._guard = threading.Lock()
+        self._entries: OrderedDict[str, _ThreadLockEntry] = OrderedDict()
+
+    def _evict_idle_locked(self) -> None:
+        if len(self._entries) < self._max_size:
+            return
+        for candidate_key, candidate_entry in list(self._entries.items()):
+            if candidate_entry.refcount == 0 and not candidate_entry.lock.locked():
+                self._entries.pop(candidate_key, None)
+                if len(self._entries) < self._max_size:
+                    break
+
+    def _checkout_locked(self, key: str) -> _ThreadLockEntry:
+        entry = self._entries.get(key)
+        if entry is None:
+            self._evict_idle_locked()
+            entry = _ThreadLockEntry(lock=threading.Lock(), refcount=0)
+            self._entries[key] = entry
+        else:
+            self._entries.move_to_end(key)
+        return entry
+
+    def get(self, key: str) -> threading.Lock:
+        with self._guard:
+            return self._checkout_locked(key).lock
+
+    @contextlib.contextmanager
+    def acquire(
+        self,
+        key: str,
+        *,
+        timeout_seconds: float,
+        error_cls: type[Exception] = WorkspaceError,
+        label: str = "lock",
+    ) -> Iterator[None]:
+        with self._guard:
+            entry = self._checkout_locked(key)
+            entry.refcount += 1
+            lock = entry.lock
+        acquired = False
+        try:
+            acquired = lock.acquire(timeout=max(1.0, float(timeout_seconds)))
+            if not acquired:
+                raise error_cls(f"Timed out acquiring {label}")
+            yield
+        finally:
+            if acquired:
+                lock.release()
+            with self._guard:
+                current = self._entries.get(key)
+                if current is entry:
+                    current.refcount -= 1
+
+
+_WORKSPACE_GIT_LOCK_POOL = KeyedThreadLockPool(max_size=256)
 _MUTATING_GIT_SUBCOMMANDS: frozenset[str] = frozenset(
     {
         "add",
@@ -286,14 +353,7 @@ _MUTATING_GIT_SUBCOMMANDS: frozenset[str] = frozenset(
 
 
 def _get_workspace_thread_lock(key: str) -> threading.Lock:
-    with _WORKSPACE_GIT_LOCKS_GUARD:
-        lock = _WORKSPACE_GIT_LOCKS.get(key)
-        if lock is None:
-            if len(_WORKSPACE_GIT_LOCKS) >= 256:
-                _WORKSPACE_GIT_LOCKS.clear()
-            lock = threading.Lock()
-            _WORKSPACE_GIT_LOCKS[key] = lock
-        return lock
+    return _WORKSPACE_GIT_LOCK_POOL.get(key)
 
 
 def _workspace_lock_path(cwd: Path | str) -> Path:
@@ -309,52 +369,121 @@ def _workspace_lock_path(cwd: Path | str) -> Path:
     return lock_dir / f"{digest}.lock"
 
 
-def _acquire_cross_process_lock_file(lock_file: Path, cwd: Path, timeout_seconds: float) -> int | None:
+def _try_os_advisory_lock(fd: int) -> bool:
+    """Attempt a non-blocking exclusive OS advisory lock on byte 0 of ``fd``."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                return False
+            raise
+    else:
+        import fcntl
+
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        except OSError as exc:
+            if exc.errno in {errno.EACCES, errno.EAGAIN}:
+                return False
+            raise
+
+
+def _release_os_advisory_lock(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        with contextlib.suppress(OSError):
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def _acquire_cross_process_lock_file(
+    lock_file: Path,
+    target: Path,
+    timeout_seconds: float,
+    *,
+    error_cls: type[Exception] = WorkspaceError,
+) -> int:
+    """Acquire an OS advisory lock on *lock_file* without unlinking it; fail closed."""
     try:
         lock_file.parent.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
+        flags = os.O_CREAT | os.O_RDWR
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(lock_file), flags, 0o600)
+    except OSError as exc:
+        raise error_cls(
+            f"Failed to open cross-process lock file {lock_file} for {target}: {exc}"
+        ) from exc
+
+    try:
+        if os.fstat(fd).st_size == 0:
+            os.write(fd, b"\0")
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise error_cls(
+            f"Failed to initialize cross-process lock file {lock_file} for {target}: {exc}"
+        ) from exc
+
     deadline = time.monotonic() + max(1.0, float(timeout_seconds))
     while True:
         try:
-            fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()}:{time.time()}\n".encode())
-            return fd
-        except FileExistsError:
-            try:
-                if (time.time() - lock_file.stat().st_mtime) > 120.0:
-                    lock_file.unlink(missing_ok=True)
-                    continue
-            except OSError:
-                pass
-            if time.monotonic() >= deadline:
-                raise WorkspaceError(
-                    f"Timed out waiting for cross-process git lock in {cwd}"
-                ) from None
-            time.sleep(0.05)
-        except OSError:
-            return None
+            if _try_os_advisory_lock(fd):
+                return fd
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise error_cls(
+                f"Failed to acquire cross-process advisory lock for {target}: {exc}"
+            ) from exc
+        if time.monotonic() >= deadline:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise error_cls(
+                f"Timed out waiting for cross-process lock in {target}"
+            ) from None
+        time.sleep(0.05)
+
+
+def _release_cross_process_lock_file(fd: int | None) -> None:
+    """Release an OS advisory lock fd without unlinking its backing file."""
+    if fd is None:
+        return
+    _release_os_advisory_lock(fd)
+    with contextlib.suppress(OSError):
+        os.close(fd)
 
 
 @contextlib.contextmanager
 def workspace_git_lock(cwd: Path, *, timeout_seconds: float = 30.0) -> Iterator[None]:
     """Serialize mutating Git operations per workspace across threads and processes."""
     ws_key = os.path.normcase(os.path.realpath(str(cwd)))
-    t_lock = _get_workspace_thread_lock(ws_key)
-    if not t_lock.acquire(timeout=max(1.0, float(timeout_seconds))):
-        raise WorkspaceError(f"Timed out acquiring workspace git lock for {cwd}")
     lock_file = _workspace_lock_path(ws_key)
-    fd: int | None = None
-    try:
+    with _WORKSPACE_GIT_LOCK_POOL.acquire(
+        ws_key,
+        timeout_seconds=timeout_seconds,
+        error_cls=WorkspaceError,
+        label=f"workspace git lock for {cwd}",
+    ):
         fd = _acquire_cross_process_lock_file(lock_file, cwd, timeout_seconds)
-        yield
-    finally:
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-            with contextlib.suppress(OSError):
-                lock_file.unlink(missing_ok=True)
-        t_lock.release()
+        try:
+            yield
+        finally:
+            _release_cross_process_lock_file(fd)
 
 
 def _run_git(
