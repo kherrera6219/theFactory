@@ -20,8 +20,15 @@ from typing import Any
 from fastapi import FastAPI
 
 from shared_runtime.distributed_lock import acquire_distributed_lease, renew_distributed_lease
+from shared_runtime.structured_logging import (
+    correlation_log_context,
+    mission_log_context,
+    project_log_context,
+)
+from shared_runtime.tracing import start_linked_span
 
 from . import audit_events, storage, storage_nightshift, storage_projects
+from .metrics_v310 import record_nightshift_run
 from .mission_attention import is_system_mission
 from .models import MissionState
 from .nightshift_budget import bind_nightshift_budget_context, summarize_nightshift_cfo_spend
@@ -119,6 +126,8 @@ async def execute_project_nightshift_run(
         storage_nightshift.get_nightshift_policy, settings, project_id
     )
     if policy.get("emergency_stopped"):
+        record_nightshift_run(status="emergency_stopped", routing_mode="none")
+        LOGGER.info("nightshift run skipped: emergency_stopped", extra={"project_id": project_id})
         return {"executed": False, "reason": "emergency_stopped", "project_id": project_id}
 
     should_yield = (
@@ -128,6 +137,8 @@ async def execute_project_nightshift_run(
         and await asyncio.to_thread(has_active_daytime_missions, settings)
     )
     if should_yield:
+        record_nightshift_run(status="yielded_to_active_missions", routing_mode="none")
+        LOGGER.info("nightshift run yielded to active missions", extra={"project_id": project_id})
         return {"executed": False, "reason": "yielded_to_active_missions", "project_id": project_id}
 
     ws = source_ws
@@ -138,6 +149,8 @@ async def execute_project_nightshift_run(
             _resolve_project_source_workspace, settings, project_id
         )
     if ws is None or not commit:
+        record_nightshift_run(status="no_accepted_workspace", routing_mode="none")
+        LOGGER.info("nightshift run skipped: no accepted workspace", extra={"project_id": project_id})
         return {"executed": False, "reason": "no_accepted_workspace", "project_id": project_id}
 
     run_record, budget_info = await asyncio.to_thread(
@@ -152,6 +165,52 @@ async def execute_project_nightshift_run(
     allocated_cap = float(run_record["allocated_cap_usd"])
     routing_mode = str(run_record["routing_mode"])
 
+    with (
+        project_log_context(project_id),
+        mission_log_context(sys_mission_id),
+        correlation_log_context(f"nightshift:{run_id}"),
+        start_linked_span(
+            "nightshift.execute_run",
+            attributes={"project_id": project_id, "run_id": run_id, "routing_mode": routing_mode},
+        ),
+    ):
+        return await _execute_nightshift_run_body(
+            app=app,
+            settings=settings,
+            project_id=project_id,
+            policy=policy,
+            ws=ws,
+            base_version_id=base_version_id,
+            commit=commit,
+            run_id=run_id,
+            sys_mission_id=sys_mission_id,
+            allocated_cap=allocated_cap,
+            routing_mode=routing_mode,
+            budget_info=budget_info,
+            workflow_recordings=workflow_recordings,
+            open_issues=open_issues,
+            repro_runner=repro_runner,
+        )
+
+
+async def _execute_nightshift_run_body(
+    *,
+    app: FastAPI,
+    settings: Any,
+    project_id: str,
+    policy: dict[str, Any],
+    ws: MissionWorkspace,
+    base_version_id: str | None,
+    commit: str,
+    run_id: str,
+    sys_mission_id: str,
+    allocated_cap: float,
+    routing_mode: str,
+    budget_info: dict[str, Any],
+    workflow_recordings: list[dict[str, Any]] | None,
+    open_issues: list[dict[str, Any]] | None,
+    repro_runner: Any | None,
+) -> dict[str, Any]:
     disposable_root: Path | None = None
     proposals_created: list[dict[str, Any]] = []
     jobs_summary: dict[str, Any] = {"budget_snapshot": budget_info, "jobs_executed": []}
@@ -244,6 +303,20 @@ async def execute_project_nightshift_run(
             spent_usd=spent_usd,
             proposals_count=len(proposals_created),
         )
+        record_nightshift_run(
+            status=term_status, routing_mode=eff_routing, spent_usd=spent_usd
+        )
+        LOGGER.info(
+            "nightshift run finished",
+            extra={
+                "project_id": project_id,
+                "run_id": run_id,
+                "status": term_status,
+                "routing_mode": eff_routing,
+                "spent_usd": spent_usd,
+                "proposals_count": len(proposals_created),
+            },
+        )
         return {
             "executed": True,
             "read_only": True,
@@ -283,6 +356,9 @@ async def execute_project_nightshift_run(
             status="failed",
             spent_usd=spent_usd,
             proposals_count=len(proposals_created),
+        )
+        record_nightshift_run(
+            status="failed", routing_mode=eff_routing, spent_usd=spent_usd
         )
         return {
             "executed": False,

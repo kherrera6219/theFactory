@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -180,12 +181,17 @@ class UniversalAstUnit:
 
 ParserFactory = Callable[[str, bool], Any]
 _CUSTOM_PARSER_FACTORY: ParserFactory | None = None
+_MISSING = object()
+_PARSER_CACHE_LOCK = threading.Lock()
+_PARSER_FACTORY_CACHE: dict[str, Any] = {}
 
 
 def set_treesitter_parser_factory(factory: ParserFactory | None) -> None:
     """Override the tree-sitter parser loader (test seam for deterministic CST verification)."""
     global _CUSTOM_PARSER_FACTORY
     _CUSTOM_PARSER_FACTORY = factory
+    with _PARSER_CACHE_LOCK:
+        _PARSER_FACTORY_CACHE.clear()
 
 
 def is_workspace_treesitter_enabled(settings: Any = None) -> bool:
@@ -196,13 +202,15 @@ def is_workspace_treesitter_enabled(settings: Any = None) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
-def _try_pack_parser(alias: str) -> Any:
+def _resolve_pack_getter(alias: str) -> Any:
     try:
         from tree_sitter_language_pack import (
             get_parser as get_pack_parser,  # type: ignore[import-not-found]
         )
 
-        return get_pack_parser(alias)
+        parser = get_pack_parser(alias)
+        if parser is not None:
+            return get_pack_parser, parser
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("tree_sitter_language_pack unavailable for %s: %s", alias, exc)
     try:
@@ -210,10 +218,32 @@ def _try_pack_parser(alias: str) -> Any:
             get_parser as get_legacy_parser,  # type: ignore[import-not-found]
         )
 
-        return get_legacy_parser(alias)
+        parser = get_legacy_parser(alias)
+        if parser is not None:
+            return get_legacy_parser, parser
     except Exception as exc:  # noqa: BLE001
         LOGGER.debug("tree_sitter_languages unavailable for %s: %s", alias, exc)
-    return None
+    return _MISSING, None
+
+
+def _try_pack_parser(alias: str) -> Any:
+    with _PARSER_CACHE_LOCK:
+        cached = _PARSER_FACTORY_CACHE.get(alias)
+    if cached is _MISSING:
+        return None
+    if cached is not None:
+        try:
+            return cached(alias)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.debug("cached tree-sitter parser factory failed for %s: %s", alias, exc)
+            with _PARSER_CACHE_LOCK:
+                _PARSER_FACTORY_CACHE[alias] = _MISSING
+            return None
+
+    getter, parser = _resolve_pack_getter(alias)
+    with _PARSER_CACHE_LOCK:
+        _PARSER_FACTORY_CACHE[alias] = getter
+    return parser
 
 
 def _resolve_native_parser(language: str, *, is_tsx: bool = False) -> Any:

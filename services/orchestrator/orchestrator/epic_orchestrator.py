@@ -12,6 +12,7 @@ Coordinates cross-department full-stack epics above individual missions:
 from __future__ import annotations
 
 import asyncio
+import logging
 import shutil
 import sqlite3
 import tempfile
@@ -19,6 +20,13 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from shared_runtime.structured_logging import (
+    correlation_log_context,
+    epic_log_context,
+    project_log_context,
+)
+from shared_runtime.tracing import start_linked_span
 
 from . import storage, storage_epics, storage_missions, storage_projects
 from .audit_events import record_audit_event
@@ -31,6 +39,7 @@ from .epic_contracts import (
     verify_disjoint_component_ownership,
 )
 from .file_tree import parse_file_tree
+from .metrics_v310 import record_epic_integration
 from .mission_flow import resolve_pod_manager_agent_id, resolve_specialist_agent_id
 from .models import MissionRecord, MissionState, MissionType
 from .project_bus import build_integrated_component_plan, check_decision_conflicts
@@ -49,6 +58,8 @@ from .sandbox_exec import run_compose_spec_in_sandbox, run_in_sandbox, workspace
 from .sow_store import attach_cost_estimate, compute_change_order_diff, save_approved_sow
 from .workflow_replay import assert_integration_honesty
 from .workspace import MissionWorkspace, workspace_from_mission_metadata
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _normalize_epic_components(raw_components: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -809,6 +820,24 @@ async def verify_epic_integration(
 ) -> dict[str, Any]:
     """Assemble child component outputs and run ``AGENT-10-TESTER`` schema, SQL, and E2E checks."""
     pid = normalize_project_id(project_id)
+    with (
+        project_log_context(pid),
+        epic_log_context(epic_id),
+        correlation_log_context(f"epic:{epic_id}"),
+        start_linked_span("epic.verify_integration", attributes={"project_id": pid, "epic_id": epic_id}),
+    ):
+        return await _verify_epic_integration_impl(
+            app=app, settings=settings, pid=pid, epic_id=epic_id
+        )
+
+
+async def _verify_epic_integration_impl(
+    *,
+    app: Any,
+    settings: Any,
+    pid: str,
+    epic_id: str,
+) -> dict[str, Any]:
     epic = await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id)
     if epic is None:
         raise KeyError(f"Epic {epic_id!r} not found")
@@ -897,7 +926,19 @@ async def verify_epic_integration(
     )
     report["ownership_reports"] = ownership_reports
     report["tester_agent_id"] = "AGENT-10-TESTER"
-    next_state = "COMPLETE" if report["integration_passed"] else "BLOCKED"
+    passed = bool(report["integration_passed"])
+    next_state = "COMPLETE" if passed else "BLOCKED"
+    record_epic_integration("passed" if passed else "blocked")
+    log_fn = LOGGER.info if passed else LOGGER.warning
+    log_fn(
+        "epic integration verification finished",
+        extra={
+            "project_id": pid,
+            "epic_id": epic_id,
+            "integration_passed": passed,
+            "backend_mode": e2e_holder.get("backend_mode", "fixture"),
+        },
+    )
 
     await asyncio.to_thread(
         storage_epics.upsert_project_epic,

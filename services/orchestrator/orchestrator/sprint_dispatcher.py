@@ -10,9 +10,17 @@ from pathlib import Path
 from typing import Any
 
 from shared_runtime.distributed_lock import acquire_distributed_lease
+from shared_runtime.structured_logging import (
+    correlation_log_context,
+    mission_log_context,
+    project_log_context,
+    sprint_log_context,
+)
+from shared_runtime.tracing import start_linked_span
 
 from . import storage_missions, storage_projects, storage_sprints
 from .broker_throttle import effective_parallel_workers
+from .metrics_v310 import record_sprint_wave_dispatch
 from .mission_attention import is_completion_blocked
 from .models import MissionRecord, MissionState
 from .project_identity import normalize_project_id
@@ -217,44 +225,54 @@ def _launch_single_sprint_item(
 ) -> dict[str, Any]:
     sprint_id = str(sprint["sprint_id"])
     mission_id = f"mission-{uuid.uuid4().hex[:12]}"
-    ws = _prepare_ticket_worktree(settings, project_id=pid, sprint=sprint, mission_id=mission_id)
-    record = _build_sprint_child_mission(
-        project_id=pid, sprint=sprint, item=item, mission_id=mission_id, ws=ws
-    )
-    try:
-        storage_missions.persist_intake_mission(
-            settings, record, f"sprint:{sprint_id}:{item['sprint_item_id']}"
+    with mission_log_context(mission_id), project_log_context(pid), sprint_log_context(sprint_id):
+        ws = _prepare_ticket_worktree(settings, project_id=pid, sprint=sprint, mission_id=mission_id)
+        record = _build_sprint_child_mission(
+            project_id=pid, sprint=sprint, item=item, mission_id=mission_id, ws=ws
         )
-        if item.get("work_item_id"):
-            storage_projects.upsert_work_item(
-                settings,
-                project_id=pid,
-                work_item_id=str(item["work_item_id"]),
-                title=str(item["title"]),
-                status="in_progress",
-                source="sprint",
-                mission_id=mission_id,
-                sort_order=int(item.get("sort_order") or 0),
+        try:
+            storage_missions.persist_intake_mission(
+                settings, record, f"sprint:{sprint_id}:{item['sprint_item_id']}"
             )
-        updated_item = storage_sprints.transition_sprint_item_column(
-            settings,
-            sprint_id,
-            str(item["sprint_item_id"]),
-            column_state="in_engineering",
-            mission_id=mission_id,
-            clear_blocker=True,
-        )
-    except Exception:
-        if ws is not None:
-            try:
-                remove_worktree_workspace(ws)
-            except Exception as cleanup_exc:  # noqa: BLE001
-                LOGGER.warning(
-                    "failed cleaning up worktree %s after dispatch error: %s",
-                    ws.workspace_id,
-                    cleanup_exc,
+            if item.get("work_item_id"):
+                storage_projects.upsert_work_item(
+                    settings,
+                    project_id=pid,
+                    work_item_id=str(item["work_item_id"]),
+                    title=str(item["title"]),
+                    status="in_progress",
+                    source="sprint",
+                    mission_id=mission_id,
+                    sort_order=int(item.get("sort_order") or 0),
                 )
-        raise
+            updated_item = storage_sprints.transition_sprint_item_column(
+                settings,
+                sprint_id,
+                str(item["sprint_item_id"]),
+                column_state="in_engineering",
+                mission_id=mission_id,
+                clear_blocker=True,
+            )
+        except Exception:
+            if ws is not None:
+                try:
+                    remove_worktree_workspace(ws)
+                except Exception as cleanup_exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "failed cleaning up worktree %s after dispatch error: %s",
+                        ws.workspace_id,
+                        cleanup_exc,
+                    )
+            raise
+        LOGGER.info(
+            "dispatched sprint ticket",
+            extra={
+                "project_id": pid,
+                "sprint_id": sprint_id,
+                "sprint_item_id": str(item["sprint_item_id"]),
+                "mission_id": mission_id,
+            },
+        )
     return updated_item or {**item, "mission_id": mission_id, "column_state": "in_engineering"}
 
 
@@ -274,42 +292,69 @@ def dispatch_ready_sprint_wave(
     """
     del app
     pid = normalize_project_id(project_id)
-    sprint = storage_sprints.fetch_project_sprint(settings, pid, sprint_id)
-    if sprint is None:
-        raise LookupError(f"Sprint {sprint_id!r} not found for project {pid!r}")
+    with (
+        project_log_context(pid),
+        sprint_log_context(sprint_id),
+        correlation_log_context(f"sprint:{sprint_id}"),
+        start_linked_span(
+            "sprint.dispatch_wave",
+            attributes={"project_id": pid, "sprint_id": sprint_id},
+        ),
+    ):
+        sprint = storage_sprints.fetch_project_sprint(settings, pid, sprint_id)
+        if sprint is None:
+            raise LookupError(f"Sprint {sprint_id!r} not found for project {pid!r}")
 
-    items = storage_sprints.list_sprint_items(settings, sprint_id)
-    by_id = {str(i["sprint_item_id"]): i for i in items}
-    active_count = sum(1 for i in items if i.get("column_state") == "in_engineering")
-    raw_cap = (
-        int(max_parallel_override)
-        if max_parallel_override is not None
-        else int(getattr(settings, "sprint_max_parallel_missions", 2) or 2)
-    )
-    bounded_cap = max(1, min(4, effective_parallel_workers(raw_cap, agent_target="AGENT-02-CEO")))
-    available_slots = max(0, bounded_cap - active_count)
-    if sprint.get("status") != "active" or available_slots == 0:
+        items = storage_sprints.list_sprint_items(settings, sprint_id)
+        by_id = {str(i["sprint_item_id"]): i for i in items}
+        active_count = sum(1 for i in items if i.get("column_state") == "in_engineering")
+        raw_cap = (
+            int(max_parallel_override)
+            if max_parallel_override is not None
+            else int(getattr(settings, "sprint_max_parallel_missions", 2) or 2)
+        )
+        bounded_cap = max(1, min(4, effective_parallel_workers(raw_cap, agent_target="AGENT-02-CEO")))
+        available_slots = max(0, bounded_cap - active_count)
+        if sprint.get("status") != "active" or available_slots == 0:
+            outcome = "inactive" if sprint.get("status") != "active" else "empty"
+            record_sprint_wave_dispatch(outcome)
+            LOGGER.info(
+                "sprint wave dispatch skipped",
+                extra={"project_id": pid, "sprint_id": sprint_id, "outcome": outcome},
+            )
+            return {
+                "launched": [],
+                "launched_mission_ids": [],
+                "active_in_engineering": active_count,
+                "cap": bounded_cap,
+            }
+
+        wave_candidates = _select_ready_wave_items(items, by_id)
+        launched = [
+            _launch_single_sprint_item(settings, pid=pid, sprint=sprint, item=item)
+            for item in wave_candidates[:available_slots]
+        ]
+        launched_mission_ids = [
+            str(item["mission_id"]) for item in launched if str(item.get("mission_id") or "").strip()
+        ]
+        outcome = "dispatched" if launched else "empty"
+        record_sprint_wave_dispatch(outcome)
+        LOGGER.info(
+            "sprint wave dispatch completed",
+            extra={
+                "project_id": pid,
+                "sprint_id": sprint_id,
+                "outcome": outcome,
+                "launched_count": len(launched),
+                "active_in_engineering": active_count + len(launched),
+            },
+        )
         return {
-            "launched": [],
-            "launched_mission_ids": [],
-            "active_in_engineering": active_count,
+            "launched": launched,
+            "launched_mission_ids": launched_mission_ids,
+            "active_in_engineering": active_count + len(launched),
             "cap": bounded_cap,
         }
-
-    wave_candidates = _select_ready_wave_items(items, by_id)
-    launched = [
-        _launch_single_sprint_item(settings, pid=pid, sprint=sprint, item=item)
-        for item in wave_candidates[:available_slots]
-    ]
-    launched_mission_ids = [
-        str(item["mission_id"]) for item in launched if str(item.get("mission_id") or "").strip()
-    ]
-    return {
-        "launched": launched,
-        "launched_mission_ids": launched_mission_ids,
-        "active_in_engineering": active_count + len(launched),
-        "cap": bounded_cap,
-    }
 
 
 async def dispatch_ready_sprint_wave_guarded(
@@ -330,6 +375,11 @@ async def dispatch_ready_sprint_wave_guarded(
         ttl_seconds=ttl_seconds,
     ) as lease:
         if not lease.acquired:
+            record_sprint_wave_dispatch("lease_busy")
+            LOGGER.info(
+                "sprint wave dispatch lease busy",
+                extra={"project_id": pid, "sprint_id": sprint_id},
+            )
             return {
                 "launched": [],
                 "launched_mission_ids": [],

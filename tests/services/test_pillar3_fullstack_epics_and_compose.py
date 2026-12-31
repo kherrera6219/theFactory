@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import httpx
 import pytest
@@ -638,7 +638,11 @@ def _install_inmemory_epic_stores(
     )
     monkeypatch.setattr(storage, "insert_mission_event", lambda *_a, **_k: None)
     monkeypatch.setattr(storage, "fetch_mission", lambda _s, mid: missions_db.get(mid))
-    monkeypatch.setattr(epic_orchestrator, "record_audit_event", AsyncMock())
+    monkeypatch.setattr(
+        epic_orchestrator,
+        "record_audit_event",
+        create_autospec(epic_orchestrator.record_audit_event, spec_set=False),
+    )
     return {"epics": epics_db, "missions": missions_db}
 
 
@@ -648,7 +652,11 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     stores = _install_inmemory_epic_stores(monkeypatch, tmp_path)
     import orchestrator.main as orch_main
 
-    monkeypatch.setattr(orch_main, "_ensure_db_ready", AsyncMock())
+    monkeypatch.setattr(
+        orch_main,
+        "_ensure_db_ready",
+        create_autospec(orch_main._ensure_db_ready, spec_set=False),
+    )
 
     app = FastAPI()
     app.state.settings = SimpleNamespace(
@@ -756,7 +764,11 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
         exit_code=0, stdout="OK", stderr="", timed_out=False,
         timeout_seconds=25, memory_limit_mb=256, base_image="thefactory/sandbox-test-python:1",
     )
-    monkeypatch.setattr(epic_orchestrator, "run_in_sandbox", AsyncMock(return_value=ok_sbx))
+    monkeypatch.setattr(
+        epic_orchestrator,
+        "run_in_sandbox",
+        create_autospec(epic_orchestrator.run_in_sandbox, spec_set=False, return_value=ok_sbx),
+    )
     r_ver = client.post(f"/internal/projects/proj-1/epics/{epic_id}/verify-integration")
     assert r_ver.status_code == 200
     assert r_ver.json()["state"] == "COMPLETE"
@@ -767,7 +779,13 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
         exit_code=0, stdout="COMPOSE_E2E_OK", stderr="", timed_out=False,
         timeout_seconds=45, memory_limit_mb=256, base_image="compose",
     )
-    monkeypatch.setattr(epic_orchestrator, "run_compose_spec_in_sandbox", AsyncMock(return_value=cmp_sbx))
+    monkeypatch.setattr(
+        epic_orchestrator,
+        "run_compose_spec_in_sandbox",
+        create_autospec(
+            epic_orchestrator.run_compose_spec_in_sandbox, spec_set=False, return_value=cmp_sbx
+        ),
+    )
     r_ver_cmp = client.post(f"/internal/projects/proj-1/epics/{epic_id}/verify-integration")
     assert r_ver_cmp.status_code == 200
     assert r_ver_cmp.json()["integration_report"]["e2e_check"]["real_integration_verified"] is True
@@ -797,7 +815,15 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     monkeypatch.setattr(gw_main, "_require_reader_access", lambda **_k: None)
     monkeypatch.setattr(gw_main, "_require_mutation_access", lambda **_k: None)
     monkeypatch.setattr(gw_epics_mod, "call_proxy_get_with_identity", fake_epics_proxy_get)
-    monkeypatch.setattr(gw_epics_mod, "call_proxy_post_with_identity", AsyncMock(return_value={"epic_id": epic_id}))
+    monkeypatch.setattr(
+        gw_epics_mod,
+        "call_proxy_post_with_identity",
+        create_autospec(
+            gw_epics_mod.call_proxy_post_with_identity,
+            spec_set=False,
+            return_value={"epic_id": epic_id},
+        ),
+    )
 
     gw_app = FastAPI()
     gw_app.include_router(build_epics_router())

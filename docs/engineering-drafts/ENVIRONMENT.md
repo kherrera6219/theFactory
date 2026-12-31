@@ -40,6 +40,8 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DATA_CLASSIFICATION` | C O | `INTERNAL` |
 | `LOCAL_ONLY_LLM_ENFORCED` | C O P | `false` |
 | `MISSION_VAULT_ENCRYPTION_KEY` | E C | Withheld |
+| `DEPENDENCY_PROVISIONER_API_KEY` | C O P | Withheld |
+| `DOCKER_PROXY_ALLOW_NETWORKS` | C | `0` |
 | `SANDBOX_RUNNER_API_KEY` | E C O | Withheld |
 | `APPROVAL_HMAC_SECRET` | E C | Withheld |
 | `APPROVAL_TTL_SECONDS` | E C | `86400` |

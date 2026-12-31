@@ -11,6 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import subprocess
+import threading
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,11 +25,13 @@ from .indexer_ast_extractors import MAX_STORED_FILE_BYTES, chunk_workspace_file
 from .indexer_dependency_graph import build_symbol_graph
 from .pod_e_business_atlas import build_business_rule_atlas
 from .workspace import WORKSPACE_INTERNAL_DIR, MissionWorkspace, WorkspaceError
+from .workspace_git import _git_env, _resolve_git_timeout
 from .workspace_indexer import index_workspace, load_workspace_index
 
 LOGGER = logging.getLogger(__name__)
 
 DEEPWIKI_SCHEMA_VERSION = "deepwiki_atlas.v1"
+MAX_DEEPWIKI_TOTAL_BYTES = 25_000_000
 _MAX_DIAGRAM_NODES = 18
 
 
@@ -49,25 +54,145 @@ def _resolve_commit_sha(ws: MissionWorkspace, revision: str | None) -> str:
     return rev
 
 
-def _read_files_at_commit(
-    ws: MissionWorkspace, commit_sha: str, current_head: str
+def _read_exact_bytes(stream: Any, size: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = size
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _parse_cat_file_stream(
+    stdout: Any,
+    rel_paths: list[str],
+    max_total_bytes: int,
 ) -> dict[str, str]:
     files_map: dict[str, str] = {}
-    use_working_tree = commit_sha == current_head
-    for entry in ws.list_files():
-        rel_path = str(entry["path"])
-        if int(entry.get("size_bytes") or 0) > MAX_STORED_FILE_BYTES:
+    total_bytes = 0
+    for rel_path in rel_paths:
+        header = stdout.readline()
+        if not header:
+            break
+        parts = header.decode("utf-8", errors="replace").strip().split(" ")
+        if len(parts) < 3 or parts[1] != "blob":
+            if len(parts) >= 3:
+                try:
+                    skip_size = int(parts[2])
+                except ValueError:
+                    continue
+                _read_exact_bytes(stdout, skip_size + 1)
             continue
         try:
-            content = (
-                ws.read_file(rel_path)
-                if use_working_tree
-                else ws.read_file(rel_path, revision=commit_sha)
-            )
+            blob_size = int(parts[2])
+        except ValueError:
+            continue
+        if blob_size > MAX_STORED_FILE_BYTES or total_bytes + blob_size > max_total_bytes:
+            _read_exact_bytes(stdout, blob_size + 1)
+            continue
+        raw = _read_exact_bytes(stdout, blob_size)
+        _read_exact_bytes(stdout, 1)  # trailing LF emitted by git cat-file --batch
+        if b"\x00" in raw:
+            continue
+        files_map[rel_path] = raw.decode("utf-8", errors="replace")
+        total_bytes += len(raw)
+        if total_bytes >= max_total_bytes:
+            LOGGER.warning("DeepWiki commit snapshot hit %d byte cap", max_total_bytes)
+            break
+    return files_map
+
+
+def _read_cat_file_batch(
+    ws_dir: Path,
+    commit_sha: str,
+    rel_paths: list[str],
+    max_total_bytes: int,
+) -> dict[str, str]:
+    if not rel_paths or commit_sha.startswith("-"):
+        return {}
+    safe_paths = [p for p in rel_paths if p and "\n" not in p and "\x00" not in p]
+    if not safe_paths:
+        return {}
+    cmd = [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "cat-file",
+        "--batch",
+    ]
+    payload = "".join(f"{commit_sha}:{p}\n" for p in safe_paths).encode("utf-8")
+    timeout_s = _resolve_git_timeout()
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(ws_dir),
+        env=_git_env(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    timer = threading.Timer(timeout_s, proc.kill)
+    timer.daemon = True
+    timer.start()
+
+    def _feed_stdin() -> None:
+        assert proc.stdin is not None
+        with suppress(OSError, BrokenPipeError):
+            proc.stdin.write(payload)
+            proc.stdin.close()
+
+    writer = threading.Thread(target=_feed_stdin, daemon=True)
+    writer.start()
+    try:
+        assert proc.stdout is not None
+        return _parse_cat_file_stream(proc.stdout, safe_paths, max_total_bytes)
+    finally:
+        timer.cancel()
+        if proc.stdout is not None:
+            with suppress(OSError):
+                proc.stdout.close()
+        if proc.poll() is None:
+            with suppress(OSError):
+                proc.kill()
+        with suppress(subprocess.TimeoutExpired, OSError):
+            proc.wait(timeout=5.0)
+        writer.join(timeout=1.0)
+
+
+def _read_files_at_commit(
+    ws: MissionWorkspace,
+    commit_sha: str,
+    current_head: str,
+    *,
+    max_total_bytes: int = MAX_DEEPWIKI_TOTAL_BYTES,
+) -> dict[str, str]:
+    candidates = [
+        str(entry["path"])
+        for entry in ws.list_files()
+        if int(entry.get("size_bytes") or 0) <= MAX_STORED_FILE_BYTES
+    ]
+    if commit_sha != current_head:
+        return _read_cat_file_batch(ws.workspace_dir, commit_sha, candidates, max_total_bytes)
+
+    files_map: dict[str, str] = {}
+    total_bytes = 0
+    for rel_path in candidates:
+        try:
+            content = ws.read_file(rel_path)
         except (FileNotFoundError, WorkspaceError, OSError):
             continue
-        if "\x00" not in content:
-            files_map[rel_path] = content
+        if "\x00" in content:
+            continue
+        content_bytes = len(content.encode("utf-8"))
+        if total_bytes + content_bytes > max_total_bytes:
+            LOGGER.warning("DeepWiki working-tree snapshot hit %d byte cap", max_total_bytes)
+            break
+        files_map[rel_path] = content
+        total_bytes += content_bytes
     return files_map
 
 

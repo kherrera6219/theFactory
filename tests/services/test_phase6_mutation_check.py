@@ -15,9 +15,9 @@ from scripts import run_mutation_check as mc
 
 
 def test_default_targets_exist_and_have_focused_tests() -> None:
-    # v3.0.0: expanded from 5 to 10 security-critical targets.
-    assert len(mc.DEFAULT_TARGETS) == 10
-    assert len({target.relative_path for target in mc.DEFAULT_TARGETS}) == 10
+    # v3.0.0: 10 security-critical targets; v3.1.0 Phase 5: +4 (nightshift_budget, workspace_git_worktree, merge_queue, local_artifact_store).
+    assert len(mc.DEFAULT_TARGETS) == 14
+    assert len({target.relative_path for target in mc.DEFAULT_TARGETS}) == 14
     for target in mc.DEFAULT_TARGETS:
         assert (mc.REPO_ROOT / target.relative_path).is_file(), target.relative_path
         assert target.test_files

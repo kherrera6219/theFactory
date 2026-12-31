@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import create_autospec
 
 import pytest
 from api_gateway.routers.mission_mutations import build_mission_mutations_router
@@ -214,20 +214,36 @@ def test_apply_cto_review_batch_and_routes(
     monkeypatch.setattr(
         storage_epics, "list_mission_review_batches", lambda _s, _mid, limit=30: batches_store[:limit]
     )
-    monkeypatch.setattr(cto_review_repair, "record_audit_event", AsyncMock())
+    monkeypatch.setattr(
+        cto_review_repair,
+        "record_audit_event",
+        create_autospec(cto_review_repair.record_audit_event, spec_set=False),
+    )
     monkeypatch.setattr(
         cto_review_repair.build_artifact_support, "mission_requires_build_artifact", lambda _m: False
     )
     monkeypatch.setattr(
         cto_review_repair,
         "run_runtime_qc",
-        AsyncMock(return_value={"verdict": "PASS", "exit_code": 0}),
+        create_autospec(
+            cto_review_repair.run_runtime_qc,
+            spec_set=False,
+            return_value={"verdict": "PASS", "exit_code": 0},
+        ),
     )
 
     import orchestrator.main as orch_main
 
-    monkeypatch.setattr(orch_main, "_ensure_db_ready", AsyncMock())
-    monkeypatch.setattr(orch_main, "_fetch_existing_mission", AsyncMock(return_value=mission))
+    monkeypatch.setattr(
+        orch_main,
+        "_ensure_db_ready",
+        create_autospec(orch_main._ensure_db_ready, spec_set=False),
+    )
+    monkeypatch.setattr(
+        orch_main,
+        "_fetch_existing_mission",
+        create_autospec(orch_main._fetch_existing_mission, spec_set=False, return_value=mission),
+    )
 
     app = FastAPI()
     app.state.settings = settings
@@ -285,7 +301,9 @@ def test_apply_cto_review_batch_and_routes(
     monkeypatch.setattr(
         mission_flow_v2,
         "generate_code_from_contract",
-        AsyncMock(
+        create_autospec(
+            mission_flow_v2.generate_code_from_contract,
+            spec_set=False,
             return_value={
                 "generated_code": (
                     "## FILE: src/calc.py\n"
@@ -293,7 +311,7 @@ def test_apply_cto_review_batch_and_routes(
                     "## FILE: tests/test_calc.py\n"
                     "from src.calc import add\ndef test_add():\n    assert add(1, 2) == 3\n    assert add(0, 0) == 0\n"
                 )
-            }
+            },
         ),
     )
     r_cmt = client.post(
@@ -332,9 +350,19 @@ def test_apply_cto_review_batch_and_routes(
     monkeypatch.setattr(gw_main, "_require_reader_access", lambda **_k: None)
     monkeypatch.setattr(gw_main, "_require_mutation_access", lambda **_k: None)
     monkeypatch.setattr(
-        gw_mut_mod, "call_proxy_post_with_identity", AsyncMock(return_value={"report": rep1})
+        gw_mut_mod,
+        "call_proxy_post_with_identity",
+        create_autospec(
+            gw_mut_mod.call_proxy_post_with_identity,
+            spec_set=False,
+            return_value={"report": rep1},
+        ),
     )
-    monkeypatch.setattr(gw_mut_mod, "call_proxy_get_with_identity", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        gw_mut_mod,
+        "call_proxy_get_with_identity",
+        create_autospec(gw_mut_mod.call_proxy_get_with_identity, spec_set=False, return_value=[]),
+    )
 
     gw_app = FastAPI()
     gw_app.include_router(build_mission_mutations_router())
@@ -509,11 +537,19 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
         return mission
 
     monkeypatch.setattr(storage, "update_mission_metadata", fake_update_wf_meta)
-    monkeypatch.setattr(workflow_playwright, "record_audit_event", AsyncMock())
+    monkeypatch.setattr(
+        workflow_playwright,
+        "record_audit_event",
+        create_autospec(workflow_playwright.record_audit_event, spec_set=False),
+    )
 
     import orchestrator.main as orch_main
 
-    monkeypatch.setattr(orch_main, "_ensure_db_ready", AsyncMock())
+    monkeypatch.setattr(
+        orch_main,
+        "_ensure_db_ready",
+        create_autospec(orch_main._ensure_db_ready, spec_set=False),
+    )
 
     app = FastAPI()
     app.state.settings = settings
@@ -585,7 +621,9 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
     monkeypatch.setattr(
         workflow_playwright,
         "run_in_sandbox",
-        AsyncMock(
+        create_autospec(
+            sandbox_exec.run_in_sandbox,
+            spec_set=False,
             return_value=sandbox_exec.SandboxResult(
                 exit_code=0,
                 stdout=drift_stdout,
@@ -594,7 +632,7 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
                 timeout_seconds=45,
                 memory_limit_mb=512,
                 base_image="thefactory/sandbox-browser:1",
-            )
+            ),
         ),
     )
     r_drift = client.post(
@@ -619,7 +657,9 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
     monkeypatch.setattr(
         workflow_playwright,
         "run_in_sandbox",
-        AsyncMock(
+        create_autospec(
+            sandbox_exec.run_in_sandbox,
+            spec_set=False,
             return_value=sandbox_exec.SandboxResult(
                 exit_code=0,
                 stdout=ok_stdout,
@@ -628,7 +668,7 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
                 timeout_seconds=45,
                 memory_limit_mb=512,
                 base_image="thefactory/sandbox-browser:1",
-            )
+            ),
         ),
     )
     r_ok = client.post(
@@ -664,9 +704,21 @@ def test_workflow_record_replay_selector_drift_commit_purge_and_routes(
     monkeypatch.setattr(gw_main, "_require_mutation_access", lambda **_k: None)
     monkeypatch.setattr(gw_wf_mod, "call_proxy_get_with_identity", fake_wf_proxy_get)
     monkeypatch.setattr(
-        gw_wf_mod, "call_proxy_post_with_identity", AsyncMock(return_value={"recording_id": rid})
+        gw_wf_mod,
+        "call_proxy_post_with_identity",
+        create_autospec(
+            gw_wf_mod.call_proxy_post_with_identity,
+            spec_set=False,
+            return_value={"recording_id": rid},
+        ),
     )
-    monkeypatch.setattr(gw_wf_mod, "proxy_delete_internal", AsyncMock(return_value={"deleted": True}))
+    monkeypatch.setattr(
+        gw_wf_mod,
+        "proxy_delete_internal",
+        create_autospec(
+            gw_wf_mod.proxy_delete_internal, spec_set=False, return_value={"deleted": True}
+        ),
+    )
 
     gw_app = FastAPI()
     gw_app.include_router(build_workflows_router())

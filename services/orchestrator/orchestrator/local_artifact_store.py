@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from .settings import Settings
 LOGGER = logging.getLogger(__name__)
 LOCAL_STORE_DIRNAME = ".artifact-store"
 _STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+_STREAM_CHUNK_BYTES = 65_536
 
 
 def local_fallback_active(settings: Any) -> bool:
@@ -145,6 +147,56 @@ def put_local_object(
     }
 
 
+def _read_sidecar_meta(target: Path) -> dict[str, Any]:
+    meta_path = Path(f"{target}.meta.json")
+    if not meta_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        return loaded if isinstance(loaded, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _sha256_file_stream(path: Path, *, chunk_size: int = _STREAM_CHUNK_BYTES) -> str:
+    """Compute lowercase SHA-256 hex digest of *path* without loading it into RAM."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(max(1024, int(chunk_size)))
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest().lower()
+
+
+def iter_local_object_chunks(
+    settings: Settings,
+    key: str,
+    *,
+    expected_sha256: str | None = None,
+    chunk_size: int = _STREAM_CHUNK_BYTES,
+) -> Iterator[bytes]:
+    """Stream a local-fallback artifact in fixed chunks and verify SHA-256 on EOF."""
+    root = _store_root(settings)
+    target = _resolve_safe_key_path(root, key)
+    if not target.is_file():
+        raise FileNotFoundError(f"local artifact not found: {key}")
+    sidecar = _read_sidecar_meta(target)
+    recorded_sha = str(expected_sha256 or sidecar.get("content_sha256") or "").strip().lower()
+    hasher = hashlib.sha256() if recorded_sha else None
+    with target.open("rb") as handle:
+        while True:
+            chunk = handle.read(max(1024, int(chunk_size)))
+            if not chunk:
+                break
+            if hasher is not None:
+                hasher.update(chunk)
+            yield chunk
+    if hasher is not None and not hmac.compare_digest(hasher.hexdigest().lower(), recorded_sha):
+        raise ValueError(f"local artifact SHA-256 verification failed for {key}")
+
+
 def get_local_object(
     settings: Settings,
     key: str,
@@ -156,23 +208,13 @@ def get_local_object(
     target = _resolve_safe_key_path(root, key)
     if not target.is_file():
         return None
-    data = target.read_bytes()
-    meta_path = Path(f"{target}.meta.json")
-    sidecar: dict[str, Any] = {}
-    if meta_path.is_file():
-        try:
-            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                sidecar = loaded
-        except ValueError:
-            sidecar = {}
-
+    sidecar = _read_sidecar_meta(target)
     recorded_sha = str(expected_sha256 or sidecar.get("content_sha256") or "").strip().lower()
     if recorded_sha:
-        actual_sha = hashlib.sha256(data).hexdigest().lower()
+        actual_sha = _sha256_file_stream(target)
         if not hmac.compare_digest(actual_sha, recorded_sha):
             raise ValueError(f"local artifact SHA-256 verification failed for {key}")
-    return data, sidecar
+    return target.read_bytes(), sidecar
 
 
 def put_local_audit_report(
@@ -261,7 +303,9 @@ def list_local_audit_artifacts(
 
 __all__ = [
     "LOCAL_STORE_DIRNAME",
+    "_sha256_file_stream",
     "get_local_object",
+    "iter_local_object_chunks",
     "list_local_audit_artifacts",
     "local_fallback_active",
     "put_local_audit_report",

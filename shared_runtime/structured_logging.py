@@ -31,11 +31,27 @@ from shared_runtime.logging_config import (
 )
 
 _MISSION_PATH_RE = re.compile(r"/missions/([^/]+)")
+_PROJECT_PATH_RE = re.compile(r"/projects/([^/]+)")
+_SPRINT_PATH_RE = re.compile(r"/sprints/([^/]+)")
+_EPIC_PATH_RE = re.compile(r"/epics/([^/]+)")
+_NIGHTSHIFT_PATH_RE = re.compile(r"/nightshift/(?!inbox$|proposals/)([^/]+)")
 
 _TRUTHY_ENV_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
 _CURRENT_MISSION_ID: ContextVar[str | None] = ContextVar(
     "thefactory_structured_mission_id",
+    default=None,
+)
+_CURRENT_PROJECT_ID: ContextVar[str | None] = ContextVar(
+    "thefactory_structured_project_id",
+    default=None,
+)
+_CURRENT_SPRINT_ID: ContextVar[str | None] = ContextVar(
+    "thefactory_structured_sprint_id",
+    default=None,
+)
+_CURRENT_EPIC_ID: ContextVar[str | None] = ContextVar(
+    "thefactory_structured_epic_id",
     default=None,
 )
 _CURRENT_CORRELATION_ID: ContextVar[str | None] = ContextVar(
@@ -81,6 +97,21 @@ def get_current_mission_id() -> str | None:
     return _CURRENT_MISSION_ID.get()
 
 
+def get_current_project_id() -> str | None:
+    """Return the active project ID bound in the current context, if any."""
+    return _CURRENT_PROJECT_ID.get()
+
+
+def get_current_sprint_id() -> str | None:
+    """Return the active sprint ID bound in the current context, if any."""
+    return _CURRENT_SPRINT_ID.get()
+
+
+def get_current_epic_id() -> str | None:
+    """Return the active epic ID bound in the current context, if any."""
+    return _CURRENT_EPIC_ID.get()
+
+
 def get_current_correlation_id() -> str | None:
     """Return the active correlation ID bound in the current context, if any."""
     return _CURRENT_CORRELATION_ID.get()
@@ -104,6 +135,39 @@ def mission_log_context(mission_id: str | None) -> Iterator[str | None]:
         yield normalized
     finally:
         _CURRENT_MISSION_ID.reset(token)
+
+
+@contextmanager
+def project_log_context(project_id: str | None) -> Iterator[str | None]:
+    """Bind *project_id* to the active execution context and reset on exit."""
+    normalized = _normalize_ctx_value(project_id)
+    token: Token[str | None] = _CURRENT_PROJECT_ID.set(normalized)
+    try:
+        yield normalized
+    finally:
+        _CURRENT_PROJECT_ID.reset(token)
+
+
+@contextmanager
+def sprint_log_context(sprint_id: str | None) -> Iterator[str | None]:
+    """Bind *sprint_id* to the active execution context and reset on exit."""
+    normalized = _normalize_ctx_value(sprint_id)
+    token: Token[str | None] = _CURRENT_SPRINT_ID.set(normalized)
+    try:
+        yield normalized
+    finally:
+        _CURRENT_SPRINT_ID.reset(token)
+
+
+@contextmanager
+def epic_log_context(epic_id: str | None) -> Iterator[str | None]:
+    """Bind *epic_id* to the active execution context and reset on exit."""
+    normalized = _normalize_ctx_value(epic_id)
+    token: Token[str | None] = _CURRENT_EPIC_ID.set(normalized)
+    try:
+        yield normalized
+    finally:
+        _CURRENT_EPIC_ID.reset(token)
 
 
 @contextmanager
@@ -167,6 +231,14 @@ class JsonLogFormatter(logging.Formatter):
             "trace_id": trace_id,
             "span_id": span_id,
         }
+        for ctx_key, ctx_fallback in (
+            ("project_id", _CURRENT_PROJECT_ID.get()),
+            ("sprint_id", _CURRENT_SPRINT_ID.get()),
+            ("epic_id", _CURRENT_EPIC_ID.get()),
+        ):
+            resolved = _resolve_record_field(record, ctx_key, ctx_fallback)
+            if resolved is not None:
+                payload[ctx_key] = resolved
         if record.exc_info:
             payload["exception"] = _redact_text(self.formatException(record.exc_info))
 
@@ -231,11 +303,55 @@ def configure_structured_logging(
     return root
 
 
-def install_mission_log_context_middleware(app: Any) -> None:
-    """Install HTTP middleware binding ``mission_log_context`` per request.
+def _extract_path_or_header(
+    path: str,
+    headers: Any,
+    pattern: re.Pattern[str],
+    header_names: tuple[str, ...],
+) -> str | None:
+    if path:
+        match = pattern.search(path)
+        if match:
+            value = match.group(1).strip()
+            if value:
+                return value[:128]
+    for name in header_names:
+        raw = headers.get(name)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()[:128]
+    return None
 
-    Extracts ``mission_id`` from ``/missions/{mission_id}`` in the request path
-    or from the ``X-Mission-Id`` request header.
+
+def _extract_request_log_context(request: Any) -> dict[str, str | None]:
+    url = getattr(request, "url", None)
+    raw_path = getattr(url, "path", "") if url is not None else ""
+    path = raw_path if isinstance(raw_path, str) else ""
+    headers = getattr(request, "headers", None) or {}
+    project_id = _extract_path_or_header(path, headers, _PROJECT_PATH_RE, ("x-project-id",))
+    if not project_id and path:
+        ns_match = _NIGHTSHIFT_PATH_RE.search(path)
+        if ns_match:
+            ns_val = ns_match.group(1).strip()
+            if ns_val:
+                project_id = ns_val[:128]
+    return {
+        "mission_id": _extract_path_or_header(path, headers, _MISSION_PATH_RE, ("x-mission-id",)),
+        "project_id": project_id,
+        "sprint_id": _extract_path_or_header(path, headers, _SPRINT_PATH_RE, ("x-sprint-id",)),
+        "epic_id": _extract_path_or_header(path, headers, _EPIC_PATH_RE, ("x-epic-id",)),
+        "correlation_id": _extract_path_or_header(
+            "", headers, _MISSION_PATH_RE, ("x-correlation-id", "x-request-id")
+        ),
+        "agent_id": _extract_path_or_header("", headers, _MISSION_PATH_RE, ("x-agent-id",)),
+    }
+
+
+def install_mission_log_context_middleware(app: Any) -> None:
+    """Install HTTP middleware binding mission, project, sprint, and epic log context.
+
+    Extracts ``mission_id``, ``project_id``, ``sprint_id``, and ``epic_id`` from
+    ``/missions/...``, ``/projects/...``, ``/sprints/...``, ``/epics/...``, and
+    ``/nightshift/...`` paths or matching ``X-*`` request headers.
     """
 
     @app.middleware("http")
@@ -243,29 +359,13 @@ def install_mission_log_context_middleware(app: Any) -> None:
         request: Any,
         call_next: Callable[[Any], Awaitable[Any]],
     ) -> Any:
-        mission_id: str | None = None
-        url = getattr(request, "url", None)
-        path = getattr(url, "path", "") if url is not None else ""
-        if isinstance(path, str):
-            match = _MISSION_PATH_RE.search(path)
-            if match:
-                mission_id = match.group(1)
-        headers = getattr(request, "headers", None) or {}
-        if not mission_id:
-            header_val = headers.get("x-mission-id")
-            if isinstance(header_val, str) and header_val.strip():
-                mission_id = header_val.strip()[:128]
-        raw_corr = headers.get("x-correlation-id") or headers.get("x-request-id")
-        correlation_id = (
-            raw_corr.strip()[:128] if isinstance(raw_corr, str) and raw_corr.strip() else None
-        )
-        raw_agent = headers.get("x-agent-id")
-        agent_id = (
-            raw_agent.strip()[:128] if isinstance(raw_agent, str) and raw_agent.strip() else None
-        )
+        ctx = _extract_request_log_context(request)
         with (
-            mission_log_context(mission_id),
-            correlation_log_context(correlation_id),
-            agent_log_context(agent_id),
+            mission_log_context(ctx["mission_id"]),
+            project_log_context(ctx["project_id"]),
+            sprint_log_context(ctx["sprint_id"]),
+            epic_log_context(ctx["epic_id"]),
+            correlation_log_context(ctx["correlation_id"]),
+            agent_log_context(ctx["agent_id"]),
         ):
             return await call_next(request)

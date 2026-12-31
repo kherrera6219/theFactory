@@ -24,12 +24,19 @@ from shared_runtime.distributed_lock import (
     acquire_distributed_lease,
     renew_distributed_lease,
 )
+from shared_runtime.structured_logging import (
+    correlation_log_context,
+    mission_log_context,
+    project_log_context,
+)
+from shared_runtime.tracing import start_linked_span
 
 from . import storage_missions, storage_projects, storage_sprints
 from .audit_events import record_audit_event
 from .baseline_verification import evaluate_preservation_gate, load_workspace_baseline
 from .expanded_roles import compute_artifact_digest, run_independent_requirement_validation
 from .github_pr_exporter import generate_vc_changelog
+from .metrics_v310 import record_merge_queue_outcome
 from .mission_attention import is_completion_blocked
 from .models import MissionRecord, MissionState
 from .project_identity import normalize_project_id
@@ -629,41 +636,36 @@ async def _run_under_lease_renewal(
             await asyncio.gather(work, return_exceptions=True)
 
 
-async def process_next_merge_queue_item(
-    settings: Settings,
+async def _process_leased_merge_queue_item(
     *,
-    project_id: str,
-    app: Any = None,
-    redis_client: Any = None,
-    preservation_runner: Callable[..., Any] | None = None,
-    rqca_runner: Callable[..., Any] | None = None,
-    validator_runner: Callable[..., Any] | None = None,
+    settings: Settings,
+    pid: str,
+    item: dict[str, Any],
+    app: Any,
+    redis_client: Any,
+    lease: LeaseHandle,
+    preservation_runner: Callable[..., Any] | None,
+    rqca_runner: Callable[..., Any] | None,
+    validator_runner: Callable[..., Any] | None,
 ) -> dict[str, Any]:
-    """Process the next FIFO Merge Queue item for *project_id* under a distributed project lease."""
-    pid = normalize_project_id(project_id)
-    async with acquire_distributed_lease(
-        redis_client,
-        f"merge-queue:{pid}",
-        owner_id="AGENT-07-VC",
-        ttl_seconds=_MERGE_QUEUE_LEASE_TTL_SECONDS,
-    ) as lease:
-        if not lease.acquired:
-            return {"processed": False, "reason": "merge_queue_lease_busy"}
-        await _recover_stale_merge_queue_items(settings, pid)
-        queued = await asyncio.to_thread(
-            storage_sprints.list_merge_queue_items, settings, pid, status="queued", limit=1
-        )
-        if not queued:
-            return {"processed": False, "reason": "queue_empty"}
-
-        item = queued[0]
-        qid, mid, target_branch = str(item["queue_id"]), str(item["mission_id"]), str(item["target_branch"])
+    qid, mid, target_branch = (
+        str(item["queue_id"]),
+        str(item["mission_id"]),
+        str(item["target_branch"]),
+    )
+    with mission_log_context(mid), correlation_log_context(f"mq:{qid}"):
         mission = await asyncio.to_thread(storage_missions.fetch_mission, settings, mid)
         if mission is None:
             await asyncio.to_thread(
                 storage_sprints.update_merge_queue_item,
-                settings, pid, qid, status="cancelled", mark_completed=True,
+                settings,
+                pid,
+                qid,
+                status="cancelled",
+                mark_completed=True,
             )
+            record_merge_queue_outcome("cancelled")
+            LOGGER.warning("cancelled merge queue item with missing mission", extra={"queue_id": qid, "mission_id": mid})
             return {"processed": True, "queue_id": qid, "status": "cancelled"}
 
         source_ws = await asyncio.to_thread(
@@ -673,8 +675,11 @@ async def process_next_merge_queue_item(
             raise WorkspaceError(f"Workspace missing for queued mission {mid}")
 
         hub_dir, target_head, source_head = await asyncio.to_thread(
-            _prepare_hub_for_queue_item, settings,
-            project_id=pid, source_ws=source_ws, target_branch=target_branch,
+            _prepare_hub_for_queue_item,
+            settings,
+            project_id=pid,
+            source_ws=source_ws,
+            target_branch=target_branch,
         )
         raw_existing_gate = item.get("gate_report")
         existing_gate: dict[str, Any] = (
@@ -691,15 +696,30 @@ async def process_next_merge_queue_item(
         )
         mq_ws, rebased_sha, conflicts = await asyncio.to_thread(
             _attempt_rebase_in_disposable_worktree,
-            project_id=pid, queue_id=qid, hub_dir=hub_dir,
-            source_ws=source_ws, source_head=source_head,
-            target_head=target_head, settings=settings,
+            project_id=pid,
+            queue_id=qid,
+            hub_dir=hub_dir,
+            source_ws=source_ws,
+            source_head=source_head,
+            target_head=target_head,
+            settings=settings,
         )
         if mq_ws is None or rebased_sha is None:
+            record_merge_queue_outcome("conflict_escalated")
+            LOGGER.warning(
+                "merge queue conflict escalated",
+                extra={"project_id": pid, "queue_id": qid, "mission_id": mid, "conflict_count": len(conflicts)},
+            )
             return await _handle_conflict_or_gate_failure(
-                settings=settings, app=app, pid=pid, item=item, mission=mission,
-                status="conflict_escalated", event_type="MERGE_QUEUE_CONFLICT_ESCALATED",
-                blocker_text=f"Merge conflict: {', '.join(conflicts[:4])}", conflicts=conflicts,
+                settings=settings,
+                app=app,
+                pid=pid,
+                item=item,
+                mission=mission,
+                status="conflict_escalated",
+                event_type="MERGE_QUEUE_CONFLICT_ESCALATED",
+                blocker_text=f"Merge conflict: {', '.join(conflicts[:4])}",
+                conflicts=conflicts,
             )
 
         try:
@@ -715,30 +735,108 @@ async def process_next_merge_queue_item(
                 redis_client,
                 lease,
                 _run_post_rebase_gates(
-                    mq_ws=mq_ws, source_ws=source_ws, mission=mission,
-                    rebased_needed=(source_ws.base_commit != target_head), settings=settings,
-                    preservation_runner=preservation_runner, rqca_runner=rqca_runner,
+                    mq_ws=mq_ws,
+                    source_ws=source_ws,
+                    mission=mission,
+                    rebased_needed=(source_ws.base_commit != target_head),
+                    settings=settings,
+                    preservation_runner=preservation_runner,
+                    rqca_runner=rqca_runner,
                     validator_runner=validator_runner,
                 ),
             )
             if gate_result is None:
+                record_merge_queue_outcome("lease_lost")
+                LOGGER.warning("merge queue lease lost", extra={"project_id": pid, "queue_id": qid})
                 return {"processed": False, "queue_id": qid, "reason": "merge_queue_lease_lost"}
             gates_ok, gate_report = gate_result
             if not gates_ok:
-                return await _handle_conflict_or_gate_failure(
-                    settings=settings, app=app, pid=pid, item=item, mission=mission,
-                    status="gate_failed", event_type="MERGE_QUEUE_GATE_FAILED",
-                    blocker_text=f"Post-rebase {gate_report.get('failure_gate', 'gate')} failed",
-                    rebased_sha=rebased_sha, gate_report=gate_report,
+                record_merge_queue_outcome("gate_failed")
+                LOGGER.warning(
+                    "merge queue post-rebase gate failed",
+                    extra={"project_id": pid, "queue_id": qid, "failure_gate": gate_report.get("failure_gate")},
                 )
-            return await _promote_verified_queue_item(
-                settings=settings, app=app, pid=pid, item=item, mission=mission,
-                source_ws=source_ws, mq_ws=mq_ws, hub_dir=hub_dir,
-                target_branch=target_branch, target_head=target_head,
-                rebased_sha=rebased_sha, gate_report=gate_report,
+                return await _handle_conflict_or_gate_failure(
+                    settings=settings,
+                    app=app,
+                    pid=pid,
+                    item=item,
+                    mission=mission,
+                    status="gate_failed",
+                    event_type="MERGE_QUEUE_GATE_FAILED",
+                    blocker_text=f"Post-rebase {gate_report.get('failure_gate', 'gate')} failed",
+                    rebased_sha=rebased_sha,
+                    gate_report=gate_report,
+                )
+            res = await _promote_verified_queue_item(
+                settings=settings,
+                app=app,
+                pid=pid,
+                item=item,
+                mission=mission,
+                source_ws=source_ws,
+                mq_ws=mq_ws,
+                hub_dir=hub_dir,
+                target_branch=target_branch,
+                target_head=target_head,
+                rebased_sha=rebased_sha,
+                gate_report=gate_report,
             )
+            record_merge_queue_outcome("merged")
+            LOGGER.info(
+                "merge queue item merged",
+                extra={"project_id": pid, "queue_id": qid, "mission_id": mid, "target_branch": target_branch},
+            )
+            return res
         finally:
             await asyncio.to_thread(remove_worktree_workspace, mq_ws)
+
+
+async def process_next_merge_queue_item(
+    settings: Settings,
+    *,
+    project_id: str,
+    app: Any = None,
+    redis_client: Any = None,
+    preservation_runner: Callable[..., Any] | None = None,
+    rqca_runner: Callable[..., Any] | None = None,
+    validator_runner: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Process the next FIFO Merge Queue item for *project_id* under a distributed project lease."""
+    pid = normalize_project_id(project_id)
+    with (
+        project_log_context(pid),
+        correlation_log_context(f"merge-queue:{pid}"),
+        start_linked_span("merge_queue.process_next", attributes={"project_id": pid}),
+    ):
+        async with acquire_distributed_lease(
+            redis_client,
+            f"merge-queue:{pid}",
+            owner_id="AGENT-07-VC",
+            ttl_seconds=_MERGE_QUEUE_LEASE_TTL_SECONDS,
+        ) as lease:
+            if not lease.acquired:
+                record_merge_queue_outcome("lease_busy")
+                LOGGER.info("merge queue lease busy", extra={"project_id": pid})
+                return {"processed": False, "reason": "merge_queue_lease_busy"}
+            await _recover_stale_merge_queue_items(settings, pid)
+            queued = await asyncio.to_thread(
+                storage_sprints.list_merge_queue_items, settings, pid, status="queued", limit=1
+            )
+            if not queued:
+                record_merge_queue_outcome("queue_empty")
+                return {"processed": False, "reason": "queue_empty"}
+            return await _process_leased_merge_queue_item(
+                settings=settings,
+                pid=pid,
+                item=queued[0],
+                app=app,
+                redis_client=redis_client,
+                lease=lease,
+                preservation_runner=preservation_runner,
+                rqca_runner=rqca_runner,
+                validator_runner=validator_runner,
+            )
 
 
 def spawn_conflict_resolution_mission(

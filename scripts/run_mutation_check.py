@@ -111,6 +111,36 @@ DEFAULT_TARGETS: tuple[MutationTarget, ...] = (
             "services/orchestrator/tests/test_post_build_gap_and_sweep.py",
         ),
     ),
+    MutationTarget(
+        module_name="orchestrator.nightshift_budget",
+        relative_path="services/orchestrator/orchestrator/nightshift_budget.py",
+        test_files=("tests/services/test_pillar7_nightshift_and_company_lite.py",),
+    ),
+    MutationTarget(
+        module_name="orchestrator.workspace_git_worktree",
+        relative_path="services/orchestrator/orchestrator/workspace_git_worktree.py",
+        test_files=(
+            "tests/services/test_pillar1_local_git_binding.py",
+            "tests/services/test_pillar2_worktree_sprints_and_merge_queue.py",
+            "tests/services/test_p3_runtime_locks_remediation.py",
+        ),
+    ),
+    MutationTarget(
+        module_name="orchestrator.merge_queue",
+        relative_path="services/orchestrator/orchestrator/merge_queue.py",
+        test_files=(
+            "tests/services/test_pillar2_worktree_sprints_and_merge_queue.py",
+            "tests/services/test_p3_sprints_epics_mq_remediation.py",
+        ),
+    ),
+    MutationTarget(
+        module_name="orchestrator.local_artifact_store",
+        relative_path="services/orchestrator/orchestrator/local_artifact_store.py",
+        test_files=(
+            "tests/services/test_pillar7_nightshift_and_company_lite.py",
+            "tests/scripts/test_p2_backup_dr_remediation.py",
+        ),
+    ),
 )
 
 _COMPARE_OP_SWAPS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str, str]] = {

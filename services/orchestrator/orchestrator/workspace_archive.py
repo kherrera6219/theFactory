@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import stat
+import subprocess
+import tempfile
+import threading
 import zipfile
+from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +25,12 @@ from .workspace_git import (
     WorkspaceError,
     WorkspaceSecurityError,
     _ensure_contained_path,
+    _git_env,
+    _resolve_git_timeout,
     validate_workspace_rel_path,
 )
+
+_STREAM_CHUNK_BYTES = 65_536
 
 
 def _ws_mod() -> Any:
@@ -57,38 +67,59 @@ def _detect_common_root_prefix(file_paths: list[str]) -> str:
     return ""
 
 
-def _read_zip_entries(source_obj: Any) -> list[tuple[str, bytes]]:
-    total_bytes = 0
-    extracted_items: list[tuple[str, bytes]] = []
-    with zipfile.ZipFile(source_obj, "r") as zf:
-        infos = zf.infolist()
-        if len(infos) > MAX_WORKSPACE_ENTRIES:
+def _validate_zip_infolist(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
+    infos = zf.infolist()
+    if len(infos) > MAX_WORKSPACE_ENTRIES:
+        raise WorkspaceSecurityError(
+            f"ZIP archive exceeds entry limit ({len(infos)} > {MAX_WORKSPACE_ENTRIES})."
+        )
+    file_entries: list[tuple[zipfile.ZipInfo, str]] = []
+    for info in infos:
+        unix_mode = (info.external_attr >> 16) & 0o170000
+        if unix_mode == stat.S_IFLNK:
             raise WorkspaceSecurityError(
-                f"ZIP archive exceeds entry limit ({len(infos)} > {MAX_WORKSPACE_ENTRIES})."
+                f"Symlink entry forbidden in ZIP archive: {info.filename!r}"
             )
-        for info in infos:
-            unix_mode = (info.external_attr >> 16) & 0o170000
-            if unix_mode == stat.S_IFLNK:
-                raise WorkspaceSecurityError(
-                    f"Symlink entry forbidden in ZIP archive: {info.filename!r}"
-                )
-            if info.is_dir():
-                _validate_zip_entry_name(info.filename)
-                continue
-            clean_name = _validate_zip_entry_name(info.filename)
-            if info.file_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
-                raise WorkspaceSecurityError(
-                    f"ZIP entry exceeds uncompressed byte limit: {info.filename!r}"
-                )
-            with zf.open(info, "r") as member:
-                data = member.read(MAX_WORKSPACE_UNCOMPRESSED_BYTES - total_bytes + 1)
-            total_bytes += len(data)
-            if total_bytes > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
+        clean_name = _validate_zip_entry_name(info.filename)
+        if info.is_dir():
+            continue
+        if info.file_size > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
+            raise WorkspaceSecurityError(
+                f"ZIP entry exceeds uncompressed byte limit: {info.filename!r}"
+            )
+        file_entries.append((info, clean_name))
+    return file_entries
+
+
+def _stream_zip_member_to_file(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    target: Path,
+    total_bytes: int,
+) -> int:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    new_total = total_bytes
+    with zf.open(info, "r") as member, target.open("wb") as out:
+        while True:
+            remaining = MAX_WORKSPACE_UNCOMPRESSED_BYTES - new_total
+            chunk = member.read(min(_STREAM_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                break
+            new_total += len(chunk)
+            if new_total > MAX_WORKSPACE_UNCOMPRESSED_BYTES:
                 raise WorkspaceSecurityError(
                     "ZIP archive exceeds maximum uncompressed workspace limit."
                 )
-            extracted_items.append((clean_name, data))
-    return extracted_items
+            out.write(chunk)
+    return new_total
+
+
+def _move_staged_files(stage_dir: Path, ws_dir: Path, rel_paths: list[str]) -> None:
+    for rel_posix in rel_paths:
+        src = _ensure_contained_path(stage_dir, rel_posix)
+        dst = _ensure_contained_path(ws_dir, rel_posix)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(src, dst)
 
 
 def extract_zip_into_workspace(
@@ -97,7 +128,7 @@ def extract_zip_into_workspace(
     *,
     strip_common_prefix: bool = True,
 ) -> str:
-    """Safely unpack a ZIP archive into *ws_dir* and return any stripped root prefix."""
+    """Safely stream-unpack a ZIP archive into *ws_dir* and return any stripped root prefix."""
     source_obj: Any = (
         io.BytesIO(archive) if isinstance(archive, (bytes, bytearray)) else Path(archive)
     )
@@ -106,24 +137,32 @@ def extract_zip_into_workspace(
     if isinstance(source_obj, io.BytesIO):
         source_obj.seek(0)
 
-    extracted_items = _read_zip_entries(source_obj)
-    prefix = (
-        _detect_common_root_prefix([name for name, _ in extracted_items])
-        if strip_common_prefix
-        else ""
-    )
-    for raw_rel, data in extracted_items:
-        stripped_rel = (
-            raw_rel[len(prefix) :] if prefix and raw_rel.startswith(prefix) else raw_rel
-        )
-        if not stripped_rel:
-            continue
-        rel_posix = validate_workspace_rel_path(stripped_rel)
-        target = _ensure_contained_path(ws_dir, rel_posix)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-
-    return prefix
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=".zip-stage-", dir=ws_dir.parent))
+    try:
+        with zipfile.ZipFile(source_obj, "r") as zf:
+            file_entries = _validate_zip_infolist(zf)
+            prefix = (
+                _detect_common_root_prefix([name for _, name in file_entries])
+                if strip_common_prefix
+                else ""
+            )
+            total_bytes = 0
+            staged_rels: list[str] = []
+            for info, raw_rel in file_entries:
+                stripped_rel = (
+                    raw_rel[len(prefix) :] if prefix and raw_rel.startswith(prefix) else raw_rel
+                )
+                if not stripped_rel:
+                    continue
+                rel_posix = validate_workspace_rel_path(stripped_rel)
+                staged_target = _ensure_contained_path(stage_dir, rel_posix)
+                total_bytes = _stream_zip_member_to_file(zf, info, staged_target, total_bytes)
+                staged_rels.append(rel_posix)
+        _move_staged_files(stage_dir, ws_dir, staged_rels)
+        return prefix
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
 
 
 def _assert_within_root(path_real: str, root_norm: str, error_msg: str) -> None:
@@ -225,17 +264,95 @@ def verify_no_escaping_symlinks(ws_dir: Path) -> None:
                     )
 
 
-def export_workspace_zip_bytes(ws_dir: Path) -> bytes:
-    """Export the full repository tree at branch ``HEAD`` as a ZIP archive."""
+def iter_workspace_zip_chunks(
+    ws_dir: Path,
+    *,
+    chunk_size: int = _STREAM_CHUNK_BYTES,
+) -> Iterator[bytes]:
+    """Stream the repository tree at branch ``HEAD`` as ZIP archive chunks."""
     run_git = _ws_mod()._run_git
     files_proc = run_git(ws_dir, ["ls-tree", "-r", "--name-only", "HEAD"], check=False)
     has_tree_entries = bool(str(files_proc.stdout or "").strip())
-    if has_tree_entries:
-        proc = run_git(ws_dir, ["archive", "--format=zip", "HEAD"], text=False)
-        return bytes(proc.stdout)
+    if not has_tree_entries:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED):
+            pass
+        yield buf.getvalue()
+        return
+
+    cmd = [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "protocol.ext.allow=never",
+        "archive",
+        "--format=zip",
+        "HEAD",
+    ]
+    timeout_s = _resolve_git_timeout()
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(ws_dir),
+        env=_git_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        with suppress(OSError):
+            proc.kill()
+
+    timer = threading.Timer(timeout_s, _on_timeout)
+    timer.daemon = True
+    timer.start()
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(max(1024, int(chunk_size)))
+            if not chunk:
+                break
+            yield chunk
+        rc = proc.wait(timeout=5.0)
+        if timed_out.is_set():
+            raise WorkspaceError(f"Git command 'archive' timed out after {timeout_s:g}s")
+        if rc != 0:
+            err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+            raise WorkspaceError(f"git archive failed (rc={rc}): {err.strip()}")
+    finally:
+        timer.cancel()
+        if proc.stdout is not None:
+            with suppress(OSError):
+                proc.stdout.close()
+        if proc.stderr is not None:
+            with suppress(OSError):
+                proc.stderr.close()
+        if proc.poll() is None:
+            with suppress(OSError):
+                proc.kill()
+            with suppress(subprocess.TimeoutExpired, OSError):
+                proc.wait(timeout=5.0)
+
+
+def export_workspace_zip_bytes(
+    ws_dir: Path,
+    *,
+    max_bytes: int = MAX_WORKSPACE_UNCOMPRESSED_BYTES,
+) -> bytes:
+    """Export the full repository tree at branch ``HEAD`` as bounded ZIP bytes."""
+    total = 0
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED):
-        pass
+    for chunk in iter_workspace_zip_chunks(ws_dir):
+        total += len(chunk)
+        if total > max_bytes:
+            raise WorkspaceSecurityError(
+                "Workspace ZIP export exceeds maximum byte limit."
+            )
+        buf.write(chunk)
     return buf.getvalue()
 
 
