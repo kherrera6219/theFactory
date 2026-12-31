@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { NAV_GROUPS, NAV_ITEMS, isNavItemActive } from "./navigation";
+import { FEATURE_DEEP_LINKS, NAV_GROUPS, NAV_ITEMS, isNavItemActive } from "./navigation";
 
 describe("navigation helpers", () => {
   it("flattens NAV_GROUPS into NAV_ITEMS", () => {
     expect(NAV_GROUPS.length).toBeGreaterThanOrEqual(3);
     expect(NAV_ITEMS.some((item) => item.href === "/missions")).toBe(true);
     expect(NAV_ITEMS.some((item) => item.href === "/missions/history")).toBe(true);
+  });
+
+  it("exposes v3.1.0 project and Night Shift deep links without polluting NAV_ITEMS", () => {
+    const hrefs = FEATURE_DEEP_LINKS.map((item) => item.href);
+    expect(hrefs).toEqual(
+      expect.arrayContaining([
+        "/projects?tab=sprints",
+        "/projects?tab=mergeQueue",
+        "/projects?tab=epics",
+        "/projects?tab=deepwiki",
+        "/projects?tab=repoBinding",
+        "/alerts?tab=decision-inbox",
+        "/alerts?tab=nightshift",
+      ]),
+    );
+    expect(NAV_ITEMS.some((item) => item.href.includes("?tab="))).toBe(false);
   });
 
   it("highlights only the longest matching nav item on nested routes", () => {

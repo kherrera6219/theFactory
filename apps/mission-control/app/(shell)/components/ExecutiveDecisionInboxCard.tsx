@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
 import { Panel } from "../../components/panel";
@@ -52,12 +52,40 @@ function severityTone(sev: NightShiftProposal["severity"]): "critical" | "warnin
   return "info";
 }
 
+function defaultSpendCap(estimatedCost: number): string {
+  const safeEst = Number.isFinite(estimatedCost) && estimatedCost > 0 ? estimatedCost : 0.5;
+  return Math.max(0.25, safeEst * 1.5).toFixed(2);
+}
+
 export function ExecutiveDecisionInboxCard() {
   const { tn } = useNightshiftI18n();
+  const baseId = useId();
   const [inbox, setInbox] = useState<NightShiftInboxResponse | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [launchedMap, setLaunchedMap] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [spendCapInput, setSpendCapInput] = useState("");
+  const [operatorNote, setOperatorNote] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const capInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!confirmingId) return;
+    capInputRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setConfirmingId(null);
+        setSpendCapInput("");
+        setOperatorNote("");
+        setConfirmError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmingId]);
 
   const loadInbox = useCallback(async () => {
     try {
@@ -84,18 +112,46 @@ export function ExecutiveDecisionInboxCard() {
     Object.keys(launchedMap).length === 0;
   if (isDormant) return null;
 
-  async function handleApprove(proposal: NightShiftProposal) {
+  function openApproveConfirm(proposal: NightShiftProposal) {
+    setConfirmingId(proposal.proposal_id);
+    setSpendCapInput(defaultSpendCap(proposal.estimated_fix_cost_usd));
+    setOperatorNote("");
+    setConfirmError(null);
+  }
+
+  function closeApproveConfirm() {
+    setConfirmingId(null);
+    setSpendCapInput("");
+    setOperatorNote("");
+    setConfirmError(null);
+  }
+
+  async function handleConfirmApprove(proposal: NightShiftProposal) {
+    const parsedCap = Number(spendCapInput.trim());
+    if (!Number.isFinite(parsedCap) || parsedCap < 0.05 || parsedCap > 250) {
+      setConfirmError("Spend cap must be a valid USD amount between $0.05 and $250.00.");
+      return;
+    }
+
     setBusyId(proposal.proposal_id);
     setActionError(null);
+    setConfirmError(null);
+    const body: { spend_cap_usd: number; operator_note?: string } = {
+      spend_cap_usd: Number(parsedCap.toFixed(2)),
+    };
+    if (operatorNote.trim()) {
+      body.operator_note = operatorNote.trim();
+    }
     try {
       const res = await fetchJson<{ spawned_mission_id: string }>(
         missionApiUrl(`/v1/nightshift/proposals/${encodeURIComponent(proposal.proposal_id)}/approve`),
         {
           method: "POST",
-          body: JSON.stringify({ decided_by: "cto-operator" }),
+          body: JSON.stringify(body),
         },
       );
       setLaunchedMap((prev) => ({ ...prev, [proposal.proposal_id]: res.spawned_mission_id }));
+      closeApproveConfirm();
       await loadInbox();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Unable to launch approved fix mission.");
@@ -112,9 +168,12 @@ export function ExecutiveDecisionInboxCard() {
         missionApiUrl(`/v1/nightshift/proposals/${encodeURIComponent(proposalId)}/dismiss`),
         {
           method: "POST",
-          body: JSON.stringify({ action, decided_by: "cto-operator" }),
+          body: JSON.stringify({ action }),
         },
       );
+      if (confirmingId === proposalId) {
+        closeApproveConfirm();
+      }
       await loadInbox();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Unable to update proposal state.");
@@ -128,7 +187,7 @@ export function ExecutiveDecisionInboxCard() {
       title={tn("inbox.title")}
       description={tn("inbox.description")}
       actions={
-        <Link href="/alerts" className="secondary-button shell-link-button">
+        <Link href="/alerts?tab=decision-inbox" className="secondary-button shell-link-button">
           {tn("inbox.openAlertsTab")}
         </Link>
       }
@@ -165,6 +224,10 @@ export function ExecutiveDecisionInboxCard() {
         <ul className="nightshift-proposal-list" aria-label={tn("inbox.title")}>
           {proposals.map((proposal) => {
             const isBusy = busyId === proposal.proposal_id;
+            const isConfirming = confirmingId === proposal.proposal_id;
+            const capInputId = `${baseId}-cap-${proposal.proposal_id}`;
+            const noteInputId = `${baseId}-note-${proposal.proposal_id}`;
+            const dialogTitleId = `${baseId}-confirm-title-${proposal.proposal_id}`;
             return (
               <li key={proposal.proposal_id} className="nightshift-proposal-card">
                 <div className="nightshift-proposal-header">
@@ -183,34 +246,100 @@ export function ExecutiveDecisionInboxCard() {
                     </pre>
                   </details>
                 )}
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={isBusy}
-                    onClick={() => void handleApprove(proposal)}
+                {isConfirming ? (
+                  <form
+                    className="nightshift-approve-dialog"
+                    role="dialog"
+                    aria-modal="false"
+                    aria-labelledby={dialogTitleId}
+                    noValidate
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleConfirmApprove(proposal);
+                    }}
                   >
-                    {isBusy
-                      ? tn("inbox.approving")
-                      : tn("inbox.approve", { cost: proposal.estimated_fix_cost_usd.toFixed(2) })}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={isBusy}
-                    onClick={() => void handleDismiss(proposal.proposal_id, "snoozed")}
-                  >
-                    {tn("inbox.snooze")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    disabled={isBusy}
-                    onClick={() => void handleDismiss(proposal.proposal_id, "dismissed")}
-                  >
-                    {tn("inbox.dismiss")}
-                  </button>
-                </div>
+                    <strong id={dialogTitleId}>
+                      Confirm Billable Fix Mission (Est. ${proposal.estimated_fix_cost_usd.toFixed(2)})
+                    </strong>
+                    <label className="nightshift-field" htmlFor={capInputId}>
+                      <span>Spend Cap (USD)</span>
+                      <input
+                        ref={capInputRef}
+                        id={capInputId}
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        max="250"
+                        value={spendCapInput}
+                        disabled={isBusy}
+                        onChange={(e) => setSpendCapInput(e.target.value)}
+                      />
+                    </label>
+                    <label className="nightshift-field" htmlFor={noteInputId}>
+                      <span>Operator Note (optional)</span>
+                      <textarea
+                        id={noteInputId}
+                        rows={2}
+                        maxLength={1000}
+                        value={operatorNote}
+                        disabled={isBusy}
+                        onChange={(e) => setOperatorNote(e.target.value)}
+                        placeholder="Optional guidance for the fix mission…"
+                      />
+                    </label>
+                    {confirmError && (
+                      <p role="alert" className="muted">
+                        {confirmError}
+                      </p>
+                    )}
+                    <div className="inline-actions">
+                      <button
+                        type="submit"
+                        className="primary-button"
+                        disabled={isBusy}
+                      >
+                        {isBusy ? tn("inbox.approving") : "Confirm & Launch Fix Mission"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isBusy}
+                        onClick={closeApproveConfirm}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={isBusy}
+                      onClick={() => openApproveConfirm(proposal)}
+                    >
+                      {isBusy
+                        ? tn("inbox.approving")
+                        : tn("inbox.approve", { cost: proposal.estimated_fix_cost_usd.toFixed(2) })}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={isBusy}
+                      onClick={() => void handleDismiss(proposal.proposal_id, "snoozed")}
+                    >
+                      {tn("inbox.snooze")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={isBusy}
+                      onClick={() => void handleDismiss(proposal.proposal_id, "dismissed")}
+                    >
+                      {tn("inbox.dismiss")}
+                    </button>
+                  </div>
+                )}
               </li>
             );
           })}

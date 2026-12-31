@@ -38,37 +38,93 @@ function queueStatusTone(
   return "info";
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+async function parseResponseError(resp: Response): Promise<string> {
+  try {
+    const data = (await resp.json()) as Record<string, unknown>;
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      return data.detail.trim();
+    }
+    if (data.detail && typeof data.detail === "object") {
+      const nested = data.detail as Record<string, unknown>;
+      if (typeof nested.user_message === "string" && nested.user_message.trim()) {
+        return nested.user_message.trim();
+      }
+      if (typeof nested.message === "string" && nested.message.trim()) {
+        return nested.message.trim();
+      }
+    }
+    if (typeof data.title === "string" && data.title.trim()) {
+      return data.title.trim();
+    }
+  } catch {
+    // Non-JSON error body
+  }
+  return `HTTP ${resp.status}`;
+}
+
 export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
   const { ts } = useSprintTranslation();
   const [items, setItems] = useState<MergeQueueRecord[]>([]);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [featureDisabled, setFeatureDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const loadQueue = useCallback(async (pid: string) => {
+  const loadQueue = useCallback(async (pid: string, signal?: AbortSignal) => {
+    setLoading(true);
+    setError(null);
+    setFeatureDisabled(false);
     try {
       const resp = await fetch(
         `/api/gateway/v1/projects/${encodeURIComponent(pid)}/merge-queue`,
+        signal ? { signal } : undefined,
       );
+      if (signal?.aborted) return;
       if (!resp.ok) {
+        const detail = await parseResponseError(resp);
+        if (signal?.aborted) return;
         setItems([]);
+        if (resp.status === 409) {
+          setFeatureDisabled(true);
+        }
+        setError(detail);
         return;
       }
       const data = (await resp.json()) as MergeQueueRecord[];
+      if (signal?.aborted) return;
       setItems(Array.isArray(data) ? data : []);
-    } catch {
+    } catch (err) {
+      if (isAbortError(err) || signal?.aborted) return;
       setItems([]);
+      setError(
+        err instanceof Error ? err.message : "Unable to load Merge Queue.",
+      );
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     setError(null);
     setInfoMsg(null);
+    setFeatureDisabled(false);
     if (!projectId) {
       setItems([]);
+      setLoading(false);
       return;
     }
-    void loadQueue(projectId);
+    const controller = new AbortController();
+    void loadQueue(projectId, controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [projectId, loadQueue]);
 
   if (!projectId) {
@@ -82,7 +138,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
   }
 
   async function handleProcessNext() {
-    if (!projectId) return;
+    if (!projectId || featureDisabled) return;
     setBusy(true);
     setError(null);
     setInfoMsg(null);
@@ -91,12 +147,14 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/merge-queue/process-next`,
         { method: "POST" },
       );
-      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!resp.ok) {
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : `HTTP ${resp.status}`,
-        );
+        const detail = await parseResponseError(resp);
+        if (resp.status === 409) {
+          setFeatureDisabled(true);
+        }
+        throw new Error(detail);
       }
+      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       await loadQueue(projectId);
       setInfoMsg(
         `AGENT-07-VC result: ${String(data.status ?? data.reason ?? "processed")}`,
@@ -109,7 +167,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
   }
 
   async function handleResolveConflict(queueId: string) {
-    if (!projectId) return;
+    if (!projectId || featureDisabled) return;
     setBusy(true);
     setError(null);
     setInfoMsg(null);
@@ -118,12 +176,14 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/merge-queue/${encodeURIComponent(queueId)}/resolve-conflict`,
         { method: "POST" },
       );
-      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!resp.ok) {
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : `HTTP ${resp.status}`,
-        );
+        const detail = await parseResponseError(resp);
+        if (resp.status === 409) {
+          setFeatureDisabled(true);
+        }
+        throw new Error(detail);
       }
+      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       await loadQueue(projectId);
       setInfoMsg(
         `Spawned repair mission: ${String(data.repair_mission_id ?? "")}`,
@@ -143,7 +203,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
         <button
           type="button"
           className="primary-button"
-          disabled={busy || !hasQueued}
+          disabled={busy || featureDisabled || !hasQueued}
           onClick={() => void handleProcessNext()}
         >
           {ts("mq.processNext")}
@@ -151,7 +211,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
         <button
           type="button"
           className="secondary-button"
-          disabled={busy}
+          disabled={busy || loading}
           onClick={() => void loadQueue(projectId)}
         >
           {ts("sprint.refreshButton")}
@@ -163,17 +223,30 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
           {infoMsg}
         </SystemMessage>
       )}
-      {error && (
+      {featureDisabled && (
+        <SystemMessage tone="warning" title="Merge Queue disabled">
+          {error ? `${error} ` : ""}Set <code>MERGE_QUEUE_ENABLED=true</code> on
+          the orchestrator service to enable serialized rebase and conflict
+          repair.
+        </SystemMessage>
+      )}
+      {error && !featureDisabled && (
         <SystemMessage tone="critical" title="Merge Queue error">
           {error}
         </SystemMessage>
       )}
 
-      {items.length === 0 ? (
+      {loading && (
+        <p className="muted" role="status">
+          Loading merge queue…
+        </p>
+      )}
+
+      {!loading && items.length === 0 && !featureDisabled ? (
         <EmptyState title={ts("mq.empty")} compact>
           Approved CTO Review tickets appear here for serialized rebase and preservation-gate checks.
         </EmptyState>
-      ) : (
+      ) : items.length > 0 ? (
         /* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scrollable region must be keyboard-focusable (WCAG 2.1.1). */
         <div className="table-wrap" role="region" tabIndex={0} aria-label="Merge queue items table">
           <table className="data-table">
@@ -225,7 +298,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={busy}
+                        disabled={busy || featureDisabled}
                         onClick={() => void handleResolveConflict(entry.queue_id)}
                       >
                         {ts("mq.resolveConflict")}
@@ -237,7 +310,7 @@ export function MergeQueuePanel({ projectId }: MergeQueuePanelProps) {
             </tbody>
           </table>
         </div>
-      )}
+      ) : null}
     </Panel>
   );
 }

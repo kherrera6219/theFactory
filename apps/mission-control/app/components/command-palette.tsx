@@ -12,7 +12,7 @@ import {
   missionTitle,
   shortMissionId,
 } from "../lib/mission-status";
-import { NAV_GROUPS } from "../lib/navigation";
+import { FEATURE_DEEP_LINKS, NAV_GROUPS } from "../lib/navigation";
 import type { MissionRecord } from "../lib/types";
 import { useLocale } from "./locale-provider";
 
@@ -266,6 +266,21 @@ export function CommandPalette() {
     [t],
   );
 
+  const deepLinkItems: PaletteItem[] = useMemo(
+    () =>
+      FEATURE_DEEP_LINKS.map((link) => ({
+        id: `deep-${link.href}`,
+        groupKey: "feature-views",
+        group: "Project & Night Shift Views",
+        label: link.label,
+        sublabel: link.description,
+        searchKeywords: `${link.label} ${link.description} ${link.keywords}`.toLowerCase(),
+        icon: link.icon,
+        href: link.href,
+      })),
+    [],
+  );
+
   const actionItems: PaletteItem[] = useMemo(
     () => [
       {
@@ -350,12 +365,19 @@ export function CommandPalette() {
         href: "/logicnodes",
       }));
 
-    return [...pageResults, ...missionResults, ...agentResults, ...nodeResults];
-  }, [debouncedQuery, missions, agents, logicNodes, navItems, t, locale]);
+    const featureResults: PaletteItem[] = deepLinkItems.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        String(item.sublabel ?? "").toLowerCase().includes(q) ||
+        String(item.searchKeywords ?? "").includes(q),
+    );
+
+    return [...pageResults, ...featureResults, ...missionResults, ...agentResults, ...nodeResults];
+  }, [debouncedQuery, missions, agents, logicNodes, navItems, deepLinkItems, t, locale]);
 
   const allItems: PaletteItem[] = useMemo(
-    () => (isSearching ? searchItems : [...navItems, ...actionItems]),
-    [isSearching, searchItems, navItems, actionItems],
+    () => (isSearching ? searchItems : [...navItems, ...deepLinkItems, ...actionItems]),
+    [isSearching, searchItems, navItems, deepLinkItems, actionItems],
   );
 
   // Group items for rendering with stable ASCII group keys (prevents duplicate IDs in RTL/Arabic).

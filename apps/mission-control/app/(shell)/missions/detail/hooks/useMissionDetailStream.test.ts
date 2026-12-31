@@ -180,11 +180,14 @@ describe("useMissionDetailStream", () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it("retries SSE after transient error with a bounded retry count of 3", async () => {
+  it("retries SSE after transient error with bounded retries of 3 then probes recovery every 60s when visible", async () => {
     vi.useFakeTimers();
+    const visibilityGetter = vi.spyOn(document, "visibilityState", "get");
+    visibilityGetter.mockReturnValue("visible");
     try {
+      let latest!: ReturnType<typeof useMissionDetailStream>;
       function Harness() {
-        useMissionDetailStream("mission-1");
+        latest = useMissionDetailStream("mission-1");
         return null;
       }
 
@@ -211,13 +214,30 @@ describe("useMissionDetailStream", () => {
       }
 
       const fourth = FakeEventSource.instances[3];
+      // Hidden tab skips probe until visible again
+      visibilityGetter.mockReturnValue("hidden");
       await act(async () => {
         fourth.onerror?.();
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(fourth.closed).toBe(true);
       expect(FakeEventSource.instances).toHaveLength(4);
+
+      // Visible tab fires the 60s recovery probe and resumes stream on open
+      visibilityGetter.mockReturnValue("visible");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(FakeEventSource.instances).toHaveLength(5);
+
+      const probe = FakeEventSource.instances[4];
+      await act(async () => {
+        probe.onopen?.();
+        await Promise.resolve();
+      });
+      expect(latest.transportMode).toBe("stream");
     } finally {
+      visibilityGetter.mockRestore();
       vi.useRealTimers();
     }
   });

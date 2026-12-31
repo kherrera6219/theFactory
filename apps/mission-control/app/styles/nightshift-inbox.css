@@ -72,3 +72,44 @@
 .runtime-option-card--active {
   border-color: var(--accent);
 }
+
+.nightshift-console-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+  margin-block: var(--space-2);
+}
+
+.nightshift-field {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.nightshift-jobs-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  margin-block: var(--space-2);
+}
+
+.nightshift-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.nightshift-approve-dialog {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  margin-block-start: var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { Panel } from "../../../components/panel";
@@ -57,6 +57,34 @@ const KANBAN_COLUMNS: ReadonlyArray<{
   { key: "shipped", labelKey: "sprint.col.shipped" },
 ];
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+async function parseResponseError(resp: Response): Promise<string> {
+  try {
+    const data = (await resp.json()) as Record<string, unknown>;
+    if (typeof data.detail === "string" && data.detail.trim()) {
+      return data.detail.trim();
+    }
+    if (data.detail && typeof data.detail === "object") {
+      const nested = data.detail as Record<string, unknown>;
+      if (typeof nested.user_message === "string" && nested.user_message.trim()) {
+        return nested.user_message.trim();
+      }
+      if (typeof nested.message === "string" && nested.message.trim()) {
+        return nested.message.trim();
+      }
+    }
+    if (typeof data.title === "string" && data.title.trim()) {
+      return data.title.trim();
+    }
+  } catch {
+    // Non-JSON error body
+  }
+  return `HTTP ${resp.status}`;
+}
+
 interface SprintBoardViewProps {
   projectId: string | null;
   onOpenMergeQueue?: () => void;
@@ -69,65 +97,114 @@ export function SprintBoardView({
   const { ts } = useSprintTranslation();
   const [sprints, setSprints] = useState<SprintSummaryRecord[]>([]);
   const [activeSprintId, setActiveSprintId] = useState<string | null>(null);
+  const activeSprintIdRef = useRef<string | null>(null);
+  const boardAbortRef = useRef<AbortController | null>(null);
   const [items, setItems] = useState<SprintItemRecord[]>([]);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [featureDisabled, setFeatureDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBoard = useCallback(async (pid: string, sprintId: string) => {
-    try {
-      const resp = await fetch(
-        `/api/gateway/v1/projects/${encodeURIComponent(pid)}/sprints/${encodeURIComponent(sprintId)}`,
-      );
-      if (!resp.ok) return;
-      const data = (await resp.json()) as {
-        sprint?: SprintSummaryRecord;
-        items?: SprintItemRecord[];
-      };
-      setItems(Array.isArray(data.items) ? data.items : []);
-      if (data.sprint) {
-        setSprints((prev) =>
-          prev.map((s) =>
-            s.sprint_id === data.sprint?.sprint_id ? data.sprint : s,
-          ),
+  useEffect(() => {
+    activeSprintIdRef.current = activeSprintId;
+  }, [activeSprintId]);
+
+  const loadBoard = useCallback(
+    async (pid: string, sprintId: string, signal?: AbortSignal) => {
+      const controller = signal ? null : new AbortController();
+      if (controller) {
+        boardAbortRef.current?.abort();
+        boardAbortRef.current = controller;
+      }
+      const effectiveSignal = signal ?? controller?.signal;
+      try {
+        const resp = await fetch(
+          `/api/gateway/v1/projects/${encodeURIComponent(pid)}/sprints/${encodeURIComponent(sprintId)}`,
+          effectiveSignal ? { signal: effectiveSignal } : undefined,
+        );
+        if (effectiveSignal?.aborted) return;
+        if (!resp.ok) {
+          const detail = await parseResponseError(resp);
+          if (effectiveSignal?.aborted) return;
+          if (resp.status === 409) {
+            setFeatureDisabled(true);
+          }
+          setError(detail);
+          return;
+        }
+        const data = (await resp.json()) as {
+          sprint?: SprintSummaryRecord;
+          items?: SprintItemRecord[];
+        };
+        if (effectiveSignal?.aborted) return;
+        setItems(Array.isArray(data.items) ? data.items : []);
+        if (data.sprint) {
+          setSprints((prev) =>
+            prev.map((s) =>
+              s.sprint_id === data.sprint?.sprint_id ? data.sprint : s,
+            ),
+          );
+        }
+      } catch (err) {
+        if (isAbortError(err) || effectiveSignal?.aborted) return;
+        setError(
+          err instanceof Error ? err.message : "Unable to load sprint board.",
         );
       }
-    } catch {
-      // Keep last rendered board snapshot on transient error.
-    }
-  }, []);
+    },
+    [],
+  );
 
   const loadSprints = useCallback(
-    async (pid: string, preferredId?: string) => {
+    async (pid: string, preferredId?: string, signal?: AbortSignal) => {
+      setLoading(true);
       setError(null);
+      setFeatureDisabled(false);
       try {
         const resp = await fetch(
           `/api/gateway/v1/projects/${encodeURIComponent(pid)}/sprints`,
+          signal ? { signal } : undefined,
         );
+        if (signal?.aborted) return;
         if (!resp.ok) {
+          const detail = await parseResponseError(resp);
+          if (signal?.aborted) return;
           setSprints([]);
+          setActiveSprintId(null);
           setItems([]);
+          if (resp.status === 409) {
+            setFeatureDisabled(true);
+          }
+          setError(detail);
           return;
         }
         const list = (await resp.json()) as SprintSummaryRecord[];
+        if (signal?.aborted) return;
         const arr = Array.isArray(list) ? list : [];
         setSprints(arr);
+        const currentActive = activeSprintIdRef.current;
         const targetId =
           preferredId ||
-          (activeSprintId && arr.some((s) => s.sprint_id === activeSprintId)
-            ? activeSprintId
+          (currentActive && arr.some((s) => s.sprint_id === currentActive)
+            ? currentActive
             : arr[0]?.sprint_id ?? null);
         setActiveSprintId(targetId);
         if (targetId) {
-          await loadBoard(pid, targetId);
+          await loadBoard(pid, targetId, signal);
         } else {
           setItems([]);
         }
       } catch (err) {
+        if (isAbortError(err) || signal?.aborted) return;
         setError(err instanceof Error ? err.message : "Unable to load sprints.");
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
     },
-    [activeSprintId, loadBoard],
+    [loadBoard],
   );
 
   useEffect(() => {
@@ -135,9 +212,17 @@ export function SprintBoardView({
       setSprints([]);
       setActiveSprintId(null);
       setItems([]);
+      setFeatureDisabled(false);
+      setError(null);
+      setLoading(false);
       return;
     }
-    void loadSprints(projectId);
+    const controller = new AbortController();
+    void loadSprints(projectId, undefined, controller.signal);
+    return () => {
+      controller.abort();
+      boardAbortRef.current?.abort();
+    };
   }, [projectId, loadSprints]);
 
   if (!projectId) {
@@ -154,7 +239,7 @@ export function SprintBoardView({
     sprints.find((s) => s.sprint_id === activeSprintId) ?? null;
 
   async function handleApproveSow() {
-    if (!projectId || !activeSprintId) return;
+    if (!projectId || !activeSprintId || featureDisabled) return;
     setBusy(true);
     setError(null);
     try {
@@ -166,11 +251,12 @@ export function SprintBoardView({
           body: JSON.stringify({ unpriced_ack: true, dispatch_wave: true }),
         },
       );
-      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!resp.ok) {
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : `HTTP ${resp.status}`,
-        );
+        const detail = await parseResponseError(resp);
+        if (resp.status === 409) {
+          setFeatureDisabled(true);
+        }
+        throw new Error(detail);
       }
       await loadBoard(projectId, activeSprintId);
     } catch (err) {
@@ -181,7 +267,7 @@ export function SprintBoardView({
   }
 
   async function handleDispatchNextWave() {
-    if (!projectId || !activeSprintId) return;
+    if (!projectId || !activeSprintId || featureDisabled) return;
     setBusy(true);
     setError(null);
     try {
@@ -189,11 +275,12 @@ export function SprintBoardView({
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/dispatch`,
         { method: "POST" },
       );
-      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!resp.ok) {
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : `HTTP ${resp.status}`,
-        );
+        const detail = await parseResponseError(resp);
+        if (resp.status === 409) {
+          setFeatureDisabled(true);
+        }
+        throw new Error(detail);
       }
       await loadBoard(projectId, activeSprintId);
     } catch (err) {
@@ -204,7 +291,7 @@ export function SprintBoardView({
   }
 
   async function handleEnqueueMerge(item: SprintItemRecord) {
-    if (!projectId || !activeSprint || !item.mission_id) return;
+    if (!projectId || !activeSprint || !item.mission_id || featureDisabled) return;
     setBusy(true);
     setError(null);
     try {
@@ -221,11 +308,9 @@ export function SprintBoardView({
           }),
         },
       );
-      const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
       if (!resp.ok) {
-        throw new Error(
-          typeof data.detail === "string" ? data.detail : `HTTP ${resp.status}`,
-        );
+        const detail = await parseResponseError(resp);
+        throw new Error(detail);
       }
       await loadBoard(projectId, activeSprint.sprint_id);
       onOpenMergeQueue?.();
@@ -260,7 +345,11 @@ export function SprintBoardView({
               ))}
             </select>
           )}
-          <button type="button" onClick={() => setPlannerOpen(true)}>
+          <button
+            type="button"
+            disabled={featureDisabled || busy}
+            onClick={() => setPlannerOpen(true)}
+          >
             {ts("sprint.planButton")}
           </button>
         </div>
@@ -271,7 +360,7 @@ export function SprintBoardView({
               <button
                 type="button"
                 className="primary-button"
-                disabled={busy}
+                disabled={busy || featureDisabled}
                 onClick={() => void handleApproveSow()}
               >
                 {ts("sprint.approveSowButton")}
@@ -281,7 +370,7 @@ export function SprintBoardView({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={busy}
+                disabled={busy || featureDisabled}
                 onClick={() => void handleDispatchNextWave()}
               >
                 {ts("sprint.dispatchWaveButton")}
@@ -290,7 +379,7 @@ export function SprintBoardView({
             <button
               type="button"
               className="secondary-button"
-              disabled={busy}
+              disabled={busy || loading}
               onClick={() => void loadBoard(projectId, activeSprint.sprint_id)}
             >
               {ts("sprint.refreshButton")}
@@ -299,17 +388,30 @@ export function SprintBoardView({
         )}
       </div>
 
-      {error && (
+      {featureDisabled && (
+        <SystemMessage tone="warning" title="Sprint Board disabled">
+          {error ? `${error} ` : ""}Set <code>SPRINT_BOARD_ENABLED=true</code> on
+          the orchestrator service to enable sprint planning and dispatch.
+        </SystemMessage>
+      )}
+
+      {error && !featureDisabled && (
         <SystemMessage tone="critical" title="Sprint Board error">
           {error}
         </SystemMessage>
       )}
 
-      {!activeSprint ? (
+      {loading && (
+        <p className="muted" role="status">
+          Loading sprints…
+        </p>
+      )}
+
+      {!loading && !activeSprint && !featureDisabled ? (
         <EmptyState title={ts("sprint.emptyTitle")} compact>
           {ts("sprint.emptyBody")}
         </EmptyState>
-      ) : (
+      ) : activeSprint ? (
         <>
           <div className="sprint-kpi-strip">
             <span>
@@ -384,7 +486,7 @@ export function SprintBoardView({
                             {col.key === "cto_review" && (
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || featureDisabled}
                                 onClick={() => void handleEnqueueMerge(ticket)}
                               >
                                 {ts("sprint.enqueueMergeButton")}
@@ -400,7 +502,7 @@ export function SprintBoardView({
             })}
           </div>
         </>
-      )}
+      ) : null}
 
       <SprintPlannerModal
         projectId={projectId}

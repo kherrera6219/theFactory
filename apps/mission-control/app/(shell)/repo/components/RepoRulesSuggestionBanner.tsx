@@ -36,6 +36,8 @@ export function RepoRulesSuggestionBanner({
 }: RepoRulesSuggestionBannerProps) {
   const tm = useDeepWikiMemoryT();
   const [dismissedIds, setDismissedIds] = useState<Record<string, string>>({});
+  const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
+  const [actionError, setActionError] = useState<string | null>(null);
 
   if (
     !conventions ||
@@ -45,12 +47,24 @@ export function RepoRulesSuggestionBanner({
   }
 
   async function handleAction(item: ImportedRepoRuleSuggestion, nextStatus: "approved" | "forgotten") {
+    setActionError(null);
+    setPendingIds((prev) => ({ ...prev, [item.decision_id]: true }));
     try {
       await updateProjectDecision(item.project_id, item.decision_id, { status: nextStatus });
-    } catch {
-      // Allow offline preview interaction even when DB decision row was dry-run staged.
+      setDismissedIds((prev) => ({ ...prev, [item.decision_id]: nextStatus }));
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : `Failed to ${nextStatus === "approved" ? "approve" : "dismiss"} rule "${item.title}".`,
+      );
+    } finally {
+      setPendingIds((prev) => {
+        const next = { ...prev };
+        delete next[item.decision_id];
+        return next;
+      });
     }
-    setDismissedIds((prev) => ({ ...prev, [item.decision_id]: nextStatus }));
   }
 
   const pendingItems = conventions.staged_suggestions.filter(
@@ -62,6 +76,12 @@ export function RepoRulesSuggestionBanner({
       <strong>{tm("repoRules.title")}</strong>
       <p className="muted">{tm("repoRules.subtitle")}</p>
 
+      {actionError && (
+        <div role="alert" className="kl-alert-error">
+          {actionError}
+        </div>
+      )}
+
       {conventions.quarantined_count > 0 && (
         <div role="status" className="kl-alert-error">
           {tm("repoRules.quarantinedWarning", { count: conventions.quarantined_count })}
@@ -70,31 +90,36 @@ export function RepoRulesSuggestionBanner({
 
       {pendingItems.length > 0 && (
         <ul className="card-list">
-          {pendingItems.map((item) => (
-            <li key={item.decision_id} className="info-card">
-              <div>
-                <strong>{item.title}</strong>{" "}
-                <StatusBadge tone="warning">{item.decision_key}</StatusBadge>
-              </div>
-              <p>{item.value}</p>
-              <div className="inline-actions">
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => void handleAction(item, "approved")}
-                >
-                  {tm("repoRules.approve")}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => void handleAction(item, "forgotten")}
-                >
-                  {tm("repoRules.dismiss")}
-                </button>
-              </div>
-            </li>
-          ))}
+          {pendingItems.map((item) => {
+            const busy = Boolean(pendingIds[item.decision_id]);
+            return (
+              <li key={item.decision_id} className="info-card">
+                <div>
+                  <strong>{item.title}</strong>{" "}
+                  <StatusBadge tone="warning">{item.decision_key}</StatusBadge>
+                </div>
+                <p>{item.value}</p>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={busy}
+                    onClick={() => void handleAction(item, "approved")}
+                  >
+                    {tm("repoRules.approve")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy}
+                    onClick={() => void handleAction(item, "forgotten")}
+                  >
+                    {tm("repoRules.dismiss")}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>

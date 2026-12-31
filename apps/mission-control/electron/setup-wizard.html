@@ -45,9 +45,19 @@
     font-size: 14px;
   }
   .hint {
-    color: #6e7681;
+    color: #8b949e;
     font-size: 12px;
     margin-top: 4px;
+  }
+  .local-note {
+    margin-top: 20px;
+    padding: 10px 12px;
+    border: 1px solid #30363d;
+    border-radius: 6px;
+    background: #161b22;
+    color: #8b949e;
+    font-size: 12px;
+    line-height: 1.45;
   }
   .actions {
     margin-top: 32px;
@@ -95,25 +105,35 @@
       Settings.
     </p>
 
-    <label for="gemini">Gemini API key</label>
-    <input type="password" id="gemini" autocomplete="off" placeholder="AIza..." />
-    <p class="hint">Default provider if provided. Get one at aistudio.google.com.</p>
+    <form id="setupForm" novalidate>
+      <label for="gemini">Gemini API key</label>
+      <input type="password" id="gemini" autocomplete="off" placeholder="AIza..." />
+      <p class="hint">Default provider if provided. Get one at aistudio.google.com.</p>
 
-    <label for="openai">OpenAI API key (optional)</label>
-    <input type="password" id="openai" autocomplete="off" placeholder="sk-..." />
+      <label for="openai">OpenAI API key (optional)</label>
+      <input type="password" id="openai" autocomplete="off" placeholder="sk-..." />
 
-    <label for="anthropic">Anthropic API key (optional)</label>
-    <input type="password" id="anthropic" autocomplete="off" placeholder="sk-ant-..." />
+      <label for="anthropic">Anthropic API key (optional)</label>
+      <input type="password" id="anthropic" autocomplete="off" placeholder="sk-ant-..." />
 
-    <div id="error"></div>
+      <p class="local-note">
+        Prefer local-only models? After setup, open <strong>Settings</strong> to
+        configure an optional local <strong>Ollama</strong> endpoint (for example,
+        <code>http://localhost:11434</code>) and choose <code>company-lite</code>
+        mode to reduce RAM usage.
+      </p>
 
-    <div class="actions">
-      <button class="primary" id="continueBtn" disabled>Continue</button>
-      <button class="secondary" id="quitBtn">Quit</button>
-    </div>
+      <div id="error" role="alert" aria-live="assertive"></div>
+
+      <div class="actions">
+        <button type="submit" class="primary" id="continueBtn" disabled>Continue</button>
+        <button type="button" class="secondary" id="quitBtn">Quit</button>
+      </div>
+    </form>
   </div>
 
   <script>
+    const setupForm = document.getElementById("setupForm");
     const geminiInput = document.getElementById("gemini");
     const openaiInput = document.getElementById("openai");
     const anthropicInput = document.getElementById("anthropic");
@@ -124,13 +144,18 @@
       const hasAnyKey =
         geminiInput.value.trim() || openaiInput.value.trim() || anthropicInput.value.trim();
       continueBtn.disabled = !hasAnyKey;
+      if (hasAnyKey) {
+        errorEl.textContent = "";
+        errorEl.style.display = "none";
+      }
     }
 
     [geminiInput, openaiInput, anthropicInput].forEach((el) =>
       el.addEventListener("input", updateContinueState),
     );
 
-    continueBtn.addEventListener("click", () => {
+    setupForm.addEventListener("submit", (event) => {
+      event.preventDefault();
       const gemini = geminiInput.value.trim();
       const openai = openaiInput.value.trim();
       const anthropic = anthropicInput.value.trim();

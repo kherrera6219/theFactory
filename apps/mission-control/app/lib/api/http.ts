@@ -166,19 +166,32 @@ async function parseError(response: Response): Promise<ParsedError> {
   };
 
   try {
-    const payload = (await response.json()) as ErrorResponseBody;
+    const payload = (await response.json()) as ErrorResponseBody & {
+      title?: unknown;
+      type?: unknown;
+      instance?: unknown;
+    };
+    const instanceCorrelationId =
+      typeof payload.instance === "string" && payload.instance.trim().length > 0
+        ? payload.instance.trim()
+        : undefined;
+    const withCorrelation = (parsed: ParsedError): ParsedError => {
+      const correlationId = parsed.correlationId ?? headerCorrelationId ?? instanceCorrelationId;
+      return correlationId ? { ...parsed, correlationId } : parsed;
+    };
+
     // Structured FactoryError payload may arrive under `detail` or at the top level.
     const structured =
       _extractFactoryUserPayload(payload.detail) ?? _extractFactoryUserPayload(payload);
     if (structured) {
-      return attachCorrelation(structured);
+      return withCorrelation(structured);
     }
     const validation = _extractFastApiValidationErrors(payload.detail);
     if (validation) {
-      return attachCorrelation(validation);
+      return withCorrelation(validation);
     }
     if (typeof payload.detail === "string" && payload.detail.trim().length > 0) {
-      return attachCorrelation(normalizeApiErrorMessage(payload.detail));
+      return withCorrelation(normalizeApiErrorMessage(payload.detail));
     }
     if (
       payload.detail &&
@@ -186,9 +199,47 @@ async function parseError(response: Response): Promise<ParsedError> {
       "message" in payload.detail &&
       typeof (payload.detail as { message?: unknown }).message === "string"
     ) {
-      return attachCorrelation(
+      return withCorrelation(
         normalizeApiErrorMessage((payload.detail as { message: string }).message),
       );
+    }
+    // RFC 9457 Problem Details fallback when `detail` is omitted or non-string.
+    const rfcTitle =
+      typeof payload.title === "string" && payload.title.trim().length > 0
+        ? payload.title.trim()
+        : undefined;
+    const rfcType =
+      typeof payload.type === "string" &&
+      payload.type.trim().length > 0 &&
+      payload.type.trim() !== "about:blank"
+        ? payload.type.trim()
+        : undefined;
+    if (rfcTitle) {
+      const normalized = normalizeApiErrorMessage(rfcTitle);
+      return withCorrelation({
+        ...normalized,
+        errorCode: normalized.errorCode ?? rfcType,
+      });
+    }
+    if (instanceCorrelationId) {
+      const fallback =
+        response.status === 429
+          ? {
+              message: "Rate limit exceeded. Retry shortly.",
+              recoveryAction: "Wait a few seconds and retry the request.",
+              errorCode: "RATE_LIMIT_EXCEEDED",
+            }
+          : response.status >= 500
+            ? {
+                message: "Service is temporarily unavailable.",
+                recoveryAction: "Check the local runtime stack health and try again.",
+                errorCode: "UPSTREAM_SERVICE_ERROR",
+              }
+            : { message: `Request failed with status ${response.status}` };
+      return withCorrelation({
+        ...fallback,
+        errorCode: fallback.errorCode ?? rfcType,
+      });
     }
   } catch {
     // ignore non-JSON bodies

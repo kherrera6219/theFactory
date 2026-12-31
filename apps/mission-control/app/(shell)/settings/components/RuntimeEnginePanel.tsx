@@ -47,13 +47,17 @@ export function RuntimeEnginePanel({
     isCompanyLiteSummary ? "company-lite" : "full",
   );
   const [saving, setSaving] = useState(false);
+  const [canPersist, setCanPersist] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isCompanyLiteSummary) {
       setTopologyProfile("company-lite");
     }
     const bridge = runtimeBridge();
+    const supportsPersistence = Boolean(bridge?.setRuntimeConfig);
+    setCanPersist(supportsPersistence);
     if (!bridge?.getRuntimeConfig) return;
     void bridge
       .getRuntimeConfig()
@@ -70,31 +74,31 @@ export function RuntimeEnginePanel({
     topologyProfile?: DesktopTopologyProfile;
   }) {
     const bridge = runtimeBridge();
-    const effEngine = next.runtimeKind ?? runtimeKind;
-    const effProfile = next.topologyProfile ?? topologyProfile;
-    setRuntimeKind(effEngine);
-    setTopologyProfile(effProfile);
     if (!bridge?.setRuntimeConfig) {
-      setSavedNotice(
-        tn("runtime.savedNotice", {
-          engine: effEngine,
-          profile: effProfile,
-        }),
-      );
       return;
     }
+    const effEngine = next.runtimeKind ?? runtimeKind;
+    const effProfile = next.topologyProfile ?? topologyProfile;
     setSaving(true);
+    setSavedNotice(null);
+    setSaveError(null);
     try {
       const updated = await bridge.setRuntimeConfig(next);
-      if (updated) {
-        setRuntimeKind(updated.runtimeKind);
-        setTopologyProfile(updated.topologyProfile);
+      if (!updated) {
+        setSaveError("Runtime preference was not saved by the desktop shell.");
+        return;
       }
+      setRuntimeKind(updated.runtimeKind);
+      setTopologyProfile(updated.topologyProfile);
       setSavedNotice(
         tn("runtime.savedNotice", {
-          engine: updated?.runtimeKind ?? effEngine,
-          profile: updated?.topologyProfile ?? effProfile,
+          engine: updated.runtimeKind ?? effEngine,
+          profile: updated.topologyProfile ?? effProfile,
         }),
+      );
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save runtime configuration.",
       );
     } finally {
       setSaving(false);
@@ -112,7 +116,7 @@ export function RuntimeEnginePanel({
           <div className="panel-title-row">
             <strong>{tn("runtime.profileFull")}</strong>
             <StatusBadge tone={topologyProfile === "full" ? "healthy" : "neutral"}>
-              {topologyProfile === "full" ? "Selected" : "Option"}
+              {topologyProfile === "full" ? (canPersist ? "Selected" : "Detected") : "Option"}
             </StatusBadge>
           </div>
           <p className="help-text">
@@ -121,7 +125,7 @@ export function RuntimeEnginePanel({
           <button
             type="button"
             className={topologyProfile === "full" ? "primary-button" : "secondary-button"}
-            disabled={saving}
+            disabled={saving || !canPersist}
             aria-pressed={topologyProfile === "full"}
             onClick={() => void updateSelection({ topologyProfile: "full" })}
           >
@@ -137,7 +141,11 @@ export function RuntimeEnginePanel({
           <div className="panel-title-row">
             <strong>{tn("runtime.profileLite")}</strong>
             <StatusBadge tone={topologyProfile === "company-lite" ? "info" : "neutral"}>
-              {topologyProfile === "company-lite" ? "Selected" : "Saves ~2.6 GB RAM"}
+              {topologyProfile === "company-lite"
+                ? canPersist
+                  ? "Selected"
+                  : "Detected"
+                : "Saves ~2.6 GB RAM"}
             </StatusBadge>
           </div>
           <p className="help-text">
@@ -146,7 +154,7 @@ export function RuntimeEnginePanel({
           <button
             type="button"
             className={topologyProfile === "company-lite" ? "primary-button" : "secondary-button"}
-            disabled={saving}
+            disabled={saving || !canPersist}
             aria-pressed={topologyProfile === "company-lite"}
             onClick={() => void updateSelection({ topologyProfile: "company-lite" })}
           >
@@ -155,7 +163,7 @@ export function RuntimeEnginePanel({
         </div>
       </div>
 
-      {isElectron() && (
+      {canPersist && (
         <div className="inline-actions inline-actions--wrap" role="group" aria-label={tn("runtime.engineLabel")}>
           <button
             type="button"
@@ -178,7 +186,21 @@ export function RuntimeEnginePanel({
         </div>
       )}
 
+      {!canPersist && (
+        <p className="help-text mt-3">
+          Read-only on web deployments: detected topology is{" "}
+          <strong>{topologyProfile === "company-lite" ? "company-lite" : "full"}</strong>. Switch
+          profiles using the CLI command below and restart the stack.
+        </p>
+      )}
+
       <p className="help-text mt-3">{tn("runtime.cliHint")}</p>
+
+      {saveError && (
+        <SystemMessage tone="critical" title="Runtime configuration not saved">
+          {saveError}
+        </SystemMessage>
+      )}
 
       {savedNotice && (
         <SystemMessage tone="info" title="Runtime configuration updated">

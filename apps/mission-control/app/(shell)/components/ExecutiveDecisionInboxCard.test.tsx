@@ -27,6 +27,16 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 describe("Pillar 7 UI — i18n parity, system mission filtering, Decision Inbox & Runtime Selector", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -119,7 +129,7 @@ describe("Pillar 7 UI — i18n parity, system mission filtering, Decision Inbox 
     expect(container.textContent).toBe("");
   });
 
-  it("renders morning proposals and approves or snoozes a fix mission on CTO click", async () => {
+  it("requires inline confirmation with spend cap and omits hardcoded decided_by before launching a fix mission", async () => {
     const sampleInbox = {
       generated_at: "2026-12-28T08:00:00Z",
       digest: {
@@ -172,10 +182,35 @@ describe("Pillar 7 UI — i18n parity, system mission filtering, Decision Inbox 
     });
     await flushMicrotasks();
 
-    expect(fetchJsonMock).toHaveBeenCalledWith(
-      "/api/gateway/v1/nightshift/proposals/nsp-101/approve",
-      expect.objectContaining({ method: "POST" }),
+    // Must NOT call /approve on single click!
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Est. $0.28");
+
+    const capInput = dialog?.querySelector('input[type="number"]') as HTMLInputElement;
+    const noteInput = dialog?.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      setInputValue(capInput, "1.25");
+      setInputValue(noteInput, "Pin exact wheel version");
+    });
+
+    const form = dialog as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const approveCall = fetchJsonMock.mock.calls.find((c) =>
+      String(c[0]).includes("/proposals/nsp-101/approve"),
     );
+    expect(approveCall).toBeDefined();
+    const sentBody = JSON.parse(String(approveCall?.[1]?.body)) as Record<string, unknown>;
+    expect(sentBody).toEqual({
+      spend_cap_usd: 1.25,
+      operator_note: "Pin exact wheel version",
+    });
+    expect(sentBody).not.toHaveProperty("decided_by");
     expect(container.textContent).toContain("mission-fix-777");
   });
 
@@ -246,10 +281,19 @@ describe("Pillar 7 UI — i18n parity, system mission filtering, Decision Inbox 
       const approveBtn = buttons.find((btn) => btn.textContent?.includes("Approve & Launch Fix"));
       const snoozeBtn = buttons.find((btn) => btn.textContent === "Snooze");
       const filterAllBtn = buttons.find((btn) => btn.textContent === "All");
+
       await act(async () => {
         approveBtn?.click();
       });
       await flushMicrotasks();
+
+      const dialog = container.querySelector('[role="dialog"]') as HTMLFormElement;
+      expect(dialog).not.toBeNull();
+      await act(async () => {
+        dialog.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await flushMicrotasks();
+
       await act(async () => {
         snoozeBtn?.click();
       });

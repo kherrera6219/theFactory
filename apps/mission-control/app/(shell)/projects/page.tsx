@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { useConfirm } from "../../components/dialog-provider";
 import { ErrorRecoveryCard } from "../../components/error-recovery-card";
 import { useLocale } from "../../components/locale-provider";
 import { PageHeader } from "../../components/page-header";
@@ -42,6 +44,22 @@ type ProjectsViewTab =
   | "epics"
   | "deepwiki";
 
+const VALID_PROJECTS_TABS = new Set<ProjectsViewTab>([
+  "overview",
+  "sprints",
+  "mergeQueue",
+  "repoBinding",
+  "epics",
+  "deepwiki",
+]);
+
+function resolveProjectsTab(raw: string | null): ProjectsViewTab {
+  if (raw && VALID_PROJECTS_TABS.has(raw as ProjectsViewTab)) {
+    return raw as ProjectsViewTab;
+  }
+  return "overview";
+}
+
 function projectStatusTone(status: string): "healthy" | "warning" | "critical" | "info" {
   const upper = status.toUpperCase();
   if (upper.includes("FAIL")) return "critical";
@@ -51,11 +69,24 @@ function projectStatusTone(status: string): "healthy" | "warning" | "critical" |
 }
 
 export default function ProjectsPage() {
+  return (
+    <Suspense fallback={<SkeletonLoader variant="list" lines={4} label="Loading projects" />}>
+      <ProjectsPageContent />
+    </Suspense>
+  );
+}
+
+function ProjectsPageContent() {
   const { t } = useLocale();
   const { ts } = useSprintTranslation();
   const { tr } = useEpicsReviewI18n();
   const tm = useDeepWikiMemoryT();
-  const [activeTab, setActiveTab] = useState<ProjectsViewTab>("overview");
+  const confirm = useConfirm();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const urlTab = resolveProjectsTab(searchParams.get("tab"));
+  const [activeTab, setActiveTabState] = useState<ProjectsViewTab>(urlTab);
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [auditEvents, setAuditEvents] = useState<OperationsAuditEventRecord[]>([]);
@@ -67,9 +98,29 @@ export default function ProjectsPage() {
   const [suggestedDecisions, setSuggestedDecisions] = useState<ProjectDecisionRecord[]>([]);
   const [versions, setVersions] = useState<ProjectAcceptedVersionRecord[]>([]);
   const [decisionStatusMsg, setDecisionStatusMsg] = useState<string | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [restoreResult, setRestoreResult] = useState<ProjectVersionRestoreResponse | null>(null);
   const [newDecisionKey, setNewDecisionKey] = useState("");
   const [newDecisionValue, setNewDecisionValue] = useState("");
+
+  useEffect(() => {
+    setActiveTabState(urlTab);
+  }, [urlTab]);
+
+  const setActiveTab = useCallback(
+    (tab: ProjectsViewTab) => {
+      setActiveTabState(tab);
+      const nextParams = new URLSearchParams(searchParams.toString());
+      if (tab === "overview") {
+        nextParams.delete("tab");
+      } else {
+        nextParams.set("tab", tab);
+      }
+      const query = nextParams.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -192,6 +243,7 @@ export default function ProjectsPage() {
   const handleCreatePinnedDecision = async () => {
     if (!selectedProjectId || !newDecisionKey.trim() || !newDecisionValue.trim()) return;
     setDecisionStatusMsg(null);
+    setDecisionError(null);
     try {
       await createProjectDecision(selectedProjectId, {
         decision_key: newDecisionKey.trim(),
@@ -205,12 +257,65 @@ export default function ProjectsPage() {
       await reloadSelectedContinuity(selectedProjectId);
       setDecisionStatusMsg("Pinned decision saved.");
     } catch (err) {
-      setDecisionStatusMsg(err instanceof Error ? err.message : "Failed to save decision.");
+      const message = err instanceof Error ? err.message : "Failed to save decision.";
+      setDecisionError(message);
+      setDecisionStatusMsg(message);
+    }
+  };
+
+  const handleUpdateDecision = async (
+    projectId: string,
+    decisionId: string,
+    status: "pinned" | "approved" | "forgotten",
+    label: string,
+  ) => {
+    setDecisionStatusMsg(null);
+    setDecisionError(null);
+    try {
+      await updateProjectDecision(projectId, decisionId, { status });
+      await reloadSelectedContinuity(projectId);
+      setDecisionStatusMsg(`${label} saved.`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : `Failed to update decision (${label}).`;
+      setDecisionError(message);
+      setDecisionStatusMsg(message);
+    }
+  };
+
+  const handleRestoreVersion = async (
+    projectId: string,
+    ver: ProjectAcceptedVersionRecord,
+    dataReversible: boolean,
+    dataLabel: string,
+  ) => {
+    setDecisionStatusMsg(null);
+    setDecisionError(null);
+    if (!dataReversible) {
+      const confirmed = await confirm({
+        title: "Restore irreversible data checkpoint?",
+        message: `Version ${ver.version_id} includes non-reversible data changes (${dataLabel}). Restoring will create a new workspace without moving the current release pointer, but database recovery is not reversible. Continue?`,
+        confirmText: "Restore Anyway",
+        cancelText: "Cancel",
+        dangerous: true,
+      });
+      if (!confirmed) {
+        return;
+      }
+    }
+    try {
+      const restored = await restoreProjectAcceptedVersion(projectId, ver.version_id);
+      setRestoreResult(restored);
+      setDecisionStatusMsg(`Restore plan prepared for ${ver.version_id}.`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : `Failed to restore version ${ver.version_id}.`;
+      setDecisionError(message);
+      setDecisionStatusMsg(message);
     }
   };
 
   const handleExportDecisions = async () => {
     if (!selectedProjectId) return;
+    setDecisionError(null);
     try {
       const bundle = await exportProjectDecisionsBundle(selectedProjectId);
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
@@ -221,7 +326,9 @@ export default function ProjectsPage() {
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setDecisionStatusMsg(err instanceof Error ? err.message : "Failed to export decisions.");
+      const message = err instanceof Error ? err.message : "Failed to export decisions.";
+      setDecisionError(message);
+      setDecisionStatusMsg(message);
     }
   };
 
@@ -265,26 +372,50 @@ export default function ProjectsPage() {
               </tr>
             </thead>
             <tbody>
-              {sortedProjects.map((project) => (
-                <tr
-                  key={project.project_id}
-                  data-selected={project.project_id === selectedProjectId ? "true" : undefined}
-                  onClick={() => setSelectedProjectId(project.project_id)}
-                  style={{ cursor: "pointer" }}
-                >
-                  <td>{project.project_id}</td>
-                  <td>{project.project_name ?? project.source}</td>
-                  <td>
-                    <StatusBadge tone={projectStatusTone(project.status)}>
-                      {humanizeState(project.status)}
-                    </StatusBadge>
-                  </td>
-                  <td>{project.mission_count}</td>
-                  <td>{project.failed_count}</td>
-                  <td>{project.complete_count}</td>
-                  <td>{formatDateTime(project.last_updated_at)}</td>
-                </tr>
-              ))}
+              {sortedProjects.map((project) => {
+                const isSelected = project.project_id === selectedProjectId;
+                return (
+                  <tr
+                    key={project.project_id}
+                    data-selected={isSelected ? "true" : undefined}
+                    onClick={() => setSelectedProjectId(project.project_id)}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedProjectId(project.project_id);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          padding: 0,
+                          color: "inherit",
+                          font: "inherit",
+                          textAlign: "start",
+                          cursor: "pointer",
+                          textDecoration: isSelected ? "underline" : "none",
+                        }}
+                      >
+                        {project.project_id}
+                      </button>
+                    </td>
+                    <td>{project.project_name ?? project.source}</td>
+                    <td>
+                      <StatusBadge tone={projectStatusTone(project.status)}>
+                        {humanizeState(project.status)}
+                      </StatusBadge>
+                    </td>
+                    <td>{project.mission_count}</td>
+                    <td>{project.failed_count}</td>
+                    <td>{project.complete_count}</td>
+                    <td>{formatDateTime(project.last_updated_at)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -484,8 +615,14 @@ export default function ProjectsPage() {
               <button type="button" className="secondary-button" onClick={() => void handleExportDecisions()}>
                 Export Decisions JSON
               </button>
-              {decisionStatusMsg && <span className="muted">{decisionStatusMsg}</span>}
+              {decisionStatusMsg && !decisionError && <span className="muted">{decisionStatusMsg}</span>}
             </div>
+
+            {decisionError && (
+              <SystemMessage tone="critical" title="Project decision action failed">
+                {decisionError}
+              </SystemMessage>
+            )}
 
             <div>
               <h3>Authoritative Decisions ({activeDecisions.length})</h3>
@@ -506,12 +643,14 @@ export default function ProjectsPage() {
                           <button
                             type="button"
                             className="secondary-button"
-                            onClick={async () => {
-                              await updateProjectDecision(selectedProject.project_id, d.decision_id, {
-                                status: "pinned",
-                              });
-                              await reloadSelectedContinuity(selectedProject.project_id);
-                            }}
+                            onClick={() =>
+                              void handleUpdateDecision(
+                                selectedProject.project_id,
+                                d.decision_id,
+                                "pinned",
+                                "Pin",
+                              )
+                            }
                           >
                             Pin
                           </button>
@@ -519,12 +658,14 @@ export default function ProjectsPage() {
                         <button
                           type="button"
                           className="secondary-button"
-                          onClick={async () => {
-                            await updateProjectDecision(selectedProject.project_id, d.decision_id, {
-                              status: "forgotten",
-                            });
-                            await reloadSelectedContinuity(selectedProject.project_id);
-                          }}
+                          onClick={() =>
+                            void handleUpdateDecision(
+                              selectedProject.project_id,
+                              d.decision_id,
+                              "forgotten",
+                              "Forget",
+                            )
+                          }
                         >
                           Forget
                         </button>
@@ -546,24 +687,28 @@ export default function ProjectsPage() {
                       <div className="inline-actions" style={{ marginTop: "0.5rem" }}>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await updateProjectDecision(selectedProject.project_id, s.decision_id, {
-                              status: "approved",
-                            });
-                            await reloadSelectedContinuity(selectedProject.project_id);
-                          }}
+                          onClick={() =>
+                            void handleUpdateDecision(
+                              selectedProject.project_id,
+                              s.decision_id,
+                              "approved",
+                              "Approve",
+                            )
+                          }
                         >
                           Approve
                         </button>
                         <button
                           type="button"
                           className="secondary-button"
-                          onClick={async () => {
-                            await updateProjectDecision(selectedProject.project_id, s.decision_id, {
-                              status: "forgotten",
-                            });
-                            await reloadSelectedContinuity(selectedProject.project_id);
-                          }}
+                          onClick={() =>
+                            void handleUpdateDecision(
+                              selectedProject.project_id,
+                              s.decision_id,
+                              "forgotten",
+                              "Dismiss",
+                            )
+                          }
                         >
                           Dismiss
                         </button>
@@ -601,13 +746,14 @@ export default function ProjectsPage() {
                           <button
                             type="button"
                             className="secondary-button"
-                            onClick={async () => {
-                              const restored = await restoreProjectAcceptedVersion(
+                            onClick={() =>
+                              void handleRestoreVersion(
                                 selectedProject.project_id,
-                                ver.version_id,
-                              );
-                              setRestoreResult(restored);
-                            }}
+                                ver,
+                                summary.dataReversible,
+                                summary.dataLabel,
+                              )
+                            }
                           >
                             Restore into New Workspace
                           </button>

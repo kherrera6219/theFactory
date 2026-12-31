@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
 import { Panel } from "../../components/panel";
@@ -21,17 +21,45 @@ type ProposalFilterState =
   | "dismissed"
   | "all";
 
+function defaultSpendCap(estimatedCost: number): string {
+  const safeEst = Number.isFinite(estimatedCost) && estimatedCost > 0 ? estimatedCost : 0.5;
+  return Math.max(0.25, safeEst * 1.5).toFixed(2);
+}
+
 export function DecisionInboxPanel({
   onPendingCountChange,
 }: {
   onPendingCountChange?: (count: number) => void;
 }) {
   const { tn } = useNightshiftI18n();
+  const baseId = useId();
   const [filterState, setFilterState] = useState<ProposalFilterState>("pending_cto");
   const [inbox, setInbox] = useState<NightShiftInboxResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [spendCapInput, setSpendCapInput] = useState("");
+  const [operatorNote, setOperatorNote] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const capInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!confirmingId) return;
+    capInputRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setConfirmingId(null);
+        setSpendCapInput("");
+        setOperatorNote("");
+        setConfirmError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmingId]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,14 +81,42 @@ export function DecisionInboxPanel({
     void load();
   }, [load]);
 
-  async function approveProposal(proposal: NightShiftProposal) {
+  function openApproveConfirm(proposal: NightShiftProposal) {
+    setConfirmingId(proposal.proposal_id);
+    setSpendCapInput(defaultSpendCap(proposal.estimated_fix_cost_usd));
+    setOperatorNote("");
+    setConfirmError(null);
+  }
+
+  function closeApproveConfirm() {
+    setConfirmingId(null);
+    setSpendCapInput("");
+    setOperatorNote("");
+    setConfirmError(null);
+  }
+
+  async function confirmApproveProposal(proposal: NightShiftProposal) {
+    const parsedCap = Number(spendCapInput.trim());
+    if (!Number.isFinite(parsedCap) || parsedCap < 0.05 || parsedCap > 250) {
+      setConfirmError("Spend cap must be a valid USD amount between $0.05 and $250.00.");
+      return;
+    }
+
     setBusyId(proposal.proposal_id);
     setError(null);
+    setConfirmError(null);
+    const body: { spend_cap_usd: number; operator_note?: string } = {
+      spend_cap_usd: Number(parsedCap.toFixed(2)),
+    };
+    if (operatorNote.trim()) {
+      body.operator_note = operatorNote.trim();
+    }
     try {
       await fetchJson(
         missionApiUrl(`/v1/nightshift/proposals/${encodeURIComponent(proposal.proposal_id)}/approve`),
-        { method: "POST", body: JSON.stringify({ decided_by: "cto-operator" }) },
+        { method: "POST", body: JSON.stringify(body) },
       );
+      closeApproveConfirm();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to approve proposal.");
@@ -75,8 +131,11 @@ export function DecisionInboxPanel({
     try {
       await fetchJson(
         missionApiUrl(`/v1/nightshift/proposals/${encodeURIComponent(proposalId)}/dismiss`),
-        { method: "POST", body: JSON.stringify({ action, decided_by: "cto-operator" }) },
+        { method: "POST", body: JSON.stringify({ action }) },
       );
+      if (confirmingId === proposalId) {
+        closeApproveConfirm();
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update proposal.");
@@ -138,6 +197,10 @@ export function DecisionInboxPanel({
       <ul className="card-list">
         {(inbox?.proposals ?? []).map((proposal) => {
           const isBusy = busyId === proposal.proposal_id;
+          const isConfirming = confirmingId === proposal.proposal_id;
+          const capInputId = `${baseId}-cap-${proposal.proposal_id}`;
+          const noteInputId = `${baseId}-note-${proposal.proposal_id}`;
+          const dialogTitleId = `${baseId}-confirm-title-${proposal.proposal_id}`;
           return (
             <li key={proposal.proposal_id} className={`info-card alert-${proposal.severity}`}>
               <div className="panel-title-row">
@@ -188,34 +251,100 @@ export function DecisionInboxPanel({
                 </details>
               )}
               {proposal.state === "pending_cto" && (
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={isBusy}
-                    onClick={() => void approveProposal(proposal)}
+                isConfirming ? (
+                  <form
+                    className="nightshift-approve-dialog"
+                    role="dialog"
+                    aria-modal="false"
+                    aria-labelledby={dialogTitleId}
+                    noValidate
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void confirmApproveProposal(proposal);
+                    }}
                   >
-                    {isBusy
-                      ? tn("inbox.approving")
-                      : tn("inbox.approve", { cost: proposal.estimated_fix_cost_usd.toFixed(2) })}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={isBusy}
-                    onClick={() => void dismissProposal(proposal.proposal_id, "snoozed")}
-                  >
-                    {tn("inbox.snooze")}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-button"
-                    disabled={isBusy}
-                    onClick={() => void dismissProposal(proposal.proposal_id, "dismissed")}
-                  >
-                    {tn("inbox.dismiss")}
-                  </button>
-                </div>
+                    <strong id={dialogTitleId}>
+                      Confirm Billable Fix Mission (Est. ${proposal.estimated_fix_cost_usd.toFixed(2)})
+                    </strong>
+                    <label className="nightshift-field" htmlFor={capInputId}>
+                      <span>Spend Cap (USD)</span>
+                      <input
+                        ref={capInputRef}
+                        id={capInputId}
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        max="250"
+                        value={spendCapInput}
+                        disabled={isBusy}
+                        onChange={(e) => setSpendCapInput(e.target.value)}
+                      />
+                    </label>
+                    <label className="nightshift-field" htmlFor={noteInputId}>
+                      <span>Operator Note (optional)</span>
+                      <textarea
+                        id={noteInputId}
+                        rows={2}
+                        maxLength={1000}
+                        value={operatorNote}
+                        disabled={isBusy}
+                        onChange={(e) => setOperatorNote(e.target.value)}
+                        placeholder="Optional guidance for the fix mission…"
+                      />
+                    </label>
+                    {confirmError && (
+                      <p role="alert" className="muted">
+                        {confirmError}
+                      </p>
+                    )}
+                    <div className="inline-actions">
+                      <button
+                        type="submit"
+                        className="primary-button"
+                        disabled={isBusy}
+                      >
+                        {isBusy ? tn("inbox.approving") : "Confirm & Launch Fix Mission"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={isBusy}
+                        onClick={closeApproveConfirm}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={isBusy}
+                      onClick={() => openApproveConfirm(proposal)}
+                    >
+                      {isBusy
+                        ? tn("inbox.approving")
+                        : tn("inbox.approve", { cost: proposal.estimated_fix_cost_usd.toFixed(2) })}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={isBusy}
+                      onClick={() => void dismissProposal(proposal.proposal_id, "snoozed")}
+                    >
+                      {tn("inbox.snooze")}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      disabled={isBusy}
+                      onClick={() => void dismissProposal(proposal.proposal_id, "dismissed")}
+                    >
+                      {tn("inbox.dismiss")}
+                    </button>
+                  </div>
+                )
               )}
             </li>
           );

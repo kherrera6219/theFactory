@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { StatusBadge, SystemMessage } from "../../../components/status";
-import { fetchJson, missionApiUrl } from "../../../lib/api-client";
+import { ApiError, fetchJson, missionApiUrl } from "../../../lib/api-client";
 import { useEpicsReviewI18n } from "../../../lib/i18n-slices/epics-review";
 
 type EpicComponentRecord = {
@@ -40,11 +40,20 @@ type EpicRecord = {
   components?: EpicComponentRecord[];
 };
 
+function isEpicsDisabledError(err: unknown): boolean {
+  if (err instanceof ApiError && err.statusCode === 409) {
+    return err.message.includes("MULTI_DEPARTMENT_EPICS_ENABLED") ||
+      err.message.toLowerCase().includes("disabled");
+  }
+  return err instanceof Error && err.message.includes("MULTI_DEPARTMENT_EPICS_ENABLED");
+}
+
 export function ProjectEpicsTab({ projectId }: { projectId: string }) {
   const { tr } = useEpicsReviewI18n();
   const formId = useId();
   const [epics, setEpics] = useState<EpicRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [featureDisabled, setFeatureDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
@@ -57,12 +66,16 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
     if (!projectId) return;
     setLoading(true);
     setError(null);
+    setFeatureDisabled(false);
     try {
       const rows = await fetchJson<EpicRecord[]>(
         missionApiUrl(`/v1/projects/${encodeURIComponent(projectId)}/epics`),
       );
       setEpics(Array.isArray(rows) ? rows : []);
     } catch (err) {
+      if (isEpicsDisabledError(err)) {
+        setFeatureDisabled(true);
+      }
       setError(err instanceof Error ? err.message : "Unable to load project epics.");
     } finally {
       setLoading(false);
@@ -75,7 +88,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
 
   const handleCreateEpic = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !prompt.trim()) return;
+    if (featureDisabled || !title.trim() || !prompt.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -114,6 +127,9 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       setPrompt("");
       await loadEpics();
     } catch (err) {
+      if (isEpicsDisabledError(err)) {
+        setFeatureDisabled(true);
+      }
       setError(err instanceof Error ? err.message : "Failed to create full-stack epic.");
     } finally {
       setSubmitting(false);
@@ -121,6 +137,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
   };
 
   const handleApproveRfc = async (epicId: string) => {
+    if (featureDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -133,11 +150,18 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approved_by: "operator", spawn_children: true }),
+          body: JSON.stringify({
+            approved_by: "operator",
+            spawn_children: true,
+            start_lifecycle: true,
+          }),
         },
       );
       await loadEpics();
     } catch (err) {
+      if (isEpicsDisabledError(err)) {
+        setFeatureDisabled(true);
+      }
       setError(err instanceof Error ? err.message : "Failed to approve RFC.");
     } finally {
       setSubmitting(false);
@@ -149,6 +173,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
     viewId: string,
     decision: "approved" | "rejected",
   ) => {
+    if (featureDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -161,11 +186,19 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ view_id: viewId, decision }),
+          body: JSON.stringify({
+            view_id: viewId,
+            decision,
+            spawn_children: true,
+            start_lifecycle: true,
+          }),
         },
       );
       await loadEpics();
     } catch (err) {
+      if (isEpicsDisabledError(err)) {
+        setFeatureDisabled(true);
+      }
       setError(err instanceof Error ? err.message : "Failed to review prototype view.");
     } finally {
       setSubmitting(false);
@@ -173,6 +206,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
   };
 
   const handleVerifyIntegration = async (epicId: string) => {
+    if (featureDisabled) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -186,6 +220,9 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       );
       await loadEpics();
     } catch (err) {
+      if (isEpicsDisabledError(err)) {
+        setFeatureDisabled(true);
+      }
       setError(err instanceof Error ? err.message : "Integration verification failed.");
     } finally {
       setSubmitting(false);
@@ -198,6 +235,16 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       aria-label={tr("epics.tabTitle")}
       data-testid="project-epics-tab"
     >
+      {featureDisabled && (
+        <SystemMessage tone="warning" title="Multi-Department Epics disabled">
+          <p>
+            {error ? `${error} ` : ""}Set{" "}
+            <code>MULTI_DEPARTMENT_EPICS_ENABLED=true</code> on the orchestrator
+            service to create and run contract-locked epics.
+          </p>
+        </SystemMessage>
+      )}
+
       <form className="project-epic-card" onSubmit={(e) => void handleCreateEpic(e)}>
         <h2 style={{ margin: 0, fontSize: "1.05rem" }}>{tr("epics.createTitle")}</h2>
         <div className="cto-comment-controls">
@@ -207,6 +254,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
           <input
             id={`${formId}-title`}
             type="text"
+            disabled={featureDisabled || submitting}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Epic title (e.g. Inventory Portal)"
@@ -216,6 +264,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
           </label>
           <select
             id={`${formId}-lang`}
+            disabled={featureDisabled || submitting}
             value={backendLang}
             onChange={(e) => setBackendLang(e.target.value)}
           >
@@ -228,6 +277,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
             <input
               id={`${formId}-proto`}
               type="checkbox"
+              disabled={featureDisabled || submitting}
               checked={enablePrototype}
               onChange={(e) => setEnablePrototype(e.target.checked)}
             />{" "}
@@ -240,6 +290,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
         <textarea
           id={`${formId}-prompt`}
           className="cto-comment-textarea"
+          disabled={featureDisabled || submitting}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder="Describe API endpoints, SQL tables, and UI workflows..."
@@ -249,20 +300,31 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
           <button
             type="submit"
             className="primary-button compact-btn"
-            disabled={submitting || title.trim().length < 2 || prompt.trim().length < 3}
+            disabled={
+              featureDisabled ||
+              submitting ||
+              title.trim().length < 2 ||
+              prompt.trim().length < 3
+            }
           >
             {tr("epics.draftRfc")}
           </button>
         </div>
       </form>
 
-      {error && (
+      {error && !featureDisabled && (
         <SystemMessage tone="critical" title="Epic operation error">
           <p>{error}</p>
         </SystemMessage>
       )}
 
-      {!loading && epics.length === 0 ? (
+      {loading && (
+        <p className="muted" role="status">
+          Loading epics…
+        </p>
+      )}
+
+      {!loading && epics.length === 0 && !featureDisabled ? (
         <p className="muted">{tr("epics.empty")}</p>
       ) : (
         epics.map((epic) => {
@@ -319,7 +381,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                       <button
                         type="button"
                         className="secondary-button compact-btn--xs"
-                        disabled={submitting}
+                        disabled={submitting || featureDisabled}
                         onClick={() => void handlePrototypeDecision(epic.epic_id, v.view_id, "approved")}
                       >
                         Approve View
@@ -334,7 +396,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                   <button
                     type="button"
                     className="primary-button compact-btn"
-                    disabled={submitting}
+                    disabled={submitting || featureDisabled}
                     onClick={() => void handleApproveRfc(epic.epic_id)}
                   >
                     {tr("epics.approveRfc")}
@@ -344,7 +406,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                   <button
                     type="button"
                     className="secondary-button compact-btn"
-                    disabled={submitting}
+                    disabled={submitting || featureDisabled}
                     onClick={() => void handleVerifyIntegration(epic.epic_id)}
                   >
                     {tr("epics.verifyE2e")}

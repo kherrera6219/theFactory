@@ -1,10 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { SystemMessage } from "../../../../components/status";
 import { useSprintTranslation } from "../../../../lib/i18n-slices/sprints";
 import type { MissionRecord } from "../../../../lib/types";
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
 interface PushLocalBranchModalProps {
   missionId: string;
@@ -41,6 +50,9 @@ export function PushLocalBranchModal({
   const [pushing, setPushing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<PushBranchResult | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const branchInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setBranchName(defaultFactoryBranch(missionId));
@@ -50,13 +62,50 @@ export function PushLocalBranchModal({
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    branchInputRef.current?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const container = dialogRef.current;
+      if (!container) {
+        return;
+      }
+      const focusables = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => !el.hasAttribute("hidden"));
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !container.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !container.contains(active))) {
+        event.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      const target = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (target && target.isConnected) {
+        target.focus();
+      }
+    };
   }, [open, onClose]);
 
   if (!open) {
@@ -120,7 +169,7 @@ export function PushLocalBranchModal({
       aria-modal="true"
       aria-labelledby="push-local-branch-title"
     >
-      <div className="sprint-modal-card">
+      <div ref={dialogRef} className="sprint-modal-card">
         <h2 id="push-local-branch-title">{ts("pushBranch.modalTitle")}</h2>
         <p className="muted">{ts("pushBranch.modalDesc")}</p>
 
@@ -129,6 +178,7 @@ export function PushLocalBranchModal({
             {ts("pushBranch.branchInputLabel")}
           </label>
           <input
+            ref={branchInputRef}
             id="push-factory-branch-input"
             type="text"
             value={branchName}

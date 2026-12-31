@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { SystemMessage } from "../../../components/status";
 import { useSprintTranslation } from "../../../lib/i18n-slices/sprints";
+import { SUPPORTED_TARGET_LANGUAGES } from "../../../lib/language";
 
 interface SprintPlannerModalProps {
   projectId: string;
@@ -12,21 +13,14 @@ interface SprintPlannerModalProps {
   onCreated: (sprintId: string) => void;
 }
 
-const SPECIALIST_LANGUAGES = [
-  "python",
-  "typescript",
-  "javascript",
-  "go",
-  "rust",
-  "java",
-  "csharp",
-  "cpp",
-  "ruby",
-  "php",
-  "kotlin",
-  "scala",
-  "zig",
-] as const;
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
 export function SprintPlannerModal({
   projectId,
@@ -37,20 +31,63 @@ export function SprintPlannerModal({
   const { ts } = useSprintTranslation();
   const [title, setTitle] = useState("");
   const [epicPrompt, setEpicPrompt] = useState("");
-  const [defaultLanguage, setDefaultLanguage] = useState("python");
+  const [defaultLanguage, setDefaultLanguage] = useState<string>(
+    SUPPORTED_TARGET_LANGUAGES[0] ?? "python",
+  );
   const [budgetCap, setBudgetCap] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const dialogCardRef = useRef<HTMLDivElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    titleInputRef.current?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const container = dialogCardRef.current;
+      if (!container) {
+        return;
+      }
+      const focusable = Array.from(
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !container.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus();
+    };
   }, [open, onClose]);
 
   if (!open) {
@@ -111,11 +148,12 @@ export function SprintPlannerModal({
       aria-modal="true"
       aria-labelledby="sprint-planner-modal-title"
     >
-      <div className="sprint-modal-card">
+      <div className="sprint-modal-card" ref={dialogCardRef}>
         <h2 id="sprint-planner-modal-title">{ts("sprint.plannerTitle")}</h2>
         <form className="sprint-form-stack" onSubmit={(e) => void handleSubmit(e)}>
           <label htmlFor="sprint-title-input">{ts("sprint.titleLabel")}</label>
           <input
+            ref={titleInputRef}
             id="sprint-title-input"
             type="text"
             value={title}
@@ -129,7 +167,7 @@ export function SprintPlannerModal({
             value={defaultLanguage}
             onChange={(e) => setDefaultLanguage(e.target.value)}
           >
-            {SPECIALIST_LANGUAGES.map((lang) => (
+            {SUPPORTED_TARGET_LANGUAGES.map((lang) => (
               <option key={lang} value={lang}>
                 {lang}
               </option>

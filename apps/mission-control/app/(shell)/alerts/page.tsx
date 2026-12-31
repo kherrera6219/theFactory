@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { OperatorAuthErrorAction } from "../../components/operator-auth-error-action";
 import { PageHeader } from "../../components/page-header";
@@ -14,6 +15,16 @@ import { shortMissionId } from "../../lib/mission-status";
 import { operatorRecoveryMessage } from "../../lib/operator-auth-error";
 import type { AlertRecord, OperationsAlertRecord } from "../../lib/types";
 import { DecisionInboxPanel } from "./DecisionInboxPanel";
+import { NightShiftConsolePane } from "./NightShiftConsolePane";
+
+type AlertsTab = "incidents" | "decision-inbox" | "nightshift";
+
+function parseAlertsTab(raw: string | null): AlertsTab {
+  if (raw === "decision-inbox" || raw === "nightshift") {
+    return raw;
+  }
+  return "incidents";
+}
 
 function mapAlertRecord(record: OperationsAlertRecord): AlertRecord {
   return {
@@ -38,9 +49,13 @@ function nextAlertState(current: AlertRecord["state"]): AlertRecord["state"] {
   return "resolved";
 }
 
-export default function AlertsPage() {
+function AlertsPageContent() {
   const { tn } = useNightshiftI18n();
-  const [activeTab, setActiveTab] = useState<"incidents" | "decision-inbox">("incidents");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeTab = parseAlertsTab(searchParams.get("tab"));
+
   const [pendingDecisionsCount, setPendingDecisionsCount] = useState<number>(0);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,6 +63,17 @@ export default function AlertsPage() {
   const [severityFilter, setSeverityFilter] = useState<"all" | AlertRecord["severity"]>("all");
   const [pendingAlertId, setPendingAlertId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  function selectTab(nextTab: AlertsTab) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (nextTab === "incidents") {
+      params.delete("tab");
+    } else {
+      params.set("tab", nextTab);
+    }
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -129,7 +155,7 @@ export default function AlertsPage() {
               role="tab"
               aria-selected={activeTab === "incidents"}
               className={activeTab === "incidents" ? "active" : ""}
-              onClick={() => setActiveTab("incidents")}
+              onClick={() => selectTab("incidents")}
             >
               {tn("alerts.tabIncidents")}
             </button>
@@ -138,9 +164,18 @@ export default function AlertsPage() {
               role="tab"
               aria-selected={activeTab === "decision-inbox"}
               className={activeTab === "decision-inbox" ? "active" : ""}
-              onClick={() => setActiveTab("decision-inbox")}
+              onClick={() => selectTab("decision-inbox")}
             >
               {tn("alerts.tabDecisionInbox", { count: pendingDecisionsCount })}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "nightshift"}
+              className={activeTab === "nightshift" ? "active" : ""}
+              onClick={() => selectTab("nightshift")}
+            >
+              Night Shift Console
             </button>
           </div>
         }
@@ -148,110 +183,120 @@ export default function AlertsPage() {
 
       {activeTab === "decision-inbox" ? (
         <DecisionInboxPanel onPendingCountChange={setPendingDecisionsCount} />
+      ) : activeTab === "nightshift" ? (
+        <NightShiftConsolePane />
       ) : (
         <>
           <Panel title="Alert Summary">
-        {loading && <p className="muted">Collecting live alert signals...</p>}
-        {error && (
-          <SystemMessage
-            tone="critical"
-            title="Alert signals are unavailable"
-            action={
-              <Link href="/settings" className="secondary-button shell-link-button">
-                Configure Runtime
-              </Link>
-            }
-          >
-            {error} Incident data will appear when the operations API is reachable.
-          </SystemMessage>
-        )}
-        {!loading && !error && <p className="muted">Open alerts: {openCount}</p>}
-      </Panel>
+            {loading && <p className="muted">Collecting live alert signals...</p>}
+            {error && (
+              <SystemMessage
+                tone="critical"
+                title="Alert signals are unavailable"
+                action={
+                  <Link href="/settings" className="secondary-button shell-link-button">
+                    Configure Runtime
+                  </Link>
+                }
+              >
+                {error} Incident data will appear when the operations API is reachable.
+              </SystemMessage>
+            )}
+            {!loading && !error && <p className="muted">Open alerts: {openCount}</p>}
+          </Panel>
 
-      <Panel title="Active and Recent Alerts">
-        <div className="filter-tabs" aria-label="Alert severity filters">
-          {(["all", "critical", "high", "medium", "low"] as const).map((severity) => (
-            <button
-              key={severity}
-              type="button"
-              className={severityFilter === severity ? "active" : ""}
-              onClick={() => setSeverityFilter(severity)}
-            >
-              {severity === "all" ? "All" : severity}
-            </button>
-          ))}
-        </div>
-        {actionError && (
-          <SystemMessage tone="critical" title="Unable to update alert">
-            {actionError}
-            <OperatorAuthErrorAction error={actionError} />
-          </SystemMessage>
-        )}
-        {!loading && !error && alerts.length === 0 && (
-          <EmptyState title="No active alerts" compact>
-            Alert history and remediation recommendations will appear here when the operations service reports incidents.
-          </EmptyState>
-        )}
-        {!loading && !error && alerts.length > 0 && visibleAlerts.length === 0 && (
-          <EmptyState title="No alerts match this severity" compact>
-            Select another severity filter to review the current alert queue.
-          </EmptyState>
-        )}
-        <ul className="card-list">
-          {visibleAlerts.map((alert) => (
-            <li key={alert.id} className={`info-card alert-${alert.severity}`}>
-              <div className="panel-title-row">
-                <h3>{alert.title}</h3>
-                <StatusBadge tone={alert.state === "resolved" ? "healthy" : alert.state === "acknowledged" ? "warning" : "critical"}>
-                  {alert.state}
-                </StatusBadge>
-              </div>
-              <p>{alert.recommendation}</p>
-              {alert.missionIds && alert.missionIds.length > 0 ? (
-                <ul className="alert-mission-links" aria-label="Affected missions">
-                  {alert.missionIds.map((missionId) => (
-                    <li key={missionId}>
-                      <Link href={`/missions/detail?id=${encodeURIComponent(missionId)}`} className="mono-id">
-                        {shortMissionId(missionId)}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              <dl className="card-meta">
-                <div>
-                  <dt>Severity</dt>
-                  <dd>{alert.severity}</dd>
-                </div>
-                <div>
-                  <dt>Source</dt>
-                  <dd>{alert.source}</dd>
-                </div>
-                <div>
-                  <dt>{alert.missionIds ? "Blocked since" : "Observed"}</dt>
-                  <dd>{formatDateTime(alert.createdAt)}</dd>
-                </div>
-              </dl>
-              {alert.state !== "resolved" && (
+          <Panel title="Active and Recent Alerts">
+            <div className="filter-tabs" aria-label="Alert severity filters">
+              {(["all", "critical", "high", "medium", "low"] as const).map((severity) => (
                 <button
+                  key={severity}
                   type="button"
-                  className="secondary-button"
-                  disabled={pendingAlertId === alert.id}
-                  onClick={() => void advanceAlert(alert.id)}
+                  className={severityFilter === severity ? "active" : ""}
+                  onClick={() => setSeverityFilter(severity)}
                 >
-                  {pendingAlertId === alert.id
-                    ? "Saving..."
-                    : alert.state === "open"
-                      ? "Acknowledge"
-                      : "Mark Resolved"}
+                  {severity === "all" ? "All" : severity}
                 </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </Panel>
+              ))}
+            </div>
+            {actionError && (
+              <SystemMessage tone="critical" title="Unable to update alert">
+                {actionError}
+                <OperatorAuthErrorAction error={actionError} />
+              </SystemMessage>
+            )}
+            {!loading && !error && alerts.length === 0 && (
+              <EmptyState title="No active alerts" compact>
+                Alert history and remediation recommendations will appear here when the operations service reports incidents.
+              </EmptyState>
+            )}
+            {!loading && !error && alerts.length > 0 && visibleAlerts.length === 0 && (
+              <EmptyState title="No alerts match this severity" compact>
+                Select another severity filter to review the current alert queue.
+              </EmptyState>
+            )}
+            <ul className="card-list">
+              {visibleAlerts.map((alert) => (
+                <li key={alert.id} className={`info-card alert-${alert.severity}`}>
+                  <div className="panel-title-row">
+                    <h3>{alert.title}</h3>
+                    <StatusBadge tone={alert.state === "resolved" ? "healthy" : alert.state === "acknowledged" ? "warning" : "critical"}>
+                      {alert.state}
+                    </StatusBadge>
+                  </div>
+                  <p>{alert.recommendation}</p>
+                  {alert.missionIds && alert.missionIds.length > 0 ? (
+                    <ul className="alert-mission-links" aria-label="Affected missions">
+                      {alert.missionIds.map((missionId) => (
+                        <li key={missionId}>
+                          <Link href={`/missions/detail?id=${encodeURIComponent(missionId)}`} className="mono-id">
+                            {shortMissionId(missionId)}
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  <dl className="card-meta">
+                    <div>
+                      <dt>Severity</dt>
+                      <dd>{alert.severity}</dd>
+                    </div>
+                    <div>
+                      <dt>Source</dt>
+                      <dd>{alert.source}</dd>
+                    </div>
+                    <div>
+                      <dt>{alert.missionIds ? "Blocked since" : "Observed"}</dt>
+                      <dd>{formatDateTime(alert.createdAt)}</dd>
+                    </div>
+                  </dl>
+                  {alert.state !== "resolved" && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={pendingAlertId === alert.id}
+                      onClick={() => void advanceAlert(alert.id)}
+                    >
+                      {pendingAlertId === alert.id
+                        ? "Saving..."
+                        : alert.state === "open"
+                          ? "Acknowledge"
+                          : "Mark Resolved"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Panel>
         </>
       )}
     </div>
+  );
+}
+
+export default function AlertsPage() {
+  return (
+    <Suspense fallback={<div className="page shell-page"><p className="muted">Loading alerts…</p></div>}>
+      <AlertsPageContent />
+    </Suspense>
   );
 }

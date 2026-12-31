@@ -37,6 +37,7 @@ const STREAM_REFRESH_DEBOUNCE_MS = 500;
 const SSE_RETRY_BASE_DELAY_MS = 2_000;
 const SSE_RETRY_MAX_DELAY_MS = 30_000;
 const SSE_MAX_RETRIES = 3;
+const SSE_RECOVERY_PROBE_INTERVAL_MS = 60_000;
 
 export function computeSseRetryDelayMs(attempt: number, randomValue = Math.random()): number {
   const safeAttempt = Math.max(1, Math.floor(attempt));
@@ -226,6 +227,7 @@ export function useMissionDetailStream(missionId: string) {
     let activeEventSource: EventSource | null = null;
     let closeFallback: (() => void) | null = null;
     let retryTimeoutId: number | null = null;
+    let recoveryProbeTimeoutId: number | null = null;
     let retryCount = 0;
 
     const clearRetryTimer = () => {
@@ -233,6 +235,23 @@ export function useMissionDetailStream(missionId: string) {
         window.clearTimeout(retryTimeoutId);
         retryTimeoutId = null;
       }
+      if (recoveryProbeTimeoutId !== null) {
+        window.clearTimeout(recoveryProbeTimeoutId);
+        recoveryProbeTimeoutId = null;
+      }
+    };
+
+    const scheduleRecoveryProbe = () => {
+      if (cancelled || recoveryProbeTimeoutId !== null) return;
+      recoveryProbeTimeoutId = window.setTimeout(() => {
+        recoveryProbeTimeoutId = null;
+        if (cancelled) return;
+        if (document.visibilityState === "hidden") {
+          scheduleRecoveryProbe();
+          return;
+        }
+        connectStream();
+      }, SSE_RECOVERY_PROBE_INTERVAL_MS);
     };
 
     const connectStream = () => {
@@ -267,6 +286,8 @@ export function useMissionDetailStream(missionId: string) {
             retryTimeoutId = null;
             connectStream();
           }, retryDelayMs);
+        } else if (retryCount >= SSE_MAX_RETRIES) {
+          scheduleRecoveryProbe();
         }
       };
 
