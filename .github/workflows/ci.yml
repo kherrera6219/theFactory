@@ -309,12 +309,18 @@ jobs:
             --module-threshold services/api-gateway/api_gateway/token_revocation.py=80 \
             --module-threshold services/api-gateway/api_gateway/versioning.py=80
 
+      - name: Export agent model inventory
+        run: |
+          python scripts/export_agent_model_inventory.py \
+            --output-file reports/agent-model-inventory.json
+
       - name: Upload Test Artifacts
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: test-artifacts-py${{ matrix.python-version }}
           path: |
             reports/junit.xml
+            reports/agent-model-inventory.json
             coverage.xml
           if-no-files-found: error
 
@@ -788,10 +794,10 @@ jobs:
             --certificate-identity-regexp "${COSIGN_IDENTITY_RE}" \
             reports/input-artifacts/sbom/sbom.spdx.json > reports/cosign/sbom.verify.txt
 
-      - name: Export agent model inventory
+      - name: Restore agent model inventory from test artifacts
         run: |
-          python scripts/export_agent_model_inventory.py \
-            --output-file reports/agent-model-inventory.json
+          cp reports/input-artifacts/test-artifacts-py3.11/reports/agent-model-inventory.json reports/agent-model-inventory.json
+          test -s reports/agent-model-inventory.json
 
       - name: Summarize qualification evidence
         continue-on-error: ${{ github.ref == 'refs/heads/main' }}
