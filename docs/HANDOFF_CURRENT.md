@@ -24,7 +24,7 @@ Audience: Maintainers, operators, and AI coding agents
 The 128 findings from the v3.1.0 review have been worked through on this branch, on top of `v3.1.1`. Read [the report](reviews/findings-2026-12-30.md) for each item's outcome.
 
 - **Not merged or pushed.** `main` has two later commits (`35215954`, `0fe81d3e`) that this branch does not contain.
-- **Checks:** backend 4,105 passed with 9 skipped; Vitest 802 passed; Playwright 53 passed; coverage 93.12% line and 82.02% branch.
+- **Checks:** backend 4,113 passed with 9 skipped; Vitest 802 passed; Playwright 53 passed; coverage 93.13% line and 82.06% branch.
 - **Run Playwright on its own.** Under heavy load, single tests with 5-second waits can fail. Two full runs without other work passed.
 - **Not tested:** the live stack and real model calls. Run a sprint, merge, epic and CTO review on a live stack before turning those flags on.
 - **Open decisions:** whether to ship the Docker Compose plugin in the orchestrator image (epic checks report `compose_unavailable` without it), and whether to write restore scripts for the Neo4j and Milvus exports.

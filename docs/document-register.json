@@ -768,6 +768,14 @@
         "TF-25-003": "1.4.0",
         "TF-05-010": "1.0.0"
       }
+    },
+    {
+      "release": "2026.12.31.2",
+      "application": "3.1.1",
+      "summary": "Correct the handoff test counts",
+      "changes": {
+        "TF-25-002": "1.4.1"
+      }
     }
   ],
   "documents": {
@@ -2549,12 +2557,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "97c701413d7d7b363115b7a2e26dcfd6ae04a0bc8f697ce47f063deef9d3dda5",
+      "sha256": "b6002ed0aaebaa4e88f9b3d856b41e91bd9d47c00a70497d4b26a5b3af40a683",
       "modified": "2026-12-31"
     },
     "TF-25-003": {

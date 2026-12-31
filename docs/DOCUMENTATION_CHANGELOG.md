@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.31.1
+Document version: 2026.12.31.2
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.31.2 · Application 3.1.1
+
+Correct the handoff test counts
+
+- TF-25-002 · 1.4.1 · Current Handoff
 
 ## 2026.12.31.1 · Application 3.1.1
 
