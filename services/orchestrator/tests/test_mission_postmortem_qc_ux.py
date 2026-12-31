@@ -461,3 +461,54 @@ def test_typescript_and_jsx_skip_node_syntax_check_in_artifact_smoke() -> None:
     assert mock_exec.await_count == 1
     assert report["verdict"] == "PASS"
     assert report["artifact_smoke"]["verdict"] == "SKIPPED"
+
+
+def test_static_security_audit_ignores_math_random_in_comments_but_catches_real_and_secrets() -> None:
+    from orchestrator.security_engineering import static_security_crypto_audit
+
+    comment_only = static_security_crypto_audit(
+        {
+            "files": [
+                {
+                    "path": "src/main.ts",
+                    "content": (
+                        "/** Generates a cryptographically strong session identifier without Math.random(). */\n"
+                        "// Never call Math.random() for a token.\n"
+                        "export function createSessionId(): string { return crypto.randomUUID(); }\n"
+                    ),
+                }
+            ]
+        },
+        language="typescript",
+    )
+    assert comment_only["passed"] is True
+    assert comment_only["high_critical_count"] == 0
+
+    real_bug = static_security_crypto_audit(
+        {
+            "files": [
+                {
+                    "path": "src/auth.ts",
+                    "content": "export const token = Math.random().toString(36);\n",
+                }
+            ]
+        },
+        language="typescript",
+    )
+    assert real_bug["passed"] is False
+    assert any(f["rule"] == "CRYPTO-INSECURE-RANDOM" for f in real_bug["findings"])
+
+    fake_live_key = "sk_" + "live_" + "1234567890abcdef1234"
+    secret_in_comment = static_security_crypto_audit(
+        {
+            "files": [
+                {
+                    "path": "src/config.ts",
+                    "content": f"// old key {fake_live_key}\nexport const ok = true;\n",
+                }
+            ]
+        },
+        language="typescript",
+    )
+    assert secret_in_comment["passed"] is False
+    assert any(f["rule"] == "SECRET-HARDCODED-LIVE" for f in secret_in_comment["findings"])
