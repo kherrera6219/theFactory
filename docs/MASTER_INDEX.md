@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.28.3
-Last updated: 2026-12-28
+Document version: 2026.12.30.1
+Last updated: 2026-12-30
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.0** · Documentation **2026.12.28.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.30.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -87,9 +87,9 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-01-001 | [Product Overview](00_PRODUCT_OVERVIEW.md) | 1.0.0 | In Review | Product |
 | TF-01-002 | [What theFactory Is and Is Not](WHAT_THEFACTORY_IS_AND_IS_NOT.md) | 1.0.0 | In Review | Product |
-| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.3 | In Review | Product |
+| TF-01-003 | [Implementation Status](IMPLEMENTATION_STATUS.md) | 1.0.4 | In Review | Product |
 | TF-01-004 | [Accessibility Statement — Mission Control and theFactory](ACCESSIBILITY_STATEMENT.md) | 1.0.0 | Draft | Product |
-| TF-01-005 | [theFactory](../README.md) | 1.3.4 | In Review | Product |
+| TF-01-005 | [theFactory](../README.md) | 1.3.5 | In Review | Product |
 | TF-01-006 | [TF-M01 · Product capabilities](atlas/M01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 02
@@ -98,7 +98,7 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-02-001 | [theFactory Enterprise Setup Guide](setup/README.md) | 1.0.0 | In Review | Platform |
+| TF-02-001 | [theFactory Enterprise Setup Guide](setup/README.md) | 1.0.1 | In Review | Platform |
 | TF-02-002 | [Installation paths and first launch](engineering-drafts/INSTALL.md) | 1.0.0 | Draft | Platform |
 | TF-02-003 | [Step 01 — Prerequisites and Cloning from GitHub](setup/01-prerequisites-and-clone.md) | 1.0.1 | In Review | Platform |
 | TF-02-004 | [Step 02 — Environment Configuration, Secrets and Model Fleet Setup](setup/02-environment-and-secrets.md) | 1.0.0 | In Review | Platform |
@@ -242,7 +242,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-11-003 | [Production Standards References](PRODUCTION_STANDARDS_REFERENCES.md) | 1.0.0 | In Review | Engineering |
 | TF-11-004 | [Diagram Standards](DIAGRAM_STANDARDS.md) | 1.0.0 | In Review | Engineering |
 | TF-11-005 | [Developer onboarding and request trace](engineering-drafts/DEVELOP.md) | 1.0.0 | Draft | Engineering |
-| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.2.3 | In Review | Engineering |
+| TF-11-006 | [AGENTS.md — theFactory / Holy Grail Refinery (HGR)](../AGENTS.md) | 1.2.4 | In Review | Engineering |
 | TF-11-007 | [Code of Conduct](../CODE_OF_CONDUCT.md) | 1.0.0 | In Review | Engineering |
 | TF-11-008 | [Contributing to theFactory](../CONTRIBUTING.md) | 1.1.0 | In Review | Engineering |
 | TF-11-009 | [Definition of Done — theFactory / Holy Grail Refinery](codex/DEFINITION_OF_DONE.md) | 1.0.0 | In Review | Engineering |
@@ -369,7 +369,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-20-001 | [Windows Installer and Desktop App](ELECTRON_INSTALLER.md) | 1.0.1 | In Review | Desktop |
-| TF-20-002 | [Step 06 — Building, Installing and Upgrading the Windows Desktop Application](setup/06-windows-desktop-build-and-install.md) | 1.0.1 | In Review | Desktop |
+| TF-20-002 | [Step 06 — Building, Installing and Upgrading the Windows Desktop Application](setup/06-windows-desktop-build-and-install.md) | 1.0.2 | In Review | Desktop |
 | TF-20-003 | [TF-D33 · Windows desktop](atlas/D33.md) | 1.0.0 | Draft | Engineering |
 | TF-20-004 | [TF-D34 · Startup sequence](atlas/D34.md) | 1.0.0 | Draft | Engineering |
 
@@ -447,7 +447,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-23-001 | [Settings Reference](SETTINGS_REFERENCE.md) | 1.0.0 | In Review | Engineering |
 | TF-23-002 | [Configuration guide for operators](engineering-drafts/CONFIGURATION.md) | 1.0.0 | Draft | Engineering |
-| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.0.4 | Draft | Engineering |
+| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.0.5 | Draft | Engineering |
 
 ## Section 24
 
@@ -470,8 +470,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.3.2 | In Review | Release |
-| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.3.2 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.3.3 | In Review | Release |
+| TF-25-003 | [Changelog](../CHANGELOG.md) | 1.3.3 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 26

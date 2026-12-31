@@ -1,13 +1,13 @@
 # Step 06 — Building, Installing and Upgrading the Windows Desktop Application
 
-Document version: 2026.12.28
-Last updated: 2026-12-28
+Document version: 2026.12.30
+Last updated: 2026-12-30
 Status: Canonical  
 Audience: Windows operators, release engineers, and desktop maintainers
 
 [Document ID TF-20-002](../MASTER_INDEX.md#section-20)
 
-theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 45, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-3.0.0.exe`).
+theFactory ships a native Windows desktop shell (**theFactory Mission Control**) built with Electron 45, a bundled Next.js 16 standalone server, and an NSIS installer (`theFactory-MissionControl-Setup-3.1.1.exe`).
 
 > **Prerequisite:** Install and start **Docker Desktop (WSL 2 Linux containers)** before running the installed desktop application. See [`../ELECTRON_INSTALLER.md`](../ELECTRON_INSTALLER.md) for architecture details and preload sandbox rules.
 
@@ -46,7 +46,7 @@ What this executes:
 
 Verify the artifact:
 ```powershell
-Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.0.0.exe" | Select-Object FullName, Length, LastWriteTime
+Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.1.1.exe" | Select-Object FullName, Length, LastWriteTime
 ```
 
 ---
@@ -54,7 +54,7 @@ Get-Item "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3
 ## 3. Install on Windows (Per-User Default vs. Silent Upgrade)
 
 ### Interactive Install (Recommended for Workstation Users)
-Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.0.0.exe`.
+Double-click `apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.1.1.exe`.
 - Choose **Only for me** for a per-user installation under `%LOCALAPPDATA%\Programs\`. A previous machine-wide installation may influence the proposed selection.
 - Review the prerequisite check page (confirms Docker Desktop + WSL 2).
 - Complete setup and launch **theFactory Mission Control**.
@@ -63,7 +63,7 @@ When initializing a new backend, the wizard requires at least one provider key. 
 
 ### Automated / Silent Per-User Install (PowerShell)
 ```powershell
-$setup = (Resolve-Path -LiteralPath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.0.0.exe").Path
+$setup = (Resolve-Path -LiteralPath "apps\mission-control\dist\installers\theFactory-MissionControl-Setup-3.1.1.exe").Path
 $result = Start-Process -FilePath $setup -ArgumentList "/CURRENTUSER /S" -Wait -PassThru
 if ($result.ExitCode -ne 0) { throw "Installer returned $($result.ExitCode)" }
 ```

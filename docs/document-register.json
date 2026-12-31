@@ -729,6 +729,21 @@
         "TF-25-002": "1.3.2",
         "TF-25-003": "1.3.2"
       }
+    },
+    {
+      "release": "2026.12.30.1",
+      "application": "3.1.1",
+      "summary": "Release v3.1.1: five-phase remediation & hardening (V021), desktop rebuild/reinstall, README/status/setup refresh, and regenerated architecture atlas",
+      "changes": {
+        "TF-01-003": "1.0.4",
+        "TF-01-005": "1.3.5",
+        "TF-02-001": "1.0.1",
+        "TF-11-006": "1.2.4",
+        "TF-20-002": "1.0.2",
+        "TF-23-003": "1.0.5",
+        "TF-25-002": "1.3.3",
+        "TF-25-003": "1.3.3"
+      }
     }
   ],
   "documents": {
@@ -808,13 +823,13 @@
     "TF-01-003": {
       "path": "docs/IMPLEMENTATION_STATUS.md",
       "title": "Implementation Status",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "90724ed889411f451cda960755e05d1c436cbbfc72442caefbd05538eed2967c",
-      "modified": "2026-12-28"
+      "sha256": "efce123c172a3e32adccf90e7c3e31c2b5177aebe35cbfcb68954778a53e7bfd",
+      "modified": "2026-12-30"
     },
     "TF-01-004": {
       "path": "docs/ACCESSIBILITY_STATEMENT.md",
@@ -829,23 +844,24 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.3.4",
+      "version": "1.3.5",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "f6940072bb4dc8401d2b3be8ace2033b2ffd3a8dbe99be187757186fbaa1fd69",
-      "modified": "2026-12-28"
+      "sha256": "5cba88347b91475f29ea0d78229dba76a89809cae83111304d45cd11d8b0ef13",
+      "modified": "2026-12-30"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
       "title": "theFactory Enterprise Setup Guide",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "In Review",
       "owner": "Platform",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "1df97be9f06b2d1ee2c7a2f4d5fcf7cda7d9b9bcf7a43cc049706a649fa00706"
+      "sha256": "f4a7d0641695fa34615472046ec2d8db231a6c832ec491233e76ed7787c7a708",
+      "modified": "2026-12-30"
     },
     "TF-02-002": {
       "path": "docs/engineering-drafts/INSTALL.md",
@@ -1452,13 +1468,13 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.2.3",
+      "version": "1.2.4",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "9b8526ca76f2ba7d0f9ce8347d8d3325ce4a3f04a4442535814d861b335a56f1",
-      "modified": "2026-12-28"
+      "sha256": "ef9eab99a36589a3d143cd5922f2159a3258f751aa01ec770b66a74b83b6811a",
+      "modified": "2026-12-30"
     },
     "TF-11-007": {
       "path": "CODE_OF_CONDUCT.md",
@@ -1875,13 +1891,13 @@
     "TF-20-002": {
       "path": "docs/setup/06-windows-desktop-build-and-install.md",
       "title": "Step 06 — Building, Installing and Upgrading the Windows Desktop Application",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "status": "In Review",
       "owner": "Desktop",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "7dfdf0844ae6165cf83c0bc93358f7d7907187fe34701ce752b76fd000375eb2",
-      "modified": "2026-12-28"
+      "sha256": "8a639489613ff3962ae114c6b88d3ae316ef85a5a0a9164beae863678e3cf08a",
+      "modified": "2026-12-30"
     },
     "TF-21-001": {
       "path": "docs/ERROR_CODES.md",
@@ -2417,13 +2433,13 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "bea158b31af84c9148c46ae3d60076f76ee3cc89cf9fb1c1e2c8a77c4d9f4731",
-      "modified": "2026-12-28"
+      "sha256": "3d0662e4cfa22b45338d18759a6e3621e534f130d19adb1705f7be9147ab7316",
+      "modified": "2026-12-30"
     },
     "TF-24-001": {
       "path": "docs/DESIGN_TRACEABILITY.md",
@@ -2509,24 +2525,24 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "00ecd6e5fa188facd441268a863541eaf1d5d9b9884432f354496eee8e7b3cd5",
-      "modified": "2026-12-28"
+      "sha256": "f4f6063579c11745c9c56ef07b2683e4406b86d728e0a349d97419e7e2b28bfe",
+      "modified": "2026-12-30"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.3.2",
+      "version": "1.3.3",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "18e3f59754849c0127f30e6d88acec1f3f7bc88ba08ddacdc97063cc4500b71c",
-      "modified": "2026-12-28"
+      "sha256": "2944fede0ad8bc1a2c6f92e46f0e43f3227654459af560b772db038d468bfda4",
+      "modified": "2026-12-30"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",

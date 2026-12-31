@@ -1,7 +1,7 @@
 # theFactory Enterprise Setup Guide
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.30
+Last updated: 2026-12-30
 Status: Canonical  
 Audience: Operators, DevOps engineers, application developers, and security reviewers
 
@@ -9,7 +9,7 @@ Audience: Operators, DevOps engineers, application developers, and security revi
 
 Welcome to the official end-to-end setup guide for **theFactory (Holy Grail Refinery)** — starting from the moment you clone or pull the repository from GitHub (`git clone https://github.com/kherrera6219/theFactory.git`).
 
-Choose one deployment. The desktop app can reuse a gateway already serving its configured address. For an independent installation test, use a clean host or confirm the ports are free before launch. This guide tracks the reviewed v2.5.0 source. Clean-machine qualification is recorded separately in the [acceptance worksheet](../engineering-drafts/QUALIFICATION.md).
+Choose one deployment. The desktop app can reuse a gateway already serving its configured address. For an independent installation test, use a clean host or confirm the ports are free before launch. This guide tracks the reviewed v3.1.1 source. Clean-machine qualification is recorded separately in the [acceptance worksheet](../engineering-drafts/QUALIFICATION.md).
 
 ---
 
@@ -18,7 +18,7 @@ Choose one deployment. The desktop app can reuse a gateway already serving its c
 | Track | Topology / Packaging | Agents & Execution | Recommended Use Case | Planning estimates |
 |---|---|---|---|---|
 | **Track A: Docker Condensed Stack** *(Recommended Default)* | `deploy/docker-compose.yaml` (`TOPOLOGY_MODE=condensed`) | 1 shared Pod Worker per paradigm (`Pod A/B/C/D`), synthesized ring heartbeats, full data plane & sandbox runner | Local engineering, live evaluation, CI/staging, single-workstation manufacturing | 16 GB RAM (32 GB recommended), 8 CPU cores, 40 GB disk |
-| **Track B: Windows Desktop App** | Electron 42 + NSIS Installer (`theFactory-MissionControl-Setup-2.5.0.exe`) | Bundled Mission Control + automatic `backend.env` secret generation + tray orchestration over Docker Desktop | End-user / operator workstation on Windows 10/11 | Windows 10/11 x64, 16 GB RAM, Docker Desktop (WSL 2) |
+| **Track B: Windows Desktop App** | Electron 45 + NSIS Installer (`theFactory-MissionControl-Setup-3.1.1.exe`) | Bundled Mission Control + automatic `backend.env` secret generation + tray orchestration over Docker Desktop | End-user / operator workstation on Windows 10/11 | Windows 10/11 x64, 16 GB RAM, Docker Desktop (WSL 2) |
 | **Track C: Full-Dedicated Agent Fleet** | `deploy/docker-compose.yaml` + `deploy/docker-compose.full-dedicated-agents.yaml` (`--profile full-dedicated-agents`) | Dedicated worker overlay plus shared services. Verify the actual service count. | High-isolation enterprise topology validation & scale testing | 32–64 GB RAM, 12+ CPU cores, 60 GB disk |
 | **Track D: Local inference** | Source deployment with an approved local inference endpoint | Review embedding and other outbound paths separately | Environments requiring local model evaluation | Size compute and memory for the chosen model |
 
@@ -37,7 +37,7 @@ Choose one deployment. The desktop app can reuse a gateway already serving its c
 | **03** | [03 — TLS Certificates & Sandbox Images](03-tls-certificates-and-sandbox-images.md) | Generate server TLS certificates for PostgreSQL & Redis and build the 12 sandbox images (`--profile sandbox-images`) | 5–15 min |
 | **04** | [04 — Launch & Verify the Stack](04-launch-and-verify-stack.md) | Start Condensed or Full-Dedicated containers, verify `/readyz`, inspect the 70-role routing configuration (`13/38/7/12`), check topology, and safely stop without losing volumes | 3–8 min |
 | **05** | [05 — First Mission & Operator Workflows](05-first-mission-and-operator-workflows.md) | Configure Mission Control **Settings** & **Vault**, run your first greenfield build, import/port brownfield repos via `/repo`, and handle QC blocker escalation | 5–10 min |
-| **06** | [06 — Windows Desktop App Build & Install](06-windows-desktop-build-and-install.md) | Package `theFactory-MissionControl-Setup-2.5.0.exe`, perform clean per-user NSIS install, inspect `%APPDATA%` layout, and upgrade safely | 5–10 min |
+| **06** | [06 — Windows Desktop App Build & Install](06-windows-desktop-build-and-install.md) | Package `theFactory-MissionControl-Setup-3.1.1.exe`, perform clean per-user NSIS install, inspect `%APPDATA%` layout, and upgrade safely | 5–10 min |
 | **07** | [07 — Verification Gates & Troubleshooting](07-verification-gates-and-troubleshooting.md) | Run enterprise CI/quality checks (`ruff`, `pytest`, `validate_documentation.py`, `export_openapi.py`, Vitest, Playwright) and diagnose common issues | Reference |
 
 ---

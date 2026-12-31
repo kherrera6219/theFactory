@@ -1,13 +1,26 @@
 # Documentation revision history
 
-Document version: 2026.12.28.3
-Last updated: 2026-12-28
+Document version: 2026.12.30.1
+Last updated: 2026-12-30
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.0** · Documentation **2026.12.28.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.30.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.30.1 · Application 3.1.1
+
+Release v3.1.1: five-phase remediation & hardening (V021), desktop rebuild/reinstall, README/status/setup refresh, and regenerated architecture atlas
+
+- TF-01-003 · 1.0.4 · Implementation Status
+- TF-01-005 · 1.3.5 · theFactory
+- TF-02-001 · 1.0.1 · theFactory Enterprise Setup Guide
+- TF-11-006 · 1.2.4 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-20-002 · 1.0.2 · Step 06 — Building, Installing and Upgrading the Windows Desktop Application
+- TF-23-003 · 1.0.5 · Environment variable index
+- TF-25-002 · 1.3.3 · Current Handoff
+- TF-25-003 · 1.3.3 · Changelog
 
 ## 2026.12.28.3 · Application 3.1.0
 

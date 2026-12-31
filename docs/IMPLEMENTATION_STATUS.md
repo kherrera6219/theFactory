@@ -1,7 +1,7 @@
 # Implementation Status
 
-Document version: 2026.12.28
-Last updated: 2026-12-28
+Document version: 2026.12.30
+Last updated: 2026-12-30
 Status: Canonical
 Audience: Operators, developers, maintainers, and auditors
 
@@ -11,7 +11,7 @@ Audience: Operators, developers, maintainers, and auditors
 
 ## Product Status
 
-This snapshot covers theFactory **v3.1.0** in the [backend](../pyproject.toml) and [Mission Control](../apps/mission-control/package.json), adding all 7 additive Local-First Internal Coding Company pillars (migrations `V018`–`V020`) on top of the `v3.0.0` security/enterprise baseline (`321e6db5`). It describes what this checkout implements. Confirm the running image tag, installer build and effective configuration separately. A source version alone establishes neither a public release nor production qualification.
+This snapshot covers theFactory **v3.1.1** (`cafc320e`) in the [backend](../pyproject.toml) and [Mission Control](../apps/mission-control/package.json), layering a five-phase security, data, reliability, UX, and observability hardening pass (`c5e91d53`–`81cea1d3`, migration `V021`) on top of the 7 additive `v3.1.0` Local-First Internal Coding Company pillars (migrations `V018`–`V020`) and the `v3.0.0` security/enterprise baseline (`321e6db5`). It describes what this checkout implements. Confirm the running image tag, installer build and effective configuration separately. A source version alone establishes neither a public release nor production qualification.
 
 | Area | Implemented capability | Boundary to verify |
 |---|---|---|
@@ -49,11 +49,11 @@ To reproduce the distinction, combine the [Tier 1 batch](evidence/tier1_speciali
 
 ### Local regression checks
 
-The [December 21 sweep](BUG_SWEEP_2026-12-21.md) reported 313 frontend unit tests, 25 isolated Chrome journeys and 132 targeted Python tests passing after initial fixes. The **`v3.1.0`** baseline records:
+The [December 21 sweep](BUG_SWEEP_2026-12-21.md) reported 313 frontend unit tests, 25 isolated Chrome journeys and 132 targeted Python tests passing after initial fixes. The **`v3.1.1`** baseline (`81cea1d3` / `cafc320e`) records:
 
-- **Backend pytest & coverage:** **3,823 passed, 9 skipped, 0 failed** at **92.50% line / 81.38% branch / 89.74% mixed** (**8/8** package floors `>= 80%`, **82/82** CI module floors passing), with touched AST mutation target `sandbox_validators.py` at **5/6 = 83.3%**.
-- **Mission Control & E2E:** **730** Vitest tests (**112** files), **49/49** Playwright E2E tests (**18** WCAG 2.1 AA routes + keyboard/RTL/reduced-motion matrix), and Lighthouse CI `>= 95` desktop accessibility/best-practices.
-- **Static analysis, security & alerts:** CI `mypy` clean across **338** source files (`0` errors), `ruff` clean (`C901 <= 10` on prod), Mission Control ESLint/TSC (`0` errors/warnings), `production_review_audit.py` **23/23**, **0** open Dependabot alerts, **0** open Code Scanning alerts, and **0** open security advisories (`GHSA-f4wf-2j4g-3fh3` closed). A temporary narrow `--ignore-vuln CVE-2026-137940` remains in `.github/workflows/security.yml` for unused `pillow 13.0.0` `ImageMath` until `13.1.0` releases.
+- **Backend pytest & coverage:** **3,939 passed, 9 skipped, 0 failed** at **93.13% line / 81.76% branch / 90.48% mixed** (**8/8** package floors `>= 80%`, **115/115** CI module floors passing), with **14** AST mutation targets (`scripts/run_mutation_check.py`).
+- **Mission Control & E2E:** **783** Vitest tests (**129** files, **91.49%** stmts / **80.57%** branch / **92.92%** funcs / **92.93%** lines), **53/53** Playwright E2E tests (including `e2e/v310-coding-company.spec.ts` WCAG 2.1 AA checks + keyboard/RTL/reduced-motion matrix), and Lighthouse CI `>= 95` desktop accessibility/best-practices.
+- **Static analysis, security & alerts:** CI `mypy` clean across **341** source files (`0` errors), `ruff` clean (`C901 <= 10` on prod), Mission Control ESLint/TSC (`0` errors/warnings), `production_review_audit.py` **23/23**. GitHub push reports **6** open Dependabot alerts (`1` high, `3` moderate, `2` low) on `main`. A temporary narrow `--ignore-vuln CVE-2026-137940` remains in `.github/workflows/security.yml` for unused `pillow 13.0.0` `ImageMath` until `13.1.0` releases.
 - **Live Knowledge Lake acceptance (`$0.00`):** `33/33` active packs (`500` playbooks) published and live; `12/12` `knowledge/ingestion-acceptance.json` queries passed (`10` at rank #1, `2` at rank #2), along with `KL-01` offline preview, `KL-02` draft isolation, `KL-11` >200-row legacy keyword fallback (`294` rows, rank #1 hit), and `KL-12` language-neutral Go query.
 
 ## Remaining Release Gaps
@@ -61,7 +61,7 @@ The [December 21 sweep](BUG_SWEEP_2026-12-21.md) reported 313 frontend unit test
 | Decision | Evidence still required |
 |---|---|
 | Can this build ship? | Resolve any remaining CI failures reported on `321e6db5` (`Sandbox Test-Runner Images`, `Verify OpenAPI contract and live fuzz invariants`, `Run Bandit SAST`, and `Release Trust`) under the [quality gates](TESTING_QUALITY_GATES.md), remove the temporary `pillow` CVE ignore once `13.1.0` publishes, and review [release promotion requirements](RELEASE_TRUST_PROMOTION_GATE.md). |
-| Does the packaged desktop work for standard users? | Rebuild and install `theFactory-MissionControl-Setup-3.1.0.exe` per-user into `%LOCALAPPDATA%\Programs\theFactory Mission Control` (no UAC required), then verify `%APPDATA%` vault/TLS mounts, `FACTORY_IMAGE_TAG=v3.1.0`, startup, restart and readiness using the [desktop guide](ELECTRON_INSTALLER.md). |
+| Does the packaged desktop work for standard users? | Rebuild and install `theFactory-MissionControl-Setup-3.1.1.exe` per-user into `%LOCALAPPDATA%\Programs\theFactory Mission Control` (no UAC required), then verify `%APPDATA%` vault/TLS mounts, `FACTORY_IMAGE_TAG=v3.1.1`, startup, restart and readiness using the [desktop guide](ELECTRON_INSTALLER.md). |
 | Is local knowledge available? | Live verification is complete (`33/33` active packs, `12/12` acceptance queries, `KL-01`/`KL-02`/`KL-11`/`KL-12`). Remaining follow-ups: confirm DISA release versions for `P24-10`/`P24-11` and optionally compare matched V2 vs V3 missions in an authorized test environment. |
 | Can a specific project move safely? | Run baseline, preservation and paired comparisons appropriate to the source and target. Record uncovered paths, human approvals, recovery evidence and residual risks. |
 
