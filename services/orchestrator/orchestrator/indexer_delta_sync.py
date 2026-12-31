@@ -33,19 +33,8 @@ from .workspace_indexer import (
 def _rebuild_untouched_unit(
     meta: dict[str, Any],
     chunks_for_path: list[dict[str, Any]],
+    symbols: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    symbols = [
-        {
-            "name": str(c.get("symbol_name") or ""),
-            "kind": str(c.get("unit_kind") or "symbol"),
-            "signature": str(c.get("signature") or ""),
-            "start_line": int(c.get("start_line") or 1),
-            "end_line": int(c.get("end_line") or 1),
-            "calls": list(c.get("calls") or []),
-        }
-        for c in chunks_for_path
-        if c.get("symbol_name")
-    ]
     return {
         "path": str(meta.get("path") or ""),
         "language": str(meta.get("language") or "Text"),
@@ -55,8 +44,19 @@ def _rebuild_untouched_unit(
         "estimated_lines": int(meta.get("estimated_lines") or 0),
         "imports": list(meta.get("imports") or []),
         "symbols": symbols,
+        "calls": list(meta["calls"]),
         "chunks": chunks_for_path,
     }
+
+
+def _prior_symbols_by_path(prior_index: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Group the full index's own symbol records; chunks do not carry paths or calls."""
+    graph = prior_index.get("symbol_graph")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for symbol in (graph.get("symbols") if isinstance(graph, dict) else None) or []:
+        if isinstance(symbol, dict) and symbol.get("path") and symbol.get("name"):
+            grouped.setdefault(str(symbol["path"]), []).append(symbol)
+    return grouped
 
 
 def _group_prior_index(
@@ -134,6 +134,7 @@ def index_workspace_delta(
     all_touched = dirty_paths | deleted_paths
 
     prior_files_map, prior_chunks_by_path, prior_chunks_by_sha = _group_prior_index(existing)
+    prior_symbols_by_path = _prior_symbols_by_path(existing)
     current_entries = {str(e["path"]): e for e in ws.list_files()}
 
     file_records: list[dict[str, Any]] = []
@@ -145,10 +146,17 @@ def index_workspace_delta(
 
     for rel_path in sorted(current_entries):
         entry = current_entries[rel_path]
-        if rel_path not in dirty_paths and rel_path in prior_files_map:
-            prior_meta = prior_files_map[rel_path]
+        prior_meta = prior_files_map.get(rel_path)
+        # An index saved before "calls" was recorded cannot rebuild call edges: parse again.
+        if (
+            rel_path not in dirty_paths
+            and prior_meta is not None
+            and isinstance(prior_meta.get("calls"), list)
+        ):
             prior_chunks = prior_chunks_by_path.get(rel_path, [])
-            unit = _rebuild_untouched_unit(prior_meta, prior_chunks)
+            unit = _rebuild_untouched_unit(
+                prior_meta, prior_chunks, prior_symbols_by_path.get(rel_path, [])
+            )
             file_records.append(unit)
             all_chunks.extend(prior_chunks)
             files_reused += 1
@@ -159,7 +167,7 @@ def index_workspace_delta(
         if content is None:
             continue
         files_reparsed += 1
-        unit = chunk_workspace_file(rel_path, content)
+        unit = chunk_workspace_file(rel_path, content, settings=settings)
         deduped, _fresh, r_cnt, e_cnt = _dedup_unit_chunks(
             rel_path, unit["chunks"], prior_chunks_by_sha, embed_fn
         )
@@ -221,6 +229,7 @@ def index_workspace_delta(
                 "chunk_count": len(r["chunks"]),
                 "symbol_count": len(r["symbols"]),
                 "imports": r["imports"],
+                "calls": r["calls"],
             }
             for r in file_records
         ],

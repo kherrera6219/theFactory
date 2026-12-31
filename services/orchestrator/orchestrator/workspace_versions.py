@@ -74,18 +74,29 @@ def fork_workspace_from_head(
         raise WorkspaceError(
             f"Workspace {source_workspace_id!r} has no files to resume from."
         )
-    forked = cls.create_from_files(
-        files_map,
-        workspace_id=workspace_id,
-        root=root or source_ws.root,
-        display_name=(
-            display_name
-            or source_ws.metadata.get("display_name")
-            or source_workspace_id
-        ),
-        source_ref=f"resume:{source_ws.workspace_id}@{source_head[:12]}",
-        settings=settings,
+    label = str(
+        display_name or source_ws.metadata.get("display_name") or source_workspace_id
     )
+    from .workspace_git_worktree import fork_workspace_with_history, has_bound_history
+
+    if has_bound_history(source_ws):
+        forked = fork_workspace_with_history(
+            cls,
+            source_ws,
+            overlay_files=files_map,
+            workspace_id=workspace_id,
+            root=root or source_ws.root,
+            display_name=label,
+        )
+    else:
+        forked = cls.create_from_files(
+            files_map,
+            workspace_id=workspace_id,
+            root=root or source_ws.root,
+            display_name=label,
+            source_ref=f"resume:{source_ws.workspace_id}@{source_head[:12]}",
+            settings=settings,
+        )
     forked.metadata["forked_from_workspace_id"] = source_ws.workspace_id
     forked.metadata["forked_from_commit"] = source_head
     cls._write_meta_file(forked.workspace_dir, forked.metadata)

@@ -429,7 +429,7 @@ async def push_verified_mission_branch(
         "pushed_at": datetime.now(UTC).isoformat(),
         "review_commands": [
             f"git diff {base_branch}...{target_branch}",
-            f"git switch {target_branch}",
+            f"git switch {base_branch}",
             f"git merge --ff-only {target_branch}",
         ],
     }

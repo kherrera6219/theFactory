@@ -40,7 +40,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DATA_CLASSIFICATION` | C O | `INTERNAL` |
 | `LOCAL_ONLY_LLM_ENFORCED` | C O P | `false` |
 | `MISSION_VAULT_ENCRYPTION_KEY` | E C | Withheld |
-| `DEPENDENCY_PROVISIONER_API_KEY` | C O P | Withheld |
+| `DEPENDENCY_PROVISIONER_API_KEY` | E C O P | Withheld |
 | `DOCKER_PROXY_ALLOW_NETWORKS` | C | `0` |
 | `SANDBOX_RUNNER_API_KEY` | E C O | Withheld |
 | `APPROVAL_HMAC_SECRET` | E C | Withheld |
@@ -211,6 +211,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `POSTMORTEM_PLAYBOOK_DRAFTS_ENABLED` | E O | `true` |
 | `PROJECT_DEEPWIKI_ENABLED` | E O | `true` |
 | `QDRANT_API_KEY` | E C O | Withheld |
+| `QDRANT__SERVICE__API_KEY` | C | — |
 | `QDRANT_COLLECTION` | E C O | See source |
 | `QDRANT_ENABLED` | E C O | `true` |
 | `QDRANT_HOST_BIND` | E C | `127.0.0.1` |
@@ -236,6 +237,7 @@ Sample values come exclusively from the checked-in example. A dash means absent 
 | `DEPABS_EXECUTION_ENABLED` | E C O | `false` |
 | `DEPENDENCY_PROVISIONER_INTERNAL_MIRROR_URL` | E C O | Withheld |
 | `DEPENDENCY_PROVISIONER_URL` | E C O | Withheld |
+| `DEPENDENCY_PROVISIONER_OTEL_TRACING_ENABLED` | C | — |
 | `DEP_CACHE_ROOT` | E C O | Blank |
 | `DEP_CACHE_SHARED_BY_MANIFEST_ENABLED` | E O | `false` |
 | `DOCKER_BIN` | E C O | See source |

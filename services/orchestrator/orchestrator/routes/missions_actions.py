@@ -14,6 +14,12 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from .. import storage
+from ..artifact_content import (
+    ArtifactContentUnavailable,
+    list_artifacts_with_primary_text,
+    load_build_artifact_with_text,
+    select_primary_artifact,
+)
 from ..audit_events import record_audit_event
 from ..auth import AuthContext
 from ..mission_attention import is_completion_blocked
@@ -355,30 +361,6 @@ async def export_mission_github_actions(mission_id: str, request: Request) -> Re
     )
 
 
-def _select_mission_artifact_record(
-    records: list[dict[str, Any]],
-    artifact_type: str | None,
-) -> dict[str, Any] | None:
-    record: dict[str, Any] | None = None
-    if artifact_type:
-        desired_type = artifact_type.strip().lower()
-        record = next(
-            (r for r in records if str(r.get("artifact_type") or "").strip().lower() == desired_type),
-            None,
-        )
-    if record is None and records:
-        record = next(
-            (
-                r
-                for r in records
-                if str(r.get("artifact_type") or "").strip().lower() == "generated_code"
-                and r.get("artifact_text")
-            ),
-            records[0],
-        )
-    return record
-
-
 def _verify_artifact_record(record: dict[str, Any]) -> dict[str, Any]:
     out = dict(record)
     out.setdefault("storage_backend", "postgres")
@@ -483,11 +465,21 @@ async def download_mission_artifact(
         raw_record = await asyncio.to_thread(storage.get_build_artifact, app.state.settings, mission_id, artifact_id)
     else:
         records = await asyncio.to_thread(storage.list_build_artifacts, app.state.settings, mission_id, 50)
-        raw_record = _select_mission_artifact_record(records, artifact_type)
+        raw_record = select_primary_artifact(records, artifact_type)
 
     if raw_record is None:
         raise HTTPException(status_code=404, detail="build artifact not found")
 
+    try:
+        raw_record = await asyncio.to_thread(
+            load_build_artifact_with_text, app.state.settings, mission_id, raw_record
+        )
+    except ArtifactContentUnavailable as exc:
+        LOGGER.warning("artifact text unavailable for mission %s: %s", mission_id, exc)
+        if normalized_format in {"raw", "zip"}:
+            raise HTTPException(
+                status_code=503, detail=f"The artifact cannot be downloaded: {exc}."
+            ) from exc
     record = _verify_artifact_record(raw_record)
     artifact_text = str(record.get("artifact_text") or "")
     if normalized_format == "raw":
@@ -547,7 +539,7 @@ async def export_mission_patch(
     generated_output = dict(gen_raw) if isinstance(gen_raw, dict) else {}
     if not generated_output.get("code"):
         records = await asyncio.to_thread(
-            storage.list_build_artifacts,
+            list_artifacts_with_primary_text,
             app.state.settings,
             mission_id,
             25,
@@ -606,7 +598,7 @@ async def export_mission_sbom(
     generated_output = dict(gen_raw) if isinstance(gen_raw, dict) else {}
     if not generated_output.get("code"):
         records = await asyncio.to_thread(
-            storage.list_build_artifacts,
+            list_artifacts_with_primary_text,
             app.state.settings,
             mission_id,
             25,
@@ -658,7 +650,9 @@ async def get_mission_workspace_tree(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
-    records = await asyncio.to_thread(storage.list_build_artifacts, app.state.settings, mission_id, 25)
+    records = await asyncio.to_thread(
+        list_artifacts_with_primary_text, app.state.settings, mission_id, 25
+    )
     return await asyncio.to_thread(
         build_mission_workspace_tree,
         mission,
@@ -683,7 +677,9 @@ async def get_mission_workspace_file(
     app = request.app
     await _main._ensure_db_ready(app)
     mission = await _main._fetch_existing_mission(app, mission_id)
-    records = await asyncio.to_thread(storage.list_build_artifacts, app.state.settings, mission_id, 25)
+    records = await asyncio.to_thread(
+        list_artifacts_with_primary_text, app.state.settings, mission_id, 25
+    )
     return await asyncio.to_thread(
         read_mission_workspace_file,
         mission,

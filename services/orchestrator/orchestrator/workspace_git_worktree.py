@@ -30,6 +30,7 @@ from .workspace_git import (
     WorkspaceSecurityError,
     _acquire_cross_process_lock_file,
     _enforce_local_import_root,
+    _ensure_contained_path,
     _mission_branch_name,
     _release_cross_process_lock_file,
     _resolve_workspace_dir,
@@ -219,6 +220,13 @@ def ensure_project_bare_hub(
     return hub_dir, resolved_sha
 
 
+def hub_branch_exists(hub_dir: Path, branch_name: str) -> bool:
+    """True when ``refs/heads/<branch_name>`` exists in *hub_dir*."""
+    ref = f"refs/heads/{str(branch_name or '').strip()}"
+    probe = _run_bare_git(hub_dir, ["rev-parse", "--verify", "--quiet", ref], check=False)
+    return bool(probe.returncode == 0)
+
+
 def cache_hub_artifact(
     hub_dir: Path,
     kind: str,
@@ -351,6 +359,90 @@ def remove_worktree_workspace(ws: Any) -> None:
             _run_bare_git(hub_dir, ["worktree", "prune"], check=False)
     if ws_dir.exists():
         _rmtree_force(ws_dir)
+
+
+def discard_worktree_branch(hub_dir: Path, ws_dir: Path, branch_name: str) -> None:
+    """Detach *ws_dir* from *hub_dir* and delete its branch, unless the branch is shared."""
+    with project_repo_hub_lock(hub_dir):
+        _run_bare_git(hub_dir, ["worktree", "remove", "--force", str(ws_dir)], check=False)
+        _run_bare_git(hub_dir, ["worktree", "prune"], check=False)
+        branch = str(branch_name or "").strip()
+        if branch and not branch.startswith("-") and branch.lower() not in _PROTECTED_BRANCH_NAMES:
+            _run_bare_git(hub_dir, ["update-ref", "-d", f"refs/heads/{branch}"], check=False)
+
+
+def has_bound_history(ws: Any) -> bool:
+    """True when *ws* descends from a bound repository, so its commits must be kept."""
+    meta = getattr(ws, "metadata", None) or {}
+    return bool(meta.get("hub_git_dir") or meta.get("bound_history"))
+
+
+def fork_workspace_with_history(
+    cls: type[Any],
+    source_ws: Any,
+    *,
+    overlay_files: dict[str, bytes],
+    workspace_id: str | None,
+    root: Path,
+    display_name: str,
+    at_commit: str | None = None,
+) -> Any:
+    """Fork *source_ws* into its own repository, keeping its commit history.
+
+    A branch pushed from the fork then shares its ancestry with the bound repository, so it
+    can be compared and merged. The fork gets its own ``baseline`` branch rather than a
+    worktree, because a later sync moves ``baseline`` in the shared hub.
+    """
+    ws_id = validate_workspace_id(workspace_id or f"ws-{uuid.uuid4().hex[:12]}")
+    ws_dir = _resolve_workspace_dir(root, ws_id)
+    source_head = str(at_commit or source_ws.current_head())
+    if ws_dir.exists():
+        _rmtree_force(ws_dir)
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    _run_git(ws_dir, ["init"])
+    _run_git(ws_dir, ["config", "core.hooksPath", "/dev/null"])
+    _run_git(ws_dir, ["fetch", "--no-tags", str(source_ws.workspace_dir), "HEAD"])
+    if at_commit:
+        # The commit may sit on another branch of the source, such as an accepted merge.
+        refspec = "+refs/*:refs/thefactory/source/*"
+        _run_git(ws_dir, ["fetch", "--no-tags", str(source_ws.workspace_dir), refspec])
+    _run_git(ws_dir, ["checkout", "-B", "baseline", source_head])
+    verify_no_escaping_symlinks(ws_dir)
+    _write_git_exclude(ws_dir)
+    for rel, content in overlay_files.items():
+        target = _ensure_contained_path(ws_dir, rel)
+        if target.is_file() and target.read_bytes() == content:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    _run_git(ws_dir, ["add", "-A"])
+    if _run_git(ws_dir, ["diff", "--cached", "--quiet"], check=False).returncode != 0:
+        _run_git(ws_dir, ["commit", "-m", "resume: keep uncommitted changes"])
+    base_commit = str(_run_git(ws_dir, ["rev-parse", "HEAD"]).stdout).strip()
+    source_meta = getattr(source_ws, "metadata", None) or {}
+    meta = {
+        "workspace_id": ws_id,
+        "source_type": "bound_fork",
+        "bound_history": True,
+        "display_name": display_name,
+        "source_ref": f"resume:{source_ws.workspace_id}@{source_head[:12]}",
+        "selected_subdirectory": source_meta.get("selected_subdirectory") or "/",
+        "root_prefix": "",
+        "base_commit": base_commit,
+        "branch": "baseline",
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    if source_meta.get("project_id"):
+        meta["project_id"] = source_meta["project_id"]
+    _write_meta_file(ws_dir, meta)
+    return cls(
+        workspace_id=ws_id,
+        root=root,
+        workspace_dir=ws_dir,
+        base_commit=base_commit,
+        branch_name="baseline",
+        metadata=meta,
+    )
 
 
 def _classify_diff_tokens(tokens: list[str]) -> dict[str, list[str]]:

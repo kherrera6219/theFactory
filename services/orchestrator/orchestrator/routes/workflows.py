@@ -118,6 +118,8 @@ async def create_project_workflow_endpoint(
             backend_mode=payload.backend_mode,
             claimed_real_integration=payload.claimed_real_integration,
         )
+    except workflow_playwright.WorkflowMissionMismatch as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
@@ -182,6 +184,8 @@ async def replay_project_workflow_endpoint(
             remap_confirmed=payload.remap_confirmed,
             commit_spec_to_workspace=payload.commit_spec_to_workspace,
         )
+    except workflow_playwright.WorkflowMissionMismatch as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="workflow recording not found") from exc
 

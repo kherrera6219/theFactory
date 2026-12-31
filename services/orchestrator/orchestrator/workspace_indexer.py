@@ -279,6 +279,7 @@ def index_workspace(
                 "chunk_count": len(r["chunks"]),
                 "symbol_count": len(r["symbols"]),
                 "imports": r["imports"],
+                "calls": r["calls"],
             }
             for r in file_records
         ],

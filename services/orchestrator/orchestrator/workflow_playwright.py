@@ -22,7 +22,7 @@ from shared_runtime.pii_guard import redact_pii
 
 from . import storage, storage_epics
 from .audit_events import record_audit_event
-from .project_identity import normalize_project_id
+from .project_identity import normalize_project_id, resolve_project_id
 from .sandbox_exec import run_in_sandbox, workspace_root
 from .visual_qc import (
     _extract_bundle_files,
@@ -157,6 +157,7 @@ async def sanitize_and_record_workflow(
 ) -> dict[str, Any]:
     """Scrub PII, validate consent & integration honesty, compile Playwright TS, and persist."""
     pid = normalize_project_id(project_id)
+    await _load_project_mission(settings, pid, str(mission_id or "").strip())
     scrubbed_steps = [_scrub_step_pii(s) for s in steps if isinstance(s, dict)]
     scrubbed_outcomes = copy.deepcopy(expected_outcomes or {})
     if isinstance(scrubbed_outcomes.get("ui_text_contains"), str):
@@ -224,6 +225,63 @@ def _collect_mission_web_files(
     return files, page, deps_dir
 
 
+def _browser_failure_reason(parsed: dict[str, Any], exit_code: int | None) -> str:
+    """Return why the browser run itself failed, or an empty string when it passed."""
+    verdict = str(parsed.get("verdict") or ("PASS" if exit_code == 0 else "FAIL")).upper()
+    if verdict == "PASS" and exit_code == 0:
+        return ""
+    details: list[str] = []
+    if parsed.get("reason"):
+        details.append(str(parsed["reason"])[:240])
+    for step in parsed.get("step_results") or []:
+        if isinstance(step, dict) and step.get("status") == "failed":
+            number = int(step.get("step_index") or 0) + 1
+            details.append(f"Step {number} ({step.get('action')}): {str(step.get('error'))[:240]}")
+    details.extend(f"Page error: {str(err)[:240]}" for err in parsed.get("page_errors") or [])
+    return _redact_str("; ".join(details[:5]) or f"browser verdict {verdict}", 1200)
+
+
+def _apply_browser_outcome(
+    summary: dict[str, Any], execution: dict[str, Any]
+) -> dict[str, Any]:
+    """Fail a replay that matched its expected text but did not actually run cleanly."""
+    if execution.get("infrastructure_error"):
+        reason = f"Sandbox browser unavailable: {execution['infrastructure_error']}"
+    elif execution.get("not_run_reason"):
+        reason = f"Replay did not run: {execution['not_run_reason']}"
+    else:
+        reason = str(execution.get("browser_failure") or "")
+    if not reason or summary.get("status") not in {"passed", "failed"}:
+        return summary
+    previous = str(summary.get("reason") or "")
+    return {
+        **summary,
+        "status": "failed",
+        "passed": False,
+        "real_integration_verified": False,
+        "reason": f"{reason}; {previous}" if previous else reason,
+    }
+
+
+class WorkflowMissionMismatch(LookupError):
+    """The mission does not exist or belongs to a different project."""
+
+
+async def _load_project_mission(settings: Any, project_id: str, mission_id: str) -> Any | None:
+    if not mission_id:
+        return None
+    mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+    if mission is None:
+        raise WorkflowMissionMismatch(f"Mission {mission_id!r} not found")
+    metadata = mission.metadata if isinstance(mission.metadata, dict) else {}
+    owner = str(
+        getattr(mission, "project_id", "") or resolve_project_id(metadata, mission_id=mission_id)
+    )
+    if normalize_project_id(owner) != project_id:
+        raise WorkflowMissionMismatch(f"Mission {mission_id!r} is not part of this project")
+    return mission
+
+
 async def _run_browser_sandbox_replay(
     *,
     settings: Any,
@@ -239,6 +297,7 @@ async def _run_browser_sandbox_replay(
     }
     files, page, deps_dir = await asyncio.to_thread(_collect_mission_web_files, settings, mission)
     if not (files and page):
+        default_exec["not_run_reason"] = "this mission has no HTML page to open."
         return default_exec, None
 
     browser_image = str(
@@ -285,10 +344,13 @@ async def _run_browser_sandbox_replay(
                     "claimed_real_integration": bool(parsed.get("claimed_real_integration", False)),
                     "ui_text": str(parsed.get("ui_text") or ""),
                     "stored_records": list(parsed.get("stored_records") or []),
+                    "browser_failure": _browser_failure_reason(parsed, sbx_res.exit_code),
                 },
                 controls if isinstance(controls, list) else None,
             )
-        default_exec["infrastructure_error"] = sbx_res.infrastructure_error or sbx_res.stderr[:240]
+        default_exec["infrastructure_error"] = sbx_res.infrastructure_error or (
+            sbx_res.stderr[:240] or "the browser returned no result"
+        )
         return default_exec, None
     finally:
         with suppress(OSError):
@@ -363,17 +425,14 @@ async def execute_workflow_in_browser_sandbox(
         return replay_workflow(rec_doc, execution_result={})
 
     effective_mid = str(mission_id or stored.get("mission_id") or "").strip()
-    mission = (
-        await asyncio.to_thread(storage.fetch_mission, settings, effective_mid)
-        if effective_mid
-        else None
-    )
+    mission = await _load_project_mission(settings, pid, effective_mid)
 
     execution_payload: dict[str, Any] = {
         "backend_mode": "fixture",
         "claimed_real_integration": False,
         "ui_text": "",
         "stored_records": [],
+        "not_run_reason": "no mission was selected.",
     }
     available_controls: list[dict[str, Any]] | None = None
     if mission is not None:
@@ -390,13 +449,7 @@ async def execute_workflow_in_browser_sandbox(
         available_controls=available_controls,
         remap_confirmed=remap_confirmed,
     )
-    if execution_payload.get("infrastructure_error") and replay_summary.get("passed"):
-        replay_summary = {
-            **replay_summary,
-            "status": "failed",
-            "passed": False,
-            "reason": f"Sandbox browser unavailable: {execution_payload['infrastructure_error']}",
-        }
+    replay_summary = _apply_browser_outcome(replay_summary, execution_payload)
 
     await asyncio.to_thread(
         storage_epics.upsert_workflow_recording,
