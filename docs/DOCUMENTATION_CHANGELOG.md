@@ -1,13 +1,19 @@
 # Documentation revision history
 
-Document version: 2026.12.30.2
-Last updated: 2026-12-30
+Document version: 2026.12.31.1
+Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.30.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.31.1 · Application 3.1.1
+
+Synchronize the dependency provisioner and Qdrant environment entries with the example and Compose files.
+
+- TF-23-003 · 1.0.6 · Environment variable index
 
 ## 2026.12.30.2 · Application 3.1.1
 
