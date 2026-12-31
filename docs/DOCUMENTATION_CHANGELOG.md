@@ -1,13 +1,20 @@
 # Documentation revision history
 
-Document version: 2026.12.30.1
+Document version: 2026.12.30.2
 Last updated: 2026-12-30
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.30.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.30.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.30.2 · Application 3.1.1
+
+Update README and Implementation Status after closing all 6 Dependabot alerts
+
+- TF-01-003 · 1.0.5 · Implementation Status
+- TF-01-005 · 1.3.6 · theFactory
 
 ## 2026.12.30.1 · Application 3.1.1
 
