@@ -1,13 +1,22 @@
 # Documentation revision history
 
-Document version: 2027.01.01.2
+Document version: 2027.01.01.3
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.3 · Application 3.1.1
+
+Record Phase 0 follow-up verification: active GitHub rulesets (00.1), live CI fresh-runner handoff PASS on b2cd4674/PR #854 (00.3), deterministic .00 mission baseline 248/248 (00.4), Pillow PyPI recheck (00.5d-1), and disposable PostgreSQL 16.16 V001-V021 dry-run PASS (00.5e).
+
+- TF-22-050 · 1.0.1 · v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)
+- TF-25-002 · 1.3.6 · Current Handoff
+- TF-26-001 · 1.1.4 · Current TODO
+- TF-26-007 · 1.0.2 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.2 · Application 3.1.1
 

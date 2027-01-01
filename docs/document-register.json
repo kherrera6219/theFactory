@@ -785,6 +785,17 @@
         "TF-26-007": "1.0.1",
         "TF-22-050": "1.0.0"
       }
+    },
+    {
+      "release": "2027.01.01.3",
+      "application": "3.1.1",
+      "summary": "Record Phase 0 follow-up verification: active GitHub rulesets (00.1), live CI fresh-runner handoff PASS on b2cd4674/PR #854 (00.3), deterministic .00 mission baseline 248/248 (00.4), Pillow PyPI recheck (00.5d-1), and disposable PostgreSQL 16.16 V001-V021 dry-run PASS (00.5e).",
+      "changes": {
+        "TF-25-002": "1.3.6",
+        "TF-26-001": "1.1.4",
+        "TF-26-007": "1.0.2",
+        "TF-22-050": "1.0.1"
+      }
     }
   ],
   "documents": {
@@ -2566,12 +2577,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.3.5",
+      "version": "1.3.6",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0b4005b035fc68fba0799f6df6c51d95edf3682d68d1c0d1a53c7b63c72ed78b",
+      "sha256": "14f27e5313c34ccd22ebc13401087abc217d2c9526fba03c9d5141bdc65ade96",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -2588,12 +2599,12 @@
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "5498342329faa24ac64175c50f60d5127ae9ad5e25514f05086ba4532f0e0184",
+      "sha256": "e2e2d9f1d26628c10183de9cbc2a51611aeae0d7b79cb7b2fd1da1f73b9941d9",
       "modified": "2027-01-01"
     },
     "TF-26-002": {
@@ -5236,9 +5247,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "2e6c951b944889b6d213a730c6f8a07b16c3cd0103f5ced409a237195966d963",
+      "sha256": "080822569d3a9b3c15b04260a3da1f1533720a88611dcc7e396563b26aa5c8d6",
       "modified": "2027-01-01"
     },
     "TF-24-008": {
@@ -5291,9 +5302,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "title": "v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)",
-      "sha256": "cd243540f825cb739ae9dae6daedf6669d3224837e5c0811ee674d1a0239c419",
+      "sha256": "dcef81804134b23f9e0998dd8ed2a87c005f045a0d3e09b9cba82ba060ecf454",
       "modified": "2027-01-01"
     }
   }

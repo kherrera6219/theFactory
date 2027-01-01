@@ -1,10 +1,11 @@
 {
   "schema_version": "1.0.0",
   "phase": "00",
-  "status": "complete_with_deferred_external_gates",
+  "status": "complete_with_deferred_external_human_gates",
   "generated_at_date": "2027-01-01",
   "branch": "v4/wave-0-foundation",
   "base_commit": "768027d2b2de0883055dc312fcdb091626f20584",
+  "verified_head_commit": "b2cd46743adb8fd3f3a14c6edc35e59beddd7793",
   "pyproject_version": "3.1.1",
   "reports_dir_gitignored": true,
   "reports_gitignore_rule": ".gitignore:62:reports/",
@@ -15,18 +16,85 @@
     "local_reports_exit_json": "reports/phase-exits/phase-00.json"
   },
   "checks": {
-    "00_3_local_artifact_handoff": {
+    "00_1_github_rulesets": {
       "status": "PASS",
-      "sha256": "64102426032d5f589ed8d3fbcc33ab82c2095359e9947840f65f145ba86306da",
-      "sha256_match": true,
-      "bytes": 27390,
-      "total_agents": 70,
-      "blocked_agent_count": 0,
-      "secret_pattern_hits": 0,
-      "remote_ci_runner_handoff": "deferred"
+      "repository": "kherrera6219/theFactory",
+      "rulesets": [
+        {
+          "id": 31062740,
+          "name": "protect-backup-branches",
+          "target": "branch",
+          "enforcement": "active",
+          "include": [
+            "refs/heads/backup/*"
+          ],
+          "exclude": [],
+          "rules": [
+            "deletion",
+            "non_fast_forward"
+          ],
+          "bypass_actors": [],
+          "current_user_can_bypass": "never",
+          "html_url": "https://github.com/kherrera6219/theFactory/rules/31062740"
+        },
+        {
+          "id": 31062741,
+          "name": "protect-v3-tags",
+          "target": "tag",
+          "enforcement": "active",
+          "include": [
+            "refs/tags/v3.*"
+          ],
+          "exclude": [],
+          "rules": [
+            "deletion",
+            "non_fast_forward",
+            "update"
+          ],
+          "bypass_actors": [],
+          "current_user_can_bypass": "never",
+          "html_url": "https://github.com/kherrera6219/theFactory/rules/31062741"
+        }
+      ]
+    },
+    "00_3_artifact_handoff": {
+      "status": "PASS",
+      "local_rehearsal_windows_crlf": {
+        "status": "PASS",
+        "sha256": "64102426032d5f589ed8d3fbcc33ab82c2095359e9947840f65f145ba86306da",
+        "sha256_match": true,
+        "bytes": 27390,
+        "total_agents": 70,
+        "blocked_agent_count": 0,
+        "secret_pattern_hits": 0
+      },
+      "remote_ci_runner_handoff_ubuntu_lf": {
+        "status": "PASS",
+        "commit_sha": "b2cd46743adb8fd3f3a14c6edc35e59beddd7793",
+        "draft_pr_number": 854,
+        "draft_pr_url": "https://github.com/kherrera6219/theFactory/pull/854",
+        "actions_run_id": 53214193204,
+        "actions_run_url": "https://github.com/kherrera6219/theFactory/actions/runs/53214193204",
+        "export_job_id": 164789742726,
+        "export_job_conclusion": "success",
+        "verify_job_id": 164789815745,
+        "verify_job_conclusion": "success",
+        "runner_image": "ubuntu-26.04 (20261220.41.1)",
+        "artifact_id": 18430773350,
+        "zip_size_bytes": 1581,
+        "zip_sha256": "5d6215f3746388959acb88fdcf5989ca36605c90584bb8a46a18f1ed3accfc4a",
+        "download_digest_match": true,
+        "sha256": "23bfc44122409e67fc0424fae09c17310f680ca2f699c7989906ad5abb5a7327",
+        "bytes": 26502,
+        "total_agents": 70,
+        "stable_count": 70,
+        "blocked_agent_count": 0,
+        "secret_hits": 0,
+        "cross_os_hash_note": "Remote Ubuntu LF artifact (26,502 bytes) and earlier local Windows CRLF rehearsal (27,390 bytes) are not byte-identical across OSes (888-byte LF/CRLF delta and generated_at timestamp); each matched its own upload/copy digest exactly."
+      }
     },
     "00_4_live_v311_baseline": {
-      "status": "PASS_LIVE_READONLY_WITH_DEFERRED_VM_AND_LLM",
+      "status": "PASS_LIVE_AND_DETERMINISTIC_FIXTURES",
       "thefactory_container_count": 21,
       "total_host_running_containers": 36,
       "thefactory_mem_used_mib": 2107.78,
@@ -36,11 +104,38 @@
       "thefactory_cpu_perc_sum": 28.64,
       "http_probes_passed": 11,
       "http_probes_total": 11,
-      "clean_install_vm": "deferred",
-      "paid_live_llm_fixtures": "deferred"
+      "deterministic_mission_baseline": {
+        "status": "PASS",
+        "git_head": "b2cd4674",
+        "scenarios_run": 5,
+        "passed": 248,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "duration_seconds": 20.026,
+        "paid_llm_calls": 0,
+        "estimated_cost_usd": 0.0,
+        "scenarios": {
+          "new_build": 148,
+          "repair": 23,
+          "port": 6,
+          "cancel": 12,
+          "blocked_quarantine": 59
+        }
+      },
+      "clean_install_vm": "deferred_external_human_gate",
+      "paid_live_llm_runs": "optional_not_executed_zero_budget"
+    },
+    "00_5d_1_pillow_pypi_recheck": {
+      "status": "WAIVER_ACTIVE_NO_UPSTREAM_FIX",
+      "source_url": "https://pypi.org/pypi/pillow/json",
+      "checked_at_utc": "2027-01-01T23:10:16.620844+00:00",
+      "latest_version": "13.0.0",
+      "pillow_13_1_0_available": false,
+      "waiver_expires": "2027-01-31"
     },
     "00_5e_pillar_sanity_and_migrations": {
-      "status": "PASS_OFFLINE_AND_STATIC",
+      "status": "PASS",
       "pytest_passed": 92,
       "pytest_failed": 0,
       "pytest_files": 9,
@@ -50,14 +145,32 @@
       "migrations_notx_markers": 0,
       "migrations_executable_non_tx_ddl": 0,
       "migrations_not_valid_fk_fallback_in": "V021_v310_integrity_indexes_and_constraints.sql",
-      "disposable_postgres_migration_dry_run": "deferred"
+      "disposable_postgres_migration_dry_run": {
+        "status": "PASS",
+        "postgres_version": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+        "image": "postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+        "pass_1_duration_ms": 499.14,
+        "pass_2_idempotent_duration_ms": 19.12,
+        "checksums_bundle_sha256": "3c578cab421be69bfe91efa65a1c78743cda4878778e4ec3d82476f385d80607",
+        "pass_2_identical_to_pass_1": true,
+        "public_base_table_count": 39,
+        "non_internal_trigger_count": 6,
+        "not_valid_constraint_count": 0,
+        "audit_tables_immutability_sqlstate_42501": [
+          "agent_action_events",
+          "mission_audit_reports",
+          "llm_usage_events"
+        ],
+        "container_removed": true,
+        "live_stack_untouched_count": 21
+      }
     }
   },
   "wave_0_verified_summary_ref": {
     "source": "swarm board #69 (w0-verifier)",
     "all_8_gates": "PASS",
     "production_review_audit": "23/23 PASS",
-    "document_control_check": "exit 0 (440 documents, 30 sections, 2027.01.01.1; p0-doc-and-verify will update to 2027.01.01.2)",
+    "document_control_check": "exit 0 (441 documents, 30 sections, 2027.01.01.3)",
     "wave_0_pytest": "205 passed",
     "mission_control_vitest": "8/8 files, 77/77 tests"
   },
@@ -73,10 +186,11 @@
     "pf_virt_firmware_enabled": false,
     "phase_01_formal_probes_required": true
   },
-  "deferred_items": [
-    "00.3 remote GitHub Actions fresh-runner release-trust artifact download (awaits push/PR trigger)",
-    "00.4 clean-install Windows VM verification and 00.5d-3 interactive UAC installer test",
-    "00.4 paid live-LLM mission fixtures (new build, repair, port, cancel, blocked)",
-    "00.5e disposable PostgreSQL clean migration dry-run (V001-V021)"
+  "deferred_external_human_gates": [
+    "00.4 clean-install Windows VM verification & 00.5d-3 interactive UAC desktop uninstall/reinstall",
+    "00.5d-2 DISA release confirmation for Knowledge Lake P24-10/P24-11 (plus optional matched V2 vs V3 comparison)"
+  ],
+  "optional_not_executed_notes": [
+    "Live paid-LLM mission runs remain optional and were not executed at $0.00 budget (deterministic provider-fixture baseline passed 248/248 across 5 scenarios)."
   ]
 }
