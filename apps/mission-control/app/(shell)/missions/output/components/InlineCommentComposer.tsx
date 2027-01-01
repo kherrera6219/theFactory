@@ -3,6 +3,7 @@
 import React, { useId, useState } from "react";
 import type { InlineCommentDraft, ReviewCommentSeverity } from "../../../../lib/diff-hunks";
 import { useEpicsReviewI18n } from "../../../../lib/i18n-slices/epics-review";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 interface InlineCommentComposerProps {
   filePath: string;
@@ -30,6 +31,7 @@ export function InlineCommentComposer({
   onSave,
   onCancel,
 }: InlineCommentComposerProps) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const baseId = useId();
   const agents = Array.from(new Set([defaultSpecialistId, ...SPECIALIST_OPTIONS])).filter(Boolean);
@@ -57,7 +59,7 @@ export function InlineCommentComposer({
     <form
       className="cto-comment-composer"
       onSubmit={handleSubmit}
-      aria-label={`Inline review comment on ${filePath}`}
+      aria-label={ui("Inline review comment on {0}", filePath)}
     >
       <div className="cto-comment-controls">
         <span className="mono-id">
@@ -65,7 +67,7 @@ export function InlineCommentComposer({
           {startLine !== endLine ? `–${Math.max(startLine, endLine)}` : ""}
         </span>
         <label htmlFor={`${baseId}-agent`} className="sr-only">
-          Specialist mention
+          {ui("Specialist mention")}
         </label>
         <select
           id={`${baseId}-agent`}
@@ -80,7 +82,7 @@ export function InlineCommentComposer({
         </select>
 
         <label htmlFor={`${baseId}-sev`} className="sr-only">
-          Comment severity
+          {ui("Comment severity")}
         </label>
         <select
           id={`${baseId}-sev`}
@@ -94,7 +96,7 @@ export function InlineCommentComposer({
       </div>
 
       <label htmlFor={`${baseId}-body`} className="sr-only">
-        Review instruction
+        {ui("Review instruction")}
       </label>
       <textarea
         id={`${baseId}-body`}

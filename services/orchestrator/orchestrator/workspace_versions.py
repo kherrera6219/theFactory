@@ -74,18 +74,29 @@ def fork_workspace_from_head(
         raise WorkspaceError(
             f"Workspace {source_workspace_id!r} has no files to resume from."
         )
-    forked = cls.create_from_files(
-        files_map,
-        workspace_id=workspace_id,
-        root=root or source_ws.root,
-        display_name=(
-            display_name
-            or source_ws.metadata.get("display_name")
-            or source_workspace_id
-        ),
-        source_ref=f"resume:{source_ws.workspace_id}@{source_head[:12]}",
-        settings=settings,
+    label = str(
+        display_name or source_ws.metadata.get("display_name") or source_workspace_id
     )
+    from .workspace_git_worktree import fork_workspace_with_history, has_bound_history
+
+    if has_bound_history(source_ws):
+        forked = fork_workspace_with_history(
+            cls,
+            source_ws,
+            overlay_files=files_map,
+            workspace_id=workspace_id,
+            root=root or source_ws.root,
+            display_name=label,
+        )
+    else:
+        forked = cls.create_from_files(
+            files_map,
+            workspace_id=workspace_id,
+            root=root or source_ws.root,
+            display_name=label,
+            source_ref=f"resume:{source_ws.workspace_id}@{source_head[:12]}",
+            settings=settings,
+        )
     forked.metadata["forked_from_workspace_id"] = source_ws.workspace_id
     forked.metadata["forked_from_commit"] = source_head
     cls._write_meta_file(forked.workspace_dir, forked.metadata)
@@ -268,6 +279,49 @@ def _try_open_or_recover_workspace(
     return None
 
 
+def _may_use_bound_code(project_id: str, metadata: dict[str, Any], settings: Any) -> bool:
+    """Only the tenant that bound the repository may start a mission from its code."""
+    from . import storage_sprints
+
+    binding = storage_sprints.fetch_project_repo_binding(settings, project_id)
+    if not isinstance(binding, dict):
+        return False
+    owner = str(binding.get("tenant_id") or "").strip()
+    if owner and owner != str(metadata.get("tenant_id") or "").strip():
+        LOGGER.warning("mission may not use the code bound to project %s", project_id)
+        return False
+    return True
+
+
+def _open_bound_project_workspace(
+    ws_cls: Any,
+    mission_id: str,
+    workspace_id: str | None,
+    metadata: dict[str, Any],
+    settings: Any,
+) -> Any | None:
+    """Start from the project's bound repository when the mission brought no code of its own."""
+    project_id = str(metadata.get("project_id") or "").strip()
+    if not project_id or workspace_id is None:
+        return None
+    from .workspace_git_worktree import hub_branch_exists, resolve_project_hub_paths
+
+    hub_dir, _ = resolve_project_hub_paths(project_id, settings=settings)
+    if not (hub_dir / "HEAD").is_file() or not hub_branch_exists(hub_dir, "baseline"):
+        return None
+    if not _may_use_bound_code(project_id, metadata, settings):
+        return None
+    return ws_cls.create_worktree_from_hub(
+        project_id=project_id,
+        hub_dir=hub_dir,
+        base_commit="refs/heads/baseline",
+        mission_id=mission_id,
+        workspace_id=workspace_id,
+        display_name=str(metadata.get("project_name") or project_id),
+        settings=settings,
+    )
+
+
 def bind_mission_workspace(
     mission_id: str,
     metadata: dict[str, Any],
@@ -305,6 +359,9 @@ def bind_mission_workspace(
 
     if ws is None:
         ws = _try_open_or_recover_workspace(ws_mod, mission_id, default_ws_id, metadata, settings)
+
+    if ws is None:
+        ws = _open_bound_project_workspace(ws_cls, mission_id, default_ws_id, metadata, settings)
 
     if ws is None:
         return None
@@ -414,7 +471,9 @@ def _maybe_create_workspace_for_output(
     return ws
 
 
-def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
+def _extract_structured_output_files(
+    raw_files: Any, *, keep_empty: bool = False
+) -> dict[str, str | bytes]:
     files_to_write: dict[str, str | bytes] = {}
     if not isinstance(raw_files, list):
         return files_to_write
@@ -423,6 +482,8 @@ def _extract_structured_output_files(raw_files: Any) -> dict[str, str | bytes]:
             continue
         raw_path = str(item.get("path") or item.get("filename") or "").strip()
         raw_content = item.get("content") or item.get("code") or item.get("generated_code")
+        if keep_empty and not raw_content and item.get("content") == "":
+            raw_content = ""
         if not raw_path or raw_content is None:
             continue
         try:
@@ -525,8 +586,14 @@ def sync_generated_output_to_workspace(
     *,
     commit_message: str | None = None,
     settings: Any = None,
+    exact_files: bool = False,
+    removed_paths: list[str] | None = None,
 ) -> Any | None:
-    """Write specialist generated/repaired files into the mission workspace and commit."""
+    """Write specialist generated/repaired files into the mission workspace and commit.
+
+    ``exact_files`` also writes files whose ``content`` is deliberately empty, and
+    ``removed_paths`` are deleted in the same commit.
+    """
     if not isinstance(generated_output, dict):
         return None
     ws_mod = _ws()
@@ -547,8 +614,18 @@ def sync_generated_output_to_workspace(
     files_to_write = _collect_output_files_to_write(
         generated_output, baseline_files, tracked_placeholders
     )
+    if exact_files:
+        files_to_write.update(
+            _extract_structured_output_files(generated_output.get("files"), keep_empty=True)
+        )
     if not files_to_write:
         return ws
+    if removed_paths:
+        # Staged here and committed with the write below.
+        clean_removed = [validate_workspace_rel_path(p) for p in removed_paths]
+        ws_mod._run_git(
+            ws.workspace_dir, ["rm", "-f", "--ignore-unmatch", "--", *clean_removed]
+        )
 
     # Purge ONLY non-baseline root-level synthetic placeholders (e.g. ``generated.typescript``)
     # that were created by theFactory — NEVER delete imported customer baseline files.

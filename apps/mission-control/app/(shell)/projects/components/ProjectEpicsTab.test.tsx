@@ -102,6 +102,11 @@ describe("ProjectEpicsTab lifecycle flag, loading state, and 409 form disabling"
         state: "AWAITING_RFC_APPROVAL",
         contract_digest: "1234567890abcdef",
         enable_designer_prototype: false,
+        budget_cap_usd: 5,
+        contract: {
+          api_endpoints: [{ method: "POST", path: "/items", summary: "Add an item" }],
+          sql_migrations: [{ version: "001_items", up_sql: "CREATE TABLE items (id int);" }],
+        },
         components: [
           {
             component_id: "api-backend",
@@ -123,7 +128,14 @@ describe("ProjectEpicsTab lifecycle flag, loading state, and 409 form disabling"
         contract_digest: "abcdef1234567890",
         enable_designer_prototype: true,
         prototype: {
-          views: [{ view_id: "view-home", title: "Home View", approval_status: "pending" }],
+          views: [
+            {
+              view_id: "view-home",
+              title: "Home View",
+              approval_status: "pending",
+              states: { empty: { summary: "Shows a prompt to add stock" } },
+            },
+          ],
         },
         components: [],
       },
@@ -134,12 +146,22 @@ describe("ProjectEpicsTab lifecycle flag, loading state, and 409 form disabling"
       .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce(sampleEpics)
       .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce(sampleEpics)
+      .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce(sampleEpics);
 
     await act(async () => {
       root.render(<ProjectEpicsTab projectId="proj-1" />);
     });
     await flush();
+
+    // The operator can read what they are approving.
+    const review = container.querySelector('[data-testid="epic-contract-review"]');
+    expect(review?.textContent).toContain("POST /items");
+    expect(review?.textContent).toContain("CREATE TABLE items");
+    expect(review?.textContent).toContain("$0.45");
+    expect(review?.textContent).toContain("$5.00");
+    expect(container.textContent).toContain("Shows a prompt to add stock");
 
     const approveRfcBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Freeze Contract"),
@@ -176,5 +198,17 @@ describe("ProjectEpicsTab lifecycle flag, loading state, and 409 form disabling"
       spawn_children: true,
       start_lifecycle: true,
     });
+
+    const rejectBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Reject View",
+    );
+    await act(async () => {
+      rejectBtn?.click();
+    });
+    await flush();
+    const decisions = fetchJsonMock.mock.calls
+      .filter((c) => String(c[0]).includes("/prototype/review"))
+      .map((c) => JSON.parse(String(c[1]?.body)).decision);
+    expect(decisions).toEqual(["approved", "rejected"]);
   });
 });

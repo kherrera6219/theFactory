@@ -5,6 +5,7 @@ import React, { useState } from "react";
 import { StatusBadge, SystemMessage } from "../../../components/status";
 import { electronShowOpenDialog, isElectron } from "../../../lib/electron-bridge";
 import { useSprintTranslation } from "../../../lib/i18n-slices/sprints";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 export type LocalGitBindSummary = {
   binding_id?: string;
@@ -33,6 +34,7 @@ export function RepoLocalGitBindFields({
   displayName,
   subdirectory,
 }: RepoLocalGitBindFieldsProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [bindOptIn, setBindOptIn] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -102,7 +104,7 @@ export function RepoLocalGitBindFields({
       });
     } catch (err) {
       setBindError(
-        err instanceof Error ? err.message : "Unable to sync bare Git mirror.",
+        err instanceof Error ? err.message : ui("Unable to sync bare Git mirror."),
       );
     } finally {
       setSyncing(false);
@@ -162,15 +164,18 @@ export function RepoLocalGitBindFields({
               )}
               {typeof summary.files_reused === "number" && (
                 <span className="muted">
-                  Delta reused: {summary.files_reused} · reparsed:{" "}
-                  {summary.files_reparsed ?? 0}
+                  {ui(
+                    "Delta reused: {0} · reparsed: {1}",
+                    summary.files_reused,
+                    summary.files_reparsed ?? 0,
+                  )}
                 </span>
               )}
             </div>
           )}
 
           {bindError && (
-            <SystemMessage tone="critical" title="Local Git binding failed">
+            <SystemMessage tone="critical" title={ui("Local Git binding failed")}>
               {bindError}
             </SystemMessage>
           )}

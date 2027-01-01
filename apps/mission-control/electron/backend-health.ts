@@ -48,6 +48,26 @@ function activeRuntimeConfig(): PersistedRuntimeConfig {
   return loadRuntimeConfig(app.getPath("userData"));
 }
 
+function embeddedEngineBundlePath(): string {
+  return path.join(resourcesDeployDir(), "..", "engine", "rootfs.tar.gz");
+}
+
+/** Digest shipped beside the image as `rootfs.tar.gz.sha256`, in `sha256sum` format. */
+function readEmbeddedEngineDigest(bundlePath: string): string | undefined {
+  try {
+    const digest = fs.readFileSync(`${bundlePath}.sha256`, "utf-8").trim().split(/\s+/)[0];
+    return /^[0-9a-f]{64}$/i.test(digest) ? digest.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The embedded engine can only be selected when this install carries a verifiable image. */
+export function isEmbeddedEngineAvailable(): boolean {
+  const bundlePath = embeddedEngineBundlePath();
+  return fs.existsSync(bundlePath) && readEmbeddedEngineDigest(bundlePath) !== undefined;
+}
+
 export function resolveActiveRuntimeProvider(): {
   provider: RuntimeProvider;
   config: PersistedRuntimeConfig;
@@ -60,12 +80,13 @@ export function resolveActiveRuntimeProvider(): {
     }
     const localAppData = process.env.LOCALAPPDATA || userData;
     const engineDataRoot = path.join(localAppData, "theFactory", "Engine");
-    const rootfsBundlePath = path.join(resourcesDeployDir(), "..", "engine", "rootfs.tar.gz");
+    const rootfsBundlePath = embeddedEngineBundlePath();
     return {
       provider: new EmbeddedWsl2MobyRuntime({
         engineInstallId: config.engineInstallId ?? "thefactory-engine-default",
         engineDataRoot,
         rootfsBundlePath: fs.existsSync(rootfsBundlePath) ? rootfsBundlePath : undefined,
+        rootfsExpectedSha256: readEmbeddedEngineDigest(rootfsBundlePath),
       }),
       config,
     };

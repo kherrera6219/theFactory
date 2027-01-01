@@ -122,6 +122,46 @@ describe("gateway proxy route", () => {
     expect(body.detail).toContain("Local runtime gateway is unavailable");
   });
 
+  describe("CTO review batches", () => {
+    const path = ["v1", "missions", "m-1", "apply-review-comments"];
+    const send = (body: string, segments = path) =>
+      POST(
+        new Request(`http://localhost/api/gateway/${segments.join("/")}`, { method: "POST", body }),
+        context(segments),
+      );
+
+    it("sends the operator's keys over any caller-supplied vault, with the longer timeout", async () => {
+      const timeout = vi.spyOn(AbortSignal, "timeout");
+      await upsertVaultSlot("GEMINI-API-KEY", "gemini", "AIza-review-123456");
+      fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      fetchMock.mockClear();
+      try {
+        await send(JSON.stringify({ comments: [], vault: { gemini_api_key: "forged" } }));
+        const [, init] = fetchMock.mock.calls[0];
+        const sent = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer)) as {
+          comments: unknown[];
+          vault: Record<string, string>;
+        };
+        expect(sent.comments).toEqual([]);
+        expect(sent.vault.gemini_api_key).toBe("AIza-review-123456");
+        expect(timeout).toHaveBeenCalledWith(280_000);
+      } finally {
+        await deleteVaultSlot("GEMINI-API-KEY");
+      }
+    });
+
+    it("rejects a malformed review and leaves other mission routes untouched", async () => {
+      fetchMock.mockClear();
+      expect((await send("[]")).status).toBe(400);
+      expect((await send("{nope")).status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      await send("{}", ["v1", "missions", "m-1", "resolve-qc-block"]);
+      expect(new TextDecoder().decode(fetchMock.mock.calls[0][1]?.body as ArrayBuffer)).toBe("{}");
+    });
+  });
+
   describe("mission-creation vault injection", () => {
     afterEach(async () => {
       await deleteVaultSlot("ACTIVE-LLM-ROUTE");

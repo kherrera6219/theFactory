@@ -484,6 +484,23 @@ def _build_focus_inspection(
     }
 
 
+def _read_focus_file(
+    ws: MissionWorkspace, commit_sha: str, current_head: str, focus_path: str | None
+) -> dict[str, str]:
+    """Read only the inspected file, so a cached wiki does not re-read the repository."""
+    clean_focus = str(focus_path or "").strip()
+    if not clean_focus:
+        return {}
+    revision = None if commit_sha == current_head else commit_sha
+    try:
+        content = ws.read_file(clean_focus, revision=revision)
+    except (FileNotFoundError, WorkspaceError, ValueError, OSError):
+        return {}
+    if "\x00" in content or len(content.encode("utf-8")) > MAX_STORED_FILE_BYTES:
+        return {}
+    return {clean_focus: content}
+
+
 def build_workspace_deepwiki(
     ws: MissionWorkspace,
     *,
@@ -506,14 +523,12 @@ def build_workspace_deepwiki(
     current_head = ws.current_head()
     commit_sha = _resolve_commit_sha(ws, revision)
     cache_path = _deepwiki_cache_path(ws, commit_sha)
-    files_map = _read_files_at_commit(ws, commit_sha, current_head)
-
     if not force_rebuild and cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             if isinstance(cached, dict) and cached.get("commit_sha") == commit_sha:
                 cached["focus_inspect"] = _build_focus_inspection(
-                    files_map,
+                    _read_focus_file(ws, commit_sha, current_head, focus_path),
                     cached.get("modules") or [],
                     (cached.get("business_rule_atlas") or {}).get("rules") or [],
                     focus_path,
@@ -524,6 +539,7 @@ def build_workspace_deepwiki(
         except (OSError, json.JSONDecodeError):
             pass
 
+    files_map = _read_files_at_commit(ws, commit_sha, current_head)
     idx = _index_for_commit(ws, commit_sha, current_head, files_map, settings)
     aim = load_workspace_aim(ws) or generate_workspace_aim(ws, index_data=idx, settings=settings)
     symbol_graph = idx.get("symbol_graph") or {}

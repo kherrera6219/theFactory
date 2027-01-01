@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from typing import Any
 
@@ -41,6 +42,39 @@ def _row_to_build_artifact(row: Any) -> MissionBuildArtifactRecord:
     )
 
 
+def _insert_audit_report_row(
+    cur: Any, mission_id: str, audit_id: str, status: str, report_json: str, created_at: str
+) -> Any:
+    cur.execute(
+        """
+        INSERT INTO mission_audit_reports (
+            mission_id,
+            audit_id,
+            status,
+            report_json,
+            created_at
+        )
+        VALUES (%s, %s, %s, %s::jsonb, %s::timestamptz)
+        ON CONFLICT (mission_id, audit_id) DO NOTHING
+        RETURNING mission_id, audit_id, status, report_json, created_at
+        """,
+        (mission_id, audit_id, status, report_json, created_at),
+    )
+    return cur.fetchone()
+
+
+def _fetch_audit_report_row(cur: Any, mission_id: str, audit_id: str) -> Any:
+    cur.execute(
+        """
+        SELECT mission_id, audit_id, status, report_json, created_at
+        FROM mission_audit_reports
+        WHERE mission_id = %s AND audit_id = %s
+        """,
+        (mission_id, audit_id),
+    )
+    return cur.fetchone()
+
+
 def upsert_audit_report(
     settings: Settings,
     mission_id: str,
@@ -49,41 +83,44 @@ def upsert_audit_report(
     report: dict[str, Any],
     created_at: str,
 ) -> dict[str, Any]:
-    """Insert an immutable audit report for a mission; return existing row on conflict."""
+    """Append an immutable audit report, keeping every distinct result.
+
+    Workers reuse one ``audit_id`` per mission and the table forbids updates, so a later
+    result with the same ID is stored as ``<audit_id>.r<digest>``. Sending the latest
+    result again returns the row that already holds it.
+    """
+    report_json = safe_pg_json_dumps(report)
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO mission_audit_reports (
-                    mission_id,
-                    audit_id,
-                    status,
-                    report_json,
-                    created_at
-                )
-                VALUES (%s, %s, %s, %s::jsonb, %s::timestamptz)
-                ON CONFLICT (mission_id, audit_id) DO NOTHING
-                RETURNING mission_id, audit_id, status, report_json, created_at
-                """,
-                (
-                    mission_id,
-                    audit_id,
-                    status,
-                    safe_pg_json_dumps(report),
-                    created_at,
-                ),
+            row = _insert_audit_report_row(
+                cur, mission_id, audit_id, status, report_json, created_at
             )
-            row = cur.fetchone()
             if row is None:
+                revision_prefix = f"{audit_id}.r"
                 cur.execute(
                     """
                     SELECT mission_id, audit_id, status, report_json, created_at
                     FROM mission_audit_reports
-                    WHERE mission_id = %s AND audit_id = %s
+                    WHERE mission_id = %s
+                      AND (audit_id = %s OR left(audit_id, %s) = %s)
+                    ORDER BY created_at DESC, audit_id DESC
+                    LIMIT 1
                     """,
-                    (mission_id, audit_id),
+                    (mission_id, audit_id, len(revision_prefix), revision_prefix),
                 )
-                row = cur.fetchone()
+                latest = cur.fetchone()
+                if latest is not None and (
+                    latest[2] == status and _json_to_dict(latest[3]) == json.loads(report_json)
+                ):
+                    row = latest
+                elif latest is not None:
+                    digest = hashlib.sha256(
+                        f"{status}\n{created_at}\n{report_json}".encode()
+                    ).hexdigest()
+                    revision_id = f"{revision_prefix}{digest[:16]}"
+                    row = _insert_audit_report_row(
+                        cur, mission_id, revision_id, status, report_json, created_at
+                    ) or _fetch_audit_report_row(cur, mission_id, revision_id)
 
     if row is None:
         raise RuntimeError(

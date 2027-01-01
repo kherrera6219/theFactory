@@ -139,6 +139,9 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
         return "", []
     manifest = repair_ctx.get("file_tree_manifest")
     tree_manifest = manifest if isinstance(manifest, list) else []
+    directives = str(repair_ctx.get("review_directives") or "")
+    # Each directive is already wrapped as untrusted. Never cut them: a dropped one looks applied.
+    directives_block = f"- Code review directives (address every one):\n{directives}\n" if directives else ""
     raw_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
     raw_stdout = str(repair_ctx.get("stdout_preview") or "")[:6000]
     wrapped_stderr = (
@@ -160,6 +163,7 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
         f"- Command: {str(repair_ctx.get('command') or '')}\n"
         f"- Exit code: {repair_ctx.get('exit_code')}\n"
         f"{_format_repair_extra_meta(repair_ctx)}"
+        f"{directives_block}"
         f"- Stderr:\n{wrapped_stderr}\n"
         f"- Stdout:\n{wrapped_stdout}\n"
         f"- Previous code:\n{str(repair_ctx.get('previous_code') or '')[:260_000]}\n\n"

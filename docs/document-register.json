@@ -761,6 +761,46 @@
       "changes": {
         "TF-23-003": "1.0.6"
       }
+    },
+    {
+      "release": "2026.12.31.2",
+      "application": "3.1.1",
+      "summary": "Record the outcome of the v3.1.0 review findings",
+      "changes": {
+        "TF-01-005": "1.4.0",
+        "TF-06-001": "1.1.0",
+        "TF-11-006": "1.3.0",
+        "TF-18-001": "1.1.0",
+        "TF-23-003": "1.1.0",
+        "TF-25-002": "1.4.0",
+        "TF-25-003": "1.4.0",
+        "TF-05-010": "1.0.0"
+      }
+    },
+    {
+      "release": "2026.12.31.3",
+      "application": "3.1.1",
+      "summary": "Correct the handoff test counts",
+      "changes": {
+        "TF-25-002": "1.4.1"
+      }
+    },
+    {
+      "release": "2026.12.31.4",
+      "application": "3.1.1",
+      "summary": "Merge the environment inventory updates from main",
+      "changes": {
+        "TF-23-003": "1.1.1"
+      }
+    },
+    {
+      "release": "2026.12.31.5",
+      "application": "3.1.1",
+      "summary": "Record the security audit comment fix",
+      "changes": {
+        "TF-25-002": "1.4.2",
+        "TF-25-003": "1.4.1"
+      }
     }
   ],
   "documents": {
@@ -861,13 +901,13 @@
     "TF-01-005": {
       "path": "README.md",
       "title": "theFactory",
-      "version": "1.3.6",
+      "version": "1.4.0",
       "status": "In Review",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6a5bc1e18c0072207ed20089b87030f11009bb08b78270c4a6d0f1b1ea18fd51",
-      "modified": "2026-12-30"
+      "sha256": "4c142a679df9b7a817495b0daf20634c0539d22346cee78bf5b66e695789b4e1",
+      "modified": "2026-12-31"
     },
     "TF-02-001": {
       "path": "docs/setup/README.md",
@@ -1129,14 +1169,14 @@
     "TF-06-001": {
       "path": "docs/MISSION_FLOW_V2.md",
       "title": "Mission Flow v2 - Internals Reference",
-      "version": "1.0.2",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Orchestration",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "59124b558a11a828d93c5739342e88283e6b75a505143a36374000ae0a28fa79",
+      "sha256": "659f5f452a41ceb3acb97dfc413c5d5572b0e9dc00954c6beced274970808714",
       "authority": "Mission lifecycle",
-      "modified": "2026-12-27"
+      "modified": "2026-12-31"
     },
     "TF-06-002": {
       "path": "docs/MISSION_TAXONOMY.md",
@@ -1485,13 +1525,13 @@
     "TF-11-006": {
       "path": "AGENTS.md",
       "title": "AGENTS.md — theFactory / Holy Grail Refinery (HGR)",
-      "version": "1.2.4",
+      "version": "1.3.0",
       "status": "In Review",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "ef9eab99a36589a3d143cd5922f2159a3258f751aa01ec770b66a74b83b6811a",
-      "modified": "2026-12-30"
+      "sha256": "c261470dd20afd27731f954c5a62e5be282af7f9c5242121c26bd181260488e5",
+      "modified": "2026-12-31"
     },
     "TF-11-007": {
       "path": "CODE_OF_CONDUCT.md",
@@ -1834,13 +1874,13 @@
     "TF-18-001": {
       "path": "docs/DEPLOYMENT_DR_PLAYBOOK.md",
       "title": "Deployment, Backup & Disaster Recovery Playbook",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "status": "In Review",
       "owner": "Operations",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "ff45f686eb89a1b45994db953a68751d146e134141604be6931928daea265f88",
-      "modified": "2026-12-25"
+      "sha256": "7462f79131c33a48141abd4b7ee1915e581dc96bfb9cc43ac13152414d646203",
+      "modified": "2026-12-31"
     },
     "TF-18-002": {
       "path": "docs/runbooks/dr_validation_runbook.md",
@@ -2450,12 +2490,12 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.0.6",
+      "version": "1.1.1",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "c9b17f24a3bfa6dc64033aab47f250636537684b0fe423d8230403df6a8644a5",
+      "sha256": "c8ab341610b2066f3a56cb9c15da32cb95521bea4effdef16c3808bfb71da598",
       "modified": "2026-12-31"
     },
     "TF-24-001": {
@@ -2542,24 +2582,24 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.3.3",
+      "version": "1.4.2",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "f4f6063579c11745c9c56ef07b2683e4406b86d728e0a349d97419e7e2b28bfe",
-      "modified": "2026-12-30"
+      "sha256": "2bd5781bd8b63db482beb01bc3a170bcd5c49055eee5bb9f25429981f241cfd4",
+      "modified": "2026-12-31"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.3.3",
+      "version": "1.4.1",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "2944fede0ad8bc1a2c6f92e46f0e43f3227654459af560b772db038d468bfda4",
-      "modified": "2026-12-30"
+      "sha256": "91b0073264ed95fc1be55e96210ffe10a4245275c68bddc7b98d6edefe94424e",
+      "modified": "2026-12-31"
     },
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
@@ -5205,6 +5245,17 @@
       "title": "API Versioning, Pagination, Idempotency & Error Contract",
       "sha256": "c2ce70d8afb5464fe5c36bdbcee2b56e60bc446238ef42a23ffdc9dc70c6f05f",
       "modified": "2026-12-25"
+    },
+    "TF-05-010": {
+      "path": "docs/reviews/findings-2026-12-30.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Findings: 12-item review of v3.1.0",
+      "sha256": "92e7b1970a092375d69ba03a3cfa80690e94bea03c57bb513420e5b5735efe8f",
+      "modified": "2026-12-31"
     }
   }
 }

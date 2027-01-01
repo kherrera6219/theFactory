@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { SystemMessage } from "../../../../components/status";
 import { useSprintTranslation } from "../../../../lib/i18n-slices/sprints";
 import type { MissionRecord } from "../../../../lib/types";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -44,6 +45,7 @@ export function PushLocalBranchModal({
   open,
   onClose,
 }: PushLocalBranchModalProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [branchName, setBranchName] = useState(() => defaultFactoryBranch(missionId));
   const [forceUpdate, setForceUpdate] = useState(false);
@@ -155,7 +157,7 @@ export function PushLocalBranchModal({
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to push verified branch to local repository.",
+          : ui("Unable to push verified branch to local repository."),
       );
     } finally {
       setPushing(false);
@@ -215,7 +217,7 @@ export function PushLocalBranchModal({
         </form>
 
         {error && (
-          <SystemMessage tone="critical" title="Branch push blocked">
+          <SystemMessage tone="critical" title={ui("Branch push blocked")}>
             {error}
           </SystemMessage>
         )}
@@ -226,8 +228,10 @@ export function PushLocalBranchModal({
               tone="success"
               title={ts("pushBranch.successTitle", { branch: result.branch_name })}
             >
-              Commit {result.pushed_commit.slice(0, 12)} pushed without altering your
-              working tree.
+              {ui(
+                "Commit {0} pushed without altering your working tree.",
+                result.pushed_commit.slice(0, 12),
+              )}
             </SystemMessage>
             {result.review_commands && result.review_commands.length > 0 && (
               <pre className="repo-command-pre">

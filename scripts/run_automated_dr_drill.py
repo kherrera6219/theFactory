@@ -41,7 +41,8 @@ def main():
         "--execute",
         action="store_true",
         help="Run the REAL, destructive drill: docker compose down -v (wipes volumes) "
-        "and a real Postgres restore. Without this flag the drill always runs in "
+        "and a real Postgres restore. Only Postgres is restored: Redis, Qdrant, Milvus, "
+        "Neo4j and SeaweedFS data are lost, so use a disposable stack. Without this flag the drill always runs in "
         "dry-run/simulated mode, regardless of --dry-run.",
     )
     args = parser.parse_args()
@@ -86,13 +87,15 @@ def main():
     # Find the backup file and manifest
     backup_dir = "backups"
     backups = [f for f in os.listdir(backup_dir) if f.startswith(f"ulr_{timestamp}") and f.endswith(".sql")]  # noqa: E501
-    if not backups:
-        # fallback to newest
+    if not backups and is_dry_run:
+        # A real drill wipes the volumes next, so it must never fall back to an older backup.
         backups = sorted([f for f in os.listdir(backup_dir) if f.startswith("ulr_") and f.endswith(".sql")], reverse=True)  # noqa: E501
     
     if backups:
         backup_file = os.path.abspath(os.path.join(backup_dir, backups[0]))
         backup_manifest = backup_file + ".json"
+        if not is_dry_run and os.path.getsize(backup_file) == 0:
+            raise RuntimeError(f"Backup {backup_file} is empty; stopping before anything is wiped.")
         print(f"Verified Backup File: {backup_file}")
         print(f"Verified Backup Manifest: {backup_manifest}")
     else:

@@ -4,6 +4,10 @@ Provides opt-in/default-on ``projection_method="tree-sitter"`` extraction across
 20 factory specialist languages (TypeScript 5/6 + TSX, JavaScript, Python, Java 17+,
 Rust, Go, C, C++, C#, Kotlin, Scala, Zig, Ruby, PHP, Haskell, OCaml, Julia, R,
 MATLAB, Mathematica) without modifying ``pod-worker`` golden fixture extractors.
+
+The shipped image installs no tree-sitter grammar packages, so the AST/structural fallback
+is what runs by default. Installing ``tree-sitter`` plus a grammar package (for example
+``tree-sitter-python``) switches that language over; ``projection_method`` records which ran.
 """
 
 from __future__ import annotations

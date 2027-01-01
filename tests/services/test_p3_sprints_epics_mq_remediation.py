@@ -79,6 +79,7 @@ def test_sprint_dispatch_returns_ids_and_cleans_up_worktree_on_db_error(
         "metadata": {},
     }
 
+    monkeypatch.setattr(storage_missions, "fetch_mission", lambda *_a: None)
     monkeypatch.setattr(sprint_dispatcher, "_prepare_ticket_worktree", lambda *_a, **_k: fake_ws)
     monkeypatch.setattr(sprint_dispatcher, "remove_worktree_workspace", lambda ws: cleaned.append(ws))
 
@@ -345,6 +346,18 @@ def test_epic_collect_uses_base_commit_and_spawn_blocks_on_dep_failure_and_budge
     assert unit_ok is True
     assert seen_refs == ["deadbeef1234"]
 
+    monkeypatch.setattr(
+        storage,
+        "fetch_mission",
+        lambda _s, mid: MissionRecord(
+            mission_id=mid,
+            prompt="p",
+            requested_target_language="python",
+            state=MissionState.failed,
+            created_at=datetime.now(UTC),
+            metadata={},
+        ),
+    )
     # Blocked upstream dep + spawn_ids == [] -> epic transitions to BLOCKED
     epics_state: dict[str, Any] = {
         "epic_id": "epic-b",

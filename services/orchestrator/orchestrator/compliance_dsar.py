@@ -15,11 +15,8 @@ Design guarantees:
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import re
-import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +24,7 @@ from typing import Any
 from shared_runtime.pii_guard import detect_pii
 
 from . import storage, storage_core
+from .compliance_dsar_files import _erase_filesystem, _mission_workspace_ids
 from .project_identity import resolve_project_id
 from .settings import Settings
 
@@ -738,140 +736,34 @@ def _erase_redis(settings: Settings, mission_id: str) -> dict[str, Any]:
                 LOGGER.debug("dsar redis client close failed: %s", close_exc)
 
 
-def _erase_local_path_if_contained(root: Path, target: Path) -> bool:
-    root_real = os.path.realpath(str(root))
-    target_abs = os.path.abspath(str(target))
-    if not target_abs.startswith(os.path.abspath(str(root)) + os.sep):
-        raise ValueError("refusing to erase path outside allowed root")
-    if target.is_symlink():
-        target.unlink()
-        return True
-    target_real = os.path.realpath(str(target))
-    if not target_real.startswith(root_real + os.sep):
-        raise ValueError("refusing to erase path resolving outside allowed root")
-    if target.is_dir():
-        shutil.rmtree(target)
-        return True
-    if target.is_file():
-        target.unlink()
-        return True
-    return False
+def _split_shared_workspaces(
+    mission_id: str, workspace_ids: tuple[str, ...]
+) -> tuple[tuple[str, ...], list[str]]:
+    """Separate this mission's imported workspaces from those another mission still uses.
 
-
-def _sidecar_has_legal_hold(meta_path: Path) -> bool:
-    if not meta_path.is_file():
-        return False
-    try:
-        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(loaded, dict) and loaded.get("legal_hold") is True
-
-
-def _erase_single_artifact_entry(fpath: Path) -> tuple[bool, int]:
-    """Delete one non-held artifact or sidecar file; return ``(removed, held)``."""
-    if fpath.name.endswith(".meta.json"):
-        if _sidecar_has_legal_hold(fpath):
-            return False, 0
-        fpath.unlink()
-        return True, 0
-    if _sidecar_has_legal_hold(Path(f"{fpath}.meta.json")):
-        return False, 1
-    fpath.unlink()
-    return True, 0
-
-
-def _validate_contained_path(root: Path, target: Path) -> bool:
-    """Validate realpath containment; return True if symlink was unlinked directly."""
-    root_real = os.path.realpath(str(root))
-    target_abs = os.path.abspath(str(target))
-    if not target_abs.startswith(os.path.abspath(str(root)) + os.sep):
-        raise ValueError("refusing to erase path outside allowed root")
-    if target.is_symlink():
-        target.unlink()
-        return True
-    if not target.exists():
-        return False
-    target_real = os.path.realpath(str(target))
-    if not target_real.startswith(root_real + os.sep):
-        raise ValueError("refusing to erase path resolving outside allowed root")
-    return False
-
-
-def _erase_local_artifact_dir_respecting_legal_hold(root: Path, target: Path) -> tuple[bool, int]:
-    if _validate_contained_path(root, target):
-        return True, 0
-    if not target.exists():
-        return False, 0
-    if target.is_file():
-        return _erase_single_artifact_entry(target)
-    removed_any = False
-    held = 0
-    for dirpath, _dirnames, filenames in os.walk(target, topdown=False):
-        cur_dir = Path(dirpath)
-        for name in filenames:
-            did_remove, held_inc = _erase_single_artifact_entry(cur_dir / name)
-            removed_any = removed_any or did_remove
-            held += held_inc
-        if not any(cur_dir.iterdir()):
-            cur_dir.rmdir()
-    return removed_any, held
-
-
-def _filesystem_erasure_targets(settings: Settings, mission_id: str) -> list[tuple[str, Path, Path]]:
-    delivery_dir = Path(getattr(settings, "delivery_dir", "output"))
-    ws_root = Path(getattr(settings, "workspace_root", "workspaces"))
-    prefix = str(getattr(settings, "object_storage_prefix", "missions") or "missions").strip("/")
-    artifact_store_root = delivery_dir / ".artifact-store"
-    artifact_store_base = artifact_store_root / prefix if prefix else artifact_store_root
-    targets: list[tuple[str, Path, Path]] = [
-        ("sow", delivery_dir / ".sow", delivery_dir / ".sow" / f"{mission_id}.json"),
-        ("delivery", delivery_dir, delivery_dir / mission_id),
-        ("blocked", delivery_dir / ".blocked", delivery_dir / ".blocked" / mission_id),
-        ("local_artifact_store", artifact_store_base, artifact_store_base / mission_id),
-        ("workspace", ws_root, ws_root / mission_id),
-    ]
-    dep_cache_raw = str(
-        getattr(settings, "dep_cache_root", "")
-        or os.getenv("DEPENDENCY_PROVISIONER_CACHE_ROOT", "")
-        or ""
-    ).strip()
-    if dep_cache_raw:
-        dep_root = Path(dep_cache_raw)
-        targets.append(("dep_cache", dep_root, dep_root / mission_id))
-    rir_raw = str(
-        getattr(settings, "refined_ir_store_path", "")
-        or os.getenv("REFINED_IR_STORE_PATH", "")
-        or ""
-    ).strip()
-    if rir_raw:
-        rir_root = Path(rir_raw) / "missions"
-        targets.append(("refined_ir", rir_root, rir_root / mission_id))
-    return targets
-
-
-def _erase_filesystem(settings: Settings, mission_id: str) -> dict[str, Any]:
-    removed: list[str] = []
-    errors: list[str] = []
-    legal_hold_retained = 0
-    for label, root, target in _filesystem_erasure_targets(settings, mission_id):
-        if not root.is_dir():
-            continue
+    When usage cannot be checked, the workspace is reported as retained, never deleted.
+    """
+    own: list[str] = []
+    shared: list[str] = []
+    for ws_id in dict.fromkeys(workspace_ids):
         try:
-            if label == "local_artifact_store":
-                did_remove, held = _erase_local_artifact_dir_respecting_legal_hold(root, target)
-                legal_hold_retained += held
-                if did_remove:
-                    removed.append(str(target))
-            elif _erase_local_path_if_contained(root, target):
-                removed.append(str(target))
+            with storage_core.get_connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 1 FROM missions
+                    WHERE mission_id <> %s
+                      AND (metadata_json #>> '{workspace,workspace_id}' = %s
+                           OR metadata_json #>> '{repo_import,workspace_id}' = %s)
+                    LIMIT 1
+                    """,
+                    (mission_id, ws_id, ws_id),
+                )
+                in_use = cur.fetchone() is not None
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"{label}:{type(exc).__name__}")
-    status = "partial" if (errors or legal_hold_retained) else "erased"
-    payload: dict[str, Any] = {"status": status, "removed": removed, "errors": errors}
-    if legal_hold_retained:
-        payload["legal_hold_retained"] = legal_hold_retained
-    return payload
+            LOGGER.warning("dsar workspace usage check failed for %s: %s", mission_id, exc)
+            in_use = True
+        (shared if in_use else own).append(ws_id)
+    return tuple(own), shared
 
 
 def erase_mission_data(
@@ -894,6 +786,9 @@ def erase_mission_data(
         else resolve_project_id(existing.metadata if existing else {}, mission_id=clean_mid)
     )
 
+    workspace_ids, shared_workspace_ids = _split_shared_workspaces(
+        clean_mid, _mission_workspace_ids(existing.metadata if existing is not None else None)
+    )
     stores = {
         "postgres": _erase_postgres(clean_mid, project_id),
         "qdrant": _erase_qdrant(settings, clean_mid),
@@ -901,8 +796,13 @@ def erase_mission_data(
         "neo4j": _erase_neo4j(settings, clean_mid),
         "object_store": _erase_object_store(settings, clean_mid),
         "redis": _erase_redis(settings, clean_mid),
-        "filesystem": _erase_filesystem(settings, clean_mid),
+        "filesystem": _erase_filesystem(settings, clean_mid, workspace_ids),
     }
+
+    if shared_workspace_ids:
+        stores["filesystem"]["shared_workspaces_retained"] = shared_workspace_ids
+        if stores["filesystem"].get("status") == "erased":
+            stores["filesystem"]["status"] = "partial"
 
     now_iso = datetime.now(UTC).isoformat()
     tombstone_id: str | None = None

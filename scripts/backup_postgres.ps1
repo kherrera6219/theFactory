@@ -1,6 +1,7 @@
 param(
     [switch]$DryRun,
-    [string]$Timestamp
+    [string]$Timestamp,
+    [string]$ComposeFile = "deploy/docker-compose.yaml"
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,7 +26,22 @@ if ($DryRun) {
 }
 else {
     Write-Host "Creating PostgreSQL backup: $backupPath"
-    docker compose -f deploy/docker-compose.yaml exec -T postgres pg_dump -U postgres -d ulr > $backupPath
+    # Dump to a file inside the container and copy it out. Redirecting with ">" makes
+    # Windows PowerShell re-encode the dump, which damages every non-ASCII character.
+    $containerPath = "/tmp/ulr_$timestamp.sql"
+    try {
+        docker compose -f $ComposeFile exec -T postgres sh -c "pg_dump -U `$POSTGRES_USER -d `$POSTGRES_DB -f $containerPath"
+        if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
+        docker compose -f $ComposeFile cp "postgres:$containerPath" $backupPath
+        if ($LASTEXITCODE -ne 0) { throw "copying the backup out of the container failed with exit code $LASTEXITCODE" }
+    }
+    finally {
+        docker compose -f $ComposeFile exec -T postgres rm -f $containerPath
+    }
+    $tail = Get-Content -Path $backupPath -Tail 10 -Encoding UTF8
+    if (-not ($tail -match "PostgreSQL database dump complete")) {
+        throw "backup file is incomplete: the end-of-dump marker is missing"
+    }
 }
 
 if (-not (Test-Path $backupPath)) {

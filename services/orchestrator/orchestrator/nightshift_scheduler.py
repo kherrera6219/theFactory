@@ -13,7 +13,7 @@ import logging
 import os
 import socket
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +27,10 @@ from shared_runtime.structured_logging import (
 )
 from shared_runtime.tracing import start_linked_span
 
-from . import audit_events, storage, storage_nightshift, storage_projects
+from . import audit_events, storage, storage_epics, storage_nightshift, storage_projects
 from .metrics_v310 import record_nightshift_run
 from .mission_attention import is_system_mission
+from .mission_flow_v2.base import _resolve_data_classification
 from .models import MissionState
 from .nightshift_budget import bind_nightshift_budget_context, summarize_nightshift_cfo_spend
 from .nightshift_jobs import (
@@ -42,7 +43,9 @@ from .nightshift_jobs import (
     run_security_and_license_job,
     run_workflow_replay_job,
 )
+from .nightshift_schedule import next_scheduled_run
 from .runtime import ensure_runtime_ready
+from .workflow_playwright import execute_workflow_in_browser_sandbox
 from .workspace import MissionWorkspace
 
 LOGGER = logging.getLogger(__name__)
@@ -50,6 +53,8 @@ LOGGER = logging.getLogger(__name__)
 
 _LEASE_TTL_SECONDS = 60
 _LEASE_RENEW_INTERVAL_SECONDS = 20.0
+_YIELD_RETRY = timedelta(minutes=30)
+_MAX_REPLAYS_PER_RUN = 5
 
 
 def _owner_id() -> str:
@@ -107,6 +112,65 @@ def _resolve_project_source_workspace(
         except Exception as exc:  # noqa: BLE001
             LOGGER.debug("Night Shift skipped accepted workspace %s for %s: %s", ws_id, project_id, exc)
     return None, None, None
+
+
+def _policy_next_run(policy: dict[str, Any]) -> datetime:
+    try:
+        return next_scheduled_run(
+            str(policy.get("cron_expr") or "0 2 * * *"), str(policy.get("timezone") or "UTC")
+        )
+    except ValueError as exc:
+        LOGGER.warning("nightshift schedule unusable, retrying in a day: %s", exc)
+        return datetime.now(UTC) + timedelta(hours=24)
+
+
+async def _defer_skipped_policy(
+    settings: Any, policy: dict[str, Any], outcome: dict[str, Any]
+) -> None:
+    """Give a project that could not run a later time instead of leaving it first in line."""
+    if outcome.get("executed") or outcome.get("reason") == "run_failed":
+        return
+    yielded = outcome.get("reason") == "yielded_to_active_missions"
+    await asyncio.to_thread(
+        storage_nightshift.defer_nightshift_policy,
+        settings,
+        project_id=str(policy["project_id"]),
+        next_run_at=datetime.now(UTC) + _YIELD_RETRY if yielded else _policy_next_run(policy),
+    )
+
+
+def resolve_source_classification(
+    settings: Any, project_id: str, base_version_id: str | None
+) -> str | None:
+    """Return the data classification of the mission that produced the accepted version."""
+    if not base_version_id:
+        return None
+    version = storage_projects.get_accepted_version(settings, project_id, base_version_id)
+    mission_id = str((version or {}).get("mission_id") or "").strip()
+    mission = storage.fetch_mission(settings, mission_id) if mission_id else None
+    return _resolve_data_classification(mission, mission.metadata) if mission else None
+
+
+async def _replay_saved_workflows(
+    app: FastAPI, settings: Any, project_id: str
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Run the project's saved workflows in the sandbox browser."""
+    stored = await asyncio.to_thread(
+        storage_epics.list_workflow_recordings, settings, project_id, limit=_MAX_REPLAYS_PER_RUN
+    )
+    recordings: list[dict[str, Any]] = []
+    outcomes: dict[str, dict[str, Any]] = {}
+    for row in stored:
+        rec_id = str(row["recording_id"])
+        try:
+            outcomes[rec_id] = await execute_workflow_in_browser_sandbox(
+                app=app, settings=settings, project_id=project_id, recording_id=rec_id
+            )
+        except (LookupError, ValueError) as exc:
+            LOGGER.warning("nightshift could not replay %s: %s", rec_id, exc)
+            continue
+        recordings.append({**row["recording"], "recording_id": rec_id})
+    return recordings, outcomes
 
 
 async def execute_project_nightshift_run(
@@ -237,8 +301,16 @@ async def _execute_nightshift_run_body(
             allocated_cap_usd=allocated_cap,
             routing_mode=routing_mode,
             ollama_model=policy.get("ollama_model"),
+            project_data_classification=await asyncio.to_thread(
+                resolve_source_classification, settings, project_id, base_version_id
+            ),
         ) as ctx:
             eff_routing = str(ctx["effective_routing_mode"])
+            replay_outcomes: dict[str, dict[str, Any]] = {}
+            if workflow_recordings is None and "workflow_replay" in enabled_jobs:
+                workflow_recordings, replay_outcomes = await _replay_saved_workflows(
+                    app, settings, project_id
+                )
             candidates = await _run_enabled_jobs(
                 enabled_jobs=enabled_jobs,
                 run_id=run_id,
@@ -250,6 +322,7 @@ async def _execute_nightshift_run_body(
                 settings=settings,
                 allow_llm=allow_llm,
                 workflow_recordings=workflow_recordings or [],
+                replay_outcomes=replay_outcomes,
                 open_issues=open_issues or [],
                 release_commit=commit,
                 repro_runner=repro_runner,
@@ -276,6 +349,7 @@ async def _execute_nightshift_run_body(
             )
             if saved is not None:
                 proposals_created.append(saved)
+                await _record_proposal_created(app, sys_mission_id, saved)
 
         term_status = (
             "budget_capped"
@@ -293,6 +367,7 @@ async def _execute_nightshift_run_body(
             status=term_status,
             spent_usd=spent_usd,
             jobs_summary=jobs_summary,
+            next_run_at=_policy_next_run(policy),
         )
         await _record_nightshift_audit_action(
             app=app,
@@ -347,6 +422,7 @@ async def _execute_nightshift_run_body(
             status="failed",
             spent_usd=spent_usd,
             jobs_summary=failure_summary,
+            next_run_at=_policy_next_run(policy),
         )
         await _record_nightshift_audit_action(
             app=app,
@@ -383,6 +459,7 @@ async def _run_enabled_jobs(
     settings: Any,
     allow_llm: bool,
     workflow_recordings: list[dict[str, Any]],
+    replay_outcomes: dict[str, dict[str, Any]],
     open_issues: list[dict[str, Any]],
     release_commit: str,
     repro_runner: Any | None,
@@ -393,8 +470,11 @@ async def _run_enabled_jobs(
     if "cve_dep_hygiene" in enabled_jobs:
         executed.append("cve_dep_hygiene")
         candidates.extend(
-            run_cve_and_dep_hygiene_job(
-                run_id=run_id, generated_output=generated_output, language=language
+            await asyncio.to_thread(
+                run_cve_and_dep_hygiene_job,
+                run_id=run_id,
+                generated_output=generated_output,
+                language=language,
             )
         )
     if "dep_absorption_trial" in enabled_jobs:
@@ -422,7 +502,11 @@ async def _run_enabled_jobs(
         )
     if "workflow_replay" in enabled_jobs and workflow_recordings:
         executed.append("workflow_replay")
-        candidates.extend(run_workflow_replay_job(recordings=workflow_recordings))
+        candidates.extend(
+            run_workflow_replay_job(
+                recordings=workflow_recordings, execution_results_by_id=replay_outcomes
+            )
+        )
     if "issue_reproduction" in enabled_jobs and open_issues:
         executed.append("issue_reproduction")
         candidates.extend(
@@ -435,7 +519,42 @@ async def _run_enabled_jobs(
                 repro_runner=repro_runner,
             )
         )
+    skipped = {
+        "workflow_replay": "no saved workflows for this project",
+        "issue_reproduction": "no bug reports were supplied to this run",
+    }
+    jobs_summary["jobs_skipped"] = [
+        {"job": job, "reason": reason}
+        for job, reason in skipped.items()
+        if job in enabled_jobs and job not in executed
+    ]
     return candidates
+
+
+async def _record_proposal_created(
+    app: FastAPI | None, sys_mission_id: str, proposal: dict[str, Any]
+) -> None:
+    if app is None:
+        return
+    try:
+        await audit_events.record_audit_event(
+            app,
+            mission_id=sys_mission_id,
+            agent_id=str(proposal.get("agent_id") or "AGENT-04-ACCOUNTANT"),
+            service_name="orchestrator",
+            event_type="NIGHTSHIFT_PROPOSAL_CREATED",
+            object_type="nightshift_proposal",
+            object_id=str(proposal.get("proposal_id") or "") or None,
+            payload_summary={
+                "project_id": proposal.get("project_id"),
+                "severity": proposal.get("severity"),
+                "title": proposal.get("title"),
+            },
+        )
+    except Exception:
+        LOGGER.warning(
+            "nightshift proposal event was not saved: %s", proposal.get("proposal_id"), exc_info=True
+        )
 
 
 async def _record_nightshift_audit_action(
@@ -579,7 +698,7 @@ async def nightshift_scheduler_loop(app: FastAPI) -> None:
                     limit=5,
                 )
                 for policy in due:
-                    lease_ok, _ = await _run_project_with_lease_renewal(
+                    lease_ok, outcome = await _run_project_with_lease_renewal(
                         app,
                         project_id=str(policy["project_id"]),
                         redis_client=redis_client,
@@ -587,6 +706,7 @@ async def nightshift_scheduler_loop(app: FastAPI) -> None:
                     )
                     if not lease_ok:
                         break
+                    await _defer_skipped_policy(settings, policy, outcome)
         except asyncio.CancelledError:
             raise
         except Exception:

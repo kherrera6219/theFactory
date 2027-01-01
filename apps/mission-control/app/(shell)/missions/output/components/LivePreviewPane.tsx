@@ -32,6 +32,8 @@ interface LivePreviewPaneProps {
   onQueueElementComment?: (comment: InlineCommentDraft) => void;
   onApplyElementCommentNow?: (comment: InlineCommentDraft) => void;
   onWorkflowReplayCompleted?: () => void;
+  /** Review items already staged; applying a fix now sends them too, since it changes the revision. */
+  stagedReviewCount?: number;
 }
 
 export function LivePreviewPane({
@@ -47,6 +49,7 @@ export function LivePreviewPane({
   onQueueElementComment,
   onApplyElementCommentNow,
   onWorkflowReplayCompleted,
+  stagedReviewCount = 0,
 }: LivePreviewPaneProps) {
   const { t } = useLocale();
   const { tr } = useEpicsReviewI18n();
@@ -250,6 +253,7 @@ export function LivePreviewPane({
           virtualFiles={virtualFiles}
           defaultFilePath={defaultFilePath}
           applying={applyingRevision}
+          stagedReviewCount={stagedReviewCount}
           onQueueComment={(comment) => onQueueElementComment?.(comment)}
           onApplyImmediate={(comment) => {
             onApplyElementCommentNow?.(comment);

@@ -5,11 +5,13 @@ import Link from "next/link";
 
 import { Panel } from "../../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../../components/status";
+import { isFeatureDisabled } from "../../../lib/feature-disabled";
 import {
   useSprintTranslation,
   type SprintMessageKey,
 } from "../../../lib/i18n-slices/sprints";
 import { SprintPlannerModal } from "./SprintPlannerModal";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 export type SprintColumnKey =
   | "backlog"
@@ -57,6 +59,27 @@ const KANBAN_COLUMNS: ReadonlyArray<{
   { key: "shipped", labelKey: "sprint.col.shipped" },
 ];
 
+const IDLE_REASONS: Record<string, string> = {
+  sprint_not_active: "This sprint is not active.",
+  all_slots_in_use: "All engineering slots are in use. Try again when a ticket finishes.",
+  source_unavailable: "The project's source code is not available, so nothing was started.",
+  no_ready_tickets: "No tickets are ready. They may be waiting for another ticket to finish.",
+  sprint_dispatch_lease_busy: "Another launch is already running for this sprint.",
+};
+
+type DispatchResult = {
+  launched_mission_ids?: string[];
+  reason?: string;
+  held?: { sprint_item_id: string; reason: string }[];
+};
+
+function describeDispatch(result: DispatchResult): string {
+  const count = result.launched_mission_ids?.length ?? 0;
+  if (count > 0) return `Started ${count} ${count === 1 ? "ticket" : "tickets"}.`;
+  const heldReason = result.held?.[0]?.reason;
+  return heldReason ?? IDLE_REASONS[result.reason ?? ""] ?? "No tickets were started.";
+}
+
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === "AbortError";
 }
@@ -94,6 +117,7 @@ export function SprintBoardView({
   projectId,
   onOpenMergeQueue,
 }: SprintBoardViewProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [sprints, setSprints] = useState<SprintSummaryRecord[]>([]);
   const [activeSprintId, setActiveSprintId] = useState<string | null>(null);
@@ -105,6 +129,13 @@ export function SprintBoardView({
   const [busy, setBusy] = useState(false);
   const [featureDisabled, setFeatureDisabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmUnpriced, setConfirmUnpriced] = useState(false);
+
+  useEffect(() => {
+    setNotice(null);
+    setConfirmUnpriced(false);
+  }, [activeSprintId]);
 
   useEffect(() => {
     activeSprintIdRef.current = activeSprintId;
@@ -127,7 +158,7 @@ export function SprintBoardView({
         if (!resp.ok) {
           const detail = await parseResponseError(resp);
           if (effectiveSignal?.aborted) return;
-          if (resp.status === 409) {
+          if (isFeatureDisabled(resp.status, detail)) {
             setFeatureDisabled(true);
           }
           setError(detail);
@@ -149,11 +180,11 @@ export function SprintBoardView({
       } catch (err) {
         if (isAbortError(err) || effectiveSignal?.aborted) return;
         setError(
-          err instanceof Error ? err.message : "Unable to load sprint board.",
+          err instanceof Error ? err.message : ui("Unable to load sprint board."),
         );
       }
     },
-    [],
+    [ui],
   );
 
   const loadSprints = useCallback(
@@ -173,7 +204,7 @@ export function SprintBoardView({
           setSprints([]);
           setActiveSprintId(null);
           setItems([]);
-          if (resp.status === 409) {
+          if (isFeatureDisabled(resp.status, detail)) {
             setFeatureDisabled(true);
           }
           setError(detail);
@@ -197,14 +228,14 @@ export function SprintBoardView({
         }
       } catch (err) {
         if (isAbortError(err) || signal?.aborted) return;
-        setError(err instanceof Error ? err.message : "Unable to load sprints.");
+        setError(err instanceof Error ? err.message : ui("Unable to load sprints."));
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
         }
       }
     },
-    [loadBoard],
+    [loadBoard, ui],
   );
 
   useEffect(() => {
@@ -228,7 +259,7 @@ export function SprintBoardView({
   if (!projectId) {
     return (
       <Panel title={ts("projects.tab.sprints")} className="projects-full-span">
-        <EmptyState title="Select a project to view its Sprint Board" compact>
+        <EmptyState title={ui("Select a project to view its Sprint Board")} compact>
           {ts("sprint.emptyBody")}
         </EmptyState>
       </Panel>
@@ -238,29 +269,40 @@ export function SprintBoardView({
   const activeSprint =
     sprints.find((s) => s.sprint_id === activeSprintId) ?? null;
 
+  const hasUnknownCost =
+    activeSprint !== null && typeof activeSprint.quoted_likely_usd !== "number";
+
   async function handleApproveSow() {
     if (!projectId || !activeSprintId || featureDisabled) return;
+    if (hasUnknownCost && !confirmUnpriced) {
+      setConfirmUnpriced(true);
+      return;
+    }
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const resp = await fetch(
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/approve-sow`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ unpriced_ack: true, dispatch_wave: true }),
+          body: JSON.stringify({ unpriced_ack: hasUnknownCost, dispatch_wave: true }),
         },
       );
       if (!resp.ok) {
         const detail = await parseResponseError(resp);
-        if (resp.status === 409) {
+        if (isFeatureDisabled(resp.status, detail)) {
           setFeatureDisabled(true);
         }
         throw new Error(detail);
       }
+      const data = (await resp.json().catch(() => ({}))) as { dispatch?: DispatchResult };
+      setConfirmUnpriced(false);
       await loadBoard(projectId, activeSprintId);
+      if (data.dispatch) setNotice(describeDispatch(data.dispatch));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SOW approval failed.");
+      setError(err instanceof Error ? err.message : ui("SOW approval failed."));
     } finally {
       setBusy(false);
     }
@@ -270,6 +312,7 @@ export function SprintBoardView({
     if (!projectId || !activeSprintId || featureDisabled) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const resp = await fetch(
         `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/dispatch`,
@@ -277,14 +320,40 @@ export function SprintBoardView({
       );
       if (!resp.ok) {
         const detail = await parseResponseError(resp);
-        if (resp.status === 409) {
+        if (isFeatureDisabled(resp.status, detail)) {
           setFeatureDisabled(true);
         }
         throw new Error(detail);
       }
+      const result = (await resp.json().catch(() => ({}))) as DispatchResult;
       await loadBoard(projectId, activeSprintId);
+      setNotice(describeDispatch(result));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Wave dispatch failed.");
+      setError(err instanceof Error ? err.message : ui("Wave dispatch failed."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRetry(item: SprintItemRecord) {
+    if (!projectId || !activeSprintId || featureDisabled) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const resp = await fetch(
+        `/api/gateway/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(activeSprintId)}/items/${encodeURIComponent(item.sprint_item_id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ column_state: "sow_quoted" }),
+        },
+      );
+      if (!resp.ok) throw new Error(await parseResponseError(resp));
+      await loadBoard(projectId, activeSprintId);
+      setNotice(ui("\"{0}\" is ready to start again with the next wave.", item.title));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ui("Retry failed."));
     } finally {
       setBusy(false);
     }
@@ -315,7 +384,7 @@ export function SprintBoardView({
       await loadBoard(projectId, activeSprint.sprint_id);
       onOpenMergeQueue?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Merge Queue enqueue failed.");
+      setError(err instanceof Error ? err.message : ui("Merge Queue enqueue failed."));
     } finally {
       setBusy(false);
     }
@@ -330,7 +399,7 @@ export function SprintBoardView({
         <div className="inline-actions">
           {sprints.length > 0 && (
             <select
-              aria-label="Select active sprint"
+              aria-label={ui("Select active sprint")}
               value={activeSprintId ?? ""}
               onChange={(e) => {
                 const next = e.target.value;
@@ -363,7 +432,9 @@ export function SprintBoardView({
                 disabled={busy || featureDisabled}
                 onClick={() => void handleApproveSow()}
               >
-                {ts("sprint.approveSowButton")}
+                {confirmUnpriced
+                  ? ui("Approve with unknown cost")
+                  : ts("sprint.approveSowButton")}
               </button>
             )}
             {activeSprint.status === "active" && (
@@ -389,21 +460,35 @@ export function SprintBoardView({
       </div>
 
       {featureDisabled && (
-        <SystemMessage tone="warning" title="Sprint Board disabled">
-          {error ? `${error} ` : ""}Set <code>SPRINT_BOARD_ENABLED=true</code> on
-          the orchestrator service to enable sprint planning and dispatch.
+        <SystemMessage tone="warning" title={ui("Sprint Board disabled")}>
+          {error ? `${error} ` : ""}{ui(
+            "Set {0} on the orchestrator service to enable sprint planning and dispatch.",
+            "SPRINT_BOARD_ENABLED=true",
+          )}
         </SystemMessage>
       )}
 
       {error && !featureDisabled && (
-        <SystemMessage tone="critical" title="Sprint Board error">
+        <SystemMessage tone="critical" title={ui("Sprint Board error")}>
           {error}
+        </SystemMessage>
+      )}
+
+      {confirmUnpriced && hasUnknownCost && (
+        <SystemMessage tone="warning" title={ui("Some ticket costs are unknown")}>
+          {ui("At least one ticket uses a model with no known price, so this sprint has no total. Choose the approve button again to continue anyway.")}
+        </SystemMessage>
+      )}
+
+      {notice && (
+        <SystemMessage tone="info" title={ui("Sprint update")}>
+          {notice}
         </SystemMessage>
       )}
 
       {loading && (
         <p className="muted" role="status">
-          Loading sprints…
+          {ui("Loading sprints…")}
         </p>
       )}
 
@@ -415,18 +500,20 @@ export function SprintBoardView({
         <>
           <div className="sprint-kpi-strip">
             <span>
-              <strong>Sprint:</strong> {activeSprint.title}
+              <strong>{ui("Sprint:")}</strong> {activeSprint.title}
             </span>
             <span>
-              <strong>Branch:</strong> {activeSprint.integration_branch}
+              <strong>{ui("Branch:")}</strong> {activeSprint.integration_branch}
             </span>
             <span>
-              <strong>SOW Quote:</strong> $
-              {(activeSprint.quoted_likely_usd ?? 0).toFixed(4)}
+              <strong>{ui("SOW Quote:")}</strong>{" "}
+              {typeof activeSprint.quoted_likely_usd === "number"
+                ? `$${activeSprint.quoted_likely_usd.toFixed(4)}`
+                : ui("Unknown")}
             </span>
             {typeof activeSprint.budget_cap_usd === "number" && (
               <span>
-                <strong>Budget Cap:</strong> $
+                <strong>{ui("Budget Cap:")}</strong> $
                 {activeSprint.budget_cap_usd.toFixed(2)}
               </span>
             )}
@@ -440,7 +527,7 @@ export function SprintBoardView({
           <div
             className="sprint-kanban-grid"
             role="region"
-            aria-label="Six-column CEO Sprint Kanban board"
+            aria-label={ui("Six-column CEO Sprint Kanban board")}
           >
             {KANBAN_COLUMNS.map((col) => {
               const colItems = items.filter((i) => i.column_state === col.key);
@@ -466,9 +553,11 @@ export function SprintBoardView({
                             {ts("sprint.waveBadge", { wave: ticket.wave_index })}
                           </span>
                           <span>{ticket.requested_target_language}</span>
-                          {typeof ticket.quoted_likely_usd === "number" && (
-                            <span>${ticket.quoted_likely_usd.toFixed(4)}</span>
-                          )}
+                          <span>
+                            {typeof ticket.quoted_likely_usd === "number"
+                              ? `$${ticket.quoted_likely_usd.toFixed(4)}`
+                              : ui("Cost unknown")}
+                          </span>
                         </div>
                         {ticket.blocker_reason && (
                           <div className="sprint-blocker-banner">
@@ -481,8 +570,18 @@ export function SprintBoardView({
                               href={`/missions/output?id=${encodeURIComponent(ticket.mission_id)}`}
                               className="secondary-button shell-link-button"
                             >
-                              Output
+                              {ui("Output")}
                             </Link>
+                            {col.key === "in_engineering" && ticket.blocker_reason && (
+                              <button
+                                type="button"
+                                disabled={busy || featureDisabled}
+                                aria-label={ui("Retry {0}", ticket.title)}
+                                onClick={() => void handleRetry(ticket)}
+                              >
+                                {ui("Retry")}
+                              </button>
+                            )}
                             {col.key === "cto_review" && (
                               <button
                                 type="button"

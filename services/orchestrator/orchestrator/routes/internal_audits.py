@@ -289,6 +289,11 @@ async def upsert_audit_report(
         payload.report,
         created_at,
     )
+    # A repeated audit_id with a new result is stored under its own revision ID. Every copy
+    # must use that ID, or the mirrors would overwrite the earlier report.
+    stored_audit_id = str((record or {}).get("audit_id") or payload.audit_id)
+    if stored_audit_id != payload.audit_id:
+        payload = payload.model_copy(update={"audit_id": stored_audit_id})
     if app.state.settings.neo4j_enabled:
         try:
             await _main._run_optional_mirror_write(

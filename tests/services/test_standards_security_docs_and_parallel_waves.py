@@ -416,6 +416,10 @@ async def test_group_slices_into_waves_and_parallel_execution(tmp_path) -> None:
         workspace_id = "ws-wave-1"
         base_commit = "sha-0"
 
+        def current_head(self):
+            return self.base_commit
+
+
         def list_files(self):
             return []
 

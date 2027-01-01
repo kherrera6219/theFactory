@@ -5,12 +5,14 @@ import type { PickedElementPayload } from "../../../../api/local/_lib/preview-in
 import type { InlineCommentDraft } from "../../../../lib/diff-hunks";
 import type { VirtualFileEntry } from "../../../../lib/file-tree";
 import { useEpicsReviewI18n } from "../../../../lib/i18n-slices/epics-review";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 interface PreviewElementDirectorDrawerProps {
   pickedElement: PickedElementPayload;
   virtualFiles: VirtualFileEntry[];
   defaultFilePath: string;
   applying?: boolean;
+  stagedReviewCount?: number;
   onQueueComment: (comment: InlineCommentDraft) => void;
   onApplyImmediate: (comment: InlineCommentDraft) => void;
   onClose: () => void;
@@ -46,10 +48,12 @@ export function PreviewElementDirectorDrawer({
   virtualFiles,
   defaultFilePath,
   applying = false,
+  stagedReviewCount = 0,
   onQueueComment,
   onApplyImmediate,
   onClose,
 }: PreviewElementDirectorDrawerProps) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const inputId = useId();
   const [instruction, setInstruction] = useState("");
@@ -96,7 +100,7 @@ export function PreviewElementDirectorDrawer({
               pickedElement.contrast_ratio < 4.5 ? "tone-text--warning" : "tone-text--healthy"
             }`}
           >
-            Contrast: {pickedElement.contrast_ratio}:1
+            {ui("Contrast: {0}:1", pickedElement.contrast_ratio)}
           </span>
         )}
         <span className="preview-chip mono-id">
@@ -106,7 +110,7 @@ export function PreviewElementDirectorDrawer({
           type="button"
           className="secondary-button compact-btn--xs"
           onClick={onClose}
-          aria-label="Close element director"
+          aria-label={ui("Close element director")}
         >
           ×
         </button>
@@ -123,7 +127,7 @@ export function PreviewElementDirectorDrawer({
       )}
 
       <label htmlFor={inputId} className="sr-only">
-        Visual revision instruction
+        {ui("Visual revision instruction")}
       </label>
       <textarea
         id={inputId}
@@ -155,6 +159,9 @@ export function PreviewElementDirectorDrawer({
           {tr("preview.applyNow")}
         </button>
       </div>
+      {stagedReviewCount > 0 && (
+        <p className="muted">{tr("preview.applyIncludesStaged", { count: stagedReviewCount })}</p>
+      )}
     </div>
   );
 }

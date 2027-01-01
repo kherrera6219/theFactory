@@ -9,8 +9,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_sprints
+from .. import merge_queue, sprint_dispatcher, sprint_planner, storage_missions, storage_sprints
 from ..auth import AuthContext, enforce_mission_tenant_access
+from ..project_audit import record_project_event
 from ..project_identity import normalize_project_id
 from ..workspace_binding_api import (
     bind_or_sync_local_mirror_sync,
@@ -360,7 +361,7 @@ async def create_project_sprint_route(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="sprint"
     )
     try:
-        return await asyncio.to_thread(
+        planned = await asyncio.to_thread(
             sprint_planner.plan_and_quote_sprint,
             settings,
             project_id=safe_pid,
@@ -377,6 +378,17 @@ async def create_project_sprint_route(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    sprint = planned.get("sprint")
+    await record_project_event(
+        request.app,
+        project_id=safe_pid,
+        event_type="SPRINT_CREATED",
+        object_type="sprint",
+        object_id=str(sprint.get("sprint_id") or "") if isinstance(sprint, dict) else None,
+        tenant_id=auth.tenant_id,
+        payload_summary={"actor": str(auth.operator_id or "operator"), "title": payload.title},
+    )
+    return planned
 
 
 @router.get("/internal/projects/{project_id}/sprints/{sprint_id}")
@@ -441,6 +453,15 @@ async def approve_project_sprint_sow_route(
             sprint_id=safe_sid,
             approved_by=actor,
             unpriced_ack=req.unpriced_ack,
+        )
+        await record_project_event(
+            request.app,
+            project_id=safe_pid,
+            event_type="SPRINT_APPROVED",
+            object_type="sprint",
+            object_id=safe_sid,
+            tenant_id=auth.tenant_id,
+            payload_summary={"actor": actor, "unpriced_ack": bool(req.unpriced_ack)},
         )
         dispatch_res = (
             await sprint_dispatcher.dispatch_ready_sprint_wave_guarded(
@@ -527,6 +548,22 @@ async def patch_project_sprint_item_route(
         record_tenant=sprint.get("tenant_id"),
         resource_label="sprint",
     )
+    if payload.column_state == "sow_quoted":
+        item = await asyncio.to_thread(
+            storage_sprints.fetch_sprint_item, settings, safe_sid, safe_iid
+        )
+        if item is not None and item.get("mission_id"):
+            # Moving a launched ticket back means "try again"; only a failed one may.
+            try:
+                return await asyncio.to_thread(
+                    sprint_dispatcher.retry_sprint_item,
+                    settings,
+                    project_id=safe_pid,
+                    sprint_id=safe_sid,
+                    sprint_item_id=safe_iid,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
         updated = await asyncio.to_thread(
             storage_sprints.transition_sprint_item_column,
@@ -592,6 +629,10 @@ async def enqueue_project_merge_queue_route(
     await asyncio.to_thread(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="merge_queue"
     )
+    mission = await asyncio.to_thread(storage_missions.fetch_mission, settings, safe_mid)
+    if mission is None:
+        raise HTTPException(status_code=404, detail="mission not found")
+    enforce_mission_tenant_access(settings, auth, mission.metadata)
     actor = str(auth.operator_id or "operator").strip() or "operator"
     try:
         queued = await asyncio.to_thread(
@@ -610,6 +651,16 @@ async def enqueue_project_merge_queue_route(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    await record_project_event(
+        request.app,
+        project_id=safe_pid,
+        mission=mission,
+        event_type="MERGE_QUEUE_ENQUEUED",
+        object_type="merge_queue",
+        object_id=str(queued.get("queue_id") or "") or None,
+        payload_summary={"actor": actor, "target_branch": payload.target_branch},
+    )
 
     if payload.process_now:
         proc_res = await merge_queue.process_next_merge_queue_item(

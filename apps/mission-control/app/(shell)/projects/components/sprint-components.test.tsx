@@ -224,7 +224,7 @@ describe("Pillar 1 & 2 Sprint Board, Merge Queue, and Repo Binding UI components
     await act(async () => {
       processBtn?.click();
     });
-    expect(container.textContent).toContain("AGENT-07-VC result: merged");
+    expect(container.textContent).toContain("Merged.");
 
     const resolveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Spawn Conflict-Repair Mission"),

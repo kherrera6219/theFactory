@@ -166,6 +166,8 @@ async def _attach_repair_playbooks(
             language=str(target_lang or "general"),
             agent_id=short_agent,
             snapshot_id=snap_id,
+            project_id=str(metadata.get("project_id") or "").strip() or None,
+            tenant_id=str(metadata.get("tenant_id") or "").strip(),
             top_k=2,
         )
     except Exception as exc:  # noqa: BLE001

@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from . import storage_projects, storage_sprints
+from .mission_flow import SPECIALIST_BY_LANGUAGE
 from .project_bus import (
     ComponentCycleError,
     UnresolvedContractChangeError,
@@ -25,6 +26,7 @@ from .sow_store import attach_cost_estimate
 
 _MAX_SPRINT_TICKETS = 12
 _BULLET_SPLIT_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+)$")
+_TICKET_ID_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _FILE_HINT_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8})\b")
 
 _LANG_KEYWORDS: tuple[tuple[str, str], ...] = (
@@ -52,10 +54,32 @@ _LANG_KEYWORDS: tuple[tuple[str, str], ...] = (
 )
 
 
+_LANGUAGE_ALIASES = {
+    "js": "javascript",
+    "ts": "typescript",
+    "py": "python",
+    "golang": "go",
+    "c#": "csharp",
+    "c++": "cpp",
+}
+
+
+def _resolve_ticket_language(explicit: str, text: str, default_language: str) -> str:
+    """Use the operator's explicit language exactly; infer one only when none was given."""
+    chosen = str(explicit or "").strip().lower()
+    if not chosen:
+        return _infer_ticket_language(text, default_language)
+    chosen = _LANGUAGE_ALIASES.get(chosen, chosen)
+    if chosen not in SPECIALIST_BY_LANGUAGE:
+        raise ValueError(f"Unsupported target language for a sprint ticket: {explicit!r}")
+    return chosen
+
+
 def _infer_ticket_language(text: str, fallback: str) -> str:
     low = str(text or "").lower()
     for token, lang in _LANG_KEYWORDS:
-        if token in low:
+        # Match whole words only: "java" must not match "javascript", nor ".go" "x.gone".
+        if re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", low):
             return lang
     return str(fallback or "python").strip().lower() or "python"
 
@@ -127,14 +151,16 @@ def decompose_epic_into_tickets(
     normalized: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for idx, raw in enumerate(source_items[:_MAX_SPRINT_TICKETS], start=1):
-        raw_id = str(raw.get("sprint_item_id") or raw.get("component_id") or raw.get("id") or "").strip()
-        item_id = raw_id if raw_id and raw_id not in seen_ids else f"spi-{uuid.uuid4().hex[:10]}"
+        item_id = str(raw.get("sprint_item_id") or raw.get("component_id") or raw.get("id") or "").strip()
+        if not item_id or item_id in seen_ids:
+            item_id = f"spi-{uuid.uuid4().hex[:10]}"
         seen_ids.add(item_id)
         title = str(raw.get("title") or f"Ticket {idx}").strip()[:240]
         objective = str(raw.get("objective") or raw.get("description") or title).strip()[:4000]
-        lang = _infer_ticket_language(
+        lang = _resolve_ticket_language(
             str(raw.get("requested_target_language") or ""),
-            _infer_ticket_language(f"{title} {objective}", default_language),
+            f"{title} {objective}",
+            default_language,
         )
         mtype = str(raw.get("mission_type") or "BUILD_NEW").strip().upper()
         pred_files = _extract_predicted_files(raw.get("predicted_files") or raw.get("files"), objective)
@@ -164,6 +190,24 @@ def decompose_epic_into_tickets(
             }
         )
     return normalized
+
+
+def _scope_ticket_ids_to_sprint(sprint_id: str, tickets: list[dict[str, Any]]) -> None:
+    """Prefix ticket IDs with their sprint: the ID column is unique across all sprints."""
+    renamed: dict[str, str] = {}
+    used: set[str] = set()
+    for idx, ticket in enumerate(tickets, start=1):
+        local_id = str(ticket["sprint_item_id"])
+        slug = _TICKET_ID_UNSAFE_RE.sub("-", local_id).strip("-")[:60] or f"ticket-{idx}"
+        if slug in used:
+            slug = f"{slug}-{idx}"
+        used.add(slug)
+        renamed[local_id] = f"{sprint_id}-{slug}"
+    for ticket in tickets:
+        local_id = str(ticket["sprint_item_id"])
+        ticket["ticket_key"] = local_id
+        ticket["sprint_item_id"] = ticket["component_id"] = renamed[local_id]
+        ticket["depends_on"] = [renamed[d] for d in ticket["depends_on"] if d in renamed]
 
 
 def assign_disjoint_sprint_waves(ordered_tickets: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -261,9 +305,7 @@ def plan_and_quote_sprint(
         raw_tickets=raw_tickets,
         active_decisions=decision_ctx.get("active_decisions") or [],
     )
-    known_ids = {t["sprint_item_id"] for t in tickets}
-    for t in tickets:
-        t["depends_on"] = [d for d in t["depends_on"] if d in known_ids]
+    _scope_ticket_ids_to_sprint(sprint_id, tickets)
 
     try:
         ordered = validate_component_dag(tickets)
@@ -294,6 +336,11 @@ def plan_and_quote_sprint(
         dag_for_budget,
         budget_cap_usd=budget_cap_usd,
     )
+    unpriced = [
+        iid
+        for iid, fc in contracts_by_id.items()
+        if (fc.get("cost_estimate") or {}).get("likely_usd") is None
+    ]
     integration_branch = f"factory/sprint-{sprint_id}"
     binding = storage_sprints.fetch_project_repo_binding(settings, pid)
     resolved_base_commit = base_commit or (
@@ -315,11 +362,17 @@ def plan_and_quote_sprint(
         base_commit=resolved_base_commit,
         head_commit=resolved_base_commit,
         budget_cap_usd=budget_cap_usd,
-        quoted_likely_usd=float(component_plan["total_estimated_usd"]),
+        quoted_likely_usd=(
+            None if unpriced else float(component_plan["total_estimated_usd"])
+        ),
         quoted_reserved_usd=float(component_plan["total_reserved_usd"]),
         auto_enqueue_merge=auto_enqueue_merge,
         plan=component_plan,
-        metadata={"planned_by": ["AGENT-02-CEO", "AGENT-01-PM"], "build_tier": build_tier},
+        metadata={
+            "planned_by": ["AGENT-02-CEO", "AGENT-01-PM"],
+            "build_tier": build_tier,
+            "unpriced_ticket_ids": unpriced,
+        },
     )
 
     persisted_items: list[dict[str, Any]] = []
@@ -353,8 +406,9 @@ def plan_and_quote_sprint(
             depends_on=list(item.get("depends_on") or []),
             predicted_files=list(item.get("predicted_files") or []),
             acceptance_criteria=list(item.get("acceptance_criteria") or []),
-            quoted_likely_usd=float(est.get("likely_usd") or 0.0),
+            quoted_likely_usd=est.get("likely_usd"),
             metadata={
+                "ticket_key": item["ticket_key"],
                 "feature_contract": fc,
                 "reserved_spend_cap_usd": reservations.get(iid),
                 "decision_conflicts": item.get("decision_conflicts") or [],
