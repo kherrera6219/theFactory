@@ -74,6 +74,74 @@ def test_company_lite_compose_overlay_sleeps_three_stores_without_touching_base(
     assert orch_env["OBJECT_STORAGE_LOCAL_FALLBACK_ENABLED"] == "true"
 
 
+def test_company_lite_redis_maxmemory_is_strictly_below_mem_limit() -> None:
+    """00.5c-1: company-lite overrides --maxmemory 768mb (< 1g) while redis.conf keeps 3gb/noeviction."""
+    import re
+
+    def _to_bytes(raw: str) -> int:
+        m = re.fullmatch(r"(\d+)(b|kb|k|mb|m|gb|g)", raw.strip().lower())
+        assert m, f"Unexpected memory size format: {raw!r}"
+        val = int(m.group(1))
+        unit = m.group(2)
+        if unit in {"g", "gb"}:
+            return val * 1024**3
+        if unit in {"m", "mb"}:
+            return val * 1024**2
+        if unit in {"k", "kb"}:
+            return val * 1024
+        return val
+
+    redis_conf = (REPO_ROOT / "deploy" / "redis" / "redis.conf").read_text(encoding="utf-8")
+    assert "maxmemory 3gb" in redis_conf
+    assert "maxmemory-policy noeviction" in redis_conf
+
+    lite_data = yaml.safe_load(
+        (REPO_ROOT / "deploy" / "docker-compose.company-lite.yaml").read_text(encoding="utf-8")
+    )
+    redis_svc = lite_data["services"]["redis"]
+    raw_limit = str(redis_svc["mem_limit"])
+    default_limit = raw_limit.split(":-", 1)[1].rstrip("}") if ":-" in raw_limit else raw_limit
+    entrypoint_text = " ".join(str(part) for part in (redis_svc.get("entrypoint") or []))
+    mm_match = re.search(r"--maxmemory\s+(\S+)", entrypoint_text)
+    assert mm_match, "company-lite redis entrypoint must override --maxmemory"
+    maxmem_raw = mm_match.group(1)
+    assert maxmem_raw == "768mb"
+    assert _to_bytes(maxmem_raw) < _to_bytes(default_limit)
+
+
+@pytest.mark.asyncio
+async def test_nightshift_verify_trial_uses_pinned_image_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """00.5b-3: default JS and Python NightShift trial images must use pinned SHA-256 digests."""
+    from orchestrator import rqca_agent
+
+    settings = replace(load_settings(), workspace_root=tmp_path)
+    ws = MissionWorkspace.create_from_files({"app.py": b"x = 1\n"}, root=tmp_path, settings=settings)
+    seen_images: list[str] = []
+
+    async def _capture_sandbox(**kwargs: Any) -> SandboxResult:
+        seen_images.append(str(kwargs["base_image"]))
+        return SandboxResult(
+            exit_code=0, stdout="", stderr="", timed_out=False,
+            timeout_seconds=20, memory_limit_mb=256, base_image=str(kwargs["base_image"]),
+        )
+
+    monkeypatch.setattr(nightshift_jobs, "run_in_sandbox", _capture_sandbox)
+    assert await nightshift_jobs._verify_trial_in_sandbox(
+        disposable_ws=ws, modified_source="const a = 1;\n", language="javascript", settings=settings
+    ) is True
+    assert await nightshift_jobs._verify_trial_in_sandbox(
+        disposable_ws=ws, modified_source="a = 1\n", language="python", settings=settings
+    ) is True
+    assert seen_images == [
+        rqca_agent._PINNED_OFFICIAL_IMAGE_DIGESTS["node:20-slim"],
+        rqca_agent._PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"],
+    ]
+    for img in seen_images:
+        assert "@sha256:" in img
+
+
 def test_local_artifact_store_roundtrip_tamper_and_legal_hold(tmp_path: Path) -> None:
     base_settings = load_settings()
     lite_settings = replace(

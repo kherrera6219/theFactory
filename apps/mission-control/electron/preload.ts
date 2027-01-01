@@ -14,7 +14,12 @@
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import { IPC_CHANNELS, type ReleaseCheckResult } from "../app/lib/electron-bridge";
+import {
+  IPC_CHANNELS,
+  type DesktopRuntimeConfig,
+  type DesktopRuntimeConfigUpdate,
+  type ReleaseCheckResult,
+} from "../app/lib/electron-bridge";
 
 contextBridge.exposeInMainWorld("electronAPI", {
 
@@ -69,12 +74,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.DIAGNOSTICS_GENERATE),
 
   // ── 7B: Container runtime & company-lite topology selector ──────────────
-  getRuntimeConfig: (): Promise<unknown> =>
-    ipcRenderer.invoke("runtime:get-config"),
+  getRuntimeConfig: (): Promise<DesktopRuntimeConfig | null> =>
+    ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_GET_CONFIG),
 
-  setRuntimeConfig: (config: {
-    runtimeKind?: "external-docker" | "embedded-wsl2";
-    topologyProfile?: "full" | "company-lite";
-  }): Promise<unknown> =>
-    ipcRenderer.invoke("runtime:set-config", config),
+  setRuntimeConfig: (
+    config: DesktopRuntimeConfigUpdate,
+  ): Promise<DesktopRuntimeConfig | null> =>
+    ipcRenderer.invoke(IPC_CHANNELS.RUNTIME_SET_CONFIG, config),
 });

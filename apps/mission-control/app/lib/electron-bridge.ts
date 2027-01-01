@@ -42,6 +42,10 @@ export const IPC_CHANNELS = {
 
   // A9 — Offline diagnostics bundle (Local-First Error Handling Standard §18)
   DIAGNOSTICS_GENERATE: "diagnostics:generate",
+
+  // 7B — Container runtime & company-lite topology selector
+  RUNTIME_GET_CONFIG: "runtime:get-config",
+  RUNTIME_SET_CONFIG: "runtime:set-config",
 } as const;
 
 export interface ReleaseCheckResult {
@@ -51,6 +55,30 @@ export interface ReleaseCheckResult {
   releaseUrl: string | null;
   checkedAt: string;
   error?: string;
+}
+
+export type DesktopRuntimeKind = "external-docker" | "embedded-wsl2";
+export type DesktopTopologyProfile = "full" | "company-lite";
+
+export interface DesktopRuntimeRamEstimate {
+  profile: DesktopTopologyProfile;
+  estimatedIdleRamGb: number;
+  composeMemCeilingGb: number;
+  activeDatabases: string[];
+  sleepingDatabases: string[];
+}
+
+export interface DesktopRuntimeConfig {
+  runtimeKind: DesktopRuntimeKind;
+  topologyProfile: DesktopTopologyProfile;
+  engineInstallId?: string;
+  updatedAt?: string;
+  ramEstimate?: DesktopRuntimeRamEstimate;
+}
+
+export interface DesktopRuntimeConfigUpdate {
+  runtimeKind?: DesktopRuntimeKind;
+  topologyProfile?: DesktopTopologyProfile;
 }
 
 // ── Type declaration for contextBridge API ──────────────────────────────────
@@ -93,6 +121,12 @@ declare global {
 
       // A9 — Offline diagnostics bundle; resolves to the local folder path.
       generateDiagnostics(): Promise<string>;
+
+      // 7B — Container runtime & company-lite topology selector
+      getRuntimeConfig(): Promise<DesktopRuntimeConfig | null>;
+      setRuntimeConfig(
+        config: DesktopRuntimeConfigUpdate,
+      ): Promise<DesktopRuntimeConfig | null>;
     };
   }
 }

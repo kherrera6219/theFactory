@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "00",
+  "status": "complete_with_deferred_external_gates",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/wave-0-foundation",
+  "base_commit": "768027d2b2de0883055dc312fcdb091626f20584",
+  "pyproject_version": "3.1.1",
+  "reports_dir_gitignored": true,
+  "reports_gitignore_rule": ".gitignore:62:reports/",
+  "evidence_files": {
+    "baseline_markdown": "docs/evidence/v311_baseline_2027-01-01.md",
+    "baseline_json": "docs/evidence/v311_baseline_2027-01-01.json",
+    "tracked_exit_json": "docs/evidence/phase-00-exit.json",
+    "local_reports_exit_json": "reports/phase-exits/phase-00.json"
+  },
+  "checks": {
+    "00_3_local_artifact_handoff": {
+      "status": "PASS",
+      "sha256": "64102426032d5f589ed8d3fbcc33ab82c2095359e9947840f65f145ba86306da",
+      "sha256_match": true,
+      "bytes": 27390,
+      "total_agents": 70,
+      "blocked_agent_count": 0,
+      "secret_pattern_hits": 0,
+      "remote_ci_runner_handoff": "deferred"
+    },
+    "00_4_live_v311_baseline": {
+      "status": "PASS_LIVE_READONLY_WITH_DEFERRED_VM_AND_LLM",
+      "thefactory_container_count": 21,
+      "total_host_running_containers": 36,
+      "thefactory_mem_used_mib": 2107.78,
+      "thefactory_mem_used_gib": 2.058,
+      "thefactory_mem_limit_mib": 22528.0,
+      "thefactory_mem_limit_gib": 22.0,
+      "thefactory_cpu_perc_sum": 28.64,
+      "http_probes_passed": 11,
+      "http_probes_total": 11,
+      "clean_install_vm": "deferred",
+      "paid_live_llm_fixtures": "deferred"
+    },
+    "00_5e_pillar_sanity_and_migrations": {
+      "status": "PASS_OFFLINE_AND_STATIC",
+      "pytest_passed": 92,
+      "pytest_failed": 0,
+      "pytest_files": 9,
+      "migrations_count": 21,
+      "migrations_continuous_v001_v021": true,
+      "migrations_all_non_empty": true,
+      "migrations_notx_markers": 0,
+      "migrations_executable_non_tx_ddl": 0,
+      "migrations_not_valid_fk_fallback_in": "V021_v310_integrity_indexes_and_constraints.sql",
+      "disposable_postgres_migration_dry_run": "deferred"
+    }
+  },
+  "wave_0_verified_summary_ref": {
+    "source": "swarm board #69 (w0-verifier)",
+    "all_8_gates": "PASS",
+    "production_review_audit": "23/23 PASS",
+    "document_control_check": "exit 0 (440 documents, 30 sections, 2027.01.01.1; p0-doc-and-verify will update to 2027.01.01.2)",
+    "wave_0_pytest": "205 passed",
+    "mission_control_vitest": "8/8 files, 77/77 tests"
+  },
+  "host_virtualization_context_only": {
+    "os": "Microsoft Windows 11 Home 10.0.26300 x64",
+    "ram_gb_nominal": 64,
+    "vbs_hvci": "ON",
+    "defender": "ON",
+    "smart_app_control": "OFF",
+    "wmi_v2": "invalid_namespace",
+    "hcs": "0x8037011b_access_denied",
+    "whpx_winhvplatform_dll": "PASS_unprivileged",
+    "pf_virt_firmware_enabled": false,
+    "phase_01_formal_probes_required": true
+  },
+  "deferred_items": [
+    "00.3 remote GitHub Actions fresh-runner release-trust artifact download (awaits push/PR trigger)",
+    "00.4 clean-install Windows VM verification and 00.5d-3 interactive UAC installer test",
+    "00.4 paid live-LLM mission fixtures (new build, repair, port, cancel, blocked)",
+    "00.5e disposable PostgreSQL clean migration dry-run (V001-V021)"
+  ]
+}

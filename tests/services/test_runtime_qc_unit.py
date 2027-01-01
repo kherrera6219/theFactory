@@ -373,7 +373,14 @@ def test_rqca_assessment_syntax_only_is_advisory_even_if_verdict_says_pass() -> 
     assert result["deployment_safe"] is False
 
 
-def test_rqca_compose_yaml_is_hardened_and_sanitized() -> None:
+def test_rqca_compose_yaml_is_hardened_and_sanitized(tmp_path: Path, monkeypatch) -> None:
+    from orchestrator import sandbox_validators
+
+    seccomp_file = tmp_path / "seccomp.json"
+    seccomp_file.write_text('{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}\n', encoding="utf-8")
+    monkeypatch.setenv("SANDBOX_SECCOMP_ENABLED", "true")
+    monkeypatch.setenv("SANDBOX_SECCOMP_PROFILE", str(seccomp_file))
+
     manifest = {
         "multi_container": True,
         "memory_limit_mb": 256,
@@ -393,12 +400,17 @@ def test_rqca_compose_yaml_is_hardened_and_sanitized() -> None:
     # Same hardening as the single-container path applied to every service.
     assert "cap_drop:" in yml
     assert "no-new-privileges:true" in yml
+    assert f"seccomp={seccomp_file.resolve()}" in yml.replace("\\\\", "\\")
     assert "read_only: true" in yml
     assert yml.count("read_only: true") == 2
     assert "cpus:" in yml
     assert 'user: "65534:65534"' in yml
-    assert "pids_limit: 64" in yml
-    assert "memswap_limit:" in yml
+    assert "pids_limit: 256" in yml
+    assert 'memswap_limit: "0"' in yml
+    assert "memswap_limit: 256m" not in yml
+    assert "/tmp:size=64m,mode=1777,exec" in yml
+    assert "epic_internal" in yml
+    assert "rqca_internal" not in yml
     assert "internal: true" in yml
     # Service name sanitized to a valid compose key (no spaces / punctuation).
     assert "test-runner-" in yml
@@ -407,6 +419,23 @@ def test_rqca_compose_yaml_is_hardened_and_sanitized() -> None:
     assert "\n      injected: true" not in yml
     # The crafted value is emitted as a single quoted scalar.
     assert '"POSTGRES_PASSWORD"' in yml
+
+    # Generated YAML must pass the strict RQCA compose validator for allowlisted images.
+    valid_yml = rqca_agent._build_rqca_compose_yml(
+        mission_id="mission-1",
+        filename="output.py",
+        code_tmpdir="/tmp/hgr-rqca-abc",
+        testdata_manifest={
+            "multi_container": True,
+            "memory_limit_mb": 256,
+            "services": [
+                {"name": "runner", "image": "python:3.11-slim", "command": "python /workspace/output.py"},
+            ],
+        },
+    )
+    compose_path = tmp_path / "rqca-compose.yaml"
+    compose_path.write_text(valid_yml, encoding="utf-8")
+    sandbox_validators._validate_rqca_compose_file(compose_path)
 
 
 def test_rqca_compose_yaml_clamps_invalid_limits_and_skips_bad_services() -> None:

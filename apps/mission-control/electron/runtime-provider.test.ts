@@ -90,9 +90,21 @@ describe("factory-stack company-lite & Pillar 1 env forwarding", () => {
       },
       "C:\\Data\\vault\\vault.json",
       "secret-token",
+      "win32",
     );
     expect(env.SANDBOX_WORKSPACE_HOST_ROOT).toBe("C:\\Data\\sandbox-workspace");
     expect(env.MISSION_OUTPUT_ROOT).toBe("C:\\Data\\output");
+
+    const leakedPosix = embeddedServerEnv(
+      {
+        API_GATEWAY_HOST_PORT: "8100",
+        SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+      },
+      "C:\\Data\\vault\\vault.json",
+      "secret-token",
+      "win32",
+    );
+    expect(leakedPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBeUndefined();
   });
 
   it("builds fixed-argv wsl.exe docker invocations without shell interpolation", () => {
@@ -198,10 +210,10 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
     hoisted.userDataDir = dir;
     hoisted.handleMap.clear();
     registerIpcHandlers({
-      allowedOrigin: "http://127.0.0.1:3100",
       getMainWindow: () => null,
-      getStartingWindow: () => null,
-      onStartingAction: () => {},
+      getStatusWindow: () => null,
+      openLogs: () => {},
+      getAllowedOrigin: () => "http://127.0.0.1:3100",
     });
 
     const getHandler = hoisted.handleMap.get(RUNTIME_IPC_CHANNELS.GET_CONFIG);
@@ -212,6 +224,9 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
     const untrustedEvent = { senderFrame: { url: "https://evil.example" } };
     expect(getHandler?.(untrustedEvent)).toBeNull();
     expect(setHandler?.(untrustedEvent, { topologyProfile: "company-lite" })).toBeNull();
+    expect(getHandler?.({})).toBeNull();
+    expect(setHandler?.({ senderFrame: { url: "http://127.0.0.1:9999/settings" } }, { topologyProfile: "company-lite" })).toBeNull();
+    expect(getHandler?.({ senderFrame: { url: "http://localhost:3100/settings" } })).toBeNull();
 
     const trustedEvent = { senderFrame: { url: "http://127.0.0.1:3100/settings" } };
     const initial = getHandler?.(trustedEvent) as { runtimeKind: string; topologyProfile: string };
@@ -234,5 +249,19 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
     }) as { runtimeKind: string; topologyProfile: string };
     expect(reverted.runtimeKind).toBe("external-docker");
     expect(resolveActiveRuntimeProvider().provider.kind).toBe("external-docker");
+
+    hoisted.handleMap.clear();
+    registerIpcHandlers({
+      getMainWindow: () => null,
+      getStatusWindow: () => null,
+      openLogs: () => {},
+      getAllowedOrigin: () => null,
+    });
+    expect(hoisted.handleMap.get(RUNTIME_IPC_CHANNELS.GET_CONFIG)?.(trustedEvent)).toBeNull();
+    expect(
+      hoisted.handleMap.get(RUNTIME_IPC_CHANNELS.SET_CONFIG)?.(trustedEvent, {
+        topologyProfile: "company-lite",
+      }),
+    ).toBeNull();
   });
 });

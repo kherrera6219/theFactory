@@ -761,6 +761,30 @@
       "changes": {
         "TF-23-003": "1.0.6"
       }
+    },
+    {
+      "release": "2027.01.01.1",
+      "application": "3.1.1",
+      "summary": "Wave 0 foundation: register v4.0 Master Execution Plan (TF-26-007) and D0-Provisional ADRs (ADR-0001..0004); update CURRENT_TODO and fix stale Phase 5 label in HANDOFF_CURRENT",
+      "changes": {
+        "TF-25-002": "1.3.4",
+        "TF-26-001": "1.1.3",
+        "TF-26-007": "1.0.0",
+        "TF-24-008": "1.0.0",
+        "TF-24-009": "1.0.0",
+        "TF-24-010": "1.0.0",
+        "TF-24-011": "1.0.0"
+      }
+    },
+    {
+      "release": "2027.01.01.2",
+      "application": "3.1.1",
+      "summary": "Record Phase 0 v3.1.1 baseline evidence (TF-22-050), check off verified Phase 00/00.5 items in TF-26-007, and update current handoff (TF-25-002) for Phase 1 start.",
+      "changes": {
+        "TF-25-002": "1.3.5",
+        "TF-26-007": "1.0.1",
+        "TF-22-050": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -2542,13 +2566,13 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.3.3",
+      "version": "1.3.5",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "f4f6063579c11745c9c56ef07b2683e4406b86d728e0a349d97419e7e2b28bfe",
-      "modified": "2026-12-30"
+      "sha256": "0b4005b035fc68fba0799f6df6c51d95edf3682d68d1c0d1a53c7b63c72ed78b",
+      "modified": "2027-01-01"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
@@ -2564,13 +2588,13 @@
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6fe82bdd789c377c81c84d38dd97c5c21e525090fc12468c990075ae53202f0f",
-      "modified": "2026-12-23"
+      "sha256": "5498342329faa24ac64175c50f60d5127ae9ad5e25514f05086ba4532f0e0184",
+      "modified": "2027-01-01"
     },
     "TF-26-002": {
       "path": "docs/WORK_QUEUE.md",
@@ -5205,6 +5229,72 @@
       "title": "API Versioning, Pagination, Idempotency & Error Contract",
       "sha256": "c2ce70d8afb5464fe5c36bdbcee2b56e60bc446238ef42a23ffdc9dc70c6f05f",
       "modified": "2026-12-25"
+    },
+    "TF-26-007": {
+      "path": "docs/theFactory_v4_Master_Plan.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.1",
+      "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
+      "sha256": "2e6c951b944889b6d213a730c6f8a07b16c3cd0103f5ced409a237195966d963",
+      "modified": "2027-01-01"
+    },
+    "TF-24-008": {
+      "path": "docs/adr/ADR-0001-windows-virt-backend.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "ADR-0001: Windows 11 Virtualization Backend Selection",
+      "sha256": "3cea3296dac91c2c30fbf989cb9cb7a13935d3c089539fd7d99a7661eada5aea",
+      "modified": "2027-01-01"
+    },
+    "TF-24-009": {
+      "path": "docs/adr/ADR-0002-installer-privilege-broker.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "ADR-0002: Installer Privilege Boundary and Broker Model",
+      "sha256": "5ce3bceae5f5f2ce8540ff49ab8b82ec16e39a98692c069d8c84eb449e7a488d",
+      "modified": "2027-01-01"
+    },
+    "TF-24-010": {
+      "path": "docs/adr/ADR-0003-desktop-store-profile-ram.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "ADR-0003: Desktop Data Store Profile, 16 GB RAM Budget, and Ephemeral Stores",
+      "sha256": "025f74fb9418ef4a8ca6574d1a73226d134a38c7e58d9f2ab0537afe19e3d1d7",
+      "modified": "2027-01-01"
+    },
+    "TF-24-011": {
+      "path": "docs/adr/ADR-0004-docker-retirement-scope.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "ADR-0004: Docker Retirement Scope (`08A` Shipped Product vs `08B` CI/OCI/Helm)",
+      "sha256": "fc01c43fdd4523f672cb6cc84ba173c871badd427535bf5fe517a7767cf51950",
+      "modified": "2027-01-01"
+    },
+    "TF-22-050": {
+      "path": "docs/evidence/v311_baseline_2027-01-01.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)",
+      "sha256": "cd243540f825cb739ae9dae6daedf6669d3224837e5c0811ee674d1a0239c419",
+      "modified": "2027-01-01"
     }
   }
 }

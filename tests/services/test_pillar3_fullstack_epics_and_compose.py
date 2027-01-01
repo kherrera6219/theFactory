@@ -124,12 +124,79 @@ def test_render_hardened_compose_manifest_passes_rqca_validator(tmp_path: Path) 
     )
     assert manifest["networks"]["epic_internal"]["internal"] is True
     api_svc = manifest["services"]["api"]
+    assert api_svc["memswap_limit"] == "0"
+    assert "mem_swap_limit" not in api_svc
     assert api_svc["environment"] == {"PORT": "8000"}
     assert "/var/tmp/pydeps:/deps:ro" in api_svc["volumes"]
 
     compose_yaml = tmp_path / "rendered-compose.yaml"
     compose_yaml.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     sandbox_validators._validate_rqca_compose_file(compose_yaml)
+
+
+def test_render_and_run_compose_propagates_validated_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "rt_ws"
+    ws.mkdir()
+    spec = sandbox_compose.SandboxComposeSpec(
+        workspace_dir=ws,
+        services=(
+            sandbox_compose.ComposeServiceSpec(
+                name="api",
+                base_image="thefactory/sandbox-test-python:1",
+                command="true",
+            ),
+        ),
+        runner_service="api",
+    )
+
+    manifest_default = sandbox_compose.render_hardened_compose_manifest(
+        spec,
+        run_token="tokrt1",
+        daemon_workspace_fn=lambda _p: "/var/tmp/ws",
+        daemon_deps_fn=str,
+        runtime="",
+        seccomp_profile="",
+    )
+    assert "runtime" not in manifest_default["services"]["api"]
+
+    manifest_gvisor = sandbox_compose.render_hardened_compose_manifest(
+        spec,
+        run_token="tokrt2",
+        daemon_workspace_fn=lambda _p: "/var/tmp/ws",
+        daemon_deps_fn=str,
+        runtime="runsc",
+        seccomp_profile="",
+    )
+    assert manifest_gvisor["services"]["api"]["runtime"] == "runsc"
+
+    with pytest.raises(ValueError, match="Disallowed sandbox runtime"):
+        sandbox_compose.render_hardened_compose_manifest(
+            spec,
+            run_token="tokrt3",
+            daemon_workspace_fn=lambda _p: "/var/tmp/ws",
+            daemon_deps_fn=str,
+            runtime="runc --privileged",
+            seccomp_profile="",
+        )
+
+    monkeypatch.setenv("SANDBOX_EXECUTOR_URL", "http://sandbox-runner:8090")
+    captured_payload: dict[str, Any] = {}
+
+    class FakeClient:
+        async def post(self, url: str, *, json: dict[str, Any], **_kwargs: Any) -> httpx.Response:
+            captured_payload.update(json)
+            return httpx.Response(
+                200,
+                json={"exit_code": 0, "stdout": "ok", "stderr": ""},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(sandbox_exec, "_get_sandbox_http_client", lambda: FakeClient())
+    res = asyncio.run(sandbox_compose.run_compose_spec_in_sandbox(spec, runtime="kata"))
+    assert res.succeeded is True
+    assert captured_payload["runtime"] == "kata"
 
 
 def test_render_hardened_compose_manifest_rejects_invalid_specs(tmp_path: Path) -> None:
@@ -285,7 +352,10 @@ def test_sandbox_runner_execute_compose_endpoint(
 
     from orchestrator import sandbox_runner_compose
 
-    async def fake_run_compose(spec: Any, **_kwargs: Any) -> sandbox_exec.SandboxResult:
+    captured_kwargs: list[dict[str, Any]] = []
+
+    async def fake_run_compose(spec: Any, **kwargs: Any) -> sandbox_exec.SandboxResult:
+        captured_kwargs.append(dict(kwargs))
         return sandbox_exec.SandboxResult(
             exit_code=0,
             stdout=f"RAN:{spec.runner_service}",
@@ -303,6 +373,7 @@ def test_sandbox_runner_execute_compose_endpoint(
         "workspace_dir": str(job_dir),
         "runner_service": "tester",
         "docker_bin": "/usr/bin/docker",
+        "runtime": "runsc",
         "services": [
             {
                 "name": "tester",
@@ -339,6 +410,7 @@ def test_sandbox_runner_execute_compose_endpoint(
     )
     assert r_ok.status_code == 200
     assert r_ok.json()["stdout"] == "RAN:tester"
+    assert captured_kwargs[-1]["runtime"] == "runsc"
 
     # Semaphore saturation -> 503
     saturated_sem = asyncio.Semaphore(0)

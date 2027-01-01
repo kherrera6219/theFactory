@@ -4,35 +4,18 @@ import { useEffect, useState } from "react";
 
 import { Panel } from "../../../components/panel";
 import { StatusBadge, SystemMessage } from "../../../components/status";
-import { isElectron } from "../../../lib/electron-bridge";
+import {
+  isElectron,
+  type DesktopRuntimeConfigUpdate,
+  type DesktopRuntimeKind,
+  type DesktopTopologyProfile,
+} from "../../../lib/electron-bridge";
 import { useNightshiftI18n } from "../../../lib/i18n-slices/nightshift-runtime";
 import type { OperationsSummary } from "../../../lib/types";
 
-type DesktopRuntimeKind = "external-docker" | "embedded-wsl2";
-type DesktopTopologyProfile = "full" | "company-lite";
-
-type DesktopRuntimeConfigPayload = {
-  runtimeKind: DesktopRuntimeKind;
-  topologyProfile: DesktopTopologyProfile;
-  ramEstimate?: {
-    estimatedIdleRamGb: number;
-    composeMemCeilingGb: number;
-    activeDatabases: string[];
-    sleepingDatabases: string[];
-  };
-};
-
-type RuntimeElectronApi = {
-  getRuntimeConfig?: () => Promise<DesktopRuntimeConfigPayload | null>;
-  setRuntimeConfig?: (config: {
-    runtimeKind?: DesktopRuntimeKind;
-    topologyProfile?: DesktopTopologyProfile;
-  }) => Promise<DesktopRuntimeConfigPayload | null>;
-};
-
-function runtimeBridge(): RuntimeElectronApi | null {
+function runtimeBridge() {
   if (!isElectron() || typeof window === "undefined") return null;
-  return (window.electronAPI as unknown as RuntimeElectronApi | undefined) ?? null;
+  return window.electronAPI ?? null;
 }
 
 export function RuntimeEnginePanel({
@@ -69,10 +52,7 @@ export function RuntimeEnginePanel({
       .catch(() => {});
   }, [isCompanyLiteSummary]);
 
-  async function updateSelection(next: {
-    runtimeKind?: DesktopRuntimeKind;
-    topologyProfile?: DesktopTopologyProfile;
-  }) {
+  async function updateSelection(next: DesktopRuntimeConfigUpdate) {
     const bridge = runtimeBridge();
     if (!bridge?.setRuntimeConfig) {
       return;

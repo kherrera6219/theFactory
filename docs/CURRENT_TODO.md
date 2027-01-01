@@ -5,6 +5,14 @@ Last updated: 2026-12-23
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
+> **Read first for v4.0 Docker removal & Rust conversion (`Wave 0`, `2027-01-01`).** Active v4.0 planning and execution are governed by [theFactory v4.0 Master Execution Plan (`TF-26-007`)](theFactory_v4_Master_Plan.md) and the four `D0-Provisional` architecture decision records:
+> - [ADR-0001 — Windows 11 Virtualization Backend](adr/ADR-0001-windows-virt-backend.md) (`AD-1`)
+> - [ADR-0002 — Installer Privilege Boundary & Broker Model](adr/ADR-0002-installer-privilege-broker.md) (`AD-2`)
+> - [ADR-0003 — Desktop Data Store Profile, 16 GB RAM Budget & Ephemeral Stores](adr/ADR-0003-desktop-store-profile-ram.md) (`AD-3`)
+> - [ADR-0004 — Docker Retirement Scope (`08A` vs `08B`)](adr/ADR-0004-docker-retirement-scope.md) (`AD-4`)
+>
+> The backlog sections below track `v3.1.x` operational/security items triaged into Phase 00.5 (`Fix Now` vs `Fix During Port`).
+
 This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.

@@ -12,8 +12,8 @@ import { IPC_CHANNELS } from "../app/lib/electron-bridge";
 import { STARTING_WINDOW_ACTIONS } from "./wizard-ipc-channels";
 
 export const RUNTIME_IPC_CHANNELS = {
-  GET_CONFIG: "runtime:get-config",
-  SET_CONFIG: "runtime:set-config",
+  GET_CONFIG: IPC_CHANNELS.RUNTIME_GET_CONFIG,
+  SET_CONFIG: IPC_CHANNELS.RUNTIME_SET_CONFIG,
 } as const;
 
 const ALLOWED_OPEN_DIALOG_PROPERTIES = new Set<
@@ -24,18 +24,15 @@ type SenderFrameEvent = {
   senderFrame?: { url?: string } | null;
 };
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
 export function isTrustedIpcSender(
   event: SenderFrameEvent | undefined,
   allowedOrigin: string | null | undefined,
   options: { allowFileProtocol?: boolean } = {},
 ): boolean {
-  const hasSenderFrameProp = Boolean(event && typeof event === "object" && "senderFrame" in event);
-  if (!hasSenderFrameProp) {
-    return !allowedOrigin;
+  if (!event || typeof event !== "object" || !event.senderFrame) {
+    return false;
   }
-  const rawUrl = event?.senderFrame?.url?.trim() ?? "";
+  const rawUrl = typeof event.senderFrame.url === "string" ? event.senderFrame.url.trim() : "";
   if (!rawUrl) {
     return false;
   }
@@ -46,16 +43,36 @@ export function isTrustedIpcSender(
     return false;
   }
   if (parsed.protocol === "file:") {
-    return options.allowFileProtocol === true;
+    return options.allowFileProtocol === true && parsed.hostname === "";
+  }
+  const normalizedAllowed = typeof allowedOrigin === "string" ? allowedOrigin.trim() : "";
+  if (!normalizedAllowed) {
+    return false;
+  }
+  let allowed: URL;
+  try {
+    allowed = new URL(normalizedAllowed);
+  } catch {
+    return false;
+  }
+  if (allowed.protocol !== "http:" && allowed.protocol !== "https:") {
+    return false;
+  }
+  if (parsed.origin === "null" || allowed.origin === "null") {
+    return false;
   }
   const normalizedPath = parsed.pathname.replace(/\/+/g, "/");
   if (normalizedPath.startsWith("/api/local/preview/")) {
     return false;
   }
-  if (allowedOrigin) {
-    return classifyNavigationUrl(rawUrl, allowedOrigin) === "allow-internal";
+  if (
+    parsed.protocol !== allowed.protocol ||
+    parsed.hostname !== allowed.hostname ||
+    parsed.port !== allowed.port
+  ) {
+    return false;
   }
-  return parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  return classifyNavigationUrl(rawUrl, normalizedAllowed) === "allow-internal";
 }
 
 function sanitizeDialogTitle(value: unknown, fallback?: string): string | undefined {

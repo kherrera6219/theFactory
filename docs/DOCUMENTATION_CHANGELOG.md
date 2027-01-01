@@ -1,13 +1,33 @@
 # Documentation revision history
 
-Document version: 2026.12.31.1
-Last updated: 2026-12-31
+Document version: 2027.01.01.2
+Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.1** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.2 · Application 3.1.1
+
+Record Phase 0 v3.1.1 baseline evidence (TF-22-050), check off verified Phase 00/00.5 items in TF-26-007, and update current handoff (TF-25-002) for Phase 1 start.
+
+- TF-22-050 · 1.0.0 · v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)
+- TF-25-002 · 1.3.5 · Current Handoff
+- TF-26-007 · 1.0.1 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
+
+## 2027.01.01.1 · Application 3.1.1
+
+Wave 0 foundation: register v4.0 Master Execution Plan (TF-26-007) and D0-Provisional ADRs (ADR-0001..0004); update CURRENT_TODO and fix stale Phase 5 label in HANDOFF_CURRENT
+
+- TF-24-008 · 1.0.0 · ADR-0001: Windows 11 Virtualization Backend Selection
+- TF-24-009 · 1.0.0 · ADR-0002: Installer Privilege Boundary and Broker Model
+- TF-24-010 · 1.0.0 · ADR-0003: Desktop Data Store Profile, 16 GB RAM Budget, and Ephemeral Stores
+- TF-24-011 · 1.0.0 · ADR-0004: Docker Retirement Scope (`08A` Shipped Product vs `08B` CI/OCI/Helm)
+- TF-25-002 · 1.3.4 · Current Handoff
+- TF-26-001 · 1.1.3 · Current TODO
+- TF-26-007 · 1.0.0 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2026.12.31.1 · Application 3.1.1
 

@@ -217,6 +217,40 @@ describe("embedded server environment", () => {
     expect(env.MISSION_CONTROL_DESKTOP_TOKEN).toBe("launch-secret-123");
     expect(env.OPERATOR_SESSION_BYPASS).toBeUndefined();
   });
+
+  it("drops POSIX SANDBOX_WORKSPACE_HOST_ROOT on win32 while preserving Windows and Linux paths", () => {
+    const winPosix = embeddedServerEnv(
+      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace" },
+      "C:/data/vault/vault.json",
+      "tok",
+      "win32",
+    );
+    expect(winPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBeUndefined();
+
+    const winDrive = embeddedServerEnv(
+      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "C:\\Data\\sandbox-workspace" },
+      "C:/data/vault/vault.json",
+      "tok",
+      "win32",
+    );
+    expect(winDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("C:\\Data\\sandbox-workspace");
+
+    const winSlashDrive = embeddedServerEnv(
+      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "D:/workspace/sandbox" },
+      "C:/data/vault/vault.json",
+      "tok",
+      "win32",
+    );
+    expect(winSlashDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("D:/workspace/sandbox");
+
+    const linuxPosix = embeddedServerEnv(
+      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace" },
+      "/data/vault/vault.json",
+      "tok",
+      "linux",
+    );
+    expect(linuxPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBe("/home/factory-engine/sandbox-workspace");
+  });
 });
 
 

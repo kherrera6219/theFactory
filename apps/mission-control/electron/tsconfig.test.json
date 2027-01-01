@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "*.ts",
+    "../app/lib/electron-bridge.ts"
+  ],
+  "exclude": [
+    "../.next",
+    "../node_modules",
+    "../out"
+  ]
+}

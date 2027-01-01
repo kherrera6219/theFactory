@@ -600,12 +600,44 @@ jobs:
             sbom.cdx.json
           if-no-files-found: error
 
+  export-model-inventory:
+    name: Export Agent Model Inventory
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: "3.11"
+
+      - name: Install locked export deps
+        run: python -m pip install --require-hashes --no-deps -r requirements/export-inventory.lock
+
+      - name: Export agent model inventory
+        run: |
+          python scripts/export_agent_model_inventory.py \
+            --output-file reports/agent-model-inventory.json
+
+      - name: Upload agent model inventory artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: agent-model-inventory
+          path: reports/agent-model-inventory.json
+          if-no-files-found: error
+
   release-trust:
     name: Release Trust and Promotion Gate
     needs:
       - lint-test
       - docker-build
       - sbom
+      - export-model-inventory
     if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
@@ -627,6 +659,10 @@ jobs:
           fi
           if [ "${{ needs.sbom.result }}" != "success" ]; then
             echo "::error::SBOM gate result: ${{ needs.sbom.result }}"
+            failed=1
+          fi
+          if [ "${{ needs.export-model-inventory.result }}" != "success" ]; then
+            echo "::error::Export Agent Model Inventory gate result: ${{ needs.export-model-inventory.result }}"
             failed=1
           fi
           exit "$failed"
@@ -788,10 +824,12 @@ jobs:
             --certificate-identity-regexp "${COSIGN_IDENTITY_RE}" \
             reports/input-artifacts/sbom/sbom.spdx.json > reports/cosign/sbom.verify.txt
 
-      - name: Export agent model inventory
-        run: |
-          python scripts/export_agent_model_inventory.py \
-            --output-file reports/agent-model-inventory.json
+      - name: Download agent model inventory artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: agent-model-inventory
+          path: reports
+        timeout-minutes: 5
 
       - name: Summarize qualification evidence
         continue-on-error: ${{ github.ref == 'refs/heads/main' }}

@@ -148,9 +148,68 @@ FunctionEnd
     CreateShortCut "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
     CreateShortCut "$PROFILE\Desktop\Uninstall ${SHORTCUT_NAME}.lnk" "$INSTDIR\${UNINSTALL_FILENAME}" "$0" "$INSTDIR\${UNINSTALL_FILENAME}" 0
   ${EndIf}
-  ; Clean up orphaned all-users uninstall entry if its executable was removed.
-  ${IfNot} ${FileExists} "$PROGRAMFILES64\${PRODUCT_NAME}\${APP_EXECUTABLE_FILENAME}"
-    DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}"
+  ; Clean up an orphaned HKLM uninstall entry ONLY during non-all-users
+  ; installs, and ONLY when the existing HKLM entry's own InstallLocation
+  ; and UninstallString do not point to an existing executable (preserving
+  ; custom install directories such as D:\theFactory).
+  ${If} $installMode != "all"
+    ClearErrors
+    ReadRegStr $1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "InstallLocation"
+    StrCpy $2 "0"
+    ${If} $1 != ""
+      StrCpy $4 $1 1
+      ${If} $4 == '"'
+        StrCpy $1 $1 "" 1
+        StrCpy $1 $1 -1
+      ${EndIf}
+      ${If} ${FileExists} "$1\${APP_EXECUTABLE_FILENAME}"
+        StrCpy $2 "1"
+      ${EndIf}
+    ${EndIf}
+    ${If} $2 == "0"
+      ReadRegStr $3 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "UninstallString"
+      ${If} $3 != ""
+        StrCpy $4 $3 1
+        ${If} $4 == '"'
+          StrCpy $3 $3 "" 1
+          StrCpy $4 0
+          ${Do}
+            StrCpy $5 $3 1 $4
+            ${If} $5 == '"'
+              StrCpy $3 $3 $4
+              ${ExitDo}
+            ${EndIf}
+            ${If} $5 == ""
+              ${ExitDo}
+            ${EndIf}
+            IntOp $4 $4 + 1
+          ${Loop}
+        ${Else}
+          StrCpy $4 0
+          ${Do}
+            StrCpy $5 $3 2 $4
+            ${If} $5 == " /"
+              StrCpy $3 $3 $4
+              ${ExitDo}
+            ${EndIf}
+            StrCpy $5 $3 1 $4
+            ${If} $5 == ""
+              ${ExitDo}
+            ${EndIf}
+            IntOp $4 $4 + 1
+          ${Loop}
+        ${EndIf}
+        ${If} $3 != ""
+        ${AndIf} ${FileExists} "$3"
+          StrCpy $2 "1"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ${If} $2 == "0"
+      ${IfNot} ${FileExists} "$PROGRAMFILES64\${PRODUCT_NAME}\${APP_EXECUTABLE_FILENAME}"
+        DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend
 
