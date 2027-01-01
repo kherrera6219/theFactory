@@ -1,0 +1,10 @@
+.cache/
+*.vhdx
+*.img
+*.iso
+*.qcow2
+*.tar.gz
+*.zip
+*.exe
+__pycache__/
+*.pyc

@@ -1,13 +1,23 @@
 # Documentation revision history
 
-Document version: 2027.01.01.2
+Document version: 2027.01.01.3
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.3** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.3 · Application 3.1.1
+
+Record Phase 1 Windows 11 Home WHPX feasibility evidence (TF-22-051), VBS masking and build 26300 optional-feature discoveries, live Tier 1 WHPX vertical slice/5x timings, honest Tier 2 blocked status, and update ADR-0001, ADR-0002, v4 Master Plan (TF-26-007), and HANDOFF_CURRENT (TF-25-002).
+
+- TF-22-051 · 1.0.0 · Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)
+- TF-24-008 · 1.0.1 · ADR-0001: Windows 11 Virtualization Backend Selection
+- TF-24-009 · 1.0.1 · ADR-0002: Installer Privilege Boundary and Broker Model
+- TF-25-002 · 1.3.6 · Current Handoff
+- TF-26-007 · 1.0.2 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.2 · Application 3.1.1
 

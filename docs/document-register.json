@@ -785,6 +785,18 @@
         "TF-26-007": "1.0.1",
         "TF-22-050": "1.0.0"
       }
+    },
+    {
+      "release": "2027.01.01.3",
+      "application": "3.1.1",
+      "summary": "Record Phase 1 Windows 11 Home WHPX feasibility evidence (TF-22-051), VBS masking and build 26300 optional-feature discoveries, live Tier 1 WHPX vertical slice/5x timings, honest Tier 2 blocked status, and update ADR-0001, ADR-0002, v4 Master Plan (TF-26-007), and HANDOFF_CURRENT (TF-25-002).",
+      "changes": {
+        "TF-25-002": "1.3.6",
+        "TF-26-007": "1.0.2",
+        "TF-24-008": "1.0.1",
+        "TF-24-009": "1.0.1",
+        "TF-22-051": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -2566,12 +2578,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.3.5",
+      "version": "1.3.6",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0b4005b035fc68fba0799f6df6c51d95edf3682d68d1c0d1a53c7b63c72ed78b",
+      "sha256": "bd1e790699ae248c5c341a8b87b06e84e350f854b4bead912eb03cc1dccb919b",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -5236,9 +5248,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "2e6c951b944889b6d213a730c6f8a07b16c3cd0103f5ced409a237195966d963",
+      "sha256": "8ac5e0f11802d0df3176288bc01c1fa322e2a7b071ce81cdf643c21c3b9e0c06",
       "modified": "2027-01-01"
     },
     "TF-24-008": {
@@ -5247,9 +5259,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "title": "ADR-0001: Windows 11 Virtualization Backend Selection",
-      "sha256": "3cea3296dac91c2c30fbf989cb9cb7a13935d3c089539fd7d99a7661eada5aea",
+      "sha256": "39034c95feee858682414d5fc04841c6f18907b70a3b662521ee1e3a94da71f8",
       "modified": "2027-01-01"
     },
     "TF-24-009": {
@@ -5258,9 +5270,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "title": "ADR-0002: Installer Privilege Boundary and Broker Model",
-      "sha256": "5ce3bceae5f5f2ce8540ff49ab8b82ec16e39a98692c069d8c84eb449e7a488d",
+      "sha256": "bb13e8529a5b5fb8c51e1d334e29480ad3e50a258f360db4b2dc3e781302fc44",
       "modified": "2027-01-01"
     },
     "TF-24-010": {
@@ -5294,6 +5306,17 @@
       "version": "1.0.0",
       "title": "v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)",
       "sha256": "cd243540f825cb739ae9dae6daedf6669d3224837e5c0811ee674d1a0239c419",
+      "modified": "2027-01-01"
+    },
+    "TF-22-051": {
+      "path": "docs/evidence/phase01_windows_feasibility_2027-01-01.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)",
+      "sha256": "92fa0fd83f5b9e67dac61d55f5480e903dc08c445d934e12c9463a00a0310207",
       "modified": "2027-01-01"
     }
   }

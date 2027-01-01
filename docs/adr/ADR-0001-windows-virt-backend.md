@@ -15,9 +15,24 @@ Audience: Maintainers, platform owners, security reviewers, and v4.0 implementat
 
 theFactory v4.0 removes Docker, Compose, Moby, and the superseded embedded WSL2/Docker proposal (`docs/EMBEDDED_ENGINE_PLAN.md`) from the shipped Windows 11 x64 product. Trusted services and disposable job execution must run inside hardware-isolated Linux guest VMs without requiring users to install Docker, WSL, Python, Node.js, or a compiler.
 
-Microsoft excludes Windows 11 Home from the Hyper-V management role (`root\virtualization\v2` WMI v2). Furthermore, `WinHvPlatform.dll` (WHPX) requires **`HypervisorPlatform`** (not `VirtualMachinePlatform` alone), so capability probing must inspect both optional features plus `bcdedit` `hypervisorlaunchtype`. ARM64 is out of scope for v4.0 RC (`AUD-31`).
+Microsoft excludes Windows 11 Home from the Hyper-V management role (`root\virtualization\v2` WMI v2). Initial planning assumed `WinHvPlatform.dll` (WHPX) requires `HypervisorPlatform` enabled explicitly; **live Phase 01 probing on Windows 11 Home `10.0.26300` (see below) showed `WinHvPlatform.dll` operated unprivileged with `VirtualMachinePlatform=enabled` and `HypervisorPlatform=disabled`**, so capability probing must invoke `WHvGetCapability` directly rather than gating strictly on `Win32_OptionalFeature`. ARM64 is out of scope for v4.0 RC (`AUD-31`).
 
 Because Windows 11 Home availability for HCS (`computecore.dll`) and strictly unprivileged WHPX execution must be verified on real hardware in Phase `01.1`–`01.4`, Gate D0 is split into `D0-Provisional` (this ADR, authorizing Phase 01 experiments only) and `D0-Ratified` (`Status: Accepted`, signed post-`01.4` to lock Phases `02`, `03`, `04`, and `07`; `GAP-01`).
+
+## Live Empirical Evidence (Phase 01 — 2027-01-01)
+
+Full report: [phase01_windows_feasibility_2027-01-01.md](../evidence/phase01_windows_feasibility_2027-01-01.md) (`experiments/windows-runtime/results/host_probe_2027-01-01.json`, `vertical_slice_2027-01-01.json`).
+
+- **Tested host:** Microsoft Windows 11 Home `10.0.26300` (`AMD64`), `65,254.2 MB` RAM (64 GB nominal), `198.6 GB` free disk, **VBS running (`2`) + HVCI ON**, Defender RTP ON, SAC OFF, `IsUserAnAdmin=false`, `bcdedit_invoked=false`.
+- **3-way backend probe results:**
+  - **Option B (`whpx` / `WinHvPlatform.dll`):** **`available`** (`HypervisorPresent=1`, `0x00000000`, `Features=0x2ff`, `ExtendedVmExits=0x7fff`, `ProcessorVendor=intel(1)`, live `WHvCreatePartition` + `WHvDeletePartition` both `0x00000000`).
+  - **Option C (`hcs` / `computecore.dll`):** **`access_denied`** (`0x8037011b` via safe async `HcsEnumerateComputeSystems`).
+  - **Option A (`hyperv_wmi_v2`):** **`excluded_on_edition`** (`0x80131500` / missing `root\virtualization\v2`).
+- **Two probe-logic discoveries:**
+  1. **VBS masking:** `IsProcessorFeaturePresent(21)` (`PF_VIRT_FIRMWARE_ENABLED`) reported **`false`** inside the VBS root partition while `WHvGetCapability(HypervisorPresent)` returned **`1`**. Probing must treat `WHvGetCapability(HypervisorPresent) == 1` as authoritative when VBS is active.
+  2. **Build `26300` optional features:** `Win32_OptionalFeature` reported `VirtualMachinePlatform=enabled` and `HypervisorPlatform=disabled`, yet live WHPX capability and Tier 1 vCPU execution succeeded unprivileged. Live API probing must precede optional-feature enablement prompts.
+- **Tier 1 native WHPX vertical slice (`passed`, `uac_prompts=0`, `downloads_bytes=0`, Defender RT ON):** `OK`+`HLT` (`5.102 ms`), `ERR`+`AX=0xDEAD`+`UD2` (`#UD` `exception_type=6`, `1.059 ms`, `host_impact="none"`), `JMP $` cancel (**`0.101 ms`** latency), and 5× cold-start/teardown (**`1.024 ms` median**, `min 1.015 ms`, `max 3.332 ms`, `+4.0 KiB` RSS delta, `20.45 MiB` peak working set, `5/5` clean teardowns).
+- **Still pending before `Status: Accepted` (`D0-Ratified`):** Tier 2 full Linux `glibc` dual-guest benchmark (`blocked_portable_vmm_not_staged` — no portable zero-UAC VMM or SHA-256-pinned Debian 12 Bookworm kernel/initramfs/rootfs staged yet), Windows 11 Pro x64, Enterprise x64, SAC ON, and 16 GB RAM host (`>= 2.00 GB` free headroom per `GAP-23`).
 
 ## Options & Tradeoffs
 

@@ -45,6 +45,15 @@ To transition from `Provisional` (`D0-Provisional`) to `Accepted` (`D0-Ratified`
 
 Failure on the unprivileged runtime threshold disqualifies Option C and requires Option B via superseding ADR prior to Phase `02.2`/`07.1` lock-in.
 
+## Live Empirical Evidence (Phase 01 — 2027-01-01)
+
+Full report: [phase01_windows_feasibility_2027-01-01.md](../evidence/phase01_windows_feasibility_2027-01-01.md) (`experiments/windows-runtime/results/host_probe_2027-01-01.json`, `vertical_slice_2027-01-01.json`).
+
+- **Unprivileged WHPX confirmed on Win 11 Home `10.0.26300` (64 GB, VBS+HVCI ON, Defender RTP ON, SAC OFF):** With `IsUserAnAdmin=false` and `bcdedit_invoked=false`, live `WHvGetCapability`, `WHvCreatePartition`/`WHvDeletePartition`, and all Tier 1 vCPU tests (`OK`+`HLT`, `ERR`+`UD2`, `JMP $` cancel at `0.101 ms`, 5× cold-start/teardown median `1.024 ms`) succeeded with **`uac_prompts=0`** and zero OS modifications.
+- **Contrast vs HCS & WMI v2:** On the same unprivileged Home token, HCS (`computecore.dll`) returned `0x8037011b` (`access_denied`) and Hyper-V WMI v2 (`root\virtualization\v2`) returned `0x80131500` (`excluded_on_edition`).
+- **Split-probing rule validated (`GAP-16`):** Unprivileged probing cleanly detected `PendingReboot=false` and flagged BitLocker as `admin_required_unprivileged` without escalating. Additionally, `WinHvPlatform.dll` ran unprivileged despite `Win32_OptionalFeature(HypervisorPlatform)=disabled` (`VirtualMachinePlatform=enabled`), confirming live API probing should precede any elevated feature-enablement prompt.
+- **Remaining before `Status: Accepted` (`D0-Ratified`):** Keep **`Status: Provisional`** until Tier 2 full Linux `glibc` guest execution (`blocked_portable_vmm_not_staged`) and remaining SKUs (Win 11 Pro x64, Enterprise x64, SAC ON, 16 GB host) confirm Option C (`perMachine: false`) end-to-end with zero routine UAC.
+
 ## Consequences
 
 - **Positive:** Preserves per-user installation friction if `01.3` passes, removes Option A LPE risk unconditionally, and pre-defines the HKCU-to-HKLM collision-handling requirement if Option B is triggered.
