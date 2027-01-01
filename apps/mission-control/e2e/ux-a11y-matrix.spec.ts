@@ -179,6 +179,8 @@ test.describe("UX polish, i18n RTL & WCAG 2.1 AA matrix", () => {
   });
 
   test("CommandPalette traps keyboard focus and restores focus on Escape", async ({ page }) => {
+    // The first-visit tour takes focus when it opens; guided-tour.test.tsx covers it.
+    await page.addInitScript(() => localStorage.setItem("hgr-tour-seen-v1", "1"));
     await waitForShellReady(page, "/missions");
 
     const trigger = page.locator("button.cmd-palette-trigger");
