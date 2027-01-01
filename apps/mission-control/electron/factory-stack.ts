@@ -416,10 +416,23 @@ export function gatewayBaseUrl(backend: Record<string, string>): string {
  * held no key, so every gateway call was refused and the home page reported
  * "Mission metrics are unavailable" on a working install.
  */
+/**
+ * Rejects POSIX absolute paths (single leading `/`) when targeting Windows so a
+ * WSL2 container path never leaks into the Windows-hosted Next.js process.
+ * Windows drive paths (`C:\...`, `C:/...`) and UNC paths (`\\...`, `//...`)
+ * are preserved.
+ */
+function isPosixPathOnWindows(value: string, platform: NodeJS.Platform): boolean {
+  if (platform !== "win32") return false;
+  const trimmed = value.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//");
+}
+
 export function embeddedServerEnv(
   backend: Record<string, string>,
   vaultDataPath: string,
   desktopToken?: string,
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
   const trimmedToken = desktopToken?.trim() ?? "";
   const env: Record<string, string> = {
@@ -437,7 +450,10 @@ export function embeddedServerEnv(
   };
   // Same host folder the orchestrator delivers into (see configureBackend).
   if (backend.MISSION_OUTPUT_HOST_ROOT) env.MISSION_OUTPUT_ROOT = backend.MISSION_OUTPUT_HOST_ROOT;
-  if (backend.SANDBOX_WORKSPACE_HOST_ROOT) {
+  if (
+    backend.SANDBOX_WORKSPACE_HOST_ROOT &&
+    !isPosixPathOnWindows(backend.SANDBOX_WORKSPACE_HOST_ROOT, platform)
+  ) {
     env.SANDBOX_WORKSPACE_HOST_ROOT = backend.SANDBOX_WORKSPACE_HOST_ROOT;
   }
   for (const key of EMBEDDED_SERVER_SECRETS) {

@@ -39,8 +39,12 @@ jobs:
         run: |
           pip-audit -r services/api-gateway/requirements.txt
           pip-audit -r services/agent-runtime/requirements.txt
-          # pillow 13.0.0 (transitive via python-pptx) has CVE-2026-137940 in ImageMath (unused here);
-          # fix lands in pillow 13.1.0 (verified not yet on PyPI as of 2026-12-25). Remove once 13.1.0 releases.
+          # WAIVER 00.5d-1 (AUD-46, 30-day cap):
+          #   vuln: CVE-2026-137940 (pillow 13.0.0, transitive via python-pptx)
+          #   owner: Kevin Herrera
+          #   rationale: unused ImageMath code path pending pillow>=13.1.0 on PyPI (verified absent as of 2026-12-25)
+          #   expires: 2027-01-31
+          #   remediation_trigger: upgrade to pillow>=13.1.0 once published on PyPI and remove --ignore-vuln CVE-2026-137940
           pip-audit -r services/orchestrator/requirements.txt --ignore-vuln CVE-2026-137940
           pip-audit -r services/dashboard/requirements.txt
           pip-audit -r services/pod-worker/requirements.txt

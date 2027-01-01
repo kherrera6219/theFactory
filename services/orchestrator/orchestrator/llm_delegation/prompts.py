@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..tools_types import wrap_untrusted_content
 from .config import bind_prompt_asset_metadata
 from .prompts_codegen import (  # noqa: F401
     _build_codegen_prompt,
@@ -24,6 +23,13 @@ from .text import (
     _format_upstream_style,
     _safe_context_json,
 )
+
+
+def _wrap_untrusted(text: str, *, source: str, kind: str = "external_data") -> str:
+    # Lazy import avoids tools_types -> llm_delegation -> prompts import cycle.
+    from ..tools_types import wrap_untrusted_content
+
+    return wrap_untrusted_content(text, source=source, kind=kind)
 
 
 def _build_prompt(
@@ -128,7 +134,7 @@ def _build_prompt(
 
     pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
     knowledge_note = (
-        "\n" + wrap_untrusted_content(pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n"
+        "\n" + _wrap_untrusted(pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n"
         if pack_block
         else ""
     )
@@ -228,7 +234,7 @@ def _format_pm_attachments(attachments: list[dict[str, Any]] | None) -> str:
             if len(extracted) > allowed:
                 snippet += f"\n...[truncated from {len(extracted)} chars]"
             remaining_budget = max(0, remaining_budget - len(snippet))
-            wrapped = wrap_untrusted_content(snippet, source=fname, kind="attachment")
+            wrapped = _wrap_untrusted(snippet, source=fname, kind="attachment")
             lines.append(f"\n## Attached Document: {fname}\n{wrapped}")
     return "\n".join(lines) + "\n\n"
 
@@ -252,7 +258,7 @@ def _format_pm_aim_and_chunks(
         ]
         chunks_context = (
             "\n"
-            + wrap_untrusted_content(
+            + _wrap_untrusted(
                 "\n\n".join(chunk_lines),
                 source="workspace_chunks",
                 kind="workspace_code",
@@ -299,7 +305,7 @@ def _build_pm_feature_contract_prompt(
     )
     source_code_context = (
         "\n\nAttached Workspace Files & Diagrams:\n"
-        + wrap_untrusted_content(source_code, source="attached_workspace_source", kind="imported_source")
+        + _wrap_untrusted(source_code, source="attached_workspace_source", kind="imported_source")
         + "\n\n"
         if source_code
         else ""
@@ -308,7 +314,7 @@ def _build_pm_feature_contract_prompt(
     maturity_context = f"\n{language_maturity_summary.strip()}\n\n" if language_maturity_summary else ""
     raw_pack = str(knowledge_pack_block or "").strip()
     pack_context = (
-        "\n" + wrap_untrusted_content(raw_pack, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
+        "\n" + _wrap_untrusted(raw_pack, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
         if raw_pack
         else ""
     )

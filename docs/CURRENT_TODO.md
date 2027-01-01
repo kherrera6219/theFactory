@@ -5,6 +5,14 @@ Last updated: 2026-12-23
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
+> **Read first for v4.0 Docker removal & Rust conversion (`Wave 0`, `2027-01-01`).** Active v4.0 planning and execution are governed by [theFactory v4.0 Master Execution Plan (`TF-26-007`)](theFactory_v4_Master_Plan.md) and the four `D0-Provisional` architecture decision records:
+> - [ADR-0001 — Windows 11 Virtualization Backend](adr/ADR-0001-windows-virt-backend.md) (`AD-1`)
+> - [ADR-0002 — Installer Privilege Boundary & Broker Model](adr/ADR-0002-installer-privilege-broker.md) (`AD-2`)
+> - [ADR-0003 — Desktop Data Store Profile, 16 GB RAM Budget & Ephemeral Stores](adr/ADR-0003-desktop-store-profile-ram.md) (`AD-3`)
+> - [ADR-0004 — Docker Retirement Scope (`08A` vs `08B`)](adr/ADR-0004-docker-retirement-scope.md) (`AD-4`)
+>
+> The backlog sections below track `v3.1.x` operational/security items triaged into Phase 00.5 (`Fix Now` vs `Fix During Port`). Phase 0 evidence (`2027-01-01`, `HEAD` `b2cd4674`) verified: `00.1` active GitHub rulesets (`31062740`, `31062741`), `00.3` live GitHub Actions fresh-runner handoff PASS (Draft PR `#854`, run `53214193204`, `70/70` `stable`, `secret_hits=0`), `00.4` deterministic `$0.00` mission baseline PASS (`248/248` in `20.026s`), `00.5d-1` Pillow `13.0.0` still latest (waiver expires `2027-01-31`), and `00.5e` disposable PostgreSQL `16.16` `V001`–`V021` dry-run PASS (`499.14 ms` / `19.12 ms`, SQLSTATE `42501` immutability). Deferred external/human gates: `00.4` clean-install Windows VM / `00.5d-3` interactive UAC reinstall and `00.5d-2` DISA release confirmation (`P24-10`/`P24-11`). See [v311_baseline_2027-01-01.md](evidence/v311_baseline_2027-01-01.md) and [phase-00-exit.json](evidence/phase-00-exit.json).
+
 This is the active TODO list for theFactory. Superseded sprint plans, historical
 backlogs, and old phase notes live under `docs/archive/` and should not be used
 as current work.
@@ -37,7 +45,7 @@ as current work.
 - [x] **Docker `:v2.5.0` stack rebuild & installer build** — All 7 `:v2.5.0` images rebuilt (`orchestrator` rebuilt again at `dbf115c5`, `21/21` containers up, `readyz=200`), and `theFactory-MissionControl-Setup-2.5.0.exe` (`186,878,506` bytes, `NotSigned`, SHA-256 verified) rebuilt and published to GitHub Releases.
 - [ ] **Manual UAC desktop uninstall & reinstall** — Run `Uninstall theFactory Mission Control.exe` and `theFactory-MissionControl-Setup-2.5.0.exe` interactively (unattended silent install exited `1223` due to UAC), then verify launch and `%APPDATA%` TLS cert storage.
 - [ ] **Flagship `v2.5.0` repeat benchmark** — Run fresh *Sovereigns of the Arcane* mission ([prompt](benchmarks/sovereigns_of_the_arcane_prompt.txt) vs [v2.1.0 baseline](evidence/sovereigns_benchmark_baseline.md)) measuring build quality, 70-role routing, Knowledge Lake context, and Gemini 4 prompt caching savings.
-- [ ] **Remove temporary `pillow` CVE ignore** — Upgrade to `pillow>=13.1.0` once published and drop `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`.
+- [ ] **Remove temporary `pillow` CVE ignore** — Upgrade to `pillow>=13.1.0` once published and drop `--ignore-vuln CVE-2026-137940` from `.github/workflows/security.yml`. *(Rechecked PyPI `2027-01-01`: `13.0.0` still latest, `13.1.0` absent; 30-day waiver expires `2027-01-31`.)*
 - [x] **Public `v2.5.0` GitHub Release & README download link** — Attached `theFactory-MissionControl-Setup-2.5.0.exe`, `.blockmap`, and `SHA256SUMS.txt` to `v2.5.0` and added the top-of-`README.md` download link and uninstall guidance; verify GHCR `:v2.5.0` package visibility when `Build & Release` completes.
 
 ## `v2.4.0` Release (2026-12-20)

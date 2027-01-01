@@ -25,6 +25,7 @@ from .dependency_absorption import (
     run_dependency_hygiene_check,
 )
 from .maintenance_intake import reproduce_issue_on_disposable_copy
+from .rqca_agent import _PINNED_OFFICIAL_IMAGE_DIGESTS, _resolve_pinned_base_image
 from .sandbox_exec import run_in_sandbox
 from .security_engineering import run_security_qc_audit, static_security_crypto_audit
 from .sow_estimator import estimate_mission_cost
@@ -257,7 +258,15 @@ async def _verify_trial_in_sandbox(
     try:
         trial_path.write_text(modified_source, encoding="utf-8")
         cmd = f"node --check {trial_name}" if is_js else f"python3 -m py_compile {trial_name}"
-        base_image = "node:22-slim" if is_js else str(getattr(settings, "sandbox_python_image", "python:3.12-slim") or "python:3.12-slim")
+        if is_js:
+            base_image = _PINNED_OFFICIAL_IMAGE_DIGESTS["node:20-slim"]
+        else:
+            raw_py_image = str(getattr(settings, "sandbox_python_image", "") or "").strip()
+            base_image = (
+                _resolve_pinned_base_image(raw_py_image)
+                if raw_py_image
+                else _PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"]
+            )
         maybe_coro: Any = run_in_sandbox(
             docker_bin=str(getattr(settings, "docker_bin", "docker") or "docker"),
             workspace_dir=disposable_ws.workspace_dir, base_image=base_image, command=cmd, timeout_seconds=20,

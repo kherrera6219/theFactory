@@ -74,7 +74,12 @@ export function internalServiceApiKey(): string {
 
 export function resolveSandboxWorkspaceHostRoot(): string {
   const configured = process.env.SANDBOX_WORKSPACE_HOST_ROOT?.trim();
-  if (configured) {
+  const isPosixOnWindows =
+    process.platform === "win32" &&
+    Boolean(configured) &&
+    configured!.startsWith("/") &&
+    !configured!.startsWith("//");
+  if (configured && !isPosixOnWindows) {
     return path.resolve(configured);
   }
   return path.resolve(process.cwd(), "..", "..", ".sandbox-workspace");

@@ -124,7 +124,8 @@ vi.mock("electron", () => ({
   BrowserWindow: hoisted.MockBrowserWindow,
   dialog: {
     showErrorBox: (...args: unknown[]) => hoisted.showErrorBoxMock(...args),
-    showMessageBox: (...args: unknown[]) => hoisted.showMessageBoxMock(...args),
+    showMessageBox: (...args: unknown[]) =>
+      (hoisted.showMessageBoxMock as (...a: unknown[]) => unknown)(...args),
   },
   ipcMain: {
     on: (event: string, listener: (...args: unknown[]) => void) =>
@@ -135,7 +136,8 @@ vi.mock("electron", () => ({
   },
   Notification: hoisted.MockNotification,
   shell: {
-    openExternal: (...args: unknown[]) => hoisted.openExternalMock(...args),
+    openExternal: (...args: unknown[]) =>
+      (hoisted.openExternalMock as (...a: unknown[]) => unknown)(...args),
   },
 }));
 

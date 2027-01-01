@@ -114,6 +114,15 @@ describe("host-git-bridge & API routes", () => {
     expect(resolveBoundReposRegistryPath()).toContain("bound-repos.json");
     process.env.BOUND_REPOS_REGISTRY_PATH = path.join(tempRoot, "bound-repos.json");
 
+    if (process.platform === "win32") {
+      process.env.SANDBOX_WORKSPACE_HOST_ROOT = "/home/factory-engine/sandbox-workspace";
+      expect(resolveSandboxWorkspaceHostRoot()).toBe(
+        path.resolve(process.cwd(), "..", "..", ".sandbox-workspace"),
+      );
+      process.env.SANDBOX_WORKSPACE_HOST_ROOT = path.join(tempRoot, "sandbox-ws");
+      expect(resolveSandboxWorkspaceHostRoot()).toBe(path.resolve(path.join(tempRoot, "sandbox-ws")));
+    }
+
     await expect(
       pushVerifiedBranchToHostRepo({ missionId: "m-no-key" }),
     ).rejects.toThrow(/INTERNAL_SERVICE_API_KEY/);

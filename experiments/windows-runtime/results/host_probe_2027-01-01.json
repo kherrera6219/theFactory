@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0.0",
+  "probe_timestamp_utc": "2027-01-01T10:49:52.641281+00:00",
+  "sanitized": true,
+  "privilege_context": {
+    "is_admin": false,
+    "bcdedit_invoked": false,
+    "note": "Unprivileged read-only probe; bcdedit intentionally skipped when non-admin."
+  },
+  "os": {
+    "caption": "Microsoft Windows 11 Home",
+    "version": "10.0.26300",
+    "build_number": "26300",
+    "architecture": "AMD64",
+    "os_architecture": "64-bit",
+    "total_ram_mb": 65254.2,
+    "free_ram_mb": 29048.8,
+    "system_drive_free_gb": 198.6
+  },
+  "virtualization_firmware": {
+    "pf_virt_firmware_enabled": false,
+    "authoritative_hypervisor_present": true,
+    "masked_by_vbs_root_partition": true,
+    "caveat": "IsProcessorFeaturePresent(21) (PF_VIRT_FIRMWARE_ENABLED) can report False inside the VBS root partition; WHvGetCapability(HypervisorPresent) == 1 is authoritative when VBS is active."
+  },
+  "eligible": true,
+  "recommended_backend": "whpx",
+  "reason": "ok",
+  "retryable": false,
+  "feature_enablement_blocked": false,
+  "remediation": [],
+  "backends": {
+    "whpx": {
+      "available": true,
+      "status": "available",
+      "dll_loaded": true,
+      "capabilities": {
+        "hypervisor_present": true,
+        "hypervisor_present_raw": 1,
+        "hypervisor_present_hresult": "0x00000000",
+        "features_hex": "0x2ff",
+        "features_hresult": "0x00000000",
+        "extended_vm_exits_hex": "0x7fff",
+        "extended_vm_exits_hresult": "0x00000000",
+        "processor_vendor": "intel",
+        "processor_vendor_raw": 1,
+        "processor_vendor_hresult": "0x00000000"
+      },
+      "partition_lifecycle_test": {
+        "passed": true,
+        "create_hresult": "0x00000000",
+        "delete_hresult": "0x00000000"
+      }
+    },
+    "hcs": {
+      "available": false,
+      "status": "access_denied",
+      "hresult": "0x8037011b",
+      "dll_loaded": true
+    },
+    "hyperv_wmi_v2": {
+      "available": false,
+      "status": "excluded_on_edition",
+      "hresult": "0x80131500",
+      "note": "root\\virtualization\\v2 namespace missing (expected on Windows 11 Home)."
+    }
+  },
+  "security_baselines": {
+    "device_guard": {
+      "readable": true,
+      "vbs_status": "running",
+      "vbs_status_raw": 2,
+      "hvci_configured": true,
+      "hvci_running": true,
+      "credential_guard_configured": false,
+      "credential_guard_running": false
+    },
+    "smart_app_control": {
+      "readable": true,
+      "state": "off",
+      "raw_state": 0
+    },
+    "defender": {
+      "readable": true,
+      "realtime_protection_enabled": true,
+      "antivirus_enabled": true,
+      "am_running_mode": "Normal"
+    },
+    "pending_reboot": {
+      "pending": false,
+      "cbs_reboot_pending": false,
+      "windows_update_reboot_required": false
+    },
+    "bitlocker": {
+      "readable": false,
+      "admin_required": true,
+      "status": "admin_required_unprivileged",
+      "volume_status": null,
+      "encryption_method": null
+    },
+    "optional_features": {
+      "readable": true,
+      "features": {
+        "VirtualMachinePlatform": "enabled",
+        "HypervisorPlatform": "disabled"
+      }
+    }
+  },
+  "host_matrix_row": {
+    "os_caption": "Microsoft Windows 11 Home",
+    "os_version": "10.0.26300",
+    "os_build": "26300",
+    "architecture": "AMD64",
+    "total_ram_mb": 65254.2,
+    "free_ram_mb": 29048.8,
+    "free_disk_gb": 198.6,
+    "is_admin": false,
+    "vbs_status": "running",
+    "hvci_running": true,
+    "smart_app_control": "off",
+    "defender_rtp": true,
+    "pf_virt_firmware_enabled": false,
+    "whpx_status": "available",
+    "hcs_status": "access_denied",
+    "hyperv_wmi_v2_status": "excluded_on_edition",
+    "recommended_backend": "whpx",
+    "eligible": true
+  },
+  "untested_skus": [
+    {
+      "sku": "Windows 11 Pro x64",
+      "status": "untested",
+      "notes": "Pending hardware-matrix verification (Hyper-V WMI v2 and HCS expected available)."
+    },
+    {
+      "sku": "Windows 11 Enterprise x64",
+      "status": "untested",
+      "notes": "Pending hardware-matrix verification including managed enterprise policy baselines."
+    },
+    {
+      "sku": "Windows 11 x64 with Smart App Control ON",
+      "status": "untested",
+      "notes": "Pending signed VMM/installer execution check with VerifiedAndReputablePolicyState=1."
+    },
+    {
+      "sku": "Windows 11 x64 16 GB RAM host",
+      "status": "untested",
+      "notes": "Pending GAP-23 idle RAM headroom measurement (>= 2.00 GB free headroom)."
+    },
+    {
+      "sku": "Windows 11 ARM64",
+      "status": "out_of_scope_rejected",
+      "notes": "Hard-rejected pre-download per AUD-31 (windows_x64_required, retryable=False)."
+    }
+  ]
+}

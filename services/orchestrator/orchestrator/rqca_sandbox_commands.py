@@ -16,6 +16,10 @@ from .sandbox_exec import (
 from .sandbox_exec import (
     MAX_TIMEOUT_SECONDS as _SHARED_MAX_TIMEOUT_SECONDS,
 )
+from .sandbox_validators import (
+    configured_seccomp_profile,
+    validate_seccomp_profile,
+)
 
 _MAX_TIMEOUT_SECONDS = _SHARED_MAX_TIMEOUT_SECONDS
 _MAX_MEMORY_MB = _SHARED_MAX_MEMORY_MB
@@ -523,6 +527,7 @@ def _format_compose_service_lines(
     code_tmpdir: str,
     memory_mb: int,
     cpus: float,
+    security_opts: list[str] | None = None,
 ) -> list[str]:
     """Render a single hardened docker-compose service block."""
     def _q(value: Any) -> str:
@@ -532,23 +537,30 @@ def _format_compose_service_lines(
     image = str(svc.get("image") or "python:3.11-slim")
     command = svc.get("command", "")
     env = svc.get("environment") or {}
+    if security_opts is None:
+        resolved_seccomp = configured_seccomp_profile()
+        effective_security_opts = ["no-new-privileges:true"]
+        if resolved_seccomp:
+            effective_security_opts.append(f"seccomp={resolved_seccomp}")
+    else:
+        effective_security_opts = list(security_opts)
     lines = [
         f"  {name}:",
         f"    image: {_q(image)}",
         '    user: "65534:65534"',
         f"    mem_limit: {memory_mb}m",
-        f"    memswap_limit: {memory_mb}m",
+        '    memswap_limit: "0"',
         f"    cpus: {cpus}",
-        "    pids_limit: 64",
+        "    pids_limit: 256",
         "    read_only: true",
         "    tmpfs:",
-        "      - /tmp:size=64m,mode=1777",
+        "      - /tmp:size=64m,mode=1777,exec",
         "    cap_drop:",
         "      - ALL",
         "    security_opt:",
-        "      - no-new-privileges:true",
+        *[f"      - {_q(opt)}" for opt in effective_security_opts],
         "    networks:",
-        "      - rqca_internal",
+        "      - epic_internal",
     ]
     if index == 0:
         lines.extend([
@@ -579,15 +591,35 @@ def _build_rqca_compose_yml(
     filename: str,
     code_tmpdir: str,
     testdata_manifest: dict[str, Any],
+    *,
+    seccomp_profile: str | Path | None = None,
 ) -> str:
     """Build a minimal, hardened docker-compose YAML for multi-container RQCA."""
     services = testdata_manifest.get("services") or []
     _timeout, memory_mb, cpus = _clamp_sandbox_limits(testdata_manifest)
+    resolved_seccomp = (
+        configured_seccomp_profile()
+        if seccomp_profile is None
+        else (validate_seccomp_profile(seccomp_profile) if str(seccomp_profile).strip() else None)
+    )
+    security_opts = ["no-new-privileges:true"]
+    if resolved_seccomp:
+        security_opts.append(f"seccomp={resolved_seccomp}")
     lines: list[str] = ["services:"]
     for i, svc in enumerate(services):
         if isinstance(svc, dict):
-            lines.extend(_format_compose_service_lines(i, svc, services, code_tmpdir, memory_mb, cpus))
-    lines.extend(["networks:", "  rqca_internal:", "    internal: true"])
+            lines.extend(
+                _format_compose_service_lines(
+                    i,
+                    svc,
+                    services,
+                    code_tmpdir,
+                    memory_mb,
+                    cpus,
+                    security_opts=security_opts,
+                )
+            )
+    lines.extend(["networks:", "  epic_internal:", "    internal: true"])
     return "\n".join(lines) + "\n"
 
 

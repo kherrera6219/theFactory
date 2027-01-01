@@ -6,7 +6,6 @@ import json
 from typing import Any
 
 from ..hw_agent import build_hw_context_block
-from ..tools_types import wrap_untrusted_content
 from .config import bind_prompt_asset_metadata
 from .text import (
     _clean_text,
@@ -15,6 +14,13 @@ from .text import (
     _language_context,
     _safe_context_json,
 )
+
+
+def _wrap_untrusted(text: str, *, source: str, kind: str = "external_data") -> str:
+    # Lazy import avoids tools_types -> llm_delegation -> prompts_codegen import cycle.
+    from ..tools_types import wrap_untrusted_content
+
+    return wrap_untrusted_content(text, source=source, kind=kind)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -145,12 +151,12 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
     raw_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
     raw_stdout = str(repair_ctx.get("stdout_preview") or "")[:6000]
     wrapped_stderr = (
-        wrap_untrusted_content(raw_stderr, source="repair_stderr", kind="sandbox_output")
+        _wrap_untrusted(raw_stderr, source="repair_stderr", kind="sandbox_output")
         if raw_stderr.strip()
         else ""
     )
     wrapped_stdout = (
-        wrap_untrusted_content(raw_stdout, source="repair_stdout", kind="sandbox_output")
+        _wrap_untrusted(raw_stdout, source="repair_stdout", kind="sandbox_output")
         if raw_stdout.strip()
         else ""
     )
@@ -189,7 +195,7 @@ def _format_context_pack_blocks(
         else:
             imported_excerpt = "\n" + render_context_pack_for_prompt(context_pack)
     if imported_source.strip() and len(imported_source) <= 32_000:
-        wrapped_repo = wrap_untrusted_content(
+        wrapped_repo = _wrap_untrusted(
             imported_source, source="imported_source", kind="brownfield_source"
         )
         stable_repo_block += (
@@ -197,7 +203,7 @@ def _format_context_pack_blocks(
             f"do not replace the tree with one invented file):\n{wrapped_repo}\n"
         )
     elif imported_source.strip() and not imported_excerpt:
-        wrapped_repo = wrap_untrusted_content(
+        wrapped_repo = _wrap_untrusted(
             imported_source, source="imported_source", kind="brownfield_source"
         )
         imported_excerpt = (
@@ -381,7 +387,7 @@ def _build_codegen_prompt_parts(
     ]
     raw_sow_block = _format_sow_sections(mission_contract, feature_contract, specialist_plan)
     sow_context_block = (
-        wrap_untrusted_content(raw_sow_block.strip(), source="sow_contract", kind="sow_spec") + "\n\n"
+        _wrap_untrusted(raw_sow_block.strip(), source="sow_contract", kind="sow_spec") + "\n\n"
         if raw_sow_block.strip()
         else ""
     )
@@ -392,13 +398,13 @@ def _build_codegen_prompt_parts(
     risk_context = _format_upstream_risks(mission_context)
     raw_knowledge_ctx = _format_knowledge_context(mission_context.get("knowledge_context"))
     knowledge_context = (
-        wrap_untrusted_content(raw_knowledge_ctx.strip(), source="knowledge_context", kind="knowledge_lake") + "\n\n"
+        _wrap_untrusted(raw_knowledge_ctx.strip(), source="knowledge_context", kind="knowledge_lake") + "\n\n"
         if raw_knowledge_ctx.strip()
         else ""
     )
     raw_pack_block = str(mission_context.get("knowledge_pack_block") or "").strip()
     knowledge_pack_block = (
-        wrap_untrusted_content(raw_pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
+        _wrap_untrusted(raw_pack_block, source="knowledge_pack", kind="knowledge_lake") + "\n\n"
         if raw_pack_block
         else ""
     )

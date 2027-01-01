@@ -39,7 +39,8 @@ vi.mock("electron", () => ({
     showMessageBox: (...args: unknown[]) => hoisted.showMessageBoxMock(...args),
   },
   shell: {
-    openExternal: (...args: unknown[]) => hoisted.openExternalMock(...args),
+    openExternal: (...args: unknown[]) =>
+      (hoisted.openExternalMock as (...a: unknown[]) => unknown)(...args),
   },
 }));
 
@@ -55,10 +56,13 @@ vi.mock("./tls-certs", () => ({
 }));
 
 vi.mock("./env-generator", () => ({
-  backfillMissingEnvSecrets: (...args: unknown[]) => hoisted.backfillMissingEnvSecretsMock(...args),
+  backfillMissingEnvSecrets: (...args: unknown[]) =>
+    (hoisted.backfillMissingEnvSecretsMock as (...a: unknown[]) => unknown)(...args),
   generateEnvFile: (...args: unknown[]) => hoisted.generateEnvFileMock(...args),
-  upsertEnvValues: (...args: unknown[]) => hoisted.upsertEnvValuesMock(...args),
-  releaseModelDefaults: (...args: unknown[]) => hoisted.releaseModelDefaultsMock(...args),
+  upsertEnvValues: (...args: unknown[]) =>
+    (hoisted.upsertEnvValuesMock as (...a: unknown[]) => unknown)(...args),
+  releaseModelDefaults: (...args: unknown[]) =>
+    (hoisted.releaseModelDefaultsMock as (...a: unknown[]) => unknown)(...args),
 }));
 
 import {
@@ -108,12 +112,12 @@ function installDockerMock(responder: DockerResponder) {
 }
 
 function makeTray(): TrayController & {
-  setHealth: ReturnType<typeof vi.fn>;
-  setBusy: ReturnType<typeof vi.fn>;
+  setHealth: ReturnType<typeof vi.fn<TrayController["setHealth"]>>;
+  setBusy: ReturnType<typeof vi.fn<TrayController["setBusy"]>>;
 } {
   return {
-    setHealth: vi.fn(),
-    setBusy: vi.fn(),
+    setHealth: vi.fn<TrayController["setHealth"]>(),
+    setBusy: vi.fn<TrayController["setBusy"]>(),
     refresh: vi.fn(),
     destroy: vi.fn(),
   };

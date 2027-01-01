@@ -40,7 +40,8 @@ vi.mock("electron", () => ({
     },
   },
   shell: {
-    openPath: (...args: unknown[]) => hoisted.openPathMock(...args),
+    openPath: (...args: unknown[]) =>
+      (hoisted.openPathMock as (...a: unknown[]) => Promise<string>)(...args),
   },
 }));
 
@@ -77,7 +78,18 @@ afterEach(() => {
   tempDirs = [];
 });
 
-function setup(options: { maximized?: boolean; hasMain?: boolean; hasStatus?: boolean } = {}) {
+const TEST_ORIGIN = "http://127.0.0.1:3100";
+const TRUSTED_EVENT = { senderFrame: { url: `${TEST_ORIGIN}/settings` } };
+const STARTING_EVENT = { senderFrame: { url: "file:///app/starting.html" } };
+
+function setup(
+  options: {
+    maximized?: boolean;
+    hasMain?: boolean;
+    hasStatus?: boolean;
+    allowedOrigin?: string | null;
+  } = {},
+) {
   const mainWindow =
     options.hasMain === false
       ? null
@@ -95,6 +107,7 @@ function setup(options: { maximized?: boolean; hasMain?: boolean; hasStatus?: bo
     getMainWindow: () => mainWindow as never,
     getStatusWindow: () => statusWindow as never,
     openLogs,
+    getAllowedOrigin: () => (options.allowedOrigin === undefined ? TEST_ORIGIN : options.allowedOrigin),
   });
 
   return { mainWindow, statusWindow, openLogs };
@@ -104,40 +117,40 @@ describe("registerIpcHandlers — window & status actions", () => {
   it("routes starting-window and window control events", async () => {
     const { mainWindow, statusWindow, openLogs } = setup({ maximized: false });
 
-    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.();
-    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.();
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.(STARTING_EVENT);
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.(STARTING_EVENT);
     expect(openLogs).toHaveBeenCalledTimes(1);
     expect(statusWindow?.hide).toHaveBeenCalledTimes(1);
 
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.();
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.(TRUSTED_EVENT);
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.(TRUSTED_EVENT);
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.(TRUSTED_EVENT);
     expect(mainWindow?.minimize).toHaveBeenCalledTimes(1);
     expect(mainWindow?.maximize).toHaveBeenCalledTimes(1);
     expect(mainWindow?.unmaximize).not.toHaveBeenCalled();
     expect(mainWindow?.close).toHaveBeenCalledTimes(1);
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(false);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.(TRUSTED_EVENT)).toBe(false);
   });
 
   it("unmaximizes when already maximized and tolerates null windows", async () => {
     const max = setup({ maximized: true });
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.(TRUSTED_EVENT);
     expect(max.mainWindow?.unmaximize).toHaveBeenCalledTimes(1);
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(true);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.(TRUSTED_EVENT)).toBe(true);
 
     setup({ hasMain: false, hasStatus: false });
-    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.();
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.();
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.();
-    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.();
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.()).toBe(false);
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.HIDE)?.(STARTING_EVENT);
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MINIMIZE)?.(TRUSTED_EVENT);
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_MAXIMIZE)?.(TRUSTED_EVENT);
+    hoisted.onHandlers.get(IPC_CHANNELS.WINDOW_CLOSE)?.(TRUSTED_EVENT);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.WINDOW_IS_MAXIMIZED)?.(TRUSTED_EVENT)).toBe(false);
   });
 });
 
 describe("registerIpcHandlers — FS dialogs", () => {
   it("sanitizes FS_SHOW_OPEN options, handles cancel, and returns null without a window", async () => {
     setup({ hasMain: false });
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {})).toBeNull();
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.(TRUSTED_EVENT, {})).toBeNull();
 
     const { mainWindow } = setup();
     hoisted.showOpenDialogMock.mockResolvedValueOnce({
@@ -145,7 +158,7 @@ describe("registerIpcHandlers — FS dialogs", () => {
       filePaths: ["C:\\repo"],
     });
 
-    const result = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {
+    const result = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.(TRUSTED_EVENT, {
       title: `  ${"x".repeat(140)}\0  `,
       properties: ["openFile", "showHiddenFiles", 123, "multiSelections"],
       filters: [
@@ -164,7 +177,7 @@ describe("registerIpcHandlers — FS dialogs", () => {
     });
 
     hoisted.showOpenDialogMock.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    const canceled = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.({}, {
+    const canceled = await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_OPEN)?.(TRUSTED_EVENT, {
       title: "   \0  ",
       properties: "invalid",
       filters: "invalid",
@@ -179,12 +192,12 @@ describe("registerIpcHandlers — FS dialogs", () => {
 
   it("sanitizes FS_SHOW_SAVE options and rejects unsafe defaultPath values", async () => {
     setup({ hasMain: false });
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {})).toBeNull();
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.(TRUSTED_EVENT, {})).toBeNull();
 
     const { mainWindow } = setup();
     hoisted.showSaveDialogMock.mockResolvedValueOnce({ canceled: false, filePath: "C:\\out.zip" });
     expect(
-      await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {
+      await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.(TRUSTED_EVENT, {
         title: "Save\0 Archive",
         defaultPath: "  archive.zip  ",
         filters: [{ name: "Zip", extensions: ["zip"] }],
@@ -206,7 +219,7 @@ describe("registerIpcHandlers — FS dialogs", () => {
     ]) {
       hoisted.showSaveDialogMock.mockResolvedValueOnce({ canceled: true, filePath: undefined });
       expect(
-        await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.({}, {
+        await hoisted.handleHandlers.get(IPC_CHANNELS.FS_SHOW_SAVE)?.(TRUSTED_EVENT, {
           title: 123,
           defaultPath: unsafePath,
         }),
@@ -246,61 +259,103 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
       path.join(outputRoot, "does-not-exist"),
     ];
     for (const candidate of rejected) {
-      await openArtifact?.({}, candidate);
+      await openArtifact?.(TRUSTED_EVENT, candidate);
     }
     expect(hoisted.openPathMock).not.toHaveBeenCalled();
 
-    await openArtifact?.({}, validSubdir);
+    await openArtifact?.(TRUSTED_EVENT, validSubdir);
     expect(hoisted.openPathMock).toHaveBeenCalledWith(fs.realpathSync(validSubdir));
 
-    await openArtifact?.({}, validFile);
+    await openArtifact?.(TRUSTED_EVENT, validFile);
     expect(hoisted.openPathMock).toHaveBeenLastCalledWith(fs.realpathSync(validSubdir));
   });
 
   it("exposes APP_PLATFORM and DIAGNOSTICS_GENERATE", async () => {
     setup();
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.()).toBe(process.platform);
-    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.DIAGNOSTICS_GENERATE)?.()).toEqual({
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.(TRUSTED_EVENT)).toBe(process.platform);
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.DIAGNOSTICS_GENERATE)?.(TRUSTED_EVENT)).toEqual({
       ok: true,
       bundle: "diag.json",
     });
     expect(hoisted.generateDiagnosticsMock).toHaveBeenCalledTimes(1);
   });
 
-  it("verifies event.senderFrame.url origin and rejects untrusted or preview frames", async () => {
+  it("fails closed when allowedOrigin, senderFrame, port, host, or scheme do not match", async () => {
+    // Missing event / missing senderFrame
+    expect(isTrustedIpcSender(undefined, TEST_ORIGIN)).toBe(false);
+    expect(isTrustedIpcSender(undefined, null)).toBe(false);
+    expect(isTrustedIpcSender({}, null)).toBe(false);
+    expect(isTrustedIpcSender({}, TEST_ORIGIN)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: null }, TEST_ORIGIN)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: null }, null)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: {} }, TEST_ORIGIN)).toBe(false);
+
+    // Null/empty/invalid allowedOrigin — no loopback wildcard fallback
+    expect(isTrustedIpcSender(TRUSTED_EVENT, null)).toBe(false);
+    expect(isTrustedIpcSender(TRUSTED_EVENT, undefined)).toBe(false);
+    expect(isTrustedIpcSender(TRUSTED_EVENT, "")).toBe(false);
+    expect(isTrustedIpcSender(TRUSTED_EVENT, "   ")).toBe(false);
+    expect(isTrustedIpcSender(TRUSTED_EVENT, "not-a-url")).toBe(false);
+    expect(isTrustedIpcSender(TRUSTED_EVENT, "file://invalid")).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "http://localhost:9999/" } }, null)).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "http://127.0.0.1:3100/" } }, "")).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "http://[::1]:3100/" } }, null)).toBe(false);
+
+    // Exact scheme + host + port enforcement
     expect(
-      isTrustedIpcSender(
-        { senderFrame: { url: "http://127.0.0.1:3100/missions" } },
-        "http://127.0.0.1:3100",
-      ),
+      isTrustedIpcSender({ senderFrame: { url: "http://127.0.0.1:3100/missions" } }, TEST_ORIGIN),
     ).toBe(true);
     expect(
-      isTrustedIpcSender(
-        { senderFrame: { url: "https://evil.example/phish" } },
-        "http://127.0.0.1:3100",
-      ),
+      isTrustedIpcSender({ senderFrame: { url: "http://127.0.0.1:9999/missions" } }, TEST_ORIGIN),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: "http://localhost:3100/missions" } }, TEST_ORIGIN),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: "https://127.0.0.1:3100/missions" } }, TEST_ORIGIN),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: "https://evil.example/phish" } }, TEST_ORIGIN),
     ).toBe(false);
     expect(
       isTrustedIpcSender(
         { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview/tok/m1/index.html" } },
-        "http://127.0.0.1:3100",
+        TEST_ORIGIN,
       ),
     ).toBe(false);
-    expect(isTrustedIpcSender({ senderFrame: null }, "http://127.0.0.1:3100")).toBe(false);
-    expect(isTrustedIpcSender({ senderFrame: { url: "not-a-url" } }, "http://127.0.0.1:3100")).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "not-a-url" } }, TEST_ORIGIN)).toBe(false);
+
+    // file: protocol only when explicitly allowed and strictly local
     expect(
       isTrustedIpcSender(
         { senderFrame: { url: "file:///app/starting.html" } },
-        "http://127.0.0.1:3100",
+        TEST_ORIGIN,
         { allowFileProtocol: true },
       ),
     ).toBe(true);
     expect(
       isTrustedIpcSender(
         { senderFrame: { url: "file:///app/starting.html" } },
-        "http://127.0.0.1:3100",
+        null,
+        { allowFileProtocol: true },
+      ),
+    ).toBe(true);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file://attacker.example/share/starting.html" } },
+        TEST_ORIGIN,
+        { allowFileProtocol: true },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file:///app/starting.html" } },
+        TEST_ORIGIN,
         { allowFileProtocol: false },
       ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender({ senderFrame: { url: "file:///app/starting.html" } }, TEST_ORIGIN),
     ).toBe(false);
 
     const openLogs = vi.fn();
@@ -308,23 +363,27 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
       getMainWindow: () => null,
       getStatusWindow: () => null,
       openLogs,
-      getAllowedOrigin: () => "http://127.0.0.1:3100",
+      getAllowedOrigin: () => TEST_ORIGIN,
     });
 
-    // Untrusted frame cannot trigger handlers
+    // Untrusted frame or missing senderFrame cannot trigger handlers
     hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.({
       senderFrame: { url: "https://evil.example/" },
     });
+    hoisted.onHandlers.get(STARTING_WINDOW_ACTIONS.OPEN_LOGS)?.();
     expect(openLogs).not.toHaveBeenCalled();
     expect(
       await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.({
         senderFrame: { url: "https://evil.example/" },
       }),
     ).toBeNull();
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.()).toBeNull();
     expect(
-      await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.({
-        senderFrame: { url: "http://127.0.0.1:3100/settings" },
-      }),
+      await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.(TRUSTED_EVENT),
     ).toBe(process.platform);
+
+    // Handler with no allowedOrigin fails closed even for loopback callers
+    setup({ allowedOrigin: null });
+    expect(await hoisted.handleHandlers.get(IPC_CHANNELS.APP_PLATFORM)?.(TRUSTED_EVENT)).toBeNull();
   });
 });

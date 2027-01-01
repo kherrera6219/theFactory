@@ -96,8 +96,8 @@ def render_hardened_compose_manifest(
     run_token: str,
     daemon_workspace_fn: Any,
     daemon_deps_fn: Any,
-    seccomp_profile: str | Path | None = None,
     runtime: str | None = None,
+    seccomp_profile: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build a hardened Compose mapping satisfying ``_validate_rqca_compose_file`` parity."""
     if not spec.services or len(spec.services) > MAX_COMPOSE_SERVICES:
@@ -105,13 +105,15 @@ def render_hardened_compose_manifest(
             f"Compose spec must declare 1..{MAX_COMPOSE_SERVICES} services (got {len(spec.services)})"
         )
     runner_name = _validate_service_name(spec.runner_service)
+    resolved_runtime = (
+        configured_sandbox_runtime()
+        if runtime is None
+        else validate_sandbox_runtime(runtime)
+    )
     resolved_seccomp = (
         configured_seccomp_profile()
         if seccomp_profile is None
         else (validate_seccomp_profile(seccomp_profile) if str(seccomp_profile).strip() else None)
-    )
-    resolved_runtime = (
-        configured_sandbox_runtime() if runtime is None else validate_sandbox_runtime(runtime)
     )
     security_opts = ["no-new-privileges:true"]
     if resolved_seccomp:
@@ -133,7 +135,7 @@ def render_hardened_compose_manifest(
             for k, v in (svc.env_vars or {}).items()
             if _ENV_KEY_RE.fullmatch(str(k).strip())
         }
-        services_map[sname] = {
+        svc_entry: dict[str, Any] = {
             "image": safe_image,
             "container_name": f"sbx-{run_token}-{sname}",
             "user": "65534:65534",
@@ -151,8 +153,10 @@ def render_hardened_compose_manifest(
             "environment": env_clean,
             "entrypoint": ["sh", "-c", _escape_compose(svc.command)],
             "networks": ["epic_internal"],
-            **({"runtime": resolved_runtime} if resolved_runtime else {}),
         }
+        if resolved_runtime:
+            svc_entry["runtime"] = resolved_runtime
+        services_map[sname] = svc_entry
     if runner_name not in services_map:
         raise ValueError(f"runner_service {runner_name!r} is not present in services")
     return {
@@ -281,9 +285,15 @@ async def _run_compose_spec_remote(
     process_grace_seconds: float,
     result_from_payload_fn: Any,
     result_cls: type[Any],
+    runtime: str | None = None,
 ) -> Any:
     timeout = clamp_timeout(spec.timeout_seconds)
     memory = clamp_memory_mb(spec.memory_mb)
+    safe_runtime = (
+        configured_sandbox_runtime()
+        if runtime is None
+        else validate_sandbox_runtime(runtime)
+    )
     payload_dict: dict[str, Any] = {
         "workspace_dir": str(spec.workspace_dir),
         "runner_service": _validate_service_name(spec.runner_service),
@@ -303,6 +313,8 @@ async def _run_compose_spec_remote(
             for svc in spec.services
         ],
     }
+    if safe_runtime:
+        payload_dict["runtime"] = safe_runtime
     url = f"{executor_url.rstrip('/')}/internal/sandbox/execute-compose"
     headers = {"Content-Type": "application/json", **auth_headers}
     try:
@@ -366,8 +378,8 @@ async def _run_compose_spec_remote(
 async def run_compose_spec_in_sandbox(
     spec: SandboxComposeSpec,
     *,
-    seccomp_profile: str | Path | None = None,
     runtime: str | None = None,
+    seccomp_profile: str | Path | None = None,
 ) -> Any:
     """Execute a declarative multi-container spec locally or via ``sandbox-runner``."""
     import yaml  # noqa: PLC0415
@@ -384,6 +396,7 @@ async def run_compose_spec_in_sandbox(
             process_grace_seconds=_sbx._PROCESS_GRACE_SECONDS,
             result_from_payload_fn=_sbx.result_from_payload,
             result_cls=_sbx.SandboxResult,
+            runtime=runtime,
         )
 
     run_token = uuid.uuid4().hex[:10]
@@ -392,8 +405,8 @@ async def run_compose_spec_in_sandbox(
         run_token=run_token,
         daemon_workspace_fn=_sbx.daemon_workspace_path,
         daemon_deps_fn=_sbx.daemon_deps_path,
-        seccomp_profile=seccomp_profile,
         runtime=runtime,
+        seccomp_profile=seccomp_profile,
     )
     await asyncio.to_thread(_sbx._make_workspace_readable, spec.workspace_dir)
     fd, tmp_compose_str = tempfile.mkstemp(prefix=f"sbx-cmp-{run_token}-", suffix=".yaml")

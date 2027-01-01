@@ -27,6 +27,23 @@ services:
 
   redis:
     mem_limit: ${COMPANY_LITE_REDIS_MEM_LIMIT:-1g}
+    # Base redis.entrypoint does not forward "$@", so override entrypoint to
+    # apply --maxmemory 768mb (< 1g mem_limit) while preserving 3gb in
+    # deploy/redis/redis.conf and maxmemory-policy noeviction.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        cfg="/run/redis-runtime/redis.conf"
+        cp /usr/local/etc/redis/redis.conf "$$cfg"
+        printf '\nrequirepass %s\n' "$$REDIS_PASSWORD" >> "$$cfg"
+        chown redis:redis /run/redis-runtime "$$cfg"
+        chmod 700 /run/redis-runtime
+        chmod 600 "$$cfg"
+        umask 022
+        exec /bin/sh /usr/local/bin/docker-entrypoint-init-tls.sh redis-server "$$cfg" --maxmemory 768mb
 
   jaeger:
     command:

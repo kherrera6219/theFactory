@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "01",
+  "status": "partial_tier1_passed_tier2_and_sku_matrix_pending",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/phase-1-windows-feasibility",
+  "base_commit": "b0f9e7024c707b8db0310bb53e31bf04bec94fc5",
+  "pyproject_version": "3.1.1",
+  "reports_dir_gitignored": true,
+  "reports_gitignore_rule": ".gitignore:62:reports/",
+  "adr_ratification_status": "Provisional (D0-Provisional maintained; D0-Ratified awaits Tier 2 Linux guest + 16 GB/Pro/Ent/SAC-ON matrix)",
+  "evidence_files": {
+    "feasibility_markdown": "docs/evidence/phase01_windows_feasibility_2027-01-01.md",
+    "host_probe_json": "experiments/windows-runtime/results/host_probe_2027-01-01.json",
+    "vertical_slice_json": "experiments/windows-runtime/results/vertical_slice_2027-01-01.json",
+    "v311_baseline_markdown": "docs/evidence/v311_baseline_2027-01-01.md",
+    "tracked_exit_json": "docs/evidence/phase-01-exit.json",
+    "local_reports_exit_json": "reports/phase-exits/phase-01.json"
+  },
+  "discoveries": {
+    "vbs_masking": {
+      "pf_virt_firmware_enabled": false,
+      "authoritative_hypervisor_present": true,
+      "masked_by_vbs_root_partition": true,
+      "rule": "Treat WHvGetCapability(HypervisorPresent) == 1 as authoritative when VBS is active."
+    },
+    "build_26300_optional_features": {
+      "virtual_machine_platform": "enabled",
+      "hypervisor_platform": "disabled",
+      "whpx_live_probe_and_tier1_passed": true,
+      "rule": "Probe live WinHvPlatform.dll API before relying on Win32_OptionalFeature(HypervisorPlatform) to gate WHPX or trigger UAC."
+    }
+  },
+  "checks": {
+    "01_1_host_backend_matrix": {
+      "status": "PASS_WIN11_HOME_UNPRIVILEGED_OTHER_SKUS_UNTESTED",
+      "os": "Microsoft Windows 11 Home 10.0.26300 x64",
+      "total_ram_mb": 65254.2,
+      "free_ram_mb": 29048.8,
+      "free_disk_gb": 198.6,
+      "is_admin": false,
+      "bcdedit_invoked": false,
+      "vbs_status": "running",
+      "hvci_running": true,
+      "smart_app_control": "off",
+      "defender_rtp": true,
+      "pending_reboot": false,
+      "bitlocker_status": "admin_required_unprivileged",
+      "whpx_status": "available",
+      "whpx_features_hex": "0x2ff",
+      "whpx_extended_vm_exits_hex": "0x7fff",
+      "whpx_processor_vendor": "intel",
+      "whpx_partition_lifecycle_create_hresult": "0x00000000",
+      "whpx_partition_lifecycle_delete_hresult": "0x00000000",
+      "hcs_status": "access_denied",
+      "hcs_hresult": "0x8037011b",
+      "hyperv_wmi_v2_status": "excluded_on_edition",
+      "hyperv_wmi_v2_hresult": "0x80131500",
+      "recommended_backend": "whpx",
+      "eligible": true,
+      "untested_skus": [
+        "Windows 11 Pro x64",
+        "Windows 11 Enterprise x64",
+        "Windows 11 x64 with Smart App Control ON",
+        "Windows 11 x64 16 GB RAM host"
+      ],
+      "rejected_out_of_scope": [
+        "Windows 11 ARM64 (AUD-31)"
+      ]
+    },
+    "01_2_vertical_slice": {
+      "tier1_status": "PASS",
+      "tier1_execution_mode": "native_whpx_winhvplatform_ctypes",
+      "is_admin": false,
+      "uac_prompts": 0,
+      "downloads_bytes": 0,
+      "docker_used": false,
+      "wsl_used": false,
+      "pass_ok_hlt_total_ms": 5.102,
+      "pass_ok_hlt_exit": "halt",
+      "fail_err_ud2_total_ms": 1.059,
+      "fail_err_ud2_exception_type": 6,
+      "fail_err_ud2_final_rax": "0x000000000000dead",
+      "cancel_exit": "canceled",
+      "cancel_hresult": "0x00000000",
+      "cancel_latency_ms": 0.101,
+      "cancel_threshold_ms": 1000.0,
+      "tier2_status": "blocked_portable_vmm_not_staged",
+      "tier2_contract_validation_passed": true,
+      "tier2_fake_substitute_used": false
+    },
+    "01_3_normal_user_behavior": {
+      "status": "PASS_WIN11_HOME_UNPRIVILEGED",
+      "is_admin": false,
+      "uac_prompts": 0,
+      "bcdedit_invoked": false,
+      "os_changes_made": false
+    },
+    "01_4_timing_and_rss_tier1": {
+      "status": "PASS_TIER1_ONLY_FULL_LINUX_GUEST_PENDING",
+      "defender_realtime_protection": true,
+      "iterations": 5,
+      "samples_ms": [1.252, 3.332, 1.024, 1.015, 1.021],
+      "min_ms": 1.015,
+      "median_ms": 1.024,
+      "max_ms": 3.332,
+      "mean_ms": 1.529,
+      "create_setup_median_ms": 0.36,
+      "teardown_median_ms": 0.595,
+      "rss_delta_bytes": 4096,
+      "peak_working_set_mib": 20.45,
+      "clean_teardowns": 5,
+      "v311_baseline_ref_containers": 21,
+      "v311_baseline_ref_idle_rss_mib": 2107.78,
+      "v311_baseline_ref_mem_limit_mib": 22528.0,
+      "note": "Tier 1 measures bare-metal WHPX partition overhead (64 KiB guest), not the full company-lite Linux Trusted Service VM."
+    }
+  },
+  "pending_for_d0_ratified": [
+    "Tier 2 portable zero-UAC VMM + SHA-256-pinned Debian 12 Bookworm glibc kernel/initramfs/rootfs execution (pass_python, fail_python, cancel_long_python, disk disposal, 5x Linux guest cold-start + Defender-ON I/O)",
+    "Windows 11 Pro x64 hardware-matrix measurement (WHPX vs HCS vs Hyper-V WMI v2)",
+    "Windows 11 Enterprise x64 hardware-matrix measurement (incl. Credential Guard ON / policy baselines)",
+    "Windows 11 x64 with Smart App Control ON (signed VMM/installer check)",
+    "Windows 11 x64 16 GB RAM host idle headroom measurement (>= 2.00 GB free headroom per GAP-23)"
+  ]
+}

@@ -1,17 +1,17 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.31.5
-Last updated: 2026-12-31
+Document version: 2027.01.01.5
+Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**436 registered documents**. Archived (195) / Draft (89) / In Review (152)
+**443 registered documents**. Archived (195) / Draft (96) / In Review (152)
 
 ## Sections
 
@@ -39,11 +39,11 @@ Start with the handbook for a task. Search this page by title or permanent ID. A
 | 19 | [Legacy software modernization and migration](#section-19) | 9 |
 | 20 | [Desktop application and distribution](#section-20) | 4 |
 | 21 | [Troubleshooting and error reference](#section-21) | 3 |
-| 22 | [Performance, benchmarks and validation evidence](#section-22) | 49 |
+| 22 | [Performance, benchmarks and validation evidence](#section-22) | 51 |
 | 23 | [Configuration and environment variables](#section-23) | 3 |
-| 24 | [Architecture decision records](#section-24) | 7 |
+| 24 | [Architecture decision records](#section-24) | 11 |
 | 25 | [Release management and change history](#section-25) | 4 |
-| 26 | [Product roadmap and future development](#section-26) | 6 |
+| 26 | [Product roadmap and future development](#section-26) | 7 |
 | 27 | [Glossary, acronyms and terminology](#section-27) | 1 |
 | 28 | [Appendices and technical references](#section-28) | 8 |
 | 99 | [Historical and archived documentation](#section-99) | 195 |
@@ -439,6 +439,8 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-22-047 | [Sovereigns of the Arcane — v2.1.0 Baseline Benchmark](evidence/sovereigns_benchmark_baseline.md) | 1.0.0 | In Review | QA |
 | TF-22-048 | [theFactory — Deep Code Review (Pass 3)](reviews/theFactory_Deep_Code_Review_2026-08-18.md) | 1.0.0 | In Review | QA |
 | TF-22-049 | [theFactory   Application audit and engineering review](theFactory_Audit_2026-12-12.md) | 1.0.0 | In Review | QA |
+| TF-22-050 | [v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)](evidence/v311_baseline_2027-01-01.md) | 1.0.1 | Draft | Engineering |
+| TF-22-051 | [Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)](evidence/phase01_windows_feasibility_2027-01-01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 23
 
@@ -463,6 +465,10 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-24-005 | [ADR - Security Model: API Keys vs JWT/OIDC (2026-03-04)](ADR_SECURITY_MODEL_API_KEY_VS_OIDC_2026-03-04.md) | 1.0.0 | In Review | Engineering |
 | TF-24-006 | [ADR: Strategic Deferred-Scope Decisions (2026-03-08)](ADR_STRATEGIC_DEFERRED_SCOPE_DECISIONS_2026-03-08.md) | 1.0.0 | In Review | Engineering |
 | TF-24-007 | [ADR: v2 Mission-Flow Adoption Design Package (2026-03-08)](ADR_V2_MISSION_FLOW_ADOPTION_DESIGN_2026-03-08.md) | 1.0.0 | In Review | Engineering |
+| TF-24-008 | [ADR-0001: Windows 11 Virtualization Backend Selection](adr/ADR-0001-windows-virt-backend.md) | 1.0.1 | Draft | Engineering |
+| TF-24-009 | [ADR-0002: Installer Privilege Boundary and Broker Model](adr/ADR-0002-installer-privilege-broker.md) | 1.0.1 | Draft | Engineering |
+| TF-24-010 | [ADR-0003: Desktop Data Store Profile, 16 GB RAM Budget, and Ephemeral Stores](adr/ADR-0003-desktop-store-profile-ram.md) | 1.0.0 | Draft | Engineering |
+| TF-24-011 | [ADR-0004: Docker Retirement Scope (`08A` Shipped Product vs `08B` CI/OCI/Helm)](adr/ADR-0004-docker-retirement-scope.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 25
 
@@ -471,7 +477,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.2 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.7 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.4.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
@@ -481,12 +487,13 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.2 | Draft | Product |
+| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.4 | Draft | Product |
 | TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.1 | Draft | Product |
 | TF-26-003 | [The 10/10 Enterprise Upgrade Plan: theFactory (HGR)](TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md) | 1.0.0 | Draft | Product |
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-005 | [theFactory   Phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-006 | [theFactory — Upgrade & Reconciliation Plan (2026-08-01)](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) | 1.0.0 | Draft | Product |
+| TF-26-007 | [theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)](theFactory_v4_Master_Plan.md) | 1.0.3 | Draft | Engineering |
 
 ## Section 27
 
