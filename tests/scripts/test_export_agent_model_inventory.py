@@ -1,4 +1,7 @@
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,3 +45,22 @@ def test_build_inventory_classifies_preview_and_stable_routes(monkeypatch) -> No
     assert payload["summary"]["total_agents"] == 2
     assert payload["summary"]["blocked_agent_count"] == 1
     assert payload["summary"]["lifecycle_counts"]["preview"] == 1
+
+
+def test_script_exports_inventory_without_pytest_import_paths(tmp_path) -> None:
+    """CI runs the script on its own, so it must find the repository packages itself."""
+    output = tmp_path / "inventory.json"
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+    result = subprocess.run(
+        [sys.executable, str(MODULE_PATH), "--output-file", str(output)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(output.read_text(encoding="utf-8"))["summary"]["total_agents"] > 0

@@ -10,8 +10,12 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATOR_ROOT = ROOT / "services" / "orchestrator"
-if str(ORCHESTRATOR_ROOT) not in sys.path:
-    sys.path.insert(0, str(ORCHESTRATOR_ROOT))
+SHARED_RUNTIME_ROOT = ROOT / "shared_runtime"
+# The orchestrator imports ``shared_runtime`` and ``thefactory_common``; outside
+# pytest and the service images neither is on the path.
+for _entry in (ROOT, SHARED_RUNTIME_ROOT, ORCHESTRATOR_ROOT):
+    if str(_entry) not in sys.path:
+        sys.path.insert(0, str(_entry))
 
 from orchestrator.agent_integrations import build_agent_integrations_snapshot  # noqa: E402
 
