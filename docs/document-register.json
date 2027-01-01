@@ -792,6 +792,15 @@
       "changes": {
         "TF-23-003": "1.1.1"
       }
+    },
+    {
+      "release": "2026.12.31.5",
+      "application": "3.1.1",
+      "summary": "Record the security audit comment fix",
+      "changes": {
+        "TF-25-002": "1.4.2",
+        "TF-25-003": "1.4.1"
+      }
     }
   ],
   "documents": {
@@ -2573,23 +2582,23 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.1",
+      "version": "1.4.2",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "b6002ed0aaebaa4e88f9b3d856b41e91bd9d47c00a70497d4b26a5b3af40a683",
+      "sha256": "2bd5781bd8b63db482beb01bc3a170bcd5c49055eee5bb9f25429981f241cfd4",
       "modified": "2026-12-31"
     },
     "TF-25-003": {
       "path": "CHANGELOG.md",
       "title": "Changelog",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "0b952a4bfc0cfbdb4d62bcbaf816f7782985ddcf11bd96937b93327b04ab2846",
+      "sha256": "91b0073264ed95fc1be55e96210ffe10a4245275c68bddc7b98d6edefe94424e",
       "modified": "2026-12-31"
     },
     "TF-26-001": {

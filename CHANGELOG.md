@@ -33,6 +33,7 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ### Security
 - The orchestrator's `apply-review-comments` route accepts an optional `vault` field, filled in by the Mission Control proxy and never stored. Validation errors now redact any `vault` value.
+- The static security audit no longer mistakes code for a comment after an apostrophe, a regex literal or a URL in JSX text, which could hide calls such as `eval`. When a comment is ambiguous, its text is scanned.
 
 ## [3.1.1] - 2026-12-30
 

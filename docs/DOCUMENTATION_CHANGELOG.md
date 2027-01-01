@@ -1,13 +1,20 @@
 # Documentation revision history
 
-Document version: 2026.12.31.4
+Document version: 2026.12.31.5
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2026.12.31.5 · Application 3.1.1
+
+Record the security audit comment fix
+
+- TF-25-002 · 1.4.2 · Current Handoff
+- TF-25-003 · 1.4.1 · Changelog
 
 ## 2026.12.31.4 · Application 3.1.1
 

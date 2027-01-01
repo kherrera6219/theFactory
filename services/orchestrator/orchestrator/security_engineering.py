@@ -411,59 +411,47 @@ _SLASH_COMMENT_EXTS = (
 )
 
 
-def _consume_comment(content: str, i: int, *, use_slash: bool, use_hash: bool) -> tuple[str, int] | None:
-    """If a comment starts at index *i*, return its blanked replacement and next index."""
-    n = len(content)
-    ch = content[i]
-    if use_slash and ch == "/" and i + 1 < n and content[i + 1] == "/":
-        end = content.find("\n", i + 2)
-        stop = n if end == -1 else end
-        return " " * (stop - i), stop
-    if use_slash and ch == "/" and i + 1 < n and content[i + 1] == "*":
-        end = content.find("*/", i + 2)
-        stop = n if end == -1 else end + 2
-        return "".join("\n" if c == "\n" else " " for c in content[i:stop]), stop
-    if use_hash and ch == "#":
-        end = content.find("\n", i + 1)
-        stop = n if end == -1 else end
-        return " " * (stop - i), stop
-    return None
+# A marker only opens a comment at the start of a line, after whitespace or after
+# punctuation. This leaves URLs, escaped slashes and globs alone. An unclosed block
+# comment does not match.
+_SLASH_COMMENT_RE = re.compile(r"(?:^|(?<=[\s;,(){}]))(?://[^\n]*|/\*.*?\*/)", re.MULTILINE | re.DOTALL)
+_HASH_COMMENT_RE = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.MULTILINE)
+# Text that may end a string, a template expression or JSX text, so code can follow it.
+_SLASH_AMBIGUOUS_RE = re.compile(r"\$\{|</")
+_HASH_AMBIGUOUS_RE = re.compile(r"\"{3}|'{3}")
 
 
 def _strip_code_comments(content: str, rel_path: str) -> str:
-    """Replace source comments with spaces while preserving strings and newlines."""
+    """Blank source comments, keeping every newline and character position.
+
+    This is not a parser, so it fails safe: text that might be code is kept and scanned.
+    A comment is kept when a quote precedes it on its line, because an apostrophe in JSX
+    text or a quote in a regex literal cannot be told apart from a string. It is also kept
+    inside a template literal and when it holds text that could end a string.
+    """
     lower = rel_path.lower()
-    use_slash = lower.endswith(_SLASH_COMMENT_EXTS)
-    use_hash = lower.endswith(_HASH_COMMENT_EXTS)
-    if not (use_slash or use_hash):
+    if lower.endswith(_SLASH_COMMENT_EXTS):
+        comment_re, ambiguous_re = _SLASH_COMMENT_RE, _SLASH_AMBIGUOUS_RE
+    elif lower.endswith(_HASH_COMMENT_EXTS):
+        comment_re, ambiguous_re = _HASH_COMMENT_RE, _HASH_AMBIGUOUS_RE
+    else:
         return content
     out: list[str] = []
-    i = 0
-    n = len(content)
-    quote: str | None = None
-    escaped = False
-    while i < n:
-        ch = content[i]
-        if quote is not None:
-            out.append(ch)
-            was_escaped = escaped
-            escaped = (ch == "\\") and not was_escaped
-            if not was_escaped and ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ("'", '"') or (use_slash and ch == "`"):
-            quote = ch
-            out.append(ch)
-            i += 1
-            continue
-        comment = _consume_comment(content, i, use_slash=use_slash, use_hash=use_hash)
-        if comment is not None:
-            blank, i = comment
-            out.append(blank)
-            continue
-        out.append(ch)
-        i += 1
+    pos = 0
+    in_template = False
+    for match in comment_re.finditer(content):
+        code = content[pos : match.start()]
+        out.append(code)
+        in_template ^= code.count("`") % 2 == 1
+        comment = match.group(0)
+        line_prefix = content[content.rfind("\n", 0, match.start()) + 1 : match.start()]
+        if in_template or any(q in line_prefix for q in "'\"`") or ambiguous_re.search(comment):
+            out.append(comment)
+            in_template ^= comment.count("`") % 2 == 1
+        else:
+            out.append(re.sub(r"[^\n]", " ", comment))
+        pos = match.end()
+    out.append(content[pos:])
     return "".join(out)
 
 
