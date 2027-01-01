@@ -50,6 +50,22 @@ type Rect = { top: number; left: number; right: number; bottom: number; width: n
 const CARD_W = 300;
 const CARD_H_APPROX = 200; // rough height for placement calculations
 const MARGIN = 16;
+const AUTO_OPEN_DELAY_MS = 800;
+
+/** True while another modal dialog (such as the command palette) is on screen. */
+function isModalOpen(): boolean {
+  return document.querySelector('[aria-modal="true"]') !== null;
+}
+
+/** True while opening the tour would interrupt typing or cover another dialog. */
+function isUserBusy(): boolean {
+  const active = document.activeElement;
+  return (
+    isModalOpen() ||
+    (active instanceof HTMLElement &&
+      (active.isContentEditable || active.matches("input, textarea, select")))
+  );
+}
 
 function computeCardPosition(
   targetRect: Rect,
@@ -146,12 +162,19 @@ export function GuidedTour() {
   // Check localStorage + listen for manual open.
   useEffect(() => {
     if (!localStorage.getItem(TOUR_KEY)) {
-      // Slight delay so the shell layout has fully rendered.
-      const id = window.setTimeout(() => {
+      // Slight delay so the shell layout has fully rendered. If the operator is
+      // already typing or has a dialog open, wait rather than take their focus.
+      let id = 0;
+      const openWhenIdle = () => {
+        if (isUserBusy()) {
+          id = window.setTimeout(openWhenIdle, AUTO_OPEN_DELAY_MS);
+          return;
+        }
         setStepIndex(0);
         setVisible(true);
         measureTarget(0);
-      }, 800);
+      };
+      id = window.setTimeout(openWhenIdle, AUTO_OPEN_DELAY_MS);
       return () => window.clearTimeout(id);
     }
 
@@ -169,19 +192,9 @@ export function GuidedTour() {
     if (visible) measureTarget(stepIndex);
   }, [stepIndex, visible, measureTarget]);
 
-  // Card has tabIndex={-1} plus an onKeyDown handler for Escape/Arrow/Enter,
-  // but tabIndex={-1} elements are never auto-focused by the browser — without
-  // calling .focus() here, that handler never received a single keyboard
-  // event, leaving keyboard-only users with no way to navigate or dismiss
-  // the tour. Re-focus on every step change too, since the card's content
-  // (and its accessible name) changes per step.
-  useEffect(() => {
-    if (visible) {
-      cardRef.current?.focus();
-    }
-  }, [visible, stepIndex]);
-
   // Restore focus to whatever was focused before the tour opened, once it closes.
+  // Declared before the focus effect below so it records the element that had
+  // focus before the card takes it.
   useEffect(() => {
     if (!visible) {
       return undefined;
@@ -189,6 +202,8 @@ export function GuidedTour() {
     const previouslyFocused =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Keys another dialog handles, or has handled, are not meant for the tour.
+      if (e.defaultPrevented || isModalOpen()) return;
       if (e.key === "Escape") {
         localStorage.setItem(TOUR_KEY, "1");
         setVisible(false);
@@ -206,9 +221,25 @@ export function GuidedTour() {
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      previouslyFocused?.focus();
+      // Leave focus alone if the operator has already moved it elsewhere.
+      if (document.activeElement === null || document.activeElement === document.body) {
+        previouslyFocused?.focus();
+      }
     };
   }, [visible]);
+
+  // Card has tabIndex={-1} plus an onKeyDown handler for Escape/Arrow/Enter,
+  // but tabIndex={-1} elements are never auto-focused by the browser — without
+  // calling .focus() here, that handler never received a single keyboard
+  // event, leaving keyboard-only users with no way to navigate or dismiss
+  // the tour. Re-focus on every step change too, since the card's content
+  // (and its accessible name) changes per step. Never take focus from an open
+  // modal dialog.
+  useEffect(() => {
+    if (visible && !isModalOpen()) {
+      cardRef.current?.focus();
+    }
+  }, [visible, stepIndex]);
 
   function dismiss() {
     localStorage.setItem(TOUR_KEY, "1");
