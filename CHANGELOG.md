@@ -6,6 +6,35 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 ## [Unreleased]
 
+### Fixed
+- **CTO inline review and push gate (review findings H2-H8):**
+  - A revision that fails runtime QC, regresses existing behaviour or trips a blocking gate no longer replaces the code of a COMPLETE mission.
+  - A revision that changes nothing is rejected with a reason instead of being reported as applied.
+  - Reverting a file the mission added now deletes it, and empty files survive a revision.
+  - Reviewing a blocked mission no longer hides its completion block.
+  - Review model calls now run under the mission's spend cap, provider keys and data classification.
+  - Equivalence is rechecked for the revised code, and a branch push requires that report.
+  - Browser, proxy and gateway timeouts are raised to 290, 280 and 270 seconds. A second review is refused while one is running, and retrying after a timeout does not start a second revision.
+- **Remaining review findings (sprints, merge queue, epics, Night Shift, data, UI):**
+  - Sprints, the merge queue, epics and Night Shift now finish their work, check project and tenant ownership, and report failures instead of hiding them.
+  - A mission's later audit reports are kept, and the raw download, patch and diff return the real code.
+  - Data erasure removes mission workspaces. The Postgres restore works on a database that already has the schema.
+  - A disaster-recovery drill stops when its new backup is empty instead of testing an older one.
+  - CTO review reads the stored code, and refuses to start when that code cannot be read.
+  - Approved project playbooks and repository rules now reach planning and code generation.
+  - Compose and Helm forward all 23 coding-company feature flags.
+  - The new screens are translated into Spanish, French and Arabic.
+  - See the [review report](docs/reviews/findings-2026-12-30.md) for each item and the known limits.
+
+### Changed
+- The Night Shift approval body no longer requires `target_language`.
+- CI runs the storage SQL on a real PostgreSQL server, and 11 new modules have an 80% coverage floor.
+- Documentation no longer says tree-sitter parsing is active by default. No grammar is installed, so the structural fallback runs.
+
+### Security
+- The orchestrator's `apply-review-comments` route accepts an optional `vault` field, filled in by the Mission Control proxy and never stored. Validation errors now redact any `vault` value.
+- The static security audit no longer mistakes code for a comment after an apostrophe, a regex literal or a URL in JSX text, which could hide calls such as `eval`. When a comment is ambiguous, its text is scanned.
+
 ## [3.1.1] - 2026-12-30
 
 ### Added

@@ -16,6 +16,7 @@ import yaml
 from api_gateway.routers.epics import build_epics_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from gateway_contract import forwarding_to
 from orchestrator import (
     epic_contracts,
     epic_orchestrator,
@@ -124,7 +125,7 @@ def test_render_hardened_compose_manifest_passes_rqca_validator(tmp_path: Path) 
     )
     assert manifest["networks"]["epic_internal"]["internal"] is True
     api_svc = manifest["services"]["api"]
-    assert api_svc["memswap_limit"] == "0"
+    assert api_svc["memswap_limit"] == api_svc["mem_limit"]
     assert "mem_swap_limit" not in api_svc
     assert api_svc["environment"] == {"PORT": "8000"}
     assert "/var/tmp/pydeps:/deps:ro" in api_svc["volumes"]
@@ -831,6 +832,11 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
             )
         mrec.state = MissionState.complete
 
+    # The reserved amount is enforced on each child mission.
+    for comp in spawned_epic["components"]:
+        child = stores["missions"][comp["child_mission_id"]]
+        assert child.metadata["spend_cap_usd"] == comp["reserved_usd"] > 0
+
     # Run AGENT-10-TESTER integration verification (both single-container and compose E2E modes)
     ok_sbx = sandbox_exec.SandboxResult(
         exit_code=0, stdout="OK", stderr="", timed_out=False,
@@ -860,7 +866,7 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     )
     r_ver_cmp = client.post(f"/internal/projects/proj-1/epics/{epic_id}/verify-integration")
     assert r_ver_cmp.status_code == 200
-    assert r_ver_cmp.json()["integration_report"]["e2e_check"]["real_integration_verified"] is True
+    assert r_ver_cmp.json()["integration_report"]["e2e_check"]["real_integration_verified"] is False
 
     # Contract amendment: stale digest -> 409; valid digest -> updates contract
     r_stale = client.post(
@@ -888,13 +894,7 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     monkeypatch.setattr(gw_main, "_require_mutation_access", lambda **_k: None)
     monkeypatch.setattr(gw_epics_mod, "call_proxy_get_with_identity", fake_epics_proxy_get)
     monkeypatch.setattr(
-        gw_epics_mod,
-        "call_proxy_post_with_identity",
-        create_autospec(
-            gw_epics_mod.call_proxy_post_with_identity,
-            spec_set=False,
-            return_value={"epic_id": epic_id},
-        ),
+        gw_epics_mod, "call_proxy_post_with_identity", forwarding_to(app, {"epic_id": epic_id})
     )
 
     gw_app = FastAPI()
@@ -907,7 +907,8 @@ def test_fullstack_epic_lifecycle_routes_and_gateway_proxy(
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/prototype/review",
                           json={"view_id": "dashboard", "decision": "approved"}).status_code == 200
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/amend-contract",
-                          json={"changed_component_id": "api"}).status_code == 200
+                          json={"changed_component_id": "api", "base_contract_digest": "0" * 64,
+                                "proposed_endpoints": [{"method": "GET", "path": "/api/v2/items"}]}).status_code == 200
     assert gw_client.post(f"/v1/projects/proj-1/epics/{epic_id}/verify-integration").status_code == 200
 
     # Exercise non-RFC-gated creation, spawn_children=False approval, SQL migration error, & missing epic 404s

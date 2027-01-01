@@ -511,8 +511,8 @@ def test_missions_actions_exports_artifacts_and_workspace(monkeypatch: pytest.Mo
         _artifact_record(artifact_id="a-log", artifact_type="build_log", text="log"),
         _artifact_record(artifact_id="a-code", artifact_type="generated_code", text="print(1)"),
     ]
-    assert missions_actions._select_mission_artifact_record(records, "build_log")["artifact_id"] == "a-log"
-    assert missions_actions._select_mission_artifact_record(records, None)["artifact_id"] == "a-code"
+    assert missions_actions.select_primary_artifact(records, "build_log")["artifact_id"] == "a-log"
+    assert missions_actions.select_primary_artifact(records, None)["artifact_id"] == "a-code"
     digest = hashlib.sha256(b"hello").hexdigest()
     verified = missions_actions._verify_artifact_record(
         _artifact_record(text="hello", verification={"artifact_digest_sha256": digest})

@@ -556,6 +556,18 @@ async def reap_stale_consumers(settings: Settings, redis_client: Any) -> None:
             )
 
 
+async def _purge_expired_recordings(settings: Settings) -> None:
+    from .storage_epics import purge_expired_workflow_recordings
+
+    try:
+        removed = await asyncio.to_thread(purge_expired_workflow_recordings, settings)
+    except Exception:
+        LOGGER.exception("workflow recording retention pass failed")
+        return
+    if removed:
+        LOGGER.info("removed %d workflow recordings past their retention period", removed)
+
+
 async def stale_consumer_reap_loop(app: FastAPI) -> None:
     settings: Settings = app.state.settings
     while True:
@@ -568,6 +580,7 @@ async def stale_consumer_reap_loop(app: FastAPI) -> None:
                 raise
             except Exception:
                 LOGGER.exception("stale consumer reap iteration failed")
+        await _purge_expired_recordings(settings)
         await asyncio.sleep(settings.stale_consumer_reap_interval_seconds)
 
 
@@ -725,6 +738,13 @@ async def consume_intake_stream(app: FastAPI) -> None:
             await asyncio.sleep(1.0)
 
 
+async def _run_lifecycle(app: FastAPI, mission_id: str) -> None:
+    from .epic_orchestrator import advance_epic_after_child
+
+    await run_owned_lifecycle(app, mission_id, advance_mission_lifecycle)
+    await advance_epic_after_child(app, mission_id)
+
+
 def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
     settings: Settings = app.state.settings
     if not settings.auto_transition_enabled:
@@ -735,7 +755,7 @@ def start_lifecycle_task(app: FastAPI, mission_id: str) -> None:
     if task is not None and not task.done():
         return
 
-    new_task = asyncio.create_task(run_owned_lifecycle(app, mission_id, advance_mission_lifecycle))
+    new_task = asyncio.create_task(_run_lifecycle(app, mission_id))
     lifecycle_tasks[mission_id] = new_task
 
     def _cleanup(done_task: asyncio.Task[Any]) -> None:

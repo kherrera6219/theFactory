@@ -476,6 +476,11 @@ async def update_mission_state(
     return _handle_state_update_response(gw, safe_mission_id, response)
 
 
+# A model call plus re-verification. Mission Control's proxy (280 s) and browser
+# (290 s) limits sit above this so the caller sees this layer's answer first.
+REVIEW_TIMEOUT_SECONDS = 270.0
+
+
 async def apply_mission_review_comments_proxy(
     mission_id: str,
     payload: dict[str, Any],
@@ -507,7 +512,7 @@ async def apply_mission_review_comments_proxy(
             gw,
             f"/missions/{safe_mission_id}/apply-review-comments",
             json_body=payload,
-            timeout=180.0,
+            timeout=REVIEW_TIMEOUT_SECONDS,
             extra_headers=headers,
         ),
     )

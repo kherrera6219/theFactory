@@ -174,22 +174,31 @@ def test_migrations_skips_transaction_for_notx_and_concurrently(tmp_path: Path) 
 # ---------------------------------------------------------------------------
 
 
-def test_upsert_audit_report_uses_do_nothing_and_reselects_on_conflict(
+def test_upsert_audit_report_keeps_a_changed_result_as_a_new_revision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime(2026, 12, 30, tzinfo=UTC)
     existing_row = ("m-1", "aud-1", "PASS", {"score": 99}, now)
-    cur = _Cur(fetchone_seq=[None, existing_row])
+    revision_row = ("m-1", "aud-1.r0", "FAIL", {"score": 1}, now)
+    cur = _Cur(fetchone_seq=[None, existing_row, revision_row])
     _patch_conn(monkeypatch, storage_artifacts, _Conn(cur))
 
     res = storage_artifacts.upsert_audit_report(
         _make_settings(), "m-1", "aud-1", "FAIL", {"score": 1}, now.isoformat()
     )
-    assert res["status"] == "PASS"
-    assert res["report"] == {"score": 99}
-    assert "DO NOTHING" in cur.executed[0][0]
-    assert "DO UPDATE" not in cur.executed[0][0]
-    assert "SELECT mission_id, audit_id" in cur.executed[1][0]
+    assert res["status"] == "FAIL"
+    assert res["report"] == {"score": 1}
+    assert all("DO UPDATE" not in sql for sql, _params in cur.executed)
+    assert str(cur.executed[2][1][1]).startswith("aud-1.r")
+
+    # Sending the latest result again returns the stored row and inserts nothing.
+    cur_retry = _Cur(fetchone_seq=[None, existing_row])
+    _patch_conn(monkeypatch, storage_artifacts, _Conn(cur_retry))
+    retry = storage_artifacts.upsert_audit_report(
+        _make_settings(), "m-1", "aud-1", "PASS", {"score": 99}, now.isoformat()
+    )
+    assert retry["audit_id"] == "aud-1"
+    assert len(cur_retry.executed) == 2
 
     # Conflict without existing row fails closed
     cur_missing = _Cur(fetchone_seq=[None, None])

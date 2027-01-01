@@ -2,6 +2,7 @@ import path from "path";
 import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
 
 import { classifyNavigationUrl, resolveAllowedArtifactDir } from "./security";
+import { isEmbeddedEngineAvailable } from "./backend-health";
 import { generateDiagnostics } from "./diagnostics";
 import {
   classifyTopologyRamEstimate,
@@ -261,6 +262,7 @@ export function registerIpcHandlers(deps: {
     const config = loadRuntimeConfig(app.getPath("userData"));
     return {
       ...config,
+      embeddedEngineAvailable: isEmbeddedEngineAvailable(),
       ramEstimate: classifyTopologyRamEstimate(config.topologyProfile),
     };
   });
@@ -272,6 +274,7 @@ export function registerIpcHandlers(deps: {
       payload: { runtimeKind?: unknown; topologyProfile?: unknown } = {},
     ) => {
       if (!isTrusted(event)) return null;
+      if (payload?.runtimeKind === "embedded-wsl2" && !isEmbeddedEngineAvailable()) return null;
       const runtimeKind =
         payload?.runtimeKind === "embedded-wsl2"
           ? ("embedded-wsl2" as const)
@@ -290,6 +293,7 @@ export function registerIpcHandlers(deps: {
       });
       return {
         ...saved,
+        embeddedEngineAvailable: isEmbeddedEngineAvailable(),
         ramEstimate: classifyTopologyRamEstimate(saved.topologyProfile),
       };
     },

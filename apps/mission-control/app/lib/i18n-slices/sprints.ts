@@ -30,6 +30,12 @@ export const EN_SPRINT_MESSAGES = {
   "repoBind.bindButton": "Bind & Sync Bare Mirror",
   "repoBind.syncButton": "Incremental Fetch & Delta Index",
   "repoBind.bindingBusy": "Syncing mirror...",
+  "repoBind.loadFailedTitle":
+    "Repository binding could not be loaded",
+  "repoBind.loadFailedBody":
+    "This project may already be bound to a repository. Reload to check ({reason}).",
+  "repoBind.unavailableTitle":
+    "Local folders are not available here",
   "repoBind.dirtyBadge": "Dirty working tree untouched (committed HEAD synced)",
   "repoBind.cleanBadge": "Working tree clean",
   "repoBind.lastCommit": "Synced HEAD: {commit}",
@@ -88,6 +94,12 @@ export const ES_SPRINT_MESSAGES: SprintMessageCatalog = {
   "repoBind.bindButton": "Vincular y Sincronizar Espejo",
   "repoBind.syncButton": "Fetch Incremental e Índice Delta",
   "repoBind.bindingBusy": "Sincronizando espejo...",
+  "repoBind.loadFailedTitle":
+    "No se pudo cargar la vinculación del repositorio",
+  "repoBind.loadFailedBody":
+    "Es posible que este proyecto ya esté vinculado a un repositorio. Recargue para comprobarlo ({reason}).",
+  "repoBind.unavailableTitle":
+    "Las carpetas locales no están disponibles aquí",
   "repoBind.dirtyBadge": "Árbol local con cambios sin tocar (HEAD sincronizado)",
   "repoBind.cleanBadge": "Árbol de trabajo limpio",
   "repoBind.lastCommit": "HEAD sincronizado: {commit}",
@@ -143,6 +155,12 @@ export const FR_SPRINT_MESSAGES: SprintMessageCatalog = {
   "repoBind.bindButton": "Lier et Synchroniser le Miroir",
   "repoBind.syncButton": "Fetch Incrémental et Index Delta",
   "repoBind.bindingBusy": "Synchronisation du miroir...",
+  "repoBind.loadFailedTitle":
+    "Impossible de charger la liaison du dépôt",
+  "repoBind.loadFailedBody":
+    "Ce projet est peut-être déjà lié à un dépôt. Rechargez pour vérifier ({reason}).",
+  "repoBind.unavailableTitle":
+    "Les dossiers locaux ne sont pas accessibles ici",
   "repoBind.dirtyBadge": "Arbre local modifié intact (HEAD validé synchronisé)",
   "repoBind.cleanBadge": "Arbre de travail propre",
   "repoBind.lastCommit": "HEAD synchronisé : {commit}",
@@ -198,6 +216,12 @@ export const AR_SPRINT_MESSAGES: SprintMessageCatalog = {
   "repoBind.bindButton": "ربط ومزامنة المرآة",
   "repoBind.syncButton": "جلب تزايدي وفهرسة تفاضلية",
   "repoBind.bindingBusy": "جارٍ مزامنة المرآة...",
+  "repoBind.loadFailedTitle":
+    "تعذّر تحميل ربط المستودع",
+  "repoBind.loadFailedBody":
+    "قد يكون هذا المشروع مرتبطًا بمستودع بالفعل. أعد التحميل للتحقق ({reason}).",
+  "repoBind.unavailableTitle":
+    "المجلدات المحلية غير متاحة هنا",
   "repoBind.dirtyBadge": "شجرة العمل غير المحفوظة لم تُمس (تمت مزامنة HEAD المعتمد)",
   "repoBind.cleanBadge": "شجرة العمل نظيفة",
   "repoBind.lastCommit": "التزام HEAD المتزامن: {commit}",

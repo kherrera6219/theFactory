@@ -8,12 +8,18 @@ import { OperatorAuthErrorAction } from "../../components/operator-auth-error-ac
 import { PageHeader } from "../../components/page-header";
 import { Panel } from "../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
-import { listOperationsAlerts, updateAlertState } from "../../lib/api-client";
+import {
+  fetchJson,
+  listOperationsAlerts,
+  missionApiUrl,
+  updateAlertState,
+} from "../../lib/api-client";
 import { formatDateTime } from "../../lib/format";
 import { useNightshiftI18n } from "../../lib/i18n-slices/nightshift-runtime";
 import { shortMissionId } from "../../lib/mission-status";
 import { operatorRecoveryMessage } from "../../lib/operator-auth-error";
 import type { AlertRecord, OperationsAlertRecord } from "../../lib/types";
+import type { NightShiftInboxResponse } from "../components/ExecutiveDecisionInboxCard";
 import { DecisionInboxPanel } from "./DecisionInboxPanel";
 import { NightShiftConsolePane } from "./NightShiftConsolePane";
 
@@ -56,7 +62,7 @@ function AlertsPageContent() {
   const searchParams = useSearchParams();
   const activeTab = parseAlertsTab(searchParams.get("tab"));
 
-  const [pendingDecisionsCount, setPendingDecisionsCount] = useState<number>(0);
+  const [pendingDecisionsCount, setPendingDecisionsCount] = useState<number | null>(null);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +107,21 @@ function AlertsPageContent() {
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchJson<NightShiftInboxResponse>(missionApiUrl("/v1/nightshift/inbox?state=pending_cto&limit=1"))
+      .then((data) => {
+        if (!cancelled && !data.digest.degraded) {
+          setPendingDecisionsCount(data.digest.pending_proposals_count);
+        }
+      })
+      // The tab keeps its placeholder; opening it shows the actual error.
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -166,7 +187,7 @@ function AlertsPageContent() {
               className={activeTab === "decision-inbox" ? "active" : ""}
               onClick={() => selectTab("decision-inbox")}
             >
-              {tn("alerts.tabDecisionInbox", { count: pendingDecisionsCount })}
+              {tn("alerts.tabDecisionInbox", { count: pendingDecisionsCount ?? "–" })}
             </button>
             <button
               type="button"

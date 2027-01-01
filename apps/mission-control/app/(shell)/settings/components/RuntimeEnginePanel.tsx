@@ -12,6 +12,7 @@ import {
 } from "../../../lib/electron-bridge";
 import { useNightshiftI18n } from "../../../lib/i18n-slices/nightshift-runtime";
 import type { OperationsSummary } from "../../../lib/types";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 function runtimeBridge() {
   if (!isElectron() || typeof window === "undefined") return null;
@@ -23,12 +24,14 @@ export function RuntimeEnginePanel({
 }: {
   runtimeSummary: OperationsSummary | null;
 }) {
+  const ui = useCompanyUi();
   const { tn } = useNightshiftI18n();
   const isCompanyLiteSummary = String(runtimeSummary?.topology_mode ?? "") === "company-lite";
   const [runtimeKind, setRuntimeKind] = useState<DesktopRuntimeKind>("external-docker");
   const [topologyProfile, setTopologyProfile] = useState<DesktopTopologyProfile>(
     isCompanyLiteSummary ? "company-lite" : "full",
   );
+  const [embeddedAvailable, setEmbeddedAvailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [canPersist, setCanPersist] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -48,6 +51,7 @@ export function RuntimeEnginePanel({
         if (!cfg) return;
         setRuntimeKind(cfg.runtimeKind);
         setTopologyProfile(cfg.topologyProfile);
+        setEmbeddedAvailable(cfg.embeddedEngineAvailable === true);
       })
       .catch(() => {});
   }, [isCompanyLiteSummary]);
@@ -65,7 +69,7 @@ export function RuntimeEnginePanel({
     try {
       const updated = await bridge.setRuntimeConfig(next);
       if (!updated) {
-        setSaveError("Runtime preference was not saved by the desktop shell.");
+        setSaveError(ui("Runtime preference was not saved by the desktop shell."));
         return;
       }
       setRuntimeKind(updated.runtimeKind);
@@ -78,7 +82,7 @@ export function RuntimeEnginePanel({
       );
     } catch (err) {
       setSaveError(
-        err instanceof Error ? err.message : "Failed to save runtime configuration.",
+        err instanceof Error ? err.message : ui("Failed to save runtime configuration."),
       );
     } finally {
       setSaving(false);
@@ -96,7 +100,7 @@ export function RuntimeEnginePanel({
           <div className="panel-title-row">
             <strong>{tn("runtime.profileFull")}</strong>
             <StatusBadge tone={topologyProfile === "full" ? "healthy" : "neutral"}>
-              {topologyProfile === "full" ? (canPersist ? "Selected" : "Detected") : "Option"}
+              {topologyProfile === "full" ? (canPersist ? ui("Selected") : ui("Detected")) : ui("Option")}
             </StatusBadge>
           </div>
           <p className="help-text">
@@ -123,13 +127,13 @@ export function RuntimeEnginePanel({
             <StatusBadge tone={topologyProfile === "company-lite" ? "info" : "neutral"}>
               {topologyProfile === "company-lite"
                 ? canPersist
-                  ? "Selected"
-                  : "Detected"
-                : "Saves ~2.6 GB RAM"}
+                  ? ui("Selected")
+                  : ui("Detected")
+                : ui("Saves ~2.6 GB RAM")}
             </StatusBadge>
           </div>
           <p className="help-text">
-            Sleeps Milvus, Neo4j, and SeaweedFS; keeps Qdrant vectors &amp; local .artifact-store.
+            {ui("Sleeps Milvus, Neo4j, and SeaweedFS; keeps Qdrant vectors & local .artifact-store.")}
           </p>
           <button
             type="button"
@@ -157,33 +161,37 @@ export function RuntimeEnginePanel({
           <button
             type="button"
             className={runtimeKind === "embedded-wsl2" ? "primary-button" : "secondary-button"}
-            disabled={saving}
+            disabled={saving || !embeddedAvailable}
             aria-pressed={runtimeKind === "embedded-wsl2"}
             onClick={() => void updateSelection({ runtimeKind: "embedded-wsl2" })}
           >
             {tn("runtime.engineEmbedded")}
           </button>
+          {!embeddedAvailable && (
+            <p className="help-text">{tn("runtime.engineEmbeddedUnavailable")}</p>
+          )}
         </div>
       )}
 
       {!canPersist && (
         <p className="help-text mt-3">
-          Read-only on web deployments: detected topology is{" "}
-          <strong>{topologyProfile === "company-lite" ? "company-lite" : "full"}</strong>. Switch
-          profiles using the CLI command below and restart the stack.
+          {ui(
+            "Read-only on web deployments: detected topology is {0}. Switch profiles using the CLI command below and restart the stack.",
+            topologyProfile === "company-lite" ? "company-lite" : "full",
+          )}
         </p>
       )}
 
       <p className="help-text mt-3">{tn("runtime.cliHint")}</p>
 
       {saveError && (
-        <SystemMessage tone="critical" title="Runtime configuration not saved">
+        <SystemMessage tone="critical" title={ui("Runtime configuration not saved")}>
           {saveError}
         </SystemMessage>
       )}
 
       {savedNotice && (
-        <SystemMessage tone="info" title="Runtime configuration updated">
+        <SystemMessage tone="info" title={ui("Runtime configuration updated")}>
           {savedNotice}
         </SystemMessage>
       )}

@@ -31,6 +31,8 @@ export const EPICS_REVIEW_MESSAGES = {
     "preview.queueToReview": "Add to Review Batch",
     "preview.applyNow": "Apply Visual Fix Now",
     "preview.recorderTitle": "Visual Workflow-to-Playwright Recorder",
+    "preview.applyIncludesStaged":
+      "Applying now also sends the {count} review item(s) you already staged.",
     "preview.consentLabel": "I consent to recording disposable UI steps (sensitive fields omitted at capture)",
     "preview.startRecording": "Start Recording",
     "preview.pauseRecording": "Pause",
@@ -72,6 +74,8 @@ export const EPICS_REVIEW_MESSAGES = {
     "preview.queueToReview": "Añadir al lote de revisión",
     "preview.applyNow": "Aplicar ajuste visual ahora",
     "preview.recorderTitle": "Grabadora visual de flujo a Playwright",
+    "preview.applyIncludesStaged":
+      "Al aplicar ahora también se envían los {count} elementos de revisión ya preparados.",
     "preview.consentLabel": "Doy consentimiento para grabar pasos de prueba (campos sensibles omitidos)",
     "preview.startRecording": "Iniciar grabación",
     "preview.pauseRecording": "Pausar",
@@ -113,6 +117,8 @@ export const EPICS_REVIEW_MESSAGES = {
     "preview.queueToReview": "Ajouter au lot de revue",
     "preview.applyNow": "Appliquer le correctif visuel",
     "preview.recorderTitle": "Enregistreur visuel vers Playwright",
+    "preview.applyIncludesStaged":
+      "Appliquer maintenant envoie aussi les {count} éléments de revue déjà préparés.",
     "preview.consentLabel": "Je consens à enregistrer ce parcours de test (champs sensibles omis à la capture)",
     "preview.startRecording": "Démarrer l'enregistrement",
     "preview.pauseRecording": "Pause",
@@ -154,6 +160,8 @@ export const EPICS_REVIEW_MESSAGES = {
     "preview.queueToReview": "إضافة إلى دفعة المراجعة",
     "preview.applyNow": "تطبيق التعديل المرئي الآن",
     "preview.recorderTitle": "مسجل المسار المرئي إلى Playwright",
+    "preview.applyIncludesStaged":
+      "التطبيق الآن يرسل أيضًا {count} من عناصر المراجعة التي جهّزتها.",
     "preview.consentLabel": "أوافق على تسجيل خطوات الاختبار المؤقتة (يتم حذف الحقول الحساسة فوراً)",
     "preview.startRecording": "بدء التسجيل",
     "preview.pauseRecording": "إيقاف مؤقت",

@@ -234,7 +234,11 @@ def import_workspace_from_payload(payload: dict[str, Any], *, settings: Any) -> 
         index_data=index_data,
         settings=settings,
     )
-    discovered_conventions = ingest_workspace_agent_conventions(ws, settings=settings)
+    discovered_conventions = ingest_workspace_agent_conventions(
+        ws,
+        settings=settings,
+        project_id=str(payload.get("project_id") or "").strip() or None,
+    )
 
     return {
         "repository": {

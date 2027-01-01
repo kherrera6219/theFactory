@@ -162,6 +162,8 @@ async def generate_pm_feature_contract(
     knowledge_scope: str = "organization",
     knowledge_owner: str = "default",
     mission_id: str | None = None,
+    project_id: str | None = None,
+    tenant_id: str = "",
     explicit_build_tier: str | None = None,
 ) -> dict[str, Any]:
     recommendation = _pkg()._pm_recommendation()
@@ -219,6 +221,8 @@ async def generate_pm_feature_contract(
         agent_id="01",
         snapshot_id=knowledge_snapshot_id,
         mission_id=mission_id,
+        project_id=project_id,
+        tenant_id=tenant_id,
         service=knowledge_pack_service,
     )
     pm_prompt = _build_pm_feature_contract_prompt(
@@ -479,6 +483,8 @@ async def generate_logic_clusters(
             language=str(requested_target_language or "general"),
             agent_id="02",
             snapshot_id=cluster_ctx.get("knowledge_snapshot_id") or fc_snap,
+            project_id=cluster_ctx.get("project_id"),
+            tenant_id=str(cluster_ctx.get("tenant_id") or ""),
             service=cluster_ctx.get("knowledge_pack_service"),
         )
         if k_ctx.get("prompt_block"):
@@ -603,6 +609,8 @@ async def generate_ceo_delegation(
             language=str(requested_target_language or "general"),
             agent_id="02",
             snapshot_id=deleg_ctx.get("knowledge_snapshot_id") or fc_snap,
+            project_id=deleg_ctx.get("project_id"),
+            tenant_id=str(deleg_ctx.get("tenant_id") or ""),
             service=deleg_ctx.get("knowledge_pack_service"),
         )
         if k_ctx.get("prompt_block"):

@@ -6,6 +6,7 @@ import { Panel } from "../../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../../components/status";
 import { electronShowOpenDialog, isElectron } from "../../../lib/electron-bridge";
 import { useSprintTranslation } from "../../../lib/i18n-slices/sprints";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 type BindingRecord = {
   binding_id: string;
@@ -22,13 +23,29 @@ interface ProjectRepoBindingCardProps {
 }
 
 export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProps) {
+  const ui = useCompanyUi();
   const { ts } = useSprintTranslation();
   const [binding, setBinding] = useState<BindingRecord | null>(null);
   const [hostPath, setHostPath] = useState("");
-  const [branch, setBranch] = useState("main");
+  const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/local/git-bridge/bind")
+      .then(async (resp) => (resp.ok ? ((await resp.json()) as { detail?: unknown }) : null))
+      .then((data) => {
+        if (!cancelled && typeof data?.detail === "string") setUnavailable(data.detail);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadBinding = useCallback(async (pid: string) => {
     try {
@@ -36,9 +53,9 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
         `/api/gateway/v1/projects/${encodeURIComponent(pid)}/repo-binding`,
       );
       if (!resp.ok) {
-        setBinding(null);
-        return;
+        throw new Error(`HTTP ${resp.status}`);
       }
+      setLoadError(null);
       const data = (await resp.json()) as {
         bound?: boolean;
         binding?: BindingRecord | null;
@@ -47,10 +64,11 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
       if (data.binding?.default_branch) {
         setBranch(data.binding.default_branch);
       }
-    } catch {
+    } catch (err) {
       setBinding(null);
+      setLoadError(err instanceof Error ? err.message : ui("Request failed"));
     }
-  }, []);
+  }, [ui]);
 
   useEffect(() => {
     setError(null);
@@ -65,7 +83,7 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
   if (!projectId) {
     return (
       <Panel title={ts("repoBind.title")} className="projects-full-span">
-        <EmptyState title="Select a project above to configure local Git binding" compact>
+        <EmptyState title={ui("Select a project above to configure local Git binding")} compact>
           {ts("repoBind.subtitle")}
         </EmptyState>
       </Panel>
@@ -94,7 +112,7 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
         body: JSON.stringify({
           project_id: projectId,
           host_path: hostPath.trim(),
-          branch: branch.trim() || "main",
+          branch: branch.trim() || undefined,
         }),
       });
       const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
@@ -104,9 +122,9 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
         );
       }
       await loadBinding(projectId);
-      setMessage("Bare Git mirror synced and delta-indexed.");
+      setMessage(ui("Bare Git mirror synced and delta-indexed."));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Binding failed.");
+      setError(err instanceof Error ? err.message : ui("Binding failed."));
     } finally {
       setBusy(false);
     }
@@ -132,10 +150,10 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
       const stats = (data.index_stats ?? {}) as Record<string, unknown>;
       await loadBinding(projectId);
       setMessage(
-        `Incremental fetch complete (reparsed=${String(stats.files_reparsed ?? 0)}, reused=${String(stats.files_reused ?? 0)}).`,
+        ui("Incremental fetch complete (reparsed={0}, reused={1}).", String(stats.files_reparsed ?? 0), String(stats.files_reused ?? 0)),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Incremental sync failed.");
+      setError(err instanceof Error ? err.message : ui("Incremental sync failed."));
     } finally {
       setBusy(false);
     }
@@ -145,13 +163,24 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
     <Panel title={`${ts("repoBind.title")}: ${projectId}`} className="projects-full-span">
       <p className="muted">{ts("repoBind.subtitle")}</p>
 
+      {loadError && (
+        <SystemMessage tone="warning" title={ts("repoBind.loadFailedTitle")}>
+          {ts("repoBind.loadFailedBody", { reason: loadError })}
+        </SystemMessage>
+      )}
+      {unavailable && (
+        <SystemMessage tone="info" title={ts("repoBind.unavailableTitle")}>
+          {unavailable}
+        </SystemMessage>
+      )}
+
       {binding && (
         <div className="sprint-kpi-strip">
           <span>
-            <strong>Repo:</strong> {binding.display_path || binding.project_id}
+            <strong>{ui("Repo:")}</strong> {binding.display_path || binding.project_id}
           </span>
           <span>
-            <strong>Branch:</strong> {binding.default_branch}
+            <strong>{ui("Branch:")}</strong> {binding.default_branch}
           </span>
           {binding.last_synced_commit && (
             <span>
@@ -219,12 +248,12 @@ export function ProjectRepoBindingCard({ projectId }: ProjectRepoBindingCardProp
       </div>
 
       {message && (
-        <SystemMessage tone="success" title="Mirror synced">
+        <SystemMessage tone="success" title={ui("Mirror synced")}>
           {message}
         </SystemMessage>
       )}
       {error && (
-        <SystemMessage tone="critical" title="Local Git binding error">
+        <SystemMessage tone="critical" title={ui("Local Git binding error")}>
           {error}
         </SystemMessage>
       )}

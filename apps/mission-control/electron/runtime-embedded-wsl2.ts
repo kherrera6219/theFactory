@@ -193,13 +193,15 @@ export class EmbeddedWsl2MobyRuntime implements RuntimeProvider {
         onProgress?.("Embedded engine rootfs bundle not found in installation payload.", 0);
         return false;
       }
-      if (this.rootfsExpectedSha256) {
-        onProgress?.("Verifying embedded Linux rootfs SHA-256 digest…", 0.2);
-        const check = await verifyReleaseSha256(this.rootfsBundlePath, this.rootfsExpectedSha256);
-        if (!check.valid) {
-          onProgress?.("Rejected tampered or corrupt embedded rootfs bundle.", 0.2);
-          return false;
-        }
+      if (!this.rootfsExpectedSha256) {
+        onProgress?.("Embedded engine rootfs has no SHA-256 digest, so it cannot be verified.", 0);
+        return false;
+      }
+      onProgress?.("Verifying embedded Linux rootfs SHA-256 digest…", 0.2);
+      const check = await verifyReleaseSha256(this.rootfsBundlePath, this.rootfsExpectedSha256);
+      if (!check.valid) {
+        onProgress?.("Rejected tampered or corrupt embedded rootfs bundle.", 0.2);
+        return false;
       }
       const vhdxDir = path.join(this.engineDataRoot, "vhdx");
       fs.mkdirSync(vhdxDir, { recursive: true });

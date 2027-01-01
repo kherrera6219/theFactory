@@ -1,20 +1,26 @@
 # Documentation revision history
 
-Document version: 2027.01.01.4
+Document version: 2027.01.01.5
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.5 · Application 3.1.1
+
+Merge PR #850 v3.1.0 review fixes from main into v4 Phase 0+1 branch
+
+- TF-25-002 · 1.4.7 · Current Handoff
 
 ## 2027.01.01.4 · Application 3.1.1
 
 Merge finalized Phase 0 closure evidence (rulesets 00.1, live CI handoff PR #854 00.3, $0.00 248/248 baseline 00.4, Pillow recheck 00.5d-1, disposable PG16 V001-V021 dry-run 00.5e) into Phase 1 WHPX feasibility branch (TF-22-051).
 
 - TF-22-050 · 1.0.1 · v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)
-- TF-25-002 · 1.3.7 · Current Handoff
+- TF-25-002 · 1.4.6 · Current Handoff
 - TF-26-001 · 1.1.4 · Current TODO
 - TF-26-007 · 1.0.3 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
@@ -25,7 +31,7 @@ Record Phase 1 Windows 11 Home WHPX feasibility evidence (TF-22-051), VBS maskin
 - TF-22-051 · 1.0.0 · Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)
 - TF-24-008 · 1.0.1 · ADR-0001: Windows 11 Virtualization Backend Selection
 - TF-24-009 · 1.0.1 · ADR-0002: Installer Privilege Boundary and Broker Model
-- TF-25-002 · 1.3.6 · Current Handoff
+- TF-25-002 · 1.4.5 · Current Handoff
 - TF-26-007 · 1.0.2 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.2 · Application 3.1.1
@@ -33,7 +39,7 @@ Record Phase 1 Windows 11 Home WHPX feasibility evidence (TF-22-051), VBS maskin
 Record Phase 0 v3.1.1 baseline evidence (TF-22-050), check off verified Phase 00/00.5 items in TF-26-007, and update current handoff (TF-25-002) for Phase 1 start.
 
 - TF-22-050 · 1.0.0 · v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)
-- TF-25-002 · 1.3.5 · Current Handoff
+- TF-25-002 · 1.4.4 · Current Handoff
 - TF-26-007 · 1.0.1 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.1 · Application 3.1.1
@@ -44,9 +50,41 @@ Wave 0 foundation: register v4.0 Master Execution Plan (TF-26-007) and D0-Provis
 - TF-24-009 · 1.0.0 · ADR-0002: Installer Privilege Boundary and Broker Model
 - TF-24-010 · 1.0.0 · ADR-0003: Desktop Data Store Profile, 16 GB RAM Budget, and Ephemeral Stores
 - TF-24-011 · 1.0.0 · ADR-0004: Docker Retirement Scope (`08A` Shipped Product vs `08B` CI/OCI/Helm)
-- TF-25-002 · 1.3.4 · Current Handoff
+- TF-25-002 · 1.4.3 · Current Handoff
 - TF-26-001 · 1.1.3 · Current TODO
 - TF-26-007 · 1.0.0 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
+
+## 2026.12.31.5 · Application 3.1.1
+
+Record the security audit comment fix
+
+- TF-25-002 · 1.4.2 · Current Handoff
+- TF-25-003 · 1.4.1 · Changelog
+
+## 2026.12.31.4 · Application 3.1.1
+
+Merge the environment inventory updates from main
+
+- TF-23-003 · 1.1.1 · Environment variable index
+
+## 2026.12.31.3 · Application 3.1.1
+
+Correct the handoff test counts
+
+- TF-25-002 · 1.4.1 · Current Handoff
+
+## 2026.12.31.2 · Application 3.1.1
+
+Record the outcome of the v3.1.0 review findings
+
+- TF-01-005 · 1.4.0 · theFactory
+- TF-05-010 · 1.0.0 · Findings: 12-item review of v3.1.0
+- TF-06-001 · 1.1.0 · Mission Flow v2 - Internals Reference
+- TF-11-006 · 1.3.0 · AGENTS.md — theFactory / Holy Grail Refinery (HGR)
+- TF-18-001 · 1.1.0 · Deployment, Backup & Disaster Recovery Playbook
+- TF-23-003 · 1.1.0 · Environment variable index
+- TF-25-002 · 1.4.0 · Current Handoff
+- TF-25-003 · 1.4.0 · Changelog
 
 ## 2026.12.31.1 · Application 3.1.1
 

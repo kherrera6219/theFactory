@@ -5,10 +5,25 @@ import { parseJsonObject, readTrimmedString } from "../../../../lib/server/reque
 import { upstreamErrorResponse } from "../../../../lib/server/upstream-fetch";
 import {
   bindAndSyncHostRepo,
+  HOST_FOLDERS_UNAVAILABLE_DETAIL,
+  hostFoldersUnavailable,
   HostGitBridgeError,
 } from "../_lib/host-git-bridge";
 
 export const runtime = "nodejs";
+
+/** Tells the UI whether this server can read the operator's folders at all. */
+export async function GET(request: Request) {
+  const unauthorized = await requireOperatorRequestSessionAsync(request);
+  if (unauthorized) {
+    return unauthorized;
+  }
+  const unavailable = hostFoldersUnavailable();
+  return NextResponse.json({
+    available: !unavailable,
+    detail: unavailable ? HOST_FOLDERS_UNAVAILABLE_DETAIL : null,
+  });
+}
 
 export async function POST(request: Request) {
   const unauthorized = await requireOperatorRequestSessionAsync(request);

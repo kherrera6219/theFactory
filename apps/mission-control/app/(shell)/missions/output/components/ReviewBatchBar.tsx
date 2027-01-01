@@ -2,6 +2,7 @@
 
 import React from "react";
 import { useEpicsReviewI18n } from "../../../../lib/i18n-slices/epics-review";
+import { useCompanyUi } from "../../../../lib/i18n-slices/company-ui";
 
 interface ReviewBatchBarProps {
   commentCount: number;
@@ -22,6 +23,7 @@ export function ReviewBatchBar({
   onApply,
   onClear,
 }: ReviewBatchBarProps) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const hasDraft = commentCount > 0 || revertCount > 0;
 
@@ -32,7 +34,7 @@ export function ReviewBatchBar({
   return (
     <section
       className="cto-batch-bar"
-      aria-label="CTO surgical review batch"
+      aria-label={ui("CTO surgical review batch")}
       data-testid="cto-review-batch-bar"
     >
       <div>

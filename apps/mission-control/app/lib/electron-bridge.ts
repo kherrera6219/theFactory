@@ -71,6 +71,7 @@ export interface DesktopRuntimeRamEstimate {
 export interface DesktopRuntimeConfig {
   runtimeKind: DesktopRuntimeKind;
   topologyProfile: DesktopTopologyProfile;
+  embeddedEngineAvailable?: boolean;
   engineInstallId?: string;
   updatedAt?: string;
   ramEstimate?: DesktopRuntimeRamEstimate;

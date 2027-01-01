@@ -89,7 +89,7 @@ def run_pod_e_legacy_analysis(
     }
     from .pod_e_business_atlas import build_business_rule_atlas
 
-    src_map = {str((file_paths or ["legacy_source.txt"])[0]): source_code} if source_code else {}
+    src_map = _legacy_source_map(source_code, file_paths)
     report["business_rule_atlas"] = build_business_rule_atlas(
         source_files=src_map, dialects=list(dialects)
     )
@@ -99,6 +99,18 @@ def run_pod_e_legacy_analysis(
         "output": validate_role_contract_output("AGENT-61-PODE-MGR", report),
     }
     return report
+
+
+def _legacy_source_map(source_code: str, file_paths: list[str] | None) -> dict[str, str]:
+    """Split a ``## FILE`` bundle so each business rule is credited to the file it came from."""
+    if not source_code:
+        return {}
+    from .file_tree import parse_file_tree
+
+    bundled = parse_file_tree(source_code)
+    if bundled:
+        return {str(f["path"]): str(f["content"]) for f in bundled}
+    return {str((file_paths or ["legacy_source.txt"])[0]): source_code}
 
 
 def _deterministic_brief_for_role(

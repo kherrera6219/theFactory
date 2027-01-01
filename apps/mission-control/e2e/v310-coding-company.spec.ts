@@ -185,7 +185,7 @@ async function setupBaseMocks(
     if (pathname === `/v1/projects/${PROJECT_ID}/sprints`) {
       if (options.sprintsDisabled) {
         return fulfillJson(route, 409, {
-          detail: "Sprint Board feature flag is disabled.",
+          detail: "Sprint Board is disabled (set SPRINT_BOARD_ENABLED=true to activate).",
         });
       }
       return fulfillJson(route, 200, []);
@@ -193,7 +193,7 @@ async function setupBaseMocks(
     if (pathname === `/v1/projects/${PROJECT_ID}/merge-queue`) {
       if (options.mergeQueueDisabled) {
         return fulfillJson(route, 409, {
-          detail: "Merge Queue feature flag is disabled.",
+          detail: "Merge Queue is disabled (set MERGE_QUEUE_ENABLED=true to activate).",
         });
       }
       return fulfillJson(route, 200, []);

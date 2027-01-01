@@ -13,7 +13,12 @@ from .. import epic_orchestrator, storage_epics
 from ..auth import AuthContext
 from ..project_bus import ComponentCycleError, UnresolvedContractChangeError
 from ..sow_store import StaleBaseError
-from ._deps import INTERNAL_AUTH_DEP, MUTATION_AUTH_DEP, enforce_project_tenant_access
+from ._deps import (
+    INTERNAL_AUTH_DEP,
+    MUTATION_AUTH_DEP,
+    _actor_label,
+    enforce_project_tenant_access,
+)
 
 router = APIRouter()
 
@@ -196,7 +201,7 @@ async def approve_epic_rfc_endpoint(
     await asyncio.to_thread(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
     )
-    actor = str(auth.operator_id or payload.approved_by or "operator").strip() or "operator"
+    actor = _actor_label(auth, payload.approved_by)
     try:
         return await epic_orchestrator.approve_epic_rfc(
             app=request.app,
@@ -231,7 +236,7 @@ async def review_epic_prototype_endpoint(
     await asyncio.to_thread(
         enforce_project_tenant_access, settings, auth, safe_pid, resource_label="epic"
     )
-    actor = str(auth.operator_id or payload.reviewer or "operator").strip() or "operator"
+    actor = _actor_label(auth, payload.reviewer)
     try:
         return await epic_orchestrator.review_epic_prototype_view(
             app=request.app,
@@ -312,3 +317,5 @@ async def verify_epic_integration_endpoint(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="epic not found") from exc
+    except epic_orchestrator.EpicNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

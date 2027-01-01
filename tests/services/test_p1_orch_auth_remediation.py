@@ -24,10 +24,14 @@ for _p in (ROOT / "services" / "orchestrator", ROOT / "services" / "api-gateway"
         sys.path.insert(0, str(_p))
 
 import orchestrator.llm_delegation  # noqa: E402, F401
+
+# Replaces the root log handlers, so import it before any test installs caplog.
+import orchestrator.main  # noqa: E402, F401
 from api_gateway.routers import epics as gw_epics  # noqa: E402
 from orchestrator import (  # noqa: E402
     knowledge_postmortem,
     merge_queue,
+    project_audit,
     repo_rules_ingestor,
     storage_nightshift,
     storage_projects,
@@ -359,8 +363,23 @@ async def test_h24_nightshift_hmac_fail_closed_audit_and_m6_wrapping(
         audit_calls.append(kw)
         return {"ok": True}
 
+    monkeypatch.setattr(
+        nightshift_routes,
+        "prepare_proposal_workspace",
+        lambda _s, _p, *, mission_id: (
+            SimpleNamespace(
+                workspace_id=f"ws-{mission_id}", base_commit="abc123", branch_name="baseline"
+            ),
+            "typescript",
+        ),
+    )
+    monkeypatch.setattr(nightshift_routes, "discard_proposal_workspace", lambda _ws: None)
     monkeypatch.setattr(nightshift_routes, "create_mission", _fake_create_mission)
     monkeypatch.setattr(nightshift_routes, "record_audit_event", _fake_audit)
+    monkeypatch.setattr(project_audit, "record_audit_event", _fake_audit)
+    monkeypatch.setattr(
+        project_audit, "ensure_project_audit_mission", lambda pid, _t=None: f"system-project-{pid}"
+    )
 
     prod_req = MagicMock(app=FastAPI())
     prod_req.app.state.settings = prod_settings
@@ -391,8 +410,8 @@ async def test_h24_nightshift_hmac_fail_closed_audit_and_m6_wrapping(
     assert 'kind="proposal_title"' in created_req["prompt"]
     assert 'kind="proposal_summary"' in created_req["prompt"]
     assert 'kind="operator_note"' in created_req["prompt"]
-    assert any(c["event_type"] == "nightshift.proposal_approved" for c in audit_calls)
-    assert any("nightshift.proposal_approved" in r.message for r in caplog.records)
+    assert any(c["event_type"] == "NIGHTSHIFT_PROPOSAL_APPROVED" for c in audit_calls)
+    assert any("NIGHTSHIFT_PROPOSAL_APPROVED" in r.message for r in caplog.records)
 
     # Configured secret yields real HMAC-SHA256 hex digest in production
     monkeypatch.setenv("APPROVAL_HMAC_SECRET", "super-secret-hmac-key-for-unit-tests")
@@ -423,6 +442,8 @@ async def test_h24_nightshift_hmac_fail_closed_audit_and_m6_wrapping(
     event_types = {c["event_type"] for c in audit_calls}
     assert "nightshift.emergency_stop" in event_types
     assert "nightshift.proposal_dismissed" in event_types
+    # Events with no mission of their own go to the project's audit row, never an invented ID.
+    assert {c["mission_id"] for c in audit_calls} == {"mission-nsfix-test1", "system-project-proj-a"}
 
 
 def test_m9_postmortem_promote_requires_admin_role(
@@ -459,7 +480,11 @@ def test_m1_merge_queue_validates_target_branch(tmp_path: Path, monkeypatch: pyt
             prompt="p",
             requested_target_language="python",
             state=MissionState.complete,
-            metadata={"workspace": {"workspace_id": "ws-1"}},
+            project_id="proj-a",
+            metadata={
+                "workspace": {"workspace_id": "ws-1"},
+                "security_compliance_report": {"blocking": False},
+            },
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         ),

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { StatusBadge, SystemMessage } from "../../../components/status";
 import { ApiError, fetchJson, missionApiUrl } from "../../../lib/api-client";
 import { useEpicsReviewI18n } from "../../../lib/i18n-slices/epics-review";
+import { useCompanyUi } from "../../../lib/i18n-slices/company-ui";
 
 type EpicComponentRecord = {
   component_id: string;
@@ -21,6 +22,14 @@ type PrototypeViewRecord = {
   view_id: string;
   title: string;
   approval_status: "pending" | "approved" | "rejected";
+  kind?: string;
+  component_references?: string[];
+  states?: Record<string, { summary?: string }>;
+};
+
+type EpicContract = {
+  api_endpoints?: { method?: string; path?: string; summary?: string }[];
+  sql_migrations?: { version?: string; up_sql?: string }[];
 };
 
 type EpicRecord = {
@@ -29,6 +38,8 @@ type EpicRecord = {
   title: string;
   state: string;
   contract_digest: string | null;
+  contract?: EpicContract;
+  budget_cap_usd?: number | null;
   enable_designer_prototype: boolean;
   prototype?: { views?: PrototypeViewRecord[] };
   integration_report?: {
@@ -40,6 +51,53 @@ type EpicRecord = {
   components?: EpicComponentRecord[];
 };
 
+/** What the operator is agreeing to, shown before the approve button. */
+function EpicContractReview({ epic }: { epic: EpicRecord }) {
+  const ui = useCompanyUi();
+  const endpoints = epic.contract?.api_endpoints ?? [];
+  const migrations = epic.contract?.sql_migrations ?? [];
+  const reserved = (epic.components ?? []).reduce((sum, c) => sum + (c.reserved_usd || 0), 0);
+  return (
+    <section aria-label={ui("Contract for {0}", epic.title)} data-testid="epic-contract-review">
+      <h3>{ui("Contract to approve")}</h3>
+      <p>
+        {typeof epic.budget_cap_usd === "number"
+          ? ui(
+              "Up to ${0} for {1} components, within a ${2} budget.",
+              reserved.toFixed(2),
+              (epic.components ?? []).length,
+              epic.budget_cap_usd.toFixed(2),
+            )
+          : ui(
+              "Up to ${0} for {1} components. No overall budget is set.",
+              reserved.toFixed(2),
+              (epic.components ?? []).length,
+            )}
+      </p>
+      <h4>API</h4>
+      <ul>
+        {endpoints.map((ep, index) => (
+          <li key={`${ep.method}-${ep.path}-${index}`}>
+            <code>
+              {ep.method} {ep.path}
+            </code>
+            {ep.summary ? ` ${ep.summary}` : ""}
+          </li>
+        ))}
+        {endpoints.length === 0 && <li>{ui("No endpoints")}</li>}
+      </ul>
+      <h4>{ui("Database changes")}</h4>
+      {migrations.map((mig, index) => (
+        <details key={`${mig.version}-${index}`}>
+          <summary>{mig.version || ui("Migration {0}", index + 1)}</summary>
+          <pre className="code-block">{mig.up_sql}</pre>
+        </details>
+      ))}
+      {migrations.length === 0 && <p>{ui("None")}</p>}
+    </section>
+  );
+}
+
 function isEpicsDisabledError(err: unknown): boolean {
   if (err instanceof ApiError && err.statusCode === 409) {
     return err.message.includes("MULTI_DEPARTMENT_EPICS_ENABLED") ||
@@ -49,6 +107,7 @@ function isEpicsDisabledError(err: unknown): boolean {
 }
 
 export function ProjectEpicsTab({ projectId }: { projectId: string }) {
+  const ui = useCompanyUi();
   const { tr } = useEpicsReviewI18n();
   const formId = useId();
   const [epics, setEpics] = useState<EpicRecord[]>([]);
@@ -76,11 +135,11 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       if (isEpicsDisabledError(err)) {
         setFeatureDisabled(true);
       }
-      setError(err instanceof Error ? err.message : "Unable to load project epics.");
+      setError(err instanceof Error ? err.message : ui("Unable to load project epics."));
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, ui]);
 
   useEffect(() => {
     void loadEpics();
@@ -130,7 +189,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       if (isEpicsDisabledError(err)) {
         setFeatureDisabled(true);
       }
-      setError(err instanceof Error ? err.message : "Failed to create full-stack epic.");
+      setError(err instanceof Error ? err.message : ui("Failed to create full-stack epic."));
     } finally {
       setSubmitting(false);
     }
@@ -162,7 +221,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       if (isEpicsDisabledError(err)) {
         setFeatureDisabled(true);
       }
-      setError(err instanceof Error ? err.message : "Failed to approve RFC.");
+      setError(err instanceof Error ? err.message : ui("Failed to approve RFC."));
     } finally {
       setSubmitting(false);
     }
@@ -199,7 +258,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       if (isEpicsDisabledError(err)) {
         setFeatureDisabled(true);
       }
-      setError(err instanceof Error ? err.message : "Failed to review prototype view.");
+      setError(err instanceof Error ? err.message : ui("Failed to review prototype view."));
     } finally {
       setSubmitting(false);
     }
@@ -223,7 +282,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       if (isEpicsDisabledError(err)) {
         setFeatureDisabled(true);
       }
-      setError(err instanceof Error ? err.message : "Integration verification failed.");
+      setError(err instanceof Error ? err.message : ui("Integration verification failed."));
     } finally {
       setSubmitting(false);
     }
@@ -236,11 +295,13 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       data-testid="project-epics-tab"
     >
       {featureDisabled && (
-        <SystemMessage tone="warning" title="Multi-Department Epics disabled">
+        <SystemMessage tone="warning" title={ui("Multi-Department Epics disabled")}>
           <p>
-            {error ? `${error} ` : ""}Set{" "}
-            <code>MULTI_DEPARTMENT_EPICS_ENABLED=true</code> on the orchestrator
-            service to create and run contract-locked epics.
+            {error ? `${error} ` : ""}
+            {ui(
+              "Set {0} on the orchestrator service to create and run contract-locked epics.",
+              "MULTI_DEPARTMENT_EPICS_ENABLED=true",
+            )}
           </p>
         </SystemMessage>
       )}
@@ -249,7 +310,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
         <h2 style={{ margin: 0, fontSize: "1.05rem" }}>{tr("epics.createTitle")}</h2>
         <div className="cto-comment-controls">
           <label htmlFor={`${formId}-title`} className="sr-only">
-            Epic title
+            {ui("Epic title")}
           </label>
           <input
             id={`${formId}-title`}
@@ -257,10 +318,10 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
             disabled={featureDisabled || submitting}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Epic title (e.g. Inventory Portal)"
+            placeholder={ui("Epic title (e.g. Inventory Portal)")}
           />
           <label htmlFor={`${formId}-lang`} className="sr-only">
-            Backend specialist language
+            {ui("Backend specialist language")}
           </label>
           <select
             id={`${formId}-lang`}
@@ -268,10 +329,10 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
             value={backendLang}
             onChange={(e) => setBackendLang(e.target.value)}
           >
-            <option value="python">Backend: Python (AGENT-12)</option>
-            <option value="go">Backend: Go (AGENT-20)</option>
-            <option value="rust">Backend: Rust (AGENT-19)</option>
-            <option value="java">Backend: Java (AGENT-22)</option>
+            <option value="python">{ui("Backend: Python (AGENT-12)")}</option>
+            <option value="go">{ui("Backend: Go (AGENT-20)")}</option>
+            <option value="rust">{ui("Backend: Rust (AGENT-19)")}</option>
+            <option value="java">{ui("Backend: Java (AGENT-22)")}</option>
           </select>
           <label htmlFor={`${formId}-proto`} style={{ fontSize: "var(--text-xs)" }}>
             <input
@@ -281,11 +342,11 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
               checked={enablePrototype}
               onChange={(e) => setEnablePrototype(e.target.checked)}
             />{" "}
-            Require AGENT-42-DESIGNER Prototype Sign-Off
+            {ui("Require AGENT-42-DESIGNER Prototype Sign-Off")}
           </label>
         </div>
         <label htmlFor={`${formId}-prompt`} className="sr-only">
-          Epic specification prompt
+          {ui("Epic specification prompt")}
         </label>
         <textarea
           id={`${formId}-prompt`}
@@ -293,7 +354,7 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
           disabled={featureDisabled || submitting}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Describe API endpoints, SQL tables, and UI workflows..."
+          placeholder={ui("Describe API endpoints, SQL tables, and UI workflows...")}
           rows={2}
         />
         <div>
@@ -313,14 +374,14 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
       </form>
 
       {error && !featureDisabled && (
-        <SystemMessage tone="critical" title="Epic operation error">
+        <SystemMessage tone="critical" title={ui("Epic operation error")}>
           <p>{error}</p>
         </SystemMessage>
       )}
 
       {loading && (
         <p className="muted" role="status">
-          Loading epics…
+          {ui("Loading epics…")}
         </p>
       )}
 
@@ -378,18 +439,45 @@ export function ProjectEpicsTab({ projectId }: { projectId: string }) {
                       <span className="preview-chip">
                         {v.title}: {v.approval_status}
                       </span>
+                      <details>
+                        <summary>{ui("What {0} contains", v.title)}</summary>
+                        <p>
+                          {v.kind ? `${ui("Type: {0}.", v.kind)} ` : ""}
+                          {(v.component_references ?? []).length > 0
+                            ? ui("Uses: {0}.", (v.component_references ?? []).join(", "))
+                            : ""}
+                        </p>
+                        <ul>
+                          {Object.entries(v.states ?? {}).map(([name, state]) => (
+                            <li key={name}>
+                              {name}: {state.summary ?? ui("no description")}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                       <button
                         type="button"
                         className="secondary-button compact-btn--xs"
                         disabled={submitting || featureDisabled}
                         onClick={() => void handlePrototypeDecision(epic.epic_id, v.view_id, "approved")}
                       >
-                        Approve View
+                        {ui("Approve View")}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button compact-btn--xs"
+                        disabled={submitting || featureDisabled || v.approval_status === "rejected"}
+                        aria-label={ui("Reject {0}", v.title)}
+                        onClick={() => void handlePrototypeDecision(epic.epic_id, v.view_id, "rejected")}
+                      >
+                        {ui("Reject View")}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
+
+              {epic.state === "AWAITING_RFC_APPROVAL" && <EpicContractReview epic={epic} />}
 
               <div className="inline-actions">
                 {epic.state === "AWAITING_RFC_APPROVAL" && (

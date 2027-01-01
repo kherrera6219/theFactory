@@ -1,7 +1,7 @@
 # Current Handoff
 
-Document version: 2026.12.30
-Last updated: 2026-12-30
+Document version: 2026.12.31
+Last updated: 2026-12-31
 Status: Canonical
 Audience: Maintainers, operators, and AI coding agents
 
@@ -38,6 +38,16 @@ Audience: Maintainers, operators, and AI coding agents
   - **Deferred external/human gates only:** `00.4` clean-install Windows VM verification & `00.5d-3` interactive UAC desktop uninstall/reinstall; `00.5d-2` DISA release confirmation for Knowledge Lake `P24-10`/`P24-11` (live paid-LLM runs remain optional / not executed at `$0.00` budget).
   - **Host virt discovery context (pre-Phase 01, expanded in Phase 01 above):** Win 11 Home `10.0.26300`, VBS+HVCI ON, Defender ON, SAC OFF, WHPX `WinHvPlatform.dll` PASS unprivileged, HCS `0x8037011b` denied, WMI v2 invalid namespace.
 - **Active Wave 0 tracking:** See top of [CURRENT_TODO.md](CURRENT_TODO.md). Phase 5 (`GAP-07`) already landed in commit `81cea1d3`.
+
+## Earlier (2026-12-31) - review findings fixed on `claude/code-review-checklist-5962f6` (PR #850)
+
+The 128 findings from the v3.1.0 review have been worked through on this branch, on top of `v3.1.1`. Read [the report](reviews/findings-2026-12-30.md) for each item's outcome.
+
+- **Merged into `main` via pull request 850 (`74fb14aa`).** The branch includes `main` through `768027d2`.
+- **Checks:** backend 4,137 passed with 9 skipped; Vitest 802 passed; Playwright 53 passed; coverage 93.13% line and 82.08% branch.
+- **Run Playwright on its own.** Under heavy load, single tests with 5-second waits can fail. Two full runs without other work passed.
+- **Not tested:** the live stack and real model calls. Run a sprint, merge, epic and CTO review on a live stack before turning those flags on.
+- **Open decisions:** whether to ship the Docker Compose plugin in the orchestrator image (epic checks report `compose_unavailable` without it), and whether to write restore scripts for the Neo4j and Milvus exports.
 
 ## Start here (2026-12-30) - `v3.1.1` Release (Phases 1–5 Remediation & Final Quality Gates)
 

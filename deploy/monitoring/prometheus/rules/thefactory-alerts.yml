@@ -310,7 +310,8 @@ groups:
           runbook: docs/OPERATIONS_RUNBOOK.md
 
       - alert: VectorStoreAdapterNotReady
-        expr: max(orchestrator_optional_adapter_enabled{adapter=~"qdrant|milvus"}) > 0 and min(orchestrator_optional_adapter_ready{adapter=~"qdrant|milvus"}) < 1
+        # Compared per adapter: one that is switched off on purpose (company-lite) is not a fault.
+        expr: min by (adapter) (orchestrator_optional_adapter_ready{adapter=~"qdrant|milvus"}) < 1 and on (adapter) max by (adapter) (orchestrator_optional_adapter_enabled{adapter=~"qdrant|milvus"}) > 0
         for: 5m
         labels:
           severity: high

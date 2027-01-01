@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -14,6 +16,7 @@ from ..knowledge_postmortem import (
     resolve_project_pack_owner,
     synthesize_and_stage_postmortem_pack,
 )
+from ..project_audit import record_project_event
 from ._deps import ADMIN_AUTH_DEP, INTERNAL_AUTH_DEP, require_admin_role
 from .knowledge_packs import (
     _actor_id,
@@ -120,7 +123,9 @@ def promote_postmortem_candidate(
                 detail="candidate_id not found; supply title and summary for direct draft synthesis.",
             )
         selected_cand = {
-            "candidate_id": body.candidate_id or "pmc-manual",
+            "candidate_id": body.candidate_id
+            or "pmc-manual-"
+            + hashlib.sha256(f"{body.title}\n{body.summary}".encode()).hexdigest()[:12],
             "title": body.title,
             "summary": body.summary,
             "language": body.language,
@@ -131,7 +136,7 @@ def promote_postmortem_candidate(
         }
 
     try:
-        return synthesize_and_stage_postmortem_pack(
+        staged = synthesize_and_stage_postmortem_pack(
             service=service,
             candidate=selected_cand,
             project_id=body.project_id,
@@ -142,3 +147,17 @@ def promote_postmortem_candidate(
         )
     except Exception as exc:  # noqa: BLE001
         raise _handle_domain_error(exc) from exc
+    # This route runs in a worker thread, which has no event loop of its own.
+    asyncio.run(
+        record_project_event(
+            request.app,
+            project_id=body.project_id,
+            event_type="POSTMORTEM_PLAYBOOK_STAGED",
+            object_type="knowledge_pack",
+            object_id=str(staged["pack_id"]),
+            agent_id="AGENT-06-IS",
+            tenant_id=tenant_id or None,
+            payload_summary={"actor": _actor_id(auth, request), "entry_id": staged["entry_id"]},
+        )
+    )
+    return staged

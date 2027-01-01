@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -199,6 +200,11 @@ CASES: dict[str, Case] = {
 }
 
 
+REPLAY_CASE = "workflow-replay"
+REPLAY_IMAGE = "thefactory/sandbox-browser:1"
+ALL_CASES = (*CASES, REPLAY_CASE)
+
+
 async def _exit_code(case: Case, *, broken: bool) -> tuple[int, str]:
     name, code = case.artifact
     if broken:
@@ -224,9 +230,60 @@ async def _exit_code(case: Case, *, broken: bool) -> tuple[int, str]:
     return (124 if result.timed_out else result.exit_code), " | ".join(tail)
 
 
+async def _replay_verdict(*, broken: bool) -> tuple[bool, str]:
+    """Replay a saved workflow in the browser image, against a page whose button works or not."""
+    label = "Nothing happened" if broken else "Order saved"
+    page = (
+        "<!doctype html><html><body><button id='b'>Save order</button><p id='out'>Idle</p>"
+        "<script>document.getElementById('b').addEventListener('click',()=>{"
+        f"document.getElementById('out').textContent='{label}';}});</script></body></html>"
+    )
+    recording = {
+        "steps": [
+            {"action": "click", "target": {"role": "button", "label": "Save order"}},
+            {"action": "assert_text", "target": {"selector": "#out"}, "expected_text": "Order saved"},
+        ]
+    }
+    with tempfile.TemporaryDirectory(prefix="hgr-replay-", dir=workspace_root()) as tmp:
+        await asyncio.to_thread(Path(tmp, "index.html").write_text, page, encoding="utf-8")
+        await asyncio.to_thread(
+            Path(tmp, "recording.json").write_text, json.dumps(recording), encoding="utf-8"
+        )
+        result = await run_in_sandbox(
+            docker_bin="docker",
+            workspace_dir=tmp,
+            base_image=REPLAY_IMAGE,
+            command="/opt/factory/workflow-replay index.html recording.json",
+            timeout_seconds=60,
+            memory_mb=512,
+        )
+    marker = "WORKFLOW_REPLAY_RESULT "
+    lines = [ln for ln in result.stdout.splitlines() if ln.startswith(marker)]
+    if not lines:
+        return False, (result.infrastructure_error or result.stdout + result.stderr)[-300:]
+    report = json.loads(lines[-1][len(marker):])
+    steps = [step.get("status") for step in report.get("step_results") or []]
+    if broken:
+        return report["verdict"] == "FAIL" and steps == ["passed", "failed"], lines[-1][:300]
+    return report["verdict"] == "PASS" and steps == ["passed", "passed"], lines[-1][:300]
+
+
+async def _check_replay() -> bool:
+    good, good_tail = await _replay_verdict(broken=False)
+    bad, bad_tail = await _replay_verdict(broken=True)
+    ok = good and bad
+    print(f"{'OK  ' if ok else 'FAIL'} {REPLAY_CASE:22} correct={good} broken={bad} {REPLAY_IMAGE}")
+    if not ok:
+        print(f"      correct: {good_tail}\n      broken:  {bad_tail}")
+    return ok
+
+
 async def _main(selected: list[str]) -> int:
     failures = 0
     for key in selected:
+        if key == REPLAY_CASE:
+            failures += not await _check_replay()
+            continue
         case = CASES[key]
         good, good_tail = await _exit_code(case, broken=False)
         bad, bad_tail = await _exit_code(case, broken=True)
@@ -240,12 +297,12 @@ async def _main(selected: list[str]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("cases", nargs="*", help=f"subset of: {', '.join(CASES)}")
+    parser.add_argument("cases", nargs="*", help=f"subset of: {', '.join(ALL_CASES)}")
     args = parser.parse_args()
-    unknown = [c for c in args.cases if c not in CASES]
+    unknown = [c for c in args.cases if c not in ALL_CASES]
     if unknown:
-        parser.error(f"unknown case(s) {unknown}; choose from {list(CASES)}")
-    return asyncio.run(_main(args.cases or list(CASES)))
+        parser.error(f"unknown case(s) {unknown}; choose from {list(ALL_CASES)}")
+    return asyncio.run(_main(args.cases or list(ALL_CASES)))
 
 
 if __name__ == "__main__":

@@ -19,14 +19,17 @@ from typing import Any
 
 SYSTEM_MISSION_IDS: frozenset[str] = frozenset({"__knowledge_lake__", "system-knowledge-lake"})
 NIGHTSHIFT_SYSTEM_MISSION_PREFIX = "system-nightshift-"
+# One row per project, so project-level decisions have a mission to attach audit events to.
+PROJECT_AUDIT_MISSION_PREFIX = "system-project-"
+SYSTEM_MISSION_PREFIXES = (NIGHTSHIFT_SYSTEM_MISSION_PREFIX, PROJECT_AUDIT_MISSION_PREFIX)
 COMPLETION_BLOCKED_EVENT = "MISSION_COMPLETION_BLOCKED"
 _TERMINAL_STATES = frozenset({"COMPLETE", "FAILED"})
 
 
 def is_system_mission(mission_id: str | None) -> bool:
-    """True for internal Knowledge Lake bootstrap or Night Shift background run rows."""
+    """True for internal Knowledge Lake, Night Shift run and project audit rows."""
     cleaned = str(mission_id or "")
-    return cleaned in SYSTEM_MISSION_IDS or cleaned.startswith(NIGHTSHIFT_SYSTEM_MISSION_PREFIX)
+    return cleaned in SYSTEM_MISSION_IDS or cleaned.startswith(SYSTEM_MISSION_PREFIXES)
 
 
 def _state_value(state: Any) -> str:

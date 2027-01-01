@@ -11,6 +11,7 @@ import {
   missionApiUrl,
 } from "../../lib/api-client";
 import type { OperationsProjectRecord } from "../../lib/types";
+import { useCompanyUi } from "../../lib/i18n-slices/company-ui";
 
 export type NightShiftRoutingMode =
   | "local_ollama"
@@ -81,6 +82,7 @@ export function NightShiftConsolePane({
 }: {
   initialProjectId?: string;
 }) {
+  const ui = useCompanyUi();
   const baseId = useId();
   const [projects, setProjects] = useState<OperationsProjectRecord[]>([]);
   const [projectIdInput, setProjectIdInput] = useState(initialProjectId);
@@ -187,13 +189,13 @@ export function NightShiftConsolePane({
           setError(
             err instanceof Error && err.message
               ? err.message
-              : "Night Shift Scheduler is disabled (NIGHTSHIFT_SCHEDULER_ENABLED=false).",
+              : ui("Night Shift Scheduler is disabled (NIGHTSHIFT_SCHEDULER_ENABLED=false)."),
           );
         } else {
           setError(
             err instanceof Error
               ? err.message
-              : "Unable to load Night Shift policy.",
+              : ui("Unable to load Night Shift policy."),
           );
         }
       } finally {
@@ -202,7 +204,7 @@ export function NightShiftConsolePane({
         }
       }
     },
-    [applyPolicy],
+    [applyPolicy, ui],
   );
 
   useEffect(() => {
@@ -228,17 +230,17 @@ export function NightShiftConsolePane({
   async function savePolicy(overrideEmergencyStopped?: boolean) {
     const pid = activeProjectId.trim();
     if (!pid) {
-      setError("Select or enter a project ID before saving policy.");
+      setError(ui("Select or enter a project ID before saving policy."));
       return;
     }
     const nightly = Number(nightlyCapUsd);
     const weekly = Number(weeklyCapUsd);
     if (!Number.isFinite(nightly) || nightly < 0 || nightly > 500) {
-      setError("Nightly CFO spend cap must be between $0.00 and $500.00.");
+      setError(ui("Nightly CFO spend cap must be between $0.00 and $500.00."));
       return;
     }
     if (!Number.isFinite(weekly) || weekly < 0 || weekly > 2500) {
-      setError("Weekly CFO spend cap must be between $0.00 and $2500.00.");
+      setError(ui("Weekly CFO spend cap must be between $0.00 and $2500.00."));
       return;
     }
     const nextEmergency =
@@ -277,8 +279,8 @@ export function NightShiftConsolePane({
       setFlagDisabled(false);
       setStatusMessage(
         updated.emergency_stopped
-          ? `Emergency stop activated for ${pid}. Scheduled runs are halted.`
-          : `Saved Night Shift policy for ${pid}.`,
+          ? ui("Emergency stop activated for {0}. Scheduled runs are halted.", pid)
+          : ui("Saved Night Shift policy for {0}.", pid),
       );
     } catch (err) {
       if (isFeatureDisabled409(err)) {
@@ -287,7 +289,7 @@ export function NightShiftConsolePane({
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to save Night Shift policy.",
+          : ui("Unable to save Night Shift policy."),
       );
     } finally {
       setSaving(false);
@@ -297,7 +299,7 @@ export function NightShiftConsolePane({
   async function handleTriggerDryRun() {
     const pid = activeProjectId.trim();
     if (!pid) {
-      setError("Select or enter a project ID before triggering a dry run.");
+      setError(ui("Select or enter a project ID before triggering a dry run."));
       return;
     }
     setRunningDryRun(true);
@@ -315,8 +317,8 @@ export function NightShiftConsolePane({
       setFlagDisabled(false);
       setStatusMessage(
         result.executed
-          ? `Dry-run completed (${result.run?.status ?? "completed"}, ${result.proposals?.length ?? 0} proposal(s)).`
-          : `Dry-run skipped: ${result.reason ?? "not executed"}.`,
+          ? ui("Dry-run completed ({0}, {1} proposal(s)).", result.run?.status ?? "completed", result.proposals?.length ?? 0)
+          : ui("Dry-run skipped: {0}.", result.reason ?? "not executed"),
       );
     } catch (err) {
       if (isFeatureDisabled409(err)) {
@@ -325,7 +327,7 @@ export function NightShiftConsolePane({
       setError(
         err instanceof Error
           ? err.message
-          : "Unable to trigger Night Shift dry run.",
+          : ui("Unable to trigger Night Shift dry run."),
       );
     } finally {
       setRunningDryRun(false);
@@ -336,8 +338,8 @@ export function NightShiftConsolePane({
 
   return (
     <Panel
-      title="Night Shift Scheduler & CFO Policy"
-      description="Configure opt-in overnight read-only maintenance sweeps, CFO spend caps, model routing, emergency stops, and manual dry runs."
+      title={ui("Night Shift Scheduler & CFO Policy")}
+      description={ui("Configure opt-in overnight read-only maintenance sweeps, CFO spend caps, model routing, emergency stops, and manual dry runs.")}
       actions={
         policy ? (
           <StatusBadge
@@ -350,10 +352,10 @@ export function NightShiftConsolePane({
             }
           >
             {policy.emergency_stopped
-              ? "Emergency Stopped"
+              ? ui("Emergency Stopped")
               : policy.enabled
-                ? "Schedule Enabled"
-                : "Paused (Default Off)"}
+                ? ui("Schedule Enabled")
+                : ui("Paused (Default Off)")}
           </StatusBadge>
         ) : null
       }
@@ -367,7 +369,7 @@ export function NightShiftConsolePane({
       >
         {projects.length > 0 && (
           <label className="nightshift-field" htmlFor={`${baseId}-project-select`}>
-            <span>Project</span>
+            <span>{ui("Project")}</span>
             <select
               id={`${baseId}-project-select`}
               value={
@@ -381,7 +383,7 @@ export function NightShiftConsolePane({
                 setActiveProjectId(next);
               }}
             >
-              <option value="">Select a project…</option>
+              <option value="">{ui("Select a project…")}</option>
               {projects.map((proj) => (
                 <option key={proj.project_id} value={proj.project_id}>
                   {proj.project_name || proj.project_id} ({proj.project_id})
@@ -392,7 +394,7 @@ export function NightShiftConsolePane({
         )}
 
         <label className="nightshift-field" htmlFor={`${baseId}-project-id`}>
-          <span>Project ID</span>
+          <span>{ui("Project ID")}</span>
           <input
             id={`${baseId}-project-id`}
             type="text"
@@ -403,27 +405,28 @@ export function NightShiftConsolePane({
         </label>
 
         <div className="nightshift-field">
-          <span>Load Policy</span>
+          <span>{ui("Load Policy")}</span>
           <button
             type="submit"
             className="secondary-button"
             disabled={!projectIdInput.trim() || loading}
           >
-            {loading ? "Loading…" : "Load Project Policy"}
+            {loading ? ui("Loading…") : ui("Load Project Policy")}
           </button>
         </div>
       </form>
 
       {flagDisabled && (
-        <SystemMessage tone="warning" title="Night Shift scheduler disabled">
-          Set <code>NIGHTSHIFT_SCHEDULER_ENABLED=true</code> on the orchestrator
-          service and restart the stack to enable scheduled runs and policy
-          mutations.
+        <SystemMessage tone="warning" title={ui("Night Shift scheduler disabled")}>
+          {ui(
+            "Set {0} on the orchestrator service and restart the stack to enable scheduled runs and policy mutations.",
+            "NIGHTSHIFT_SCHEDULER_ENABLED=true",
+          )}
         </SystemMessage>
       )}
 
       {error && !flagDisabled && (
-        <SystemMessage tone="critical" title="Night Shift console error">
+        <SystemMessage tone="critical" title={ui("Night Shift console error")}>
           {error}
         </SystemMessage>
       )}
@@ -431,7 +434,7 @@ export function NightShiftConsolePane({
       {statusMessage && (
         <SystemMessage
           tone={emergencyStopped ? "warning" : "success"}
-          title="Night Shift update"
+          title={ui("Night Shift update")}
         >
           <span role="status">{statusMessage}</span>
         </SystemMessage>
@@ -439,14 +442,13 @@ export function NightShiftConsolePane({
 
       {loading && (
         <p className="muted" role="status">
-          Loading Night Shift policy…
+          {ui("Loading Night Shift policy…")}
         </p>
       )}
 
       {!activeProjectId && !loading && (
-        <EmptyState title="Select a project to configure Night Shift" compact>
-          Choose a project above or enter a project ID to inspect its CFO spend
-          caps and run a read-only dry run.
+        <EmptyState title={ui("Select a project to configure Night Shift")} compact>
+          {ui("Choose a project above or enter a project ID to inspect its CFO spend caps and run a read-only dry run.")}
         </EmptyState>
       )}
 
@@ -460,7 +462,7 @@ export function NightShiftConsolePane({
         >
           <div className="nightshift-console-grid">
             <label className="nightshift-field" htmlFor={`${baseId}-nightly-cap`}>
-              <span>Nightly CFO Spend Cap (USD)</span>
+              <span>{ui("Nightly CFO Spend Cap (USD)")}</span>
               <input
                 id={`${baseId}-nightly-cap`}
                 type="number"
@@ -474,7 +476,7 @@ export function NightShiftConsolePane({
             </label>
 
             <label className="nightshift-field" htmlFor={`${baseId}-weekly-cap`}>
-              <span>Weekly CFO Spend Cap (USD)</span>
+              <span>{ui("Weekly CFO Spend Cap (USD)")}</span>
               <input
                 id={`${baseId}-weekly-cap`}
                 type="number"
@@ -488,7 +490,7 @@ export function NightShiftConsolePane({
             </label>
 
             <label className="nightshift-field" htmlFor={`${baseId}-routing-mode`}>
-              <span>Routing Mode</span>
+              <span>{ui("Routing Mode")}</span>
               <select
                 id={`${baseId}-routing-mode`}
                 value={routingMode}
@@ -499,7 +501,7 @@ export function NightShiftConsolePane({
               >
                 {ROUTING_MODE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {ui(opt.label)}
                   </option>
                 ))}
               </select>
@@ -507,7 +509,7 @@ export function NightShiftConsolePane({
 
             {routingMode === "local_ollama" && (
               <label className="nightshift-field" htmlFor={`${baseId}-ollama-model`}>
-                <span>Local Ollama Model</span>
+                <span>{ui("Local Ollama Model")}</span>
                 <input
                   id={`${baseId}-ollama-model`}
                   type="text"
@@ -520,7 +522,7 @@ export function NightShiftConsolePane({
             )}
 
             <label className="nightshift-field" htmlFor={`${baseId}-cron`}>
-              <span>Schedule (Cron Expression)</span>
+              <span>{ui("Schedule (Cron Expression)")}</span>
               <input
                 id={`${baseId}-cron`}
                 type="text"
@@ -532,7 +534,7 @@ export function NightShiftConsolePane({
             </label>
 
             <label className="nightshift-field" htmlFor={`${baseId}-timezone`}>
-              <span>Timezone</span>
+              <span>{ui("Timezone")}</span>
               <input
                 id={`${baseId}-timezone`}
                 type="text"
@@ -545,7 +547,7 @@ export function NightShiftConsolePane({
           </div>
 
           <fieldset className="nightshift-jobs-group" disabled={controlsDisabled}>
-            <legend>Enabled Maintenance Jobs</legend>
+            <legend>{ui("Enabled Maintenance Jobs")}</legend>
             {AVAILABLE_JOBS.map((job) => (
               <label
                 key={job.key}
@@ -558,7 +560,7 @@ export function NightShiftConsolePane({
                   checked={enabledJobs.includes(job.key)}
                   onChange={() => toggleJob(job.key)}
                 />
-                <span>{job.label}</span>
+                <span>{ui(job.label)}</span>
               </label>
             ))}
           </fieldset>
@@ -575,7 +577,7 @@ export function NightShiftConsolePane({
                 disabled={controlsDisabled}
                 onChange={(e) => setEnabled(e.target.checked)}
               />
-              <span>Enable Scheduled Night Shift Runs</span>
+              <span>{ui("Enable Scheduled Night Shift Runs")}</span>
             </label>
 
             <label
@@ -589,7 +591,7 @@ export function NightShiftConsolePane({
                 disabled={controlsDisabled}
                 onChange={(e) => setPauseWhenActive(e.target.checked)}
               />
-              <span>Yield when daytime missions are active</span>
+              <span>{ui("Yield when daytime missions are active")}</span>
             </label>
 
             <label
@@ -603,14 +605,13 @@ export function NightShiftConsolePane({
                 disabled={controlsDisabled}
                 onChange={(e) => setEmergencyStopped(e.target.checked)}
               />
-              <span>Emergency Stop (halt all Night Shift runs)</span>
+              <span>{ui("Emergency Stop (halt all Night Shift runs)")}</span>
             </label>
           </div>
 
           {policy && !policy.manual_path_verified && (
             <p className="muted">
-              Note: At least one accepted project version is required before
-              enabling automated overnight scheduling.
+              {ui("Note: At least one accepted project version is required before enabling automated overnight scheduling.")}
             </p>
           )}
 
@@ -620,7 +621,7 @@ export function NightShiftConsolePane({
               className="primary-button"
               disabled={controlsDisabled}
             >
-              {saving ? "Saving…" : "Save Policy"}
+              {saving ? ui("Saving…") : ui("Save Policy")}
             </button>
             <button
               type="button"
@@ -628,7 +629,7 @@ export function NightShiftConsolePane({
               disabled={controlsDisabled || emergencyStopped}
               onClick={() => void handleTriggerDryRun()}
             >
-              {runningDryRun ? "Running Dry Run…" : "Trigger Dry Run"}
+              {runningDryRun ? ui("Running Dry Run…") : ui("Trigger Dry Run")}
             </button>
             <button
               type="button"
@@ -636,7 +637,7 @@ export function NightShiftConsolePane({
               disabled={controlsDisabled}
               onClick={() => void savePolicy(!emergencyStopped)}
             >
-              {emergencyStopped ? "Clear Emergency Stop" : "Emergency Stop Now"}
+              {emergencyStopped ? ui("Clear Emergency Stop") : ui("Emergency Stop Now")}
             </button>
           </div>
         </form>
@@ -645,7 +646,7 @@ export function NightShiftConsolePane({
       {dryRunResult && (
         <div className="nightshift-proposal-card" role="status">
           <div className="nightshift-proposal-header">
-            <strong>Last Dry-Run Result</strong>
+            <strong>{ui("Last Dry-Run Result")}</strong>
             <StatusBadge tone={dryRunResult.executed ? "healthy" : "warning"}>
               {dryRunResult.executed
                 ? dryRunResult.run?.status ?? "executed"
@@ -654,8 +655,8 @@ export function NightShiftConsolePane({
           </div>
           <p className="muted">
             {dryRunResult.executed
-              ? `Read-only sweep created ${dryRunResult.proposals?.length ?? 0} proposal(s) · Spend: $${Number(dryRunResult.run?.spent_usd ?? 0).toFixed(4)}`
-              : `No sweep ran (reason: ${dryRunResult.reason ?? "unknown"}).`}
+              ? ui("Read-only sweep created {0} proposal(s) · Spend: ${1}", dryRunResult.proposals?.length ?? 0, Number(dryRunResult.run?.spent_usd ?? 0).toFixed(4))
+              : ui("No sweep ran (reason: {0}).", dryRunResult.reason ?? "unknown")}
           </p>
         </div>
       )}

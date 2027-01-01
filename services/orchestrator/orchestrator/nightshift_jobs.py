@@ -176,7 +176,7 @@ def run_cve_and_dep_hygiene_job(*, run_id: str, generated_output: dict[str, Any]
         "agent_id": "AGENT-39-DEPABS",
         "evidence": {"advisories": advisories, "hygiene": hygiene},
         "proposed_patch_text": None,
-        "estimated_fix_cost_usd": float(est.get("estimated_cost_usd") or 0.25),
+        "estimated_fix_cost_usd": float(est.get("likely_usd") or 0.25),
     }]
 
 
@@ -244,7 +244,7 @@ async def run_dep_absorption_trial_job(
         "agent_id": "AGENT-39-DEPABS",
         "evidence": {"sbom_delta": sbom_delta, "splices": all_splices},
         "proposed_patch_text": "\n".join(diff_chunks[:400]),
-        "estimated_fix_cost_usd": float(est.get("estimated_cost_usd") or 0.20),
+        "estimated_fix_cost_usd": float(est.get("likely_usd") or 0.20),
     }]
 
 
@@ -286,8 +286,8 @@ async def run_security_and_license_job(
     *, run_id: str, generated_output: dict[str, Any], language: str, build_tier: str, allow_llm: bool
 ) -> list[dict[str, Any]]:
     """Job 3: Static crypto/OWASP + license conflict audit, with budget-gated AGENT-05 triage."""
-    static_sec = static_security_crypto_audit(generated_output, language=language)
-    lic_report = scan_license_compliance(generated_output, build_tier=build_tier)
+    static_sec = await asyncio.to_thread(static_security_crypto_audit, generated_output, language=language)
+    lic_report = await asyncio.to_thread(scan_license_compliance, generated_output, build_tier=build_tier)
     sec_findings, lic_conflicts = list(static_sec.get("findings") or []), list(lic_report.get("conflicts") or [])
     if not sec_findings and not lic_conflicts:
         return []
@@ -323,7 +323,7 @@ async def run_security_and_license_job(
             "remediation_actions": remediation_actions[:10],
         },
         "proposed_patch_text": None,
-        "estimated_fix_cost_usd": float(est.get("estimated_cost_usd") or 0.40),
+        "estimated_fix_cost_usd": float(est.get("likely_usd") or 0.40),
     }]
 
 
@@ -339,7 +339,11 @@ def run_workflow_replay_job(
             continue
         rec_id, wf_name = str(rec.get("recording_id") or "rec"), str(rec.get("workflow_name") or "workflow")
         if rec_id in results_map:
-            outcome = replay_workflow(rec, execution_result=results_map[rec_id], available_controls=available_controls)
+            result = results_map[rec_id]
+            # A finished replay already carries its verdict; raw browser output still needs one.
+            outcome = result if "passed" in result else replay_workflow(
+                rec, execution_result=result, available_controls=available_controls
+            )
         else:
             remap = check_selector_remapping(rec.get("steps") or [], available_controls)
             if not remap["requires_confirmation"]:
@@ -382,7 +386,7 @@ def run_issue_reproduction_job(
         if not repro.get("reproduced"):
             continue
         change_order = repro.get("change_order") or {}
-        cost_est = (change_order.get("cost_estimate") or {}).get("estimated_cost_usd", 0.30)
+        cost_est = (change_order.get("cost_estimate") or {}).get("likely_usd")
         issue_id = str(issue.get("issue_id") or "issue")
         wrapped_summary = wrap_untrusted_content(
             str(issue.get("summary") or ""), source=f"maintenance_issue:{issue_id}", kind="sanitized_bug_report",

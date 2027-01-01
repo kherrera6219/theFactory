@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
+import { useConfirm } from "../../components/dialog-provider";
 import { Panel } from "../../components/panel";
 import { EmptyState, StatusBadge, SystemMessage } from "../../components/status";
 import { fetchJson, missionApiUrl } from "../../lib/api-client";
@@ -13,6 +14,7 @@ import type {
   NightShiftInboxResponse,
   NightShiftProposal,
 } from "../components/ExecutiveDecisionInboxCard";
+import { useCompanyUi } from "../../lib/i18n-slices/company-ui";
 
 type ProposalFilterState =
   | "pending_cto"
@@ -31,7 +33,9 @@ export function DecisionInboxPanel({
 }: {
   onPendingCountChange?: (count: number) => void;
 }) {
+  const ui = useCompanyUi();
   const { tn } = useNightshiftI18n();
+  const confirm = useConfirm();
   const baseId = useId();
   const [filterState, setFilterState] = useState<ProposalFilterState>("pending_cto");
   const [inbox, setInbox] = useState<NightShiftInboxResponse | null>(null);
@@ -71,11 +75,11 @@ export function DecisionInboxPanel({
       setInbox(data);
       onPendingCountChange?.(data.digest.pending_proposals_count);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load Executive Decision Inbox.");
+      setError(err instanceof Error ? err.message : ui("Unable to load Executive Decision Inbox."));
     } finally {
       setLoading(false);
     }
-  }, [filterState, onPendingCountChange]);
+  }, [filterState, onPendingCountChange, ui]);
 
   useEffect(() => {
     void load();
@@ -98,7 +102,7 @@ export function DecisionInboxPanel({
   async function confirmApproveProposal(proposal: NightShiftProposal) {
     const parsedCap = Number(spendCapInput.trim());
     if (!Number.isFinite(parsedCap) || parsedCap < 0.05 || parsedCap > 250) {
-      setConfirmError("Spend cap must be a valid USD amount between $0.05 and $250.00.");
+      setConfirmError(ui("Spend cap must be a valid USD amount between $0.05 and $250.00."));
       return;
     }
 
@@ -119,13 +123,22 @@ export function DecisionInboxPanel({
       closeApproveConfirm();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to approve proposal.");
+      setError(err instanceof Error ? err.message : ui("Failed to approve proposal."));
     } finally {
       setBusyId(null);
     }
   }
 
   async function dismissProposal(proposalId: string, action: "snoozed" | "dismissed") {
+    if (action === "dismissed") {
+      const confirmed = await confirm({
+        title: tn("inbox.dismissConfirmTitle"),
+        message: tn("inbox.dismissConfirmBody"),
+        confirmText: tn("inbox.dismiss"),
+        dangerous: true,
+      });
+      if (!confirmed) return;
+    }
     setBusyId(proposalId);
     setError(null);
     try {
@@ -138,7 +151,7 @@ export function DecisionInboxPanel({
       }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update proposal.");
+      setError(err instanceof Error ? err.message : ui("Failed to update proposal."));
     } finally {
       setBusyId(null);
     }
@@ -168,6 +181,12 @@ export function DecisionInboxPanel({
         </div>
       )}
 
+      {inbox?.digest.degraded && (
+        <SystemMessage tone="warning" title={tn("inbox.title")}>
+          {tn("inbox.degraded")}
+        </SystemMessage>
+      )}
+
       <div className="filter-tabs" role="group" aria-label={tn("inbox.title")}>
         {filterLabels.map(([stateKey, label]) => (
           <button
@@ -182,9 +201,9 @@ export function DecisionInboxPanel({
         ))}
       </div>
 
-      {loading && <p className="muted">Loading overnight proposals…</p>}
+      {loading && <p className="muted">{ui("Loading overnight proposals…")}</p>}
       {error && (
-        <SystemMessage tone="critical" title="Decision Inbox unavailable">
+        <SystemMessage tone="critical" title={ui("Decision Inbox unavailable")}>
           {error}
         </SystemMessage>
       )}
@@ -220,15 +239,15 @@ export function DecisionInboxPanel({
               <p>{proposal.summary}</p>
               <dl className="card-meta">
                 <div>
-                  <dt>Project</dt>
+                  <dt>{ui("Project")}</dt>
                   <dd className="mono-id">{proposal.project_id}</dd>
                 </div>
                 <div>
-                  <dt>Agent</dt>
+                  <dt>{ui("Agent")}</dt>
                   <dd>{proposal.agent_id}</dd>
                 </div>
                 <div>
-                  <dt>Observed</dt>
+                  <dt>{ui("Observed")}</dt>
                   <dd>{formatDateTime(proposal.created_at)}</dd>
                 </div>
               </dl>
@@ -264,10 +283,10 @@ export function DecisionInboxPanel({
                     }}
                   >
                     <strong id={dialogTitleId}>
-                      Confirm Billable Fix Mission (Est. ${proposal.estimated_fix_cost_usd.toFixed(2)})
+                      {ui("Confirm Billable Fix Mission (Est. ${0})", proposal.estimated_fix_cost_usd.toFixed(2))}
                     </strong>
                     <label className="nightshift-field" htmlFor={capInputId}>
-                      <span>Spend Cap (USD)</span>
+                      <span>{ui("Spend Cap (USD)")}</span>
                       <input
                         ref={capInputRef}
                         id={capInputId}
@@ -281,7 +300,7 @@ export function DecisionInboxPanel({
                       />
                     </label>
                     <label className="nightshift-field" htmlFor={noteInputId}>
-                      <span>Operator Note (optional)</span>
+                      <span>{ui("Operator Note (optional)")}</span>
                       <textarea
                         id={noteInputId}
                         rows={2}
@@ -289,7 +308,7 @@ export function DecisionInboxPanel({
                         value={operatorNote}
                         disabled={isBusy}
                         onChange={(e) => setOperatorNote(e.target.value)}
-                        placeholder="Optional guidance for the fix mission…"
+                        placeholder={ui("Optional guidance for the fix mission…")}
                       />
                     </label>
                     {confirmError && (
@@ -303,7 +322,7 @@ export function DecisionInboxPanel({
                         className="primary-button"
                         disabled={isBusy}
                       >
-                        {isBusy ? tn("inbox.approving") : "Confirm & Launch Fix Mission"}
+                        {isBusy ? tn("inbox.approving") : ui("Confirm & Launch Fix Mission")}
                       </button>
                       <button
                         type="button"
@@ -311,7 +330,7 @@ export function DecisionInboxPanel({
                         disabled={isBusy}
                         onClick={closeApproveConfirm}
                       >
-                        Cancel
+                        {ui("Cancel")}
                       </button>
                     </div>
                   </form>

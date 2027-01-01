@@ -72,6 +72,11 @@ def _validate_service_name(raw_name: str) -> str:
     return cleaned
 
 
+def _escape_compose(value: Any) -> str:
+    """Stop Compose from replacing ``$NAME`` with the host's own environment."""
+    return str(value).replace("$", "$$")
+
+
 def _resolve_service_workspace_path(base_workspace: Path, subpath: str) -> Path:
     clean_sub = str(subpath or "").strip().replace("\\", "/").strip("/")
     if not clean_sub:
@@ -126,7 +131,7 @@ def render_hardened_compose_manifest(
         if svc.deps_dir and str(svc.deps_dir).strip():
             volumes.append(f"{daemon_deps_fn(svc.deps_dir)}:/deps:ro")
         env_clean = {
-            str(k).strip(): str(v)
+            str(k).strip(): _escape_compose(v)
             for k, v in (svc.env_vars or {}).items()
             if _ENV_KEY_RE.fullmatch(str(k).strip())
         }
@@ -139,13 +144,14 @@ def render_hardened_compose_manifest(
             "security_opt": list(security_opts),
             "pids_limit": 256,
             "mem_limit": f"{clamp_memory_mb(svc.memory_mb)}m",
-            "memswap_limit": "0",
+            # Equal to mem_limit means no swap. Docker reads 0 as "unset" and allows swap.
+            "memswap_limit": f"{clamp_memory_mb(svc.memory_mb)}m",
             "cpus": 1.0,
             "tmpfs": ["/tmp:size=64m,mode=1777,exec"],  # nosec B108
             "working_dir": "/workspace",
             "volumes": volumes,
             "environment": env_clean,
-            "entrypoint": ["sh", "-c", str(svc.command)],
+            "entrypoint": ["sh", "-c", _escape_compose(svc.command)],
             "networks": ["epic_internal"],
         }
         if resolved_runtime:

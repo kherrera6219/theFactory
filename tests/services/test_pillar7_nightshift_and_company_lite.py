@@ -631,6 +631,12 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
             {"allocated_cap_usd": 0.5},
         ),
     )
+    monkeypatch.setattr(
+        nightshift_scheduler.storage_projects, "get_accepted_version", lambda *_a: None
+    )
+    monkeypatch.setattr(
+        nightshift_scheduler.storage_epics, "list_workflow_recordings", lambda *_a, **_k: []
+    )
     saved_proposals: list[dict[str, Any]] = []
 
     def _fake_insert_prop(_s: Any, **kw: Any) -> dict[str, Any]:
@@ -825,3 +831,58 @@ async def test_nightshift_scheduler_routes_and_gateway_end_to_end(
     assert (await gw_nightshift.get_nightshift_inbox(project_id="p1", state="pending_cto", limit=20))["ok"] is True
     assert (await gw_nightshift.approve_nightshift_proposal("nsp-1", gw_nightshift.ProposalApproveBody()))["ok"] is True
     assert (await gw_nightshift.dismiss_nightshift_proposal("nsp-1", gw_nightshift.ProposalDismissBody()))["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_nightshift_keeps_the_chosen_routing_mode() -> None:
+    async with nightshift_budget.bind_nightshift_budget_context(
+        settings=load_settings(), system_mission_id="system-mode", allocated_cap_usd=1.0,
+        routing_mode="standard",
+    ) as bound:
+        assert bound["effective_routing_mode"] == "standard"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "expected"), [("local_ollama", 0), ("tier4_economy", 2)])
+async def test_only_local_models_may_have_no_known_price(
+    monkeypatch: pytest.MonkeyPatch, mode: str, expected: int
+) -> None:
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        nightshift_budget, "get_mission_token_usage",
+        AsyncMock(return_value={"unknown_pricing_count": 2}),
+    )
+    evaluate = nightshift_budget.evaluate_mission_budget_status
+
+    def record(usage: dict[str, Any], **kwargs: Any) -> Any:
+        seen.append(usage)
+        return evaluate(usage, **kwargs)
+
+    monkeypatch.setattr(nightshift_budget, "evaluate_mission_budget_status", record)
+    await nightshift_budget.summarize_nightshift_cfo_spend(
+        settings=load_settings(), system_mission_id="s", allocated_cap_usd=1.0, routing_mode=mode
+    )
+    assert seen[0]["unknown_pricing_count"] == expected
+
+
+def test_retention_deadline_treats_a_missing_timezone_as_utc() -> None:
+    deadline = local_artifact_store._retention_deadline_iso
+    assert deadline("2026-01-01T00:00:00", 2) == "2026-01-03T00:00:00+00:00"
+    assert deadline("2026-01-01T00:00:00+05:00", 1) == "2026-01-02T00:00:00+05:00"
+
+
+def test_damaged_sidecar_does_not_block_a_new_write(tmp_path: Path) -> None:
+    settings = replace(
+        load_settings(), object_storage_enabled=False, object_storage_local_fallback_enabled=True,
+        delivery_dir=tmp_path, environment="development",
+    )
+    first = local_artifact_store.put_local_object(settings, key="a/b.txt", body=b"one")
+    Path(f"{first['path']}.meta.json").write_text("[]", encoding="utf-8")
+    local_artifact_store.put_local_object(settings, key="a/b.txt", body=b"two")
+    assert b"".join(local_artifact_store.iter_local_object_chunks(settings, "a/b.txt")) == b"two"
+    with pytest.raises(ValueError, match="SHA-256"):
+        list(
+            local_artifact_store.iter_local_object_chunks(
+                settings, "a/b.txt", expected_sha256="0" * 64
+            )
+        )

@@ -144,7 +144,7 @@ async def bind_nightshift_budget_context(
     tok_think = current_thinking_level.set("low" if eff_mode == "tier4_economy" else None)
     tok_class = (
         set_current_data_classification("TIER_3_REGULATED")
-        if local_locked
+        if eff_mode == "local_ollama"
         else None
     )
     existing_vault = dict(current_vault_secrets.get() or {})
@@ -155,7 +155,8 @@ async def bind_nightshift_budget_context(
         ollama_model=ollama_model,
         project_data_classification=project_data_classification,
     )
-    if eff_mode == "tier4_economy":
+    # "Local" is enforced by the classification above; this makes the calls actually go there.
+    if eff_mode in {"tier4_economy", "local_ollama"}:
         existing_vault["llm_provider"] = str(route_hint["provider"])
         existing_vault["llm_model"] = str(route_hint["model"])
     tok_vault = current_vault_secrets.set(existing_vault)
@@ -198,14 +199,15 @@ async def summarize_nightshift_cfo_spend(
     clear_mission_spend_policy(system_mission_id)
 
     if routing_mode == "local_ollama":
-        usage = {**usage, "estimated_cost_usd": 0.0, "unknown_pricing_count": 0}
+        # Local models have no price list. Any cost in the ledger is real and still counts.
+        usage = {**usage, "unknown_pricing_count": 0}
     budget_status = evaluate_mission_budget_status(usage, cap_usd=allocated_cap_usd)
     efficiency = build_cost_efficiency_report(
         mission_id=system_mission_id,
         usage_summary=usage,
         cap_usd=allocated_cap_usd,
     )
-    spent_usd = 0.0 if routing_mode == "local_ollama" else float(budget_status["spent_usd"] or 0.0)
+    spent_usd = float(budget_status["spent_usd"] or 0.0)
     return {
         "agent_id": "AGENT-04-ACCOUNTANT",
         "system_mission_id": system_mission_id,

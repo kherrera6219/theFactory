@@ -183,6 +183,7 @@ export function CodeViewerPane({
       {/* Code, Diff, Git Patch, or Opt-In CTO Review Mode */}
       {viewMode === 'review' && canReview ? (
         <CtoDiffReviewPane
+          key={filename}
           filePath={filename}
           beforeText={originalFileContent ?? ''}
           afterText={codeText}

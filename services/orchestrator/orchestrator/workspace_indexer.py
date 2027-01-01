@@ -266,6 +266,7 @@ def index_workspace(
         "schema_version": INDEX_SCHEMA_VERSION,
         "workspace_id": ws.workspace_id,
         "base_commit": ws.base_commit,
+        "indexed_commit": ws.current_head(),
         "indexed_at": datetime.now(UTC).isoformat(),
         "index_stats": index_stats,
         "files": [
@@ -279,6 +280,7 @@ def index_workspace(
                 "chunk_count": len(r["chunks"]),
                 "symbol_count": len(r["symbols"]),
                 "imports": r["imports"],
+                "calls": r["calls"],
             }
             for r in file_records
         ],
@@ -349,7 +351,18 @@ def refresh_workspace_index_files(
     *,
     settings: Any = None,
 ) -> dict[str, Any]:
-    """Refresh ``.thefactory/index.json`` reusing unchanged SHA-256 chunks after hunk edits."""
-    if not modified_paths and (existing := load_workspace_index(ws)) is not None:
+    """Refresh ``.thefactory/index.json`` after hunk edits, parsing only files that changed."""
+    from .indexer_delta_sync import index_workspace_delta
+
+    existing = load_workspace_index(ws)
+    if existing is None:
+        return index_workspace(ws, settings=settings)
+    if not modified_paths:
         return existing
-    return index_workspace(ws, settings=settings)
+    return index_workspace_delta(
+        ws,
+        old_commit=str(existing.get("indexed_commit") or existing.get("base_commit") or "") or None,
+        new_commit=ws.current_head(),
+        prior_index=existing,
+        settings=settings,
+    )

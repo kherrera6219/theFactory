@@ -14,8 +14,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-import sqlite3
-import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +28,17 @@ from shared_runtime.tracing import start_linked_span
 
 from . import storage, storage_epics, storage_missions, storage_projects
 from .audit_events import record_audit_event
+from .epic_children import (
+    SPAWNABLE_EPIC_STATES,
+    EpicNotReadyError,
+    _committed_epic_spend_usd,
+    _component_dep_ids,
+    _resolve_epic_spawn_outcome,
+    child_mission_id,
+    reconcile_epic_components,
+    save_component,
+    unfinished_component_ids,
+)
 from .epic_contracts import (
     compute_epic_contract_digest,
     draft_epic_interface_contract,
@@ -37,6 +46,11 @@ from .epic_contracts import (
     materialize_frozen_contract_files,
     normalize_component_subpath,
     verify_disjoint_component_ownership,
+)
+from .epic_verification import (
+    _default_compose_check_command,
+    _materialize_assembled_components,
+    _verify_sql_migrations_locally,
 )
 from .file_tree import parse_file_tree
 from .metrics_v310 import record_epic_integration
@@ -200,7 +214,11 @@ def _spawn_single_specialist_child(
     target_lang = str(comp["target_language"]).strip().lower()
     subpath = str(comp["subpath"])
     digest = str(epic["contract_digest"])
-    child_mission_id = f"mission-{uuid.uuid4().hex[:12]}"
+    mission_id = child_mission_id(epic, comp)
+    existing = storage.fetch_mission(settings, mission_id)
+    if existing is not None:
+        # An earlier launch saved the mission but stopped before linking it.
+        return existing, str((existing.metadata or {}).get("approved_sow_id") or "")
 
     pod_mgr = resolve_pod_manager_agent_id(target_lang)
     specialist = resolve_specialist_agent_id(target_lang)
@@ -229,7 +247,7 @@ def _spawn_single_specialist_child(
         display_name=f"{epic_id}-{cid}",
         settings=settings,
     )
-    ws.branch(child_mission_id)
+    ws.branch(mission_id)
 
     metadata: dict[str, Any] = {
         "project_id": pid,
@@ -241,7 +259,8 @@ def _spawn_single_specialist_child(
         "assigned_specialist_agent_id": specialist,
         "feature_contract": fc,
         "approved_sow_id": sow_doc["sow_id"],
-        "spend_cap": {"cap_usd": float(comp.get("reserved_usd") or 0.5), "policy": "pause"},
+        "spend_cap_usd": float(comp.get("reserved_usd") or comp.get("estimated_usd") or 0.5),
+        "spend_cap_policy": "pause",
         "workspace": {
             "workspace_id": ws.workspace_id,
             "base_commit": ws.base_commit,
@@ -249,7 +268,7 @@ def _spawn_single_specialist_child(
         },
     }
     record = MissionRecord(
-        mission_id=child_mission_id,
+        mission_id=mission_id,
         prompt=comp_prompt,
         requested_target_language=target_lang,
         mission_type=MissionType.build_new,
@@ -261,65 +280,6 @@ def _spawn_single_specialist_child(
     )
     storage_missions.persist_intake_mission(settings, record, f"epic:{epic_id}:{cid}")
     return record, str(sow_doc["sow_id"])
-
-
-def _component_dep_ids(comp: dict[str, Any]) -> list[str]:
-    return [
-        str(d.get("component_id") if isinstance(d, dict) else d).strip()
-        for d in (comp.get("depends_on") or [])
-        if str(d.get("component_id") if isinstance(d, dict) else d).strip()
-    ]
-
-
-def _resolve_epic_spawn_outcome(
-    components: list[dict[str, Any]],
-    spawned_ids: list[str],
-    budget_blocked_ids: list[str],
-) -> tuple[str, dict[str, Any]]:
-    meta: dict[str, Any] = {"last_spawned_missions": spawned_ids}
-    if budget_blocked_ids:
-        meta["budget_blocked_components"] = budget_blocked_ids
-    if spawned_ids:
-        return "IN_PROGRESS", meta
-    has_active = any(
-        str(c.get("status") or "") in {"queued", "in_progress", "running"}
-        for c in components
-    )
-    if has_active:
-        return "IN_PROGRESS", meta
-    by_id = {str(c["component_id"]): c for c in components}
-    failing_deps = sorted(
-        {
-            dep_id
-            for c in components
-            if c.get("status") in {"pending", "invalidated"}
-            for dep_id in _component_dep_ids(c)
-            if by_id.get(dep_id, {}).get("status") in {"blocked", "failed"}
-            or by_id.get(dep_id, {}).get("unit_passed") is False
-            and by_id.get(dep_id, {}).get("status") not in {"pending", "invalidated"}
-        }
-    )
-    blocked_self = sorted(
-        str(c["component_id"])
-        for c in components
-        if c.get("status") in {"blocked", "failed"}
-    )
-    all_failing = sorted(set(failing_deps) | set(blocked_self))
-    if all_failing or budget_blocked_ids:
-        meta["blocking_dependency_ids"] = all_failing
-        meta["block_reason"] = (
-            "budget_cap_exceeded" if budget_blocked_ids and not all_failing else "upstream_dependency_blocked"
-        )
-        return "BLOCKED", meta
-    return "IN_PROGRESS", meta
-
-
-def _committed_epic_spend_usd(components: list[dict[str, Any]]) -> float:
-    return sum(
-        float(c.get("reserved_usd") or c.get("estimated_usd") or 0.0)
-        for c in components
-        if c.get("child_mission_id") or str(c.get("status") or "") in {"queued", "in_progress", "running", "verified"}
-    )
 
 
 async def spawn_ready_epic_child_missions(
@@ -338,7 +298,7 @@ async def spawn_ready_epic_child_missions(
     contract = epic.get("contract") or {}
     digest = str(epic.get("contract_digest") or compute_epic_contract_digest(contract))
     contract_files = materialize_frozen_contract_files(contract)
-    components = epic.get("components") or []
+    components = await reconcile_epic_components(settings, epic, _collect_child_component_files)
     by_id = {str(c["component_id"]): c for c in components}
     raw_cap = epic.get("budget_cap_usd")
     budget_cap = float(raw_cap) if raw_cap is not None else None
@@ -364,23 +324,31 @@ async def spawn_ready_epic_child_missions(
             contract_files=contract_files,
         )
         committed_usd += comp_reserve
-        await asyncio.to_thread(
-            storage_epics.upsert_epic_component,
+        await save_component(
             settings,
-            epic_id=epic_id,
-            component_id=str(comp["component_id"]),
-            title=str(comp["title"]),
-            target_language=str(comp["target_language"]),
-            subpath=str(comp["subpath"]),
-            depends_on=list(comp.get("depends_on") or []),
-            estimated_usd=float(comp.get("estimated_usd") or 0.0),
-            reserved_usd=float(comp.get("reserved_usd") or 0.0),
+            epic_id,
+            comp,
             expected_contract_digest=digest,
             child_mission_id=record.mission_id,
             sow_id=sow_id,
             status="queued",
+            unit_passed=False,
         )
         spawned_ids.append(record.mission_id)
+        if app is not None:
+            await record_audit_event(
+                app,
+                mission_id=record.mission_id,
+                agent_id="AGENT-44-ARCHITECT",
+                service_name="orchestrator",
+                event_type="EPIC_CONTRACT_PINNED",
+                object_type="epic_contract",
+                object_id=epic_id,
+                payload_summary={
+                    "contract_digest": digest,
+                    "approved_by": (epic.get("metadata") or {}).get("rfc_approved_by"),
+                },
+            )
         if (
             start_lifecycle
             and app is not None
@@ -406,6 +374,27 @@ async def spawn_ready_epic_child_missions(
     return await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id) or {}
 
 
+async def advance_epic_after_child(app: Any, mission_id: str) -> None:
+    """Start the components that were waiting for *mission_id*, if it belongs to an epic."""
+    settings = app.state.settings
+    if not bool(getattr(settings, "multi_department_epics_enabled", False)):
+        return
+    try:
+        mission = await asyncio.to_thread(storage.fetch_mission, settings, mission_id)
+        metadata = mission.metadata if mission is not None else None
+        epic_id = str((metadata or {}).get("epic_id") or "")
+        if mission is None or not epic_id:
+            return
+        pid = normalize_project_id(str((metadata or {}).get("project_id") or mission.project_id))
+        epic = await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id)
+        if epic is not None and str(epic.get("state")) in SPAWNABLE_EPIC_STATES:
+            await spawn_ready_epic_child_missions(
+                app=app, settings=settings, project_id=pid, epic_id=epic_id, start_lifecycle=True
+            )
+    except Exception:  # noqa: BLE001 - the finished mission must not fail because of its epic
+        LOGGER.exception("could not advance the epic after mission %s", mission_id)
+
+
 async def approve_epic_rfc(
     *,
     app: Any,
@@ -421,6 +410,8 @@ async def approve_epic_rfc(
     epic = await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id)
     if epic is None:
         raise KeyError(f"Epic {epic_id!r} not found")
+    if str(epic.get("state")) not in {"DRAFT_RFC", "AWAITING_RFC_APPROVAL"}:
+        raise ValueError(f"This epic's contract is not waiting for approval (state: {epic.get('state')}).")
     digest = str(epic["contract_digest"])
 
     active_decisions = await asyncio.to_thread(
@@ -445,32 +436,7 @@ async def approve_epic_rfc(
         supersede_active=True,
     )
     for comp in epic.get("components") or []:
-        await asyncio.to_thread(
-            storage_epics.upsert_epic_component,
-            settings,
-            epic_id=epic_id,
-            component_id=str(comp["component_id"]),
-            title=str(comp["title"]),
-            target_language=str(comp["target_language"]),
-            subpath=str(comp["subpath"]),
-            depends_on=list(comp.get("depends_on") or []),
-            estimated_usd=float(comp.get("estimated_usd") or 0.0),
-            reserved_usd=float(comp.get("reserved_usd") or 0.0),
-            expected_contract_digest=digest,
-            status=str(comp["status"]),
-            unit_passed=bool(comp["unit_passed"]),
-        )
-        if app is not None and comp.get("child_mission_id"):
-            await record_audit_event(
-                app,
-                mission_id=str(comp["child_mission_id"]),
-                agent_id="AGENT-44-ARCHITECT",
-                service_name="orchestrator",
-                event_type="EPIC_CONTRACT_PINNED",
-                object_type="epic_contract",
-                object_id=epic_id,
-                payload_summary={"contract_digest": digest, "approved_by": approved_by},
-            )
+        await save_component(settings, epic_id, comp, expected_contract_digest=digest)
 
     proto = epic.get("prototype") or {}
     if epic.get("enable_designer_prototype") and not is_prototype_approved(proto):
@@ -485,14 +451,6 @@ async def approve_epic_rfc(
         )
         return await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id) or {}
 
-    if spawn_children:
-        return await spawn_ready_epic_child_missions(
-            app=app,
-            settings=settings,
-            project_id=pid,
-            epic_id=epic_id,
-            start_lifecycle=start_lifecycle,
-        )
     await asyncio.to_thread(
         storage_epics.upsert_project_epic,
         settings,
@@ -502,6 +460,14 @@ async def approve_epic_rfc(
         state="IN_PROGRESS",
         metadata={"rfc_approved_by": approved_by},
     )
+    if spawn_children:
+        return await spawn_ready_epic_child_missions(
+            app=app,
+            settings=settings,
+            project_id=pid,
+            epic_id=epic_id,
+            start_lifecycle=start_lifecycle,
+        )
     return await asyncio.to_thread(storage_epics.fetch_project_epic, settings, pid, epic_id) or {}
 
 
@@ -616,17 +582,10 @@ async def amend_epic_contract(
         cid = str(comp["component_id"])
         inv = invalidated_map.get(cid) or {}
         is_inv = inv.get("status") == "invalidated"
-        await asyncio.to_thread(
-            storage_epics.upsert_epic_component,
+        await save_component(
             settings,
-            epic_id=epic_id,
-            component_id=cid,
-            title=str(comp["title"]),
-            target_language=str(comp["target_language"]),
-            subpath=str(comp["subpath"]),
-            depends_on=list(comp.get("depends_on") or []),
-            estimated_usd=float(comp.get("estimated_usd") or 0.0),
-            reserved_usd=float(comp.get("reserved_usd") or 0.0),
+            epic_id,
+            comp,
             expected_contract_digest=str(new_contract["contract_digest"]),
             status="invalidated" if is_inv else str(comp["status"]),
             unit_passed=False if is_inv else bool(comp["unit_passed"]),
@@ -678,39 +637,6 @@ def _collect_child_component_files(
     return files_map, unit_ok, ownership
 
 
-def _verify_sql_migrations_locally(migrations: list[dict[str, Any]]) -> dict[str, Any]:
-    conn = sqlite3.connect(":memory:")
-    applied = 0
-    try:
-        for mig in migrations:
-            up_sql = str((mig or {}).get("up_sql") or "").strip()
-            down_sql = str((mig or {}).get("down_sql") or "").strip()
-            if up_sql:
-                conn.executescript(up_sql)
-                applied += 1
-            if down_sql:
-                conn.executescript(down_sql)
-                if up_sql:
-                    conn.executescript(up_sql)
-    except sqlite3.Error as exc:
-        return {"passed": False, "checked_records": applied, "error": str(exc)}
-    finally:
-        conn.close()
-    return {"passed": True, "checked_records": applied}
-
-
-def _default_compose_check_command(lang: str) -> str:
-    if lang == "python":
-        return "python3 -m compileall -q /workspace"
-    if lang in {"typescript", "javascript"}:
-        return (
-            "node -e \"const fs=require('fs');"
-            "const f=fs.readdirSync('/workspace',{recursive:true});"
-            "if(!f.length)process.exit(1)\""
-        )
-    return "test -n \"$(find /workspace -type f -print -quit 2>/dev/null)\""
-
-
 async def _run_epic_e2e_sandbox_verification(
     *,
     settings: Any,
@@ -718,6 +644,7 @@ async def _run_epic_e2e_sandbox_verification(
     components: list[dict[str, Any]],
 ) -> dict[str, Any]:
     docker_bin = str(getattr(settings, "docker_bin", "docker") or "docker")
+    compose_note: str | None = None
     if bool(getattr(settings, "epic_compose_e2e_enabled", False)) and len(components) >= 2:
         svc_specs: list[ComposeServiceSpec] = []
         any_configured_cmd = False
@@ -756,11 +683,13 @@ async def _run_epic_e2e_sandbox_verification(
             docker_bin=docker_bin,
         )
         res = await run_compose_spec_in_sandbox(spec)
+        compose_note = res.infrastructure_error
         if not res.infrastructure_error:
             return {
                 "passed": bool(res.succeeded),
-                "backend_mode": "real",
-                "real_integration_verified": bool(res.succeeded),
+                # Without a configured test command the containers only check that files exist.
+                "backend_mode": "real" if any_configured_cmd else "fixture",
+                "real_integration_verified": bool(res.succeeded and any_configured_cmd),
                 "compose_test_command_status": "EXECUTED" if any_configured_cmd else "NOT_EXECUTED",
                 "exit_code": res.exit_code,
                 "stderr_preview": res.stderr[:400],
@@ -788,27 +717,9 @@ async def _run_epic_e2e_sandbox_verification(
         "real_integration_verified": False,
         "exit_code": res.exit_code,
         "infrastructure_note": res.infrastructure_error,
+        "compose_unavailable": compose_note,
         "scenarios": 1,
     }
-
-
-def _materialize_assembled_components(
-    project_id: str,
-    integration_components: list[dict[str, Any]],
-    ws_parent: Path | None,
-) -> Path:
-    temp_root = Path(tempfile.mkdtemp(prefix=f"hgr-epic-{project_id[:16]}-", dir=ws_parent))
-    for comp in integration_components:
-        raw_files = comp.get("files")
-        files = raw_files if isinstance(raw_files, dict) else {}
-        for rel_path, content in files.items():
-            rel = str(rel_path).replace("\\", "/").lstrip("/")
-            if ".." in Path(rel).parts:
-                continue
-            target = temp_root / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(str(content), encoding="utf-8")
-    return temp_root
 
 
 async def verify_epic_integration(
@@ -831,6 +742,25 @@ async def verify_epic_integration(
         )
 
 
+async def _components_ready_to_verify(
+    app: Any, settings: Any, epic: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Refresh component progress, and refuse to verify while any is still being built."""
+    components = await reconcile_epic_components(settings, epic, _collect_child_component_files)
+    waiting = unfinished_component_ids(components)
+    if not waiting:
+        return components
+    if str(epic.get("state")) in SPAWNABLE_EPIC_STATES:
+        await spawn_ready_epic_child_missions(
+            app=app,
+            settings=settings,
+            project_id=str(epic["project_id"]),
+            epic_id=str(epic["epic_id"]),
+            start_lifecycle=True,
+        )
+    raise EpicNotReadyError(f"These components are not finished yet: {', '.join(waiting)}.")
+
+
 async def _verify_epic_integration_impl(
     *,
     app: Any,
@@ -845,7 +775,7 @@ async def _verify_epic_integration_impl(
     contract = epic.get("contract") or {}
     digest = str(epic.get("contract_digest") or "")
     contract_files = materialize_frozen_contract_files(contract)
-    components = epic.get("components") or []
+    components = await _components_ready_to_verify(app, settings, epic)
 
     integration_components: list[dict[str, Any]] = []
     discovered_consumers: list[dict[str, Any]] = []
@@ -868,22 +798,6 @@ async def _verify_epic_integration_impl(
                     fallback_consumers=contract.get("ui_consumers"),
                 )
             )
-        await asyncio.to_thread(
-            storage_epics.upsert_epic_component,
-            settings,
-            epic_id=epic_id,
-            component_id=cid,
-            title=str(comp["title"]),
-            target_language=str(comp["target_language"]),
-            subpath=str(comp["subpath"]),
-            depends_on=list(comp.get("depends_on") or []),
-            estimated_usd=float(comp.get("estimated_usd") or 0.0),
-            reserved_usd=float(comp.get("reserved_usd") or 0.0),
-            expected_contract_digest=digest,
-            output_revision=digest if unit_ok else None,
-            status="verified" if unit_ok else "blocked",
-            unit_passed=unit_ok,
-        )
         merged_files = {**contract_files, **files_map}
         integration_components.append(
             {

@@ -206,7 +206,9 @@ describe("SprintBoardView 409 surfacing, loading state, and AbortController", ()
         );
       }
       return new Response(
-        JSON.stringify({ detail: "Sprint Board is disabled" }),
+        JSON.stringify({
+          detail: "Sprint Board is disabled (set SPRINT_BOARD_ENABLED=true to activate).",
+        }),
         { status: 409, headers: { "Content-Type": "application/json" } },
       );
     });
@@ -219,6 +221,10 @@ describe("SprintBoardView 409 surfacing, loading state, and AbortController", ()
     const approveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Approve Sprint SOW"),
     );
+    // The quote is unknown, so the first press only asks for confirmation.
+    await act(async () => {
+      approveBtn?.click();
+    });
     await act(async () => {
       approveBtn?.click();
     });
@@ -226,5 +232,104 @@ describe("SprintBoardView 409 surfacing, loading state, and AbortController", ()
 
     expect(container.textContent).toContain("SPRINT_BOARD_ENABLED=true");
     expect(approveBtn?.disabled).toBe(true);
+  });
+
+  type Call = { url: string; method: string; body: unknown };
+
+  async function renderSprint(
+    sprint: Record<string, unknown>,
+    items: Record<string, unknown>[],
+    reply: unknown,
+  ): Promise<Call[]> {
+    const calls: Call[] = [];
+    const base = {
+      sprint_id: "spr-1",
+      project_id: "proj-1",
+      title: "Sprint One",
+      integration_branch: "factory/spr-1",
+      ...sprint,
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method !== "GET") {
+        calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+        return new Response(JSON.stringify(reply), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify(url.endsWith("/sprints") ? [base] : { sprint: base, items }),
+        { status: 200 },
+      );
+    });
+    await act(async () => {
+      root.render(<SprintBoardView projectId="proj-1" />);
+    });
+    await flush();
+    return calls;
+  }
+
+  async function press(label: string): Promise<void> {
+    const button = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes(label),
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button?.click();
+    });
+    await flush();
+  }
+
+  it("asks before approving a sprint whose cost is unknown", async () => {
+    const calls = await renderSprint({ status: "sow_quoted", quoted_likely_usd: null }, [], {
+      dispatch: { launched_mission_ids: ["m-1", "m-2"] },
+    });
+    expect(container.textContent).toContain("Unknown");
+    expect(container.textContent).not.toContain("$0.0000");
+
+    await press("Approve Sprint SOW");
+    expect(calls).toHaveLength(0);
+    expect(container.textContent).toContain("Some ticket costs are unknown");
+
+    await press("Approve with unknown cost");
+    expect(calls[0].body).toEqual({ unpriced_ack: true, dispatch_wave: true });
+    expect(container.textContent).toContain("Started 2 tickets.");
+  });
+
+  it("does not claim the operator accepted unknown costs when the sprint is priced", async () => {
+    const calls = await renderSprint({ status: "sow_quoted", quoted_likely_usd: 1.5 }, [], {});
+    await press("Approve Sprint SOW");
+    expect(calls[0].body).toEqual({ unpriced_ack: false, dispatch_wave: true });
+  });
+
+  it("says why nothing started", async () => {
+    await renderSprint({ status: "active", quoted_likely_usd: 1 }, [], {
+      launched_mission_ids: [],
+      reason: "no_ready_tickets",
+    });
+    await press("Dispatch Next Ready Wave");
+    expect(container.textContent).toContain("No tickets are ready");
+  });
+
+  it("lets the operator retry a failed ticket", async () => {
+    const calls = await renderSprint(
+      { status: "active", quoted_likely_usd: 1 },
+      [
+        {
+          sprint_item_id: "spi-1",
+          sprint_id: "spr-1",
+          title: "Invoice check",
+          objective: "x",
+          requested_target_language: "go",
+          column_state: "in_engineering",
+          wave_index: 1,
+          mission_id: "m-1",
+          blocker_reason: "Mission failed",
+        },
+      ],
+      {},
+    );
+    await press("Retry");
+    expect(calls[0]).toMatchObject({ method: "PATCH", body: { column_state: "sow_quoted" } });
+    expect(calls[0].url).toContain("/sprints/spr-1/items/spi-1");
   });
 });
