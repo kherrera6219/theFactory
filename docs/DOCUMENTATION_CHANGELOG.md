@@ -1,21 +1,27 @@
 # Documentation revision history
 
-Document version: 2026.12.31.2
+Document version: 2026.12.31.4
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
 
-## 2026.12.31.2 · Application 3.1.1
+## 2026.12.31.4 · Application 3.1.1
+
+Merge the environment inventory updates from main
+
+- TF-23-003 · 1.1.1 · Environment variable index
+
+## 2026.12.31.3 · Application 3.1.1
 
 Correct the handoff test counts
 
 - TF-25-002 · 1.4.1 · Current Handoff
 
-## 2026.12.31.1 · Application 3.1.1
+## 2026.12.31.2 · Application 3.1.1
 
 Record the outcome of the v3.1.0 review findings
 
@@ -27,6 +33,12 @@ Record the outcome of the v3.1.0 review findings
 - TF-23-003 · 1.1.0 · Environment variable index
 - TF-25-002 · 1.4.0 · Current Handoff
 - TF-25-003 · 1.4.0 · Changelog
+
+## 2026.12.31.1 · Application 3.1.1
+
+Synchronize the dependency provisioner and Qdrant environment entries with the example and Compose files.
+
+- TF-23-003 · 1.0.6 · Environment variable index
 
 ## 2026.12.30.2 · Application 3.1.1
 

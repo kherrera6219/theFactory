@@ -757,6 +757,14 @@
     {
       "release": "2026.12.31.1",
       "application": "3.1.1",
+      "summary": "Synchronize the dependency provisioner and Qdrant environment entries with the example and Compose files.",
+      "changes": {
+        "TF-23-003": "1.0.6"
+      }
+    },
+    {
+      "release": "2026.12.31.2",
+      "application": "3.1.1",
       "summary": "Record the outcome of the v3.1.0 review findings",
       "changes": {
         "TF-01-005": "1.4.0",
@@ -770,11 +778,19 @@
       }
     },
     {
-      "release": "2026.12.31.2",
+      "release": "2026.12.31.3",
       "application": "3.1.1",
       "summary": "Correct the handoff test counts",
       "changes": {
         "TF-25-002": "1.4.1"
+      }
+    },
+    {
+      "release": "2026.12.31.4",
+      "application": "3.1.1",
+      "summary": "Merge the environment inventory updates from main",
+      "changes": {
+        "TF-23-003": "1.1.1"
       }
     }
   ],
@@ -2465,12 +2481,12 @@
     "TF-23-003": {
       "path": "docs/engineering-drafts/ENVIRONMENT.md",
       "title": "Environment variable index",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "Draft",
       "owner": "Engineering",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "b51f0be63d2d213335bdd20b95bb4936b014f51f58b2382d9c040be23f2102bf",
+      "sha256": "c8ab341610b2066f3a56cb9c15da32cb95521bea4effdef16c3808bfb71da598",
       "modified": "2026-12-31"
     },
     "TF-24-001": {

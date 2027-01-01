@@ -92,6 +92,9 @@ def _extract_inline_scripts(html: str) -> list[str]:
     return _parse_html_artifact(html).inline_scripts
 
 
+_TRANSPILED_SCRIPT_SUFFIXES = frozenset({".ts", ".tsx", ".jsx", ".mts", ".cts"})
+
+
 async def _node_syntax_check(
     *,
     code: str,
@@ -104,6 +107,18 @@ async def _node_syntax_check(
     node_bin = str(getattr(settings, "node_bin", "node") or "node")
     suffix = Path(filename).suffix or ".js"
     started_at = datetime.now(UTC).isoformat()
+    if suffix.lower() in _TRANSPILED_SCRIPT_SUFFIXES:
+        return {
+            "verdict": "SKIPPED",
+            "passed": True,
+            "execution_type": "node_check_skipped_transpiled",
+            "reason": (
+                f"Skipped node --check for transpiled source ({suffix}); "
+                "verified by TypeScript/sandbox execution."
+            ),
+            "started_at": started_at,
+            "completed_at": datetime.now(UTC).isoformat(),
+        }
     with tempfile.TemporaryDirectory(
         prefix="hgr-rqca-node-check-", dir=facade.workspace_root()
     ) as tmpdir:
@@ -166,6 +181,24 @@ async def _build_artifact_smoke_report(
     facade = _rqca()
     kind = _artifact_kind(filename, language)
     if kind == "script":
+        if (
+            Path(filename).suffix.lower() in _TRANSPILED_SCRIPT_SUFFIXES
+            or str(language or "").strip().lower() == "typescript"
+        ):
+            return {
+                "schema_version": "artifact_runtime_smoke.v1",
+                "artifact_kind": "script",
+                "filename": filename,
+                "language": language,
+                "verdict": "SKIPPED",
+                "passed": True,
+                "skip_reason": (
+                    "TypeScript/JSX requires transpilation; verified by sandbox "
+                    "compile/test execution instead of node --check."
+                ),
+                "source": "skipped_transpiled_script",
+                "generated_at": datetime.now(UTC).isoformat(),
+            }
         node_check = await facade._node_syntax_check(
             code=code,
             filename=filename,

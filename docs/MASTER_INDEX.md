@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2026.12.31.2
+Document version: 2026.12.31.4
 Last updated: 2026-12-31
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2026.12.31.2** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2026.12.31.4** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -448,7 +448,7 @@ These guides own the indicated topics. Check review status before relying on a c
 |---|---|---|---|---|
 | TF-23-001 | [Settings Reference](SETTINGS_REFERENCE.md) | 1.0.0 | In Review | Engineering |
 | TF-23-002 | [Configuration guide for operators](engineering-drafts/CONFIGURATION.md) | 1.0.0 | Draft | Engineering |
-| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.1.0 | Draft | Engineering |
+| TF-23-003 | [Environment variable index](engineering-drafts/ENVIRONMENT.md) | 1.1.1 | Draft | Engineering |
 
 ## Section 24
 

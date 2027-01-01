@@ -402,6 +402,71 @@ def format_security_spec_for_prompt(spec: dict[str, Any] | None) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+_SECRET_RULE_IDS = frozenset({"CRYPTO-PRIVATE-KEY", "SECRET-HARDCODED-LIVE"})
+_HASH_COMMENT_EXTS = (".py", ".rb", ".sh", ".bash", ".zsh", ".r", ".yaml", ".yml", ".toml")
+_SLASH_COMMENT_EXTS = (
+    ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",
+    ".go", ".rs", ".java", ".kt", ".kts", ".scala", ".c", ".h",
+    ".cc", ".hh", ".cpp", ".hpp", ".cs", ".php", ".zig", ".css", ".scss",
+)
+
+
+def _consume_comment(content: str, i: int, *, use_slash: bool, use_hash: bool) -> tuple[str, int] | None:
+    """If a comment starts at index *i*, return its blanked replacement and next index."""
+    n = len(content)
+    ch = content[i]
+    if use_slash and ch == "/" and i + 1 < n and content[i + 1] == "/":
+        end = content.find("\n", i + 2)
+        stop = n if end == -1 else end
+        return " " * (stop - i), stop
+    if use_slash and ch == "/" and i + 1 < n and content[i + 1] == "*":
+        end = content.find("*/", i + 2)
+        stop = n if end == -1 else end + 2
+        return "".join("\n" if c == "\n" else " " for c in content[i:stop]), stop
+    if use_hash and ch == "#":
+        end = content.find("\n", i + 1)
+        stop = n if end == -1 else end
+        return " " * (stop - i), stop
+    return None
+
+
+def _strip_code_comments(content: str, rel_path: str) -> str:
+    """Replace source comments with spaces while preserving strings and newlines."""
+    lower = rel_path.lower()
+    use_slash = lower.endswith(_SLASH_COMMENT_EXTS)
+    use_hash = lower.endswith(_HASH_COMMENT_EXTS)
+    if not (use_slash or use_hash):
+        return content
+    out: list[str] = []
+    i = 0
+    n = len(content)
+    quote: str | None = None
+    escaped = False
+    while i < n:
+        ch = content[i]
+        if quote is not None:
+            out.append(ch)
+            was_escaped = escaped
+            escaped = (ch == "\\") and not was_escaped
+            if not was_escaped and ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"') or (use_slash and ch == "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        comment = _consume_comment(content, i, use_slash=use_slash, use_hash=use_hash)
+        if comment is not None:
+            blank, i = comment
+            out.append(blank)
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def static_security_crypto_audit(
     generated_output: dict[str, Any] | None,
     *,
@@ -416,10 +481,12 @@ def static_security_crypto_audit(
         if not content:
             continue
         is_test = bool(_TEST_FILE_RE.search(rel_path))
+        code_only = _strip_code_comments(content, rel_path)
         for rule_id, severity, pattern, message, remediation, check_in_tests in _STATIC_RULES:
             if is_test and not check_in_tests:
                 continue
-            if pattern.search(content):
+            target = content if rule_id in _SECRET_RULE_IDS else code_only
+            if pattern.search(target):
                 findings.append(
                     {
                         "id": f"{rule_id}:{rel_path}",

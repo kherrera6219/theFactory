@@ -23,6 +23,17 @@ class TestDetectPii:
         matches = detect_pii("Call me at 555-867-5309.")
         assert any(m.pii_type == "PHONE_US" for m in matches)
 
+    def test_preserves_32bit_math_constants_but_redacts_real_phones(self):
+        snippet = "return ((value ^ (value >>> 14)) >>> 0) / 4294967296;"
+        cleaned, matches = redact_pii(snippet)
+        assert cleaned == snippet
+        assert matches == []
+
+        for phone_text in ("Call (415) 555-0199.", "phone: 4155550199"):
+            redacted, hits = redact_pii(phone_text)
+            assert "[REDACTED-PHONE]" in redacted
+            assert any(m.pii_type == "PHONE_US" for m in hits)
+
     def test_detects_jwt(self):
         # Pass the JWT directly — avoid "Token:" prefix which triggers PASSWORD_KV first
         jwt = (

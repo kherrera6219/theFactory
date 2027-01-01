@@ -1,13 +1,13 @@
 # Environment variable index
 
-Document version: 2026.12.21
-Last updated: 2026-12-21
+Document version: 2026.12.31
+Last updated: 2026-12-31
 Status: Reference
 Audience: Operators and maintainers
 
 [Document ID TF-23-003](../MASTER_INDEX.md#section-23)
 
-[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) | Applies to 2.5.0 at `4af89844`
+[Reader guide](README.md) · [Configuration decisions](CONFIGURATION.md) | Applies to 3.1.1 at `0fe81d3`
 
 ## Scope and notation
 
@@ -22,7 +22,9 @@ This inventory lists 408 distinct names. It compares 372 active assignments in t
 | S | Direct environment reference in [operator sessions](../../apps/mission-control/app/lib/server/operator-session.ts) |
 | V | Direct environment reference in [vault selection](../../apps/mission-control/app/lib/server/vault.ts) |
 
-Sample values come exclusively from the checked-in example. A dash means absent there. Blank means assigned an empty value. Withheld covers credentials and endpoint-like fields. See source denotes a value outside the short list of simple literals shown here. Never use this reference as an environment file.
+The sample column uses the checked-in example and selected Compose defaults. A dash means no sample is shown. Blank means assigned an empty value. Withheld covers credentials and endpoint-like fields. See source denotes a value outside the short list of simple literals shown here. Never use this reference as an environment file.
+
+Compose passes `QDRANT_API_KEY` to Qdrant as `QDRANT__SERVICE__API_KEY`. The container unsets the latter when empty. Set `DEPENDENCY_PROVISIONER_OTEL_TRACING_ENABLED` to enable tracing for the provisioner. It defaults to `false`.
 
 - [Operator access and identity](#operator-access-and-identity) (53)
 - [Model providers and research](#model-providers-and-research) (40)

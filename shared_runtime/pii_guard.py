@@ -98,6 +98,21 @@ _HASH_SCHEME_PREFIX_RE = re.compile(r"(?i)(?:sha256|sha512|sha1|md5):$")
 _TIMESTAMP_PREFIX_RE = re.compile(
     r"""(?i)(?:timestamp|unix[_-]?ts|epoch|created[_-]?at|updated[_-]?at|expires[_-]?at|ts)\s{0,8}(?:['"]\s{0,4})?[:=]\s{0,8}(?:['"]\s{0,4})?$"""
 )
+_CODE_NUMERIC_CONSTANTS = frozenset(
+    {
+        "4294967296",  # 2**32
+        "4294967295",  # 2**32 - 1
+        "2147483647",  # 2**31 - 1
+        "2147483648",  # 2**31
+        "2654435761",  # Knuth 32-bit multiplicative hash constant
+        "2654435769",  # Golden ratio 32-bit hash constant
+    }
+)
+_PHONE_LABEL_PREFIX_RE = re.compile(
+    r"""(?i)\b(?:phone|tel|telephone|mobile|cell|fax|contact)\w{0,16}\s{0,6}[:=]\s{0,6}['"]?$"""
+)
+_MATH_OP_PREFIX_RE = re.compile(r"[/*%^+\-<>|&]\s*$")
+_MATH_OP_SUFFIX_RE = re.compile(r"^\s*[/*%^+\-<>|&]")
 
 
 def _passes_luhn(digits: str) -> bool:
@@ -135,6 +150,20 @@ def _is_unix_timestamp_false_positive(text: str, match: re.Match[str]) -> bool:
     return 1_000_000_000 <= val <= 2_999_999_999
 
 
+def _is_code_numeric_constant_false_positive(text: str, match: re.Match[str]) -> bool:
+    """Return True when a bare 10-digit PHONE_US match is a math/hash constant in code."""
+    token = match.group(0)
+    if not (token.isdigit() and len(token) == 10):
+        return False
+    prefix = text[max(0, match.start() - 32) : match.start()]
+    if _PHONE_LABEL_PREFIX_RE.search(prefix):
+        return False
+    if token in _CODE_NUMERIC_CONSTANTS:
+        return True
+    suffix = text[match.end() : match.end() + 8]
+    return bool(_MATH_OP_PREFIX_RE.search(prefix) or _MATH_OP_SUFFIX_RE.search(suffix))
+
+
 def _should_skip_match(
     pii_type: str,
     text: str,
@@ -149,7 +178,10 @@ def _should_skip_match(
         return True
     if pii_type == "CREDIT_CARD" and not _passes_luhn(match.group(0)):
         return True
-    if pii_type == "PHONE_US" and _is_unix_timestamp_false_positive(text, match):
+    if pii_type == "PHONE_US" and (
+        _is_unix_timestamp_false_positive(text, match)
+        or _is_code_numeric_constant_false_positive(text, match)
+    ):
         return True
     if pii_type == "API_KEY_B64" and (
         _is_source_file_path_match(text, match) or _is_correlation_id_context(text, match)
