@@ -6,15 +6,16 @@ Status: Draft
 Audience: Maintainers, swarm coordinators, platform owners, security reviewers, and v4.0 implementation agents
 
 - **Branch / Base Commit:** `v4/phase-1-windows-feasibility` (base `HEAD` `b0f9e7024c707b8db0310bb53e31bf04bec94fc5`, `pyproject.toml` version `3.1.1`)
-- **Work Orders Covered:** `01.1` (3-way host backend matrix — Win 11 Home x64 measured; Pro/Ent/SAC ON/16 GB untested), `01.2` (Tier 1 live native WHPX vertical slice PASSED; Tier 2 Linux `glibc` guest honestly blocked on portable VMM/kernel staging), `01.3` (unprivileged standard-user token behavior verified on Win 11 Home), `01.4` (5× Tier 1 cold-start/teardown timing & RSS delta with Defender RT ON vs `v3.1.1` baseline)
+- **Work Orders Covered:** `01.1` (3-way host backend matrix — Win 11 Home x64 measured; Pro/Ent/SAC ON/16 GB untested), `01.2` (Tier 1 live native WHPX vertical slice **PASSED**; Tier 2 live Debian 12 Bookworm `glibc 2.36` Linux guest on WHPX **PASSED**), `01.3` (unprivileged standard-user token behavior verified on Win 11 Home), `01.4` (5× Tier 1 + 5× Tier 2 cold-start/teardown timing & Defender-ON I/O vs `v3.1.1` baseline)
 - **Companion Machine-Readable Artifacts:**
   - `experiments/windows-runtime/results/host_probe_2027-01-01.json` (read-only 3-way backend & baseline probe)
-  - `experiments/windows-runtime/results/vertical_slice_2027-01-01.json` (Tier 1 live WHPX execution + Tier 2 contract & blocked status)
+  - `experiments/windows-runtime/results/vertical_slice_2027-01-01.json` (Tier 1 live WHPX + Tier 2 live Debian 12 `glibc` results)
+  - `experiments/windows-runtime/results/tier2_linux_guest_2027-01-01.json` (standalone live Tier 2 Debian 12 `glibc` WHPX results)
   - `docs/evidence/phase-01-exit.json`
   - `reports/phase-exits/phase-01.json` (local copy; `reports/` is gitignored at `.gitignore:62`)
   - Baseline comparison reference: [v311_baseline_2027-01-01.md](v311_baseline_2027-01-01.md)
-- **Safety Guarantees:** Strictly unprivileged standard-user token (`IsUserAnAdmin=false`); zero UAC prompts; zero `bcdedit` invocations; zero Windows OS, registry, or Defender modifications; zero Docker CLI, WSL, installers, downloads, or paid LLM calls; zero PII, secrets, or credential values captured (`sanitized: true`, `0` secret-pattern hits).
-- **ADR Status Note:** [ADR-0001](../adr/ADR-0001-windows-virt-backend.md) and [ADR-0002](../adr/ADR-0002-installer-privilege-broker.md) remain **`Status: Provisional`** (`D0-Provisional`). Ratification to `Accepted` (`D0-Ratified`) requires closing the untested Tier 2 Linux `glibc` guest benchmark and remaining hardware-matrix SKUs (Win 11 Pro x64, Enterprise x64, SAC ON, 16 GB host).
+- **Safety Guarantees:** Strictly unprivileged standard-user token (`IsUserAnAdmin=false`) for all Tier 1 and Tier 2 runtime probes; zero UAC prompts at VM runtime; zero `bcdedit` invocations; zero Windows OS, registry, or Defender modifications; zero Docker or WSL at VM runtime (Docker used strictly once at build time to produce the static Debian 12 Bookworm guest images in gitignored `.cache/guest/`); zero paid LLM calls; zero PII, secrets, or credential values captured (`sanitized: true`, `0` secret-pattern hits).
+- **ADR Status Note:** [ADR-0001](../adr/ADR-0001-windows-virt-backend.md) and [ADR-0002](../adr/ADR-0002-installer-privilege-broker.md) remain **`Status: Provisional`** (`D0-Provisional`). Tier 2 Linux `glibc` guest execution is now **PASSED** on Windows 11 Home x64; ratification to `Accepted` (`D0-Ratified`) awaits only the remaining external hardware-matrix SKUs (Win 11 Pro x64, Enterprise x64, SAC ON, 16 GB host).
 
 ---
 
@@ -73,7 +74,7 @@ Captured via `experiments/windows-runtime/probe_windows_virt.py` at `2027-01-01T
 
 | SKU / Condition | Status | Notes |
 | --- | --- | --- |
-| **Win 11 Home x64 (`10.0.26300`, 64 GB, VBS+HVCI ON, Defender ON, SAC OFF, non-admin)** | **PASS (WHPX)** | Live probe + Tier 1 native WHPX vertical slice passed; Tier 2 Linux guest blocked on portable VMM staging. |
+| **Win 11 Home x64 (`10.0.26300`, 64 GB, VBS+HVCI ON, Defender ON, SAC OFF, non-admin)** | **PASS (WHPX Tier 1 + Tier 2)** | Live probe, Tier 1 native WHPX vertical slice, and Tier 2 live Debian 12 Bookworm `glibc 2.36` Linux guest slice all passed. |
 | **Win 11 Pro x64** | **`untested`** | Pending hardware-matrix verification (Hyper-V WMI v2 and HCS expected available). |
 | **Win 11 Enterprise x64** | **`untested`** | Pending hardware-matrix verification including managed enterprise policy baselines & Credential Guard ON. |
 | **Win 11 x64 with Smart App Control ON** | **`untested`** | Pending signed VMM/installer execution check with `VerifiedAndReputablePolicyState=1`. |
@@ -110,19 +111,31 @@ Byte-exact `WinHvPlatformDefs.h` ctypes structures verified via `verify_struct_s
 | **Peak Working Set** | `21,442,560 B` (**`20.45 MiB`**) |
 | **Clean Teardowns** | `5 / 5` (`teardown_clean=true`, `teardown_errors=[]`) |
 
-### 3.2 Tier 2 — Linux `glibc` Dual-Guest Status (`blocked_portable_vmm_not_staged`)
+### 3.2 Tier 2 — Live Debian 12 Bookworm `glibc` Guest on WHPX (`PASS`)
 
-- **Honest status:** **`blocked_portable_vmm_not_staged`** (`fake_substitute_used=false`, `docker_used=false`, `wsl_used=false`, `host_python_substituted_for_guest=false`, `uac_invoked=false`, `installer_executed=false`).
-- **Contract validation (`passed=true`):** `linux_guest_slice.py` enforces the full Phase `01.2` / `04` prototype contract:
-  - Guest OS / libc: `debian-12-bookworm-slim` (`glibc`) for both Service VM and Job VM (`GAP-12`).
-  - Isolation: `-nic none` on Job VM, `virtio-serial` non-TCP RPC (`org.thefactory.jobrpc.v1`), `4 MiB` (`4,194,304 B`) output cap, `64 MiB` (`67,108,864 B`) tmpfs scratch, read-only input mount, disk disposal on both exit and cancel (with bounded Defender `ERROR_SHARING_VIOLATION` retry).
-  - Required kernel configs: `CONFIG_CGROUPS`, `CONFIG_TIME_NS`, `CONFIG_SECCOMP`, `CONFIG_VSOCK` (`GAP-15`).
-  - Fixture specs: `pass_python`, `fail_python`, `cancel_long_python`.
-- **Why blocked:** No portable zero-UAC `qemu-system-x86_64.exe` (`-accel whpx`) binary or SHA-256-pinned Debian 12 Bookworm `glibc` direct-boot kernel/initramfs/rootfs is staged under `experiments/windows-runtime/.cache/`. Official Windows QEMU releases at `https://qemu.weilnetz.de/w64/` are shipped as NSIS `.exe` installers with `.sha512` checksums rather than a portable `.zip` with SHA-256. Per Phase 1 safety rules, no installer/UAC was run and no fake substitute was used.
-- **Unblock steps:**
-  1. Stage a verified portable VMM (either a signed Rust WHPX microVM binary or QEMU extracted offline without running the NSIS installer) under `experiments/windows-runtime/.cache/qemu/`.
-  2. Build or fetch a SHA-256-pinned Debian 12 Bookworm `glibc` direct-boot kernel (`vmlinuz-debian12-bookworm`), `initramfs-debian12-bookworm.img`, and read-only `debian12-bookworm-slim.squashfs` with a verified `SHA256SUMS` manifest under `experiments/windows-runtime/.cache/guest/`.
-  3. Execute `pass_python`, `fail_python`, `cancel_long_python`, disk disposal, and 5× Linux guest cold-start + Defender-ON I/O benchmarks before moving `ADR-0001` / `ADR-0002` from `Provisional` to `Accepted` (`D0-Ratified`).
+Captured via `experiments/windows-runtime/linux_guest_slice.py --run-tier2` (`experiments/windows-runtime/results/tier2_linux_guest_2027-01-01.json`) using QEMU `11.2.0` (`-accel whpx`, `-machine q35`, `-cpu max`, `-nic none`, `qemu_source="program_files"`).
+
+- **Execution context:** `execution_mode="qemu_whpx_debian12_bookworm_glibc"`, `docker_used_at_runtime=false`, `wsl_used_at_runtime=false`, `host_python_substituted_for_guest=false`, `uac_invoked_at_runtime=false`, `defender_realtime_protection=true`, `sha256_verified=true`.
+- **Guest artifacts (gitignored under `experiments/windows-runtime/.cache/guest/`):**
+  - `vmlinuz-debian12-bookworm` (`6.1.0-61-cloud-amd64`, `CONFIG_CGROUPS=y`, `CONFIG_TIME_NS=y`, `CONFIG_SECCOMP=y`, `CONFIG_VSOCKETS=m`, `CONFIG_VIRTIO_VSOCKETS=m`, `CONFIG_TMPFS=y`, `CONFIG_BLK_DEV_INITRD=y`, `sha256: 165fada21134f82c70b626727f32a6edd130b00f74a338b61d527e23e7c489ff`)
+  - `initramfs-debian12-bookworm.img` (`1.3M`, static busybox + decompressed virtio/squashfs/vsock modules, `sha256: a8ff324c5f660c355f5ee6e0c45a0a92db865466be108410866ac8d05f9f502a`)
+  - `debian12-bookworm-slim.squashfs` (`26M`, `Debian GNU/Linux 12 (bookworm)`, `glibc 2.36`, Python `3.11.2`, `sha256: 6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348`)
+
+| Scenario | Expected | Measured Result | Total / Cancel (ms) | Disk Disposed | Status |
+| --- | --- | --- | --- | --- | --- |
+| **`pass_python`** | Exit `0`, `SLICE_OK`, `glibc`, `["lo"]`, RO root, `64 MiB` exec `/tmp` | `Debian GNU/Linux 12 (bookworm)`, `glibc 2.36`, Python `3.11.2`, `net_ifaces=["lo"]`, `root_ro=true`, `root_write_blocked=true`, `tmp_bytes=67108864`, `tmp_exec=true` | `2,758.746 ms` | `true` | **PASS** |
+| **`fail_python`** | Exit `42`, `SLICE_ERR` stderr | `guest_exit_code=42`, `stderr_marker_seen=true` | `1,281.958 ms` | `true` | **PASS** |
+| **`cancel_long_python`** | Canceled, latency `<= 1,000 ms` | `canceled=true`, **`cancel_latency_ms=30.655`** | `1,468.241 ms` | `true` | **PASS** |
+
+#### 5× Tier 2 Real Linux Guest Cold-Start & Defender-ON I/O Benchmark
+
+| Metric | Value |
+| --- | --- |
+| **Iterations** | `5` (`samples_ms = [1591.615, 1957.461, 2084.494, 3667.612, 2044.602]`) |
+| **Min / Median / Mean / Max** | **`1,591.615 ms`** / **`2,044.602 ms`** / `2,269.157 ms` / `3,667.612 ms` |
+| **Defender-ON Scratch Write Median** | **`0.769 ms`** |
+| **Defender-ON Scratch Dispose Median** | **`1.070 ms`** |
+| **Disk Disposal Total** | **`8 / 8` deleted**, `0` remaining |
 
 ---
 

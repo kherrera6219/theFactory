@@ -84,6 +84,7 @@ VALID_STREAMS: frozenset[int] = frozenset({
 
 OFFICIAL_QEMU_WIN64_URL = "https://qemu.weilnetz.de/w64/"
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / ".cache"
+DEFAULT_PROGRAM_FILES_QEMU = Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe")
 
 EXPECTED_CACHE_ARTIFACTS: dict[str, str] = {
     "qemu_exe": "qemu/qemu-system-x86_64.exe",
@@ -499,16 +500,28 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def resolve_qemu_binary(cache_dir: Path = DEFAULT_CACHE_DIR) -> tuple[Path | None, str | None]:
+    """Locate ``qemu-system-x86_64`` honestly without executing installers or UAC."""
+    cached_qemu = cache_dir / EXPECTED_CACHE_ARTIFACTS["qemu_exe"]
+    if cached_qemu.is_file():
+        return cached_qemu, "cache_portable"
+    qemu_on_path = shutil.which("qemu-system-x86_64")
+    if qemu_on_path:
+        return Path(qemu_on_path), "path"
+    if DEFAULT_PROGRAM_FILES_QEMU.is_file():
+        return DEFAULT_PROGRAM_FILES_QEMU, "program_files"
+    return None, None
+
+
 def detect_local_tier2_assets(cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, Any]:
-    """Read-only check for locally staged portable QEMU and pinned guest images."""
+    """Read-only check for locally staged QEMU and pinned guest images."""
     found: dict[str, bool] = {}
     missing: list[str] = []
 
-    qemu_on_path = shutil.which("qemu-system-x86_64") is not None
-    cached_qemu = (cache_dir / EXPECTED_CACHE_ARTIFACTS["qemu_exe"]).is_file()
-    found["qemu_whpx_binary"] = qemu_on_path or cached_qemu
+    qemu_path, qemu_source = resolve_qemu_binary(cache_dir)
+    found["qemu_whpx_binary"] = qemu_path is not None
     if not found["qemu_whpx_binary"]:
-        missing.append("qemu-system-x86_64.exe (portable, no installer)")
+        missing.append("qemu-system-x86_64.exe (portable, PATH, or Program Files)")
 
     for key in ("kernel", "initramfs", "rootfs", "sha256_manifest"):
         rel = EXPECTED_CACHE_ARTIFACTS[key]
@@ -518,6 +531,7 @@ def detect_local_tier2_assets(cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, 
             missing.append(rel)
 
     sha256_verified = False
+    sha256_map: dict[str, str] = {}
     if found["sha256_manifest"] and found["kernel"] and found["initramfs"] and found["rootfs"]:
         manifest_path = cache_dir / EXPECTED_CACHE_ARTIFACTS["sha256_manifest"]
         expected_map: dict[str, str] = {}
@@ -529,19 +543,509 @@ def detect_local_tier2_assets(cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, 
         for key in ("kernel", "initramfs", "rootfs"):
             name = Path(EXPECTED_CACHE_ARTIFACTS[key]).name
             target = cache_dir / EXPECTED_CACHE_ARTIFACTS[key]
-            checks.append(
-                name in expected_map and _sha256_file(target) == expected_map[name]
-            )
+            actual = _sha256_file(target)
+            sha256_map[name] = actual
+            checks.append(name in expected_map and actual == expected_map[name])
         sha256_verified = all(checks)
 
     return {
         "cache_dir_relative": "experiments/windows-runtime/.cache",
-        "qemu_on_path": qemu_on_path,
+        "qemu_on_path": qemu_source == "path",
+        "qemu_source": qemu_source,
         "found": found,
         "missing": missing,
         "sha256_verified": sha256_verified,
+        "sha256_digests": sha256_map,
         "all_ready": found["qemu_whpx_binary"] and not missing and sha256_verified,
     }
+
+
+def _pack_job_disk(script_source: str, disk_path: Path) -> Path:
+    """Write a raw read-only job disk: 10-digit ASCII length + '\\n' + UTF-8 script."""
+    encoded = script_source.encode("utf-8")
+    header = f"{len(encoded):010d}\n".encode("ascii")
+    payload = header + encoded
+    # Pad to 512-byte sector boundary (minimum 64 KiB for virtio-blk compatibility)
+    target_size = max(65536, ((len(payload) + 511) // 512) * 512)
+    disk_path.write_bytes(payload + b"\x00" * (target_size - len(payload)))
+    return disk_path
+
+
+def _parse_guest_exit_code(stdout_text: str) -> int | None:
+    """Extract the ``__TF_GUEST_EXIT__=<code>`` sentinel from serial stdout."""
+    for line in reversed(stdout_text.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("__TF_GUEST_EXIT__="):
+            token = stripped.split("=", 1)[1].strip()
+            try:
+                return int(token)
+            except ValueError:
+                return None
+    return None
+
+
+def _build_live_qemu_args(
+    qemu_bin: Path,
+    *,
+    kernel_path: Path,
+    initramfs_path: Path,
+    rootfs_path: Path,
+    job_disk_path: Path,
+    cpu_model: str = "max",
+    memory_mb: int = 512,
+) -> list[str]:
+    """Build hardened live QEMU ``-accel whpx`` invocation with zero NICs."""
+    return [
+        str(qemu_bin),
+        "-accel",
+        "whpx",
+        "-machine",
+        "q35",
+        "-cpu",
+        cpu_model,
+        "-m",
+        str(memory_mb),
+        "-smp",
+        "1",
+        "-nographic",
+        "-no-reboot",
+        "-nic",
+        "none",
+        "-kernel",
+        str(kernel_path),
+        "-initrd",
+        str(initramfs_path),
+        "-append",
+        "console=ttyS0 panic=-1 quiet",
+        "-drive",
+        f"file={rootfs_path},if=virtio,format=raw,readonly=on",
+        "-drive",
+        f"file={job_disk_path},if=virtio,format=raw,readonly=on",
+        "-serial",
+        "stdio",
+        "-monitor",
+        "none",
+    ]
+
+
+def _wait_for_guest_process(
+    proc: Any,
+    *,
+    marker_event: Any,
+    has_marker: bool,
+    timeout_s: float,
+) -> tuple[bool, bool, float | None]:
+    """Wait for a guest QEMU process or cancel it promptly when its marker fires."""
+    import subprocess
+
+    if has_marker:
+        if marker_event.wait(timeout=timeout_s):
+            c0 = time.perf_counter()
+            proc.terminate()
+            proc.wait(timeout=5.0)
+            return True, False, round((time.perf_counter() - c0) * 1000.0, 3)
+        proc.kill()
+        proc.wait(timeout=5.0)
+        return False, True, None
+
+    try:
+        proc.wait(timeout=timeout_s)
+        return False, False, None
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5.0)
+        return False, True, None
+
+
+def _run_single_guest_job(
+    qemu_bin: Path,
+    *,
+    cache_dir: Path,
+    scratch_root: Path,
+    tracker: DisposableDiskTracker,
+    job_id: str,
+    script_source: str,
+    cpu_model: str = "max",
+    timeout_s: float = 30.0,
+    cancel_on_marker: str | None = None,
+) -> dict[str, Any]:
+    """Boot a disposable Debian 12 WHPX guest, execute one job, and dispose its disk."""
+    import subprocess
+    import threading
+
+    guest_dir = cache_dir / "guest"
+    kernel_path = guest_dir / Path(EXPECTED_CACHE_ARTIFACTS["kernel"]).name
+    initramfs_path = guest_dir / Path(EXPECTED_CACHE_ARTIFACTS["initramfs"]).name
+    rootfs_path = guest_dir / Path(EXPECTED_CACHE_ARTIFACTS["rootfs"]).name
+
+    disk_path = scratch_root / f"job-{job_id}.raw"
+    io_write_t0 = time.perf_counter()
+    _pack_job_disk(script_source, disk_path)
+    io_write_ms = round((time.perf_counter() - io_write_t0) * 1000.0, 3)
+    tracker.register(disk_path)
+
+    cmd = _build_live_qemu_args(
+        qemu_bin,
+        kernel_path=kernel_path,
+        initramfs_path=initramfs_path,
+        rootfs_path=rootfs_path,
+        job_disk_path=disk_path,
+        cpu_model=cpu_model,
+    )
+
+    chunks: list[bytes] = []
+    marker_event = threading.Event()
+    marker_bytes = cancel_on_marker.encode("utf-8") if cancel_on_marker else None
+    t0 = time.perf_counter()
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    def _reader(stream: Any, collect: bool) -> None:
+        if stream is None:
+            return
+        total = 0
+        tail = b""
+        read_fn = getattr(stream, "read1", stream.read)
+        while True:
+            data = read_fn(4096)
+            if not data:
+                break
+            if collect and total < MAX_SANDBOX_OUTPUT_BYTES:
+                chunks.append(data[: MAX_SANDBOX_OUTPUT_BYTES - total])
+                total += len(data)
+            if marker_bytes:
+                window = tail + data
+                if marker_bytes in window:
+                    marker_event.set()
+                tail = window[-(len(marker_bytes) - 1) :] if len(marker_bytes) > 1 else b""
+
+    out_thread = threading.Thread(target=_reader, args=(proc.stdout, True), daemon=True)
+    err_thread = threading.Thread(target=_reader, args=(proc.stderr, True), daemon=True)
+    out_thread.start()
+    err_thread.start()
+
+    try:
+        canceled, timed_out, cancel_latency_ms = _wait_for_guest_process(
+            proc,
+            marker_event=marker_event,
+            has_marker=marker_bytes is not None,
+            timeout_s=timeout_s,
+        )
+    finally:
+        out_thread.join(timeout=2.0)
+        err_thread.join(timeout=2.0)
+
+    total_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    raw_output, truncated = truncate_pipe_output(b"".join(chunks))
+    text = raw_output.decode("utf-8", errors="replace")
+    guest_exit_code = _parse_guest_exit_code(text)
+
+    io_disp_t0 = time.perf_counter()
+    disposal = tracker.dispose(
+        disk_path,
+        outcome="cancel" if canceled else ("pass" if guest_exit_code == 0 else "fail"),
+    )
+    io_dispose_ms = round((time.perf_counter() - io_disp_t0) * 1000.0, 3)
+
+    return {
+        "job_id": job_id,
+        "cpu_model": cpu_model,
+        "qemu_returncode": proc.returncode,
+        "guest_exit_code": guest_exit_code,
+        "canceled": canceled,
+        "cancel_latency_ms": cancel_latency_ms,
+        "timed_out": timed_out,
+        "truncated": truncated,
+        "total_ms": total_ms,
+        "scratch_write_ms": io_write_ms,
+        "scratch_dispose_ms": io_dispose_ms,
+        "disposal": disposal,
+        "stdout": text,
+    }
+
+
+def _query_defender_rtp() -> bool | None:
+    """Read-only check for Microsoft Defender Real-Time Protection state."""
+    import subprocess
+
+    try:
+        res = subprocess.run(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                "(Get-MpComputerStatus).RealTimeProtectionEnabled",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode == 0:
+            val = res.stdout.strip().lower()
+            if val == "true":
+                return True
+            if val == "false":
+                return False
+    except OSError:
+        return None
+    return None
+
+
+def run_tier2_whpx_slice(
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+    *,
+    iterations: int = 5,
+    cpu_candidates: tuple[str, ...] = ("max", "qemu64"),
+) -> dict[str, Any]:
+    """Execute the live Tier 2 Debian 12 Bookworm glibc vertical slice on WHPX."""
+    import json
+    import statistics
+    import tempfile
+
+    contract = DualGuestSliceContract(benchmark_iterations=max(5, iterations))
+    contract.validate()
+    assets = detect_local_tier2_assets(cache_dir)
+    if not assets["all_ready"]:
+        return evaluate_tier2_status(cache_dir)
+
+    qemu_bin, qemu_source = resolve_qemu_binary(cache_dir)
+    assert qemu_bin is not None
+
+    defender_rtp = _query_defender_rtp()
+    probe_script = (
+        "import json, os, platform\n"
+        "os_rel = ''\n"
+        "with open('/etc/os-release', 'r', encoding='utf-8') as f:\n"
+        "    os_rel = f.read()\n"
+        "mounts = []\n"
+        "with open('/proc/mounts', 'r', encoding='utf-8') as f:\n"
+        "    mounts = f.read().splitlines()\n"
+        "net_ifaces = sorted(os.listdir('/sys/class/net')) if os.path.isdir('/sys/class/net') else []\n"
+        "tmp_stat = os.statvfs('/tmp')\n"
+        "tmp_bytes = tmp_stat.f_blocks * tmp_stat.f_frsize\n"
+        "ro_root = any(m.split()[1] == '/' and 'ro' in m.split()[3].split(',') for m in mounts if len(m.split()) >= 4)\n"
+        "tmp_exec = any(m.split()[1] == '/tmp' and 'noexec' not in m.split()[3].split(',') for m in mounts if len(m.split()) >= 4)\n"
+        "tmp_write_ok = False\n"
+        "try:\n"
+        "    with open('/tmp/_tf_exec_probe.sh', 'w', encoding='utf-8') as f:\n"
+        "        f.write('#!/bin/sh\\necho EXEC_OK\\n')\n"
+        "    os.chmod('/tmp/_tf_exec_probe.sh', 0o755)\n"
+        "    tmp_write_ok = True\n"
+        "except OSError:\n"
+        "    tmp_write_ok = False\n"
+        "root_write_blocked = False\n"
+        "try:\n"
+        "    with open('/_tf_ro_test', 'w', encoding='utf-8') as f:\n"
+        "        f.write('nope')\n"
+        "except OSError:\n"
+        "    root_write_blocked = True\n"
+        "info = {\n"
+        "    'kernel': platform.release(),\n"
+        "    'libc': list(platform.libc_ver()),\n"
+        "    'python': platform.python_version(),\n"
+        "    'pretty_name': next((l.split('=',1)[1].strip('\"') for l in os_rel.splitlines() if l.startswith('PRETTY_NAME=')), ''),\n"
+        "    'net_ifaces': net_ifaces,\n"
+        "    'root_ro': ro_root,\n"
+        "    'root_write_blocked': root_write_blocked,\n"
+        "    'tmp_bytes': tmp_bytes,\n"
+        "    'tmp_exec': tmp_exec,\n"
+        "    'tmp_write_ok': tmp_write_ok,\n"
+        "}\n"
+        "print('SLICE_OK')\n"
+        "print('__TF_PROBE_JSON__=' + json.dumps(info, sort_keys=True))\n"
+    )
+
+    kernel_cfg_path = cache_dir / "guest" / "kernel-config-verified.json"
+    kernel_config = (
+        json.loads(kernel_cfg_path.read_text(encoding="utf-8"))
+        if kernel_cfg_path.is_file()
+        else None
+    )
+
+    with tempfile.TemporaryDirectory(prefix="tf-tier2-whpx-") as tmpdir:
+        scratch_root = Path(tmpdir)
+        tracker = DisposableDiskTracker(scratch_root)
+
+        chosen_cpu = cpu_candidates[0]
+        pass_res: dict[str, Any] = {}
+        for candidate in cpu_candidates:
+            pass_res = _run_single_guest_job(
+                qemu_bin,
+                cache_dir=cache_dir,
+                scratch_root=scratch_root,
+                tracker=tracker,
+                job_id=f"pass-{candidate}",
+                script_source=probe_script,
+                cpu_model=candidate,
+                timeout_s=45.0,
+            )
+            if pass_res["guest_exit_code"] == 0 and "SLICE_OK" in pass_res["stdout"]:
+                chosen_cpu = candidate
+                break
+
+        guest_probe: dict[str, Any] = {}
+        for line in pass_res.get("stdout", "").splitlines():
+            if line.strip().startswith("__TF_PROBE_JSON__="):
+                guest_probe = json.loads(line.strip().split("=", 1)[1])
+
+        fail_res = _run_single_guest_job(
+            qemu_bin,
+            cache_dir=cache_dir,
+            scratch_root=scratch_root,
+            tracker=tracker,
+            job_id="fail",
+            script_source="import sys; print('SLICE_ERR', file=sys.stderr); sys.exit(42)\n",
+            cpu_model=chosen_cpu,
+            timeout_s=45.0,
+        )
+
+        cancel_res = _run_single_guest_job(
+            qemu_bin,
+            cache_dir=cache_dir,
+            scratch_root=scratch_root,
+            tracker=tracker,
+            job_id="cancel",
+            script_source="import time\nprint('__TF_LOOP_READY__', flush=True)\nwhile True:\n    time.sleep(0.1)\n",
+            cpu_model=chosen_cpu,
+            timeout_s=45.0,
+            cancel_on_marker="__TF_LOOP_READY__",
+        )
+
+        cold_runs: list[dict[str, Any]] = []
+        for idx in range(contract.benchmark_iterations):
+            run = _run_single_guest_job(
+                qemu_bin,
+                cache_dir=cache_dir,
+                scratch_root=scratch_root,
+                tracker=tracker,
+                job_id=f"bench-{idx + 1}",
+                script_source="print('BENCH_OK')\n",
+                cpu_model=chosen_cpu,
+                timeout_s=45.0,
+            )
+            cold_runs.append({
+                "iteration": idx + 1,
+                "total_ms": run["total_ms"],
+                "guest_exit_code": run["guest_exit_code"],
+                "ok": run["guest_exit_code"] == 0 and "BENCH_OK" in run["stdout"],
+                "scratch_write_ms": run["scratch_write_ms"],
+                "scratch_dispose_ms": run["scratch_dispose_ms"],
+                "disk_deleted": run["disposal"]["deleted"],
+            })
+
+    samples = [r["total_ms"] for r in cold_runs]
+    write_samples = [r["scratch_write_ms"] for r in cold_runs]
+    disp_samples = [r["scratch_dispose_ms"] for r in cold_runs]
+
+    pass_ok = (
+        pass_res.get("guest_exit_code") == 0
+        and "SLICE_OK" in pass_res.get("stdout", "")
+        and guest_probe.get("net_ifaces") == ["lo"]
+        and guest_probe.get("root_write_blocked") is True
+        and guest_probe.get("tmp_exec") is True
+        and (guest_probe.get("libc") or [""])[0] == "glibc"
+    )
+    fail_ok = (
+        fail_res.get("guest_exit_code") == 42
+        and "SLICE_ERR" in fail_res.get("stdout", "")
+    )
+    cancel_ok = (
+        cancel_res.get("canceled") is True
+        and (cancel_res.get("cancel_latency_ms") or 9999.0) < 1000.0
+        and cancel_res.get("disposal", {}).get("deleted") is True
+    )
+    bench_ok = all(r["ok"] and r["disk_deleted"] for r in cold_runs)
+    overall_pass = pass_ok and fail_ok and cancel_ok and bench_ok and tracker.active_count == 0
+
+    return {
+        "schema_version": "1.0.0",
+        "tier2_status": "PASS" if overall_pass else "FAIL",
+        "execution_mode": "qemu_whpx_debian12_bookworm_glibc",
+        "qemu_source": qemu_source,
+        "cpu_model": chosen_cpu,
+        "docker_used_at_runtime": False,
+        "wsl_used_at_runtime": False,
+        "host_python_substituted_for_guest": False,
+        "uac_invoked_at_runtime": False,
+        "defender_realtime_protection": defender_rtp,
+        "sha256_verified": assets["sha256_verified"],
+        "sha256_digests": assets["sha256_digests"],
+        "kernel_config": kernel_config,
+        "fixtures": {
+            "pass_python": {
+                "passed": pass_ok,
+                "guest_exit_code": pass_res.get("guest_exit_code"),
+                "total_ms": pass_res.get("total_ms"),
+                "guest_probe": guest_probe,
+                "disk_disposed": pass_res.get("disposal", {}).get("deleted"),
+            },
+            "fail_python": {
+                "passed": fail_ok,
+                "guest_exit_code": fail_res.get("guest_exit_code"),
+                "stderr_marker_seen": "SLICE_ERR" in fail_res.get("stdout", ""),
+                "total_ms": fail_res.get("total_ms"),
+                "disk_disposed": fail_res.get("disposal", {}).get("deleted"),
+            },
+            "cancel_long_python": {
+                "passed": cancel_ok,
+                "canceled": cancel_res.get("canceled"),
+                "cancel_latency_ms": cancel_res.get("cancel_latency_ms"),
+                "cancel_threshold_ms": 1000.0,
+                "total_ms": cancel_res.get("total_ms"),
+                "disk_disposed": cancel_res.get("disposal", {}).get("deleted"),
+            },
+        },
+        "cold_start_benchmark": {
+            "iterations": len(cold_runs),
+            "all_passed": bench_ok,
+            "samples_ms": samples,
+            "min_ms": min(samples),
+            "median_ms": round(statistics.median(samples), 3),
+            "mean_ms": round(statistics.mean(samples), 3),
+            "max_ms": max(samples),
+            "defender_on_scratch_write_median_ms": round(statistics.median(write_samples), 3),
+            "defender_on_scratch_dispose_median_ms": round(statistics.median(disp_samples), 3),
+            "runs": cold_runs,
+        },
+        "disk_disposal": {
+            "active_remaining": tracker.active_count,
+            "total_disposed": len(tracker.history),
+            "all_deleted": all(r["deleted"] and not r["exists_after"] for r in tracker.history),
+        },
+    }
+
+
+def _cli_main() -> int:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Tier 2 WHPX Debian 12 glibc vertical slice.")
+    parser.add_argument("--run-tier2", action="store_true", help="Execute live Tier 2 slice.")
+    parser.add_argument("--output", type=Path, default=None, help="Optional JSON output path.")
+    parser.add_argument("--iterations", type=int, default=5, help="Cold-start benchmark runs.")
+    args = parser.parse_args()
+
+    result = (
+        run_tier2_whpx_slice(iterations=args.iterations)
+        if args.run_tier2
+        else evaluate_tier2_status()
+    )
+    rendered = json.dumps(result, indent=2) + "\n"
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
+    print(rendered)
+    return 0 if result.get("tier2_status") in {"PASS", "ready_to_run"} else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())
 
 
 def evaluate_tier2_status(cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, Any]:

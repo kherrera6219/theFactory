@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2027.01.01.5
+Document version: 2027.01.01.6
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.5** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -440,7 +440,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-22-048 | [theFactory — Deep Code Review (Pass 3)](reviews/theFactory_Deep_Code_Review_2026-08-18.md) | 1.0.0 | In Review | QA |
 | TF-22-049 | [theFactory   Application audit and engineering review](theFactory_Audit_2026-12-12.md) | 1.0.0 | In Review | QA |
 | TF-22-050 | [v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)](evidence/v311_baseline_2027-01-01.md) | 1.0.1 | Draft | Engineering |
-| TF-22-051 | [Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)](evidence/phase01_windows_feasibility_2027-01-01.md) | 1.0.0 | Draft | Engineering |
+| TF-22-051 | [Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)](evidence/phase01_windows_feasibility_2027-01-01.md) | 1.0.1 | Draft | Engineering |
 
 ## Section 23
 
@@ -477,7 +477,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.7 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.8 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.4.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 

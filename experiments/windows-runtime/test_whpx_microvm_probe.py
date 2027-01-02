@@ -190,7 +190,10 @@ def test_disposable_disk_tracker_guarantees_disposal_and_retry(tmp_path: Path) -
 
 
 def test_tier2_status_honestly_blocked_when_assets_missing(tmp_path: Path) -> None:
-    with patch.object(lgs.shutil, "which", return_value=None):
+    with (
+        patch.object(lgs.shutil, "which", return_value=None),
+        patch.object(lgs, "DEFAULT_PROGRAM_FILES_QEMU", tmp_path / "missing-qemu.exe"),
+    ):
         status = lgs.evaluate_tier2_status(cache_dir=tmp_path / "empty-cache")
     assert status["tier2_status"] == "blocked_portable_vmm_not_staged"
     assert status["fake_substitute_used"] is False
@@ -201,3 +204,47 @@ def test_tier2_status_honestly_blocked_when_assets_missing(tmp_path: Path) -> No
     assert status["installer_executed"] is False
     assert status["contract_validation"]["passed"] is True
     assert status["blocked_reason"]
+
+
+def test_tier2_pack_job_disk_and_parse_exit_code(tmp_path: Path) -> None:
+    disk = tmp_path / "job.raw"
+    lgs._pack_job_disk("print('HI')\n", disk)
+    raw = disk.read_bytes()
+    assert len(raw) >= 65536
+    assert len(raw) % 512 == 0
+    assert raw.startswith(b"0000000012\nprint('HI')\n")
+    assert lgs._parse_guest_exit_code("hello\n__TF_GUEST_EXIT__=42\n") == 42
+    assert lgs._parse_guest_exit_code("hello\n__TF_GUEST_EXIT__=0\n") == 0
+    assert lgs._parse_guest_exit_code("no footer here") is None
+
+
+def test_tier2_live_qemu_args_enforce_whpx_and_zero_nic(tmp_path: Path) -> None:
+    args = lgs._build_live_qemu_args(
+        tmp_path / "qemu-system-x86_64.exe",
+        kernel_path=tmp_path / "vmlinuz",
+        initramfs_path=tmp_path / "initrd.img",
+        rootfs_path=tmp_path / "rootfs.squashfs",
+        job_disk_path=tmp_path / "job.raw",
+        cpu_model="max",
+    )
+    assert "-accel" in args and args[args.index("-accel") + 1] == "whpx"
+    assert "-nic" in args and args[args.index("-nic") + 1] == "none"
+    assert "-no-reboot" in args
+    assert "readonly=on" in " ".join(args)
+
+
+@pytest.mark.skipif(
+    not lgs.detect_local_tier2_assets()["all_ready"],
+    reason="Local QEMU + pinned Debian 12 guest assets not staged in .cache/",
+)
+def test_tier2_live_debian12_whpx_slice() -> None:
+    result = lgs.run_tier2_whpx_slice(iterations=5)
+    assert result["tier2_status"] == "PASS", result
+    assert result["docker_used_at_runtime"] is False
+    assert result["wsl_used_at_runtime"] is False
+    assert result["fixtures"]["pass_python"]["guest_probe"]["libc"][0] == "glibc"
+    assert result["fixtures"]["pass_python"]["guest_probe"]["net_ifaces"] == ["lo"]
+    assert result["fixtures"]["fail_python"]["guest_exit_code"] == 42
+    assert result["fixtures"]["cancel_long_python"]["canceled"] is True
+    assert result["fixtures"]["cancel_long_python"]["cancel_latency_ms"] < 1000.0
+    assert result["disk_disposal"]["active_remaining"] == 0
