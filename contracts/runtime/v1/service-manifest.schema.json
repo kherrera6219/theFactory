@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thefactory.local/contracts/runtime/v1/service-manifest.schema.json",
+  "title": "theFactory Trusted VM Service Manifest v1",
+  "description": "Canonical manifest contract for supervised s6-overlay services inside the Trusted VM (03.1, GAP-20, GAP-23, AUD-18). Rejects unknown fields to fail closed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "pid1_supervisor",
+    "kernel_and_pid1_overhead_mb",
+    "headroom_buffer_mb",
+    "vm_memory_cap_mb",
+    "hard_max_vm_memory_mb",
+    "hermetic_build",
+    "retired_or_host_services",
+    "services"
+  ],
+  "properties": {
+    "profile": {
+      "type": "string",
+      "description": "Deployment topology profile.",
+      "enum": ["company-lite", "full-6db"]
+    },
+    "pid1_supervisor": {
+      "type": "string",
+      "description": "In-VM PID 1 supervisor.",
+      "const": "s6-overlay"
+    },
+    "kernel_and_pid1_overhead_mb": {
+      "type": "integer",
+      "description": "Reserved memory budget (MiB) for guest kernel and s6-overlay PID 1.",
+      "minimum": 0
+    },
+    "headroom_buffer_mb": {
+      "type": "integer",
+      "description": "Reserved safety headroom buffer (MiB).",
+      "minimum": 0
+    },
+    "vm_memory_cap_mb": {
+      "type": "integer",
+      "description": "Configured Trusted VM memory cap (MiB).",
+      "minimum": 1
+    },
+    "hard_max_vm_memory_mb": {
+      "type": "integer",
+      "description": "Hard ceiling for Trusted VM memory cap (MiB).",
+      "minimum": 1
+    },
+    "hermetic_build": {
+      "$ref": "#/$defs/HermeticBuild"
+    },
+    "retired_or_host_services": {
+      "type": "array",
+      "description": "Retired services or host-side processes excluded from the Trusted VM memory budget.",
+      "items": {
+        "$ref": "#/$defs/RetiredOrHostService"
+      }
+    },
+    "services": {
+      "type": "array",
+      "description": "Supervised resident services managed by s6-overlay inside the Trusted VM.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ServiceEntry"
+      }
+    }
+  },
+  "$defs": {
+    "Sha256Hex": {
+      "type": "string",
+      "description": "Lowercase hexadecimal SHA-256 digest.",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ServiceTier": {
+      "type": "string",
+      "description": "Logical tier of the supervised service.",
+      "enum": ["data", "control", "api", "worker", "observability", "audit"]
+    },
+    "HermeticBuild": {
+      "type": "object",
+      "description": "AUD-18 hermetic double-build verification metadata.",
+      "additionalProperties": false,
+      "required": [
+        "source_date_epoch",
+        "normalized_uid_gid",
+        "fixed_fs_uuid",
+        "double_build_sha256_verified",
+        "build_a_sha256",
+        "build_b_sha256"
+      ],
+      "properties": {
+        "source_date_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "normalized_uid_gid": {
+          "type": "string",
+          "pattern": "^[0-9]+:[0-9]+$"
+        },
+        "fixed_fs_uuid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "double_build_sha256_verified": {
+          "type": "boolean"
+        },
+        "build_a_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "build_b_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        }
+      }
+    },
+    "RetiredOrHostService": {
+      "type": "object",
+      "description": "Service retired from the VM or running on the host with zero VM memory footprint.",
+      "additionalProperties": false,
+      "required": ["name", "disposition", "memory_mb", "reason"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "disposition": {
+          "type": "string",
+          "enum": ["retired", "host"]
+        },
+        "memory_mb": {
+          "type": "integer",
+          "const": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "HealthCheck": {
+      "type": "object",
+      "description": "Loopback health-check specification for a supervised service.",
+      "additionalProperties": false,
+      "required": ["type", "target", "interval_ms", "timeout_ms", "retries"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["tcp", "http", "exec"]
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "interval_ms": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 50
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "CgroupLimits": {
+      "type": "object",
+      "description": "Hard cgroup v2 memory cap with swap disabled.",
+      "additionalProperties": false,
+      "required": ["memory_max_mb", "memory_swap_max_bytes"],
+      "properties": {
+        "memory_max_mb": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_swap_max_bytes": {
+          "type": "integer",
+          "const": 0
+        }
+      }
+    },
+    "RestartPolicy": {
+      "type": "object",
+      "description": "Supervised crash-restart budget and backoff configuration.",
+      "additionalProperties": false,
+      "required": ["max_restarts", "window_seconds", "backoff_ms"],
+      "properties": {
+        "max_restarts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "backoff_ms": {
+          "type": "integer",
+          "minimum": 100
+        }
+      }
+    },
+    "ServiceEntry": {
+      "type": "object",
+      "description": "Specification for a single supervised resident service inside the Trusted VM.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tier",
+        "executable",
+        "args",
+        "version",
+        "digest_sha256",
+        "user",
+        "group",
+        "working_dir",
+        "data_dir",
+        "depends_on",
+        "health_check",
+        "cgroup",
+        "restart_policy",
+        "shutdown_phase",
+        "shutdown_deadline_ms",
+        "loopback_only",
+        "enabled",
+        "migration_owner",
+        "scheduler_owner",
+        "env_allowlist"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "tier": {
+          "$ref": "#/$defs/ServiceTier"
+        },
+        "executable": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "health_check": {
+          "$ref": "#/$defs/HealthCheck"
+        },
+        "cgroup": {
+          "$ref": "#/$defs/CgroupLimits"
+        },
+        "restart_policy": {
+          "$ref": "#/$defs/RestartPolicy"
+        },
+        "shutdown_phase": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "shutdown_deadline_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 12000
+        },
+        "loopback_only": {
+          "type": "boolean",
+          "const": true
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "migration_owner": {
+          "type": "boolean"
+        },
+        "scheduler_owner": {
+          "type": "boolean"
+        },
+        "env_allowlist": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

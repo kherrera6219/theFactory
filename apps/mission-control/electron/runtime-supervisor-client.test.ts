@@ -1,8 +1,23 @@
 // @vitest-environment node
+import { execFile } from "node:child_process";
+import { EventEmitter } from "node:events";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const mockExecFile = vi.fn(actual.execFile);
+  return {
+    ...actual,
+    execFile: mockExecFile,
+    default: {
+      ...actual,
+      execFile: mockExecFile,
+    },
+  };
+});
 
 vi.mock("electron", () => ({
   app: {
@@ -37,6 +52,7 @@ import {
   defaultSupervisorPipeName,
   encodeRuntimeFrame,
   isRustSupervisorEnabled,
+  runSupervisorProbeOnce,
   RuntimeSupervisorError,
   sendSupervisorRequest,
   validateResponseVersion,
@@ -73,9 +89,9 @@ function sampleResponse(overrides: Partial<RuntimeResponse> = {}): RuntimeRespon
       arch: "x86_64",
       is_admin: false,
       whpx_available: true,
-      hcs_status: "ready",
-      hyperv_wmi_status: "ready",
-      recommended_backend: "embedded-wsl2",
+      hcs_status: "available",
+      hyperv_wmi_status: "skipped_native_whpx",
+      recommended_backend: "whpx",
       free_ram_mb: 16384,
       free_disk_gb: 120,
       port_conflicts: [],
@@ -188,6 +204,21 @@ describe("runtime IPC framing", () => {
       RuntimeSupervisorError,
     );
   });
+
+  it("rejects invalid UTF-8 sequences fatally (0xff 0xfe)", () => {
+    const badUtf8 = Buffer.from([0xff, 0xfe, 0x7b, 0x7d]);
+    const frame = Buffer.allocUnsafe(4 + badUtf8.byteLength);
+    frame.writeUInt32BE(badUtf8.byteLength, 0);
+    badUtf8.copy(frame, 4);
+
+    try {
+      decodeRuntimeFrame(frame);
+      expect.unreachable("decodeRuntimeFrame should reject invalid UTF-8");
+    } catch (error) {
+      expect(error).toBeInstanceOf(RuntimeSupervisorError);
+      expect((error as RuntimeSupervisorError).code).toBe("INVALID_FRAME");
+    }
+  });
 });
 
 describe("validateResponseVersion", () => {
@@ -203,6 +234,12 @@ describe("validateResponseVersion", () => {
       { protocol_major: 0 },
       { protocol_major: 2 },
       { protocol_major: "1" },
+      { ...valid, status: undefined },
+      { ...valid, state: undefined },
+      { ...valid, error_code: undefined },
+      { ...valid, retryable: "false" },
+      { ...valid, diagnostics: "not-an-array" },
+      { ...valid, fencing_epoch: -1 },
     ]) {
       expect(() => validateResponseVersion(bad)).toThrow(RuntimeSupervisorError);
     }
@@ -212,6 +249,25 @@ describe("validateResponseVersion", () => {
       expect.unreachable("should reject major 2");
     } catch (error) {
       expect((error as RuntimeSupervisorError).code).toBe("UNSUPPORTED_PROTOCOL_VERSION");
+    }
+
+    try {
+      validateResponseVersion(
+        { ...valid, status: undefined },
+      );
+      expect.unreachable("should reject missing status");
+    } catch (error) {
+      expect((error as RuntimeSupervisorError).code).toBe("INVALID_RESPONSE");
+    }
+
+    try {
+      validateResponseVersion(valid, {
+        request_id: "different-req",
+        installation_id: valid.installation_id,
+      });
+      expect.unreachable("should reject request_id mismatch");
+    } catch (error) {
+      expect((error as RuntimeSupervisorError).code).toBe("INVALID_RESPONSE");
     }
   });
 });
@@ -275,6 +331,214 @@ describe("sendSupervisorRequest", () => {
     expect(resp).toEqual(expected);
   });
 
+  it("handles coalesced progress+ok frames and split-chunk progress+ok frames", async () => {
+    const progressFrame = sampleResponse({
+      request_id: "req-prog-1",
+      status: "progress",
+      state: "probing",
+      progress: { step: "whpx", fraction: 0.5, detail: "Checking WHPX" },
+    });
+    const okFrame = sampleResponse({
+      request_id: "req-prog-1",
+      status: "ok",
+      state: "stopped",
+    });
+    const combined = Buffer.concat([encodeRuntimeFrame(progressFrame), encodeRuntimeFrame(okFrame)]);
+
+    // Case 1: coalesced single write.
+    const coalescedPipe = testPipeName("coalesced");
+    const coalescedServer = net.createServer((conn) => {
+      conn.once("data", () => {
+        conn.write(combined);
+      });
+    });
+    trackServer(coalescedServer);
+    await new Promise<void>((resolve) => coalescedServer.listen(coalescedPipe, resolve));
+
+    const coalescedProgress: RuntimeResponse[] = [];
+    const coalescedResp = await sendSupervisorRequest(
+      coalescedPipe,
+      sampleRequest({ request_id: "req-prog-1" }),
+      2000,
+      { onProgress: (p) => coalescedProgress.push(p) },
+    );
+    expect(coalescedProgress).toEqual([progressFrame]);
+    expect(coalescedResp).toEqual(okFrame);
+
+    // Case 2: split across header bytes and mid-body bytes.
+    const splitPipe = testPipeName("split-multi");
+    const splitServer = net.createServer((conn) => {
+      conn.once("data", () => {
+        const cuts = [0, 2, 4, 15, encodeRuntimeFrame(progressFrame).byteLength + 1, combined.byteLength];
+        for (let i = 0; i < cuts.length - 1; i += 1) {
+          const part = combined.subarray(cuts[i], cuts[i + 1]);
+          setTimeout(() => {
+            if (!conn.destroyed) conn.write(part);
+          }, i * 5);
+        }
+      });
+    });
+    trackServer(splitServer);
+    await new Promise<void>((resolve) => splitServer.listen(splitPipe, resolve));
+
+    const splitProgress: RuntimeResponse[] = [];
+    const splitResp = await sendSupervisorRequest(
+      splitPipe,
+      sampleRequest({ request_id: "req-prog-1" }),
+      2000,
+      { onProgress: (p) => splitProgress.push(p) },
+    );
+    expect(splitProgress).toEqual([progressFrame]);
+    expect(splitResp).toEqual(okFrame);
+  });
+
+  it("handles split headers and split multi-byte UTF-8 sequences cleanly", async () => {
+    const expected = sampleResponse({
+      request_id: "req-utf8",
+      diagnostics: ["café résumé — naïve 🚀"],
+    });
+    const frame = encodeRuntimeFrame(expected);
+    const euroByteIdx = frame.indexOf(Buffer.from("café", "utf-8")) + 3; // split inside 2-byte 'é'
+
+    const pipeName = testPipeName("split-utf8");
+    const server = net.createServer((conn) => {
+      conn.once("data", () => {
+        const slices = [
+          frame.subarray(0, 1),
+          frame.subarray(1, 3),
+          frame.subarray(3, 4),
+          frame.subarray(4, euroByteIdx + 1),
+          frame.subarray(euroByteIdx + 1),
+        ];
+        slices.forEach((slice, idx) => {
+          setTimeout(() => {
+            if (!conn.destroyed) conn.write(slice);
+          }, idx * 5);
+        });
+      });
+    });
+    trackServer(server);
+    await new Promise<void>((resolve) => server.listen(pipeName, resolve));
+
+    const resp = await sendSupervisorRequest(
+      pipeName,
+      sampleRequest({ request_id: "req-utf8" }),
+      2000,
+    );
+    expect(resp).toEqual(expected);
+  });
+
+  it("fails immediately with PAYLOAD_TOO_LARGE when a 2 MiB chunk arrives with a valid small header", async () => {
+    const fakeSocket = new EventEmitter() as EventEmitter & {
+      destroyed: boolean;
+      write: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    fakeSocket.destroyed = false;
+    fakeSocket.write = vi.fn();
+    fakeSocket.destroy = vi.fn(() => {
+      fakeSocket.destroyed = true;
+    });
+
+    const connectSpy = vi
+      .spyOn(net, "createConnection")
+      .mockReturnValueOnce(fakeSocket as unknown as net.Socket);
+    try {
+      const promise = sendSupervisorRequest(testPipeName("chunk-2mib"), sampleRequest(), 2000);
+      fakeSocket.emit("connect");
+      const hugeChunk = Buffer.alloc(2 * 1024 * 1024, 0x20);
+      hugeChunk.writeUInt32BE(16, 0); // Valid small declared length header.
+      fakeSocket.emit("data", hugeChunk);
+
+      await expect(promise).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+      expect(fakeSocket.destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      connectSpy.mockRestore();
+    }
+  });
+
+  it("rejects mismatched request_id, missing status, and invalid UTF-8 over the pipe", async () => {
+    const wrongIdPipe = testPipeName("wrong-id");
+    const wrongIdServer = net.createServer((conn) => {
+      conn.once("data", () => {
+        conn.write(encodeRuntimeFrame(sampleResponse({ request_id: "wrong-req-id" })));
+      });
+    });
+    trackServer(wrongIdServer);
+    await new Promise<void>((resolve) => wrongIdServer.listen(wrongIdPipe, resolve));
+    await expect(
+      sendSupervisorRequest(wrongIdPipe, sampleRequest({ request_id: "expected-req-id" }), 2000),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+
+    const missingStatusPipe = testPipeName("no-status");
+    const missingStatusServer = net.createServer((conn) => {
+      conn.once("data", () => {
+        const bad = { ...sampleResponse() } as Record<string, unknown>;
+        delete bad.status;
+        conn.write(encodeRuntimeFrame(bad as unknown as RuntimeResponse));
+      });
+    });
+    trackServer(missingStatusServer);
+    await new Promise<void>((resolve) => missingStatusServer.listen(missingStatusPipe, resolve));
+    await expect(
+      sendSupervisorRequest(missingStatusPipe, sampleRequest(), 2000),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+
+    const badUtf8Pipe = testPipeName("bad-utf8");
+    const badUtf8Server = net.createServer((conn) => {
+      conn.once("data", () => {
+        const raw = Buffer.from([0x00, 0x00, 0x00, 0x02, 0xff, 0xfe]);
+        conn.write(raw);
+      });
+    });
+    trackServer(badUtf8Server);
+    await new Promise<void>((resolve) => badUtf8Server.listen(badUtf8Pipe, resolve));
+    await expect(
+      sendSupervisorRequest(badUtf8Pipe, sampleRequest(), 2000),
+    ).rejects.toMatchObject({ code: "INVALID_FRAME" });
+  });
+
+  it("keeps a no-op error listener attached during teardown so late socket errors do not crash", async () => {
+    const fakeSocket = new EventEmitter() as EventEmitter & {
+      destroyed: boolean;
+      write: ReturnType<typeof vi.fn>;
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    fakeSocket.destroyed = false;
+    fakeSocket.write = vi.fn();
+    fakeSocket.destroy = vi.fn(() => {
+      fakeSocket.destroyed = true;
+      // Simulate late EPIPE/ECONNRESET emitted inside/after destroy().
+      fakeSocket.emit("error", Object.assign(new Error("late EPIPE"), { code: "EPIPE" }));
+    });
+
+    const connectSpy = vi
+      .spyOn(net, "createConnection")
+      .mockReturnValueOnce(fakeSocket as unknown as net.Socket);
+    try {
+      const req = sampleRequest({ request_id: "req-teardown" });
+      const promise = sendSupervisorRequest(testPipeName("teardown"), req, 2000);
+      fakeSocket.emit("connect");
+      fakeSocket.emit("data", encodeRuntimeFrame(sampleResponse({ request_id: "req-teardown" })));
+      const resp = await promise;
+      expect(resp.request_id).toBe("req-teardown");
+      expect(fakeSocket.destroy).toHaveBeenCalledTimes(1);
+      // Verify late errors after destroy also remain safely handled.
+      expect(() =>
+        fakeSocket.emit("error", Object.assign(new Error("late ECONNRESET"), { code: "ECONNRESET" })),
+      ).not.toThrow();
+    } finally {
+      connectSpy.mockRestore();
+    }
+  });
+
+  it("rejects remote UNC pipe names on win32 to prevent NTLM/SMB leaks", async () => {
+    if (process.platform !== "win32") return;
+    await expect(
+      sendSupervisorRequest("\\\\attacker\\pipe\\foo", sampleRequest(), 1000),
+    ).rejects.toMatchObject({ code: "CONNECTION_ERROR" });
+  });
+
   it("rejects oversized response headers and unsupported protocol major versions", async () => {
     const oversizedPipe = testPipeName("oversized");
     const oversizedServer = net.createServer((conn) => {
@@ -320,32 +584,135 @@ describe("sendSupervisorRequest", () => {
   });
 });
 
-describe("compareShadowProbe", () => {
-  it("reports matched=true when key parity fields align (including arch normalization)", () => {
-    const result = compareShadowProbe(sampleTsProbe(), sampleResponse());
-    expect(result).toEqual({ matched: true, diffs: [] });
+describe("runSupervisorProbeOnce", () => {
+  afterEach(() => {
+    vi.mocked(execFile).mockReset();
   });
 
-  it("reports diffs for backend, readiness, os_caption, arch, and missing snapshot", () => {
+  it("returns validated probe response JSON on success", async () => {
+    const expected = sampleResponse();
+    vi.mocked(execFile).mockImplementationOnce(((_file, _args, _opts, cb) => {
+      const callback = cb as (err: Error | null, stdout: string, stderr: string) => void;
+      callback(null, JSON.stringify(expected), "");
+      return {} as ReturnType<typeof execFile>;
+    }) as typeof execFile);
+
+    const res = await runSupervisorProbeOnce("C:\\bin\\supervisor.exe", 5000);
+    expect(res).toEqual(expected);
+  });
+
+  it("maps SIGTERM kill to TIMEOUT and non-SIGTERM kill to PROBE_FAILED with redacted stderr", async () => {
+    const secret = "sk-1234567890abcdef1234";
+    vi.mocked(execFile).mockImplementationOnce(((_file, _args, _opts, cb) => {
+      const callback = cb as (err: Error | null, stdout: string, stderr: string) => void;
+      const err = Object.assign(new Error("timed out"), { killed: true, signal: "SIGTERM" });
+      callback(err, "", `probe failed with ${secret}`);
+      return {} as ReturnType<typeof execFile>;
+    }) as typeof execFile);
+
+    await expect(runSupervisorProbeOnce("C:\\bin\\supervisor.exe", 100)).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
+
+    vi.mocked(execFile).mockImplementationOnce(((_file, _args, _opts, cb) => {
+      const callback = cb as (err: Error | null, stdout: string, stderr: string) => void;
+      const err = Object.assign(new Error("oom killed"), { killed: true, signal: "SIGKILL" });
+      callback(err, "", `crash token=${secret} C:\\Users\\alice\\app`);
+      return {} as ReturnType<typeof execFile>;
+    }) as typeof execFile);
+
+    try {
+      await runSupervisorProbeOnce("C:\\bin\\supervisor.exe", 100);
+      expect.unreachable("should reject with PROBE_FAILED");
+    } catch (error) {
+      expect(error).toBeInstanceOf(RuntimeSupervisorError);
+      const supErr = error as RuntimeSupervisorError;
+      expect(supErr.code).toBe("PROBE_FAILED");
+      expect(supErr.message).not.toContain(secret);
+      expect(supErr.message).not.toContain("alice");
+      expect(supErr.message).toContain("[REDACTED_TOKEN]");
+      expect(supErr.message).toContain("<USER_DIR>");
+    }
+  });
+});
+
+describe("compareShadowProbe", () => {
+  it("reports matched=true when Rust whpx/hcs probe aligns semantically with TS probe", () => {
+    expect(compareShadowProbe(sampleTsProbe(), sampleResponse())).toEqual({
+      matched: true,
+      diffs: [],
+    });
+
+    // Daemon stopped does NOT imply WHPX capability is absent.
+    expect(
+      compareShadowProbe(
+        sampleTsProbe({ state: "daemon-stopped", ready: false }),
+        sampleResponse(),
+      ),
+    ).toEqual({ matched: true, diffs: [] });
+
+    // HCS-only fallback host aligns with embedded-wsl2 ready=true.
+    const hcsResp = sampleResponse({
+      probe_snapshot: {
+        ...sampleResponse().probe_snapshot!,
+        whpx_available: false,
+        hcs_status: "available",
+        recommended_backend: "hcs",
+      },
+    });
+    expect(compareShadowProbe(sampleTsProbe(), hcsResp)).toEqual({ matched: true, diffs: [] });
+  });
+
+  it("reports diffs for backend capability, virtualization mismatch, os_caption, arch, and missing snapshot", () => {
     const missing = compareShadowProbe(sampleTsProbe(), sampleResponse({ probe_snapshot: null }));
     expect(missing.matched).toBe(false);
     expect(missing.diffs.join(" ")).toContain("probe_snapshot");
 
+    const noneResp = sampleResponse({
+      probe_snapshot: {
+        ...sampleResponse().probe_snapshot!,
+        whpx_available: false,
+        hcs_status: "unavailable",
+        recommended_backend: "none",
+      },
+    });
     const mismatched = compareShadowProbe(
       sampleTsProbe({
-        kind: "external-docker",
-        ready: false,
+        kind: "embedded-wsl2",
+        ready: true,
         os_caption: "Microsoft Windows 10 Enterprise",
         arch: "arm64",
       }),
-      sampleResponse(),
+      noneResp,
     );
     expect(mismatched.matched).toBe(false);
     expect(mismatched.diffs).toHaveLength(4);
     expect(mismatched.diffs.join(" ")).toContain("recommended_backend");
-    expect(mismatched.diffs.join(" ")).toContain("whpx_available/ready");
+    expect(mismatched.diffs.join(" ")).toContain("whpx_available");
     expect(mismatched.diffs.join(" ")).toContain("os_caption");
     expect(mismatched.diffs.join(" ")).toContain("arch");
+
+    // Virtualization-disabled TS state mismatches Rust whpx_available=true.
+    const virtMismatch = compareShadowProbe(
+      sampleTsProbe({ state: "virtualization-disabled", ready: false }),
+      sampleResponse(),
+    );
+    expect(virtMismatch.matched).toBe(false);
+    expect(virtMismatch.diffs.join(" ")).toContain("recommended_backend");
+    expect(virtMismatch.diffs.join(" ")).toContain("whpx_available");
+
+    // Legacy non-Rust recommended_backend string is rejected.
+    const invalidBackend = compareShadowProbe(
+      sampleTsProbe(),
+      sampleResponse({
+        probe_snapshot: {
+          ...sampleResponse().probe_snapshot!,
+          recommended_backend: "embedded-wsl2",
+        },
+      }),
+    );
+    expect(invalidBackend.matched).toBe(false);
+    expect(invalidBackend.diffs.join(" ")).toContain("recommended_backend invalid");
   });
 });
 
@@ -356,53 +723,154 @@ describe("diagnostics redaction (AUD-20)", () => {
   });
 
   it("scrubs secrets, PEM keys, SIDs, user profile paths, emails, and URL query strings", () => {
+    const slackB = `${["xox", "b"].join("")}-12345-67890-abc`;
+    const slackP = `${["xox", "p"].join("")}-12345-67890-xyz`;
+    const slackA = `${["xox", "a"].join("")}-12345-67890-aaa`;
+    const slackR = `${["xox", "r"].join("")}-12345-67890-rrr`;
+    const slackS = `${["xox", "s"].join("")}-12345-67890-sss`;
+    const fakeGoogleKey = `${["AI", "za"].join("")}${"SyA1234567890abcdefghijklmnopqr_123"}`;
+    const fakeJwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig_secret_value123";
     const pem =
       "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAv3rY\nSUPERSECRETBODY\n-----END RSA PRIVATE KEY-----";
     const raw = [
       "openai=sk-1234567890abcdef",
+      "prefixed=MY_KEY_sk-9999999999abcdef",
       "gh=ghp_1234567890abcdef",
+      "gho=gho_1234567890abcdef",
+      "ghu=ghu_1234567890abcdef",
+      "ghs=ghs_1234567890abcdef",
+      "ghr=ghr_1234567890abcdef",
       "pat=github_pat_12345678_abcdefg",
       "aws=AKIAIOSFODNN7EXAMPLE",
-      "slackb=xoxb-12345-67890-abc",
-      "slackp=xoxp-12345-67890-xyz",
+      "sts=ASIAIOSFODNN7EXAMPLE",
+      `gcp=${fakeGoogleKey}`,
+      `slackb=${slackB}`,
+      `slackp=${slackP}`,
+      `slacka=${slackA}`,
+      `slackr=${slackR}`,
+      `slacks=${slackS}`,
       "auth=Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig",
+      "basic=Basic dXNlcjpwYXNz",
+      `jwt=${fakeJwt}`,
       pem,
       "sid=S-1-5-21-3623811015-3361044348-30300820-1013",
       "path=C:\\Users\\alice.smith\\AppData\\Local\\theFactory\\config.json",
+      "fwd=C:/Users/bob.jones/secret.env",
+      "unc=\\\\filesrv\\c$\\Users\\carol\\docs\\a.txt",
+      "posix=/home/dave/.config/app.json",
       "email=alice.smith@example.com",
       "url=https://api.example.com/v1/missions?api_key=topsecret&foo=bar",
+      "db=postgres://admin:superpass@127.0.0.1:5432/thefactory?sslmode=require",
+      "cache=redis://:redissecret@127.0.0.1:6379/0",
+      "httpsuser=https://user:pass123@example.com/private",
       "rel=/api/local/preview?token=xyz999",
     ].join("\n");
 
     const redacted = redactDiagnosticText(raw);
 
-    expect(redacted).not.toContain("sk-1234567890abcdef");
-    expect(redacted).not.toContain("ghp_1234567890abcdef");
-    expect(redacted).not.toContain("github_pat_12345678_abcdefg");
-    expect(redacted).not.toContain("AKIAIOSFODNN7EXAMPLE");
-    expect(redacted).not.toContain("xoxb-12345-67890-abc");
-    expect(redacted).not.toContain("xoxp-12345-67890-xyz");
-    expect(redacted).not.toContain("eyJhbGciOiJIUzI1NiJ9.secret.sig");
-    expect(redacted).not.toContain("SUPERSECRETBODY");
-    expect(redacted).not.toContain("BEGIN RSA PRIVATE KEY");
-    expect(redacted).not.toContain("S-1-5-21-3623811015");
-    expect(redacted).not.toContain("alice.smith");
-    expect(redacted).not.toContain("api_key=topsecret");
-    expect(redacted).not.toContain("token=xyz999");
+    for (const forbidden of [
+      "sk-1234567890abcdef",
+      "sk-9999999999abcdef",
+      "ghp_1234567890abcdef",
+      "gho_1234567890abcdef",
+      "ghu_1234567890abcdef",
+      "ghs_1234567890abcdef",
+      "ghr_1234567890abcdef",
+      "github_pat_12345678_abcdefg",
+      "AKIAIOSFODNN7EXAMPLE",
+      "ASIAIOSFODNN7EXAMPLE",
+      fakeGoogleKey,
+      slackB,
+      slackP,
+      slackA,
+      slackR,
+      slackS,
+      "eyJhbGciOiJIUzI1NiJ9.secret.sig",
+      "dXNlcjpwYXNz",
+      fakeJwt,
+      "SUPERSECRETBODY",
+      "BEGIN RSA PRIVATE KEY",
+      "S-1-5-21-3623811015",
+      "alice.smith",
+      "bob.jones",
+      "carol",
+      "/home/dave",
+      "api_key=topsecret",
+      "admin:superpass",
+      "redissecret",
+      "user:pass123",
+      "token=xyz999",
+    ]) {
+      expect(redacted).not.toContain(forbidden);
+    }
 
     expect(redacted).toContain("<USER_DIR>\\AppData\\Local\\theFactory\\config.json");
+    expect(redacted).toContain("fwd=<USER_DIR>/secret.env");
+    expect(redacted).toContain("unc=<USER_DIR>\\docs\\a.txt");
+    expect(redacted).toContain("posix=<USER_DIR>/.config/app.json");
     expect(redacted).toContain("https://api.example.com/v1/missions?<redacted>");
+    expect(redacted).toContain("postgres://[REDACTED_CREDENTIALS]@127.0.0.1:5432/thefactory?<redacted>");
+    expect(redacted).toContain("redis://[REDACTED_CREDENTIALS]@127.0.0.1:6379/0");
+    expect(redacted).toContain("https://[REDACTED_CREDENTIALS]@example.com/private");
     expect(redacted).toContain("/api/local/preview?<redacted>");
     expect(redacted).toContain("Bearer [REDACTED_TOKEN]");
+    expect(redacted).toContain("Basic [REDACTED_TOKEN]");
     expect(redacted).toContain("[REDACTED_PRIVATE_KEY]");
     expect(redacted).toContain("[REDACTED_SID]");
     expect(redacted).toContain("[REDACTED_EMAIL]");
+
+    // JSON bearer redaction must leave valid JSON intact.
+    const jsonRaw = JSON.stringify({
+      auth: "Bearer abc.def.ghi",
+      winPath: "C:\\Users\\eve\\secret.json",
+      ok: true,
+    });
+    const jsonRedacted = redactDiagnosticText(jsonRaw);
+    const parsed = JSON.parse(jsonRedacted) as Record<string, unknown>;
+    expect(parsed.auth).toBe("Bearer [REDACTED_TOKEN]");
+    expect(parsed.winPath).toBe("<USER_DIR>\\secret.json");
+    expect(parsed.ok).toBe(true);
+
+    // Unterminated PEM block fails closed (redacts to EOF).
+    const unterminated = "before\n-----BEGIN PRIVATE KEY-----\nLEAKED_TAIL_MATERIAL\nmore";
+    const unterminatedRedacted = redactDiagnosticText(unterminated);
+    expect(unterminatedRedacted).toBe("before\n[REDACTED_PRIVATE_KEY]");
+    expect(unterminatedRedacted).not.toContain("LEAKED_TAIL_MATERIAL");
   });
 
-  it("recursively redacts payloads while safely handling cycles and deep nesting", () => {
+  it("completes in linear time (<50ms) on 50k-char adversarial ReDoS inputs", () => {
+    const slashPayload = "/".repeat(50_000);
+    const dotPayload = "a.b.".repeat(12_500);
+    const pemPayload = "-----BEGIN PRIVATE KEY-----".repeat(2_000);
+
+    for (const payload of [slashPayload, dotPayload, pemPayload]) {
+      const start = performance.now();
+      const out = redactDiagnosticText(payload);
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeLessThan(50);
+      expect(out.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("recursively redacts payloads, keys, Error cause/code, built-ins, DAG siblings, and cycles", () => {
+    const shared = { path: "D:\\Users\\shared\\file.txt" };
+    const rootCause = new Error("root sk-1111222233334444");
+    const errWithCause = Object.assign(new Error("outer bob@example.com", { cause: rootCause }), {
+      code: "EACCES",
+    });
     const payload: Record<string, unknown> = {
       msg: "Failed for bob@example.com with sk-abcdefgh1234",
+      "secret_sk-1234567890": "value",
       nested: [{ path: "D:\\Users\\bob\\secret.txt", sid: "S-1-5-18" }],
+      left: shared,
+      right: shared,
+      err: errWithCause,
+      when: new Date("2027-01-02T03:04:05.000Z"),
+      endpoint: new URL("https://admin:pw@example.com/api?key=abc"),
+      pattern: /sk-1234567890/i,
+      tags: new Set(["alice@example.com"]),
+      kv: new Map([["sk-1234567890", "bob@example.com"]]),
+      raw: Buffer.from("secret-bytes"),
       ok: true,
       code: 500,
     };
@@ -411,11 +879,27 @@ describe("diagnostics redaction (AUD-20)", () => {
     const redacted = redactDiagnosticPayload(payload) as Record<string, unknown>;
     expect(redacted.msg).not.toContain("bob@example.com");
     expect(redacted.msg).not.toContain("sk-abcdefgh1234");
+    expect(Object.keys(redacted)).not.toContain("secret_sk-1234567890");
+    expect(Object.keys(redacted)).toContain("secret_[REDACTED_TOKEN]");
     expect((redacted.nested as Array<Record<string, string>>)[0].path).toBe(
       "<USER_DIR>\\secret.txt",
     );
     expect((redacted.nested as Array<Record<string, string>>)[0].sid).toBe("[REDACTED_SID]");
+    // Shared DAG siblings must NOT be reported as [CIRCULAR].
+    expect(redacted.left).toEqual({ path: "<USER_DIR>\\file.txt" });
+    expect(redacted.right).toEqual({ path: "<USER_DIR>\\file.txt" });
     expect(redacted.self).toBe("[CIRCULAR]");
+
+    const redactedErr = redacted.err as Record<string, unknown>;
+    expect(redactedErr.code).toBe("EACCES");
+    expect((redactedErr.cause as Record<string, unknown>).message).toBe("root [REDACTED_TOKEN]");
+
+    expect(redacted.when).toBe("2027-01-02T03:04:05.000Z");
+    expect(redacted.endpoint).toBe("https://[REDACTED_CREDENTIALS]@example.com/api?<redacted>");
+    expect(redacted.pattern).toBe("/[REDACTED_TOKEN]/i");
+    expect(redacted.tags).toEqual(["[REDACTED_EMAIL]"]);
+    expect(redacted.kv).toEqual([["[REDACTED_TOKEN]", "[REDACTED_EMAIL]"]]);
+    expect(redacted.raw).toBe("[BUFFER:12 bytes]");
     expect(redacted.ok).toBe(true);
     expect(redacted.code).toBe(500);
 

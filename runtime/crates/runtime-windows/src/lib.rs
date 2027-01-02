@@ -9,6 +9,7 @@ pub mod dpapi;
 pub mod lock;
 pub mod pipe;
 pub mod ports;
+pub mod shutdown_signal;
 pub mod whpx_probe;
 
 pub use dpapi::{
@@ -17,16 +18,20 @@ pub use dpapi::{
 };
 pub use lock::{ExclusiveInstallLock, LockError};
 pub use pipe::{
-    build_pipe_sddl, current_user_sid_string, pipe_name_for_install, ClientIdentity,
-    PipeConnection, PipeError, PipeServer, PipeSession,
+    build_pipe_sddl, current_user_sid_string, is_authorized_server_sid, pipe_name_for_install,
+    ClientIdentity, PipeConnection, PipeError, PipeServer, PipeSession, SYSTEM_SID,
 };
 pub use ports::{
     allocate_live_endpoints, is_local_port_available, probe_default_port_conflicts,
     query_excluded_port_ranges, read_endpoints, write_endpoints_atomic, PortsError,
 };
+pub use shutdown_signal::{
+    install_shutdown_handler, is_shutdown_requested, request_shutdown, reset_shutdown_flag,
+};
 pub use whpx_probe::{
-    collect_probe_snapshot, probe_free_disk_gb, probe_free_ram_mb, probe_hcs_status,
-    probe_is_admin, probe_whpx_available, validate_windows_path, PathValidationError,
+    collect_probe_snapshot, format_windows_os_caption, harden_dll_search_path, probe_free_disk_gb,
+    probe_free_ram_mb, probe_hcs_status, probe_is_admin, probe_os_caption, probe_whpx_available,
+    validate_windows_path, PathValidationError,
 };
 
 /// Encodes a Rust string slice as a null-terminated UTF-16 vector for Win32 `*W` APIs.

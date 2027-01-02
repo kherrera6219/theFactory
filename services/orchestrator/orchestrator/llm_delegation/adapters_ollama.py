@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import logging
+import os
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 from .adapters_base import (
     AssistantTurn,
@@ -18,6 +21,55 @@ from .adapters_base import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+ALLOWED_OLLAMA_API_PATHS: frozenset[str] = frozenset(
+    {"/api/chat", "/api/generate", "/api/tags", "/api/embeddings"}
+)
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
+_TRUTHY_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+
+
+def _is_loopback_host(host: str) -> bool:
+    lowered = host.strip().lower().rstrip(".")
+    if lowered in _LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(lowered).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_ollama_base_url(
+    base_url: str,
+    *,
+    local_only_enforced: bool = False,
+) -> str:
+    """Validate an Ollama base URL against scheme, credential, and loopback rules."""
+    enforced = local_only_enforced or (
+        os.getenv("LOCAL_ONLY_LLM_ENFORCED", "").strip().lower() in _TRUTHY_VALUES
+    )
+    raw = str(base_url or "").strip()
+    if not raw:
+        raise ValueError("OLLAMA_BASE_URL must be non-empty")
+    if "\\" in raw:
+        raise ValueError("backslashes are not allowed in Ollama base URL")
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(f"unsupported Ollama URL scheme: {parsed.scheme!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("credentials are not allowed in Ollama base URL")
+    if parsed.query or parsed.fragment:
+        raise ValueError("query and fragment are not allowed in Ollama base URL")
+    if parsed.path not in {"", "/"}:
+        raise ValueError("path is not allowed in Ollama base URL")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise ValueError("Ollama base URL must include a hostname")
+    if enforced and not _is_loopback_host(host):
+        raise ValueError(
+            f"non-loopback Ollama host {host!r} rejected under LOCAL_ONLY_LLM_ENFORCED"
+        )
+    return raw.rstrip("/")
 
 
 class OllamaAdapter(ProviderAdapter):
@@ -83,10 +135,12 @@ class OllamaAdapter(ProviderAdapter):
             payload["format"] = copy.deepcopy(response_schema)
         if max_output_tokens is not None:
             payload["options"] = {"num_predict": int(max_output_tokens)}
-        base_url = getattr(pkg, "OLLAMA_BASE_URL", "http://localhost:11434")
+        base_url = validate_ollama_base_url(
+            str(getattr(pkg, "OLLAMA_BASE_URL", "http://localhost:11434"))
+        )
         timeout = float(getattr(pkg, "OLLAMA_TIMEOUT_SECONDS", 60.0))
         response = await pkg._post_with_retry(
-            f"{base_url.rstrip('/')}/api/chat", json_payload=payload,
+            f"{base_url}/api/chat", json_payload=payload,
             headers={"content-type": "application/json"}, timeout=timeout, call_context=call_context,
         )
         if response is None or response.status_code >= 400:

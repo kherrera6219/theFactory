@@ -114,13 +114,43 @@ describe("host-git-bridge & API routes", () => {
     expect(resolveBoundReposRegistryPath()).toContain("bound-repos.json");
     process.env.BOUND_REPOS_REGISTRY_PATH = path.join(tempRoot, "bound-repos.json");
 
-    if (process.platform === "win32") {
-      process.env.SANDBOX_WORKSPACE_HOST_ROOT = "/home/factory-engine/sandbox-workspace";
-      expect(resolveSandboxWorkspaceHostRoot()).toBe(
-        path.resolve(process.cwd(), "..", "..", ".sandbox-workspace"),
-      );
-      process.env.SANDBOX_WORKSPACE_HOST_ROOT = path.join(tempRoot, "sandbox-ws");
-      expect(resolveSandboxWorkspaceHostRoot()).toBe(path.resolve(path.join(tempRoot, "sandbox-ws")));
+    // Cross-platform POSIX-on-Windows resolution tests run unconditionally on both Windows and Linux CI
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      expect(
+        resolveSandboxWorkspaceHostRoot("win32", {
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+          THEFACTORY_DATA_DIR: "C:\\FactoryData",
+        }),
+      ).toBe(path.win32.join("C:\\FactoryData", "sandbox-workspace"));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("POSIX"));
+
+      expect(
+        resolveSandboxWorkspaceHostRoot("win32", {
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+          APPDATA: "C:\\Users\\operator\\AppData\\Roaming",
+        }),
+      ).toBe(path.win32.join("C:\\Users\\operator\\AppData\\Roaming", "theFactory"));
+
+      expect(() =>
+        resolveSandboxWorkspaceHostRoot("win32", {
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+        }),
+      ).toThrow(HostGitBridgeError);
+
+      expect(
+        resolveSandboxWorkspaceHostRoot("win32", {
+          SANDBOX_WORKSPACE_HOST_ROOT: "D:\\Custom\\sandbox-ws",
+        }),
+      ).toBe("D:\\Custom\\sandbox-ws");
+
+      expect(
+        resolveSandboxWorkspaceHostRoot("linux", {
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+        }),
+      ).toBe("/home/factory-engine/sandbox-workspace");
+    } finally {
+      warnSpy.mockRestore();
     }
 
     await expect(
@@ -137,6 +167,10 @@ describe("host-git-bridge & API routes", () => {
 
     await expect(validateAndInspectHostGitRepo("relative/path")).rejects.toThrow(HostGitBridgeError);
     await expect(validateAndInspectHostGitRepo("\\\\server\\share")).rejects.toThrow(HostGitBridgeError);
+    if (process.platform === "win32") {
+      await expect(validateAndInspectHostGitRepo("\\foo\\bar")).rejects.toThrow(HostGitBridgeError);
+      await expect(validateAndInspectHostGitRepo("/foo/bar")).rejects.toThrow(HostGitBridgeError);
+    }
     await expect(
       validateAndInspectHostGitRepo(path.join(tempRoot, "..", "escape") + "/.."),
     ).rejects.toThrow(HostGitBridgeError);
@@ -481,5 +515,82 @@ describe("host-git-bridge & API routes", () => {
     expect(res.data.host_push_confirmed).toBe(false);
     expect(res.data.audit_event_type).toBe("MIRROR_BRANCH_PREPARED");
     expect(warnSpy).toHaveBeenCalled();
+  }, 20_000);
+
+  it("serializes concurrent bindAndSyncHostRepo registry updates without dropping entries", async () => {
+    const repoA = path.join(tempRoot, "concurrent-a");
+    const repoB = path.join(tempRoot, "concurrent-b");
+    initTempGitRepo(repoA);
+    initTempGitRepo(repoB);
+
+    await Promise.all([
+      bindAndSyncHostRepo({ hostPath: repoA, projectId: "proj-a", displayName: "Repo A" }),
+      bindAndSyncHostRepo({ hostPath: repoB, projectId: "proj-b", displayName: "Repo B" }),
+    ]);
+
+    expect(findBoundRepoEntry({ projectId: "proj-a" })).not.toBeNull();
+    expect(findBoundRepoEntry({ projectId: "proj-b" })).not.toBeNull();
+  }, 20_000);
+
+  it("rejects symlinked bound repo paths and sanitizes git push failure messages", async () => {
+    const hostRepo = path.join(tempRoot, "push-sanitize");
+    const c1 = initTempGitRepo(hostRepo);
+    await bindAndSyncHostRepo({
+      hostPath: hostRepo,
+      projectId: "proj-san",
+      displayName: "Sanitize Repo",
+    });
+    const bound = findBoundRepoEntry({ projectId: "proj-san" });
+    expect(bound).not.toBeNull();
+
+    process.env.INTERNAL_SERVICE_API_KEY = "internal-secret";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const confirmBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/push-local-branch/confirm")) {
+        confirmBodies.push(JSON.parse(String(init?.body || "{}")) as Record<string, unknown>);
+        return new Response(JSON.stringify({ confirmed: false }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          project_id: "proj-san",
+          binding_id: bound?.binding_id,
+          branch_name: "factory/m-missing",
+          pushed_commit: c1,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    // Missing ref in mirror triggers git push failure — HTTP 409 must not leak local filesystem paths
+    let caught: HostGitBridgeError | null = null;
+    try {
+      await pushVerifiedBranchToHostRepo({
+        missionId: "m-missing",
+        projectId: "proj-san",
+        branchName: "factory/m-missing",
+      });
+    } catch (err) {
+      caught = err as HostGitBridgeError;
+    }
+    expect(caught).toBeInstanceOf(HostGitBridgeError);
+    expect(caught?.status).toBe(409);
+    expect(caught?.message).not.toContain(tempRoot);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("git push failed detail"));
+
+    // Symlink check rejects symlinked bound host_repo_realpath
+    const lstatSpy = vi.spyOn(fs, "lstatSync").mockReturnValueOnce({
+      isSymbolicLink: () => true,
+      isDirectory: () => false,
+    } as fs.Stats);
+    await expect(
+      pushVerifiedBranchToHostRepo({
+        missionId: "m-missing",
+        projectId: "proj-san",
+        branchName: "factory/m-missing",
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    lstatSpy.mockRestore();
   }, 20_000);
 });

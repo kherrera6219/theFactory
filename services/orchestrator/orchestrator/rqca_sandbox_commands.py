@@ -534,7 +534,7 @@ def _format_compose_service_lines(
         return json.dumps(str(value))
 
     name = _safe_service_name(svc.get("name"), f"svc{index}")
-    image = str(svc.get("image") or "python:3.11-slim")
+    image = str(svc.get("image") or _rqca()._PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"])
     command = svc.get("command", "")
     env = svc.get("environment") or {}
     if security_opts is None:
@@ -549,7 +549,7 @@ def _format_compose_service_lines(
         f"    image: {_q(image)}",
         '    user: "65534:65534"',
         f"    mem_limit: {memory_mb}m",
-        '    memswap_limit: "0"',
+        f"    memswap_limit: {memory_mb}m",
         f"    cpus: {cpus}",
         "    pids_limit: 256",
         "    read_only: true",

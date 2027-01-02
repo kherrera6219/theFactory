@@ -14,6 +14,7 @@ export default tseslint.config(
       "playwright-report/**",
       "test-results/**",
       "app/lib/types/api.gen.ts",
+      "app/lib/types/runtime.gen.ts",
     ],
   },
   js.configs.recommended,

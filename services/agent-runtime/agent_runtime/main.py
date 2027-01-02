@@ -24,6 +24,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from shared_runtime.http_errors import install_standard_error_handlers
 from shared_runtime.logging_config import configure_logging
+from shared_runtime.paths import resolve_protocol_path, resolve_schema_path
 from shared_runtime.payload_summary import summarize_mapping, summarize_value
 from shared_runtime.protocol import (
     ProtocolValidationError,
@@ -92,8 +93,8 @@ HEARTBEAT_INTERVAL_SECONDS = max(
 PAYLOAD_REF_PATTERN = re.compile(r"^registry://")
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 
-EVENT_SCHEMA_PATH = Path("/app/schemas/event.envelope.schema.json")
-TOPICS_PATH = Path("/app/protocol/topics.yaml")
+EVENT_SCHEMA_PATH = resolve_schema_path("event.envelope.schema.json", anchor_file=Path(__file__))
+TOPICS_PATH = resolve_protocol_path("topics.yaml", anchor_file=Path(__file__))
 
 TASKS_PROCESSED = Counter(
     "agent_runtime_tasks_processed_total",

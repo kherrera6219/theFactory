@@ -217,6 +217,10 @@ _MAX_SINGLE_ATTACHMENT_CHARS = 32_000
 _MAX_TOTAL_ATTACHMENT_CHARS = 96_000
 
 
+def _strip_header_newlines(value: Any, *, max_length: int) -> str:
+    return _clean_text(str(value or "").replace("\r", " ").replace("\n", " "), max_length=max_length)
+
+
 def _format_pm_attachments(attachments: list[dict[str, Any]] | None) -> str:
     if not attachments:
         return ""
@@ -225,8 +229,10 @@ def _format_pm_attachments(attachments: list[dict[str, Any]] | None) -> str:
     for att in attachments:
         if not isinstance(att, dict):
             continue
-        fname = str(att.get("filename") or "attachment")
-        lines.append(f"- {fname} (Type: {att.get('content_type')}, Purpose: {att.get('purpose')})")
+        fname = _strip_header_newlines(att.get("filename") or "attachment", max_length=160) or "attachment"
+        content_type = _strip_header_newlines(att.get("content_type"), max_length=80)
+        purpose = _strip_header_newlines(att.get("purpose"), max_length=120)
+        lines.append(f"- {fname} (Type: {content_type}, Purpose: {purpose})")
         extracted = str(att.get("content") or "").strip()
         if extracted and remaining_budget > 0:
             allowed = min(_MAX_SINGLE_ATTACHMENT_CHARS, remaining_budget)
@@ -249,7 +255,15 @@ def _format_pm_aim_and_chunks(
             "frameworks", "entrypoints", "test_discovery", "hotspots", "index_stats", "risks",
         )
         bounded_aim = {k: workspace_aim.get(k) for k in aim_keys if workspace_aim.get(k) is not None}
-        aim_context = f"\nWorkspace Application Intelligence Map (AIM):\n{json.dumps(bounded_aim, sort_keys=True)[:12000]}\n\n"
+        aim_context = (
+            "\nWorkspace Application Intelligence Map (AIM):\n"
+            + _wrap_untrusted(
+                json.dumps(bounded_aim, sort_keys=True)[:12000],
+                source="workspace_aim",
+                kind="workspace_aim",
+            )
+            + "\n\n"
+        )
     chunks_context = ""
     if isinstance(workspace_chunks, list) and workspace_chunks:
         chunk_lines = ["Relevant Workspace Code Chunks (retrieved):"] + [

@@ -7,11 +7,15 @@ disposable server to run these. Each run creates and drops its own database.
 
 from __future__ import annotations
 
+import multiprocessing
 import os
+import sys
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -203,3 +207,227 @@ async def test_project_events_are_saved_and_stay_out_of_mission_lists(run_sql: A
         SETTINGS, limit=100, exclude_system=True
     )}
     assert rows[0][0] not in listed
+
+
+def _reserve_batch_in_process(
+    database_url: str,
+    mission_id: str,
+    prefix: str,
+    count: int,
+    barrier: Any,
+    result_queue: Any,
+) -> None:
+    """Spawned worker process executing *count* concurrent durable reservations."""
+    orch_root = str(Path(__file__).resolve().parents[2] / "services" / "orchestrator")
+    if orch_root not in sys.path:
+        sys.path.insert(0, orch_root)
+
+    import psycopg as worker_psycopg  # noqa: PLC0415
+    from orchestrator import spend_reservations_db as worker_db  # noqa: PLC0415
+
+    def connect(_settings: Any) -> Any:
+        return worker_psycopg.connect(database_url, autocommit=True, prepare_threshold=None)
+
+    def run_one(idx: int) -> tuple[bool, str]:
+        return worker_db.reserve_spend_durable(
+            None,
+            mission_id=mission_id,
+            request_id=f"{prefix}-{idx}",
+            estimated_usd=0.10,
+            cap_usd=1.00,
+            tenant_id="tenant-pg",
+            lease_seconds=120,
+            connect=connect,
+        )
+
+    barrier.wait(timeout=30)
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        results = list(pool.map(run_one, range(count)))
+    result_queue.put(results)
+
+
+def test_v022_schema_and_indexes_present(database_url: str, run_sql: Any) -> None:
+    migrations.apply_migrations(SETTINGS, connect=lambda _s: psycopg.connect(database_url))
+    cols = {
+        row[0]
+        for row in run_sql(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'llm_spend_reservations'"
+        )
+    }
+    assert {
+        "mission_id",
+        "request_id",
+        "tenant_id",
+        "state",
+        "reserved_usd",
+        "settled_usd",
+        "provider_idempotency_key",
+        "fencing_epoch",
+        "lease_expires_at",
+        "ambiguity_reason",
+        "created_at",
+        "updated_at",
+    }.issubset(cols)
+    indexes = {
+        row[0]
+        for row in run_sql(
+            "SELECT indexname FROM pg_indexes "
+            "WHERE schemaname = 'public' AND tablename = 'llm_spend_reservations'"
+        )
+    }
+    assert {
+        "idx_llm_spend_reservations_mission_state",
+        "idx_llm_spend_reservations_state_lease",
+    }.issubset(indexes)
+    applied = run_sql("SELECT version FROM schema_migrations ORDER BY version")
+    assert "022" in {row[0] for row in applied}
+
+
+def test_v022_twenty_concurrent_reservations_across_two_processes(
+    database_url: str, run_sql: Any
+) -> None:
+    from orchestrator import spend_reservations_db  # noqa: PLC0415
+
+    mission_id = f"pg-spend-race-{uuid.uuid4().hex[:8]}"
+    _insert_mission(run_sql, mission_id)
+
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    queue = ctx.Queue()
+    procs = [
+        ctx.Process(
+            target=_reserve_batch_in_process,
+            args=(database_url, mission_id, f"p{proc_idx}", 10, barrier, queue),
+        )
+        for proc_idx in range(2)
+    ]
+    for proc in procs:
+        proc.start()
+
+    results: list[tuple[bool, str]] = []
+    for _ in procs:
+        results.extend(queue.get(timeout=60))
+    for proc in procs:
+        proc.join(timeout=30)
+        assert proc.exitcode == 0
+
+    assert len(results) == 20
+    admitted = [r for r in results if r == (True, "reserved")]
+    blocked = [r for r in results if r == (False, "spend_cap_exceeded")]
+    assert len(admitted) == 10
+    assert len(blocked) == 10
+
+    def connect(_settings: Any) -> Any:
+        return psycopg.connect(database_url, autocommit=True, prepare_threshold=None)
+
+    total_reserved = run_sql(
+        "SELECT COALESCE(SUM(reserved_usd), 0) FROM llm_spend_reservations "
+        "WHERE mission_id = %s AND state = 'reserved'",
+        mission_id,
+    )[0][0]
+    assert float(total_reserved) == pytest.approx(1.00)
+
+    # Idempotent replay on admitted request stays admitted without double-counting.
+    rows = run_sql(
+        "SELECT request_id FROM llm_spend_reservations WHERE mission_id = %s ORDER BY request_id",
+        mission_id,
+    )
+    first_req, second_req, third_req = rows[0][0], rows[1][0], rows[2][0]
+    assert spend_reservations_db.reserve_spend_durable(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id=first_req,
+        estimated_usd=0.10,
+        cap_usd=1.00,
+        connect=connect,
+    ) == (True, "already_reserved")
+
+    # reserved -> settled and duplicate check
+    assert spend_reservations_db.settle_spend_reservation(
+        SETTINGS, mission_id=mission_id, request_id=first_req, actual_usd=0.09, connect=connect
+    ) is True
+    assert spend_reservations_db.reserve_spend_durable(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id=first_req,
+        estimated_usd=0.10,
+        cap_usd=1.00,
+        connect=connect,
+    ) == (False, "duplicate_settled")
+
+    # reserved -> released and duplicate check
+    assert spend_reservations_db.release_spend_reservation(
+        SETTINGS, mission_id=mission_id, request_id=second_req, connect=connect
+    ) is True
+    assert spend_reservations_db.reserve_spend_durable(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id=second_req,
+        estimated_usd=0.10,
+        cap_usd=1.00,
+        connect=connect,
+    ) == (False, "duplicate_released")
+
+    # reserved -> ambiguous blocks list_ambiguous_reservations and holds cap even if expired.
+    assert spend_reservations_db.mark_spend_reservation_ambiguous(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id=third_req,
+        reason="network drop after submit",
+        connect=connect,
+    ) is True
+    run_sql(
+        "UPDATE llm_spend_reservations SET lease_expires_at = NOW() - interval '1 hour' "
+        "WHERE mission_id = %s AND request_id = %s",
+        mission_id,
+        third_req,
+    )
+    assert spend_reservations_db.release_spend_reservation(
+        SETTINGS, mission_id=mission_id, request_id=third_req, connect=connect
+    ) is False
+    ambiguous = spend_reservations_db.list_ambiguous_reservations(
+        SETTINGS, mission_id=mission_id, tenant_id="tenant-pg", connect=connect
+    )
+    assert [row["request_id"] for row in ambiguous] == [third_req]
+    assert ambiguous[0]["ambiguity_reason"] == "network drop after submit"
+
+    # Expired ambiguous row still counts against cap (7 reserved + 1 expired ambiguous = $0.80).
+    assert spend_reservations_db.reserve_spend_durable(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id="req-blocked-by-ambiguous",
+        estimated_usd=0.25,
+        cap_usd=1.00,
+        connect=connect,
+    ) == (False, "spend_cap_exceeded")
+
+    # Expiring one reserved row frees its lease budget so $0.25 now fits ($0.70 + $0.25 <= $1.00).
+    fourth_req = rows[3][0]
+    run_sql(
+        "UPDATE llm_spend_reservations SET lease_expires_at = NOW() - interval '1 hour' "
+        "WHERE mission_id = %s AND request_id = %s",
+        mission_id,
+        fourth_req,
+    )
+    assert spend_reservations_db.reserve_spend_durable(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id="req-fits-after-lease-expiry",
+        estimated_usd=0.25,
+        cap_usd=1.00,
+        connect=connect,
+    ) == (True, "reserved")
+
+    # Reconciling the ambiguous row clears the cutover blocker.
+    assert spend_reservations_db.reconcile_ambiguous_reservation(
+        SETTINGS,
+        mission_id=mission_id,
+        request_id=third_req,
+        final_state="settled",
+        actual_usd=0.10,
+        connect=connect,
+    ) is True
+    assert spend_reservations_db.list_ambiguous_reservations(
+        SETTINGS, mission_id=mission_id, connect=connect
+    ) == []

@@ -81,19 +81,75 @@ describe("output-folders POSIX guest path guard (GAP-19)", () => {
     ).toBeNull();
   });
 
-  it("resolves a valid host output folder and validates mission id format", () => {
+  it("rejects UNC, device, backslash-rooted, and drive-relative paths on win32", () => {
+    for (const unsafePath of [
+      "\\\\server\\share\\output",
+      "\\\\?\\C:\\output",
+      "\\\\.\\pipe\\thefactory",
+      "//server/share/output",
+      "//?/C:/output",
+      "\\Windows\\System32",
+      "C:relative\\path",
+      "D:foo",
+    ]) {
+      expect(() => assertHostCompatibleOutputPath(unsafePath, "win32")).toThrow(
+        OutputFolderValidationError,
+      );
+      expect(
+        resolveRealOutputDirectory(
+          {
+            missionId: "mission-1",
+            outputRoot: unsafePath,
+            targetPath: `${unsafePath}\\mission-1`,
+          },
+          { platform: "win32" },
+        ),
+      ).toBeNull();
+    }
+
+    process.env.MISSION_OUTPUT_ROOT = "C:\\data\\outputs";
+    const winResolved = resolveMissionOutputFolder("mission-win-1", { platform: "win32" });
+    expect(winResolved.outputRoot).toBe("C:\\data\\outputs");
+    expect(winResolved.targetPath).toBe("C:\\data\\outputs\\mission-win-1");
+
+    process.env.MISSION_OUTPUT_ROOT = "/var/lib/thefactory/outputs";
+    const posixResolved = resolveMissionOutputFolder("mission-lin-1", { platform: "linux" });
+    expect(posixResolved.outputRoot).toBe("/var/lib/thefactory/outputs");
+    expect(posixResolved.targetPath).toBe("/var/lib/thefactory/outputs/mission-lin-1");
+  });
+
+  it("caps MISSION_ID_PATTERN length and resolves a valid host output folder", () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tf-output-folders-"));
     tempDirs.push(tmpRoot);
     const missionDir = path.join(tmpRoot, "mission-valid-123");
     fs.mkdirSync(missionDir, { recursive: true });
     process.env.MISSION_OUTPUT_ROOT = tmpRoot;
 
-    const resolved = resolveMissionOutputFolder("mission-valid-123", { platform: "linux" });
+    const resolved = resolveMissionOutputFolder("mission-valid-123", {
+      platform: process.platform,
+    });
     expect(resolved.missionId).toBe("mission-valid-123");
     expect(resolved.targetPath).toBe(path.resolve(tmpRoot, "mission-valid-123"));
-    expect(resolveRealOutputDirectory(resolved, { platform: "linux" })).toBe(
+    expect(resolveRealOutputDirectory(resolved, { platform: process.platform })).toBe(
       fs.realpathSync(missionDir),
     );
+
+    // Reject pointing directly at outputRoot (relative === "").
+    expect(
+      resolveRealOutputDirectory(
+        {
+          missionId: "mission-root",
+          outputRoot: tmpRoot,
+          targetPath: tmpRoot,
+        },
+        { platform: process.platform },
+      ),
+    ).toBeNull();
+
+    // Reject overly long mission IDs (> 128 chars).
+    expect(() =>
+      resolveMissionOutputFolder(`mission-${"a".repeat(121)}`, { platform: process.platform }),
+    ).toThrow(OutputFolderValidationError);
 
     expect(() => resolveMissionOutputFolder("../escape", { platform: "linux" })).toThrow(
       OutputFolderValidationError,

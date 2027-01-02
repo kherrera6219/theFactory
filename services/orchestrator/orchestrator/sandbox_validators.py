@@ -87,7 +87,9 @@ _FORBIDDEN_COMPOSE_SERVICE_KEYS: tuple[str, ...] = (
     "cap_add",
     "devices",
 )
-_ZERO_SWAP_VALUES: frozenset[str] = frozenset({"0", "0b", "0k", "0m", "0g"})
+# Docker interprets memswap_limit=0 (or 0b/0k/0m/0g) as "unset", allowing default
+# swap up to 2x mem_limit. Zero swap requires memswap_limit == mem_limit.
+_ZERO_SWAP_VALUES: frozenset[str] = frozenset()
 
 
 def _is_within_real_root(real_candidate: str, real_root: str) -> bool:
@@ -356,13 +358,13 @@ def _validate_compose_forbidden_keys(svc_name: str, svc: dict[str, Any]) -> None
         if swap_val is None:
             continue
         limit_mb = _parse_mem_limit_mb(svc.get("mem_limit"))
-        no_swap = swap_key == "memswap_limit" and limit_mb is not None
+        no_swap = swap_key == "memswap_limit" and limit_mb is not None and limit_mb > 0
         if no_swap and _parse_mem_limit_mb(swap_val) == limit_mb:
             continue
-        if str(swap_val).strip().lower() not in _ZERO_SWAP_VALUES:
-            raise ValueError(
-                f"compose service {svc_name!r} forbids non-zero {swap_key}: {swap_val!r}"
-            )
+        raise ValueError(
+            f"compose service {svc_name!r} forbids {swap_key}: {swap_val!r} "
+            "(must equal mem_limit to disable swap)"
+        )
 
 
 def _validate_compose_isolation(svc_name: str, svc: dict[str, Any]) -> None:

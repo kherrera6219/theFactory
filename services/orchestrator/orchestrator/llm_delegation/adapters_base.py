@@ -433,9 +433,64 @@ class ProviderAdapter:
         try:
             from ..llm_cost_ledger import release_mission_spend_reservation  # noqa: PLC0415
 
-            await release_mission_spend_reservation(res_mid, res_id)
+            await release_mission_spend_reservation(
+                res_mid,
+                res_id,
+                settings=current_settings.get(),
+            )
         except Exception:
             LOGGER.warning("failed to release adapter spend reservation", exc_info=True)
+
+    async def _finalize_spend_reservation(
+        self,
+        res_mid: str,
+        res_id: str,
+        *,
+        turn: AssistantTurn | None,
+        ambiguous_reason: str = "",
+    ) -> None:
+        if not (res_mid and res_id):
+            return
+        active_settings = current_settings.get()
+        try:
+            if ambiguous_reason:
+                from ..llm_cost_ledger import mark_mission_spend_ambiguous  # noqa: PLC0415
+
+                marked = await mark_mission_spend_ambiguous(
+                    res_mid,
+                    res_id,
+                    reason=ambiguous_reason,
+                    settings=active_settings,
+                )
+                if not marked:
+                    await self._release_spend_reservation(res_mid, res_id)
+                return
+            if turn is not None:
+                from ..llm_cost_ledger import (  # noqa: PLC0415
+                    estimate_cost_with_cache_breakdown,
+                    settle_mission_spend_reservation,
+                )
+
+                breakdown = estimate_cost_with_cache_breakdown(
+                    self.provider,
+                    self.model,
+                    turn.usage.input_tokens,
+                    turn.usage.output_tokens,
+                    thinking_tokens=turn.usage.thinking_tokens,
+                    cached_input_tokens=turn.usage.cached_input_tokens,
+                    cache_write_tokens=turn.usage.cache_write_tokens,
+                )
+                if breakdown.get("pricing_known") and breakdown.get("cost_usd") is not None:
+                    await settle_mission_spend_reservation(
+                        res_mid,
+                        res_id,
+                        actual_usd=float(breakdown["cost_usd"]),
+                        settings=active_settings,
+                    )
+                    return
+            await self._release_spend_reservation(res_mid, res_id)
+        except Exception:
+            LOGGER.warning("failed to finalize adapter spend reservation", exc_info=True)
 
     async def send(
         self,
@@ -475,6 +530,7 @@ class ProviderAdapter:
         t0 = time.monotonic()
         turn: AssistantTurn | None = None
         settled = False
+        ambiguous_reason = ""
         try:
             try:
                 turn = await self._invoke(
@@ -490,6 +546,10 @@ class ProviderAdapter:
                     call_context=call_context,
                 )
             except Exception as exc:
+                from .providers import _is_ambiguous_provider_error  # noqa: PLC0415
+
+                if _is_ambiguous_provider_error(exc):
+                    ambiguous_reason = f"{type(exc).__name__}: {str(exc)[:200]}"
                 LOGGER.warning("%s adapter invoke failed: %s", call_context, type(exc).__name__)
                 turn = None
 
@@ -507,7 +567,12 @@ class ProviderAdapter:
         finally:
             if not settled:
                 release_half_open_probe(self.provider)
-            await self._release_spend_reservation(res_mid, res_id)
+            await self._finalize_spend_reservation(
+                res_mid,
+                res_id,
+                turn=turn,
+                ambiguous_reason=ambiguous_reason,
+            )
 
     def build_assistant_message(self, turn: AssistantTurn) -> dict[str, Any]:
         """Convert an ``AssistantTurn`` into a replayable assistant history message."""

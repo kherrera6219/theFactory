@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2027.01.01.8
+Document version: 2027.01.01.9
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.9** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.9 · Application 3.1.1
+
+Record Phase 03 supervised service manifests, wheel packaging, PKI bootstrapper, ordered drain, and V022 durable spend reservations
+
+- TF-22-053 · 1.0.0 · Phase 03 Supervised Trusted Services Without Compose Evidence (2027-01-01)
+- TF-25-002 · 1.4.11 · Current Handoff
+- TF-26-007 · 1.0.6 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.8 · Application 3.1.1
 

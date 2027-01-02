@@ -1,5 +1,5 @@
 import path from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   COMPOSE_PROJECT,
   SANDBOX_IMAGES,
@@ -218,38 +218,61 @@ describe("embedded server environment", () => {
     expect(env.OPERATOR_SESSION_BYPASS).toBeUndefined();
   });
 
-  it("drops POSIX SANDBOX_WORKSPACE_HOST_ROOT on win32 while preserving Windows and Linux paths", () => {
-    const winPosix = embeddedServerEnv(
-      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace" },
-      "C:/data/vault/vault.json",
-      "tok",
-      "win32",
-    );
-    expect(winPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBeUndefined();
+  it("drops POSIX SANDBOX_WORKSPACE_HOST_ROOT and MISSION_OUTPUT_HOST_ROOT on win32 with warnings while preserving Windows and Linux paths", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const winPosix = embeddedServerEnv(
+        {
+          ...backend,
+          MISSION_OUTPUT_HOST_ROOT: "/mnt/c/Users/operator/theFactory/output",
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+        },
+        "C:/data/vault/vault.json",
+        "tok",
+        "win32",
+      );
+      expect(winPosix.MISSION_OUTPUT_ROOT).toBeUndefined();
+      expect(winPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("MISSION_OUTPUT_HOST_ROOT"));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("SANDBOX_WORKSPACE_HOST_ROOT"));
 
-    const winDrive = embeddedServerEnv(
-      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "C:\\Data\\sandbox-workspace" },
-      "C:/data/vault/vault.json",
-      "tok",
-      "win32",
-    );
-    expect(winDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("C:\\Data\\sandbox-workspace");
+      const winDrive = embeddedServerEnv(
+        {
+          ...backend,
+          MISSION_OUTPUT_HOST_ROOT: "C:\\Data\\output",
+          SANDBOX_WORKSPACE_HOST_ROOT: "C:\\Data\\sandbox-workspace",
+        },
+        "C:/data/vault/vault.json",
+        "tok",
+        "win32",
+      );
+      expect(winDrive.MISSION_OUTPUT_ROOT).toBe("C:\\Data\\output");
+      expect(winDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("C:\\Data\\sandbox-workspace");
 
-    const winSlashDrive = embeddedServerEnv(
-      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "D:/workspace/sandbox" },
-      "C:/data/vault/vault.json",
-      "tok",
-      "win32",
-    );
-    expect(winSlashDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("D:/workspace/sandbox");
+      const winSlashDrive = embeddedServerEnv(
+        { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "D:/workspace/sandbox" },
+        "C:/data/vault/vault.json",
+        "tok",
+        "win32",
+      );
+      expect(winSlashDrive.SANDBOX_WORKSPACE_HOST_ROOT).toBe("D:/workspace/sandbox");
 
-    const linuxPosix = embeddedServerEnv(
-      { ...backend, SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace" },
-      "/data/vault/vault.json",
-      "tok",
-      "linux",
-    );
-    expect(linuxPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBe("/home/factory-engine/sandbox-workspace");
+      const linuxPosix = embeddedServerEnv(
+        {
+          ...backend,
+          MISSION_OUTPUT_HOST_ROOT: "/mnt/c/Users/operator/theFactory/output",
+          SANDBOX_WORKSPACE_HOST_ROOT: "/home/factory-engine/sandbox-workspace",
+        },
+        "/data/vault/vault.json",
+        "tok",
+        "linux",
+      );
+      expect(linuxPosix.MISSION_OUTPUT_ROOT).toBe("/mnt/c/Users/operator/theFactory/output");
+      expect(linuxPosix.SANDBOX_WORKSPACE_HOST_ROOT).toBe("/home/factory-engine/sandbox-workspace");
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
 

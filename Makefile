@@ -170,7 +170,7 @@ phase13-smoke:
 	python scripts/phase13_smoke.py
 
 promotion-gate:
-	PYTHONPATH=.:shared_runtime python scripts/export_agent_model_inventory.py \
+	python scripts/export_agent_model_inventory.py \
 		--output-file reports/agent-model-inventory.local.json
 	python scripts/qualification_gate_summary.py \
 		--policy-file deploy/promotion-policy.json \

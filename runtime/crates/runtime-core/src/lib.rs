@@ -3,16 +3,30 @@
 //! Core protocol, lifecycle state machine, redaction, endpoint allocation,
 //! and shadow-mode probe comparison logic for the `theFactory` v4 local runtime.
 
+pub mod bridge;
 pub mod endpoints;
+pub mod pki;
 pub mod probe_diff;
 pub mod protocol;
 pub mod redaction;
+pub mod service_manifest;
+pub mod shutdown;
 pub mod state_machine;
 
+pub use bridge::{
+    validate_git_bundle_sync, validate_ollama_proxy_request, validate_snapshot_export, BridgeError,
+    GitBundleSyncRequest, OllamaProxyPolicy, OllamaProxyRequest, SnapshotExportRequest,
+    GIT_BRANCH_ALLOW_PREFIX, OLLAMA_ALLOWED_PATHS, OLLAMA_LOOPBACK_ORIGIN,
+};
 pub use endpoints::{
     allocate_endpoints, allocate_port, parse_excluded_port_ranges, validate_endpoints,
     validate_loopback_url, EndpointError, DEFAULT_API_GATEWAY_PORT, DEFAULT_EMBEDDED_UI_PORT,
     DEFAULT_LIVE_PREVIEW_BASE_PORT, DEFAULT_ORCHESTRATOR_PORT, DEFAULT_PROTOCOL_BUS_PORT,
+};
+pub use pki::{
+    evaluate_pki_policy, CertPolicyInput, ExtendedKeyUsage, KeyAlgorithm, PkiEvaluation,
+    PkiPolicyError, RotationState, MAX_LEAF_TTL_DAYS, MIN_LEAF_TTL_DAYS, REQUIRED_SERIAL_BYTES,
+    ROTATION_OVERLAP_THRESHOLD_DAYS,
 };
 pub use probe_diff::{compare_probes, ProbeDiff, ProbeDiffKind, TsProbeSummary};
 pub use protocol::{
@@ -26,6 +40,17 @@ pub use protocol::{
     PROTOCOL_MINOR, SUPPORTED_VERSIONS,
 };
 pub use redaction::{new_secret_string, redact_diagnostics, redact_text};
+pub use service_manifest::{
+    parse_manifest, startup_order, validate_manifest, CgroupLimits, ExcludedServiceDisposition,
+    HealthCheckSpec, HealthCheckType, HermeticBuildMetadata, ManifestError, ManifestSummary,
+    RestartPolicy, RetiredOrHostService, ServiceEntry, ServiceManifest, ServiceTier,
+    COMPANY_LITE_HARD_MAX_VM_MEMORY_MB, COMPANY_LITE_HOST_RAM_MB, FORBIDDEN_EXECUTABLES,
+    MIN_COMPANY_LITE_HOST_HEADROOM_MB, PID1_SUPERVISOR_S6,
+};
+pub use shutdown::{
+    plan_ordered_drain, DrainPhasePlan, DrainPlan, DrainServiceStep, PhaseSpec, ShutdownPlanError,
+    CANONICAL_SHUTDOWN_PHASES, TOTAL_SHUTDOWN_BUDGET_MS,
+};
 pub use state_machine::{
     RuntimeStateMachine, StateTransition, MAX_RESTARTS_IN_WINDOW, RESTART_WINDOW_SECS,
 };

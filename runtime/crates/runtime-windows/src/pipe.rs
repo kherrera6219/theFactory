@@ -9,6 +9,7 @@
 
 use std::io::{self, Read, Write};
 use std::ptr;
+use std::time::{Duration, Instant};
 
 use runtime_core::PIPE_PREFIX;
 use thiserror::Error;
@@ -23,25 +24,83 @@ use windows_sys::Win32::Security::Authorization::{
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
+use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
-    FILE_FLAG_OVERLAPPED, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    GetNamedPipeServerProcessId, WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
     WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{
+    CancelIoEx, CancelSynchronousIo, GetOverlappedResult, OVERLAPPED,
+};
 
+use crate::shutdown_signal::is_shutdown_requested;
 use crate::to_wide_null;
 
 const PIPE_BUFFER_BYTES: u32 = 65_536;
 const PIPE_DEFAULT_TIMEOUT_MS: u32 = 5_000;
 const PIPE_MAX_INSTANCES: u32 = 1;
+const IO_POLL_SLICE_MS: u32 = 100;
+const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+/// Well-known Windows `LocalSystem` SID.
+pub const SYSTEM_SID: &str = "S-1-5-18";
+
+/// Returns `true` if a named-pipe server SID matches the current user or `SYSTEM`.
+#[must_use]
+pub fn is_authorized_server_sid(server_sid: &str, current_user_sid: &str) -> bool {
+    server_sid == current_user_sid || server_sid == SYSTEM_SID
+}
+
+/// Resolves the outcome of `WaitForSingleObject` for a pending `ConnectNamedPipe`.
+///
+/// Guarantees that on ANY non-`WAIT_OBJECT_0` result (including `WAIT_FAILED`),
+/// the caller captures the last error immediately (on failure) and cancels +
+/// drains the overlapped operation BEFORE closing the event or returning.
+///
+/// Returns `Ok(true)` when a client is connected, `Ok(false)` on clean timeout,
+/// or `Err` on wait / `GetOverlappedResult` failure.
+fn resolve_connect_wait(
+    wait_res: u32,
+    capture_wait_err: impl FnOnce() -> PipeError,
+    cancel_and_drain: impl FnOnce() -> bool,
+    get_completed_result: impl FnOnce() -> Result<(), PipeError>,
+) -> Result<bool, PipeError> {
+    if wait_res == WAIT_OBJECT_0 {
+        get_completed_result()?;
+        Ok(true)
+    } else if wait_res == WAIT_TIMEOUT {
+        // If the client connected right before CancelIoEx completed, keep the connection.
+        Ok(cancel_and_drain())
+    } else {
+        // Capture GetLastError() BEFORE CancelIoEx/GetOverlappedResult overwrite it.
+        let err = capture_wait_err();
+        let _ = cancel_and_drain();
+        Err(err)
+    }
+}
+
+/// Cancels a pending overlapped operation and waits for completion so the stack
+/// `OVERLAPPED` structure is never touched after returning.
+///
+/// Returns `true` if the operation actually completed successfully.
+unsafe fn cancel_and_drain_overlapped(handle: HANDLE, overlapped: &OVERLAPPED) -> Option<usize> {
+    // SAFETY: Caller guarantees `handle` and `overlapped` remain valid until return.
+    unsafe {
+        let _ = CancelIoEx(handle, overlapped);
+        let mut transferred = 0u32;
+        let done = GetOverlappedResult(handle, overlapped, &raw mut transferred, 1);
+        (done != 0).then_some(transferred as usize)
+    }
+}
 
 /// Errors returned by named-pipe setup, connection, and caller verification.
 #[derive(Debug, Error)]
@@ -291,45 +350,46 @@ impl PipeServer {
                 let wait_ms = timeout_ms.unwrap_or(INFINITE);
                 // SAFETY: `event` is a valid event handle created above.
                 let wait_res = unsafe { WaitForSingleObject(event, wait_ms) };
-                if wait_res == WAIT_TIMEOUT {
-                    // Cancel pending overlapped operation before returning so
-                    // `overlapped` is not written after this frame returns.
-                    // SAFETY: `self.handle` and `overlapped` are still valid.
-                    unsafe {
-                        let _ = windows_sys::Win32::System::IO::CancelIoEx(
-                            self.handle,
-                            &raw const overlapped,
-                        );
+                let connected_res = resolve_connect_wait(
+                    wait_res,
+                    || last_err("WaitForSingleObject(ConnectNamedPipe)"),
+                    || {
+                        // SAFETY: `self.handle` and `overlapped` remain live until
+                        // `cancel_and_drain_overlapped` returns.
+                        unsafe { cancel_and_drain_overlapped(self.handle, &overlapped) }.is_some()
+                    },
+                    || {
                         let mut transferred = 0u32;
-                        let _ = GetOverlappedResult(
-                            self.handle,
-                            &raw const overlapped,
-                            &raw mut transferred,
-                            1,
-                        );
-                        CloseHandle(event);
-                    }
-                    return Ok(None);
+                        // SAFETY: Wait completed with `WAIT_OBJECT_0`; retrieving final result.
+                        let res = unsafe {
+                            GetOverlappedResult(
+                                self.handle,
+                                &raw const overlapped,
+                                &raw mut transferred,
+                                0,
+                            )
+                        };
+                        if res == 0 {
+                            Err(last_err("GetOverlappedResult(ConnectNamedPipe)"))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                );
+                // SAFETY: Pending overlapped I/O is guaranteed complete/cancelled before closing.
+                unsafe {
+                    CloseHandle(event);
                 }
-                if wait_res != WAIT_OBJECT_0 {
-                    // SAFETY: Closing event owned by this function.
-                    unsafe {
-                        CloseHandle(event);
+                match connected_res {
+                    Ok(true) => {
+                        return self.finalize_verified_session();
                     }
-                    return Err(last_err("WaitForSingleObject(ConnectNamedPipe)"));
-                }
-                let mut transferred = 0u32;
-                // SAFETY: Wait completed with `WAIT_OBJECT_0`; retrieving final result.
-                let res = unsafe {
-                    GetOverlappedResult(self.handle, &raw const overlapped, &raw mut transferred, 0)
-                };
-                if res == 0 {
-                    let e = last_err("GetOverlappedResult(ConnectNamedPipe)");
-                    // SAFETY: Closing event owned by this function.
-                    unsafe {
-                        CloseHandle(event);
+                    Ok(false) => {
+                        return Ok(None);
                     }
-                    return Err(e);
+                    Err(e) => {
+                        return Err(e);
+                    }
                 }
             } else {
                 // SAFETY: Closing event owned by this function.
@@ -347,10 +407,18 @@ impl PipeServer {
             CloseHandle(event);
         }
 
+        self.finalize_verified_session()
+    }
+
+    fn finalize_verified_session(
+        &mut self,
+    ) -> Result<Option<(PipeSession<'_>, ClientIdentity)>, PipeError> {
         match self.verify_connected_client() {
             Ok(identity) => Ok(Some((
                 PipeSession {
                     handle: self.handle,
+                    io_timeout: DEFAULT_IO_TIMEOUT,
+                    has_unflushed_write: false,
                     _marker: std::marker::PhantomData,
                 },
                 identity,
@@ -438,44 +506,87 @@ impl Drop for PipeServer {
 #[derive(Debug)]
 pub struct PipeSession<'a> {
     handle: HANDLE,
+    io_timeout: Duration,
+    has_unflushed_write: bool,
     _marker: std::marker::PhantomData<&'a mut PipeServer>,
+}
+
+impl PipeSession<'_> {
+    /// Overrides the bounded per-operation I/O timeout for this session.
+    pub fn set_io_timeout(&mut self, timeout: Duration) {
+        self.io_timeout = timeout;
+    }
 }
 
 impl Read for PipeSession<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        read_overlapped(self.handle, buf)
+        read_overlapped(self.handle, buf, self.io_timeout, is_shutdown_requested)
     }
 }
 
 impl Write for PipeSession<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        write_overlapped(self.handle, buf)
+        let n = write_overlapped(self.handle, buf, self.io_timeout, is_shutdown_requested)?;
+        if n > 0 {
+            self.has_unflushed_write = true;
+        }
+        Ok(n)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        // SAFETY: `self.handle` is a valid connected server pipe handle.
-        let ok = unsafe { FlushFileBuffers(self.handle) };
-        if ok == 0 {
-            // Ignore already-disconnected clients during flush.
-            // SAFETY: Reads thread last-error immediately after `FlushFileBuffers`.
-            let err = unsafe { GetLastError() };
-            if err != ERROR_BROKEN_PIPE && err != ERROR_PIPE_NOT_CONNECTED {
-                return Err(io::Error::from_raw_os_error(
-                    i32::try_from(err).unwrap_or(-1),
-                ));
-            }
-        }
+        // Keep `flush()` non-blocking; bounded drain runs once on disconnect
+        // (in `Drop`) only when bytes were actually written.
         Ok(())
     }
 }
 
+/// Flushes a named-pipe handle with a strict upper bound so a normal client
+/// always receives its final response (e.g. `Stop` / `PayloadTooLarge`) before
+/// `DisconnectNamedPipe`, while a non-reading client can never wedge drop.
+fn flush_pipe_bounded(handle: HANDLE, timeout: Duration) {
+    let raw_handle = handle as usize;
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
+
+    let join = std::thread::spawn(move || {
+        // SAFETY: Retrieve this worker thread's Win32 ID for bounded cancellation.
+        let tid = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let _ = tid_tx.send(tid);
+        // SAFETY: `handle` remains open until `join.join()` finishes below.
+        unsafe {
+            let _ = FlushFileBuffers(raw_handle as HANDLE);
+        }
+        let _ = done_tx.send(());
+    });
+
+    if done_rx.recv_timeout(timeout).is_err() {
+        // Timed out (non-reading client): cancel the synchronous flush and join.
+        if let Ok(tid) = tid_rx.recv_timeout(Duration::from_millis(50)) {
+            // SAFETY: Open our own worker thread with `THREAD_TERMINATE` (0) —
+            // `CancelSynchronousIo` requires `THREAD_TERMINATE` (0x0001).
+            let th = unsafe { windows_sys::Win32::System::Threading::OpenThread(0x0001, 0, tid) };
+            if !th.is_null() {
+                // SAFETY: `th` is valid; cancels blocking `FlushFileBuffers` so join completes.
+                unsafe {
+                    let _ = CancelSynchronousIo(th);
+                    CloseHandle(th);
+                }
+            }
+        }
+    }
+    let _ = join.join();
+}
+
 impl Drop for PipeSession<'_> {
     fn drop(&mut self) {
-        // SAFETY: Flush any queued response bytes so the client can read them
-        // before disconnecting, while keeping the server handle alive so
-        // `FILE_FLAG_FIRST_PIPE_INSTANCE` continuously guards the pipe name.
+        if self.has_unflushed_write {
+            // Give a responsive client a bounded window to read the final
+            // response before `DisconnectNamedPipe` discards unread buffer bytes.
+            flush_pipe_bounded(self.handle, DEFAULT_FLUSH_TIMEOUT);
+        }
+        // SAFETY: Keep the server handle alive so `FILE_FLAG_FIRST_PIPE_INSTANCE`
+        // continuously guards the pipe name.
         unsafe {
-            FlushFileBuffers(self.handle);
             DisconnectNamedPipe(self.handle);
         }
     }
@@ -491,20 +602,25 @@ pub struct PipeConnection {
 unsafe impl Send for PipeConnection {}
 
 impl PipeConnection {
-    /// Connects to an existing named pipe server at `pipe_name`.
+    /// Connects to an existing named pipe server at `pipe_name`, enforces
+    /// `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`, and verifies that the
+    /// server process token SID matches the current user or `SYSTEM`.
     ///
     /// Retries briefly via `WaitNamedPipeW` if the single-instance server is
     /// momentarily disconnecting the previous client (`ERROR_PIPE_BUSY`).
     ///
     /// # Errors
     ///
-    /// Returns [`PipeError::Win32`] if connection fails.
+    /// Returns [`PipeError::UnauthorizedCaller`] if server SID verification fails,
+    /// or [`PipeError::Win32`] if connection fails.
     pub fn connect(pipe_name: &str) -> Result<Self, PipeError> {
+        let current_sid = current_user_sid_string()?;
         let wide_name = to_wide_null(pipe_name);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             // SAFETY: `wide_name` is null-terminated; opens existing local pipe
-            // with overlapped I/O enabled.
+            // with overlapped I/O and identification-level SQOS (prevents rogue
+            // server impersonation).
             let handle = unsafe {
                 CreateFileW(
                     wide_name.as_ptr(),
@@ -512,22 +628,29 @@ impl PipeConnection {
                     0,
                     ptr::null(),
                     OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                     ptr::null_mut(),
                 )
             };
             if handle != INVALID_HANDLE_VALUE {
+                if let Err(err) = verify_pipe_server(handle, &current_sid) {
+                    // SAFETY: Close untrusted pipe handle immediately.
+                    unsafe {
+                        CloseHandle(handle);
+                    }
+                    return Err(err);
+                }
                 return Ok(Self { handle });
             }
             // SAFETY: Reads thread last-error immediately after failed `CreateFileW`.
             let err = unsafe { GetLastError() };
-            if err == ERROR_PIPE_BUSY && std::time::Instant::now() < deadline {
+            if err == ERROR_PIPE_BUSY && Instant::now() < deadline {
                 // SAFETY: `wide_name` is null-terminated; waits up to 250ms for
                 // the server instance to become available.
                 unsafe {
                     let _ = WaitNamedPipeW(wide_name.as_ptr(), 250);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
             return Err(PipeError::Win32 {
@@ -538,15 +661,62 @@ impl PipeConnection {
     }
 }
 
+fn verify_pipe_server(handle: HANDLE, current_user_sid: &str) -> Result<(), PipeError> {
+    let mut pid: u32 = 0;
+    // SAFETY: `handle` is a valid connected client pipe handle.
+    let ok = unsafe { GetNamedPipeServerProcessId(handle, &raw mut pid) };
+    if ok == 0 || pid == 0 {
+        return Err(PipeError::UnauthorizedCaller(
+            "unable to query pipe server PID".to_owned(),
+        ));
+    }
+
+    // SAFETY: Opening server process strictly for limited token inspection.
+    let proc_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if proc_handle.is_null() {
+        return Err(PipeError::UnauthorizedCaller(
+            "unable to inspect pipe server process".to_owned(),
+        ));
+    }
+
+    let mut token: HANDLE = ptr::null_mut();
+    // SAFETY: `proc_handle` is valid with `PROCESS_QUERY_LIMITED_INFORMATION`.
+    let tok_ok = unsafe { OpenProcessToken(proc_handle, TOKEN_QUERY, &raw mut token) };
+    // SAFETY: Closing `proc_handle` immediately after use.
+    unsafe {
+        CloseHandle(proc_handle);
+    }
+    if tok_ok == 0 {
+        return Err(PipeError::UnauthorizedCaller(
+            "unable to inspect pipe server token".to_owned(),
+        ));
+    }
+
+    let sid_res = token_user_sid_string(token);
+    // SAFETY: Closing `token` immediately after inspection.
+    unsafe {
+        CloseHandle(token);
+    }
+    let server_sid = sid_res.map_err(|_| {
+        PipeError::UnauthorizedCaller("unable to extract pipe server SID".to_owned())
+    })?;
+    if !is_authorized_server_sid(&server_sid, current_user_sid) {
+        return Err(PipeError::UnauthorizedCaller(
+            "pipe server user SID does not match current user or SYSTEM".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl Read for PipeConnection {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        read_overlapped(self.handle, buf)
+        read_overlapped(self.handle, buf, DEFAULT_IO_TIMEOUT, || false)
     }
 }
 
 impl Write for PipeConnection {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        write_overlapped(self.handle, buf)
+        write_overlapped(self.handle, buf, DEFAULT_IO_TIMEOUT, || false)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -575,7 +745,69 @@ fn create_manual_event() -> Result<HANDLE, PipeError> {
     Ok(event)
 }
 
-fn read_overlapped(handle: HANDLE, buf: &mut [u8]) -> io::Result<usize> {
+fn wait_overlapped_bounded(
+    handle: HANDLE,
+    event: HANDLE,
+    overlapped: &OVERLAPPED,
+    timeout: Duration,
+    check_shutdown: impl Fn() -> bool,
+) -> io::Result<usize> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if check_shutdown() {
+            // SAFETY: `handle` and `overlapped` stay valid until drained.
+            if let Some(n) = unsafe { cancel_and_drain_overlapped(handle, overlapped) } {
+                return Ok(n);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "pipe I/O interrupted by shutdown signal",
+            ));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            // SAFETY: `handle` and `overlapped` stay valid until drained.
+            if let Some(n) = unsafe { cancel_and_drain_overlapped(handle, overlapped) } {
+                return Ok(n);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "pipe I/O timed out",
+            ));
+        }
+        let remaining_ms = u32::try_from((deadline - now).as_millis()).unwrap_or(u32::MAX);
+        let slice_ms = remaining_ms.clamp(1, IO_POLL_SLICE_MS);
+        // SAFETY: `event` is a valid manual-reset event handle.
+        let wait_res = unsafe { WaitForSingleObject(event, slice_ms) };
+        if wait_res == WAIT_TIMEOUT {
+            continue;
+        }
+        if wait_res != WAIT_OBJECT_0 {
+            // Capture GetLastError BEFORE CancelIoEx overwrites it.
+            // SAFETY: Reads thread last-error immediately after failed wait.
+            let wait_err = unsafe { GetLastError() };
+            // SAFETY: `handle` and `overlapped` stay valid until drained.
+            let _ = unsafe { cancel_and_drain_overlapped(handle, overlapped) };
+            return map_pipe_io_error(wait_err);
+        }
+        let mut transferred = 0u32;
+        // SAFETY: Event signaled; retrieve final overlapped completion status.
+        let done = unsafe { GetOverlappedResult(handle, overlapped, &raw mut transferred, 0) };
+        if done != 0 {
+            return Ok(transferred as usize);
+        }
+        // SAFETY: Reads last error immediately after `GetOverlappedResult`.
+        let io_err = unsafe { GetLastError() };
+        return map_pipe_io_error(io_err);
+    }
+}
+
+fn read_overlapped(
+    handle: HANDLE,
+    buf: &mut [u8],
+    timeout: Duration,
+    check_shutdown: impl Fn() -> bool,
+) -> io::Result<usize> {
     if buf.is_empty() {
         return Ok(0);
     }
@@ -587,7 +819,7 @@ fn read_overlapped(handle: HANDLE, buf: &mut [u8]) -> io::Result<usize> {
     let mut read_bytes = 0u32;
 
     // SAFETY: `handle` is an overlapped pipe handle, `buf` is writable for `len`
-    // bytes, and `overlapped` lives until `GetOverlappedResult` completes below.
+    // bytes, and `overlapped` lives until `wait_overlapped_bounded` completes.
     let ok = unsafe {
         ReadFile(
             handle,
@@ -603,30 +835,24 @@ fn read_overlapped(handle: HANDLE, buf: &mut [u8]) -> io::Result<usize> {
         // SAFETY: Reads last error immediately after `ReadFile`.
         let err = unsafe { GetLastError() };
         if err == ERROR_IO_PENDING {
-            let mut transferred = 0u32;
-            // SAFETY: Waits synchronously for this function's overlapped read.
-            let done = unsafe {
-                GetOverlappedResult(handle, &raw const overlapped, &raw mut transferred, 1)
-            };
-            if done != 0 {
-                Ok(transferred as usize)
-            } else {
-                // SAFETY: Reads last error immediately after `GetOverlappedResult`.
-                let wait_err = unsafe { GetLastError() };
-                map_pipe_io_error(wait_err)
-            }
+            wait_overlapped_bounded(handle, event, &overlapped, timeout, check_shutdown)
         } else {
             map_pipe_io_error(err)
         }
     };
-    // SAFETY: Closing event owned by this function.
+    // SAFETY: Pending overlapped I/O is guaranteed complete/cancelled before closing.
     unsafe {
         CloseHandle(event);
     }
     result
 }
 
-fn write_overlapped(handle: HANDLE, buf: &[u8]) -> io::Result<usize> {
+fn write_overlapped(
+    handle: HANDLE,
+    buf: &[u8],
+    timeout: Duration,
+    check_shutdown: impl Fn() -> bool,
+) -> io::Result<usize> {
     if buf.is_empty() {
         return Ok(0);
     }
@@ -638,7 +864,7 @@ fn write_overlapped(handle: HANDLE, buf: &[u8]) -> io::Result<usize> {
     let mut written_bytes = 0u32;
 
     // SAFETY: `handle` is an overlapped pipe handle, `buf` is readable for `len`
-    // bytes, and `overlapped` lives until `GetOverlappedResult` completes below.
+    // bytes, and `overlapped` lives until `wait_overlapped_bounded` completes.
     let ok = unsafe {
         WriteFile(
             handle,
@@ -654,23 +880,12 @@ fn write_overlapped(handle: HANDLE, buf: &[u8]) -> io::Result<usize> {
         // SAFETY: Reads last error immediately after `WriteFile`.
         let err = unsafe { GetLastError() };
         if err == ERROR_IO_PENDING {
-            let mut transferred = 0u32;
-            // SAFETY: Waits synchronously for this function's overlapped write.
-            let done = unsafe {
-                GetOverlappedResult(handle, &raw const overlapped, &raw mut transferred, 1)
-            };
-            if done != 0 {
-                Ok(transferred as usize)
-            } else {
-                // SAFETY: Reads last error immediately after `GetOverlappedResult`.
-                let wait_err = unsafe { GetLastError() };
-                map_pipe_io_error(wait_err)
-            }
+            wait_overlapped_bounded(handle, event, &overlapped, timeout, check_shutdown)
         } else {
             map_pipe_io_error(err)
         }
     };
-    // SAFETY: Closing event owned by this function.
+    // SAFETY: Pending overlapped I/O is guaranteed complete/cancelled before closing.
     unsafe {
         CloseHandle(event);
     }
@@ -709,6 +924,112 @@ mod tests {
         let _first = PipeServer::bind(&name).unwrap();
         let second = PipeServer::bind(&name);
         assert!(second.is_err(), "duplicate pipe server must fail closed");
+    }
+
+    #[test]
+    fn resolve_connect_wait_cancels_on_failure_and_keeps_timeout_race() {
+        // WAIT_FAILED must capture error first AND cancel/drain before returning Err.
+        let events = std::cell::RefCell::new(Vec::new());
+        let res = resolve_connect_wait(
+            0xFFFF_FFFF,
+            || {
+                events.borrow_mut().push("capture_err");
+                PipeError::Win32 {
+                    op: "wait",
+                    win32_error: 6,
+                }
+            },
+            || {
+                events.borrow_mut().push("cancel_and_drain");
+                false
+            },
+            || {
+                events.borrow_mut().push("get_result");
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            res,
+            Err(PipeError::Win32 {
+                op: "wait",
+                win32_error: 6
+            })
+        ));
+        assert_eq!(*events.borrow(), vec!["capture_err", "cancel_and_drain"]);
+
+        // WAIT_TIMEOUT where GetOverlappedResult succeeded keeps the connection.
+        let race = resolve_connect_wait(
+            WAIT_TIMEOUT,
+            || panic!("should not capture error on timeout"),
+            || true,
+            || panic!("should not call get_result on timeout"),
+        );
+        assert!(matches!(race, Ok(true)));
+
+        // Clean WAIT_TIMEOUT returns Ok(false).
+        let clean = resolve_connect_wait(
+            WAIT_TIMEOUT,
+            || panic!("should not capture error on timeout"),
+            || false,
+            || panic!("should not call get_result on timeout"),
+        );
+        assert!(matches!(clean, Ok(false)));
+    }
+
+    #[test]
+    fn server_sid_verification_accepts_owner_or_system_and_rejects_mismatch() {
+        assert!(is_authorized_server_sid(
+            "S-1-5-21-1-2-3-1000",
+            "S-1-5-21-1-2-3-1000"
+        ));
+        assert!(is_authorized_server_sid(SYSTEM_SID, "S-1-5-21-1-2-3-1000"));
+        assert!(!is_authorized_server_sid(
+            "S-1-5-21-9-9-9-1001",
+            "S-1-5-21-1-2-3-1000"
+        ));
+    }
+
+    #[test]
+    fn idle_client_read_times_out_without_blocking_forever() {
+        let name = unique_pipe_name();
+        let mut server = PipeServer::bind(&name).unwrap();
+        let client_name = name.clone();
+        let client_thread = std::thread::spawn(move || {
+            let _client = PipeConnection::connect(&client_name).unwrap();
+            std::thread::sleep(Duration::from_millis(400));
+        });
+
+        let (mut session, _id) = server.accept_verified(Some(5_000)).unwrap().unwrap();
+        session.set_io_timeout(Duration::from_millis(120));
+        let mut buf = [0u8; 16];
+        let start = Instant::now();
+        let err = session.read(&mut buf).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(session);
+        client_thread.join().unwrap();
+    }
+
+    #[test]
+    fn non_reading_client_does_not_block_session_drop_forever() {
+        let name = unique_pipe_name();
+        let mut server = PipeServer::bind(&name).unwrap();
+        let client_name = name.clone();
+        let client_thread = std::thread::spawn(move || {
+            // Connect and deliberately never read the server's response bytes.
+            let _client = PipeConnection::connect(&client_name).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+        });
+
+        let (mut session, _id) = server.accept_verified(Some(5_000)).unwrap().unwrap();
+        session.write_all(b"unread-response").unwrap();
+        let drop_start = Instant::now();
+        drop(session);
+        assert!(
+            drop_start.elapsed() < Duration::from_secs(2),
+            "non-reading client must not wedge PipeSession::drop"
+        );
+        client_thread.join().unwrap();
     }
 
     #[test]

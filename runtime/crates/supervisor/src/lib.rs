@@ -6,32 +6,89 @@
 //! versioned IPC dispatch, lifecycle state machine, and atomic
 //! `runtime-endpoints.json` persistence with zero `unsafe` code.
 
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use runtime_core::{
-    is_valid_installation_id, parse_request_bytes, read_frame, redact_diagnostics, write_frame,
-    ErrorCode, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine, Verb,
+    is_valid_installation_id, parse_manifest, parse_request_bytes, plan_ordered_drain, read_frame,
+    redact_diagnostics, validate_manifest, write_frame, DrainPlan, ErrorCode, ManifestError,
+    ManifestSummary, ProtocolError, RuntimeResponse, RuntimeState, RuntimeStateMachine,
+    ShutdownPlanError, Verb, PIPE_PREFIX,
 };
 use runtime_windows::{
-    allocate_live_endpoints, collect_probe_snapshot, pipe_name_for_install, write_endpoints_atomic,
-    ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
+    allocate_live_endpoints, collect_probe_snapshot, harden_dll_search_path,
+    install_shutdown_handler, is_shutdown_requested, pipe_name_for_install, reset_shutdown_flag,
+    write_endpoints_atomic, ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
 };
 use thiserror::Error;
 
 /// Canonical lock filename stored inside `data_dir`.
 pub const LOCK_FILENAME: &str = "runtime.lock";
 
+/// Maximum permitted manifest JSON file size (4 MiB).
+pub const MAX_MANIFEST_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Poll timeout used inside the accept loop so OS shutdown signals exit promptly.
+const ACCEPT_POLL_TIMEOUT_MS: u32 = 250;
+
 /// Errors emitted while starting or running the supervisor service.
 #[derive(Debug, Error)]
 pub enum SupervisorError {
     #[error("invalid installation_id: {0}")]
     InvalidInstallationId(String),
+    #[error("invalid pipe_name (must start with {PIPE_PREFIX}): {0}")]
+    InvalidPipeName(String),
+    #[error("manifest file exceeds maximum size of {MAX_MANIFEST_FILE_BYTES} bytes")]
+    ManifestFileTooLarge,
     #[error("lock error: {0}")]
     Lock(#[from] LockError),
     #[error("pipe error: {0}")]
     Pipe(#[from] PipeError),
+    #[error("manifest error: {0}")]
+    Manifest(#[from] ManifestError),
+    #[error("shutdown plan error: {0}")]
+    ShutdownPlan(#[from] ShutdownPlanError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+fn read_capped_to_string(path: &Path, max_bytes: u64) -> Result<String, SupervisorError> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > max_bytes {
+        return Err(SupervisorError::ManifestFileTooLarge);
+    }
+    let mut buf = String::new();
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    limited.read_to_string(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(SupervisorError::ManifestFileTooLarge);
+    }
+    Ok(buf)
+}
+
+/// Parses and validates a Trusted VM service manifest JSON file.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the file cannot be read, exceeds
+/// [`MAX_MANIFEST_FILE_BYTES`], or fails validation.
+pub fn validate_manifest_file(path: &Path) -> Result<ManifestSummary, SupervisorError> {
+    let raw = read_capped_to_string(path, MAX_MANIFEST_FILE_BYTES)?;
+    let manifest = parse_manifest(&raw)?;
+    Ok(validate_manifest(&manifest)?)
+}
+
+/// Parses a Trusted VM service manifest JSON file and computes its ordered
+/// 5-phase `<= 30_000 ms` drain plan.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the file cannot be read, exceeds
+/// [`MAX_MANIFEST_FILE_BYTES`], fails manifest validation, or exceeds shutdown budgets.
+pub fn plan_drain_file(path: &Path) -> Result<DrainPlan, SupervisorError> {
+    let raw = read_capped_to_string(path, MAX_MANIFEST_FILE_BYTES)?;
+    let manifest = parse_manifest(&raw)?;
+    Ok(plan_ordered_drain(&manifest)?)
 }
 
 /// Configuration for [`SupervisorService`].
@@ -91,10 +148,15 @@ impl SupervisorService {
     /// Returns [`SupervisorError`] if `installation_id` is invalid, another
     /// instance holds the lock, or binding the named pipe fails.
     pub fn bind(config: SupervisorConfig) -> Result<Self, SupervisorError> {
+        let _ = harden_dll_search_path();
         if !is_valid_installation_id(&config.installation_id) {
             return Err(SupervisorError::InvalidInstallationId(
                 config.installation_id,
             ));
+        }
+        if !config.pipe_name.starts_with(PIPE_PREFIX) || config.pipe_name.len() <= PIPE_PREFIX.len()
+        {
+            return Err(SupervisorError::InvalidPipeName(config.pipe_name));
         }
         let lock_path = config.data_dir.join(LOCK_FILENAME);
         let lock = ExclusiveInstallLock::acquire(&lock_path)?;
@@ -133,8 +195,15 @@ impl SupervisorService {
     ///
     /// Returns [`SupervisorError`] only on fatal listener errors.
     pub fn serve_until_stop(&mut self) -> Result<(), SupervisorError> {
+        let _ = install_shutdown_handler();
+        reset_shutdown_flag();
         loop {
-            let Some((mut session, _identity)) = self.pipe.accept_verified(None)? else {
+            if is_shutdown_requested() {
+                return Ok(());
+            }
+            let Some((mut session, _identity)) =
+                self.pipe.accept_verified(Some(ACCEPT_POLL_TIMEOUT_MS))?
+            else {
                 continue;
             };
             if handle_session(
@@ -145,6 +214,47 @@ impl SupervisorService {
             ) {
                 return Ok(());
             }
+        }
+    }
+}
+
+fn apply_start_endpoints(
+    data_dir: &Path,
+    request_id: String,
+    state_machine: &mut RuntimeStateMachine,
+    prev_sm: RuntimeStateMachine,
+    transition: &mut runtime_core::StateTransition,
+) {
+    match allocate_live_endpoints() {
+        Ok(endpoints) => match write_endpoints_atomic(data_dir, &endpoints) {
+            Ok(_) => {
+                transition.response.endpoints = Some(endpoints);
+            }
+            Err(err) => {
+                // Roll back state and fencing_epoch so Start remains atomic.
+                *state_machine = prev_sm;
+                transition.response = RuntimeResponse::error(
+                    request_id,
+                    state_machine.installation_id(),
+                    state_machine.fencing_epoch(),
+                    state_machine.state(),
+                    ErrorCode::InternalError,
+                    true,
+                    redact_diagnostics(&[err.to_string()]),
+                );
+            }
+        },
+        Err(err) => {
+            *state_machine = prev_sm;
+            transition.response = RuntimeResponse::error(
+                request_id,
+                state_machine.installation_id(),
+                state_machine.fencing_epoch(),
+                state_machine.state(),
+                ErrorCode::PortConflict,
+                true,
+                redact_diagnostics(&[err.to_string()]),
+            );
         }
     }
 }
@@ -173,10 +283,15 @@ fn handle_session(
                 if let Ok(json) = serde_json::to_vec(&resp) {
                     let _ = write_frame(session, &json);
                 }
-                continue;
+                // Disconnect immediately so rejected body bytes cannot desync framing.
+                return false;
             }
-            Err(ProtocolError::Io(_)) => {
-                // Client disconnected or broke pipe -> remain running (detached daemon).
+            Err(ProtocolError::Io(err)) => {
+                // Shutdown signal interrupts bounded overlapped waits -> exit cleanly.
+                if err.kind() == ErrorKind::Interrupted {
+                    return true;
+                }
+                // Client disconnected, timed out, or broke pipe -> remain running (detached daemon).
                 return false;
             }
             Err(err) => {
@@ -215,40 +330,19 @@ fn handle_session(
             }
         };
 
+        let prev_sm = state_machine.clone();
         let mut transition = state_machine.handle_request(&req, whpx_available);
         if req.verb == Verb::Probe && transition.response.error_code == ErrorCode::None {
             transition.response.probe_snapshot = Some(collect_probe_snapshot(data_dir));
         }
         if transition.should_write_endpoints {
-            match allocate_live_endpoints() {
-                Ok(endpoints) => match write_endpoints_atomic(data_dir, &endpoints) {
-                    Ok(_) => {
-                        transition.response.endpoints = Some(endpoints);
-                    }
-                    Err(err) => {
-                        transition.response = RuntimeResponse::error(
-                            req.request_id,
-                            state_machine.installation_id(),
-                            state_machine.fencing_epoch(),
-                            state_machine.state(),
-                            ErrorCode::InternalError,
-                            true,
-                            redact_diagnostics(&[err.to_string()]),
-                        );
-                    }
-                },
-                Err(err) => {
-                    transition.response = RuntimeResponse::error(
-                        req.request_id,
-                        state_machine.installation_id(),
-                        state_machine.fencing_epoch(),
-                        state_machine.state(),
-                        ErrorCode::PortConflict,
-                        true,
-                        redact_diagnostics(&[err.to_string()]),
-                    );
-                }
-            }
+            apply_start_endpoints(
+                data_dir,
+                req.request_id,
+                state_machine,
+                prev_sm,
+                &mut transition,
+            );
         }
         transition.response.diagnostics = redact_diagnostics(&transition.response.diagnostics);
 

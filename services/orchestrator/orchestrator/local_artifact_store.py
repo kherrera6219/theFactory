@@ -24,8 +24,44 @@ from .settings import Settings
 
 LOGGER = logging.getLogger(__name__)
 LOCAL_STORE_DIRNAME = ".artifact-store"
+WORM_COMPLIANCE_TIER = "best_effort_tamper_detection_only"
 _STRICT_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _STREAM_CHUNK_BYTES = 65_536
+
+
+def _is_truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in _TRUTHY_VALUES
+
+
+def _single_tenant_desktop_enabled(settings: Any) -> bool:
+    if _is_truthy(getattr(settings, "local_single_tenant_desktop", False)):
+        return True
+    return _is_truthy(os.getenv("LOCAL_SINGLE_TENANT_DESKTOP", ""))
+
+
+def _hmac_key(settings: Any) -> str:
+    configured = str(getattr(settings, "local_artifact_hmac_key", "") or "").strip()
+    if configured:
+        return configured
+    return (os.getenv("LOCAL_ARTIFACT_HMAC_KEY") or "").strip()
+
+
+def _compute_meta_hmac(sidecar: dict[str, Any], key: str) -> str:
+    unsigned = {k: v for k, v in sidecar.items() if k != "meta_hmac_sha256"}
+    canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+
+
+def _strict_permissions_enabled(settings: Any = None, explicit: bool | None = None) -> bool:
+    if explicit is not None:
+        return explicit
+    setting_val = getattr(settings, "local_artifact_strict_perms", None) if settings is not None else None
+    if setting_val is not None:
+        return _is_truthy(setting_val)
+    return _is_truthy(os.getenv("LOCAL_ARTIFACT_STRICT_PERMS", ""))
 
 
 def local_fallback_active(settings: Any) -> bool:
@@ -35,7 +71,10 @@ def local_fallback_active(settings: Any) -> bool:
     if not bool(getattr(settings, "object_storage_local_fallback_enabled", False)):
         return False
     env = str(getattr(settings, "environment", "development") or "development").strip().lower()
-    return env not in _STRICT_ENVIRONMENTS
+    if env not in _STRICT_ENVIRONMENTS:
+        return True
+    topology = str(getattr(settings, "topology_mode", "") or "").strip().lower()
+    return topology == "company-lite" and _single_tenant_desktop_enabled(settings)
 
 
 def _store_root(settings: Settings) -> Path:
@@ -60,7 +99,13 @@ def _resolve_safe_key_path(root: Path, key: str) -> Path:
     return candidate
 
 
-def _atomic_write_bytes(target: Path, payload: bytes, *, read_only: bool = False) -> None:
+def _atomic_write_bytes(
+    target: Path,
+    payload: bytes,
+    *,
+    read_only: bool = False,
+    strict_permissions: bool | None = None,
+) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.parent / f".{target.name}.tmp-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     tmp.write_bytes(payload)
@@ -71,9 +116,12 @@ def _atomic_write_bytes(target: Path, payload: bytes, *, read_only: bool = False
             LOGGER.debug("chmod reset skipped before atomic replace on %s", target)
     os.replace(tmp, target)
     if read_only:
+        strict = _strict_permissions_enabled(explicit=strict_permissions)
         try:
             os.chmod(target, 0o444)
         except OSError:
+            if strict:
+                raise
             LOGGER.debug("read-only chmod skipped on %s", target)
 
 
@@ -120,7 +168,7 @@ def put_local_object(
 
     digest = hashlib.sha256(body).hexdigest()
     now_iso = datetime.now(UTC).isoformat()
-    sidecar = {
+    sidecar: dict[str, Any] = {
         "key": key.lstrip("/").replace("\\", "/"),
         "content_type": content_type,
         "size_bytes": len(body),
@@ -128,13 +176,20 @@ def put_local_object(
         "legal_hold": bool(legal_hold),
         "retention_until": retention_until,
         "stored_at": now_iso,
+        "worm_compliance_tier": WORM_COMPLIANCE_TIER,
+        "sec_17a4_compliant": False,
         "metadata": {str(k): str(v) for k, v in (metadata or {}).items()},
     }
-    _atomic_write_bytes(target, body, read_only=legal_hold)
+    signing_key = _hmac_key(settings)
+    if signing_key:
+        sidecar["meta_hmac_sha256"] = _compute_meta_hmac(sidecar, signing_key)
+    strict_perms = _strict_permissions_enabled(settings)
+    _atomic_write_bytes(target, body, read_only=legal_hold, strict_permissions=strict_perms)
     _atomic_write_bytes(
         meta_path,
         json.dumps(sidecar, indent=2, sort_keys=True).encode("utf-8"),
         read_only=legal_hold,
+        strict_permissions=strict_perms,
     )
     return {
         "backend": "local_fs",
@@ -143,6 +198,8 @@ def put_local_object(
         "content_sha256": digest,
         "legal_hold": bool(legal_hold),
         "retention_until": retention_until,
+        "worm_compliance_tier": WORM_COMPLIANCE_TIER,
+        "sec_17a4_compliant": False,
         "path": str(target),
     }
 
@@ -301,8 +358,64 @@ def list_local_audit_artifacts(
     return records[: max(1, min(int(limit), 500))]
 
 
+def _verify_sidecar_hmac(
+    sidecar: dict[str, Any],
+    signing_key: str,
+) -> tuple[bool | None, str | None]:
+    recorded_hmac = str(sidecar.get("meta_hmac_sha256") or "").strip().lower()
+    if not recorded_hmac and not signing_key:
+        return None, None
+    if recorded_hmac and not signing_key:
+        return False, "hmac_key_missing"
+    if signing_key and not recorded_hmac:
+        return False, "hmac_signature_missing"
+    expected_hmac = _compute_meta_hmac(sidecar, signing_key).lower()
+    if not hmac.compare_digest(expected_hmac, recorded_hmac):
+        return False, "hmac_mismatch"
+    return True, None
+
+
+def verify_local_object_integrity(settings: Settings, key: str) -> dict[str, Any]:
+    """Verify SHA-256 content digest and optional sidecar HMAC for a local artifact."""
+    normalized_key = key.lstrip("/").replace("\\", "/")
+    root = _store_root(settings)
+    target = _resolve_safe_key_path(root, key)
+    base: dict[str, Any] = {
+        "key": normalized_key,
+        "worm_compliance_tier": WORM_COMPLIANCE_TIER,
+        "sec_17a4_compliant": False,
+    }
+    if not target.is_file():
+        return {**base, "ok": False, "sha256_ok": False, "hmac_ok": None, "reason": "missing"}
+
+    sidecar = _read_sidecar_meta(target)
+    recorded_sha = str(sidecar.get("content_sha256") or "").strip().lower()
+    if not recorded_sha:
+        return {
+            **base,
+            "ok": False,
+            "sha256_ok": False,
+            "hmac_ok": None,
+            "reason": "sidecar_sha256_missing",
+        }
+    actual_sha = _sha256_file_stream(target)
+    sha256_ok = hmac.compare_digest(actual_sha, recorded_sha)
+    hmac_ok, hmac_reason = _verify_sidecar_hmac(sidecar, _hmac_key(settings))
+    reason = None if (sha256_ok and hmac_ok is not False) else (
+        "sha256_mismatch" if not sha256_ok else hmac_reason
+    )
+    return {
+        **base,
+        "ok": sha256_ok and hmac_ok is not False,
+        "sha256_ok": sha256_ok,
+        "hmac_ok": hmac_ok,
+        "reason": reason,
+    }
+
+
 __all__ = [
     "LOCAL_STORE_DIRNAME",
+    "WORM_COMPLIANCE_TIER",
     "_sha256_file_stream",
     "get_local_object",
     "iter_local_object_chunks",
@@ -310,4 +423,5 @@ __all__ = [
     "local_fallback_active",
     "put_local_audit_report",
     "put_local_object",
+    "verify_local_object_integrity",
 ]

@@ -16,6 +16,10 @@ use crate::redaction::redact_diagnostics;
 pub const MAX_RESTARTS_IN_WINDOW: usize = 3;
 /// Sliding window duration (seconds) for bounded crash-restart backoff.
 pub const RESTART_WINDOW_SECS: u64 = 300;
+/// Maximum retained cancelled request IDs (bounded ring buffer).
+pub const MAX_CANCELLED_REQUEST_IDS: usize = 1_024;
+/// Maximum single-step jump allowed for `fencing_epoch` (prevents `u64::MAX` lockout).
+pub const MAX_FENCING_EPOCH_JUMP: u64 = 1_000_000;
 
 /// Result of advancing [`RuntimeStateMachine`] for a request.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,7 +41,7 @@ pub struct RuntimeStateMachine {
     fencing_epoch: u64,
     expected_manifest_sha256: Option<String>,
     restart_timestamps_secs: VecDeque<u64>,
-    cancelled_request_ids: Vec<String>,
+    cancelled_request_ids: VecDeque<String>,
 }
 
 impl RuntimeStateMachine {
@@ -50,7 +54,7 @@ impl RuntimeStateMachine {
             fencing_epoch: 0,
             expected_manifest_sha256: None,
             restart_timestamps_secs: VecDeque::new(),
-            cancelled_request_ids: Vec::new(),
+            cancelled_request_ids: VecDeque::new(),
         }
     }
 
@@ -174,17 +178,37 @@ impl RuntimeStateMachine {
             );
         }
 
-        // 4. Reject stale fencing epochs on all requests targeting an older epoch.
-        if req.fencing_epoch < self.fencing_epoch {
-            return self.error_transition(
-                req.request_id.clone(),
-                ErrorCode::StaleFencingEpoch,
-                false,
-                vec![format!(
-                    "stale fencing_epoch {}; current epoch is {}",
-                    req.fencing_epoch, self.fencing_epoch
-                )],
-            );
+        // 4. Enforce monotonic fencing epochs (with saturation guard) on mutating verbs.
+        // Read-only `probe` and `status` are exempt from stale-epoch rejection.
+        let is_read_only = matches!(
+            payload,
+            RequestPayload::Probe(_) | RequestPayload::Status(_)
+        );
+        if !is_read_only {
+            if req.fencing_epoch < self.fencing_epoch {
+                return self.error_transition(
+                    req.request_id.clone(),
+                    ErrorCode::StaleFencingEpoch,
+                    false,
+                    vec![format!(
+                        "stale fencing_epoch {}; current epoch is {}",
+                        req.fencing_epoch, self.fencing_epoch
+                    )],
+                );
+            }
+            if req.fencing_epoch == u64::MAX
+                || req.fencing_epoch.saturating_sub(self.fencing_epoch) > MAX_FENCING_EPOCH_JUMP
+            {
+                return self.error_transition(
+                    req.request_id.clone(),
+                    ErrorCode::PolicyDenied,
+                    false,
+                    vec![format!(
+                        "fencing_epoch {} rejected (exceeds safe jump from {})",
+                        req.fencing_epoch, self.fencing_epoch
+                    )],
+                );
+            }
         }
 
         // 5. Execute verb-specific transition.
@@ -222,78 +246,119 @@ impl RuntimeStateMachine {
                 p.manifest_sha256.as_deref(),
                 whpx_available,
             ),
-            RequestPayload::Stop(p) => {
-                let drain = p
-                    .drain_timeout_ms
-                    .clamp(MIN_DRAIN_TIMEOUT_MS, MAX_DRAIN_TIMEOUT_MS);
-                self.fencing_epoch = fencing_epoch;
-                self.state = RuntimeState::Stopped;
-                self.ok_transition(
-                    request_id,
-                    vec![format!(
-                        "runtime stopping gracefully (drain_timeout_ms={drain})"
-                    )],
+            RequestPayload::Stop(p) => self.handle_stop(request_id, fencing_epoch, p),
+            RequestPayload::Repair(p) => self.handle_repair(request_id, fencing_epoch, &p),
+            RequestPayload::Remove(p) => self.handle_remove(request_id, fencing_epoch, &p),
+            RequestPayload::Cancel(p) => self.handle_cancel(request_id, fencing_epoch, &p),
+        }
+    }
+
+    fn handle_stop(
+        &mut self,
+        request_id: &str,
+        fencing_epoch: u64,
+        p: crate::protocol::StopPayload,
+    ) -> StateTransition {
+        if self.state == RuntimeState::Uninstalled {
+            return self.error_transition(
+                request_id.to_owned(),
+                ErrorCode::PolicyDenied,
+                false,
+                vec!["cannot stop an uninstalled runtime".to_owned()],
+            );
+        }
+        let drain = p
+            .drain_timeout_ms
+            .clamp(MIN_DRAIN_TIMEOUT_MS, MAX_DRAIN_TIMEOUT_MS);
+        self.fencing_epoch = fencing_epoch;
+        self.state = RuntimeState::Stopped;
+        self.ok_transition(
+            request_id,
+            vec![format!(
+                "runtime stopping gracefully (drain_timeout_ms={drain})"
+            )],
+            false,
+            true,
+            Some(drain),
+        )
+    }
+
+    fn handle_repair(
+        &mut self,
+        request_id: &str,
+        fencing_epoch: u64,
+        p: &crate::protocol::RepairPayload,
+    ) -> StateTransition {
+        if let Some(ref supplied) = p.manifest_sha256 {
+            if let Err(code) = self.verify_manifest_digest(Some(supplied)) {
+                return self.error_transition(
+                    request_id.to_owned(),
+                    code,
                     false,
-                    true,
-                    Some(drain),
-                )
-            }
-            RequestPayload::Repair(p) => {
-                if let Some(ref supplied) = p.manifest_sha256 {
-                    if let Err(code) = self.verify_manifest_digest(Some(supplied)) {
-                        return self.error_transition(
-                            request_id.to_owned(),
-                            code,
-                            false,
-                            vec!["repair manifest SHA-256 digest mismatch".to_owned()],
-                        );
-                    }
-                }
-                self.fencing_epoch = fencing_epoch;
-                self.restart_timestamps_secs.clear();
-                self.state = RuntimeState::Stopped;
-                self.ok_transition(
-                    request_id,
-                    vec![format!("repair completed for {:?}", p.repair_target)],
-                    false,
-                    false,
-                    None,
-                )
-            }
-            RequestPayload::Remove(p) => {
-                if p.confirm_installation_id != self.installation_id {
-                    return self.error_transition(
-                        request_id.to_owned(),
-                        ErrorCode::InstallationMismatch,
-                        false,
-                        vec!["confirm_installation_id does not match owning runtime".to_owned()],
-                    );
-                }
-                self.fencing_epoch = fencing_epoch;
-                self.state = RuntimeState::Uninstalled;
-                self.expected_manifest_sha256 = None;
-                self.ok_transition(
-                    request_id,
-                    vec!["runtime removed".to_owned()],
-                    false,
-                    true,
-                    Some(MIN_DRAIN_TIMEOUT_MS),
-                )
-            }
-            RequestPayload::Cancel(p) => {
-                self.fencing_epoch = fencing_epoch;
-                if !self.is_cancelled(&p.target_request_id) {
-                    self.cancelled_request_ids.push(p.target_request_id.clone());
-                }
-                self.ok_transition(
-                    request_id,
-                    vec![format!("cancelled request {}", p.target_request_id)],
-                    false,
-                    false,
-                    None,
-                )
+                    vec!["repair manifest SHA-256 digest mismatch".to_owned()],
+                );
             }
         }
+        let was_running = self.state == RuntimeState::Running;
+        self.fencing_epoch = fencing_epoch;
+        self.restart_timestamps_secs.clear();
+        self.state = RuntimeState::Stopped;
+        self.ok_transition(
+            request_id,
+            vec![format!("repair completed for {:?}", p.repair_target)],
+            false,
+            was_running,
+            was_running.then_some(MIN_DRAIN_TIMEOUT_MS),
+        )
+    }
+
+    fn handle_remove(
+        &mut self,
+        request_id: &str,
+        fencing_epoch: u64,
+        p: &crate::protocol::RemovePayload,
+    ) -> StateTransition {
+        if p.confirm_installation_id != self.installation_id {
+            return self.error_transition(
+                request_id.to_owned(),
+                ErrorCode::InstallationMismatch,
+                false,
+                vec!["confirm_installation_id does not match owning runtime".to_owned()],
+            );
+        }
+        self.fencing_epoch = fencing_epoch;
+        self.state = RuntimeState::Uninstalled;
+        self.expected_manifest_sha256 = None;
+        self.ok_transition(
+            request_id,
+            vec!["runtime removed".to_owned()],
+            false,
+            true,
+            Some(MIN_DRAIN_TIMEOUT_MS),
+        )
+    }
+
+    fn handle_cancel(
+        &mut self,
+        request_id: &str,
+        fencing_epoch: u64,
+        p: &crate::protocol::CancelPayload,
+    ) -> StateTransition {
+        self.fencing_epoch = fencing_epoch;
+        if !self.is_cancelled(&p.target_request_id) {
+            if self.cancelled_request_ids.len() >= MAX_CANCELLED_REQUEST_IDS {
+                let _ = self.cancelled_request_ids.pop_front();
+            }
+            self.cancelled_request_ids
+                .push_back(p.target_request_id.clone());
+        }
+        self.ok_transition(
+            request_id,
+            vec![format!("cancelled request {}", p.target_request_id)],
+            false,
+            false,
+            None,
+        )
     }
 
     fn handle_install(
@@ -303,6 +368,14 @@ impl RuntimeStateMachine {
         manifest_sha256: String,
         whpx_available: bool,
     ) -> StateTransition {
+        if self.state == RuntimeState::Running {
+            return self.error_transition(
+                request_id.to_owned(),
+                ErrorCode::PolicyDenied,
+                false,
+                vec!["cannot install while runtime is running; stop first".to_owned()],
+            );
+        }
         if !whpx_available {
             return self.error_transition(
                 request_id.to_owned(),
@@ -338,6 +411,14 @@ impl RuntimeStateMachine {
         manifest_sha256: Option<&str>,
         whpx_available: bool,
     ) -> StateTransition {
+        if self.state == RuntimeState::Uninstalled {
+            return self.error_transition(
+                request_id.to_owned(),
+                ErrorCode::PolicyDenied,
+                false,
+                vec!["cannot start an uninstalled runtime".to_owned()],
+            );
+        }
         if !whpx_available {
             return self.error_transition(
                 request_id.to_owned(),
@@ -389,14 +470,7 @@ impl RuntimeStateMachine {
 
     fn verify_manifest_digest(&self, supplied: Option<&str>) -> Result<(), ErrorCode> {
         let Some(ref expected) = self.expected_manifest_sha256 else {
-            // If no pinned digest is configured yet, still require a valid hex digest when supplied.
-            if let Some(d) = supplied {
-                return if is_valid_sha256_hex(d) {
-                    Ok(())
-                } else {
-                    Err(ErrorCode::DigestMismatch)
-                };
-            }
+            // Fail closed: reject start/install when no manifest digest is pinned.
             return Err(ErrorCode::DigestMismatch);
         };
         let Some(actual) = supplied else {
@@ -574,6 +648,235 @@ mod tests {
 
         // Once the window rolls forward past 300s, restarts are allowed again.
         assert_eq!(sm.record_crash_and_should_restart(400), Ok(1));
+    }
+
+    #[test]
+    fn fails_closed_when_expected_manifest_digest_is_unpinned() {
+        let mut sm = RuntimeStateMachine::new("inst-alpha");
+        let start = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-1",
+            5_000,
+            1,
+            &RequestPayload::Start(StartPayload {
+                topology_profile: TopologyProfile::CompanyLite,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        let t = sm.handle_request(&start, true);
+        assert_eq!(t.response.error_code, ErrorCode::DigestMismatch);
+        assert_eq!(sm.state(), RuntimeState::Stopped);
+        assert_eq!(sm.fencing_epoch(), 0);
+
+        let install = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-2",
+            5_000,
+            1,
+            &RequestPayload::Install(InstallPayload {
+                manifest_sha256: good_digest(),
+                topology_profile: TopologyProfile::CompanyLite,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&install, true).response.error_code,
+            ErrorCode::DigestMismatch
+        );
+    }
+
+    #[test]
+    fn guards_epoch_saturation_and_exempts_read_only_verbs() {
+        let mut sm = RuntimeStateMachine::new("inst-alpha");
+        sm.set_expected_manifest_sha256(Some(good_digest()));
+
+        let max_ep = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-max",
+            5_000,
+            u64::MAX,
+            &RequestPayload::Start(StartPayload {
+                topology_profile: TopologyProfile::CompanyLite,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&max_ep, true).response.error_code,
+            ErrorCode::PolicyDenied
+        );
+        assert_eq!(sm.fencing_epoch(), 0);
+
+        let normal = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-start",
+            5_000,
+            5,
+            &RequestPayload::Start(StartPayload {
+                topology_profile: TopologyProfile::CompanyLite,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&normal, true).response.error_code,
+            ErrorCode::None
+        );
+
+        let stale_status = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-status",
+            5_000,
+            0,
+            &RequestPayload::Status(crate::protocol::StatusPayload {}),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&stale_status, true).response.error_code,
+            ErrorCode::None
+        );
+
+        let stale_probe = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-probe",
+            5_000,
+            0,
+            &RequestPayload::Probe(ProbePayload {}),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&stale_probe, true).response.error_code,
+            ErrorCode::None
+        );
+    }
+
+    #[test]
+    fn enforces_lifecycle_guards_and_caps_cancelled_ids() {
+        let mut sm = RuntimeStateMachine::new("inst-alpha");
+        sm.set_expected_manifest_sha256(Some(good_digest()));
+
+        let start = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-1",
+            5_000,
+            1,
+            &RequestPayload::Start(StartPayload {
+                topology_profile: TopologyProfile::CompanyLite,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&start, true).response.error_code,
+            ErrorCode::None
+        );
+
+        // Install while Running is rejected.
+        let install = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-2",
+            5_000,
+            2,
+            &RequestPayload::Install(InstallPayload {
+                manifest_sha256: good_digest(),
+                topology_profile: TopologyProfile::CompanyLite,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&install, true).response.error_code,
+            ErrorCode::PolicyDenied
+        );
+        assert_eq!(sm.state(), RuntimeState::Running);
+
+        // Repair while Running flags should_shutdown.
+        let repair = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-3",
+            5_000,
+            2,
+            &RequestPayload::Repair(crate::protocol::RepairPayload {
+                repair_target: crate::protocol::RepairTarget::ServiceState,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        let rep_t = sm.handle_request(&repair, true);
+        assert_eq!(rep_t.response.error_code, ErrorCode::None);
+        assert!(rep_t.should_shutdown);
+        assert_eq!(sm.state(), RuntimeState::Stopped);
+
+        // Remove -> Start/Stop rejected from Uninstalled.
+        let remove = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-4",
+            5_000,
+            3,
+            &RequestPayload::Remove(crate::protocol::RemovePayload {
+                confirm_installation_id: "inst-alpha".to_owned(),
+                delete_user_data: false,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&remove, true).response.error_code,
+            ErrorCode::None
+        );
+        assert_eq!(sm.state(), RuntimeState::Uninstalled);
+        assert_eq!(
+            sm.handle_request(&start, true).response.error_code,
+            ErrorCode::StaleFencingEpoch
+        );
+        let start_new = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-5",
+            5_000,
+            4,
+            &RequestPayload::Start(StartPayload {
+                topology_profile: TopologyProfile::CompanyLite,
+                manifest_sha256: Some(good_digest()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&start_new, true).response.error_code,
+            ErrorCode::PolicyDenied
+        );
+        let stop_new = RuntimeRequest::with_payload(
+            "inst-alpha",
+            "req-6",
+            5_000,
+            4,
+            &RequestPayload::Stop(StopPayload {
+                drain_timeout_ms: 2_000,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sm.handle_request(&stop_new, true).response.error_code,
+            ErrorCode::PolicyDenied
+        );
+    }
+
+    #[test]
+    fn cancelled_request_ids_ring_stays_bounded() {
+        let mut sm = RuntimeStateMachine::new("inst-alpha");
+        for i in 0..(MAX_CANCELLED_REQUEST_IDS + 20) {
+            let c = RuntimeRequest::with_payload(
+                "inst-alpha",
+                format!("c-{i}"),
+                5_000,
+                5,
+                &RequestPayload::Cancel(crate::protocol::CancelPayload {
+                    target_request_id: format!("target-{i}"),
+                }),
+            )
+            .unwrap();
+            let _ = sm.handle_request(&c, true);
+        }
+        assert!(!sm.is_cancelled("target-0"));
+        assert!(sm.is_cancelled(&format!("target-{}", MAX_CANCELLED_REQUEST_IDS + 19)));
     }
 
     #[test]

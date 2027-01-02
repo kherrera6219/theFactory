@@ -204,12 +204,23 @@ pub struct InstallPayload {
     pub topology_profile: TopologyProfile,
 }
 
+fn deserialize_non_null_option_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 /// Payload for the `start` verb.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StartPayload {
     pub topology_profile: TopologyProfile,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_option_string"
+    )]
     pub manifest_sha256: Option<String>,
 }
 
@@ -225,7 +236,11 @@ pub struct StopPayload {
 #[serde(deny_unknown_fields)]
 pub struct RepairPayload {
     pub repair_target: RepairTarget,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_non_null_option_string"
+    )]
     pub manifest_sha256: Option<String>,
 }
 
@@ -604,6 +619,11 @@ pub fn decode_frame(bytes: &[u8]) -> Result<(&[u8], usize), ProtocolError> {
         .map_err(|_| ProtocolError::IncompleteFrame)?;
     let payload_len = usize::try_from(u32::from_be_bytes(header_arr))
         .map_err(|_| ProtocolError::PayloadTooLarge { len: usize::MAX })?;
+    if payload_len == 0 {
+        return Err(ProtocolError::InvalidRequest(
+            "empty frame payload".to_owned(),
+        ));
+    }
     if payload_len > MAX_FRAME_BYTES {
         return Err(ProtocolError::PayloadTooLarge { len: payload_len });
     }
@@ -611,6 +631,11 @@ pub fn decode_frame(bytes: &[u8]) -> Result<(&[u8], usize), ProtocolError> {
         .checked_add(payload_len)
         .ok_or(ProtocolError::PayloadTooLarge { len: payload_len })?;
     let payload = bytes.get(4..total).ok_or(ProtocolError::IncompleteFrame)?;
+    if total != bytes.len() {
+        return Err(ProtocolError::InvalidRequest(
+            "trailing bytes after frame".to_owned(),
+        ));
+    }
     Ok((payload, total))
 }
 
@@ -620,12 +645,18 @@ pub fn decode_frame(bytes: &[u8]) -> Result<(&[u8], usize), ProtocolError> {
 ///
 /// # Errors
 ///
-/// Returns [`ProtocolError::PayloadTooLarge`] if oversized or [`ProtocolError::Io`] on I/O failure.
+/// Returns [`ProtocolError::PayloadTooLarge`] if oversized,
+/// [`ProtocolError::InvalidRequest`] if zero-length, or [`ProtocolError::Io`] on I/O failure.
 pub fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, ProtocolError> {
     let mut header = [0u8; 4];
     reader.read_exact(&mut header)?;
     let payload_len = usize::try_from(u32::from_be_bytes(header))
         .map_err(|_| ProtocolError::PayloadTooLarge { len: usize::MAX })?;
+    if payload_len == 0 {
+        return Err(ProtocolError::InvalidRequest(
+            "empty frame payload".to_owned(),
+        ));
+    }
     if payload_len > MAX_FRAME_BYTES {
         return Err(ProtocolError::PayloadTooLarge { len: payload_len });
     }
@@ -661,10 +692,11 @@ pub fn parse_request_bytes(raw: &[u8]) -> Result<RuntimeRequest, ProtocolError> 
     serde_json::from_slice(raw).map_err(|e| ProtocolError::InvalidRequest(e.to_string()))
 }
 
-/// Validates `installation_id` against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`.
+/// Validates `installation_id` against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`,
+/// also rejecting trailing `.` (which aliases on Windows NTFS).
 #[must_use]
 pub fn is_valid_installation_id(id: &str) -> bool {
-    is_valid_ident(id, 64)
+    is_valid_ident(id, 64) && !id.ends_with('.')
 }
 
 /// Validates `request_id` against `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`.
@@ -858,11 +890,76 @@ mod tests {
         }
 
         #[test]
-        fn random_frame_payload_roundtrips(payload in proptest::collection::vec(any::<u8>(), 0..1024)) {
+        fn random_frame_payload_roundtrips(payload in proptest::collection::vec(any::<u8>(), 1..1024)) {
             let frame = encode_frame(&payload).unwrap();
             let (decoded, consumed) = decode_frame(&frame).unwrap();
             prop_assert_eq!(decoded, payload.as_slice());
             prop_assert_eq!(consumed, frame.len());
         }
+    }
+
+    #[test]
+    fn rejects_zero_length_and_trailing_bytes_frames() {
+        let zero = 0u32.to_be_bytes();
+        assert!(matches!(
+            decode_frame(&zero),
+            Err(ProtocolError::InvalidRequest(_))
+        ));
+        let mut cursor = std::io::Cursor::new(zero);
+        assert!(matches!(
+            read_frame(&mut cursor),
+            Err(ProtocolError::InvalidRequest(_))
+        ));
+
+        let mut trailing = encode_frame(b"hi").unwrap();
+        trailing.push(0xFF);
+        assert!(matches!(
+            decode_frame(&trailing),
+            Err(ProtocolError::InvalidRequest(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_explicit_null_manifest_sha256_and_trailing_dot_install_id() {
+        assert!(is_valid_installation_id("inst-1"));
+        assert!(!is_valid_installation_id("inst-1."));
+
+        let null_start = serde_json::json!({
+            "protocol_major": 1,
+            "protocol_minor": 0,
+            "installation_id": "inst-1",
+            "request_id": "req-null-start",
+            "deadline_ms": 5000,
+            "fencing_epoch": 1,
+            "verb": "start",
+            "payload": {
+                "topology_profile": "company-lite",
+                "manifest_sha256": null
+            }
+        });
+        let req = parse_request_bytes(&serde_json::to_vec(&null_start).unwrap()).unwrap();
+        assert!(matches!(
+            req.parse_and_validate_payload(),
+            Err(ProtocolError::InvalidRequest(_))
+        ));
+
+        let null_repair = serde_json::json!({
+            "protocol_major": 1,
+            "protocol_minor": 0,
+            "installation_id": "inst-1",
+            "request_id": "req-null-repair",
+            "deadline_ms": 5000,
+            "fencing_epoch": 1,
+            "verb": "repair",
+            "payload": {
+                "repair_target": "lock",
+                "manifest_sha256": null
+            }
+        });
+        let req = parse_request_bytes(&serde_json::to_vec(&null_repair).unwrap()).unwrap();
+        assert!(matches!(
+            req.parse_and_validate_payload(),
+            Err(ProtocolError::InvalidRequest(_))
+        ));
     }
 }

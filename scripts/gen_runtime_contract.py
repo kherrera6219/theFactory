@@ -225,7 +225,7 @@ def run(schema_path: Path, output_path: Path, check: bool) -> int:
                 file=sys.stderr,
             )
             return 1
-        actual_bytes = output_path.read_bytes()
+        actual_bytes = output_path.read_bytes().replace(b"\r\n", b"\n")
         if actual_bytes != rendered_bytes:
             print(
                 f"ERROR: Runtime contract drift detected in {output_path}. "

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
@@ -79,8 +80,10 @@ afterEach(() => {
 });
 
 const TEST_ORIGIN = "http://127.0.0.1:3100";
+const BUNDLED_STARTING_URL = pathToFileURL(path.join(__dirname, "starting.html")).href;
+const BUNDLED_WIZARD_URL = pathToFileURL(path.join(__dirname, "setup-wizard.html")).href;
 const TRUSTED_EVENT = { senderFrame: { url: `${TEST_ORIGIN}/settings` } };
-const STARTING_EVENT = { senderFrame: { url: "file:///app/starting.html" } };
+const STARTING_EVENT = { senderFrame: { url: BUNDLED_STARTING_URL } };
 
 function setup(
   options: {
@@ -323,23 +326,83 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
         TEST_ORIGIN,
       ),
     ).toBe(false);
-    expect(isTrustedIpcSender({ senderFrame: { url: "not-a-url" } }, TEST_ORIGIN)).toBe(false);
-
-    // file: protocol only when explicitly allowed and strictly local
     expect(
       isTrustedIpcSender(
-        { senderFrame: { url: "file:///app/starting.html" } },
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview%2ftok/m1/index.html" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview%252ftok/m1/index.html" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/%E0%A4%A" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://user:pass@127.0.0.1:3100/settings" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "http://user@127.0.0.1:3100/settings" } },
+        TEST_ORIGIN,
+      ),
+    ).toBe(false);
+    expect(isTrustedIpcSender({ senderFrame: { url: "not-a-url" } }, TEST_ORIGIN)).toBe(false);
+
+    // Subframes rejected when sender.mainFrame is present
+    const mainFrame = { url: `${TEST_ORIGIN}/settings` };
+    const subFrame = { url: `${TEST_ORIGIN}/settings` };
+    expect(
+      isTrustedIpcSender({ senderFrame: mainFrame, sender: { mainFrame } }, TEST_ORIGIN),
+    ).toBe(true);
+    expect(
+      isTrustedIpcSender({ senderFrame: subFrame, sender: { mainFrame } }, TEST_ORIGIN),
+    ).toBe(false);
+
+    // file: protocol only when explicitly allowed and strictly matches bundled HTML pages
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: BUNDLED_STARTING_URL } },
         TEST_ORIGIN,
         { allowFileProtocol: true },
       ),
     ).toBe(true);
     expect(
       isTrustedIpcSender(
-        { senderFrame: { url: "file:///app/starting.html" } },
+        { senderFrame: { url: `${BUNDLED_WIZARD_URL}?step=1#top` } },
         null,
         { allowFileProtocol: true },
       ),
     ).toBe(true);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file:///C:/evil.html" } },
+        TEST_ORIGIN,
+        { allowFileProtocol: true },
+      ),
+    ).toBe(false);
+    expect(
+      isTrustedIpcSender(
+        { senderFrame: { url: "file:///app/starting.html" } },
+        TEST_ORIGIN,
+        { allowFileProtocol: true },
+      ),
+    ).toBe(false);
     expect(
       isTrustedIpcSender(
         { senderFrame: { url: "file://attacker.example/share/starting.html" } },
@@ -349,13 +412,13 @@ describe("registerIpcHandlers — artifact dir containment, platform, and diagno
     ).toBe(false);
     expect(
       isTrustedIpcSender(
-        { senderFrame: { url: "file:///app/starting.html" } },
+        { senderFrame: { url: BUNDLED_STARTING_URL } },
         TEST_ORIGIN,
         { allowFileProtocol: false },
       ),
     ).toBe(false);
     expect(
-      isTrustedIpcSender({ senderFrame: { url: "file:///app/starting.html" } }, TEST_ORIGIN),
+      isTrustedIpcSender({ senderFrame: { url: BUNDLED_STARTING_URL } }, TEST_ORIGIN),
     ).toBe(false);
 
     const openLogs = vi.fn();

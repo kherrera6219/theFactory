@@ -823,6 +823,16 @@ export const PROJECT_MESSAGES: Record<string, Translation> = {
     fr: "Échec de l'enregistrement de la configuration d'exécution.",
     ar: "تعذّر حفظ إعداد التشغيل.",
   },
+  "Failed to load runtime configuration from the desktop shell.": {
+    es: "No se pudo cargar la configuración de ejecución desde la aplicación de escritorio.",
+    fr: "Échec du chargement de la configuration d'exécution depuis l'application de bureau.",
+    ar: "تعذّر تحميل إعداد التشغيل من تطبيق سطح المكتب.",
+  },
+  "Runtime configuration unavailable": {
+    es: "Configuración de ejecución no disponible",
+    fr: "Configuration d'exécution indisponible",
+    ar: "إعداد التشغيل غير متاح",
+  },
   "Unable to launch approved fix mission.": {
     es: "No se pudo iniciar la misión de corrección aprobada.",
     fr: "Impossible de lancer la mission corrective approuvée.",

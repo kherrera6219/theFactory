@@ -3,8 +3,13 @@
 
 use std::io::{self, Write};
 use std::net::TcpListener;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 use runtime_core::{
     allocate_endpoints, parse_excluded_port_ranges, validate_endpoints, EndpointError,
@@ -40,6 +45,7 @@ pub fn is_local_port_available(port: u16) -> bool {
 pub fn query_excluded_port_ranges() -> Vec<ExcludedPortRange> {
     let Ok(output) = Command::new("netsh")
         .args(["int", "ipv4", "show", "excludedportrange", "tcp"])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
         return Vec::new();
@@ -97,7 +103,11 @@ pub fn write_endpoints_atomic(
     })?;
 
     let target = dir.join(ENDPOINTS_FILENAME);
-    let tmp = dir.join(format!("{ENDPOINTS_FILENAME}.tmp.{}", std::process::id()));
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        "{ENDPOINTS_FILENAME}.tmp.{}.{seq}",
+        std::process::id()
+    ));
     let json = serde_json::to_vec_pretty(endpoints)?;
 
     let mut file = std::fs::File::create(&tmp).map_err(|source| PortsError::Io {

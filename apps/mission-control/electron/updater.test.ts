@@ -224,6 +224,57 @@ describe("setupUpdater", () => {
     )?.[1] as (() => string) | undefined;
     expect(versionHandler?.()).toBe("2.6.0");
   });
+
+  it("rejects untrusted sender origins when getAllowedOrigin is supplied", async () => {
+    const globalFetchSpy = vi.spyOn(globalThis, "fetch");
+    let allowedOrigin: string | null = "http://127.0.0.1:3100";
+    try {
+      setupUpdater(() => allowedOrigin);
+
+      const versionHandler = handleMock.mock.calls.find(
+        ([channel]) => channel === IPC_CHANNELS.UPDATER_GET_VERSION,
+      )?.[1] as ((event?: unknown) => string | null) | undefined;
+      const checkHandler = handleMock.mock.calls.find(
+        ([channel]) => channel === IPC_CHANNELS.UPDATER_CHECK_RELEASE,
+      )?.[1] as ((event?: unknown) => unknown) | undefined;
+
+      const trustedFrame = { url: "http://127.0.0.1:3100/settings" };
+      expect(versionHandler?.({ senderFrame: trustedFrame, sender: { mainFrame: trustedFrame } })).toBe(
+        "2.6.0",
+      );
+
+      const untrustedEvents: unknown[] = [
+        undefined,
+        {},
+        { senderFrame: { url: "https://evil.example/" } },
+        { senderFrame: { url: "http://127.0.0.1:3101/" } },
+        { senderFrame: { url: "http://user:pass@127.0.0.1:3100/settings" } },
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/preview/index.html" } },
+        { senderFrame: { url: "http://127.0.0.1:3100/api/local/%70review/index.html" } },
+        {
+          senderFrame: { url: "http://127.0.0.1:3100/settings" },
+          sender: { mainFrame: { url: "http://127.0.0.1:3100/" } },
+        },
+      ];
+
+      for (const event of untrustedEvents) {
+        expect(versionHandler?.(event)).toBeNull();
+        expect(await checkHandler?.(event)).toBeNull();
+      }
+
+      allowedOrigin = null;
+      expect(
+        versionHandler?.({ senderFrame: trustedFrame, sender: { mainFrame: trustedFrame } }),
+      ).toBeNull();
+      expect(
+        await checkHandler?.({ senderFrame: trustedFrame, sender: { mainFrame: trustedFrame } }),
+      ).toBeNull();
+
+      expect(globalFetchSpy).not.toHaveBeenCalled();
+    } finally {
+      globalFetchSpy.mockRestore();
+    }
+  });
 });
 
 describe("parseChecksumsManifest and verifyReleaseSha256", () => {

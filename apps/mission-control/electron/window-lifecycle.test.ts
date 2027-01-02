@@ -567,35 +567,61 @@ describe("createMainWindow", () => {
   });
 });
 
-function extractBrowserWindowOptionBlocks(source: string): string[] {
-  const blocks: string[] = [];
-  const marker = "new BrowserWindow(";
-  let searchFrom = 0;
-
-  while (searchFrom < source.length) {
-    const startIdx = source.indexOf(marker, searchFrom);
-    if (startIdx === -1) break;
-    const braceStart = source.indexOf("{", startIdx + marker.length);
-    if (braceStart === -1) break;
-
-    let depth = 0;
-    let endIdx = -1;
-    for (let i = braceStart; i < source.length; i += 1) {
-      if (source[i] === "{") depth += 1;
-      else if (source[i] === "}") {
-        depth -= 1;
-        if (depth === 0) {
-          endIdx = i;
-          break;
+function findMatchingBrace(source: string, braceStart: number): number {
+  let depth = 0;
+  for (let i = braceStart; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          i += 2;
+          continue;
         }
+        if (source[i] === quote) break;
+        i += 1;
       }
+      continue;
     }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractBrowserWindowOptionBlocks(source: string): string[] {
+  const scrubbed = stripTsComments(source);
+  const blocks: string[] = [];
+  const bwCallRe = /\bnew\s+(?:[A-Za-z_$][A-Za-z0-9_$]*\.)?BrowserWindow\s*\(/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = bwCallRe.exec(scrubbed)) !== null) {
+    let idx = match.index + match[0].length;
+    while (idx < scrubbed.length && /\s/.test(scrubbed[idx])) {
+      idx += 1;
+    }
+    if (scrubbed[idx] !== "{") continue;
+    const endIdx = findMatchingBrace(scrubbed, idx);
     if (endIdx === -1) break;
-    blocks.push(source.slice(braceStart, endIdx + 1));
-    searchFrom = endIdx + 1;
+    blocks.push(scrubbed.slice(idx, endIdx + 1));
+    bwCallRe.lastIndex = endIdx + 1;
   }
 
   return blocks;
+}
+
+function extractNamedObjectBlock(block: string, key: string): string | null {
+  const re = new RegExp(`\\b${key}\\s*:\\s*\\{`);
+  const match = re.exec(block);
+  if (!match) return null;
+  const braceStart = match.index + match[0].length - 1;
+  const braceEnd = findMatchingBrace(block, braceStart);
+  if (braceEnd === -1) return null;
+  return block.slice(braceStart, braceEnd + 1);
 }
 
 function stripTsComments(source: string): string {
@@ -644,9 +670,19 @@ function stripHtmlComments(source: string): string {
   let i = 0;
   while (i < source.length) {
     if (source.startsWith("<!--", i)) {
-      const end = source.indexOf("-->", i + 4);
-      if (end === -1) break;
-      i = end + 3;
+      const stdEnd = source.indexOf("-->", i + 4);
+      const bangEnd = source.indexOf("--!>", i + 4);
+      let closeIdx = -1;
+      let closeLen = 0;
+      if (stdEnd !== -1 && (bangEnd === -1 || stdEnd < bangEnd)) {
+        closeIdx = stdEnd;
+        closeLen = 3;
+      } else if (bangEnd !== -1) {
+        closeIdx = bangEnd;
+        closeLen = 4;
+      }
+      if (closeIdx === -1) break;
+      i = closeIdx + closeLen;
       continue;
     }
     out += source[i];
@@ -662,12 +698,43 @@ describe("Electron BrowserWindow hardening invariants (AUD-19)", () => {
 
     expect(blocks.length).toBeGreaterThanOrEqual(3);
     for (const block of blocks) {
-      expect(block).toMatch(/contextIsolation\s*:\s*true/);
-      expect(block).toMatch(/nodeIntegration\s*:\s*false/);
-      expect(block).toMatch(/sandbox\s*:\s*true/);
-      expect(block).not.toMatch(/webSecurity\s*:\s*false/);
-      expect(block).not.toMatch(/webviewTag\s*:\s*true/);
+      const webPrefs = extractNamedObjectBlock(block, "webPreferences");
+      expect(webPrefs).not.toBeNull();
+      expect(webPrefs).toMatch(/contextIsolation\s*:\s*true/);
+      expect(webPrefs).toMatch(/nodeIntegration\s*:\s*false/);
+      expect(webPrefs).toMatch(/sandbox\s*:\s*true/);
+      expect(webPrefs).not.toMatch(/webSecurity\s*:\s*false/);
+      expect(webPrefs).not.toMatch(/webviewTag\s*:\s*true/);
+      expect(webPrefs).not.toMatch(/allowRunningInsecureContent\s*:\s*true/);
+      expect(webPrefs).not.toMatch(/nodeIntegrationInWorker\s*:\s*true/);
+      expect(webPrefs).not.toMatch(/nodeIntegrationInSubFrames\s*:\s*true/);
+      expect(webPrefs).not.toMatch(/experimentalFeatures\s*:\s*true/);
     }
+  });
+
+  it("handles HTML5 --!> comment close and TS comments / electron.BrowserWindow calls in scanners", () => {
+    expect(stripHtmlComments("<!-- hide --!><webview src='https://evil'></webview>")).toBe(
+      "<webview src='https://evil'></webview>",
+    );
+    expect(stripHtmlComments("a<!-- normal -->b")).toBe("ab");
+
+    const synthetic = `
+      // new BrowserWindow({ ignored: true })
+      const win = new electron.BrowserWindow({
+        // stray closing brace in comment: }
+        width: 800,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+    `;
+    const blocks = extractBrowserWindowOptionBlocks(synthetic);
+    expect(blocks).toHaveLength(1);
+    const prefs = extractNamedObjectBlock(blocks[0], "webPreferences");
+    expect(prefs).toMatch(/contextIsolation\s*:\s*true/);
+    expect(prefs).not.toContain("ignored");
   });
 
   it("contains zero <webview tags in electron/*.html and non-test electron/*.ts", () => {

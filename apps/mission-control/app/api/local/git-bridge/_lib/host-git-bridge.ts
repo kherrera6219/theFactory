@@ -62,6 +62,12 @@ const HARDENED_GIT_FLAGS = [
   "filter.lfs.smudge=",
   "-c",
   "filter.lfs.process=",
+  "-c",
+  "uploadpack.packObjectsHook=",
+  "-c",
+  "core.gitProxy=",
+  "-c",
+  "core.alternateRefsCommand=",
 ];
 
 export function orchestratorInternalBaseUrl(): string {
@@ -72,15 +78,41 @@ export function internalServiceApiKey(): string {
   return process.env.INTERNAL_SERVICE_API_KEY?.trim() || "";
 }
 
-export function resolveSandboxWorkspaceHostRoot(): string {
-  const configured = process.env.SANDBOX_WORKSPACE_HOST_ROOT?.trim();
-  const isPosixOnWindows =
-    process.platform === "win32" &&
-    Boolean(configured) &&
-    configured!.startsWith("/") &&
-    !configured!.startsWith("//");
-  if (configured && !isPosixOnWindows) {
-    return path.resolve(configured);
+function isPosixPathOnPlatform(value: string, platform: NodeJS.Platform): boolean {
+  if (platform !== "win32") return false;
+  const trimmed = value.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//");
+}
+
+export function resolveSandboxWorkspaceHostRoot(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  const configured = env.SANDBOX_WORKSPACE_HOST_ROOT?.trim();
+  const droppedPosixOnWindows =
+    Boolean(configured) && isPosixPathOnPlatform(configured!, platform);
+  if (configured && !droppedPosixOnWindows) {
+    return pathMod.resolve(configured);
+  }
+  if (droppedPosixOnWindows) {
+    console.warn(
+      "[host-git-bridge] Ignoring POSIX SANDBOX_WORKSPACE_HOST_ROOT on Windows; resolving to explicit Windows data directory instead.",
+    );
+  }
+  const explicitDataDir = env.THEFACTORY_DATA_DIR?.trim();
+  if (explicitDataDir && !isPosixPathOnPlatform(explicitDataDir, platform)) {
+    return pathMod.join(pathMod.resolve(explicitDataDir), "sandbox-workspace");
+  }
+  const appData = env.APPDATA?.trim();
+  if (platform === "win32" && appData && !isPosixPathOnPlatform(appData, platform)) {
+    return pathMod.join(pathMod.resolve(appData), "theFactory");
+  }
+  if (droppedPosixOnWindows) {
+    throw new HostGitBridgeError(
+      409,
+      "SANDBOX_WORKSPACE_HOST_ROOT is a POSIX path on Windows and no Windows data directory (THEFACTORY_DATA_DIR or APPDATA) is configured.",
+    );
   }
   return path.resolve(process.cwd(), "..", "..", ".sandbox-workspace");
 }
@@ -121,6 +153,7 @@ function sanitizedGitEnv(): NodeJS.ProcessEnv {
     NODE_ENV: process.env.NODE_ENV,
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "theFactory",
     GIT_AUTHOR_EMAIL: "factory@local",
     GIT_COMMITTER_NAME: "theFactory",
@@ -175,14 +208,15 @@ function sensitiveDeniedRoots(): string[] {
     "/run",
   ];
   if (process.platform === "win32") {
-    const systemRoot = process.env.SystemRoot?.trim() || "C:\\Windows";
+    const systemDrive = (process.env.SystemDrive?.trim() || "C:").replace(/[\\/]+$/, "");
+    const systemRoot = process.env.SystemRoot?.trim() || `${systemDrive}\\Windows`;
     denied.push(
       systemRoot,
-      process.env.ProgramFiles?.trim() || "C:\\Program Files",
-      process.env["ProgramFiles(x86)"]?.trim() || "C:\\Program Files (x86)",
-      process.env.ProgramData?.trim() || "C:\\ProgramData",
-      "C:\\Recovery",
-      "C:\\System Volume Information",
+      process.env.ProgramFiles?.trim() || `${systemDrive}\\Program Files`,
+      process.env["ProgramFiles(x86)"]?.trim() || `${systemDrive}\\Program Files (x86)`,
+      process.env.ProgramData?.trim() || `${systemDrive}\\ProgramData`,
+      `${systemDrive}\\Recovery`,
+      `${systemDrive}\\System Volume Information`,
     );
   }
   const home = os.homedir()?.trim();
@@ -271,12 +305,14 @@ export async function validateAndInspectHostGitRepo(rawHostPath: string): Promis
   headCommit: string;
 }> {
   const trimmed = rawHostPath.trim();
+  const isSingleSlashRootOnWin32 = process.platform === "win32" && /^[\\/]/.test(trimmed);
   if (
     !trimmed ||
     /[\r\n\0]/.test(trimmed) ||
     trimmed.startsWith("-") ||
     trimmed.startsWith("\\\\") ||
     trimmed.startsWith("//") ||
+    isSingleSlashRootOnWin32 ||
     !path.isAbsolute(trimmed)
   ) {
     throw new HostGitBridgeError(
@@ -362,14 +398,20 @@ export function loadBoundReposRegistry(): BoundReposFile {
   return { schema_version: "bound_host_repos.v1", bindings: {} };
 }
 
-function saveBoundRepoEntry(entry: BoundHostRepoEntry): void {
-  const regPath = resolveBoundReposRegistryPath();
-  fs.mkdirSync(path.dirname(regPath), { recursive: true });
-  const current = loadBoundReposRegistry();
-  current.bindings[entry.binding_id] = entry;
-  const tmpPath = `${regPath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2), { encoding: "utf-8", mode: 0o600 });
-  fs.renameSync(tmpPath, regPath);
+let boundReposWriteChain: Promise<void> = Promise.resolve();
+
+function saveBoundRepoEntry(entry: BoundHostRepoEntry): Promise<void> {
+  const task = boundReposWriteChain.then(() => {
+    const regPath = resolveBoundReposRegistryPath();
+    fs.mkdirSync(path.dirname(regPath), { recursive: true });
+    const current = loadBoundReposRegistry();
+    current.bindings[entry.binding_id] = entry;
+    const tmpPath = `${regPath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+    fs.writeFileSync(tmpPath, JSON.stringify(current, null, 2), { encoding: "utf-8", mode: 0o600 });
+    fs.renameSync(tmpPath, regPath);
+  });
+  boundReposWriteChain = task.catch(() => undefined);
+  return task;
 }
 
 export function findBoundRepoEntry(params: {
@@ -535,7 +577,7 @@ export async function bindAndSyncHostRepo(params: {
     bound_at: existing?.bound_at || new Date().toISOString(),
     last_synced_commit: syncedCommit,
   };
-  saveBoundRepoEntry(entry);
+  await saveBoundRepoEntry(entry);
 
   const apiKey = internalServiceApiKey();
   if (!apiKey) {
@@ -688,18 +730,28 @@ export async function pushVerifiedBranchToHostRepo(params: {
     await reportFailure(reason);
     throw new HostGitBridgeError(404, reason);
   }
-  if (!fs.existsSync(bound.host_repo_realpath)) {
+  let realRepoPath: string;
+  try {
+    const stat = fs.lstatSync(bound.host_repo_realpath);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      const reason = "Bound host repository path must be a real directory (symlinks rejected).";
+      await reportFailure(reason);
+      throw new HostGitBridgeError(400, reason);
+    }
+    realRepoPath = fs.realpathSync(bound.host_repo_realpath);
+  } catch (err) {
+    if (err instanceof HostGitBridgeError) throw err;
     const reason = "Bound host repository path is no longer present on disk.";
     await reportFailure(reason);
     throw new HostGitBridgeError(404, reason);
   }
-  assertHostRepoPathAllowed(fs.realpathSync(bound.host_repo_realpath));
+  assertHostRepoPathAllowed(realRepoPath);
 
   let checkedOutBranch = "";
   try {
     checkedOutBranch = await runHostGit([
       "-C",
-      bound.host_repo_realpath,
+      realRepoPath,
       "symbolic-ref",
       "--quiet",
       "--short",
@@ -721,14 +773,14 @@ export async function pushVerifiedBranchToHostRepo(params: {
       `--git-dir=${mirrorHostDir}`,
       "push",
       "--no-verify",
-      bound.host_repo_realpath,
+      realRepoPath,
       refspec,
     ]);
   } catch (err) {
-    const reason =
-      err instanceof Error
-        ? `Local branch push rejected: ${err.message}`
-        : "Local branch push rejected.";
+    console.warn(
+      `[host-git-bridge] git push failed detail for mission=${params.missionId} branch=${validatedBranch}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    const reason = "Local branch push rejected by the host repository. Check server logs for details.";
     await reportFailure(reason);
     throw new HostGitBridgeError(409, reason);
   }
@@ -754,7 +806,7 @@ export async function pushVerifiedBranchToHostRepo(params: {
       audit_event_type: confirmation.confirmed
         ? "LOCAL_GIT_BRANCH_PUSHED"
         : (gateData.audit_event_type ?? "MIRROR_BRANCH_PREPARED"),
-      host_repo_name: path.basename(bound.host_repo_realpath),
+      host_repo_name: path.basename(realRepoPath),
     },
   };
 }
