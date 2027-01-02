@@ -67,7 +67,7 @@ REQUIRED_DENY_CIDRS: tuple[str, ...] = (
 
 _OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
 _SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
-_PACK_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_PACK_ID_RE = _OPAQUE_ID_RE
 _SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -85,7 +85,13 @@ _RESERVED_DOS_NAMES: frozenset[str] = frozenset(
         "CONOUT$",
         "CLOCK$",
         *(f"COM{i}" for i in range(0, 10)),
+        "COM\u00B9",
+        "COM\u00B2",
+        "COM\u00B3",
         *(f"LPT{i}" for i in range(0, 10)),
+        "LPT\u00B9",
+        "LPT\u00B2",
+        "LPT\u00B3",
     }
 )
 _FORBIDDEN_SECRET_SEGMENTS: frozenset[str] = frozenset(
@@ -422,7 +428,7 @@ def _normalize_network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Netw
     if not isinstance(entry, str) or not entry.strip():
         raise JobValidationError(f"Invalid deny_cidrs entry: {entry!r}")
     try:
-        return ipaddress.ip_network(entry, strict=False)
+        return ipaddress.ip_network(entry, strict=True)
     except ValueError as exc:
         raise JobValidationError(f"Invalid deny_cidrs entry: {entry!r}") from exc
 

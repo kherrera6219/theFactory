@@ -1033,7 +1033,7 @@ describe("live-preview-proxy (loopback-only Job VM preview)", () => {
   });
 
   it("handles WS upstream errors, early EOF, oversized headers, excess/head bytes, timeout 504, unsafe path, header auth, and expired upgrade", async () => {
-    let mode: "normal" | "oversized" | "eof" | "excess" | "hang" = "normal";
+    let mode: "normal" | "oversized" | "oversizedTerminated" | "eof" | "excess" | "hang" = "normal";
     const rawSockets = new Set<net.Socket>();
     const rawUpstream = net.createServer((sock) => {
       rawSockets.add(sock);
@@ -1046,6 +1046,17 @@ describe("live-preview-proxy (loopback-only Job VM preview)", () => {
           if (!buf.includes("\r\n\r\n")) return;
           if (mode === "oversized") {
             sock.write("HTTP/1.1 101 Switching Protocols\r\nX-Pad: " + "a".repeat(18 * 1024));
+            return;
+          }
+          if (mode === "oversizedTerminated") {
+            sock.write(
+              "HTTP/1.1 101 Switching Protocols\r\n" +
+                "Upgrade: websocket\r\n" +
+                "Connection: Upgrade\r\n" +
+                "X-Pad: " +
+                "a".repeat(18 * 1024) +
+                "\r\n\r\n",
+            );
             return;
           }
           if (mode === "eof") {
@@ -1166,6 +1177,17 @@ describe("live-preview-proxy (loopback-only Job VM preview)", () => {
     });
     expect(oversizedWs.statusLine).toContain("502");
     oversizedWs.socket.destroy();
+
+    // Oversized upstream upgrade headers (>16 KiB) WITH terminator in one chunk -> 502
+    mode = "oversizedTerminated";
+    const oversizedTerminatedWs = await sendRawUpgrade({
+      port: proxy.port,
+      path: `/${proxy.token}/ws`,
+      headers: { Origin: ALLOWED_ORIGIN },
+    });
+    expect(oversizedTerminatedWs.statusLine).toContain("502");
+    expect(oversizedTerminatedWs.statusLine).not.toContain("101");
+    oversizedTerminatedWs.socket.destroy();
 
     // Upstream closes socket before sending 101 -> 502
     mode = "eof";
