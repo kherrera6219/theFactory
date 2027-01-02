@@ -9,6 +9,87 @@ import path from "path";
 import { readPersistedRuntimeConfigFile } from "./factory-stack";
 import type { RuntimeProbeState } from "./runtime-provider";
 
+export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 50 * 1024 * 1024;
+export const DIAGNOSTIC_RETENTION_DAYS = 14;
+
+const PEM_PRIVATE_KEY_RE =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const BEARER_TOKEN_RE = /\bBearer\s+[^\s]+/gi;
+const API_KEY_TOKEN_RE =
+  /\b(?:sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{16}|xox[bp]-[A-Za-z0-9-]+)\b/g;
+const WINDOWS_SID_RE = /\bS-1-5-[0-9-]+\b/g;
+const WINDOWS_USER_DIR_RE = /[A-Za-z]:\\Users\\[^\\/:*?"<>|\r\n]+/gi;
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const URL_QUERY_RE =
+  /(https?:\/\/[^\s?#]+|(?<![\\A-Za-z0-9])\/[A-Za-z0-9._~:/@!$&'()*+,;=-]+)\?(?!<redacted>)[^\s#"'>)]+/gi;
+
+const MAX_REDACTION_DEPTH = 12;
+
+export function redactDiagnosticText(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(PEM_PRIVATE_KEY_RE, "[REDACTED_PRIVATE_KEY]")
+    .replace(BEARER_TOKEN_RE, "Bearer [REDACTED_TOKEN]")
+    .replace(API_KEY_TOKEN_RE, "[REDACTED_TOKEN]")
+    .replace(WINDOWS_SID_RE, "[REDACTED_SID]")
+    .replace(WINDOWS_USER_DIR_RE, "<USER_DIR>")
+    .replace(EMAIL_RE, "[REDACTED_EMAIL]")
+    .replace(URL_QUERY_RE, "$1?<redacted>");
+}
+
+export function redactDiagnosticPayload(value: unknown, maxDepth = MAX_REDACTION_DEPTH): unknown {
+  const seen = new WeakSet<object>();
+
+  function visit(current: unknown, depth: number): unknown {
+    if (typeof current === "string") {
+      return redactDiagnosticText(current);
+    }
+    if (
+      current === null ||
+      current === undefined ||
+      typeof current === "number" ||
+      typeof current === "boolean"
+    ) {
+      return current;
+    }
+    if (typeof current === "bigint") {
+      return String(current);
+    }
+    if (typeof current !== "object") {
+      return redactDiagnosticText(String(current));
+    }
+    if (depth >= maxDepth) {
+      return "[REDACTED_DEPTH_LIMIT]";
+    }
+    if (seen.has(current)) {
+      return "[CIRCULAR]";
+    }
+    seen.add(current);
+
+    if (current instanceof Error) {
+      return {
+        name: redactDiagnosticText(current.name),
+        message: redactDiagnosticText(current.message),
+        stack: redactDiagnosticText(current.stack ?? "")
+          .split("\n")
+          .slice(0, 40),
+      };
+    }
+
+    if (Array.isArray(current)) {
+      return current.map((item) => visit(item, depth + 1));
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(current as Record<string, unknown>)) {
+      out[key] = visit(entry, depth + 1);
+    }
+    return out;
+  }
+
+  return visit(value, 0);
+}
+
 // %LOCALAPPDATA%\theFactory\Diagnostics on Windows (app.getPath("userData")
 // resolves under %APPDATA%/%LOCALAPPDATA% per Electron platform conventions).
 function diagnosticsDir(): string {
@@ -93,10 +174,12 @@ function writeCrashReport(kind: string, error: unknown): string {
   const report = {
     ...baseDiagnostics(),
     crash_kind: kind,
-    error_name: err.name,
-    error_message: err.message,
-    // Stack frames can contain file paths but not secrets; keep them for debugging.
-    stack: (err.stack ?? "").split("\n").slice(0, 40),
+    error_name: redactDiagnosticText(err.name),
+    error_message: redactDiagnosticText(err.message),
+    // Stack frames can contain file paths; scrub user dirs, secrets, SIDs, and emails.
+    stack: redactDiagnosticText(err.stack ?? "")
+      .split("\n")
+      .slice(0, 40),
   };
   try {
     atomicWriteJson(reportPath, report);
@@ -114,10 +197,11 @@ export function recordProcessIncident(kind: string, details: Record<string, unkn
   try {
     const dir = diagnosticsDir();
     const reportPath = path.join(dir, "crash-report.json");
+    const sanitizedDetails = redactDiagnosticPayload(details) as Record<string, unknown>;
     const report = {
       ...baseDiagnostics(),
       crash_kind: kind,
-      ...details,
+      ...sanitizedDetails,
     };
     atomicWriteJson(reportPath, report);
     return reportPath;

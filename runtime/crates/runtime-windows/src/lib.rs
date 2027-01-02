@@ -1,0 +1,35 @@
+#![deny(unsafe_op_in_unsafe_fn)]
+
+//! Windows-specific runtime primitives: user-SID ACL'd named pipes (`AUD-03`),
+//! OS-enforced exclusive installation lock (v3 Bug #1), current-user DPAPI
+//! (`AUD-33`), native WHPX probing and Windows path sanitization (v3 Bug #6/#7),
+//! and loopback port probing / atomic endpoint persistence (`GAP-18`).
+
+pub mod dpapi;
+pub mod lock;
+pub mod pipe;
+pub mod ports;
+pub mod whpx_probe;
+
+pub use dpapi::{
+    protect_current_user, protect_current_user_with_entropy, unprotect_current_user,
+    unprotect_current_user_with_entropy, DpapiError, DPAPI_APP_ENTROPY,
+};
+pub use lock::{ExclusiveInstallLock, LockError};
+pub use pipe::{
+    build_pipe_sddl, current_user_sid_string, pipe_name_for_install, ClientIdentity,
+    PipeConnection, PipeError, PipeServer, PipeSession,
+};
+pub use ports::{
+    allocate_live_endpoints, is_local_port_available, probe_default_port_conflicts,
+    query_excluded_port_ranges, read_endpoints, write_endpoints_atomic, PortsError,
+};
+pub use whpx_probe::{
+    collect_probe_snapshot, probe_free_disk_gb, probe_free_ram_mb, probe_hcs_status,
+    probe_is_admin, probe_whpx_available, validate_windows_path, PathValidationError,
+};
+
+/// Encodes a Rust string slice as a null-terminated UTF-16 vector for Win32 `*W` APIs.
+pub(crate) fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}

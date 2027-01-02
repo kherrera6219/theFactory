@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/runtime-core",
+    "crates/runtime-windows",
+    "crates/supervisor",
+    "crates/broker",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.101.0"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+version = "0.1.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+
+[workspace.dependencies]
+runtime-core = { path = "crates/runtime-core" }
+runtime-windows = { path = "crates/runtime-windows" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+zeroize = { version = "1.8", features = ["derive"] }
+sha2 = "0.10"
+uuid = { version = "1.16", features = ["v4"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_Security_Cryptography",
+] }
+proptest = "1.6"
+tempfile = "3.19"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "02",
+  "status": "phase2_complete_shadow_mode_verified_on_win11_home",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/phase-2-rust-runtime",
+  "base_commit": "eb30d90f50b59e3d31c15916556311b7cbe6802a",
+  "pyproject_version": "3.1.1",
+  "reports_dir_gitignored": true,
+  "reports_gitignore_rule": ".gitignore:62:reports/",
+  "strangler_fig_gate": {
+    "env_var": "THEFACTORY_USE_RUST_SUPERVISOR",
+    "default_enabled": false,
+    "production_docker_fallback": false,
+    "full_cutover_phase": "03/08A"
+  },
+  "evidence_files": {
+    "phase02_markdown": "docs/evidence/phase02_rust_runtime_2027-01-01.md",
+    "tracked_exit_json": "docs/evidence/phase-02-exit.json",
+    "local_reports_exit_json": "reports/phase-exits/phase-02.json",
+    "ipc_schema": "contracts/runtime/v1/runtime-ipc.schema.json",
+    "generated_ts_types": "apps/mission-control/app/lib/types/runtime.gen.ts",
+    "rust_workspace_manifest": "runtime/Cargo.toml",
+    "ts_supervisor_client": "apps/mission-control/electron/runtime-supervisor-client.ts"
+  },
+  "work_orders": {
+    "02_1_versioned_ipc_contract": {
+      "status": "PASS",
+      "schema_draft": "2020-12",
+      "protocol_version": "1.0",
+      "max_frame_bytes": 1048576,
+      "pipe_prefix": "\\\\.\\pipe\\thefactory-runtime-",
+      "verbs": ["probe", "install", "start", "status", "stop", "repair", "remove", "cancel"],
+      "error_code_count": 15,
+      "generator_check_exit": 0,
+      "ruff_errors": 0,
+      "pytest_passed": 6
+    },
+    "02_2_rust_workspace": {
+      "status": "PASS",
+      "rust_toolchain": "1.101.0",
+      "target": "x86_64-pc-windows-msvc",
+      "csharp_or_cpp_added": false,
+      "crates": {
+        "runtime-core": { "unsafe_policy": "forbid", "tests_passed": 23 },
+        "runtime-windows": { "unsafe_policy": "deny_unsafe_op_in_unsafe_fn", "tests_passed": 7 },
+        "supervisor": { "unsafe_policy": "forbid", "tests_passed": 5, "binary": "thefactory-supervisor.exe" },
+        "broker": { "unsafe_policy": "deny_unsafe_op_in_unsafe_fn", "tests_passed": 3 }
+      },
+      "cargo_fmt_exit": 0,
+      "cargo_clippy_exit": 0,
+      "cargo_test_passed": 38,
+      "cargo_test_failed": 0,
+      "cargo_build_exit": 0,
+      "cargo_deny_exit": 0,
+      "cargo_audit_dependencies": 96,
+      "cargo_audit_vulnerabilities": 0
+    },
+    "02_3_staged_shadow_mode_and_ci": {
+      "status": "PASS_SHADOW_MODE_WIN11_HOME_CUTOVER_IN_03_08A",
+      "electron_lint_errors": 0,
+      "electron_lint_warnings": 1,
+      "electron_tsc_test_exit": 0,
+      "vitest_files_passed": 134,
+      "vitest_tests_passed": 833,
+      "runtime_supervisor_client_tests": 15,
+      "diagnostics_redaction_added": true,
+      "output_folders_posix_guard_added": true,
+      "window_lifecycle_aud19_invariants_added": true,
+      "ci_rust_runtime_job_added": true,
+      "ci_yaml_valid": true,
+      "production_review_audit_passed": 23,
+      "production_review_audit_total": 23
+    },
+    "02_4_authenticated_local_ipc": {
+      "status": "PASS_WIN11_HOME_UNPRIVILEGED",
+      "sddl_restricted_to_system_and_owner_sid": true,
+      "pipe_reject_remote_clients": true,
+      "first_pipe_instance_enforced": true,
+      "exclusive_os_lock": true,
+      "dpapi_ui_forbidden": true,
+      "detached_lifecycle_gap17_verified": true,
+      "dynamic_port_allocation_gap18_verified": true
+    }
+  },
+  "live_cross_runtime_e2e": {
+    "executed_at_utc": "2027-01-02T01:27:33.388Z",
+    "node_version": "v26.1.0",
+    "platform": "win32",
+    "arch": "x64",
+    "sanitized": true,
+    "test_a_probe_shadow": {
+      "duration_ms": 67.59,
+      "status": "ok",
+      "error_code": "none",
+      "whpx_available": true,
+      "recommended_backend": "whpx",
+      "is_admin": false,
+      "free_ram_mb": 26676.7,
+      "free_disk_gb": 168.93,
+      "port_conflicts": [8100, 8101, 8102],
+      "excluded_port_range_count": 9,
+      "compare_without_exact_os_caption": {
+        "matched": true,
+        "diffs": []
+      },
+      "compare_with_exact_os_caption": {
+        "matched": false,
+        "diffs": [
+          "os_caption mismatch: ts=Microsoft Windows 11 Home rust=Microsoft Windows (windows)"
+        ]
+      }
+    },
+    "test_b_named_pipe_rpc": {
+      "pipe_ready_ms": 105.08,
+      "probe_ok": true,
+      "status_ok": true,
+      "unsupported_version_rejected": true,
+      "unsupported_version_error_code": "unsupported_protocol_version",
+      "start_epoch_5_ok": true,
+      "allocated_endpoints": {
+        "api_gateway_url": "http://127.0.0.1:8103",
+        "orchestrator_url": "http://127.0.0.1:8104",
+        "protocol_bus_url": "http://127.0.0.1:8105",
+        "embedded_ui_url": "http://127.0.0.1:47631",
+        "live_preview_ephemeral_base": "http://127.0.0.1:48000"
+      },
+      "endpoints_file_matched": true,
+      "stale_fencing_epoch_status_rejected": true,
+      "stale_fencing_epoch_stop_rejected": true,
+      "stale_fencing_epoch_error_code": "stale_fencing_epoch",
+      "detached_after_disconnect_alive": true,
+      "graceful_stop_ok": true,
+      "graceful_stop_exit_code": 0,
+      "temp_dir_cleaned": true,
+      "stdout_empty": true,
+      "stderr_empty": true
+    }
+  },
+  "followup_refinements_phase_03_04": [
+    {
+      "file": "runtime/crates/runtime-windows/src/whpx_probe.rs",
+      "field": "hcs_status",
+      "observation": "Currently checks vmcompute.dll loadability and reports 'available', whereas Phase 01 proved computecore.dll!HcsEnumerateComputeSystems returns 0x8037011b (access_denied) unprivileged on Windows 11 Home.",
+      "action": "Invoke HcsEnumerateComputeSystems (or emit dll_present_unprobed) in Phase 03/04."
+    },
+    {
+      "file": "runtime/crates/runtime-windows/src/whpx_probe.rs",
+      "field": "os_caption",
+      "observation": "Currently emits generic 'Microsoft Windows (windows)' rather than the specific OS edition caption 'Microsoft Windows 11 Home'.",
+      "action": "Query edition caption from Windows registry/WMI in Phase 03/04 so strict compareShadowProbe matches with os_caption specified."
+    }
+  ],
+  "deferred_to_ms_partner_make_ready": [
+    "Multi-SKU Windows hardware matrix (Pro x64, Enterprise x64, Smart App Control ON, 16 GB RAM host)",
+    "Multi-user privileged broker UAC isolation and PE/Authenticode code signing verification"
+  ]
+}

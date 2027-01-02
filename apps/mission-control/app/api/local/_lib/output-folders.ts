@@ -27,6 +27,23 @@ export function repoRoot(): string {
   return path.resolve(process.cwd(), "..", "..");
 }
 
+export function isPosixGuestPath(candidatePath: string): boolean {
+  const trimmed = candidatePath.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//");
+}
+
+export function assertHostCompatibleOutputPath(
+  candidatePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32" && isPosixGuestPath(candidatePath)) {
+    throw new OutputFolderValidationError(
+      "POSIX guest path cannot be resolved or opened directly on Windows.",
+    );
+  }
+  return candidatePath;
+}
+
 /**
  * Host folder the orchestrator delivers mission output into. The desktop app
  * sets MISSION_OUTPUT_ROOT to the same %APPDATA% folder it bind-mounts into the
@@ -34,18 +51,28 @@ export function repoRoot(): string {
  * cwd alone pointed the installed app at a folder inside its own install dir
  * that nothing writes to.
  */
-export function missionOutputRoot(): string {
+export function missionOutputRoot(platform: NodeJS.Platform = process.platform): string {
   const configured = process.env.MISSION_OUTPUT_ROOT?.trim();
-  return configured ? path.resolve(configured) : path.resolve(repoRoot(), "output");
+  if (configured) {
+    assertHostCompatibleOutputPath(configured, platform);
+    return path.resolve(configured);
+  }
+  return path.resolve(repoRoot(), "output");
 }
 
-export function resolveMissionOutputFolder(missionId: string): MissionOutputFolder {
+export function resolveMissionOutputFolder(
+  missionId: string,
+  options?: { platform?: NodeJS.Platform },
+): MissionOutputFolder {
+  const platform = options?.platform ?? process.platform;
   const normalizedMissionId = missionId.trim();
+  assertHostCompatibleOutputPath(normalizedMissionId, platform);
   if (!MISSION_ID_PATTERN.test(normalizedMissionId)) {
     throw new OutputFolderValidationError("Invalid mission id.");
   }
 
-  const outputRoot = missionOutputRoot();
+  const outputRoot = missionOutputRoot(platform);
+  assertHostCompatibleOutputPath(outputRoot, platform);
   const targetPath = path.resolve(outputRoot, normalizedMissionId);
   const relative = path.relative(outputRoot, targetPath);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
@@ -63,7 +90,17 @@ export function resolveMissionOutputFolder(missionId: string): MissionOutputFold
  * Resolves the canonical realpath of a mission output directory and confirms
  * it is a directory contained within the realpath'd output root.
  */
-export function resolveRealOutputDirectory(folder: MissionOutputFolder): string | null {
+export function resolveRealOutputDirectory(
+  folder: MissionOutputFolder,
+  options?: { platform?: NodeJS.Platform },
+): string | null {
+  const platform = options?.platform ?? process.platform;
+  if (
+    platform === "win32" &&
+    (isPosixGuestPath(folder.outputRoot) || isPosixGuestPath(folder.targetPath))
+  ) {
+    return null;
+  }
   try {
     const realRoot = realpathSync(folder.outputRoot);
     const realTarget = realpathSync(folder.targetPath);

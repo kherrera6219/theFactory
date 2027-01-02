@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thefactory.local/contracts/runtime/v1/runtime-ipc.schema.json",
+  "title": "theFactory Runtime IPC Protocol v1",
+  "description": "Single-source versioned IPC contract for Phase 02 local runtime management (AUD-29). All mutating requests and envelopes set additionalProperties: false to fail closed on unknown fields.",
+  "x-protocol": {
+    "major": 1,
+    "minor": 0,
+    "supported_versions": ["1.0"],
+    "max_frame_bytes": 1048576,
+    "pipe_prefix": "\\\\.\\pipe\\thefactory-runtime-"
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/RuntimeRequest" },
+    { "$ref": "#/$defs/RuntimeResponse" }
+  ],
+  "$defs": {
+    "ProtocolVersion": {
+      "type": "object",
+      "description": "Negotiated protocol version tuple.",
+      "additionalProperties": false,
+      "required": ["major", "minor"],
+      "properties": {
+        "major": {
+          "type": "integer",
+          "const": 1,
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Verb": {
+      "type": "string",
+      "description": "Supported runtime IPC verbs.",
+      "enum": [
+        "probe",
+        "install",
+        "start",
+        "status",
+        "stop",
+        "repair",
+        "remove",
+        "cancel"
+      ]
+    },
+    "TopologyProfile": {
+      "type": "string",
+      "description": "Deployment topology profile managed by the local runtime.",
+      "enum": ["company-lite", "full-6db"]
+    },
+    "RuntimeState": {
+      "type": "string",
+      "description": "Observed lifecycle state of the local runtime.",
+      "enum": [
+        "uninstalled",
+        "stopped",
+        "probing",
+        "starting",
+        "running",
+        "degraded",
+        "stopping",
+        "repairing",
+        "error"
+      ]
+    },
+    "ResponseStatus": {
+      "type": "string",
+      "description": "Outcome classification of a runtime IPC response frame.",
+      "enum": ["ok", "progress", "error", "rejected_version"]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "description": "Stable machine-readable error codes returned by the runtime service.",
+      "enum": [
+        "none",
+        "unsupported_protocol_version",
+        "invalid_request",
+        "payload_too_large",
+        "unauthorized_caller",
+        "ownership_lock_conflict",
+        "stale_fencing_epoch",
+        "virtualization_disabled",
+        "policy_denied",
+        "installation_mismatch",
+        "port_conflict",
+        "disk_exhausted",
+        "digest_mismatch",
+        "retry_budget_exhausted",
+        "internal_error"
+      ]
+    },
+    "RepairTarget": {
+      "type": "string",
+      "description": "Scoped subsystem target for the repair verb.",
+      "enum": ["lock", "endpoints", "health", "service_state"]
+    },
+    "InstallationId": {
+      "type": "string",
+      "description": "Stable identifier for a local theFactory installation.",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+    },
+    "RequestId": {
+      "type": "string",
+      "description": "Caller-supplied unique identifier for correlation and cancellation.",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "Sha256Hex": {
+      "type": "string",
+      "description": "Lowercase hexadecimal SHA-256 digest.",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "LoopbackUrl": {
+      "type": "string",
+      "description": "Loopback-only URL bound to 127.0.0.1.",
+      "pattern": "^https?://127\\.0\\.0\\.1(:[0-9]{1,5})?(/.*)?$"
+    },
+    "ProgressUpdate": {
+      "type": "object",
+      "description": "Incremental progress update emitted while a long-running verb executes.",
+      "additionalProperties": false,
+      "required": ["step", "fraction", "detail"],
+      "properties": {
+        "step": {
+          "type": "string"
+        },
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "ExcludedPortRange": {
+      "type": "object",
+      "description": "Host TCP port range reserved/excluded by the OS (e.g. Hyper-V/WinNAT).",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "RuntimeEndpoints": {
+      "type": "object",
+      "description": "Loopback service endpoints exposed by a running local runtime.",
+      "additionalProperties": false,
+      "required": [
+        "api_gateway_url",
+        "orchestrator_url",
+        "protocol_bus_url",
+        "embedded_ui_url",
+        "live_preview_ephemeral_base"
+      ],
+      "properties": {
+        "api_gateway_url": { "$ref": "#/$defs/LoopbackUrl" },
+        "orchestrator_url": { "$ref": "#/$defs/LoopbackUrl" },
+        "protocol_bus_url": { "$ref": "#/$defs/LoopbackUrl" },
+        "embedded_ui_url": { "$ref": "#/$defs/LoopbackUrl" },
+        "live_preview_ephemeral_base": { "$ref": "#/$defs/LoopbackUrl" }
+      }
+    },
+    "ProbeSnapshot": {
+      "type": "object",
+      "description": "Host capability and port-availability probe snapshot.",
+      "additionalProperties": false,
+      "required": [
+        "os_caption",
+        "arch",
+        "is_admin",
+        "whpx_available",
+        "hcs_status",
+        "hyperv_wmi_status",
+        "recommended_backend",
+        "free_ram_mb",
+        "free_disk_gb",
+        "port_conflicts",
+        "excluded_port_ranges"
+      ],
+      "properties": {
+        "os_caption": { "type": "string" },
+        "arch": { "type": "string" },
+        "is_admin": { "type": "boolean" },
+        "whpx_available": { "type": "boolean" },
+        "hcs_status": { "type": "string" },
+        "hyperv_wmi_status": { "type": "string" },
+        "recommended_backend": { "type": "string" },
+        "free_ram_mb": { "type": "number", "minimum": 0 },
+        "free_disk_gb": { "type": "number", "minimum": 0 },
+        "port_conflicts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "excluded_port_ranges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ExcludedPortRange" }
+        }
+      }
+    },
+    "ProbePayload": {
+      "type": "object",
+      "description": "Empty payload for the probe verb.",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "StatusPayload": {
+      "type": "object",
+      "description": "Empty payload for the status verb.",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "InstallPayload": {
+      "type": "object",
+      "description": "Payload for the install verb.",
+      "additionalProperties": false,
+      "required": ["manifest_sha256", "topology_profile"],
+      "properties": {
+        "manifest_sha256": { "$ref": "#/$defs/Sha256Hex" },
+        "topology_profile": { "$ref": "#/$defs/TopologyProfile" }
+      }
+    },
+    "StartPayload": {
+      "type": "object",
+      "description": "Payload for the start verb.",
+      "additionalProperties": false,
+      "required": ["topology_profile"],
+      "properties": {
+        "topology_profile": { "$ref": "#/$defs/TopologyProfile" },
+        "manifest_sha256": { "$ref": "#/$defs/Sha256Hex" }
+      }
+    },
+    "StopPayload": {
+      "type": "object",
+      "description": "Payload for the stop verb.",
+      "additionalProperties": false,
+      "required": ["drain_timeout_ms"],
+      "properties": {
+        "drain_timeout_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 30000
+        }
+      }
+    },
+    "RepairPayload": {
+      "type": "object",
+      "description": "Payload for the repair verb.",
+      "additionalProperties": false,
+      "required": ["repair_target"],
+      "properties": {
+        "repair_target": { "$ref": "#/$defs/RepairTarget" },
+        "manifest_sha256": { "$ref": "#/$defs/Sha256Hex" }
+      }
+    },
+    "RemovePayload": {
+      "type": "object",
+      "description": "Payload for the remove verb.",
+      "additionalProperties": false,
+      "required": ["confirm_installation_id", "delete_user_data"],
+      "properties": {
+        "confirm_installation_id": { "$ref": "#/$defs/InstallationId" },
+        "delete_user_data": { "type": "boolean" }
+      }
+    },
+    "CancelPayload": {
+      "type": "object",
+      "description": "Payload for the cancel verb.",
+      "additionalProperties": false,
+      "required": ["target_request_id"],
+      "properties": {
+        "target_request_id": { "$ref": "#/$defs/RequestId" }
+      }
+    },
+    "RuntimeRequest": {
+      "type": "object",
+      "description": "Client-to-runtime request envelope discriminated by verb.",
+      "additionalProperties": false,
+      "required": [
+        "protocol_major",
+        "protocol_minor",
+        "installation_id",
+        "request_id",
+        "deadline_ms",
+        "fencing_epoch",
+        "verb",
+        "payload"
+      ],
+      "properties": {
+        "protocol_major": {
+          "type": "integer",
+          "const": 1,
+          "minimum": 0
+        },
+        "protocol_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "installation_id": { "$ref": "#/$defs/InstallationId" },
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "deadline_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 600000
+        },
+        "fencing_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verb": { "$ref": "#/$defs/Verb" },
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "verb": { "const": "probe" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/ProbePayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "install" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/InstallPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "start" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/StartPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "status" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/StatusPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "stop" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/StopPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "repair" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/RepairPayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "remove" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/RemovePayload" } }
+          }
+        },
+        {
+          "if": {
+            "properties": { "verb": { "const": "cancel" } },
+            "required": ["verb"]
+          },
+          "then": {
+            "properties": { "payload": { "$ref": "#/$defs/CancelPayload" } }
+          }
+        }
+      ]
+    },
+    "RuntimeResponse": {
+      "type": "object",
+      "description": "Runtime-to-client response envelope with redacted safe diagnostics.",
+      "additionalProperties": false,
+      "required": [
+        "protocol_major",
+        "protocol_minor",
+        "request_id",
+        "installation_id",
+        "fencing_epoch",
+        "status",
+        "state",
+        "retryable",
+        "error_code",
+        "diagnostics"
+      ],
+      "properties": {
+        "protocol_major": {
+          "type": "integer",
+          "const": 1,
+          "minimum": 0
+        },
+        "protocol_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "installation_id": { "$ref": "#/$defs/InstallationId" },
+        "fencing_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": { "$ref": "#/$defs/ResponseStatus" },
+        "state": { "$ref": "#/$defs/RuntimeState" },
+        "retryable": { "type": "boolean" },
+        "error_code": { "$ref": "#/$defs/ErrorCode" },
+        "diagnostics": {
+          "type": "array",
+          "description": "Redacted, caller-safe diagnostic strings (no secrets or raw credentials).",
+          "items": { "type": "string" }
+        },
+        "progress": {
+          "oneOf": [
+            { "$ref": "#/$defs/ProgressUpdate" },
+            { "type": "null" }
+          ]
+        },
+        "endpoints": {
+          "oneOf": [
+            { "$ref": "#/$defs/RuntimeEndpoints" },
+            { "type": "null" }
+          ]
+        },
+        "probe_snapshot": {
+          "oneOf": [
+            { "$ref": "#/$defs/ProbeSnapshot" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

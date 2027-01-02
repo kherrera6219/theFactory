@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2027.01.01.7
+Document version: 2027.01.01.8
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.7** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.8** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.8 · Application 3.1.1
+
+Record Phase 02 Rust runtime control workspace, versioned IPC contract, ACL named pipe, and live TS-Rust parity evidence
+
+- TF-22-052 · 1.0.0 · Phase 02 Rust Runtime Control & Authenticated Local IPC Evidence (2027-01-01)
+- TF-25-002 · 1.4.10 · Current Handoff
+- TF-26-007 · 1.0.5 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.7 · Application 3.1.1
 
