@@ -895,6 +895,7 @@ mod tests {
             my_sid
         );
         let check = std::process::Command::new("powershell")
+            .env_remove("PSModulePath")
             .args(["-NoProfile", "-Command", &ps_script])
             .output()
             .unwrap();
