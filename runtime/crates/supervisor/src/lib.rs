@@ -10,18 +10,20 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use runtime_core::{
-    extract_tar_file_to_quarantine, is_valid_installation_id, parse_job_descriptor, parse_manifest,
-    parse_request_bytes, plan_ordered_drain, read_frame, reconcile_orphan_jobs, redact_diagnostics,
-    validate_job_descriptor, validate_manifest, write_frame, DrainPlan, ErrorCode, JobDescriptor,
-    JobLifecycleError, JobValidationError, ManifestError, ManifestSummary,
+    check_fence_allows_write, extract_tar_file_to_quarantine, is_valid_installation_id,
+    parse_job_descriptor, parse_manifest, parse_request_bytes, plan_ordered_drain, read_frame,
+    reconcile_orphan_jobs, redact_diagnostics, validate_job_descriptor, validate_manifest,
+    write_frame, DrainPlan, ErrorCode, FenceOwner, JobDescriptor, JobLifecycleError,
+    JobValidationError, ManifestError, ManifestSummary, MigrationStateError, MigrationStateRecord,
     OrphanReconciliationReport, ProtocolError, QuarantineError, QuarantineLimits,
     QuarantineReceipt, RuntimeResponse, RuntimeState, RuntimeStateMachine, ShutdownPlanError, Verb,
-    PIPE_PREFIX,
+    WorkspaceFenceLock, PIPE_PREFIX,
 };
 use runtime_windows::{
     allocate_live_endpoints, collect_probe_snapshot, harden_dll_search_path,
     install_shutdown_handler, is_shutdown_requested, pipe_name_for_install, reset_shutdown_flag,
-    write_endpoints_atomic, ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
+    unwrap_dek_file_dpapi, wrap_dek_file_dpapi, write_endpoints_atomic, DpapiError,
+    ExclusiveInstallLock, LockError, PipeError, PipeServer, PipeSession,
 };
 use thiserror::Error;
 
@@ -57,6 +59,10 @@ pub enum SupervisorError {
     Quarantine(#[from] QuarantineError),
     #[error("job lifecycle error: {0}")]
     JobLifecycle(#[from] JobLifecycleError),
+    #[error("migration state error: {0}")]
+    MigrationState(#[from] MigrationStateError),
+    #[error("DPAPI error: {0}")]
+    Dpapi(#[from] DpapiError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -140,6 +146,65 @@ pub fn reconcile_orphans_dir(
     staging_root: &Path,
 ) -> Result<OrphanReconciliationReport, SupervisorError> {
     Ok(reconcile_orphan_jobs(staging_root)?)
+}
+
+/// Loads and validates a Phase 05 migration state checkpoint JSON file (`05.3`).
+///
+/// Rejects symlinks/reparse points, non-regular files, oversized files,
+/// `crash_consistent` committed records (`AUD-21`), and invalid cutover
+/// timestamps (`AUD-40`).
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] on any safety, parse, or invariant error.
+pub fn validate_migration_state_file(path: &Path) -> Result<MigrationStateRecord, SupervisorError> {
+    Ok(MigrationStateRecord::load(path)?)
+}
+
+/// Loads a workspace fencing lock JSON file and checks whether `caller_owner`
+/// at `min_epoch` is permitted to write (`AUD-35`).
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] on any safety, parse, owner mismatch, or stale
+/// epoch error.
+pub fn check_workspace_fence_file(
+    fence_path: &Path,
+    caller_owner: FenceOwner,
+    min_epoch: u64,
+) -> Result<WorkspaceFenceLock, SupervisorError> {
+    let lock = WorkspaceFenceLock::load(fence_path)?;
+    check_fence_allows_write(&lock, caller_owner, min_epoch)?;
+    Ok(lock)
+}
+
+/// Wraps a 32-byte (64-hex) DEK file using current-user Windows DPAPI (`AUD-08`).
+///
+/// Rejects symlinked/reparse input and output paths and zeroizes plaintext key
+/// buffers in memory.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if the input key is invalid, symlinked, or DPAPI fails.
+pub fn wrap_dek_dpapi_file(in_hex_path: &Path, out_path: &Path) -> Result<usize, SupervisorError> {
+    Ok(wrap_dek_file_dpapi(in_hex_path, out_path)?)
+}
+
+/// Unwraps a current-user Windows DPAPI-protected 32-byte DEK file to lowercase
+/// hex (`AUD-08`).
+///
+/// Rejects symlinked/reparse input and output paths and zeroizes plaintext key
+/// buffers in memory.
+///
+/// # Errors
+///
+/// Returns [`SupervisorError`] if unwrapping fails, length != 32 bytes, or any
+/// path is symlinked.
+pub fn unwrap_dek_dpapi_file(
+    in_path: &Path,
+    out_hex_path: &Path,
+) -> Result<usize, SupervisorError> {
+    Ok(unwrap_dek_file_dpapi(in_path, out_hex_path)?)
 }
 
 /// Configuration for [`SupervisorService`].

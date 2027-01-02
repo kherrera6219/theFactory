@@ -438,6 +438,7 @@ def test_backup_execute_manifest_and_edge_branches(
     )["status"] == "ok"
 
     # Full run_backup(execute=True) writes manifest + manifest_sha256
+    monkeypatch.setenv("APPDATA", str(tmp_path / "no_appdata"))
     out_dir = tmp_path / "exec_out"
     manifest = backup_full_stack.run_backup(
         output_dir=out_dir,
@@ -640,3 +641,177 @@ def test_postgresql_prod_conf_atomic_wal_archive_command() -> None:
     assert "rm -f /var/lib/postgresql/wal-archive/%f.tmp" in conf
     assert "pgbackrest" in conf.lower()
     assert "wal-g" in conf.lower()
+
+
+# ---------------------------------------------------------------------------
+# Phase 05: direct transport, GAP-27 host state, consistency, WAL, --encrypt
+# ---------------------------------------------------------------------------
+
+
+def test_backup_direct_transport_emits_zero_docker_commands(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("POSTGRES_USER", "u")
+    monkeypatch.setenv("POSTGRES_DB", "d")
+    monkeypatch.setenv("REDIS_HOST", "127.0.0.1")
+    plan = backup_full_stack.build_backup_plan(
+        output_dir=tmp_path,
+        compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+        timestamp="20270102_000000",
+        transport="direct",
+        neo4j_mode="dump",
+        minio_data_dir=tmp_path / "seaweed",
+    )
+    for step in plan:
+        if step.command:
+            assert "docker" not in step.command
+            assert "compose" not in step.command
+    by_name = {s.name: s for s in plan}
+    assert by_name["postgres"].command == ["pg_dump", "-U", "u", "-d", "d"]
+    assert by_name["neo4j_export"].command is not None
+    assert by_name["neo4j_export"].command[0] == "neo4j-admin"
+    assert by_name["redis"].command is not None
+    assert by_name["redis"].command[0] == "redis-cli"
+    assert by_name["seaweedfs_export"].kind == "archive"
+
+
+def test_backup_gap27_appdata_host_state_and_explicit_vault_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    appdata = tmp_path / "AppData" / "Roaming"
+    mc_dir = appdata / "theFactory Mission Control"
+    (mc_dir / "vault").mkdir(parents=True)
+    for rel in (
+        "vault/vault.json",
+        "vault/vault-admin-key.dpapi",
+        "backend.env",
+        "embedded-port.json",
+        "bound-repos.json",
+    ):
+        (mc_dir / rel).write_text("ok", encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(appdata))
+
+    plan = backup_full_stack.build_backup_plan(
+        output_dir=tmp_path / "out",
+        compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+        timestamp="ts",
+        transport="direct",
+    )
+    vault = next(s for s in plan if s.name == "vault_archive")
+    assert vault.kind == "host_state_archive"
+    assert vault.source_path == str(mc_dir)
+    assert vault.metadata is not None
+    files_by_rel = {f["relative_path"]: f for f in vault.metadata["files"]}
+    assert set(files_by_rel) == {
+        "vault/vault.json",
+        "vault/vault-admin-key.dpapi",
+        "backend.env",
+        "embedded-port.json",
+        "bound-repos.json",
+    }
+    assert all(f["exists"] is True for f in files_by_rel.values())
+    assert files_by_rel["vault/vault-admin-key.dpapi"]["same_user_dpapi_only"] is True
+
+    # Executing host_state_archive ignores sandbox-workspace/dep-cache noise
+    noise = mc_dir / "sandbox-workspace" / "dep-cache" / "skip.bin"
+    noise.parent.mkdir(parents=True)
+    noise.write_bytes(b"ignore-me")
+    out_tar = tmp_path / "vault_state.tar.gz"
+    res = backup_full_stack._execute_step(vault, out_tar)
+    assert res["status"] == "ok"
+    assert res["same_user_dpapi_only"] is True
+    assert set(res["files_archived"]) == set(files_by_rel)
+    with tarfile.open(out_tar, "r:gz") as tar:
+        assert set(tar.getnames()) == set(files_by_rel)
+
+    # Explicit --vault-path overrides %APPDATA% discovery
+    override = tmp_path / "custom-vault"
+    override.mkdir()
+    plan_override = backup_full_stack.build_backup_plan(
+        output_dir=tmp_path / "out",
+        compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+        timestamp="ts",
+        vault_path=override,
+    )
+    assert next(s for s in plan_override if s.name == "vault_archive").source_path == str(override)
+
+
+def test_backup_consistency_wal_and_encrypt_end_to_end(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import os
+
+    from shared_runtime.backup_encryption import decrypt_file_envelope
+
+    # application_consistent fails closed without --snapshot-epoch
+    rc = backup_full_stack.main(
+        ["--output-dir", str(tmp_path / "b"), "--consistency", "application_consistent"]
+    )
+    assert rc == 1
+
+    # WAL archive detected & exported without deleting source files
+    wal_dir = tmp_path / "wal"
+    wal_dir.mkdir()
+    wal_seg = wal_dir / "000000010000000000000001"
+    wal_seg.write_bytes(b"WAL-SEGMENT-BYTES")
+
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    (ws_dir / "hello.txt").write_text("workspace-data", encoding="utf-8")
+
+    # --encrypt fails closed when env var missing
+    monkeypatch.delenv("BACKUP_ENCRYPTION_PASSPHRASE", raising=False)
+    monkeypatch.delenv("BACKUP_ENCRYPTION_KEK_HEX", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "empty_appdata"))
+    with pytest.raises(ValueError, match="BACKUP_ENCRYPTION_PASSPHRASE"):
+        backup_full_stack.run_backup(
+            output_dir=tmp_path / "enc_fail",
+            compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+            encrypt=True,
+        )
+
+    kek = os.urandom(32)
+    monkeypatch.setenv("BACKUP_ENCRYPTION_KEK_HEX", kek.hex())
+    monkeypatch.setattr(
+        backup_full_stack.subprocess,
+        "run",
+        lambda *a, **kw: MagicMock(returncode=0, stdout=b"dump-bytes", stderr=b""),
+    )
+    monkeypatch.setattr(backup_full_stack, "_backup_qdrant_snapshot", lambda s, d: {"status": "skipped"})
+    monkeypatch.setattr(backup_full_stack, "_backup_neo4j_cypher_json", lambda s, d: {"status": "skipped"})
+    monkeypatch.setattr(backup_full_stack, "_backup_milvus_export", lambda s, d: {"status": "skipped"})
+
+    out_dir = tmp_path / "enc_out"
+    manifest = backup_full_stack.run_backup(
+        output_dir=out_dir,
+        compose_file=REPO_ROOT / "deploy" / "docker-compose.yaml",
+        execute=True,
+        transport="direct",
+        consistency="application_consistent",
+        snapshot_epoch="epoch-99",
+        pg_lsn="0/16B6C50",
+        workspace_dir=ws_dir,
+        wal_archive_dir=wal_dir,
+        encrypt=True,
+        timestamp="20270102_020304",
+    )
+    assert manifest["consistency"] == "application_consistent"
+    assert manifest["snapshot_epoch"] == "epoch-99"
+    assert manifest["pg_lsn"] == "0/16B6C50"
+    assert manifest["wal_archive"]["auto_delete"] is False
+    assert manifest["wal_archive"]["file_count"] == 1
+    assert wal_seg.exists()
+    assert manifest["encrypted"] is True
+    assert manifest["manifest_file"].endswith(".json.enc")
+
+    # Zero leftover plaintext files in output directory
+    produced = [p.name for p in out_dir.iterdir()]
+    assert produced
+    assert all(name.endswith(".enc") for name in produced)
+
+    # Decrypt manifest and confirm structure
+    dec_manifest = tmp_path / "manifest.json"
+    decrypt_file_envelope(out_dir / manifest["manifest_file"], dec_manifest, kek=kek)
+    parsed = json.loads(dec_manifest.read_text(encoding="utf-8"))
+    assert parsed["snapshot_epoch"] == "epoch-99"
+    assert any(s["name"] == "wal_archive" and s.get("encrypted") is True for s in parsed["steps"])

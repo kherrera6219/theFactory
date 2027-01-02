@@ -45,3 +45,13 @@ Verify there is no drift between the schema and generated TypeScript bindings (u
 - VM isolation parity floors (`uid/gid 65534`, `swap_mb: 0`, `pids_max: 1..=256`, `nofile: 1024/2048`, `nproc: 512`, `core_bytes: 0`, `fsize_mb: 1..=64`, `tmp_mb: 1..=64` with `tmp_exec: true`, `vcpus: 1..=4`, `memory_mb: 64..=3072`, `timeout_seconds: 1..=60`, `max_output_bytes: 1..=4194304`).
 - `AUD-16` deny-by-default networking (`zero_nics` for `single_service`; `internal_isolated_vswitch` with no default gateway, no NAT, no external DNS, and explicit deny list covering RFC 1918, ULA, loopback, link-local, cloud IMDS, and multicast for `multi_service`).
 - `GAP-26` optional `live_preview` strictly over `vsock_loopback` (`guest_port: 1024..=65535`, `ttl_seconds: 1..=900`) only when `network.mode == "zero_nics"`.
+
+## Migration State Contract (`05.3`)
+
+`contracts/runtime/v1/migration-state.schema.json` (JSON Schema Draft 2020-12) defines the fail-closed contract for reversible v3-to-v4 migration state checkpoints and workspace fencing locks (`AUD-21`, `AUD-35`, `AUD-40`, `GAP-28`). It mirrors `runtime/crates/runtime-core/src/migration_state.rs` and enforces:
+
+- Strict migration state machine phases (`inventoried -> exported -> verified -> restoring -> reconciling -> committed`, any pre-commit phase `-> aborted`; no transition out of `committed`).
+- `AUD-21` / `GAP-28` consistency gate forbidding `crash_consistent` snapshots from committing or executing a live cutover.
+- `AUD-40` point-of-no-return invariant requiring `cutover_committed_at` when `phase == "committed"` and forbidding it before commit.
+- `archive_manifest_sha256` 64-character lowercase hex idempotency lock and optional v3 terminal sequence/hash checkpoint fields.
+- `AUD-35` `WorkspaceFenceLock` record binding exclusive `v3` or `v4` ownership to a monotonic `cutover_epoch` and `archive_manifest_sha256`.

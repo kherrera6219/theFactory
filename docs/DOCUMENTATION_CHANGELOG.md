@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2027.01.01.10
+Document version: 2027.01.01.11
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.10** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.11** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.11 · Application 3.1.1
+
+Phase 05 reversible encrypted state migration, fencing locks, DPAPI DEK CLI, and PG16 reconciliation
+
+- TF-22-055 · 1.0.0 · Phase 05 Reversible State Migration & Recovery Evidence (2027-01-01)
+- TF-25-002 · 1.4.13 · Current Handoff
+- TF-26-007 · 1.0.8 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.10 · Application 3.1.1
 

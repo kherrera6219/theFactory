@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tarfile
 import urllib.error
 import urllib.parse
@@ -26,6 +27,13 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
+_HOST_STATE_FILES: tuple[tuple[str, bool], ...] = (
+    ("vault/vault.json", False),
+    ("vault/vault-admin-key.dpapi", True),
+    ("backend.env", False),
+    ("embedded-port.json", False),
+    ("bound-repos.json", False),
+)
 
 
 @dataclass(frozen=True)
@@ -89,26 +97,37 @@ def _resolve_redis_auth_and_tls() -> tuple[dict[str, str], list[str], tuple[str,
     return env_overrides, tls_flags, tuple(env_forward)
 
 
+def _env_host_port_args(host_key: str, port_key: str) -> list[str]:
+    args: list[str] = []
+    for env_key, flag in ((host_key, "-h"), (port_key, "-p")):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            args.extend([flag, val])
+    return args
+
+
 def _build_postgres_command(
-    compose: list[str], *, postgres_user: str | None = None, postgres_db: str | None = None
+    compose: list[str] | None, *, postgres_user: str | None = None, postgres_db: str | None = None
 ) -> list[str]:
     user = (postgres_user if postgres_user is not None else os.getenv("POSTGRES_USER", "")).strip()
     db = (postgres_db if postgres_db is not None else os.getenv("POSTGRES_DB", "")).strip()
+    if compose is None:
+        cmd = ["pg_dump", *_env_host_port_args("POSTGRES_HOST", "POSTGRES_PORT")]
+        if user:
+            cmd.extend(["-U", user])
+        if db:
+            cmd.extend(["-d", db])
+        return cmd
     if user and db:
         return [*compose, "exec", "-T", "postgres", "pg_dump", "-U", user, "-d", db]
     return [
-        *compose,
-        "exec",
-        "-T",
-        "postgres",
-        "sh",
-        "-c",
+        *compose, "exec", "-T", "postgres", "sh", "-c",
         'exec pg_dump -U "${POSTGRES_USER:?POSTGRES_USER is required}" -d "${POSTGRES_DB:?POSTGRES_DB is required}"',
     ]
 
 
 def _build_neo4j_step(
-    compose: list[str],
+    compose: list[str] | None,
     *,
     timestamp: str,
     neo4j_mode: str | None = None,
@@ -122,21 +141,12 @@ def _build_neo4j_step(
         raise ValueError(f"unsupported neo4j backup mode: {mode!r}")
     # Community Edition refuses to dump a database that is running, so "dump" is opt-in.
     if mode == "dump":
+        prefix = [*compose, "exec", "-T", "neo4j"] if compose is not None else []
         return BackupStep(
             name="neo4j_export",
             kind="command",
             artifact_name=f"neo4j_{timestamp}.dump",
-            command=[
-                *compose,
-                "exec",
-                "-T",
-                "neo4j",
-                "neo4j-admin",
-                "database",
-                "dump",
-                db,
-                "--to-stdout",
-            ],
+            command=[*prefix, "neo4j-admin", "database", "dump", db, "--to-stdout"],
             metadata={"mode": "dump", "database": db},
         )
     if mode == "apoc_json":
@@ -145,26 +155,14 @@ def _build_neo4j_step(
         for var in ("NEO4J_USERNAME", "NEO4J_PASSWORD"):
             if os.getenv(var, "").strip():
                 env_forward.append(var)
-                exec_env_args.extend(["-e", var])
+                if compose is not None:
+                    exec_env_args.extend(["-e", var])
+        prefix = [*compose, "exec", "-T", *exec_env_args, "neo4j"] if compose is not None else []
+        cypher = "CALL apoc.export.json.all(null, {stream: true, useTypes: true}) YIELD data RETURN data;"
         return BackupStep(
-            name="neo4j_export",
-            kind="command",
-            artifact_name=f"neo4j_{timestamp}.json",
-            command=[
-                *compose,
-                "exec",
-                "-T",
-                *exec_env_args,
-                "neo4j",
-                "cypher-shell",
-                "--database",
-                db,
-                "--format",
-                "plain",
-                "CALL apoc.export.json.all(null, {stream: true, useTypes: true}) YIELD data RETURN data;",
-            ],
-            env_forward=tuple(env_forward),
-            metadata={"mode": "apoc_json", "database": db},
+            name="neo4j_export", kind="command", artifact_name=f"neo4j_{timestamp}.json",
+            command=[*prefix, "cypher-shell", "--database", db, "--format", "plain", cypher],
+            env_forward=tuple(env_forward), metadata={"mode": "apoc_json", "database": db},
         )
     http_url = os.getenv("NEO4J_HTTP_URL", "http://127.0.0.1:7474").strip().rstrip("/")
     return BackupStep(
@@ -203,11 +201,82 @@ def _resolve_local_store_paths(
     return resolved_ws, artifact_store, resolved_mirrors
 
 
-def _build_vault_step(compose: list[str], *, timestamp: str, vault_path: Path | None) -> BackupStep:
-    """Archive the vault. By default it lives in a Docker volume, not in a host folder."""
+def _discover_host_state_dir(vault_path: Path | None, *, transport: str) -> Path | None:
+    """Resolve host Mission Control state dir (GAP-27), preserving explicit --vault-path."""
+    if vault_path is not None:
+        return vault_path
+    appdata = os.getenv("APPDATA", "").strip()
+    if appdata:
+        candidate = Path(appdata) / "theFactory Mission Control"
+        if transport == "direct" or candidate.exists():
+            return candidate
+    return None
+
+
+def _inspect_host_state(state_dir: Path | None) -> dict[str, Any]:
+    """Enumerate expected host state files and annotate DPAPI portability."""
+    files: list[dict[str, Any]] = []
+    for rel_path, dpapi_only in _HOST_STATE_FILES:
+        entry: dict[str, Any] = {
+            "relative_path": rel_path,
+            "exists": bool(state_dir is not None and (state_dir / rel_path).exists()),
+        }
+        if dpapi_only:
+            entry["same_user_dpapi_only"] = True
+        files.append(entry)
+    return {
+        "root": str(state_dir) if state_dir is not None else None,
+        "files": files,
+    }
+
+
+def _inspect_wal_archive(wal_archive_dir: Path | None) -> dict[str, Any]:
+    """Inspect WAL archive directory read-only; never auto-delete segments."""
+    if wal_archive_dir is None:
+        env_wal = os.getenv("WAL_ARCHIVE_DIR", "").strip()
+        wal_archive_dir = Path(env_wal) if env_wal else None
+    if wal_archive_dir is None:
+        return {"path": None, "exists": False, "file_count": 0, "auto_delete": False}
+    exists = wal_archive_dir.is_dir()
+    file_count = sum(1 for p in wal_archive_dir.iterdir() if p.is_file()) if exists else 0
+    return {
+        "path": str(wal_archive_dir),
+        "exists": exists,
+        "file_count": file_count,
+        "auto_delete": False,
+    }
+
+
+def _build_vault_step(
+    compose: list[str] | None, *, timestamp: str, vault_path: Path | None, transport: str
+) -> BackupStep:
+    """Archive host Mission Control state / vault (GAP-27) or Docker volume."""
     name, artifact = "vault_archive", f"vault_{timestamp}.tar.gz"
     if vault_path is not None:
-        return BackupStep(name=name, kind="archive", artifact_name=artifact, source_path=str(vault_path))
+        return BackupStep(
+            name=name,
+            kind="archive",
+            artifact_name=artifact,
+            source_path=str(vault_path),
+            metadata=_inspect_host_state(vault_path),
+        )
+    resolved = _discover_host_state_dir(None, transport=transport)
+    if resolved is not None:
+        return BackupStep(
+            name=name,
+            kind="host_state_archive",
+            artifact_name=artifact,
+            source_path=str(resolved),
+            metadata=_inspect_host_state(resolved),
+        )
+    if compose is None:
+        return BackupStep(
+            name=name,
+            kind="archive",
+            artifact_name=artifact,
+            source_path=str(Path.home() / ".thefactory"),
+            metadata=_inspect_host_state(None),
+        )
     return BackupStep(
         name=name,
         kind="command",
@@ -219,11 +288,64 @@ def _build_vault_step(compose: list[str], *, timestamp: str, vault_path: Path | 
     )
 
 
+def _resolve_encryption_credentials() -> tuple[str | None, bytes | None, str]:
+    """Read backup encryption key material from env vars only (never CLI argv)."""
+    passphrase = os.getenv("BACKUP_ENCRYPTION_PASSPHRASE", "")
+    kek_hex = os.getenv("BACKUP_ENCRYPTION_KEK_HEX", "").strip()
+    key_id = os.getenv("BACKUP_ENCRYPTION_KEY_ID", "default").strip() or "default"
+    has_pw = bool(passphrase)
+    has_kek = bool(kek_hex)
+    if has_pw == has_kek:
+        raise ValueError(
+            "when --encrypt is enabled, set exactly one of BACKUP_ENCRYPTION_PASSPHRASE or BACKUP_ENCRYPTION_KEK_HEX"
+        )
+    if has_kek:
+        try:
+            kek = bytes.fromhex(kek_hex)
+        except ValueError as exc:
+            raise ValueError("BACKUP_ENCRYPTION_KEK_HEX must be valid hexadecimal") from exc
+        if len(kek) != 32:
+            raise ValueError("BACKUP_ENCRYPTION_KEK_HEX must decode to exactly 32 bytes")
+        return None, kek, key_id
+    return passphrase, None, key_id
+
+
+def _build_redis_step(compose: list[str] | None, *, timestamp: str) -> BackupStep:
+    _, redis_tls_flags, redis_env_forward = _resolve_redis_auth_and_tls()
+    if compose is None:
+        host_args = _env_host_port_args("REDIS_HOST", "REDIS_PORT")
+        cmd = ["redis-cli", *host_args, *redis_tls_flags, "--rdb", "-"]
+    else:
+        exec_env_args = [arg for var in redis_env_forward for arg in ("-e", var)]
+        cmd = [*compose, "exec", "-T", *exec_env_args, "redis", "redis-cli", *redis_tls_flags, "--rdb", "-"]
+    return BackupStep(
+        name="redis", kind="command", artifact_name=f"redis_{timestamp}.rdb", command=cmd, env_forward=redis_env_forward,
+    )
+
+
+def _build_seaweedfs_step(
+    compose: list[str] | None, *, timestamp: str, minio_data_dir: Path | None
+) -> BackupStep:
+    artifact = f"seaweedfs_{timestamp}.tar.gz"
+    env_dir = (os.getenv("SEAWEEDFS_DATA_DIR", "") or os.getenv("MINIO_DATA_DIR", "")).strip()
+    data_dir = minio_data_dir or (Path(env_dir) if env_dir else None)
+    if data_dir is not None or compose is None:
+        target = data_dir or (REPO_ROOT / ".sandbox-workspace" / "seaweedfs")
+        return BackupStep(name="seaweedfs_export", kind="archive", artifact_name=artifact, source_path=str(target))
+    return BackupStep(
+        name="seaweedfs_export",
+        kind="command",
+        artifact_name=artifact,
+        command=[*compose, "exec", "-T", "object-store", "tar", "czf", "-", "/data"],
+    )
+
+
 def build_backup_plan(
     *,
     output_dir: Path,
     compose_file: Path,
     timestamp: str,
+    transport: str = "compose",
     qdrant_collection: str = "mission_knowledge",
     qdrant_url: str | None = None,
     milvus_url: str | None = None,
@@ -237,9 +359,15 @@ def build_backup_plan(
     workspace_dir: Path | None = None,
     delivery_dir: Path | None = None,
     repo_mirrors_dir: Path | None = None,
+    minio_data_dir: Path | None = None,
+    wal_archive_dir: Path | None = None,
 ) -> list[BackupStep]:
     """Return ordered backup steps covering all 6 DBs plus local FS & git mirror stores."""
-    compose = ["docker", "compose", "-f", str(compose_file)]
+    if transport not in {"compose", "direct"}:
+        raise ValueError(f"unsupported transport: {transport!r}")
+    compose: list[str] | None = (
+        ["docker", "compose", "-f", str(compose_file)] if transport == "compose" else None
+    )
     safe_collection = _validate_safe_segment(qdrant_collection, label="qdrant_collection")
     resolved_qdrant_url = (qdrant_url or os.getenv("QDRANT_URL", "http://127.0.0.1:6333") or "").strip().rstrip("/")
     resolved_milvus_url = (milvus_url or os.getenv("MILVUS_URL", "http://127.0.0.1:19530") or "").strip().rstrip("/")
@@ -248,77 +376,32 @@ def build_backup_plan(
     effective_milvus_cmd = (
         list(milvus_backup_cmd) if milvus_backup_cmd else (shlex.split(env_milvus_cmd) if env_milvus_cmd else None)
     )
-    _, redis_tls_flags, redis_env_forward = _resolve_redis_auth_and_tls()
-    redis_exec_env_args = [arg for var in redis_env_forward for arg in ("-e", var)]
     resolved_ws, artifact_store_dir, mirrors_dir = _resolve_local_store_paths(
         workspace_dir=workspace_dir,
         delivery_dir=delivery_dir,
         repo_mirrors_dir=repo_mirrors_dir,
     )
     milvus_step = (
-        BackupStep(
-            name="milvus_export",
-            kind="command",
-            artifact_name=f"milvus_{timestamp}.tar.gz",
-            command=effective_milvus_cmd,
-            metadata={"mode": "backup_cmd"},
-        )
+        BackupStep(name="milvus_export", kind="command", artifact_name=f"milvus_{timestamp}.tar.gz", command=effective_milvus_cmd, metadata={"mode": "backup_cmd"})
         if effective_milvus_cmd
-        else BackupStep(
-            name="milvus_export",
-            kind="milvus_export",
-            artifact_name=f"milvus_{timestamp}.json",
-            metadata={"mode": "rest_export", "url": resolved_milvus_url, "db_name": resolved_milvus_db},
-        )
+        else BackupStep(name="milvus_export", kind="milvus_export", artifact_name=f"milvus_{timestamp}.json", metadata={"mode": "rest_export", "url": resolved_milvus_url, "db_name": resolved_milvus_db})
     )
-    return [
-        BackupStep(
-            name="postgres",
-            kind="command",
-            artifact_name=f"postgres_{timestamp}.sql",
-            command=_build_postgres_command(compose, postgres_user=postgres_user, postgres_db=postgres_db),
-        ),
-        BackupStep(
-            name="qdrant_snapshot",
-            kind="qdrant_snapshot",
-            artifact_name=f"qdrant_{timestamp}.snapshot",
-            metadata={"url": resolved_qdrant_url, "collection": safe_collection},
-        ),
+    steps = [
+        BackupStep(name="postgres", kind="command", artifact_name=f"postgres_{timestamp}.sql", command=_build_postgres_command(compose, postgres_user=postgres_user, postgres_db=postgres_db)),
+        BackupStep(name="qdrant_snapshot", kind="qdrant_snapshot", artifact_name=f"qdrant_{timestamp}.snapshot", metadata={"url": resolved_qdrant_url, "collection": safe_collection}),
         _build_neo4j_step(compose, timestamp=timestamp, neo4j_mode=neo4j_mode, neo4j_database=neo4j_database),
         milvus_step,
-        BackupStep(
-            name="seaweedfs_export",
-            kind="command",
-            artifact_name=f"seaweedfs_{timestamp}.tar.gz",
-            command=[*compose, "exec", "-T", "object-store", "tar", "czf", "-", "/data"],
-        ),
-        BackupStep(
-            name="redis",
-            kind="command",
-            artifact_name=f"redis_{timestamp}.rdb",
-            command=[*compose, "exec", "-T", *redis_exec_env_args, "redis", "redis-cli", *redis_tls_flags, "--rdb", "-"],
-            env_forward=redis_env_forward,
-        ),
-        _build_vault_step(compose, timestamp=timestamp, vault_path=vault_path),
-        BackupStep(
-            name="workspace_archive",
-            kind="archive",
-            artifact_name=f"workspace_{timestamp}.tar.gz",
-            source_path=str(resolved_ws),
-        ),
-        BackupStep(
-            name="artifact_store_archive",
-            kind="archive",
-            artifact_name=f"artifact_store_{timestamp}.tar.gz",
-            source_path=str(artifact_store_dir),
-        ),
-        BackupStep(
-            name="repo_mirrors_archive",
-            kind="archive",
-            artifact_name=f"repo_mirrors_{timestamp}.tar.gz",
-            source_path=str(mirrors_dir),
-        ),
+        _build_seaweedfs_step(compose, timestamp=timestamp, minio_data_dir=minio_data_dir),
+        _build_redis_step(compose, timestamp=timestamp),
+        _build_vault_step(compose, timestamp=timestamp, vault_path=vault_path, transport=transport),
+        BackupStep(name="workspace_archive", kind="archive", artifact_name=f"workspace_{timestamp}.tar.gz", source_path=str(resolved_ws)),
+        BackupStep(name="artifact_store_archive", kind="archive", artifact_name=f"artifact_store_{timestamp}.tar.gz", source_path=str(artifact_store_dir)),
+        BackupStep(name="repo_mirrors_archive", kind="archive", artifact_name=f"repo_mirrors_{timestamp}.tar.gz", source_path=str(mirrors_dir)),
     ]
+    wal_info = _inspect_wal_archive(wal_archive_dir)
+    if wal_info["path"]:
+        steps.append(BackupStep(name="wal_archive", kind="archive", artifact_name=f"wal_archive_{timestamp}.tar.gz", source_path=str(wal_info["path"]), metadata=wal_info))
+    return steps
 
 
 def _archive_directory(source: Path, destination: Path) -> dict[str, Any]:
@@ -331,6 +414,26 @@ def _archive_directory(source: Path, destination: Path) -> dict[str, Any]:
         "artifact": destination.name,
         "size_bytes": destination.stat().st_size,
         "sha256": sha256_file(destination),
+    }
+
+
+def _archive_host_state(source: Path, destination: Path) -> dict[str, Any]:
+    """Archive only declared Mission Control state files (skips sandbox/dep-cache)."""
+    if not source.exists():
+        return {"status": "skipped", "reason": f"missing:{source}"}
+    present = [(rel, dpapi) for rel, dpapi in _HOST_STATE_FILES if (source / rel).is_file()]
+    if not present:
+        return {"status": "skipped", "reason": f"no_host_state_files:{source}"}
+    with tarfile.open(destination, "w:gz") as tar:
+        for rel, _ in present:
+            tar.add(source / rel, arcname=rel)
+    return {
+        "status": "ok",
+        "artifact": destination.name,
+        "size_bytes": destination.stat().st_size,
+        "sha256": sha256_file(destination),
+        "files_archived": [rel for rel, _ in present],
+        "same_user_dpapi_only": any(dpapi for _, dpapi in present),
     }
 
 
@@ -567,6 +670,8 @@ def _execute_command_step(step: BackupStep, destination: Path) -> dict[str, Any]
 
 
 def _execute_step(step: BackupStep, destination: Path) -> dict[str, Any]:
+    if step.kind == "host_state_archive" and step.source_path:
+        return _archive_host_state(Path(step.source_path), destination)
     if step.kind == "archive" and step.source_path:
         return _archive_directory(Path(step.source_path), destination)
     if step.kind == "qdrant_snapshot":
@@ -578,11 +683,43 @@ def _execute_step(step: BackupStep, destination: Path) -> dict[str, Any]:
     return _execute_command_step(step, destination)
 
 
+def _encrypt_artifact(
+    plaintext_path: Path,
+    *,
+    installation_id: str,
+    backup_ts: str,
+    passphrase: str | None,
+    kek: bytes | None,
+    key_id: str,
+) -> tuple[Path, dict[str, Any]]:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from shared_runtime.backup_encryption import encrypt_file_envelope
+
+    enc_path = plaintext_path.with_name(f"{plaintext_path.name}.enc")
+    meta = encrypt_file_envelope(
+        plaintext_path,
+        enc_path,
+        installation_id=installation_id,
+        backup_ts=backup_ts,
+        artifact_name=plaintext_path.name,
+        passphrase=passphrase,
+        kek=kek,
+        key_id=key_id,
+    )
+    plaintext_path.unlink(missing_ok=True)
+    return enc_path, meta
+
+
 def run_backup(
     *,
     output_dir: Path,
     compose_file: Path,
     execute: bool = False,
+    transport: str = "compose",
+    consistency: str = "crash_consistent",
+    snapshot_epoch: str | None = None,
+    pg_lsn: str | None = None,
     qdrant_collection: str = "mission_knowledge",
     qdrant_url: str | None = None,
     milvus_url: str | None = None,
@@ -596,14 +733,26 @@ def run_backup(
     workspace_dir: Path | None = None,
     delivery_dir: Path | None = None,
     repo_mirrors_dir: Path | None = None,
+    minio_data_dir: Path | None = None,
+    wal_archive_dir: Path | None = None,
+    encrypt: bool = False,
     timestamp: str | None = None,
 ) -> dict[str, Any]:
     """Run or dry-run the full-stack backup and emit a SHA-256 manifest."""
+    if consistency not in {"application_consistent", "crash_consistent"}:
+        raise ValueError(f"unsupported consistency mode: {consistency!r}")
+    if consistency == "application_consistent" and not (snapshot_epoch or "").strip():
+        raise ValueError("application_consistent backup requires --snapshot-epoch")
+    passphrase, kek, key_id = (
+        _resolve_encryption_credentials() if encrypt else (None, None, "default")
+    )
+    installation_id = os.getenv("INSTALLATION_ID", "local-default").strip() or "local-default"
     ts = timestamp or datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     plan = build_backup_plan(
         output_dir=output_dir,
         compose_file=compose_file,
         timestamp=ts,
+        transport=transport,
         qdrant_collection=qdrant_collection,
         qdrant_url=qdrant_url,
         milvus_url=milvus_url,
@@ -617,6 +766,8 @@ def run_backup(
         workspace_dir=workspace_dir,
         delivery_dir=delivery_dir,
         repo_mirrors_dir=repo_mirrors_dir,
+        minio_data_dir=minio_data_dir,
+        wal_archive_dir=wal_archive_dir,
     )
     entries: list[dict[str, Any]] = []
     if execute:
@@ -628,50 +779,86 @@ def run_backup(
                 {
                     "name": step.name,
                     "kind": step.kind,
-                    "artifact": step.artifact_name,
+                    "artifact": f"{step.artifact_name}.enc" if encrypt else step.artifact_name,
                     "status": "dry_run",
                     "command": step.command,
                     "source_path": step.source_path,
                     "env_forward": list(step.env_forward),
+                    "metadata": step.metadata,
                 }
             )
             continue
         result = _execute_step(step, dest)
+        if encrypt and result.get("status") == "ok" and dest.is_file():
+            enc_path, enc_meta = _encrypt_artifact(
+                dest,
+                installation_id=installation_id,
+                backup_ts=ts,
+                passphrase=passphrase,
+                kek=kek,
+                key_id=key_id,
+            )
+            result = {
+                **result,
+                "artifact": enc_path.name,
+                "plaintext_sha256": enc_meta["artifact_sha256"],
+                "sha256": enc_meta["ciphertext_sha256"],
+                "size_bytes": enc_meta["ciphertext_bytes"],
+                "encrypted": True,
+                "encryption": enc_meta,
+            }
         entries.append({"name": step.name, "kind": step.kind, **result})
 
+    host_state = _inspect_host_state(_discover_host_state_dir(vault_path, transport=transport))
     manifest: dict[str, Any] = {
         "schema_version": "full_stack_backup_manifest.v1",
         "generated_at": datetime.now(UTC).isoformat(),
         "timestamp": ts,
         "dry_run": not execute,
+        "transport": transport,
+        "consistency": consistency,
+        "snapshot_epoch": snapshot_epoch,
+        "pg_lsn": pg_lsn,
+        "host_state": host_state,
+        "wal_archive": _inspect_wal_archive(wal_archive_dir),
+        "encrypted": encrypt,
         "output_dir": str(output_dir),
         "steps": entries,
     }
+    if encrypt:
+        manifest["encryption_mode"] = "kek" if kek is not None else "passphrase"
     if execute:
         manifest_path = output_dir / f"manifest_{ts}.json"
         manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
         manifest_path.write_bytes(manifest_bytes)
-        manifest["manifest_file"] = manifest_path.name
-        manifest["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+        if encrypt:
+            enc_manifest, enc_meta = _encrypt_artifact(
+                manifest_path,
+                installation_id=installation_id,
+                backup_ts=ts,
+                passphrase=passphrase,
+                kek=kek,
+                key_id=key_id,
+            )
+            manifest["manifest_file"] = enc_manifest.name
+            manifest["manifest_sha256"] = enc_meta["ciphertext_sha256"]
+        else:
+            manifest["manifest_file"] = manifest_path.name
+            manifest["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
     return manifest
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Orchestrate full-stack manifest-hashed backups (dry-run by default)."
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=REPO_ROOT / "backups",
-        help="Target directory for backup artifacts and manifest.",
-    )
-    parser.add_argument(
-        "--compose-file",
-        type=Path,
-        default=REPO_ROOT / "deploy" / "docker-compose.yaml",
-        help="Docker Compose file path.",
-    )
+    parser = argparse.ArgumentParser(description="Orchestrate full-stack manifest-hashed backups (dry-run by default).")
+    parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "backups", help="Target directory for backup artifacts and manifest.")
+    parser.add_argument("--compose-file", type=Path, default=REPO_ROOT / "deploy" / "docker-compose.yaml", help="Docker Compose file path.")
+    parser.add_argument("--transport", choices=("compose", "direct"), default="compose")
+    parser.add_argument("--consistency", choices=("application_consistent", "crash_consistent"), default="crash_consistent")
+    parser.add_argument("--snapshot-epoch", default=None)
+    parser.add_argument("--pg-lsn", default=None)
+    parser.add_argument("--minio-data-dir", type=Path, default=None)
+    parser.add_argument("--wal-archive-dir", type=Path, default=None)
+    parser.add_argument("--encrypt", action="store_true", default=False, help="Encrypt artifacts & manifest via BACKUP_ENCRYPTION_PASSPHRASE or BACKUP_ENCRYPTION_KEK_HEX.")
     parser.add_argument("--qdrant-collection", default="mission_knowledge")
     parser.add_argument("--qdrant-url", default=None)
     parser.add_argument("--milvus-url", default=None)
@@ -685,39 +872,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delivery-dir", type=Path, default=None)
     parser.add_argument("--repo-mirrors-dir", type=Path, default=None)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument(
-        "--dry-run",
-        action="store_true",
-        default=True,
-        help="Print backup plan without executing commands (default).",
-    )
-    group.add_argument(
-        "--execute",
-        action="store_true",
-        default=False,
-        help="Execute live backup commands and write SHA-256 manifest.",
-    )
+    group.add_argument("--dry-run", action="store_true", default=True, help="Print backup plan without executing commands (default).")
+    group.add_argument("--execute", action="store_true", default=False, help="Execute live backup commands and write SHA-256 manifest.")
     args = parser.parse_args(argv)
-    manifest = run_backup(
-        output_dir=args.output_dir,
-        compose_file=args.compose_file,
-        execute=bool(args.execute),
-        qdrant_collection=args.qdrant_collection,
-        qdrant_url=args.qdrant_url,
-        milvus_url=args.milvus_url,
-        milvus_db_name=args.milvus_db_name,
-        neo4j_mode=args.neo4j_mode,
-        neo4j_database=args.neo4j_database,
-        postgres_user=args.postgres_user,
-        postgres_db=args.postgres_db,
-        vault_path=args.vault_path,
-        workspace_dir=args.workspace_dir,
-        delivery_dir=args.delivery_dir,
-        repo_mirrors_dir=args.repo_mirrors_dir,
-    )
+    try:
+        manifest = run_backup(
+            output_dir=args.output_dir, compose_file=args.compose_file, execute=bool(args.execute),
+            transport=args.transport, consistency=args.consistency, snapshot_epoch=args.snapshot_epoch,
+            pg_lsn=args.pg_lsn, qdrant_collection=args.qdrant_collection, qdrant_url=args.qdrant_url,
+            milvus_url=args.milvus_url, milvus_db_name=args.milvus_db_name, neo4j_mode=args.neo4j_mode,
+            neo4j_database=args.neo4j_database, postgres_user=args.postgres_user, postgres_db=args.postgres_db,
+            vault_path=args.vault_path, workspace_dir=args.workspace_dir, delivery_dir=args.delivery_dir,
+            repo_mirrors_dir=args.repo_mirrors_dir, minio_data_dir=args.minio_data_dir,
+            wal_archive_dir=args.wal_archive_dir, encrypt=bool(args.encrypt),
+        )
+    except ValueError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 1
     print(json.dumps(manifest, indent=2, sort_keys=True))
-    has_error = any(step.get("status") == "error" for step in manifest["steps"])
-    return 1 if has_error else 0
+    return 1 if any(step.get("status") == "error" for step in manifest["steps"]) else 0
 
 
 if __name__ == "__main__":

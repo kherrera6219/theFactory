@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thefactory.local/contracts/runtime/v1/migration-state.schema.json",
+  "title": "theFactory Migration State Contract v1",
+  "description": "Canonical contract for reversible v3->v4 state migration checkpoints and v3/v4 workspace fencing locks (05.3, AUD-21, AUD-35, AUD-40, GAP-28). Enforces monotonic transitions, forbids crash-consistent live cutover, enforces point-of-no-return cutover timestamps, and rejects unknown fields to fail closed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "installation_id",
+    "phase",
+    "consistency",
+    "archive_manifest_sha256",
+    "cutover_epoch",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Contract schema version."
+    },
+    "installation_id": {
+      "$ref": "#/$defs/OpaqueId",
+      "description": "Opaque identifier for the target runtime installation."
+    },
+    "phase": {
+      "$ref": "#/$defs/MigrationPhase"
+    },
+    "consistency": {
+      "$ref": "#/$defs/ConsistencyLevel"
+    },
+    "archive_manifest_sha256": {
+      "$ref": "#/$defs/Sha256Hex",
+      "description": "Lowercase SHA-256 hex digest of the exported archive manifest acting as the idempotency lock."
+    },
+    "cutover_epoch": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonically advancing fencing epoch distinguishing pre-cutover v3 writes from post-cutover v4 writes."
+    },
+    "cutover_committed_at": {
+      "$ref": "#/$defs/Rfc3339Timestamp",
+      "description": "Point-of-no-return timestamp recorded only when phase is committed (AUD-40)."
+    },
+    "v3_terminal_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optional terminal sequence number observed from the quiesced v3 store."
+    },
+    "v3_terminal_hash": {
+      "$ref": "#/$defs/Sha256Hex",
+      "description": "Optional terminal hash digest observed from the quiesced v3 store."
+    },
+    "updated_at": {
+      "$ref": "#/$defs/Rfc3339Timestamp",
+      "description": "Timestamp when this migration checkpoint record was last updated."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "phase": { "const": "committed" }
+        }
+      },
+      "then": {
+        "required": ["cutover_committed_at"],
+        "properties": {
+          "consistency": { "const": "application_consistent" }
+        }
+      },
+      "else": {
+        "not": {
+          "required": ["cutover_committed_at"]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "OpaqueId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "Rfc3339Timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$",
+      "minLength": 20,
+      "maxLength": 64
+    },
+    "MigrationPhase": {
+      "type": "string",
+      "enum": [
+        "inventoried",
+        "exported",
+        "verified",
+        "restoring",
+        "reconciling",
+        "committed",
+        "aborted"
+      ]
+    },
+    "ConsistencyLevel": {
+      "type": "string",
+      "enum": ["application_consistent", "crash_consistent"]
+    },
+    "FenceOwner": {
+      "type": "string",
+      "enum": ["v3", "v4"]
+    },
+    "WorkspaceFenceLock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workspace_id",
+        "owner",
+        "cutover_epoch",
+        "acquired_at",
+        "archive_manifest_sha256"
+      ],
+      "properties": {
+        "workspace_id": {
+          "$ref": "#/$defs/OpaqueId"
+        },
+        "owner": {
+          "$ref": "#/$defs/FenceOwner"
+        },
+        "cutover_epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acquired_at": {
+          "$ref": "#/$defs/Rfc3339Timestamp"
+        },
+        "archive_manifest_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        }
+      }
+    }
+  }
+}

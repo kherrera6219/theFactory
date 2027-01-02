@@ -14,7 +14,8 @@ pub mod whpx_probe;
 
 pub use dpapi::{
     protect_current_user, protect_current_user_with_entropy, unprotect_current_user,
-    unprotect_current_user_with_entropy, DpapiError, DPAPI_APP_ENTROPY,
+    unprotect_current_user_with_entropy, unwrap_dek_file_dpapi, wrap_dek_file_dpapi, DpapiError,
+    DEK_BYTE_LEN, DEK_HEX_LEN, DPAPI_APP_ENTROPY, MAX_DEK_HEX_FILE_BYTES, MAX_WRAPPED_DEK_BYTES,
 };
 pub use lock::{ExclusiveInstallLock, LockError};
 pub use pipe::{

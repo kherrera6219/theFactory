@@ -7,6 +7,7 @@ pub mod bridge;
 pub mod endpoints;
 pub mod job_contract;
 pub mod job_lifecycle;
+pub mod migration_state;
 pub mod pki;
 pub mod probe_diff;
 pub mod protocol;
@@ -40,6 +41,12 @@ pub use job_lifecycle::{
     reconcile_orphan_jobs, truncate_job_stream, JobLifecycleError, JobVmRecord, JobVmRegistry,
     JobVmState, OrphanReconciliationReport, JOB_OUTPUT_TRUNCATION_MARKER, JOB_REGISTRY_FILENAME,
     MAX_JOB_OUTPUT_BYTES, MAX_REGISTRY_FILE_BYTES,
+};
+pub use migration_state::{
+    check_fence_allows_write, is_valid_rfc3339_timestamp, validate_migration_state,
+    validate_transition, validate_workspace_fence, ConsistencyLevel, FenceOwner, MigrationPhase,
+    MigrationStateError, MigrationStateRecord, WorkspaceFenceLock, MAX_MIGRATION_STATE_FILE_BYTES,
+    MIGRATION_STATE_FILENAME, MIGRATION_STATE_SCHEMA_VERSION, WORKSPACE_FENCE_FILENAME,
 };
 pub use pki::{
     evaluate_pki_policy, CertPolicyInput, ExtendedKeyUsage, KeyAlgorithm, PkiEvaluation,

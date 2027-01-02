@@ -1,17 +1,17 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2027.01.01.10
+Document version: 2027.01.01.11
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.10** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.11** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
 Start with the handbook for a task. Search this page by title or permanent ID. A review status describes the document, not whether a software feature passed testing. Dated reports apply only to the run they describe.
 
-**446 registered documents**. Archived (195) / Draft (99) / In Review (152)
+**447 registered documents**. Archived (195) / Draft (100) / In Review (152)
 
 ## Sections
 
@@ -39,7 +39,7 @@ Start with the handbook for a task. Search this page by title or permanent ID. A
 | 19 | [Legacy software modernization and migration](#section-19) | 9 |
 | 20 | [Desktop application and distribution](#section-20) | 4 |
 | 21 | [Troubleshooting and error reference](#section-21) | 3 |
-| 22 | [Performance, benchmarks and validation evidence](#section-22) | 54 |
+| 22 | [Performance, benchmarks and validation evidence](#section-22) | 55 |
 | 23 | [Configuration and environment variables](#section-23) | 3 |
 | 24 | [Architecture decision records](#section-24) | 11 |
 | 25 | [Release management and change history](#section-25) | 4 |
@@ -444,6 +444,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-22-052 | [Phase 02 Rust Runtime Control & Authenticated Local IPC Evidence (2027-01-01)](evidence/phase02_rust_runtime_2027-01-01.md) | 1.0.0 | Draft | Engineering |
 | TF-22-053 | [Phase 03 Supervised Trusted Services Without Compose Evidence (2027-01-01)](evidence/phase03_supervised_services_2027-01-01.md) | 1.0.0 | Draft | Engineering |
 | TF-22-054 | [Phase 04 Disposable Job VM & Dependency Intake Isolation Evidence (2027-01-01)](evidence/phase04_job_vm_isolation_2027-01-01.md) | 1.0.0 | Draft | Engineering |
+| TF-22-055 | [Phase 05 Reversible State Migration & Recovery Evidence (2027-01-01)](evidence/phase05_state_migration_2027-01-01.md) | 1.0.0 | Draft | Engineering |
 
 ## Section 23
 
@@ -480,7 +481,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.12 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.13 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.4.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
@@ -496,7 +497,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-005 | [theFactory   Phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-006 | [theFactory — Upgrade & Reconciliation Plan (2026-08-01)](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) | 1.0.0 | Draft | Product |
-| TF-26-007 | [theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)](theFactory_v4_Master_Plan.md) | 1.0.7 | Draft | Engineering |
+| TF-26-007 | [theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)](theFactory_v4_Master_Plan.md) | 1.0.8 | Draft | Engineering |
 
 ## Section 27
 
