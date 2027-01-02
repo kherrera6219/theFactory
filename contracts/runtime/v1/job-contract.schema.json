@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thefactory.local/contracts/runtime/v1/job-contract.schema.json",
+  "title": "theFactory Job VM Contract v1",
+  "description": "Canonical contract for ephemeral sibling-VM job execution (04.1, GAP-24, GAP-26, AUD-16). Enforces sibling-VM topology, sandbox isolation parity floors, deny-by-default networking, and vsock-loopback live preview. Rejects unknown fields to fail closed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "job_id",
+    "workspace_id",
+    "installation_id",
+    "topology",
+    "mode",
+    "pack_id",
+    "toolchain_digest",
+    "input_snapshot_path",
+    "resources",
+    "network",
+    "services"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Contract schema version."
+    },
+    "job_id": {
+      "$ref": "#/$defs/OpaqueId",
+      "description": "Opaque unique identifier for this job execution."
+    },
+    "workspace_id": {
+      "$ref": "#/$defs/OpaqueId",
+      "description": "Opaque identifier for the owning workspace."
+    },
+    "installation_id": {
+      "$ref": "#/$defs/OpaqueId",
+      "description": "Opaque identifier for the owning runtime installation."
+    },
+    "topology": {
+      "$ref": "#/$defs/JobTopology"
+    },
+    "mode": {
+      "$ref": "#/$defs/JobMode"
+    },
+    "pack_id": {
+      "$ref": "#/$defs/OpaqueId",
+      "description": "Approved immutable toolchain pack identifier."
+    },
+    "toolchain_digest": {
+      "$ref": "#/$defs/PinnedDigest",
+      "description": "Pinned SHA-256 digest of the toolchain pack image (unpinned tags are rejected)."
+    },
+    "input_snapshot_path": {
+      "$ref": "#/$defs/RelativeSnapshotPath",
+      "description": "Read-only input workspace snapshot path relative to the staging root."
+    },
+    "deps_bundle_path": {
+      "$ref": "#/$defs/RelativeSnapshotPath",
+      "description": "Optional read-only dependencies bundle path relative to the staging root."
+    },
+    "resources": {
+      "$ref": "#/$defs/JobResourceBudget"
+    },
+    "network": {
+      "$ref": "#/$defs/JobNetworkPolicy"
+    },
+    "services": {
+      "type": "array",
+      "description": "Service specifications running inside the job VM.",
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/JobServiceSpec"
+      }
+    },
+    "live_preview": {
+      "$ref": "#/$defs/LivePreviewSpec"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "single_service" }
+        }
+      },
+      "then": {
+        "properties": {
+          "services": { "maxItems": 1 },
+          "network": {
+            "properties": {
+              "mode": { "const": "zero_nics" },
+              "default_gateway": { "const": false },
+              "nat_enabled": { "const": false },
+              "allow_external_dns": { "const": false },
+              "dns_names": { "maxItems": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": { "const": "multi_service" }
+        }
+      },
+      "then": {
+        "properties": {
+          "services": { "minItems": 1, "maxItems": 6 },
+          "network": {
+            "required": ["subnet_cidr"],
+            "properties": {
+              "mode": { "const": "internal_isolated_vswitch" },
+              "default_gateway": { "const": false },
+              "nat_enabled": { "const": false },
+              "allow_external_dns": { "const": false },
+              "dns_names": { "maxItems": 6 }
+            }
+          }
+        },
+        "not": {
+          "required": ["live_preview"]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["live_preview"]
+      },
+      "then": {
+        "properties": {
+          "network": {
+            "properties": {
+              "mode": { "const": "zero_nics" }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "OpaqueId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}[a-zA-Z0-9]$|^[a-zA-Z0-9]$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "PinnedDigest": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "RelativeSnapshotPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 239,
+      "pattern": "^(?!/)(?!\\\\)(?![A-Za-z]:)(?!.*\\\\)(?!.*:)(?!.*\\.\\.)(?!.*//).+$"
+    },
+    "JobTopology": {
+      "type": "string",
+      "const": "sibling_vm",
+      "description": "Strictly sibling-VM topology; nested virtualization is forbidden (GAP-24)."
+    },
+    "JobMode": {
+      "type": "string",
+      "enum": ["single_service", "multi_service"]
+    },
+    "JobNetworkMode": {
+      "type": "string",
+      "enum": ["zero_nics", "internal_isolated_vswitch"]
+    },
+    "LivePreviewTransport": {
+      "type": "string",
+      "const": "vsock_loopback"
+    },
+    "JobResourceBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uid",
+        "gid",
+        "swap_mb",
+        "pids_max",
+        "nofile_soft",
+        "nofile_hard",
+        "nproc",
+        "core_bytes",
+        "fsize_mb",
+        "tmp_mb",
+        "tmp_exec",
+        "vcpus",
+        "memory_mb",
+        "timeout_seconds",
+        "max_output_bytes"
+      ],
+      "properties": {
+        "uid": { "type": "integer", "const": 65534 },
+        "gid": { "type": "integer", "const": 65534 },
+        "swap_mb": { "type": "integer", "const": 0 },
+        "pids_max": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "nofile_soft": { "type": "integer", "const": 1024 },
+        "nofile_hard": { "type": "integer", "const": 2048 },
+        "nproc": { "type": "integer", "const": 512 },
+        "core_bytes": { "type": "integer", "const": 0 },
+        "fsize_mb": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "tmp_mb": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "tmp_exec": { "type": "boolean", "const": true },
+        "vcpus": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "memory_mb": { "type": "integer", "minimum": 64, "maximum": 3072 },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "max_output_bytes": { "type": "integer", "minimum": 1, "maximum": 4194304 }
+      }
+    },
+    "JobNetworkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "default_gateway",
+        "nat_enabled",
+        "allow_external_dns",
+        "deny_cidrs",
+        "dns_names"
+      ],
+      "properties": {
+        "mode": { "$ref": "#/$defs/JobNetworkMode" },
+        "default_gateway": { "type": "boolean", "const": false },
+        "nat_enabled": { "type": "boolean", "const": false },
+        "allow_external_dns": { "type": "boolean", "const": false },
+        "subnet_cidr": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 43
+        },
+        "deny_cidrs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 43
+          }
+        },
+        "dns_names": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+          }
+        }
+      }
+    },
+    "JobServiceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "memory_mb"],
+      "properties": {
+        "name": { "$ref": "#/$defs/OpaqueId" },
+        "memory_mb": { "type": "integer", "minimum": 1, "maximum": 3072 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "LivePreviewSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transport", "guest_port", "ttl_seconds"],
+      "properties": {
+        "transport": { "$ref": "#/$defs/LivePreviewTransport" },
+        "guest_port": { "type": "integer", "minimum": 1024, "maximum": 65535 },
+        "ttl_seconds": { "type": "integer", "minimum": 1, "maximum": 900 }
+      }
+    },
+    "JobResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "job_id",
+        "exit_code",
+        "timed_out",
+        "duration_ms",
+        "stdout",
+        "stderr",
+        "stdout_truncated",
+        "stderr_truncated"
+      ],
+      "properties": {
+        "schema_version": { "type": "string", "const": "1.0.0" },
+        "job_id": { "$ref": "#/$defs/OpaqueId" },
+        "exit_code": { "type": "integer" },
+        "timed_out": { "type": "boolean" },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "stdout": { "type": "string" },
+        "stderr": { "type": "string" },
+        "stdout_truncated": { "type": "boolean" },
+        "stderr_truncated": { "type": "boolean" },
+        "quarantine_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

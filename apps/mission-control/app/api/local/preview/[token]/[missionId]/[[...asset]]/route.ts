@@ -5,9 +5,14 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 
 import {
+  hostnameOf,
+  parseAllowedHosts,
+} from "../../../../../../lib/server/request-origin-guard";
+import {
   BRIDGE_NONCE_RE,
   PREVIEW_INSPECTOR_ASSET_NAME,
   buildPreviewInspectorBridgeScript,
+  validatePreviewTargetOrigin,
 } from "../../../../_lib/preview-inspector-bridge";
 import {
   getValidPreviewSession,
@@ -115,6 +120,64 @@ async function bundleTsModuleForPreview(
   return null;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function resolveInspectorTargetOrigin(request: NextRequest): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(request.url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  if (parsed.username || parsed.password || parsed.origin === "null") {
+    return null;
+  }
+  const allowedHosts = parseAllowedHosts(process.env.MISSION_CONTROL_ALLOWED_HOSTS);
+  const urlHostname = hostnameOf(parsed.host);
+  const urlHostIsLoopback = LOOPBACK_HOSTNAMES.has(urlHostname);
+  if (!urlHostIsLoopback && !allowedHosts.has(urlHostname)) {
+    return null;
+  }
+
+  const hostHeader = request.headers.get("host")?.trim().toLowerCase();
+  if (!hostHeader) {
+    try {
+      return validatePreviewTargetOrigin(parsed.origin);
+    } catch {
+      return null;
+    }
+  }
+
+  const headerHostname = hostnameOf(hostHeader);
+  const headerIsLoopback = LOOPBACK_HOSTNAMES.has(headerHostname);
+  if (!headerIsLoopback && !allowedHosts.has(headerHostname)) {
+    return null;
+  }
+
+  let candidate: URL;
+  try {
+    candidate = new URL(`${parsed.protocol}//${hostHeader}`);
+  } catch {
+    return null;
+  }
+  if (candidate.port !== parsed.port) {
+    return null;
+  }
+  // Allow loopback aliases (Next.js NextRequest normalizes 127.0.0.1 to localhost),
+  // but require exact host match for non-loopback allow-listed hosts.
+  if (!(urlHostIsLoopback && headerIsLoopback) && hostHeader !== parsed.host.toLowerCase()) {
+    return null;
+  }
+  try {
+    return validatePreviewTargetOrigin(candidate.origin);
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ token: string; missionId: string; asset?: string[] }> },
@@ -135,7 +198,11 @@ export async function GET(
     if (!BRIDGE_NONCE_RE.test(nonce)) {
       return NextResponse.json({ error: "Invalid preview bridge nonce." }, { status: 400 });
     }
-    return new NextResponse(buildPreviewInspectorBridgeScript(nonce), {
+    const targetOrigin = resolveInspectorTargetOrigin(request);
+    if (!targetOrigin) {
+      return NextResponse.json({ error: "Untrusted preview inspector origin." }, { status: 403 });
+    }
+    return new NextResponse(buildPreviewInspectorBridgeScript(nonce, targetOrigin), {
       status: 200,
       headers: {
         "Content-Type": "application/javascript; charset=utf-8",

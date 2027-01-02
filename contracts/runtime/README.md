@@ -35,3 +35,13 @@ Verify there is no drift between the schema and generated TypeScript bindings (u
 ```powershell
 .venv\Scripts\python.exe scripts/gen_runtime_contract.py --check
 ```
+
+## Job VM Contract (`04.1`)
+
+`contracts/runtime/v1/job-contract.schema.json` (JSON Schema Draft 2020-12) defines the fail-closed contract for ephemeral sibling-VM job execution (`GAP-24`, `GAP-26`, `AUD-16`). It mirrors `runtime/crates/runtime-core/src/job_contract.rs` and enforces:
+
+- Strictly `topology: "sibling_vm"` (nested virtualization forbidden).
+- Pinned toolchain digests (`sha256:<64 lowercase hex>`), opaque IDs, and read-only relative snapshot/deps paths (blocking drive mounts, UNC, traversal, ADS, and credential files).
+- VM isolation parity floors (`uid/gid 65534`, `swap_mb: 0`, `pids_max: 1..=256`, `nofile: 1024/2048`, `nproc: 512`, `core_bytes: 0`, `fsize_mb: 1..=64`, `tmp_mb: 1..=64` with `tmp_exec: true`, `vcpus: 1..=4`, `memory_mb: 64..=3072`, `timeout_seconds: 1..=60`, `max_output_bytes: 1..=4194304`).
+- `AUD-16` deny-by-default networking (`zero_nics` for `single_service`; `internal_isolated_vswitch` with no default gateway, no NAT, no external DNS, and explicit deny list covering RFC 1918, ULA, loopback, link-local, cloud IMDS, and multicast for `multi_service`).
+- `GAP-26` optional `live_preview` strictly over `vsock_loopback` (`guest_port: 1024..=65535`, `ttl_seconds: 1..=900`) only when `network.mode == "zero_nics"`.

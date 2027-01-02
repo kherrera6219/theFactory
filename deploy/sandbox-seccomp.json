@@ -22,7 +22,6 @@
         "accept",
         "accept4",
         "access",
-        "adjtimex",
         "alarm",
         "bind",
         "brk",
@@ -64,7 +63,6 @@
         "fadvise64",
         "fadvise64_64",
         "fallocate",
-        "fanotify_mark",
         "fchdir",
         "fchmod",
         "fchmodat",
@@ -352,8 +350,7 @@
     },
     {
       "names": [
-        "arch_prctl",
-        "modify_ldt"
+        "arch_prctl"
       ],
       "action": "SCMP_ACT_ALLOW",
       "includes": {
@@ -388,12 +385,12 @@
       "args": [
         {
           "index": 0,
-          "value": 2114060288,
+          "value": 2114060416,
           "valueTwo": 0,
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "Allow thread/process clone only when CLONE_NEWNS|CLONE_NEWUTS|CLONE_NEWIPC|CLONE_NEWUSER|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWCGROUP (0x7e020000) are all unset."
+      "comment": "Allow thread/process clone only when CLONE_NEWTIME|CLONE_NEWNS|CLONE_NEWUTS|CLONE_NEWIPC|CLONE_NEWUSER|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWCGROUP (0x7e020080) are all unset."
     },
     {
       "names": [
@@ -403,6 +400,36 @@
       "errnoRet": 38,
       "args": [],
       "comment": "Deny clone3 with ENOSYS (38) so glibc falls back to mask-restricted clone instead of aborting thread creation with EPERM."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 1,
+          "value": 21522,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Deny TIOCSTI (0x5412) terminal input injection while keeping normal ioctl allowed."
+    },
+    {
+      "names": [
+        "ioctl"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 1,
+          "value": 21532,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Deny TIOCLINUX (0x541C) console selection/escape abuse while keeping normal ioctl allowed."
     }
   ]
 }

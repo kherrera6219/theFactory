@@ -219,3 +219,48 @@ def test_dedicated_provisioner_runner_and_vault_keys_in_compose() -> None:
         assert val.startswith(f"${{{var_name}:?"), (svc_name, var_name, val)
 
     assert prod_services["sandbox-runner"]["environment"].get("INTERNAL_SERVICE_API_KEY") == ""
+
+
+def test_render_hardened_compose_enforces_zero_swap_and_ulimits_parity(tmp_path: Path) -> None:
+    """Every multi-service sandbox compose entry enforces memswap_limit==mem_limit and ulimits."""
+    from orchestrator import sandbox_compose
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    spec = sandbox_compose.SandboxComposeSpec(
+        workspace_dir=ws,
+        services=(
+            sandbox_compose.ComposeServiceSpec(
+                name="api",
+                base_image="python:3.12-slim",
+                command="python -V",
+                memory_mb=256,
+            ),
+            sandbox_compose.ComposeServiceSpec(
+                name="worker",
+                base_image="python:3.12-slim",
+                command="python -V",
+                memory_mb=192,
+            ),
+        ),
+        runner_service="api",
+        timeout_seconds=30,
+        memory_mb=256,
+    )
+    manifest = sandbox_compose.render_hardened_compose_manifest(
+        spec,
+        run_token="p4tok",
+        daemon_workspace_fn=lambda p: f"/var/tmp/sbx/{Path(p).name}",
+        daemon_deps_fn=lambda d: str(d),
+        seccomp_profile="",
+    )
+    assert manifest["networks"]["epic_internal"] == {"internal": True}
+    for name, expected_mem in (("api", "256m"), ("worker", "192m")):
+        svc = manifest["services"][name]
+        assert "mem_swap_limit" not in svc
+        assert svc["mem_limit"] == expected_mem
+        assert svc["memswap_limit"] == expected_mem
+        assert svc["ulimits"] == {
+            "nofile": {"soft": 1024, "hard": 2048},
+            "nproc": {"soft": 512, "hard": 512},
+        }

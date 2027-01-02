@@ -1,0 +1,482 @@
+"""Offline dependency intake and read-only ``/deps:ro`` bundle staging (Phase 04.2).
+
+Validates approved HTTPS registry sources, enforces locked versions and
+``sha256:<64 hex>`` digests, enforces per-artifact and bundle size caps,
+forbids project-code or lifecycle-hook execution (``no_scripts=True``), and
+writes/verifies a content-hashed ``intake-manifest.json`` compatible with
+``dependency_provisioner_shared_cache.py``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import stat
+import urllib.parse
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .dependency_provisioner_shared_cache import (
+    compute_manifest_bundle_sha256,
+    resolve_shared_manifest_cache_dir,
+)
+
+INTAKE_MANIFEST_FILENAME = "intake-manifest.json"
+INTAKE_MANIFEST_SCHEMA_VERSION = "1.0.0"
+
+DEFAULT_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+DEFAULT_MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+DEFAULT_MAX_ARTIFACTS = 256
+
+APPROVED_OFFLINE_REGISTRIES: frozenset[str] = frozenset(
+    {
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+        "crates.io",
+        "static.crates.io",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "repo.maven.apache.org",
+        "api.nuget.org",
+        "rubygems.org",
+    }
+)
+
+_SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_LOCKED_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+_FORBIDDEN_VERSION_TOKENS: tuple[str, ...] = ("latest", "next", "canary", "main", "master", "head")
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+@~-]{0,199}$")
+_RESERVED_DOS_NAMES: frozenset[str] = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+
+
+class IntakePolicyError(ValueError):
+    """Raised when an offline dependency artifact or staged bundle violates policy."""
+
+
+@dataclass(frozen=True, slots=True)
+class OfflineArtifactSpec:
+    """Declarative specification for one locked, digest-pinned dependency artifact."""
+
+    name: str
+    version: str
+    ecosystem: str
+    source_url: str
+    sha256_digest: str
+    size_bytes: int
+    filename: str
+
+
+@dataclass(frozen=True, slots=True)
+class StagedIntakeManifest:
+    """Verified read-only ``/deps:ro`` intake bundle manifest."""
+
+    schema_version: str
+    language: str
+    data_classification: str
+    bundle_sha256: str
+    total_bytes: int
+    no_scripts: bool
+    staging_dir: Path
+    artifacts: tuple[OfflineArtifactSpec, ...]
+    manifest_sha256: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "language": self.language,
+            "data_classification": self.data_classification,
+            "bundle_sha256": self.bundle_sha256,
+            "total_bytes": self.total_bytes,
+            "no_scripts": self.no_scripts,
+            "artifacts": [
+                {
+                    "name": item.name,
+                    "version": item.version,
+                    "ecosystem": item.ecosystem,
+                    "source_url": item.source_url,
+                    "sha256_digest": item.sha256_digest,
+                    "size_bytes": item.size_bytes,
+                    "filename": item.filename,
+                }
+                for item in self.artifacts
+            ],
+        }
+
+
+def _compute_sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _compute_file_sha256(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    total = 0
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+            total += len(chunk)
+    return digest.hexdigest(), total
+
+
+def _compute_manifest_sha256(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return f"sha256:{_compute_sha256_hex(canonical)}"
+
+
+def _reject_ip_hostname(hostname: str) -> None:
+    stripped = hostname.strip("[]")
+    try:
+        ipaddress.ip_address(stripped)
+    except ValueError:
+        return
+    raise IntakePolicyError(f"IP literal hosts are forbidden in dependency URLs: {hostname!r}")
+
+
+def validate_source_url(url: str) -> str:
+    """Validate that *url* targets an approved registry over strict HTTPS."""
+    if not isinstance(url, str) or not url:
+        raise IntakePolicyError("Dependency source_url must be a non-empty string")
+    if any(ord(ch) <= 32 or ord(ch) == 127 for ch in url) or "\\" in url:
+        raise IntakePolicyError(f"Unsafe characters in dependency source_url: {url!r}")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise IntakePolicyError(f"Only HTTPS dependency sources are allowed: {url!r}")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise IntakePolicyError(f"Embedded credentials are forbidden in source_url: {url!r}")
+    if parsed.port is not None:
+        raise IntakePolicyError(f"Explicit ports are forbidden in source_url: {url!r}")
+    if parsed.query or parsed.fragment or "?" in url or "#" in url:
+        raise IntakePolicyError(f"Query strings and fragments are forbidden in source_url: {url!r}")
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    _reject_ip_hostname(hostname)
+    if hostname not in APPROVED_OFFLINE_REGISTRIES:
+        raise IntakePolicyError(f"Unapproved dependency registry host: {hostname!r}")
+    if not parsed.path or parsed.path == "/":
+        raise IntakePolicyError(f"Dependency source_url must include an artifact path: {url!r}")
+    if ".." in parsed.path.split("/"):
+        raise IntakePolicyError(f"Path traversal forbidden in source_url: {url!r}")
+    return url
+
+
+def _validate_safe_filename(filename: str) -> None:
+    if not isinstance(filename, str) or not _SAFE_FILENAME_RE.fullmatch(filename):
+        raise IntakePolicyError(f"Unsafe artifact filename: {filename!r}")
+    if "/" in filename or "\\" in filename or ":" in filename or ".." in filename:
+        raise IntakePolicyError(f"Artifact filename must be a plain basename: {filename!r}")
+    stem = filename.split(".", 1)[0].lower()
+    if stem in _RESERVED_DOS_NAMES:
+        raise IntakePolicyError(f"Reserved DOS device filename forbidden: {filename!r}")
+
+
+def _validate_locked_version(version: str) -> None:
+    if not isinstance(version, str) or not _LOCKED_VERSION_RE.fullmatch(version):
+        raise IntakePolicyError(f"Dependency version must be strictly locked: {version!r}")
+    if version.lower() in _FORBIDDEN_VERSION_TOKENS:
+        raise IntakePolicyError(f"Floating dependency version tag forbidden: {version!r}")
+
+
+def validate_artifact_spec(
+    spec: OfflineArtifactSpec,
+    *,
+    max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
+) -> None:
+    """Fail-closed validation of a single offline dependency artifact spec."""
+    if not spec.name or not isinstance(spec.name, str):
+        raise IntakePolicyError("Artifact name must be non-empty")
+    if not spec.ecosystem or not isinstance(spec.ecosystem, str):
+        raise IntakePolicyError("Artifact ecosystem must be non-empty")
+    _validate_locked_version(spec.version)
+    validate_source_url(spec.source_url)
+    if not isinstance(spec.sha256_digest, str) or not _SHA256_RE.fullmatch(spec.sha256_digest):
+        raise IntakePolicyError(
+            f"Artifact {spec.name!r} requires sha256:<64 lowercase hex>, got {spec.sha256_digest!r}"
+        )
+    if isinstance(spec.size_bytes, bool) or not isinstance(spec.size_bytes, int):
+        raise IntakePolicyError(f"Artifact {spec.name!r} size_bytes must be an integer")
+    if not (1 <= spec.size_bytes <= max_artifact_bytes):
+        raise IntakePolicyError(
+            f"Artifact {spec.name!r} size {spec.size_bytes} exceeds cap {max_artifact_bytes}"
+        )
+    _validate_safe_filename(spec.filename)
+
+
+def _enforce_no_scripts(*, no_scripts: bool, allow_scripts: bool) -> None:
+    if allow_scripts or not no_scripts:
+        raise IntakePolicyError(
+            "Lifecycle hooks and project-code execution are forbidden during offline intake"
+        )
+
+
+def _ensure_not_symlink_dir(path: Path, label: str) -> None:
+    if path.is_symlink():
+        raise IntakePolicyError(f"{label} must not be a symlink: {path}")
+    if not path.is_dir():
+        raise IntakePolicyError(f"{label} does not exist or is not a directory: {path}")
+
+
+def _verify_contained_regular_file(root: Path, filename: str, label: str) -> Path:
+    _validate_safe_filename(filename)
+    candidate = root / filename
+    try:
+        lstat_info = os.lstat(candidate)
+    except OSError as exc:
+        raise IntakePolicyError(f"Missing {label} artifact {filename!r}: {exc}") from exc
+    if stat.S_ISLNK(lstat_info.st_mode) or not stat.S_ISREG(lstat_info.st_mode):
+        raise IntakePolicyError(f"{label} artifact {filename!r} must be a regular non-symlink file")
+    root_real = Path(os.path.realpath(str(root)))
+    cand_real = Path(os.path.realpath(str(candidate)))
+    if cand_real.parent != root_real:
+        raise IntakePolicyError(f"{label} artifact {filename!r} escapes root directory")
+    return candidate
+
+
+def _validate_artifact_collection(
+    artifacts: Sequence[OfflineArtifactSpec],
+    *,
+    max_artifact_bytes: int,
+    max_bundle_bytes: int,
+    max_artifacts: int,
+) -> int:
+    if not artifacts:
+        raise IntakePolicyError("Offline intake requires at least one artifact")
+    if len(artifacts) > max_artifacts:
+        raise IntakePolicyError(f"Artifact count {len(artifacts)} exceeds cap {max_artifacts}")
+    seen: set[str] = set()
+    total_bytes = 0
+    for spec in artifacts:
+        validate_artifact_spec(spec, max_artifact_bytes=max_artifact_bytes)
+        lowered = spec.filename.lower()
+        if lowered in seen:
+            raise IntakePolicyError(f"Duplicate artifact filename (case-insensitive): {spec.filename!r}")
+        seen.add(lowered)
+        total_bytes += spec.size_bytes
+    if total_bytes > max_bundle_bytes:
+        raise IntakePolicyError(f"Bundle size {total_bytes} exceeds cap {max_bundle_bytes}")
+    return total_bytes
+
+
+def stage_offline_dependencies(
+    *,
+    ws_dir: Path,
+    manifests: list[str],
+    source_dir: Path,
+    dep_cache_root: Path,
+    artifacts: Sequence[OfflineArtifactSpec],
+    inferred_lang: str,
+    data_classification: str = "TIER_1_INTERNAL",
+    declared_dependencies: Iterable[str] = (),
+    max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
+    max_bundle_bytes: int = DEFAULT_MAX_BUNDLE_BYTES,
+    max_artifacts: int = DEFAULT_MAX_ARTIFACTS,
+    no_scripts: bool = True,
+    allow_scripts: bool = False,
+) -> StagedIntakeManifest:
+    """Verify and stage locked artifacts into a shared ``/deps:ro`` cache directory."""
+    _enforce_no_scripts(no_scripts=no_scripts, allow_scripts=allow_scripts)
+    _ensure_not_symlink_dir(source_dir, "source_dir")
+    _ensure_not_symlink_dir(dep_cache_root, "dep_cache_root")
+    total_bytes = _validate_artifact_collection(
+        artifacts,
+        max_artifact_bytes=max_artifact_bytes,
+        max_bundle_bytes=max_bundle_bytes,
+        max_artifacts=max_artifacts,
+    )
+    resolved = resolve_shared_manifest_cache_dir(
+        ws_dir,
+        manifests=manifests,
+        inferred_lang=inferred_lang,
+        data_classification=data_classification,
+        dep_cache_root=dep_cache_root,
+        declared_dependencies=declared_dependencies,
+    )
+    if resolved is None:
+        bundle_sha = compute_manifest_bundle_sha256(
+            ws_dir,
+            manifests,
+            inferred_lang=inferred_lang,
+            data_classification=data_classification,
+            declared_dependencies=[f"{a.name}=={a.version}" for a in artifacts],
+        )
+        if not bundle_sha:
+            raise IntakePolicyError("Unable to compute shared manifest bundle digest")
+        safe_lang = re.sub(r"[^a-z0-9]+", "", inferred_lang.lower())[:16] or "lang"
+        staging_dir = dep_cache_root / f"shared-{safe_lang}-{bundle_sha[:24]}"
+    else:
+        staging_dir, bundle_sha = resolved
+
+    if staging_dir.is_symlink():
+        raise IntakePolicyError(f"Staging directory must not be a symlink: {staging_dir}")
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    _copy_and_verify_artifacts(source_dir, staging_dir, artifacts)
+
+    ordered = tuple(sorted(artifacts, key=lambda item: item.filename))
+    unsigned = StagedIntakeManifest(
+        schema_version=INTAKE_MANIFEST_SCHEMA_VERSION,
+        language=inferred_lang.strip().lower(),
+        data_classification=data_classification.strip().upper(),
+        bundle_sha256=bundle_sha,
+        total_bytes=total_bytes,
+        no_scripts=True,
+        staging_dir=staging_dir,
+        artifacts=ordered,
+        manifest_sha256="",
+    )
+    payload = unsigned.to_payload()
+    manifest_sha = _compute_manifest_sha256(payload)
+    manifest_doc = {**payload, "manifest_sha256": manifest_sha}
+    manifest_path = staging_dir / INTAKE_MANIFEST_FILENAME
+    tmp_path = staging_dir / f".{INTAKE_MANIFEST_FILENAME}.{os.getpid()}.tmp"
+    tmp_path.write_text(json.dumps(manifest_doc, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp_path, manifest_path)
+
+    return StagedIntakeManifest(
+        schema_version=unsigned.schema_version,
+        language=unsigned.language,
+        data_classification=unsigned.data_classification,
+        bundle_sha256=bundle_sha,
+        total_bytes=total_bytes,
+        no_scripts=True,
+        staging_dir=staging_dir,
+        artifacts=ordered,
+        manifest_sha256=manifest_sha,
+    )
+
+
+def _copy_and_verify_artifacts(
+    source_dir: Path,
+    staging_dir: Path,
+    artifacts: Sequence[OfflineArtifactSpec],
+) -> None:
+    for spec in artifacts:
+        src = _verify_contained_regular_file(source_dir, spec.filename, "source")
+        actual_hex, actual_size = _compute_file_sha256(src)
+        actual_digest = f"sha256:{actual_hex}"
+        if actual_size != spec.size_bytes:
+            raise IntakePolicyError(
+                f"Artifact {spec.filename!r} size mismatch: expected {spec.size_bytes}, got {actual_size}"
+            )
+        if actual_digest != spec.sha256_digest:
+            raise IntakePolicyError(
+                f"Artifact {spec.filename!r} digest mismatch: expected {spec.sha256_digest}, got {actual_digest}"
+            )
+        dest = staging_dir / spec.filename
+        if dest.is_symlink():
+            raise IntakePolicyError(f"Staging destination is a symlink: {dest}")
+        data = src.read_bytes()
+        tmp_dest = staging_dir / f".{spec.filename}.{os.getpid()}.tmp"
+        tmp_dest.write_bytes(data)
+        os.replace(tmp_dest, dest)
+        with_ro_mode = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
+        try:
+            os.chmod(dest, with_ro_mode)
+        except OSError:
+            pass
+
+
+def _parse_manifest_artifact(raw: Any) -> OfflineArtifactSpec:
+    if not isinstance(raw, dict):
+        raise IntakePolicyError("Manifest artifact entry must be an object")
+    try:
+        return OfflineArtifactSpec(
+            name=str(raw["name"]),
+            version=str(raw["version"]),
+            ecosystem=str(raw["ecosystem"]),
+            source_url=str(raw["source_url"]),
+            sha256_digest=str(raw["sha256_digest"]),
+            size_bytes=int(raw["size_bytes"]),
+            filename=str(raw["filename"]),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise IntakePolicyError(f"Malformed manifest artifact entry: {exc}") from exc
+
+
+def verify_staged_intake(
+    staging_dir: Path,
+    *,
+    max_artifact_bytes: int = DEFAULT_MAX_ARTIFACT_BYTES,
+    max_bundle_bytes: int = DEFAULT_MAX_BUNDLE_BYTES,
+    max_artifacts: int = DEFAULT_MAX_ARTIFACTS,
+    no_scripts: bool = True,
+    allow_scripts: bool = False,
+) -> StagedIntakeManifest:
+    """Verify an existing staged ``/deps:ro`` bundle before launching a Job VM."""
+    _enforce_no_scripts(no_scripts=no_scripts, allow_scripts=allow_scripts)
+    _ensure_not_symlink_dir(staging_dir, "staging_dir")
+    manifest_file = _verify_contained_regular_file(
+        staging_dir, INTAKE_MANIFEST_FILENAME, "manifest"
+    )
+    try:
+        raw_doc = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise IntakePolicyError(f"Failed to read {INTAKE_MANIFEST_FILENAME}: {exc}") from exc
+    if not isinstance(raw_doc, dict) or raw_doc.get("no_scripts") is not True:
+        raise IntakePolicyError("Intake manifest must assert no_scripts == true")
+    recorded_sha = str(raw_doc.get("manifest_sha256") or "")
+    body = {k: v for k, v in raw_doc.items() if k != "manifest_sha256"}
+    expected_sha = _compute_manifest_sha256(body)
+    if recorded_sha != expected_sha:
+        raise IntakePolicyError(
+            f"Intake manifest hash mismatch: recorded {recorded_sha!r} != {expected_sha!r}"
+        )
+    raw_items = body.get("artifacts")
+    if not isinstance(raw_items, list):
+        raise IntakePolicyError("Intake manifest artifacts must be a list")
+    artifacts = tuple(_parse_manifest_artifact(entry) for entry in raw_items)
+    total_bytes = _validate_artifact_collection(
+        artifacts,
+        max_artifact_bytes=max_artifact_bytes,
+        max_bundle_bytes=max_bundle_bytes,
+        max_artifacts=max_artifacts,
+    )
+    expected_names = {item.filename for item in artifacts} | {INTAKE_MANIFEST_FILENAME}
+    actual_entries = {entry.name for entry in staging_dir.iterdir()}
+    unexpected = sorted(actual_entries - expected_names)
+    if unexpected:
+        raise IntakePolicyError(f"Unexpected file(s) in staged intake dir: {unexpected}")
+    for spec in artifacts:
+        path = _verify_contained_regular_file(staging_dir, spec.filename, "staged")
+        actual_hex, actual_size = _compute_file_sha256(path)
+        if actual_size != spec.size_bytes or f"sha256:{actual_hex}" != spec.sha256_digest:
+            raise IntakePolicyError(f"Staged artifact integrity check failed: {spec.filename!r}")
+    return StagedIntakeManifest(
+        schema_version=str(body.get("schema_version") or ""),
+        language=str(body.get("language") or ""),
+        data_classification=str(body.get("data_classification") or ""),
+        bundle_sha256=str(body.get("bundle_sha256") or ""),
+        total_bytes=total_bytes,
+        no_scripts=True,
+        staging_dir=staging_dir,
+        artifacts=artifacts,
+        manifest_sha256=recorded_sha,
+    )
+
+
+__all__ = [
+    "APPROVED_OFFLINE_REGISTRIES",
+    "DEFAULT_MAX_ARTIFACTS",
+    "DEFAULT_MAX_ARTIFACT_BYTES",
+    "DEFAULT_MAX_BUNDLE_BYTES",
+    "INTAKE_MANIFEST_FILENAME",
+    "INTAKE_MANIFEST_SCHEMA_VERSION",
+    "IntakePolicyError",
+    "OfflineArtifactSpec",
+    "StagedIntakeManifest",
+    "stage_offline_dependencies",
+    "validate_artifact_spec",
+    "validate_source_url",
+    "verify_staged_intake",
+]

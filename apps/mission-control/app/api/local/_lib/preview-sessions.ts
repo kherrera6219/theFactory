@@ -11,6 +11,7 @@ export const MAX_ACTIVE_PREVIEW_SESSIONS = 4;
 export const PREVIEW_TOKEN_RE = /^[a-f0-9]{64}$/;
 
 export type PreviewMode = "web" | "non_ui";
+export type PreviewSessionKind = "static" | "live_vm";
 
 export type PreviewTargetInfo = {
   available: boolean;
@@ -26,6 +27,7 @@ export type PreviewSessionRecord = {
   sessionId: string;
   token: string;
   missionId: string;
+  kind: PreviewSessionKind;
   mode: PreviewMode;
   serveRoot: string;
   entryFile: string | null;
@@ -178,6 +180,7 @@ export function startPreviewSession(missionId: string): PreviewSessionRecord | n
     sessionId,
     token,
     missionId,
+    kind: "static",
     mode: target.mode,
     serveRoot: target.serveRoot,
     entryFile: target.entryFile,
@@ -264,6 +267,7 @@ export async function syncPreviewSessionToSharedStore(
   const metadata: SharedPreviewSessionMetadata = {
     sessionId: session.sessionId,
     missionId: session.missionId,
+    kind: session.kind,
     mode: session.mode,
     entryFile: session.entryFile,
     hasDistBuild: session.hasDistBuild,
@@ -308,6 +312,7 @@ export async function lookupPreviewSessionFromSharedStore(
   return {
     sessionId: record.sessionId,
     missionId: record.missionId,
+    kind: record.kind === "live_vm" ? "live_vm" : "static",
     mode: record.mode,
     entryFile: typeof record.entryFile === "string" ? record.entryFile : null,
     hasDistBuild: Boolean(record.hasDistBuild),

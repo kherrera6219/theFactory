@@ -1,0 +1,259 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "04",
+  "status": "phase4_local_deliverables_and_whpx_isolation_probe_verified",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/phase-4-job-vm-isolation",
+  "base_commit": "1ecb7a0e84264f6aaa9c0fbaa427bfdc1755bdb1",
+  "prior_merges": {
+    "pr_859_phase_02": "db9dbeb4c77c8300d8f12b7ac03e990f95e98d9a",
+    "pr_860_phase_03_and_audit_remediation": "1ecb7a0e84264f6aaa9c0fbaa427bfdc1755bdb1",
+    "pr_860_ci_status": "33/33 green"
+  },
+  "pyproject_version": "3.1.1",
+  "honest_pending_scope": {
+    "external_windows_sku_matrix_tested": false,
+    "multi_host_vswitch_matrix_tested": false,
+    "not_claimed_tested_on": [
+      "Windows 11 Pro x64",
+      "Windows 11 Enterprise x64 with Credential Guard ON",
+      "Windows 11 x64 with Smart App Control ON",
+      "16 GB RAM host"
+    ],
+    "tracking_location": "docs/CURRENT_TODO.md (Microsoft Partnership Make-Ready List)",
+    "reason": "Phase 04 isolation probe executed on the primary Windows 11 Home x64 development PC using QEMU WHPX with Debian 12 Bookworm glibc; external Windows SKU and multi-host vSwitch matrix remain deferred to the Microsoft Partnership Make-Ready List."
+  },
+  "evidence_files": {
+    "phase04_markdown": "docs/evidence/phase04_job_vm_isolation_2027-01-01.md",
+    "tracked_exit_json": "docs/evidence/phase-04-exit.json",
+    "live_whpx_probe_script": "experiments/windows-runtime/phase4_job_vm_isolation_probe.py",
+    "live_whpx_probe_result": "experiments/windows-runtime/results/phase4_job_vm_isolation_2027-01-01.json",
+    "job_contract_schema": "contracts/runtime/v1/job-contract.schema.json",
+    "seccomp_profile": "deploy/sandbox-seccomp.json",
+    "rust_job_contract": "runtime/crates/runtime-core/src/job_contract.rs",
+    "rust_quarantine": "runtime/crates/runtime-core/src/quarantine.rs",
+    "rust_job_lifecycle": "runtime/crates/runtime-core/src/job_lifecycle.rs",
+    "python_job_contract": "services/orchestrator/orchestrator/job_vm_contract.py",
+    "python_job_runner": "services/orchestrator/orchestrator/job_vm_runner.py",
+    "python_offline_intake": "services/orchestrator/orchestrator/dependency_intake_offline.py",
+    "ts_preview_inspector_bridge": "apps/mission-control/app/api/local/_lib/preview-inspector-bridge.ts",
+    "ts_live_preview_proxy": "apps/mission-control/app/api/local/_lib/live-preview-proxy.ts"
+  },
+  "work_orders": {
+    "04_1_job_contract_and_supervisor_validation": {
+      "status": "PASS_LOCAL",
+      "schema_draft": "2020-12",
+      "additional_properties": false,
+      "topology": "sibling_vm",
+      "default_multi_service_subnet_cidr": "172.31.250.0/24",
+      "required_deny_cidrs_incl_imds": [
+        "169.254.169.254/32",
+        "fd00:ec2::254/128",
+        "168.63.129.16/32"
+      ],
+      "rust_job_contract_unsafe_blocks": 0,
+      "rust_new_crates": 0,
+      "broker_added_error": "BrokerError::InvalidJobContract",
+      "broker_verb_changed": false,
+      "supervisor_cli_verb": "--validate-job",
+      "python_job_vm_contract_lines": 628,
+      "python_job_vm_runner_lines": 304,
+      "python_to_rust_crosscheck": {
+        "single_service_exit_code": 0,
+        "multi_service_exit_code": 0,
+        "bad_flag_exit_code": 2,
+        "missing_arg_exit_code": 2
+      }
+    },
+    "04_2_offline_dependency_intake": {
+      "status": "PASS_LOCAL",
+      "module": "services/orchestrator/orchestrator/dependency_intake_offline.py",
+      "module_lines": 482,
+      "approved_https_registries_count": 10,
+      "locked_versions_required": true,
+      "sha256_digest_required": true,
+      "no_scripts_enforced": true,
+      "fails_closed_on_allow_scripts": true,
+      "staging_mode": "/deps:ro",
+      "manifest_file": "intake-manifest.json",
+      "subprocess_imported": false
+    },
+    "04_3_isolation_seccomp_and_preview_proxy": {
+      "status": "PASS_LOCAL",
+      "seccomp_profile": "deploy/sandbox-seccomp.json",
+      "seccomp_rules_modified": 7,
+      "seccomp_removed_syscalls": [
+        "adjtimex",
+        "fanotify_mark",
+        "modify_ldt"
+      ],
+      "seccomp_retained_syscalls": {
+        "memfd_create": "Retained: required by glibc/Python/JIT runtimes in read-only zero-NIC sandbox."
+      },
+      "seccomp_clone_mask_before": "0x7e020000",
+      "seccomp_clone_mask_after": "0x7e020080",
+      "seccomp_clone_mask_decimal_after": 2114060416,
+      "seccomp_clone_newtime_blocked": true,
+      "seccomp_ioctl_blocked": [
+        "TIOCSTI (21522)",
+        "TIOCLINUX (21532)"
+      ],
+      "seccomp_ioctl_errno_ret": 1,
+      "sandbox_compose_lines": 444,
+      "sandbox_compose_memswap_equals_mem_limit": true,
+      "sandbox_compose_ulimits_parity": {
+        "nofile": {
+          "soft": 1024,
+          "hard": 2048
+        },
+        "nproc": {
+          "soft": 512,
+          "hard": 512
+        }
+      },
+      "gap_26_preview_isolation": {
+        "exact_origin_post_message": true,
+        "wildcard_post_message_removed": true,
+        "spoofed_host_port_status": 403,
+        "preview_session_kinds": [
+          "static",
+          "live_vm"
+        ],
+        "live_preview_proxy_bind": "127.0.0.1:0",
+        "live_preview_proxy_upstream_loopback_only": true,
+        "live_preview_proxy_port_range": [1024, 65535],
+        "live_preview_proxy_token_hex_len": 64,
+        "live_preview_proxy_token_timing_safe": true,
+        "live_preview_proxy_max_ttl_minutes": 15,
+        "stripped_headers": [
+          "X-Desktop-Auth",
+          "Authorization",
+          "Cookie",
+          "Proxy-Authorization",
+          "X-Live-Preview-Token"
+        ],
+        "csp_sandbox_enforced": true,
+        "ws_origin_and_token_guard": true,
+        "idempotent_on_teardown": true
+      }
+    },
+    "04_4_quarantine_lifecycle_and_whpx_probe": {
+      "status": "PASS_LOCAL_AND_LIVE_WHPX",
+      "aud_04_quarantine_extractor": "runtime/crates/runtime-core/src/quarantine.rs",
+      "pure_rust_ustar": true,
+      "max_path_chars_exclusive": 240,
+      "job_lifecycle_module": "runtime/crates/runtime-core/src/job_lifecycle.rs",
+      "max_output_bytes": 4194304,
+      "truncation_marker": "\\n[sandbox output truncated at 4 MiB]\\n",
+      "supervisor_cli_verbs": [
+        "--validate-job",
+        "--extract-quarantine",
+        "--reconcile-orphans"
+      ],
+      "live_whpx_probe": {
+        "status": "PASS",
+        "checks_passed": 7,
+        "checks_total": 7,
+        "execution_mode": "qemu_whpx_debian12_bookworm_glibc",
+        "qemu_source": "program_files",
+        "guest_kernel": "6.1.0-61-cloud-amd64",
+        "guest_libc": "glibc 2.36",
+        "qcow2_overlay_used": true,
+        "docker_used_at_runtime": false,
+        "host_python_substituted_for_guest": false,
+        "base_image_sha256_before": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348",
+        "base_image_sha256_after": "6738d297949813ca7e3b9613b98115517c5c0122ca697457c69c5a6f13c53348",
+        "base_image_unmodified": true,
+        "guest_exit_code": 0,
+        "isolation_run_ms": 1912.139,
+        "checks": {
+          "ro_root_blocks_writes": true,
+          "ro_root_errno": "EROFS",
+          "tmp_writable_and_exec": true,
+          "tmp_bytes": 67108864,
+          "tmp_exec_rc": 0,
+          "tmp_exec_stdout": "TMP_EXEC_OK",
+          "zero_host_drives_or_secrets": true,
+          "leaked_env_count": 0,
+          "visible_host_paths_count": 0,
+          "outbound_egress_blocked": true,
+          "net_ifaces": ["lo"],
+          "connect_1_1_1_1_443": "ENETUNREACH",
+          "connect_169_254_169_254_80": "ENETUNREACH",
+          "posix_rlimits_enforced": true,
+          "rlimit_nofile": [1024, 2048],
+          "rlimit_nproc": [512, 512],
+          "rlimit_core": [0, 0],
+          "rlimit_fsize": [67108864, 67108864],
+          "rlimit_fsize_exceed_blocked": true,
+          "output_cap_4mib_truncated": true,
+          "raw_bytes_seen": 4259840,
+          "bounded_length": 4194304,
+          "marker_present": true,
+          "output_cap_duration_ms": 1582.314,
+          "overlay_disposed_and_orphan_reaped": true,
+          "total_disposed": 5,
+          "active_remaining": 0,
+          "leftover_files_count": 0,
+          "orphan_reaped_dirs": ["job-orphan-sim"],
+          "orphan_remaining_entries_count": 0
+        }
+      }
+    }
+  },
+  "verification_gates": {
+    "rust": {
+      "cargo_fmt_check_exit": 0,
+      "cargo_clippy_exit": 0,
+      "cargo_test_passed": 92,
+      "cargo_test_failed": 0,
+      "crate_tests": {
+        "broker": 3,
+        "runtime-core": 61,
+        "runtime-windows": 15,
+        "supervisor_bin": 1,
+        "supervisor_integration": 12,
+        "doc_tests": 0
+      },
+      "cargo_deny_exit": 0,
+      "cargo_audit_exit": 0,
+      "cargo_audit_dependencies": 96,
+      "cargo_audit_advisories_loaded": 1729,
+      "cargo_audit_vulnerabilities": 0
+    },
+    "python": {
+      "ruff_check_files": 8,
+      "ruff_check_exit": 0,
+      "mypy_production_files": 4,
+      "mypy_exit": 0,
+      "pytest_targeted_files": 4,
+      "pytest_passed": 85,
+      "pytest_failed": 0,
+      "mutation_check_killed": 67,
+      "mutation_check_total": 79,
+      "mutation_check_pct": 84.8,
+      "mutation_check_exit": 0,
+      "json_parse_exit": 0,
+      "rust_supervisor_validate_job_crosscheck_exit": 0
+    },
+    "typescript": {
+      "vitest_files_passed": 7,
+      "vitest_files_total": 7,
+      "vitest_tests_passed": 29,
+      "vitest_tests_total": 29,
+      "vitest_breakdown": {
+        "preview-inspector-bridge.test.ts": 4,
+        "live-preview-proxy.test.ts": 5,
+        "preview/route.test.ts": 4,
+        "local-routes.test.ts": 8,
+        "usePreviewInspectorBridge.test.ts": 1,
+        "LivePreviewPane.test.tsx": 3,
+        "company-ui.test.ts": 4
+      },
+      "tsc_no_emit_exit": 0,
+      "eslint_files": 8,
+      "eslint_max_warnings": 0,
+      "eslint_exit": 0
+    }
+  }
+}

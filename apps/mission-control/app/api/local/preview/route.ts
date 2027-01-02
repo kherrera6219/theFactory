@@ -15,6 +15,7 @@ function serializeSession(session: NonNullable<ReturnType<typeof startPreviewSes
   return {
     sessionId: session.sessionId,
     missionId: session.missionId,
+    kind: session.kind,
     mode: session.mode,
     entryUrl: session.entryUrl,
     entryFile: session.entryFile,

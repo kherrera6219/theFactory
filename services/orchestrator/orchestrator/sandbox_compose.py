@@ -143,6 +143,10 @@ def render_hardened_compose_manifest(
             "cap_drop": ["ALL"],
             "security_opt": list(security_opts),
             "pids_limit": 256,
+            "ulimits": {
+                "nofile": {"soft": 1024, "hard": 2048},
+                "nproc": {"soft": 512, "hard": 512},
+            },
             "mem_limit": f"{clamp_memory_mb(svc.memory_mb)}m",
             # Equal to mem_limit means no swap. Docker reads 0 as "unset" and allows swap.
             "memswap_limit": f"{clamp_memory_mb(svc.memory_mb)}m",

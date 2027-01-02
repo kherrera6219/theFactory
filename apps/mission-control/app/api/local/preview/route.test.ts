@@ -61,10 +61,12 @@ describe("local preview session API & asset serving", () => {
     expect(startRes.status).toBe(200);
     const session = (await startRes.json()) as {
       sessionId: string;
+      kind: string;
       mode: string;
       hasDistBuild: boolean;
       entryUrl: string;
     };
+    expect(session.kind).toBe("static");
     expect(session.mode).toBe("web");
     expect(session.hasDistBuild).toBe(true);
     const match = session.entryUrl.match(/^\/api\/local\/preview\/([a-f0-9]{64})\/([^/]+)\/(.+)$/);
@@ -231,6 +233,7 @@ describe("local preview session API & asset serving", () => {
     const loaded = await lookupPreviewSessionFromSharedStore(session!.token);
     expect(loaded).not.toBeNull();
     expect(loaded?.sessionId).toBe(session!.sessionId);
+    expect(loaded?.kind).toBe("static");
     expect(loaded?.missionId).toBe(missionId);
     expect(loaded?.mode).toBe("web");
     expect("token" in (loaded as Record<string, unknown>)).toBe(false);

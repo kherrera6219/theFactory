@@ -1,13 +1,21 @@
 # Documentation revision history
 
-Document version: 2027.01.01.9
+Document version: 2027.01.01.10
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.9** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.10** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Master index](MASTER_INDEX.md)
+
+## 2027.01.01.10 · Application 3.1.1
+
+Phase 04 disposable Job VM contract, offline intake, AUD-04 quarantine, seccomp hardening, and GAP-26 preview isolation
+
+- TF-22-054 · 1.0.0 · Phase 04 Disposable Job VM & Dependency Intake Isolation Evidence (2027-01-01)
+- TF-25-002 · 1.4.12 · Current Handoff
+- TF-26-007 · 1.0.7 · theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)
 
 ## 2027.01.01.9 · Application 3.1.1
 

@@ -488,3 +488,193 @@ fn idle_client_and_sequential_serve_runs_exit_cleanly_on_shutdown() {
     assert!(start2.elapsed() >= Duration::from_millis(80));
     t2.join().unwrap();
 }
+
+fn write_test_octal(buf: &mut [u8], val: u64) {
+    let width = buf.len() - 1;
+    let formatted = format!("{val:0width$o}\0");
+    buf.copy_from_slice(formatted.as_bytes());
+}
+
+fn build_test_tar(entries: &[(&str, u8, &[u8], &str)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &(name, typeflag, data, linkname) in entries {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        write_test_octal(&mut h[100..108], 0o644);
+        write_test_octal(&mut h[108..116], 65_534);
+        write_test_octal(&mut h[116..124], 65_534);
+        write_test_octal(&mut h[124..136], data.len() as u64);
+        write_test_octal(&mut h[136..148], 0);
+        h[148..156].fill(b' ');
+        h[156] = typeflag;
+        h[157..157 + linkname.len()].copy_from_slice(linkname.as_bytes());
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        let sum: u64 = h.iter().map(|&b| u64::from(b)).sum();
+        let chksum = format!("{sum:06o}\0 ");
+        h[148..156].copy_from_slice(chksum.as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(data);
+        let pad = (512 - (data.len() % 512)) % 512;
+        out.resize(out.len() + pad, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    out
+}
+
+#[test]
+fn cli_validate_job_accepts_valid_and_rejects_nested_virt() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    let valid_job = serde_json::json!({
+        "schema_version": "1.0.0",
+        "job_id": "job-cli-01",
+        "workspace_id": "ws-cli-01",
+        "installation_id": "inst-cli-01",
+        "topology": "sibling_vm",
+        "mode": "single_service",
+        "pack_id": "rust-1.101",
+        "toolchain_digest": format!("sha256:{}", "b".repeat(64)),
+        "input_snapshot_path": "snapshots/ws-cli-01/input.tar",
+        "resources": {
+            "uid": 65_534,
+            "gid": 65_534,
+            "swap_mb": 0,
+            "pids_max": 256,
+            "nofile_soft": 1_024,
+            "nofile_hard": 2_048,
+            "nproc": 512,
+            "core_bytes": 0,
+            "fsize_mb": 64,
+            "tmp_mb": 64,
+            "tmp_exec": true,
+            "vcpus": 2,
+            "memory_mb": 1_024,
+            "timeout_seconds": 60,
+            "max_output_bytes": 4_194_304
+        },
+        "network": {
+            "mode": "zero_nics",
+            "default_gateway": false,
+            "nat_enabled": false,
+            "allow_external_dns": false,
+            "deny_cidrs": [],
+            "dns_names": []
+        },
+        "services": [{ "name": "runner", "memory_mb": 512 }],
+        "live_preview": {
+            "transport": "vsock_loopback",
+            "guest_port": 3_000,
+            "ttl_seconds": 120
+        }
+    });
+    let valid_job_path = dir.path().join("valid-job.json");
+    std::fs::write(&valid_job_path, serde_json::to_vec(&valid_job).unwrap()).unwrap();
+    let ok_job = std::process::Command::new(exe)
+        .args(["--validate-job", valid_job_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        ok_job.status.success(),
+        "expected success: {}",
+        String::from_utf8_lossy(&ok_job.stderr)
+    );
+    let parsed_job: runtime_core::JobDescriptor = serde_json::from_slice(&ok_job.stdout).unwrap();
+    assert_eq!(parsed_job.job_id, "job-cli-01");
+
+    let mut bad_job = valid_job;
+    bad_job["topology"] = serde_json::json!("nested_vm");
+    let bad_job_path = dir.path().join("bad-job.json");
+    std::fs::write(&bad_job_path, serde_json::to_vec(&bad_job).unwrap()).unwrap();
+    let fail_job = std::process::Command::new(exe)
+        .args(["--validate-job", bad_job_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!fail_job.status.success());
+}
+
+#[test]
+fn cli_extract_quarantine_accepts_clean_tar_and_rejects_symlink() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    let good_tar_path = dir.path().join("good.tar");
+    let good_dest = dir.path().join("q-good");
+    std::fs::write(
+        &good_tar_path,
+        build_test_tar(&[("out/", b'5', b"", ""), ("out/result.txt", b'0', b"ok", "")]),
+    )
+    .unwrap();
+    let ok_tar = std::process::Command::new(exe)
+        .args([
+            "--extract-quarantine",
+            good_tar_path.to_str().unwrap(),
+            good_dest.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok_tar.status.success(),
+        "expected success: {}",
+        String::from_utf8_lossy(&ok_tar.stderr)
+    );
+    let receipt: runtime_core::QuarantineReceipt = serde_json::from_slice(&ok_tar.stdout).unwrap();
+    assert_eq!(receipt.file_count, 1);
+    assert_eq!(
+        std::fs::read(good_dest.join("out/result.txt")).unwrap(),
+        b"ok"
+    );
+
+    let evil_tar_path = dir.path().join("evil.tar");
+    let evil_dest = dir.path().join("q-evil");
+    std::fs::write(
+        &evil_tar_path,
+        build_test_tar(&[("escape", b'2', b"", "/etc/passwd")]),
+    )
+    .unwrap();
+    let fail_tar = std::process::Command::new(exe)
+        .args([
+            "--extract-quarantine",
+            evil_tar_path.to_str().unwrap(),
+            evil_dest.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_tar.status.success());
+}
+
+#[test]
+fn cli_reconcile_orphans_cleans_job_artifacts_only() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    let staging = dir.path().join("staging");
+    std::fs::create_dir_all(staging.join("job-orphan-1")).unwrap();
+    std::fs::write(staging.join("job-orphan-1/disk.vhdx"), b"leftover").unwrap();
+    std::fs::write(staging.join("job-orphan-2.state.json"), b"{}").unwrap();
+    std::fs::write(staging.join("keep.txt"), b"keep").unwrap();
+    let mut reg = runtime_core::JobVmRegistry::new();
+    reg.register_staged("orphan-1", "ws1", "inst1", 1).unwrap();
+    reg.transition("orphan-1", runtime_core::JobVmState::Running, 2)
+        .unwrap();
+    reg.save_atomic(&staging.join(runtime_core::JOB_REGISTRY_FILENAME))
+        .unwrap();
+
+    let ok_reconcile = std::process::Command::new(exe)
+        .args(["--reconcile-orphans", staging.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        ok_reconcile.status.success(),
+        "expected success: {}",
+        String::from_utf8_lossy(&ok_reconcile.stderr)
+    );
+    let report: runtime_core::OrphanReconciliationReport =
+        serde_json::from_slice(&ok_reconcile.stdout).unwrap();
+    assert_eq!(report.removed_dirs, vec!["job-orphan-1"]);
+    assert_eq!(report.removed_files, vec!["job-orphan-2.state.json"]);
+    assert_eq!(report.transitioned_to_destroyed, vec!["orphan-1"]);
+    assert!(staging.join("keep.txt").exists());
+    assert!(!staging.join("job-orphan-1").exists());
+}

@@ -896,6 +896,16 @@
         "TF-26-007": "1.0.6",
         "TF-22-053": "1.0.0"
       }
+    },
+    {
+      "release": "2027.01.01.10",
+      "application": "3.1.1",
+      "summary": "Phase 04 disposable Job VM contract, offline intake, AUD-04 quarantine, seccomp hardening, and GAP-26 preview isolation",
+      "changes": {
+        "TF-25-002": "1.4.12",
+        "TF-26-007": "1.0.7",
+        "TF-22-054": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -3282,12 +3292,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.11",
+      "version": "1.4.12",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "a2231140caa33c8372dc1bf86e3385029443dd5b475bfd21b3fe393d578fecea",
+      "sha256": "eba4fd125f47040f93f8402b0bd4cbe80f22352846078634e13b69a43d71e557",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -3380,9 +3390,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.6",
+      "version": "1.0.7",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "1272459b0e23497a1bf9b68a610f1152a9fdc27d8b38bbc02bd721d118bc13ba",
+      "sha256": "d8702b317fe1760e8640879b3fe4eee501281d71bd2a53599f4295b42a1675f1",
       "modified": "2027-01-01"
     },
     "TF-27-001": {
@@ -5449,6 +5459,17 @@
       "version": "1.0.0",
       "title": "Phase 03 Supervised Trusted Services Without Compose Evidence (2027-01-01)",
       "sha256": "28d19ccfb74578565f737ac3b0b09358441b6455163b0bcbf915d845246b3c51",
+      "modified": "2027-01-01"
+    },
+    "TF-22-054": {
+      "path": "docs/evidence/phase04_job_vm_isolation_2027-01-01.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Phase 04 Disposable Job VM & Dependency Intake Isolation Evidence (2027-01-01)",
+      "sha256": "c098f099b8acfbe2f1b606ced77842113e7ecadac091f04deeb1135473d8395e",
       "modified": "2027-01-01"
     }
   }
