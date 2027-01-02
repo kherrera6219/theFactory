@@ -64,7 +64,13 @@ _RESERVED_DOS_NAMES: frozenset[str] = frozenset(
         "conout$",
         "clock$",
         *(f"com{i}" for i in range(0, 10)),
+        "com\u00b9",
+        "com\u00b2",
+        "com\u00b3",
         *(f"lpt{i}" for i in range(0, 10)),
+        "lpt\u00b9",
+        "lpt\u00b2",
+        "lpt\u00b3",
     }
 )
 _ENCODED_TRAVERSAL_TOKENS: tuple[str, ...] = ("%2e", "%2f", "%5c")
@@ -128,13 +134,56 @@ def _compute_sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _compute_file_sha256(path: Path) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    total = 0
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-            total += len(chunk)
+_FILE_ATTRIBUTE_REPARSE_POINT = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400))
+
+
+def _is_link_or_reparse_point(path: Path, lstat_info: os.stat_result | None = None) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(os.path, "isjunction", None)
+    if callable(is_junction) and bool(is_junction(path)):
+        return True
+    if lstat_info is None:
+        try:
+            lstat_info = os.lstat(path)
+        except OSError:
+            return False
+    if stat.S_ISLNK(lstat_info.st_mode):
+        return True
+    attrs = int(getattr(lstat_info, "st_file_attributes", 0))
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _compute_file_sha256(
+    path: Path,
+    *,
+    expected_size: int,
+    max_artifact_bytes: int,
+    label: str = "staged artifact",
+) -> tuple[str, int]:
+    max_read = min(expected_size, max_artifact_bytes)
+    fd = _open_regular_nofollow(path, label)
+    try:
+        st = os.fstat(fd)
+        _verify_expected_size(path.name, st.st_size, expected_size, max_artifact_bytes)
+        digest = hashlib.sha256()
+        total = 0
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            while True:
+                remaining = max_read - total
+                chunk = handle.read(min(65536, remaining + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_read:
+                    raise IntakePolicyError(
+                        f"Artifact {path.name!r} exceeded expected size {max_read} while verifying"
+                    )
+                digest.update(chunk)
+    finally:
+        if fd >= 0:
+            os.close(fd)
     return digest.hexdigest(), total
 
 
@@ -250,21 +299,27 @@ def _enforce_no_scripts(*, no_scripts: bool, allow_scripts: bool) -> None:
 
 
 def _ensure_not_symlink_dir(path: Path, label: str) -> None:
-    if path.is_symlink():
-        raise IntakePolicyError(f"{label} must not be a symlink: {path}")
+    if _is_link_or_reparse_point(path):
+        raise IntakePolicyError(f"{label} must not be a symlink or reparse point: {path}")
     if not path.is_dir():
         raise IntakePolicyError(f"{label} does not exist or is not a directory: {path}")
 
 
 def _verify_contained_regular_file(root: Path, filename: str, label: str) -> Path:
     _validate_safe_filename(filename)
+    if _is_link_or_reparse_point(root):
+        raise IntakePolicyError(
+            f"{label} root directory must not be a symlink or reparse point: {root}"
+        )
     candidate = root / filename
     try:
         lstat_info = os.lstat(candidate)
     except OSError as exc:
         raise IntakePolicyError(f"Missing {label} artifact {filename!r}: {exc}") from exc
-    if stat.S_ISLNK(lstat_info.st_mode) or not stat.S_ISREG(lstat_info.st_mode):
-        raise IntakePolicyError(f"{label} artifact {filename!r} must be a regular non-symlink file")
+    if _is_link_or_reparse_point(candidate, lstat_info) or not stat.S_ISREG(lstat_info.st_mode):
+        raise IntakePolicyError(
+            f"{label} artifact {filename!r} must be a regular non-symlink, non-reparse file"
+        )
     if lstat_info.st_nlink > 1:
         raise IntakePolicyError(f"{label} artifact {filename!r} must not be a hardlink")
     root_real = Path(os.path.realpath(str(root)))
@@ -459,8 +514,10 @@ def stage_offline_dependencies(
     else:
         staging_dir, bundle_sha = resolved
 
-    if staging_dir.is_symlink():
-        raise IntakePolicyError(f"Staging directory must not be a symlink: {staging_dir}")
+    if _is_link_or_reparse_point(staging_dir):
+        raise IntakePolicyError(
+            f"Staging directory must not be a symlink or reparse point: {staging_dir}"
+        )
     staging_dir.mkdir(parents=True, exist_ok=True)
     _copy_and_verify_artifacts(
         source_dir,
@@ -624,7 +681,12 @@ def verify_staged_intake(
         raise IntakePolicyError(f"Unexpected file(s) in staged intake dir: {unexpected}")
     for spec in artifacts:
         path = _verify_contained_regular_file(staging_dir, spec.filename, "staged")
-        actual_hex, actual_size = _compute_file_sha256(path)
+        actual_hex, actual_size = _compute_file_sha256(
+            path,
+            expected_size=spec.size_bytes,
+            max_artifact_bytes=max_artifact_bytes,
+            label="staged artifact",
+        )
         if actual_size != spec.size_bytes or f"sha256:{actual_hex}" != spec.sha256_digest:
             raise IntakePolicyError(f"Staged artifact integrity check failed: {spec.filename!r}")
     return StagedIntakeManifest(

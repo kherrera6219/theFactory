@@ -435,6 +435,13 @@ fn verify_tree_no_symlinks(dir: &Path, canon_root: &Path) -> Result<(), JobLifec
 pub fn reconcile_orphan_jobs(
     staging_root: &Path,
 ) -> Result<OrphanReconciliationReport, JobLifecycleError> {
+    reconcile_orphan_jobs_with_registry_probe(staging_root, |path| fs::symlink_metadata(path))
+}
+
+fn reconcile_orphan_jobs_with_registry_probe(
+    staging_root: &Path,
+    probe_registry_metadata: impl FnOnce(&Path) -> std::io::Result<fs::Metadata>,
+) -> Result<OrphanReconciliationReport, JobLifecycleError> {
     let mut report = OrphanReconciliationReport::default();
     let root_meta = match fs::symlink_metadata(staging_root) {
         Ok(m) => m,
@@ -508,10 +515,10 @@ pub fn reconcile_orphan_jobs(
     }
 
     let registry_path = staging_root.join(JOB_REGISTRY_FILENAME);
-    let loaded_registry = if fs::symlink_metadata(&registry_path).is_ok() {
-        Some(JobVmRegistry::load(&registry_path)?)
-    } else {
-        None
+    let loaded_registry = match probe_registry_metadata(&registry_path) {
+        Ok(_) => Some(JobVmRegistry::load(&registry_path)?),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(JobLifecycleError::Io(err)),
     };
 
     // Phase 2: all validation passed; perform deletions and registry update.
@@ -724,6 +731,50 @@ mod tests {
         t1.join().unwrap();
         t2.join().unwrap();
         assert!(JobVmRegistry::load(&path).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reconcile_aborts_before_deleting_on_non_not_found_registry_metadata_error() {
+        let dir = fresh_dir("reconcile-meta-err");
+        let job_dir = dir.join("job-a");
+        let artifact = dir.join("job-beta.vhdx");
+        let registry_path = dir.join(JOB_REGISTRY_FILENAME);
+        fs::create_dir_all(&job_dir).unwrap();
+        fs::write(&artifact, b"disk").unwrap();
+
+        let mut reg = JobVmRegistry::new();
+        reg.register_staged("a", "ws1", "inst1", 10).unwrap();
+        reg.save_atomic(&registry_path).unwrap();
+
+        let err = reconcile_orphan_jobs_with_registry_probe(&dir, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(err, JobLifecycleError::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::PermissionDenied),
+            "expected Io(PermissionDenied), got {err:?}"
+        );
+        assert!(
+            job_dir.exists(),
+            "Phase 1 metadata error must abort before deleting job-a"
+        );
+        assert!(
+            artifact.exists(),
+            "Phase 1 metadata error must abort before deleting job-beta.vhdx"
+        );
+        let reloaded = JobVmRegistry::load(&registry_path).unwrap();
+        assert_eq!(reloaded.get("a").unwrap().state, JobVmState::Staged);
+
+        fs::remove_file(&registry_path).unwrap();
+        let report = reconcile_orphan_jobs_with_registry_probe(&dir, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .unwrap();
+        assert_eq!(report.removed_dirs, vec!["job-a"]);
+        assert_eq!(report.removed_files, vec!["job-beta.vhdx"]);
+        assert_eq!(report.transitioned_to_destroyed, Vec::<String>::new());
+        assert!(!registry_path.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

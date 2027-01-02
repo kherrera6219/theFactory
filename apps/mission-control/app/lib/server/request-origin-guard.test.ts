@@ -120,4 +120,49 @@ describe("request origin guard", () => {
     const decision = evaluateRequest(req("GET", "/api/vault", { host: badHost }), bypass);
     expect(decision).toEqual({ ok: false, status: 421, reason: "Host not allowed." });
   });
+
+  it("allows https Origin matching Host:443 when request protocol is https:", () => {
+    const env: GuardEnv = { bypassActive: false, allowedHosts: new Set(["factory.lan"]) };
+    const decision = evaluateRequest(
+      {
+        ...req("POST", "/api/vault", {
+          host: "factory.lan:443",
+          origin: "https://factory.lan",
+        }),
+        protocol: "https:",
+      },
+      env,
+    );
+    expect(decision.ok).toBe(true);
+  });
+
+  it("rejects https Origin with Host:80 (port/scheme mismatch) when request protocol is https:", () => {
+    const env: GuardEnv = { bypassActive: false, allowedHosts: new Set(["factory.lan"]) };
+    const decision = evaluateRequest(
+      {
+        ...req("POST", "/api/vault", {
+          host: "factory.lan:80",
+          origin: "https://factory.lan",
+        }),
+        protocol: "https:",
+      },
+      env,
+    );
+    expect(decision).toEqual({ ok: false, status: 403, reason: "Cross-origin request refused." });
+  });
+
+  it("rejects Origin scheme mismatch when request protocol is supplied", () => {
+    const env: GuardEnv = { bypassActive: false, allowedHosts: new Set(["factory.lan"]) };
+    const decision = evaluateRequest(
+      {
+        ...req("POST", "/api/vault", {
+          host: "factory.lan:80",
+          origin: "http://factory.lan:80",
+        }),
+        protocol: "https:",
+      },
+      env,
+    );
+    expect(decision).toEqual({ ok: false, status: 403, reason: "Cross-origin request refused." });
+  });
 });

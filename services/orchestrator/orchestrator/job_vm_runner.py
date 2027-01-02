@@ -210,18 +210,18 @@ def verify_runner_capabilities(
                 timeout_s=probe_timeout_s,
                 action="supervisor probe",
             )
-            if raw_probe.get("ok") is True or raw_probe.get("ready") is True:
+            if raw_probe.get("status") == "ok" and raw_probe.get("error_code") == "none":
                 sup_ok = True
             else:
-                sup_err = "supervisor probe did not report ok/ready == true"
+                sup_err = "supervisor probe did not report status == 'ok' and error_code == 'none'"
         except JobVmExecutionError as exc:
             sup_err = str(exc)
 
-    whpx_ok = (
-        raw_probe.get("whpx_present") is True
-        if raw_probe and "whpx_present" in raw_probe
-        else _probe_whpx_present()
-    )
+    probe_snapshot = raw_probe.get("probe_snapshot") if isinstance(raw_probe, dict) else None
+    if isinstance(probe_snapshot, dict) and "whpx_available" in probe_snapshot:
+        whpx_ok = probe_snapshot.get("whpx_available") is True
+    else:
+        whpx_ok = _probe_whpx_present()
     qemu_path = _locate_qemu()
     guest_ready = _check_guest_assets(guest_cache_dir)
 

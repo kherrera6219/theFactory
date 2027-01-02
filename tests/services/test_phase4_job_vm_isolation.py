@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -205,7 +207,24 @@ def test_verify_runner_capabilities_never_falls_back_to_host(
     def _fake_run(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert argv == [str(fake_sup), "--probe-json"]
         return subprocess.CompletedProcess(
-            argv, 0, stdout=json.dumps({"ok": True, "whpx_present": True}), stderr=""
+            argv,
+            0,
+            stdout=json.dumps(
+                {
+                    "protocol_major": 1,
+                    "protocol_minor": 0,
+                    "request_id": "probe-oneshot",
+                    "installation_id": "probe-local",
+                    "fencing_epoch": 0,
+                    "status": "ok",
+                    "state": "stopped",
+                    "retryable": False,
+                    "error_code": "none",
+                    "diagnostics": ["read-only host probe completed"],
+                    "probe_snapshot": {"whpx_available": True},
+                }
+            ),
+            stderr="",
         )
 
     monkeypatch.setattr(runner.subprocess, "run", _fake_run)
@@ -215,6 +234,76 @@ def test_verify_runner_capabilities_never_falls_back_to_host(
     assert caps_ok.ready is True
     assert caps_ok.backend == "supervisor_vm"
     assert caps_ok.whpx_present is True
+
+    # Real schema with whpx_available=False must be honored (not overridden by host probe).
+    monkeypatch.setattr(runner, "_probe_whpx_present", lambda: True)
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda argv, **_k: subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=json.dumps(
+                {
+                    "status": "ok",
+                    "error_code": "none",
+                    "probe_snapshot": {"whpx_available": False},
+                }
+            ),
+            stderr="",
+        ),
+    )
+    caps_no_whpx = runner.verify_runner_capabilities(
+        supervisor_bin=fake_sup, guest_cache_dir=tmp_path
+    )
+    assert caps_no_whpx.supervisor_available is True
+    assert caps_no_whpx.whpx_present is False
+
+    # Non-none error_code fails closed even if status is "ok".
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda argv, **_k: subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=json.dumps(
+                {
+                    "status": "ok",
+                    "error_code": "probe_failed",
+                    "probe_snapshot": {"whpx_available": True},
+                }
+            ),
+            stderr="",
+        ),
+    )
+    caps_err_code = runner.verify_runner_capabilities(
+        supervisor_bin=fake_sup, guest_cache_dir=tmp_path
+    )
+    assert caps_err_code.supervisor_available is False
+    assert caps_err_code.backend == "unavailable"
+
+
+def test_verify_runner_capabilities_live_supervisor_binary(tmp_path: Path) -> None:
+    sup_bin = (
+        Path(__file__).resolve().parents[2]
+        / "runtime"
+        / "target"
+        / "debug"
+        / ("thefactory-supervisor.exe" if sys.platform == "win32" else "thefactory-supervisor")
+    )
+    if not sup_bin.is_file():
+        pytest.skip(f"supervisor binary not built: {sup_bin}")
+
+    caps = runner.verify_runner_capabilities(supervisor_bin=sup_bin, guest_cache_dir=tmp_path)
+    assert caps.supervisor_available is True
+    assert caps.ready is True
+    assert caps.backend == "supervisor_vm"
+    assert isinstance(caps.raw_probe, dict)
+    assert caps.raw_probe.get("status") == "ok"
+    assert caps.raw_probe.get("error_code") == "none"
+    snapshot = caps.raw_probe.get("probe_snapshot")
+    assert isinstance(snapshot, dict)
+    assert caps.whpx_present is (snapshot.get("whpx_available") is True)
 
 
 def test_supervisor_bridge_helpers_validate_and_fail_closed(
@@ -521,12 +610,21 @@ def test_job_vm_runner_hardening_checks(
     with pytest.raises(runner.JobVmExecutionError, match="empty stdout"):
         runner._run_supervisor_json([str(sup)], timeout_s=5.0, action="probe")
 
-    # Probe returning {"whpx_present": True} without ok/ready==True fails closed.
+    # Probe returning error status and non-bool whpx_available fails closed.
     monkeypatch.setattr(
         runner.subprocess,
         "run",
         lambda argv, **_k: subprocess.CompletedProcess(
-            argv, 0, stdout=json.dumps({"whpx_present": "yes"}), stderr=""
+            argv,
+            0,
+            stdout=json.dumps(
+                {
+                    "status": "error",
+                    "error_code": "probe_failed",
+                    "probe_snapshot": {"whpx_available": "yes"},
+                }
+            ),
+            stderr="",
         ),
     )
     caps = runner.verify_runner_capabilities(supervisor_bin=sup, guest_cache_dir=tmp_path)
@@ -615,6 +713,7 @@ def test_offline_intake_hardening_checks(tmp_path: Path) -> None:
         with pytest.raises(intake.IntakePolicyError, match="hardlink"):
             intake._verify_contained_regular_file(src, wheel, "source")
     finally:
+        os.chmod(hardlink, 0o600)
         hardlink.unlink()
 
     # Manifest artifact bool size_bytes rejected.
@@ -630,3 +729,232 @@ def test_offline_intake_hardening_checks(tmp_path: Path) -> None:
                 "filename": wheel,
             }
         )
+
+
+def test_job_contract_pack_id_dos_superscript_and_strict_deny_cidr_parity() -> None:
+    # _PACK_ID_RE matches OpaqueId: allows uppercase, forbids trailing ._-.
+    contract.validate_job_descriptor(_single_job(pack_id="Python-3.12"))
+    contract.validate_job_descriptor(_single_job(pack_id="A"))
+    contract.validate_job_descriptor(_single_job(pack_id="A" * 64))
+    for bad_pack in ("python.", "python_", "python-", "-python", ".python", "A" * 65):
+        with pytest.raises(contract.JobValidationError, match="pack_id"):
+            contract.validate_job_descriptor(_single_job(pack_id=bad_pack))
+
+    bad_svc = contract.JobServiceSpec(
+        name="api",
+        pack_id="node-20-",
+        toolchain_digest=PINNED_DIGEST,
+        command=("true",),
+        memory_mb=128,
+    )
+    with pytest.raises(contract.JobValidationError, match="pack_id"):
+        contract.validate_job_descriptor(_single_job(services=(bad_svc,)))
+
+    # Superscript DOS reserved names rejected in both job_vm_contract and dependency_intake_offline.
+    for dos_name in ("COM\u00B9", "COM\u00B2", "COM\u00B3", "LPT\u00B9", "LPT\u00B2", "LPT\u00B3"):
+        with pytest.raises(contract.JobValidationError, match="DOS"):
+            contract.validate_job_descriptor(_single_job(input_snapshot_ref=f"snap/{dos_name}"))
+        with pytest.raises(contract.JobValidationError, match="DOS"):
+            contract.validate_job_descriptor(
+                _single_job(input_snapshot_ref=f"snap/{dos_name.lower()}.txt")
+            )
+        assert dos_name.lower() in intake._RESERVED_DOS_NAMES
+        with pytest.raises(intake.IntakePolicyError):
+            intake._validate_safe_filename(f"{dos_name}.whl")
+        with pytest.raises(intake.IntakePolicyError):
+            intake._validate_safe_filename(f"{dos_name.lower()}.whl")
+
+    # Non-strict host bits in deny_cidrs must be rejected.
+    multi = contract.build_multi_service_job(
+        job_id="job-cidr-strict",
+        workspace_id="ws-001",
+        installation_id="inst-001",
+        pack_id="python-3.12",
+        toolchain_digest=PINNED_DIGEST,
+        input_snapshot_ref="snapshots/ws-001/rev-1",
+        command=("true",),
+        services=(
+            contract.JobServiceSpec(
+                name="api",
+                pack_id="python-3.12",
+                toolchain_digest=PINNED_DIGEST,
+                command=("true",),
+                memory_mb=256,
+            ),
+        ),
+    )
+    for bad_cidr in ("10.0.0.5/8", "172.16.0.1/12", "fe80::1/10"):
+        bad_deny = (bad_cidr, *(c for c in multi.network.deny_cidrs if c not in {"10.0.0.0/8"}))
+        with pytest.raises(contract.JobValidationError, match="deny_cidrs"):
+            contract.validate_job_descriptor(
+                replace(multi, network=replace(multi.network, deny_cidrs=bad_deny))
+            )
+
+
+def test_verify_staged_intake_uses_nofollow_fd_and_bounds_reads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "requirements.txt").write_text("demo==1.0.0\n", encoding="utf-8")
+    src = tmp_path / "src"
+    src.mkdir()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    payload = b"wheel-bytes-1.0.0"
+    wheel = "demo-1.0.0-py3-none-any.whl"
+    (src / wheel).write_bytes(payload)
+    spec = intake.OfflineArtifactSpec(
+        name="demo",
+        version="1.0.0",
+        ecosystem="pypi",
+        source_url="https://files.pythonhosted.org/packages/demo-1.0.0-py3-none-any.whl",
+        sha256_digest=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+        size_bytes=len(payload),
+        filename=wheel,
+    )
+    staged = intake.stage_offline_dependencies(
+        ws_dir=ws,
+        manifests=["requirements.txt"],
+        source_dir=src,
+        dep_cache_root=cache,
+        artifacts=(spec,),
+        inferred_lang="python",
+    )
+
+    opened_names: list[str] = []
+    real_open = intake._open_regular_nofollow
+
+    def _spy_open(path: Path, label: str) -> int:
+        opened_names.append(path.name)
+        return real_open(path, label)
+
+    monkeypatch.setattr(intake, "_open_regular_nofollow", _spy_open)
+    intake.verify_staged_intake(staged.staging_dir)
+    assert intake.INTAKE_MANIFEST_FILENAME in opened_names
+    assert wheel in opened_names
+
+    # Direct _compute_file_sha256 rejects hardlinked file and oversized file.
+    artifact_path = staged.staging_dir / wheel
+    hardlink = tmp_path / "hardlink.whl"
+    os.link(artifact_path, hardlink)
+    try:
+        with pytest.raises(intake.IntakePolicyError, match="hardlink"):
+            intake._compute_file_sha256(
+                artifact_path,
+                expected_size=len(payload),
+                max_artifact_bytes=len(payload),
+            )
+    finally:
+        os.chmod(hardlink, 0o600)
+        hardlink.unlink()
+
+    with pytest.raises(intake.IntakePolicyError, match="exceeds cap|size mismatch"):
+        intake._compute_file_sha256(
+            artifact_path,
+            expected_size=len(payload) - 1,
+            max_artifact_bytes=len(payload) - 1,
+        )
+
+    # Swapping staged artifact for larger bytes fails closed on verify_staged_intake.
+    os.chmod(artifact_path, 0o600)
+    artifact_path.write_bytes(payload + b"-extra")
+    with pytest.raises(intake.IntakePolicyError, match="size mismatch|exceed"):
+        intake.verify_staged_intake(staged.staging_dir)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows NTFS junction test")
+def test_offline_intake_rejects_windows_junctions(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "requirements.txt").write_text("demo==1.0.0\n", encoding="utf-8")
+    payload = b"wheel-bytes-1.0.0"
+    wheel = "demo-1.0.0-py3-none-any.whl"
+    (target / wheel).write_bytes(payload)
+    spec = intake.OfflineArtifactSpec(
+        name="demo",
+        version="1.0.0",
+        ecosystem="pypi",
+        source_url="https://files.pythonhosted.org/packages/demo-1.0.0-py3-none-any.whl",
+        sha256_digest=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+        size_bytes=len(payload),
+        filename=wheel,
+    )
+
+    junction = tmp_path / "junction_dir"
+    created = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(junction), str(target)],
+        shell=False,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if created.returncode != 0:
+        pytest.skip(f"Unable to create NTFS junction: {created.stderr or created.stdout}")
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    staging_parent = tmp_path / "cache_staging_junc"
+    staging_parent.mkdir()
+    try:
+        with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+            intake._ensure_not_symlink_dir(junction, "source_dir")
+        with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+            intake._verify_contained_regular_file(junction, wheel, "source")
+        with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+            intake.stage_offline_dependencies(
+                ws_dir=ws,
+                manifests=["requirements.txt"],
+                source_dir=junction,
+                dep_cache_root=cache,
+                artifacts=(spec,),
+                inferred_lang="python",
+            )
+        with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+            intake.stage_offline_dependencies(
+                ws_dir=ws,
+                manifests=["requirements.txt"],
+                source_dir=target,
+                dep_cache_root=junction,
+                artifacts=(spec,),
+                inferred_lang="python",
+            )
+        with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+            intake.verify_staged_intake(junction)
+
+        # Also test a junction sitting directly at the resolved staging_dir path.
+        resolved = intake.resolve_shared_manifest_cache_dir(
+            ws,
+            manifests=["requirements.txt"],
+            inferred_lang="python",
+            data_classification="TIER_1_INTERNAL",
+            dep_cache_root=staging_parent,
+            declared_dependencies=(),
+        )
+        assert resolved is not None
+        staging_junc, _bundle_sha = resolved
+        mk_staging = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(staging_junc), str(target)],
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if mk_staging.returncode == 0:
+            try:
+                with pytest.raises(intake.IntakePolicyError, match="reparse point|symlink"):
+                    intake.stage_offline_dependencies(
+                        ws_dir=ws,
+                        manifests=["requirements.txt"],
+                        source_dir=target,
+                        dep_cache_root=staging_parent,
+                        artifacts=(spec,),
+                        inferred_lang="python",
+                    )
+            finally:
+                os.rmdir(staging_junc)
+    finally:
+        if junction.exists() or os.path.lexists(junction):
+            os.rmdir(junction)

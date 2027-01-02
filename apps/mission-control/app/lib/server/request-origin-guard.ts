@@ -26,6 +26,8 @@ export type GuardRequest = {
   method: string;
   /** Path portion of the URL, e.g. `/api/vault`. */
   pathname: string;
+  /** Request URL protocol (e.g. `http:` or `https:`) when known. */
+  protocol?: string;
   headers: { get(name: string): string | null };
 };
 
@@ -88,9 +90,9 @@ function isAllowedHost(hostHeader: string | null, env: GuardEnv): boolean {
   return LOOPBACK_HOSTNAMES.has(candidate.hostname) || env.allowedHosts.has(candidate.hostname);
 }
 
-function originHost(origin: string): string | null {
+function parseOriginUrl(origin: string): URL | null {
   try {
-    return new URL(origin).host.toLowerCase();
+    return new URL(origin);
   } catch {
     return null;
   }
@@ -127,9 +129,19 @@ export function evaluateRequest(request: GuardRequest, env: GuardEnv): GuardDeci
   if (!SAFE_METHODS.has(request.method.toUpperCase())) {
     const origin = request.headers.get("origin");
     if (origin !== null) {
-      const fromHost = origin === "null" ? null : originHost(origin);
-      const parsedHost = parseSafeHostUrl(host);
-      if (!fromHost || !parsedHost || fromHost !== parsedHost.host.toLowerCase()) {
+      const parsedOrigin = origin === "null" ? null : parseOriginUrl(origin);
+      const parsedHost = parseSafeHostUrl(host, request.protocol);
+      const protocolMatches =
+        request.protocol === undefined ||
+        (parsedOrigin !== null &&
+          parsedHost !== null &&
+          parsedOrigin.protocol.toLowerCase() === parsedHost.protocol.toLowerCase());
+      if (
+        !parsedOrigin ||
+        !parsedHost ||
+        !protocolMatches ||
+        parsedOrigin.host.toLowerCase() !== parsedHost.host.toLowerCase()
+      ) {
         return { ok: false, status: 403, reason: "Cross-origin request refused." };
       }
     }

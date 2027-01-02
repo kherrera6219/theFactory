@@ -57,6 +57,7 @@ export function proxy(request: NextRequest) {
     {
       method: request.method,
       pathname: request.nextUrl.pathname,
+      protocol: request.nextUrl.protocol,
       headers: request.headers,
     },
     {

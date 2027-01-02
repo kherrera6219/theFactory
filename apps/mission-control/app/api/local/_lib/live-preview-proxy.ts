@@ -729,14 +729,18 @@ export async function createLivePreviewProxy(
           ? responseHeaderChunks[0]!
           : Buffer.concat(responseHeaderChunks);
       const headerEnd = combined.indexOf("\r\n\r\n");
+      if (
+        headerEnd > MAX_UPGRADE_RESPONSE_HEADER_BYTES ||
+        (headerEnd === -1 && responseHeaderBytes > MAX_UPGRADE_RESPONSE_HEADER_BYTES)
+      ) {
+        upstream.removeListener("data", onHandshakeData);
+        responseHeaderChunks = [];
+        upstreamSockets.delete(upstream);
+        upstream.destroy();
+        writeRawHttpError(socket, 502, "Bad Gateway");
+        return;
+      }
       if (headerEnd === -1) {
-        if (responseHeaderBytes > MAX_UPGRADE_RESPONSE_HEADER_BYTES) {
-          upstream.removeListener("data", onHandshakeData);
-          responseHeaderChunks = [];
-          upstreamSockets.delete(upstream);
-          upstream.destroy();
-          writeRawHttpError(socket, 502, "Bad Gateway");
-        }
         return;
       }
 
