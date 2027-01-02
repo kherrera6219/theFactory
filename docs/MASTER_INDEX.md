@@ -1,11 +1,11 @@
 # TF-00-000 · Master documentation index
 
-Document version: 2027.01.01.6
+Document version: 2027.01.01.7
 Last updated: 2027-01-01
 Status: Generated
 Audience: Readers and maintainers
 
-Application **3.1.1** · Documentation **2027.01.01.6** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
+Application **3.1.1** · Documentation **2027.01.01.7** · [Handbook](HANDBOOK.md) · [Glossary](GLOSSARY.md) · [Version policy](DOCUMENTATION_STANDARDS.md)
 
 [Revision history](DOCUMENTATION_CHANGELOG.md) · [Machine-readable register](document-register.json)
 
@@ -440,7 +440,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | TF-22-048 | [theFactory — Deep Code Review (Pass 3)](reviews/theFactory_Deep_Code_Review_2026-08-18.md) | 1.0.0 | In Review | QA |
 | TF-22-049 | [theFactory   Application audit and engineering review](theFactory_Audit_2026-12-12.md) | 1.0.0 | In Review | QA |
 | TF-22-050 | [v3.1.1 Live Baseline & Phase 00 Exit Evidence (2027-01-01)](evidence/v311_baseline_2027-01-01.md) | 1.0.1 | Draft | Engineering |
-| TF-22-051 | [Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)](evidence/phase01_windows_feasibility_2027-01-01.md) | 1.0.1 | Draft | Engineering |
+| TF-22-051 | [Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)](evidence/phase01_windows_feasibility_2027-01-01.md) | 1.0.2 | Draft | Engineering |
 
 ## Section 23
 
@@ -477,7 +477,7 @@ These guides own the indicated topics. Check review status before relying on a c
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
 | TF-25-001 | [Release Trust and Promotion Gate](RELEASE_TRUST_PROMOTION_GATE.md) | 1.0.0 | In Review | Release |
-| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.8 | In Review | Release |
+| TF-25-002 | [Current Handoff](HANDOFF_CURRENT.md) | 1.4.9 | In Review | Release |
 | TF-25-003 | [Changelog](../CHANGELOG.md) | 1.4.1 | In Review | Release |
 | TF-25-004 | [TF-D40 · Upgrade and rollback](atlas/D40.md) | 1.0.0 | Draft | Engineering |
 
@@ -487,13 +487,13 @@ These guides own the indicated topics. Check review status before relying on a c
 
 | ID | Document | Revision | Review status | Owner |
 |---|---|---|---|---|
-| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.4 | Draft | Product |
+| TF-26-001 | [Current TODO](CURRENT_TODO.md) | 1.1.5 | Draft | Product |
 | TF-26-002 | [Combined Work Queue](WORK_QUEUE.md) | 1.0.1 | Draft | Product |
 | TF-26-003 | [The 10/10 Enterprise Upgrade Plan: theFactory (HGR)](TEN_OUT_OF_TEN_ENTERPRISE_PLAN.md) | 1.0.0 | Draft | Product |
 | TF-26-004 | [theFactory   Future features and product direction](FUTURE_FEATURES_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-005 | [theFactory   Phased implementation plan](IMPLEMENTATION_PLAN_2026-12-12.md) | 1.0.0 | Draft | Product |
 | TF-26-006 | [theFactory — Upgrade & Reconciliation Plan (2026-08-01)](UPGRADE_RECONCILIATION_PLAN_2026-08-01.md) | 1.0.0 | Draft | Product |
-| TF-26-007 | [theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)](theFactory_v4_Master_Plan.md) | 1.0.3 | Draft | Engineering |
+| TF-26-007 | [theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)](theFactory_v4_Master_Plan.md) | 1.0.4 | Draft | Engineering |
 
 ## Section 27
 

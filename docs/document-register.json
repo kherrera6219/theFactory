@@ -865,6 +865,17 @@
         "TF-22-051": "1.0.1",
         "TF-25-002": "1.4.8"
       }
+    },
+    {
+      "release": "2027.01.01.7",
+      "application": "3.1.1",
+      "summary": "Move Phase 01 external Windows SKU matrix and pre-ship certification gates to Microsoft Partnership Make-Ready List and unblock local Phase 02",
+      "changes": {
+        "TF-22-051": "1.0.2",
+        "TF-25-002": "1.4.9",
+        "TF-26-001": "1.1.5",
+        "TF-26-007": "1.0.4"
+      }
     }
   ],
   "documents": {
@@ -3087,9 +3098,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "title": "Phase 01 Windows Isolation & WHPX Feasibility Evidence (2027-01-01)",
-      "sha256": "0acebe6f53ef3ba92d6701f0e00a162bd8c97186f1c9c073853e3b554d36b994",
+      "sha256": "e37bd27edba4adc6ac68ff49d16a260c574ca83d3338609353c9a4b8ad39107a",
       "modified": "2027-01-01"
     },
     "TF-23-001": {
@@ -3251,12 +3262,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "6b6811edc01d61603d2dd5302f983c1e6e2f289361920d9c5b582f8d64230813",
+      "sha256": "e50c2c47ca1babf8fbafac8c25f4afa028a8f61557f2880bb793b37ba1034f3d",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -3284,12 +3295,12 @@
     "TF-26-001": {
       "path": "docs/CURRENT_TODO.md",
       "title": "Current TODO",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "status": "Draft",
       "owner": "Product",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "e2e2d9f1d26628c10183de9cbc2a51611aeae0d7b79cb7b2fd1da1f73b9941d9",
+      "sha256": "76e80788e739e37bb2b4f00176bd0d8953c936e33ab6f30d77ad8536fd5ec63d",
       "modified": "2027-01-01"
     },
     "TF-26-002": {
@@ -3349,9 +3360,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "7a1a396eebc6d05daaae5dc8ecfcb531190560338acec4a6913e0d19c2e1cded",
+      "sha256": "02ef5bbe2ba51b23c3c65eb4d6af258ea97f45807eba65956868cb72b7c0207e",
       "modified": "2027-01-01"
     },
     "TF-27-001": {
