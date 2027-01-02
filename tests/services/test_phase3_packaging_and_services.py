@@ -43,15 +43,42 @@ def _load_config_generator_module() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_pyproject_has_setuptools_build_system_for_shared_runtime() -> None:
+def test_pyproject_has_setuptools_build_system_for_shared_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+    import zipfile
+
+    from setuptools import build_meta
+
     data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert data["build-system"]["build-backend"] == "setuptools.build_meta"
     assert any("setuptools" in req for req in data["build-system"]["requires"])
-    assert data["tool"]["setuptools"]["packages"] == ["shared_runtime"]
+    assert data["tool"]["setuptools"]["packages"] == [
+        "shared_runtime",
+        "shared_runtime.thefactory_common",
+    ]
     assert data["tool"]["setuptools"]["include-package-data"] is False
     # Existing sections preserved
     for key in ("pytest", "ruff", "coverage", "mypy"):
         assert key in data["tool"]
+
+    stage_dir = tmp_path / "pkg"
+    wheel_dir = tmp_path / "wheel"
+    stage_dir.mkdir()
+    wheel_dir.mkdir()
+    shutil.copy2(REPO_ROOT / "pyproject.toml", stage_dir / "pyproject.toml")
+    shutil.copytree(
+        REPO_ROOT / "shared_runtime",
+        stage_dir / "shared_runtime",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    monkeypatch.chdir(stage_dir)
+    wheel_name = build_meta.build_wheel(str(wheel_dir))
+    with zipfile.ZipFile(wheel_dir / wheel_name) as zf:
+        names = set(zf.namelist())
+    assert "shared_runtime/thefactory_common/taxonomy.py" in names
+    assert "shared_runtime/thefactory_common/tracing.py" in names
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +181,7 @@ def test_resolve_schema_protocol_and_signing_key_paths(
         ("http://jaeger:99999/v1/traces", None),
         ("http://jaeger:notaport/v1/traces", None),
         ("jaeger/v1/traces", None),
+        ("jaeger\\v1\\traces", None),
         ("jaeger:bad", None),
         ("http://bad\nhost:4318", None),
         ("http://jaeger:4318/v1/traces", ("jaeger", 4318)),
@@ -198,9 +226,17 @@ def test_is_internal_object_store_url_disabled_no_fallback(
     monkeypatch.setenv("OBJECT_STORAGE_ENABLED", "false")
     assert proxy_helpers.is_internal_object_store_url("http://object-store:9000/b/k") is False
 
+    # Disabled flag must win even when a stale OBJECT_STORAGE_ENDPOINT is configured.
     monkeypatch.setenv("OBJECT_STORAGE_ENDPOINT", "http://127.0.0.1:8333")
+    assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:8333/b/k") is False
+
+    monkeypatch.setenv("OBJECT_STORAGE_ENABLED", "true")
     assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:8333/b/k") is True
     assert proxy_helpers.is_internal_object_store_url("http://evil.example.com:8333/b/k") is False
+    assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:notaport/b/k") is False
+
+    monkeypatch.setenv("OBJECT_STORAGE_ENDPOINT", "http://127.0.0.1:badport")
+    assert proxy_helpers.is_internal_object_store_url("http://127.0.0.1:8333/b/k") is False
 
 
 def test_tracing_empty_endpoint_forced_failure_span_and_flush(
@@ -251,6 +287,21 @@ def test_tracing_empty_endpoint_forced_failure_span_and_flush(
     # Provider without force_flush returns False cleanly
     with patch("opentelemetry.trace.get_tracer_provider", return_value=object()):
         assert tracing.flush_traces() is False
+
+    # NoOp / non-recording spans must not report recorded=True
+    noop_span = MagicMock()
+    noop_span.get_span_context.return_value = MagicMock(is_valid=False, trace_id=0, span_id=0)
+    noop_span.is_recording.return_value = False
+    noop_cm = MagicMock()
+    noop_cm.__enter__.return_value = noop_span
+    noop_cm.__exit__.return_value = False
+    noop_tracer = MagicMock()
+    noop_tracer.start_as_current_span.return_value = noop_cm
+    with patch("opentelemetry.trace.get_tracer", return_value=noop_tracer):
+        noop_res = tracing.record_forced_failure_span("op.noop", reason="error")
+        assert noop_res["force_sampled"] is True
+        assert noop_res["recorded"] is False
+        assert noop_res["trace_id"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +438,14 @@ def test_validate_ollama_base_url_and_allowed_paths(monkeypatch: pytest.MonkeyPa
         adapters_ollama.validate_ollama_base_url("http://user:pass@localhost:11434")
     with pytest.raises(ValueError, match="hostname"):
         adapters_ollama.validate_ollama_base_url("http://:11434")
+    with pytest.raises(ValueError, match="backslashes"):
+        adapters_ollama.validate_ollama_base_url("http://localhost:11434\\evil")
+    with pytest.raises(ValueError, match="query"):
+        adapters_ollama.validate_ollama_base_url("http://localhost:11434?x=1")
+    with pytest.raises(ValueError, match="fragment"):
+        adapters_ollama.validate_ollama_base_url("http://localhost:11434#frag")
+    with pytest.raises(ValueError, match="path"):
+        adapters_ollama.validate_ollama_base_url("http://localhost:11434/api/chat")
 
     with pytest.raises(ValueError, match="non-loopback"):
         adapters_ollama.validate_ollama_base_url(
@@ -510,6 +569,66 @@ def test_pki_bootstrap_and_rotation(tmp_path: Path) -> None:
     assert ca_cert_path.read_bytes().strip() in bundle_bytes
     assert ca_cert_path.read_bytes() != old_ca_pem
 
+    # No .bak private key files may be left behind on rotation
+    assert list(pki_dir.rglob("*.key.bak")) == []
+
+    # Invalid service names and path traversal must be rejected
+    for bad_svc in ("../ca", "a/b", "foo\\bar", ".hidden", "", "orch\n"):
+        with pytest.raises(ValueError, match="service"):
+            pki_bootstrap.bootstrap_installation_pki(
+                tmp_path / "bad-svc", installation_id="inst-1", services=(bad_svc,)
+            )
+        with pytest.raises(ValueError, match="service"):
+            pki_bootstrap.rotate_expiring_leaves(
+                pki_dir, installation_id="inst-demo", services=(bad_svc,)
+            )
+
+    with pytest.raises(ValueError, match="installation_id"):
+        pki_bootstrap.rotate_expiring_leaves(pki_dir, installation_id="  ")
+
+    # Half-CA state (only ca.key or only ca.crt) must fail clearly
+    half_dir = tmp_path / "half-ca"
+    half_dir.mkdir()
+    (half_dir / "ca.key").write_bytes(ca_key_path.read_bytes())
+    with pytest.raises(RuntimeError, match="Incomplete CA state"):
+        pki_bootstrap.bootstrap_installation_pki(half_dir, installation_id="inst-half")
+
+    # Stale leaf signed by old CA must be reissued instead of reused
+    stale_dir = tmp_path / "stale-ca"
+    other_ca_dir = tmp_path / "other-ca"
+    pki_bootstrap.bootstrap_installation_pki(
+        stale_dir, installation_id="inst-stale", services=("orchestrator",), now=t0
+    )
+    pki_bootstrap.bootstrap_installation_pki(
+        other_ca_dir, installation_id="inst-other", services=("orchestrator",), now=t0
+    )
+    (stale_dir / "services" / "orchestrator.key").write_bytes(
+        (other_ca_dir / "services" / "orchestrator.key").read_bytes()
+    )
+    (stale_dir / "services" / "orchestrator.crt").write_bytes(
+        (other_ca_dir / "services" / "orchestrator.crt").read_bytes()
+    )
+    reissued = pki_bootstrap.bootstrap_installation_pki(
+        stale_dir,
+        installation_id="inst-stale",
+        services=("orchestrator",),
+        now=t0 + timedelta(days=1),
+    )
+    assert reissued["issued_services"] == ["orchestrator"]
+    assert reissued["reused_services"] == []
+
+
+def test_atomic_write_bytes_backup_false_and_mode(tmp_path: Path) -> None:
+    from shared_runtime import atomic_io
+
+    target = tmp_path / "secret.key"
+    atomic_io.atomic_write_bytes(target, b"first", backup=False, mode=0o600)
+    atomic_io.atomic_write_bytes(target, b"second", backup=False, mode=0o600)
+    assert target.read_bytes() == b"second"
+    assert not (tmp_path / "secret.key.bak").exists()
+    if sys.platform != "win32":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
 
 # ---------------------------------------------------------------------------
 # 7. scripts/generate_service_configs.py (03.1, AUD-18)
@@ -556,3 +675,33 @@ def test_generate_service_configs_deterministic_and_cli(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         mod.load_manifest(tmp_path / "does-not-exist.json")
+
+    # Negative validation tests for traversal / injection
+    for bad_name in ("../etc", "a/b", "foo\nbar", "bad'name", "", "Upper"):
+        with pytest.raises(ValueError, match="service name"):
+            mod.generate_configs(
+                tmp_path / "bad-name",
+                manifest={**mod.DEFAULT_MANIFEST, "services": [{"name": bad_name, "command": "ok"}]},
+            )
+    with pytest.raises(ValueError, match="newlines"):
+        mod.generate_configs(
+            tmp_path / "bad-cmd",
+            manifest={**mod.DEFAULT_MANIFEST, "services": [{"name": "orch", "command": "run\nrm"}]},
+        )
+    with pytest.raises(ValueError, match="single quotes"):
+        mod.generate_configs(
+            tmp_path / "bad-pg",
+            manifest={
+                **mod.DEFAULT_MANIFEST,
+                "postgres": {**mod.DEFAULT_MANIFEST["postgres"], "shared_buffers": "256MB';--"},
+            },
+        )
+    with pytest.raises(ValueError, match="newlines"):
+        mod.generate_configs(
+            tmp_path / "bad-redis",
+            manifest={
+                **mod.DEFAULT_MANIFEST,
+                "redis": {**mod.DEFAULT_MANIFEST["redis"], "bind": "127.0.0.1\nevil"},
+            },
+        )
+    assert "printf '%s exited with code %s\\n' orchestrator " in mod._render_s6_finish("orchestrator")

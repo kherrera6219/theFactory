@@ -122,7 +122,7 @@ def main() -> int:
     output_path = Path(args.output_file)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     # payload contains only governance metadata (model names, lifecycle, agent IDs) — no credentials
-    output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {args.output_file}")
     return 0
 

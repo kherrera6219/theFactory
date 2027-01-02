@@ -2,19 +2,23 @@
 
 Provides cross-process, transactional spend reservation accounting backed by
 PostgreSQL ``llm_spend_reservations``. Reservations are serialized per mission
-with ``pg_advisory_xact_lock(hashtext(mission_id))`` so PgBouncer transaction
-pooling remains safe and concurrent workers cannot exceed a mission spend cap.
+with ``pg_advisory_xact_lock(hashtextextended(mission_id, 0))`` so PgBouncer
+transaction pooling remains safe and concurrent workers cannot exceed a mission
+spend cap. Estimates are quantized to 8 decimal places with ``ROUND_CEILING``
+(worst-case reserve, aligned with ``V007`` ``NUMERIC(12, 8)``), while settled
+actual amounts and caps use ``ROUND_HALF_UP``.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
 from . import storage_core
 from .storage_core import _to_iso, db_connect, get_connection
 
-_USD_QUANT = Decimal("0.000001")
+_USD_QUANT = Decimal("0.00000001")
 _ORIG_DB_CONNECT = db_connect
 _VALID_FINAL_STATES = frozenset({"settled", "released"})
 _MAX_AMBIGUITY_REASON_LEN = 1000
@@ -27,8 +31,9 @@ def _open_conn(settings: Any, connect: ConnectFn | None = None) -> Any:
 
     Uses an explicit ``connect`` factory when supplied, honors monkeypatches on
     ``db_connect``, uses the initialized pool via ``get_connection()`` when
-    available, and otherwise opens a direct connection with
-    ``prepare_threshold=None``.
+    available, and otherwise opens a direct connection to
+    ``settings.postgres_url`` with ``prepare_threshold=None`` and no startup
+    ``options`` (PgBouncer transaction-mode compatible).
     """
     if connect is not None:
         return connect(settings)
@@ -36,7 +41,14 @@ def _open_conn(settings: Any, connect: ConnectFn | None = None) -> Any:
         return db_connect(settings)
     if storage_core._pool is not None:
         return get_connection()
-    return db_connect(settings)
+    if storage_core.psycopg is None:
+        raise RuntimeError("psycopg dependency is not installed")
+    return storage_core.psycopg.connect(
+        settings.postgres_url,
+        autocommit=True,
+        prepare_threshold=None,
+        connect_timeout=10,
+    )
 
 
 def _require_non_empty(value: str, field_name: str) -> str:
@@ -46,13 +58,18 @@ def _require_non_empty(value: str, field_name: str) -> str:
     return cleaned
 
 
-def _to_usd(value: float | int | Decimal, field_name: str) -> Decimal:
+def _to_usd(
+    value: float | int | Decimal,
+    field_name: str,
+    *,
+    rounding: str = ROUND_HALF_UP,
+) -> Decimal:
     dec = value if isinstance(value, Decimal) else Decimal(str(value))
     if not dec.is_finite():
         raise ValueError(f"{field_name} must be finite")
     if dec < 0:
         raise ValueError(f"{field_name} must be non-negative")
-    return dec.quantize(_USD_QUANT, rounding=ROUND_HALF_UP)
+    return dec.quantize(_USD_QUANT, rounding=rounding)
 
 
 def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -143,15 +160,18 @@ def reserve_spend_durable(
     mid = _require_non_empty(mission_id, "mission_id")
     rid = _require_non_empty(request_id, "request_id")
     tenant = _require_non_empty(tenant_id, "tenant_id")
-    estimate = _to_usd(estimated_usd, "estimated_usd")
+    estimate = _to_usd(estimated_usd, "estimated_usd", rounding=ROUND_CEILING)
     cap = _to_usd(cap_usd, "cap_usd") if cap_usd is not None else None
-    lease_secs = max(1.0, float(lease_seconds))
+    raw_lease = float(lease_seconds)
+    if not math.isfinite(raw_lease):
+        raise ValueError("lease_seconds must be finite")
+    lease_secs = max(1.0, raw_lease)
     epoch = max(0, int(fencing_epoch))
 
     with _open_conn(settings, connect) as conn:
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (mid,))
+                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (mid,))
 
                 existing = _check_existing_reservation(cur, mid, rid)
                 if existing is not None:

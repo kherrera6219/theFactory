@@ -75,7 +75,7 @@ def test_company_lite_compose_overlay_sleeps_three_stores_without_touching_base(
 
 
 def test_company_lite_redis_maxmemory_is_strictly_below_mem_limit() -> None:
-    """00.5c-1: company-lite overrides --maxmemory 768mb (< 1g) while redis.conf keeps 3gb/noeviction."""
+    """00.5c-1: company-lite parameterizes --maxmemory (default 640mb < 1g) and validates password."""
     import re
 
     def _to_bytes(raw: str) -> int:
@@ -101,12 +101,46 @@ def test_company_lite_redis_maxmemory_is_strictly_below_mem_limit() -> None:
     redis_svc = lite_data["services"]["redis"]
     raw_limit = str(redis_svc["mem_limit"])
     default_limit = raw_limit.split(":-", 1)[1].rstrip("}") if ":-" in raw_limit else raw_limit
-    entrypoint_text = " ".join(str(part) for part in (redis_svc.get("entrypoint") or []))
-    mm_match = re.search(r"--maxmemory\s+(\S+)", entrypoint_text)
-    assert mm_match, "company-lite redis entrypoint must override --maxmemory"
-    maxmem_raw = mm_match.group(1)
-    assert maxmem_raw == "768mb"
-    assert _to_bytes(maxmem_raw) < _to_bytes(default_limit)
+    raw_maxmem = str(redis_svc["environment"]["REDIS_MAXMEMORY"])
+    assert "COMPANY_LITE_REDIS_MAXMEMORY" in raw_maxmem
+    default_maxmem = raw_maxmem.split(":-", 1)[1].rstrip("}") if ":-" in raw_maxmem else raw_maxmem
+    assert default_maxmem == "640mb"
+    assert _to_bytes(default_maxmem) < _to_bytes(default_limit)
+
+    entrypoint_script = str((redis_svc.get("entrypoint") or [])[-1])
+    assert '--maxmemory "$$REDIS_MAXMEMORY"' in entrypoint_script
+    assert "[[:space:]]" in entrypoint_script
+    assert "[[:cntrl:]]" in entrypoint_script
+    assert "REDIS_PASSWORD contains disallowed" in entrypoint_script
+    assert "invalid REDIS_MAXMEMORY" in entrypoint_script
+
+
+def test_write_ci_env_refuses_symlinks_and_avoids_bare_0777() -> None:
+    script = (REPO_ROOT / "scripts" / "write_ci_env.sh").read_text(encoding="utf-8")
+    assert "chmod 0777" not in script
+    assert '[ -L "$sandbox_dir" ]' in script
+    assert "chown 10001:10001" in script
+    assert "chmod 0750" in script
+    assert "chmod 1777" in script
+
+
+@pytest.mark.asyncio
+async def test_nightshift_verify_trial_rejects_unpinned_python_image(
+    tmp_path: Path,
+) -> None:
+    base = replace(load_settings(), workspace_root=tmp_path)
+    ws = MissionWorkspace.create_from_files({"app.py": b"x = 1\n"}, root=tmp_path, settings=base)
+    unpinned_settings = types.SimpleNamespace(
+        sandbox_python_image="python:3.12-slim",
+        docker_bin="docker",
+    )
+    with pytest.raises(ValueError, match="Unpinned sandbox_python_image"):
+        await nightshift_jobs._verify_trial_in_sandbox(
+            disposable_ws=ws,
+            modified_source="a = 1\n",
+            language="python",
+            settings=unpinned_settings,
+        )
 
 
 @pytest.mark.asyncio

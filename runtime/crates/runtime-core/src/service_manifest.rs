@@ -188,10 +188,35 @@ pub enum ManifestError {
     NonLoopbackService(String),
     #[error("service `{service}` has invalid shutdown_phase {phase}; expected 1..=5")]
     InvalidShutdownPhase { service: String, phase: u8 },
-    #[error("service `{0}` must set shutdown_deadline_ms > 0")]
+    #[error("service `{0}` must set shutdown_deadline_ms within 100..=12000")]
     InvalidShutdownDeadline(String),
     #[error("service `{0}` has invalid SHA-256 digest_sha256")]
     InvalidServiceDigest(String),
+    #[error("service `{0}` has invalid name; expected ^[a-z][a-z0-9-]{{0,63}}$")]
+    InvalidServiceName(String),
+    #[error("service `{service}` has empty required field `{field}`")]
+    EmptyRequiredField {
+        service: String,
+        field: &'static str,
+    },
+    #[error("service `{service}` has unsafe path in `{field}`: {value}")]
+    UnsafePath {
+        service: String,
+        field: &'static str,
+        value: String,
+    },
+    #[error("service `{service}` has duplicate dependency `{dependency}`")]
+    DuplicateDependency { service: String, dependency: String },
+    #[error("service `{service}` has duplicate env_allowlist entry `{entry}`")]
+    DuplicateEnvAllowlistEntry { service: String, entry: String },
+    #[error("service `{service}` has invalid health_check: {reason}")]
+    InvalidHealthCheck { service: String, reason: String },
+    #[error("service `{service}` has invalid restart_policy: {reason}")]
+    InvalidRestartPolicy { service: String, reason: String },
+    #[error("enabled service `{service}` depends on disabled service `{dependency}`")]
+    EnabledDependsOnDisabled { service: String, dependency: String },
+    #[error("retired_or_host_services entry has empty `{0}`")]
+    InvalidExcludedService(&'static str),
     #[error("service `{service}` has invalid env_allowlist entry `{entry}`")]
     InvalidEnvAllowlistEntry { service: String, entry: String },
     #[error("service `{service}` depends on unknown service `{dependency}`")]
@@ -241,7 +266,77 @@ fn executable_basename_lower(executable: &str) -> String {
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(trimmed)
+        .trim_end_matches('.')
         .to_ascii_lowercase()
+}
+
+fn is_valid_service_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let Some((&first, rest)) = bytes.split_first() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && rest
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn is_valid_uid_gid(val: &str) -> bool {
+    let Some((uid, gid)) = val.split_once(':') else {
+        return false;
+    };
+    !uid.is_empty()
+        && !gid.is_empty()
+        && uid.bytes().all(|b| b.is_ascii_digit())
+        && gid.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_valid_fixed_uuid(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (idx, &b) in bytes.iter().enumerate() {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !(b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn has_unsafe_path(raw: &str) -> bool {
+    raw.contains('\0') || raw.split(['/', '\\']).any(|seg| seg == "..")
+}
+
+fn is_loopback_target(kind: HealthCheckType, target: &str) -> bool {
+    match kind {
+        HealthCheckType::Tcp => {
+            let port_str = target
+                .strip_prefix("127.0.0.1:")
+                .or_else(|| target.strip_prefix("[::1]:"));
+            port_str.is_some_and(|p| p.parse::<u16>().is_ok_and(|port| port > 0))
+        }
+        HealthCheckType::Http => {
+            let rest = target
+                .strip_prefix("http://127.0.0.1:")
+                .or_else(|| target.strip_prefix("https://127.0.0.1:"))
+                .or_else(|| target.strip_prefix("http://[::1]:"))
+                .or_else(|| target.strip_prefix("https://[::1]:"));
+            let Some(after) = rest else {
+                return false;
+            };
+            let port_part = after.split('/').next().unwrap_or("");
+            port_part.parse::<u16>().is_ok_and(|port| port > 0)
+        }
+        HealthCheckType::Exec => !has_unsafe_path(target),
+    }
 }
 
 fn is_valid_env_name(entry: &str) -> bool {
@@ -276,9 +371,14 @@ fn validate_hermetic_build(build: &HermeticBuildMetadata) -> Result<(), Manifest
             "build_a_sha256 and build_b_sha256 differ".to_owned(),
         ));
     }
-    if build.normalized_uid_gid.trim().is_empty() || build.fixed_fs_uuid.trim().is_empty() {
+    if !is_valid_uid_gid(&build.normalized_uid_gid) {
         return Err(ManifestError::HermeticVerificationFailed(
-            "normalized_uid_gid and fixed_fs_uuid must be non-empty".to_owned(),
+            "normalized_uid_gid must match ^[0-9]+:[0-9]+$".to_owned(),
+        ));
+    }
+    if !is_valid_fixed_uuid(&build.fixed_fs_uuid) {
+        return Err(ManifestError::HermeticVerificationFailed(
+            "fixed_fs_uuid must match lowercase UUID regex".to_owned(),
         ));
     }
     Ok(())
@@ -362,12 +462,124 @@ pub fn startup_order(manifest: &ServiceManifest) -> Result<Vec<String>, Manifest
     Ok(order)
 }
 
+fn validate_health_check(svc: &ServiceEntry) -> Result<(), ManifestError> {
+    if svc.health_check.target.trim().is_empty() {
+        return Err(ManifestError::InvalidHealthCheck {
+            service: svc.name.clone(),
+            reason: "target must be non-empty".to_owned(),
+        });
+    }
+    if svc.health_check.interval_ms < 100 {
+        return Err(ManifestError::InvalidHealthCheck {
+            service: svc.name.clone(),
+            reason: "interval_ms must be >= 100".to_owned(),
+        });
+    }
+    if svc.health_check.timeout_ms < 50 {
+        return Err(ManifestError::InvalidHealthCheck {
+            service: svc.name.clone(),
+            reason: "timeout_ms must be >= 50".to_owned(),
+        });
+    }
+    if svc.health_check.retries < 1 {
+        return Err(ManifestError::InvalidHealthCheck {
+            service: svc.name.clone(),
+            reason: "retries must be >= 1".to_owned(),
+        });
+    }
+    if !is_loopback_target(svc.health_check.kind, &svc.health_check.target) {
+        return Err(ManifestError::InvalidHealthCheck {
+            service: svc.name.clone(),
+            reason: format!("target `{}` must be loopback/safe", svc.health_check.target),
+        });
+    }
+    Ok(())
+}
+
+fn validate_service_lists(svc: &ServiceEntry) -> Result<(), ManifestError> {
+    let mut seen_deps = BTreeSet::new();
+    for dep in &svc.depends_on {
+        if dep.trim().is_empty() {
+            return Err(ManifestError::EmptyRequiredField {
+                service: svc.name.clone(),
+                field: "depends_on[]",
+            });
+        }
+        if !seen_deps.insert(dep.as_str()) {
+            return Err(ManifestError::DuplicateDependency {
+                service: svc.name.clone(),
+                dependency: dep.clone(),
+            });
+        }
+    }
+    let mut seen_env = BTreeSet::new();
+    for env_key in &svc.env_allowlist {
+        if !is_valid_env_name(env_key) {
+            return Err(ManifestError::InvalidEnvAllowlistEntry {
+                service: svc.name.clone(),
+                entry: env_key.clone(),
+            });
+        }
+        if !seen_env.insert(env_key.as_str()) {
+            return Err(ManifestError::DuplicateEnvAllowlistEntry {
+                service: svc.name.clone(),
+                entry: env_key.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn validate_service_entry(svc: &ServiceEntry) -> Result<(), ManifestError> {
+    if !is_valid_service_name(&svc.name) {
+        return Err(ManifestError::InvalidServiceName(svc.name.clone()));
+    }
+    for (field, val) in [
+        ("executable", svc.executable.as_str()),
+        ("version", svc.version.as_str()),
+        ("user", svc.user.as_str()),
+        ("group", svc.group.as_str()),
+        ("working_dir", svc.working_dir.as_str()),
+        ("data_dir", svc.data_dir.as_str()),
+    ] {
+        if val.trim().is_empty() {
+            return Err(ManifestError::EmptyRequiredField {
+                service: svc.name.clone(),
+                field,
+            });
+        }
+    }
+    for (field, val) in [
+        ("executable", svc.executable.as_str()),
+        ("working_dir", svc.working_dir.as_str()),
+        ("data_dir", svc.data_dir.as_str()),
+    ] {
+        if has_unsafe_path(val) {
+            return Err(ManifestError::UnsafePath {
+                service: svc.name.clone(),
+                field,
+                value: val.to_owned(),
+            });
+        }
+    }
     let base = executable_basename_lower(&svc.executable);
     if FORBIDDEN_EXECUTABLES.contains(&base.as_str()) {
         return Err(ManifestError::ForbiddenExecutable {
             service: svc.name.clone(),
             executable: svc.executable.clone(),
+        });
+    }
+    validate_health_check(svc)?;
+    if svc.restart_policy.window_seconds < 1 {
+        return Err(ManifestError::InvalidRestartPolicy {
+            service: svc.name.clone(),
+            reason: "window_seconds must be >= 1".to_owned(),
+        });
+    }
+    if svc.restart_policy.backoff_ms < 100 {
+        return Err(ManifestError::InvalidRestartPolicy {
+            service: svc.name.clone(),
+            reason: "backoff_ms must be >= 100".to_owned(),
         });
     }
     if svc.cgroup.memory_swap_max_bytes != 0 {
@@ -385,81 +597,41 @@ fn validate_service_entry(svc: &ServiceEntry) -> Result<(), ManifestError> {
             phase: svc.shutdown_phase,
         });
     }
-    if svc.shutdown_deadline_ms == 0 {
+    if !(100..=12_000).contains(&svc.shutdown_deadline_ms) {
         return Err(ManifestError::InvalidShutdownDeadline(svc.name.clone()));
     }
     if !is_valid_sha256_hex(&svc.digest_sha256) {
         return Err(ManifestError::InvalidServiceDigest(svc.name.clone()));
     }
-    for env_key in &svc.env_allowlist {
-        if !is_valid_env_name(env_key) {
-            return Err(ManifestError::InvalidEnvAllowlistEntry {
-                service: svc.name.clone(),
-                entry: env_key.clone(),
-            });
+    validate_service_lists(svc)
+}
+
+fn validate_enabled_dependencies(manifest: &ServiceManifest) -> Result<(), ManifestError> {
+    let enabled_map: BTreeMap<&str, bool> = manifest
+        .services
+        .iter()
+        .map(|s| (s.name.as_str(), s.enabled))
+        .collect();
+    for svc in &manifest.services {
+        if !svc.enabled {
+            continue;
+        }
+        for dep in &svc.depends_on {
+            if enabled_map.get(dep.as_str()) == Some(&false) {
+                return Err(ManifestError::EnabledDependsOnDisabled {
+                    service: svc.name.clone(),
+                    dependency: dep.clone(),
+                });
+            }
         }
     }
     Ok(())
 }
 
-/// Fully validates a [`ServiceManifest`] against all Phase 03 runtime, memory,
-/// ownership, loopback, and hermetic-build invariants, returning a
-/// [`ManifestSummary`] including the deterministic startup order.
-///
-/// # Errors
-///
-/// Returns the first [`ManifestError`] encountered.
-pub fn validate_manifest(manifest: &ServiceManifest) -> Result<ManifestSummary, ManifestError> {
-    if manifest.pid1_supervisor != PID1_SUPERVISOR_S6 {
-        return Err(ManifestError::InvalidSupervisor(
-            manifest.pid1_supervisor.clone(),
-        ));
-    }
-    if manifest.services.is_empty() {
-        return Err(ManifestError::EmptyServices);
-    }
-
-    for excluded in &manifest.retired_or_host_services {
-        if excluded.memory_mb != 0 {
-            return Err(ManifestError::NonZeroExcludedServiceMemory {
-                service: excluded.name.clone(),
-                memory_mb: excluded.memory_mb,
-            });
-        }
-    }
-
-    let mut resident_memory_mb: u64 = 0;
-    let mut enabled_services: usize = 0;
-    let mut migration_owners: Vec<&str> = Vec::new();
-    let mut scheduler_owners: Vec<&str> = Vec::new();
-
-    for svc in &manifest.services {
-        validate_service_entry(svc)?;
-        resident_memory_mb = resident_memory_mb
-            .checked_add(svc.cgroup.memory_max_mb)
-            .ok_or(ManifestError::MemoryOverflow)?;
-        if svc.enabled {
-            enabled_services += 1;
-        }
-        if svc.migration_owner {
-            migration_owners.push(svc.name.as_str());
-        }
-        if svc.scheduler_owner {
-            scheduler_owners.push(svc.name.as_str());
-        }
-    }
-
-    if migration_owners.len() != 1 {
-        return Err(ManifestError::InvalidMigrationOwnerCount(
-            migration_owners.len(),
-        ));
-    }
-    if scheduler_owners.len() > 1 {
-        return Err(ManifestError::InvalidSchedulerOwnerCount(
-            scheduler_owners.len(),
-        ));
-    }
-
+fn validate_memory_budgets(
+    manifest: &ServiceManifest,
+    resident_memory_mb: u64,
+) -> Result<(), ManifestError> {
     let required_mb = resident_memory_mb
         .checked_add(manifest.kernel_and_pid1_overhead_mb)
         .and_then(|v| v.checked_add(manifest.headroom_buffer_mb))
@@ -491,9 +663,77 @@ pub fn validate_manifest(manifest: &ServiceManifest) -> Result<ManifestSummary, 
             });
         }
     }
+    Ok(())
+}
 
+/// Fully validates a [`ServiceManifest`] against all Phase 03 runtime, memory,
+/// ownership, loopback, and hermetic-build invariants, returning a
+/// [`ManifestSummary`] including the deterministic startup order.
+///
+/// # Errors
+///
+/// Returns the first [`ManifestError`] encountered.
+pub fn validate_manifest(manifest: &ServiceManifest) -> Result<ManifestSummary, ManifestError> {
+    if manifest.pid1_supervisor != PID1_SUPERVISOR_S6 {
+        return Err(ManifestError::InvalidSupervisor(
+            manifest.pid1_supervisor.clone(),
+        ));
+    }
+    if manifest.services.is_empty() {
+        return Err(ManifestError::EmptyServices);
+    }
+
+    for excluded in &manifest.retired_or_host_services {
+        if excluded.name.trim().is_empty() {
+            return Err(ManifestError::InvalidExcludedService("name"));
+        }
+        if excluded.reason.trim().is_empty() {
+            return Err(ManifestError::InvalidExcludedService("reason"));
+        }
+        if excluded.memory_mb != 0 {
+            return Err(ManifestError::NonZeroExcludedServiceMemory {
+                service: excluded.name.clone(),
+                memory_mb: excluded.memory_mb,
+            });
+        }
+    }
+
+    let mut resident_memory_mb: u64 = 0;
+    let mut enabled_services: usize = 0;
+    let mut migration_owners: Vec<&str> = Vec::new();
+    let mut scheduler_owners: Vec<&str> = Vec::new();
+
+    for svc in &manifest.services {
+        validate_service_entry(svc)?;
+        resident_memory_mb = resident_memory_mb
+            .checked_add(svc.cgroup.memory_max_mb)
+            .ok_or(ManifestError::MemoryOverflow)?;
+        if svc.enabled {
+            enabled_services += 1;
+            if svc.migration_owner {
+                migration_owners.push(svc.name.as_str());
+            }
+            if svc.scheduler_owner {
+                scheduler_owners.push(svc.name.as_str());
+            }
+        }
+    }
+
+    if migration_owners.len() != 1 {
+        return Err(ManifestError::InvalidMigrationOwnerCount(
+            migration_owners.len(),
+        ));
+    }
+    if scheduler_owners.len() > 1 {
+        return Err(ManifestError::InvalidSchedulerOwnerCount(
+            scheduler_owners.len(),
+        ));
+    }
+
+    validate_memory_budgets(manifest, resident_memory_mb)?;
     validate_hermetic_build(&manifest.hermetic_build)?;
     let order = startup_order(manifest)?;
+    validate_enabled_dependencies(manifest)?;
 
     let migration_owner = migration_owners.first().map_or_default(|s| (*s).to_owned());
     let scheduler_owner = scheduler_owners.first().map(|s| (*s).to_owned());
@@ -680,5 +920,121 @@ mod tests {
             validate_manifest(&over),
             Err(ManifestError::MemoryCapExceeded { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_schema_parity_violations() {
+        let mut bad_name = sample_manifest();
+        bad_name.services[0].name = "Bad_Name".to_owned();
+        assert!(matches!(
+            validate_manifest(&bad_name),
+            Err(ManifestError::InvalidServiceName(_))
+        ));
+
+        let mut trailing_dot_exe = sample_manifest();
+        trailing_dot_exe.services[0].executable = r"C:\bin\docker.exe.".to_owned();
+        assert!(matches!(
+            validate_manifest(&trailing_dot_exe),
+            Err(ManifestError::ForbiddenExecutable { .. })
+        ));
+
+        let mut empty_ver = sample_manifest();
+        empty_ver.services[0].version = " ".to_owned();
+        assert!(matches!(
+            validate_manifest(&empty_ver),
+            Err(ManifestError::EmptyRequiredField {
+                field: "version",
+                ..
+            })
+        ));
+
+        let mut traversal = sample_manifest();
+        traversal.services[0].data_dir = "/var/lib/../etc".to_owned();
+        assert!(matches!(
+            validate_manifest(&traversal),
+            Err(ManifestError::UnsafePath {
+                field: "data_dir",
+                ..
+            })
+        ));
+
+        let mut dup_dep = sample_manifest();
+        dup_dep.services[0].depends_on = vec!["orchestrator".to_owned(), "orchestrator".to_owned()];
+        assert!(matches!(
+            validate_manifest(&dup_dep),
+            Err(ManifestError::DuplicateDependency { .. })
+        ));
+
+        let mut dup_env = sample_manifest();
+        dup_env.services[0].env_allowlist = vec!["FOO".to_owned(), "FOO".to_owned()];
+        assert!(matches!(
+            validate_manifest(&dup_env),
+            Err(ManifestError::DuplicateEnvAllowlistEntry { .. })
+        ));
+
+        let mut bad_hc_target = sample_manifest();
+        bad_hc_target.services[0].health_check.target = "0.0.0.0:5432".to_owned();
+        assert!(matches!(
+            validate_manifest(&bad_hc_target),
+            Err(ManifestError::InvalidHealthCheck { .. })
+        ));
+
+        let mut bad_hc_interval = sample_manifest();
+        bad_hc_interval.services[0].health_check.interval_ms = 50;
+        assert!(matches!(
+            validate_manifest(&bad_hc_interval),
+            Err(ManifestError::InvalidHealthCheck { .. })
+        ));
+
+        let mut bad_restart = sample_manifest();
+        bad_restart.services[0].restart_policy.backoff_ms = 50;
+        assert!(matches!(
+            validate_manifest(&bad_restart),
+            Err(ManifestError::InvalidRestartPolicy { .. })
+        ));
+
+        let mut bad_deadline = sample_manifest();
+        bad_deadline.services[0].shutdown_deadline_ms = 50;
+        assert!(matches!(
+            validate_manifest(&bad_deadline),
+            Err(ManifestError::InvalidShutdownDeadline(_))
+        ));
+        bad_deadline.services[0].shutdown_deadline_ms = 12_500;
+        assert!(matches!(
+            validate_manifest(&bad_deadline),
+            Err(ManifestError::InvalidShutdownDeadline(_))
+        ));
+
+        let mut bad_uid = sample_manifest();
+        bad_uid.hermetic_build.normalized_uid_gid = "root:root".to_owned();
+        assert!(matches!(
+            validate_manifest(&bad_uid),
+            Err(ManifestError::HermeticVerificationFailed(_))
+        ));
+
+        let mut bad_fs_uuid = sample_manifest();
+        bad_fs_uuid.hermetic_build.fixed_fs_uuid = "NOT-A-UUID".to_owned();
+        assert!(matches!(
+            validate_manifest(&bad_fs_uuid),
+            Err(ManifestError::HermeticVerificationFailed(_))
+        ));
+
+        // Disabled service depending rules: enabled -> disabled rejected;
+        // disabled migration_owner is ignored.
+        let mut disabled_dep = sample_manifest();
+        disabled_dep.services[2].enabled = false; // postgres
+        assert!(matches!(
+            validate_manifest(&disabled_dep),
+            Err(ManifestError::EnabledDependsOnDisabled { .. })
+        ));
+
+        let mut disabled_owner = sample_manifest();
+        let mut extra = sample_service("jaeger", 128, 5);
+        extra.enabled = false;
+        extra.migration_owner = true;
+        extra.scheduler_owner = true;
+        disabled_owner.services.push(extra);
+        disabled_owner.vm_memory_cap_mb += 128;
+        assert!(validate_manifest(&disabled_owner).is_ok());
     }
 }

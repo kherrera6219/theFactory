@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -86,7 +87,36 @@ def _replace_with_retry(src: Path, dest: Path) -> None:
                 raise
             time.sleep(0.01 * (attempt + 1))
 
-def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, *, verify: bool = True) -> None:
+def _create_temp_file(dest: Path, *, mode: int | None) -> tuple[int, Path]:
+    if mode is None:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+        )
+        return fd, Path(tmp_name)
+
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    for _ in range(16):
+        candidate = dest.parent / f".{dest.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            fd = os.open(candidate, flags, mode)
+        except FileExistsError:
+            continue
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        return fd, candidate
+    raise FileExistsError(f"unable to allocate unique temporary file for {dest}")
+
+
+def atomic_write_bytes(
+    path: str | os.PathLike[str],
+    data: bytes,
+    *,
+    verify: bool = True,
+    backup: bool = True,
+    mode: int | None = None,
+) -> None:
     """Atomically write ``data`` to ``path`` (temp → fsync → verify → replace → .bak).
 
     Args:
@@ -94,19 +124,18 @@ def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, *, verify: boo
         data: exact bytes to write.
         verify: when True, re-read the temp file and confirm its SHA-256 before
             replacing — guards against a silent short write.
+        backup: when True, write a ``<name>.bak`` copy of the previous valid file
+            before replacing. Pass ``False`` for sensitive material like private keys.
+        mode: optional POSIX permission mode applied when creating the temp file
+            (e.g. ``0o600`` for private keys).
 
     Raises:
         OSError: if the write/replace fails. On replace failure the previous file
-            is preserved (and a ``.bak`` copy is left when one could be made).
+            is preserved (and a ``.bak`` copy is left when ``backup=True``).
     """
     dest = Path(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=dest.parent,
-        prefix=f".{dest.name}.",
-        suffix=".tmp",
-    )
-    tmp = Path(tmp_name)
+    fd, tmp = _create_temp_file(dest, mode=mode)
     try:
         # 1+2: write to a unique sibling temp file and force it to disk.
         # Explicit binary mode prevents Windows newline translation.
@@ -125,10 +154,10 @@ def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, *, verify: boo
         # denies replacement while another thread has the destination open.
         with _path_lock(dest):
             # 5 (precaution): keep a backup of the existing valid file before replacing.
-            if dest.exists():
-                backup = dest.with_name(dest.name + ".bak")
+            if backup and dest.exists():
+                bak = dest.with_name(dest.name + ".bak")
                 try:
-                    backup.write_bytes(dest.read_bytes())
+                    bak.write_bytes(dest.read_bytes())
                 except OSError:
                     # Backup is best-effort; proceed with the atomic replace regardless.
                     pass

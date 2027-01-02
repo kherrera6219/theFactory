@@ -111,6 +111,35 @@ def _format_port_source_context(mission_context: dict[str, Any], target_language
     )
 
 
+def _format_repair_diagnosis(research_diag: Any) -> str:
+    if not (isinstance(research_diag, dict) and research_diag):
+        return ""
+    diag_parts: list[str] = []
+    if diag_summary := str(research_diag.get("diagnosis_summary") or ""):
+        diag_parts.append(f"Summary: {diag_summary}")
+    if roots := research_diag.get("root_causes") or []:
+        diag_parts.append(
+            "Identified Root Causes:\n"
+            + "".join(f"  * {str(r)[:280]}\n" for r in roots[:8]).rstrip("\n")
+        )
+    if plan_steps := research_diag.get("repair_plan") or []:
+        diag_parts.append(
+            "Concrete Repair Plan:\n"
+            + "".join(
+                f"  * {step.get('file', '')}: {step.get('action', '')}\n"
+                for step in plan_steps[:10] if isinstance(step, dict)
+            ).rstrip("\n")
+        )
+    if not diag_parts:
+        return ""
+    wrapped_diag = _wrap_untrusted(
+        "\n".join(diag_parts),
+        source="repair_research_diagnosis",
+        kind="sandbox_output",
+    )
+    return f"- QC Research Diagnosis:\n{wrapped_diag}\n"
+
+
 def _format_repair_extra_meta(repair_ctx: dict[str, Any]) -> str:
     extra_meta = ""
     for key, label in (
@@ -121,22 +150,26 @@ def _format_repair_extra_meta(repair_ctx: dict[str, Any]) -> str:
         if vals := repair_ctx.get(key) or []:
             extra_meta += f"- {label}: {', '.join(str(f) for f in vals)}\n"
     if prev_errors := repair_ctx.get("previous_errors") or []:
-        extra_meta += f"- Prior attempt error summary: {'; '.join(str(e)[:240] for e in prev_errors)}\n"
-    if isinstance(research_diag := repair_ctx.get("research_diagnosis"), dict) and research_diag:
-        if diag_summary := str(research_diag.get("diagnosis_summary") or ""):
-            extra_meta += f"- QC Research Diagnosis: {diag_summary}\n"
-        if roots := research_diag.get("root_causes") or []:
-            extra_meta += "- Identified Root Causes:\n" + "".join(f"  * {str(r)[:280]}\n" for r in roots[:8])
-        if plan_steps := research_diag.get("repair_plan") or []:
-            extra_meta += "- Concrete Repair Plan:\n" + "".join(
-                f"  * {step.get('file', '')}: {step.get('action', '')}\n"
-                for step in plan_steps[:10] if isinstance(step, dict)
-            )
+        wrapped_errors = _wrap_untrusted(
+            "; ".join(str(e)[:240] for e in prev_errors),
+            source="repair_previous_errors",
+            kind="sandbox_output",
+        )
+        extra_meta += f"- Prior attempt error summary:\n{wrapped_errors}\n"
+    extra_meta += _format_repair_diagnosis(repair_ctx.get("research_diagnosis"))
     if operator_decisions := repair_ctx.get("operator_decisions"):
         cleaned = _clean_text(json.dumps(operator_decisions, ensure_ascii=True, default=str), max_length=2000)
         extra_meta += f"- Approved Operator Decisions (MUST honor): {cleaned}\n"
     if symbol_summary := str(repair_ctx.get("symbol_index_summary") or "")[:8000]:
-        extra_meta += f"- Cross-File Symbol Index (ensure exact matching exports & method names across slices):\n{symbol_summary}\n"
+        wrapped_symbols = _wrap_untrusted(
+            symbol_summary,
+            source="symbol_index_summary",
+            kind="workspace_code",
+        )
+        extra_meta += (
+            "- Cross-File Symbol Index (ensure exact matching exports & method names across slices):\n"
+            f"{wrapped_symbols}\n"
+        )
     return extra_meta
 
 
@@ -148,8 +181,15 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
     directives = str(repair_ctx.get("review_directives") or "")
     # Each directive is already wrapped as untrusted. Never cut them: a dropped one looks applied.
     directives_block = f"- Code review directives (address every one):\n{directives}\n" if directives else ""
+    raw_command = str(repair_ctx.get("command") or "")
+    wrapped_command = (
+        _wrap_untrusted(raw_command, source="repair_command", kind="sandbox_output")
+        if raw_command.strip()
+        else ""
+    )
     raw_stderr = str(repair_ctx.get("stderr_preview") or "")[:4000]
     raw_stdout = str(repair_ctx.get("stdout_preview") or "")[:6000]
+    raw_prev_code = str(repair_ctx.get("previous_code") or "")[:260_000]
     wrapped_stderr = (
         _wrap_untrusted(raw_stderr, source="repair_stderr", kind="sandbox_output")
         if raw_stderr.strip()
@@ -160,19 +200,24 @@ def _format_repair_block(repair_ctx: Any) -> tuple[str, list[Any]]:
         if raw_stdout.strip()
         else ""
     )
+    wrapped_prev_code = (
+        _wrap_untrusted(raw_prev_code, source="repair_previous_code", kind="generated_code")
+        if raw_prev_code.strip()
+        else ""
+    )
     block = (
         f"\nRuntime QC Self-Repair Context (Attempt {repair_ctx.get('attempt', 1)}/{repair_ctx.get('max_attempts', 2)} — your "
         "previous generated code failed verification; fix every compiler, "
         "missing-export/method, test, and runtime failure across ALL affected files while "
         "preserving working functionality and untouched files. Every file you output must "
         "be complete from line 1 to end with zero placeholders or ellipses):\n"
-        f"- Command: {str(repair_ctx.get('command') or '')}\n"
+        f"- Command:\n{wrapped_command}\n"
         f"- Exit code: {repair_ctx.get('exit_code')}\n"
         f"{_format_repair_extra_meta(repair_ctx)}"
         f"{directives_block}"
         f"- Stderr:\n{wrapped_stderr}\n"
         f"- Stdout:\n{wrapped_stdout}\n"
-        f"- Previous code:\n{str(repair_ctx.get('previous_code') or '')[:260_000]}\n\n"
+        f"- Previous code:\n{wrapped_prev_code}\n\n"
     )
     return block, tree_manifest
 

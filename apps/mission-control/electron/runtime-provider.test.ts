@@ -33,6 +33,7 @@ vi.mock("electron", () => ({
   },
 }));
 
+import * as backendHealth from "./backend-health";
 import { resolveActiveRuntimeProvider } from "./backend-health";
 import { classifyRuntimeFailure } from "./diagnostics";
 import { RUNTIME_IPC_CHANNELS, registerIpcHandlers } from "./ipc-handlers";
@@ -241,6 +242,34 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
       "external-docker",
     );
 
+    // Invalid non-undefined enum payloads and non-object payloads are rejected cleanly.
+    expect(setHandler?.(trustedEvent, { runtimeKind: "podman" })).toBeNull();
+    expect(setHandler?.(trustedEvent, { runtimeKind: 123 })).toBeNull();
+    expect(setHandler?.(trustedEvent, { topologyProfile: "minimal" })).toBeNull();
+    expect(setHandler?.(trustedEvent, { topologyProfile: null })).toBeNull();
+    expect(setHandler?.(trustedEvent, null)).toBeNull();
+    expect((getHandler?.(trustedEvent) as { topologyProfile: string }).topologyProfile).toBe(
+      "full",
+    );
+
+    // When embedded engine is available, SET_CONFIG accepts embedded-wsl2 and persists it.
+    const embeddedSpy = vi.spyOn(backendHealth, "isEmbeddedEngineAvailable").mockReturnValue(true);
+    try {
+      const enabled = setHandler?.(trustedEvent, {
+        runtimeKind: "embedded-wsl2",
+        topologyProfile: "company-lite",
+      }) as {
+        runtimeKind: string;
+        topologyProfile: string;
+        embeddedEngineAvailable: boolean;
+      };
+      expect(enabled.runtimeKind).toBe("embedded-wsl2");
+      expect(enabled.topologyProfile).toBe("company-lite");
+      expect(enabled.embeddedEngineAvailable).toBe(true);
+    } finally {
+      embeddedSpy.mockRestore();
+    }
+
     // A config saved by an earlier version still resolves to its own provider.
     saveRuntimeConfig(dir, { runtimeKind: "embedded-wsl2", topologyProfile: "company-lite" });
     expect(resolveActiveRuntimeProvider().provider.kind).toBe("embedded-wsl2");
@@ -251,6 +280,19 @@ describe("runtime-provider config, locking, RAM estimates & ExternalDockerDeskto
     }) as { runtimeKind: string; topologyProfile: string };
     expect(reverted.runtimeKind).toBe("external-docker");
     expect(resolveActiveRuntimeProvider().provider.kind).toBe("external-docker");
+
+    // FS persistence errors are caught and return null without leaking raw paths.
+    const blockingFile = path.join(dir, "not-a-dir");
+    fs.writeFileSync(blockingFile, "block");
+    hoisted.userDataDir = blockingFile;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect(setHandler?.(trustedEvent, { topologyProfile: "company-lite" })).toBeNull();
+      expect(errSpy).toHaveBeenCalled();
+    } finally {
+      errSpy.mockRestore();
+      hoisted.userDataDir = dir;
+    }
 
     hoisted.handleMap.clear();
     registerIpcHandlers({

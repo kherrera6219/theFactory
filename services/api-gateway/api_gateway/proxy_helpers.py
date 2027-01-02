@@ -454,23 +454,31 @@ async def check_rate_limit(
 
 def is_internal_object_store_url(location: str) -> bool:
     """Return True when a redirect target points at the internal object store."""
+    enabled_raw = (os.getenv("OBJECT_STORAGE_ENABLED") or "").strip().lower()
+    if enabled_raw in {"0", "false", "no", "off"}:
+        return False
+
     parsed = urlparse(location)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False
     target_host = parsed.hostname.lower()
-    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        parsed_port = parsed.port
+    except ValueError:
+        return False
+    target_port = parsed_port or (443 if parsed.scheme == "https" else 80)
 
     configured = (os.getenv("OBJECT_STORAGE_ENDPOINT") or "").strip()
     if configured:
         cfg_parsed = urlparse(configured)
         cfg_host = (cfg_parsed.hostname or "").lower()
-        cfg_port = cfg_parsed.port or (443 if cfg_parsed.scheme == "https" else 80)
+        try:
+            cfg_explicit_port = cfg_parsed.port
+        except ValueError:
+            return False
+        cfg_port = cfg_explicit_port or (443 if cfg_parsed.scheme == "https" else 80)
         if cfg_host and target_host == cfg_host and target_port == cfg_port:
             return True
-
-    enabled_raw = (os.getenv("OBJECT_STORAGE_ENABLED") or "").strip().lower()
-    if enabled_raw in {"0", "false", "no", "off"} and not configured:
-        return False
 
     return target_host == "object-store" and target_port == 9000
 

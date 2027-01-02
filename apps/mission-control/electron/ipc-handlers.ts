@@ -1,4 +1,5 @@
 import path from "path";
+import { pathToFileURL } from "url";
 import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
 
 import { classifyNavigationUrl, resolveAllowedArtifactDir } from "./security";
@@ -21,16 +22,66 @@ const ALLOWED_OPEN_DIALOG_PROPERTIES = new Set<
   "openFile" | "openDirectory" | "multiSelections"
 >(["openFile", "openDirectory", "multiSelections"]);
 
+const ALLOWED_BUNDLED_FILE_URLS = new Set<string>([
+  pathToFileURL(path.join(__dirname, "starting.html")).href,
+  pathToFileURL(path.join(__dirname, "setup-wizard.html")).href,
+]);
+
 type SenderFrameEvent = {
   senderFrame?: { url?: string } | null;
+  sender?: { mainFrame?: { url?: string } | null } | null;
 };
+
+function matchesAllowedBundledFileUrl(
+  parsed: URL,
+  allowedUrls: ReadonlySet<string>,
+): boolean {
+  if (parsed.hostname !== "" || parsed.username !== "" || parsed.password !== "") {
+    return false;
+  }
+  try {
+    const clean = new URL(parsed.href);
+    clean.search = "";
+    clean.hash = "";
+    return allowedUrls.has(clean.href);
+  } catch {
+    return false;
+  }
+}
+
+function isPreviewPathname(pathname: string): boolean {
+  const candidates = [pathname];
+  try {
+    const decoded = decodeURIComponent(pathname);
+    if (decoded !== pathname) {
+      candidates.push(decoded);
+    }
+    try {
+      const doubleDecoded = decodeURIComponent(decoded);
+      if (doubleDecoded !== decoded) {
+        candidates.push(doubleDecoded);
+      }
+    } catch {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return candidates.some((candidate) => {
+    const normalized = candidate.replace(/\\/g, "/").replace(/\/+/g, "/").toLowerCase();
+    return normalized === "/api/local/preview" || normalized.startsWith("/api/local/preview/");
+  });
+}
 
 export function isTrustedIpcSender(
   event: SenderFrameEvent | undefined,
   allowedOrigin: string | null | undefined,
-  options: { allowFileProtocol?: boolean } = {},
+  options: { allowFileProtocol?: boolean; allowedFileUrls?: ReadonlySet<string> } = {},
 ): boolean {
   if (!event || typeof event !== "object" || !event.senderFrame) {
+    return false;
+  }
+  if (event.sender?.mainFrame && event.senderFrame !== event.sender.mainFrame) {
     return false;
   }
   const rawUrl = typeof event.senderFrame.url === "string" ? event.senderFrame.url.trim() : "";
@@ -44,7 +95,13 @@ export function isTrustedIpcSender(
     return false;
   }
   if (parsed.protocol === "file:") {
-    return options.allowFileProtocol === true && parsed.hostname === "";
+    return (
+      options.allowFileProtocol === true &&
+      matchesAllowedBundledFileUrl(parsed, options.allowedFileUrls ?? ALLOWED_BUNDLED_FILE_URLS)
+    );
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return false;
   }
   const normalizedAllowed = typeof allowedOrigin === "string" ? allowedOrigin.trim() : "";
   if (!normalizedAllowed) {
@@ -59,11 +116,13 @@ export function isTrustedIpcSender(
   if (allowed.protocol !== "http:" && allowed.protocol !== "https:") {
     return false;
   }
+  if (allowed.username !== "" || allowed.password !== "") {
+    return false;
+  }
   if (parsed.origin === "null" || allowed.origin === "null") {
     return false;
   }
-  const normalizedPath = parsed.pathname.replace(/\/+/g, "/");
-  if (normalizedPath.startsWith("/api/local/preview/")) {
+  if (isPreviewPathname(parsed.pathname)) {
     return false;
   }
   if (
@@ -274,28 +333,41 @@ export function registerIpcHandlers(deps: {
       payload: { runtimeKind?: unknown; topologyProfile?: unknown } = {},
     ) => {
       if (!isTrusted(event)) return null;
-      if (payload?.runtimeKind === "embedded-wsl2" && !isEmbeddedEngineAvailable()) return null;
-      const runtimeKind =
-        payload?.runtimeKind === "embedded-wsl2"
-          ? ("embedded-wsl2" as const)
-          : payload?.runtimeKind === "external-docker"
-            ? ("external-docker" as const)
-            : undefined;
-      const topologyProfile =
-        payload?.topologyProfile === "company-lite"
-          ? ("company-lite" as const)
-          : payload?.topologyProfile === "full"
-            ? ("full" as const)
-            : undefined;
-      const saved = saveRuntimeConfig(app.getPath("userData"), {
-        ...(runtimeKind ? { runtimeKind } : {}),
-        ...(topologyProfile ? { topologyProfile } : {}),
-      });
-      return {
-        ...saved,
-        embeddedEngineAvailable: isEmbeddedEngineAvailable(),
-        ramEstimate: classifyTopologyRamEstimate(saved.topologyProfile),
-      };
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+      if (
+        payload.runtimeKind !== undefined &&
+        payload.runtimeKind !== "external-docker" &&
+        payload.runtimeKind !== "embedded-wsl2"
+      ) {
+        return null;
+      }
+      if (
+        payload.topologyProfile !== undefined &&
+        payload.topologyProfile !== "full" &&
+        payload.topologyProfile !== "company-lite"
+      ) {
+        return null;
+      }
+      if (payload.runtimeKind === "embedded-wsl2" && !isEmbeddedEngineAvailable()) return null;
+      const runtimeKind = payload.runtimeKind;
+      const topologyProfile = payload.topologyProfile;
+      try {
+        const saved = saveRuntimeConfig(app.getPath("userData"), {
+          ...(runtimeKind ? { runtimeKind } : {}),
+          ...(topologyProfile ? { topologyProfile } : {}),
+        });
+        return {
+          ...saved,
+          embeddedEngineAvailable: isEmbeddedEngineAvailable(),
+          ramEstimate: classifyTopologyRamEstimate(saved.topologyProfile),
+        };
+      } catch (err) {
+        console.error(
+          "[ipc-handlers] Failed to persist runtime configuration:",
+          err instanceof Error ? err.message : String(err),
+        );
+        return null;
+      }
     },
   );
 }

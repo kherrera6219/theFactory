@@ -116,9 +116,27 @@ def test_open_conn_prefers_explicit_connect_then_monkeypatch_then_pool(
 
     monkeypatch.setattr(storage_core, "_pool", None)
     direct_conn = _FakeConn(_FakeCursor())
-    monkeypatch.setattr(spend_reservations_db, "db_connect", lambda _s: direct_conn)
-    monkeypatch.setattr(spend_reservations_db, "_ORIG_DB_CONNECT", object())
-    assert spend_reservations_db._open_conn(object()) is direct_conn
+    connect_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class _FakePsycopg:
+        @staticmethod
+        def connect(*args: Any, **kwargs: Any) -> _FakeConn:
+            connect_calls.append((args, kwargs))
+            return direct_conn
+
+    monkeypatch.setattr(storage_core, "psycopg", _FakePsycopg)
+    fallback_settings = SimpleNamespace(
+        postgres_url="postgresql://user:pw@pgbouncer:6432/app",
+        migration_postgres_url="postgresql://user:pw@postgres:5432/app",
+    )
+    assert spend_reservations_db._open_conn(fallback_settings) is direct_conn
+    assert connect_calls == [
+        (
+            ("postgresql://user:pw@pgbouncer:6432/app",),
+            {"autocommit": True, "prepare_threshold": None, "connect_timeout": 10},
+        )
+    ]
+    assert "options" not in connect_calls[0][1]
 
 
 def test_reserve_spend_durable_commits_with_advisory_lock() -> None:
@@ -146,14 +164,41 @@ def test_reserve_spend_durable_commits_with_advisory_lock() -> None:
     assert (ok, reason) == (True, "reserved")
     assert conn.tx_started == 1
     assert conn.tx_committed == 1
-    assert "pg_advisory_xact_lock(hashtext(%s))" in cur.executed[0][0]
+    assert "pg_advisory_xact_lock(hashtextextended(%s, 0))" in cur.executed[0][0]
     assert cur.executed[0][1] == ("m1",)
     assert "state = 'ambiguous'" in cur.executed[3][0]
     assert "lease_expires_at > NOW()" in cur.executed[3][0]
     assert "ON CONFLICT (mission_id, request_id) DO NOTHING" in cur.executed[4][0]
-    assert cur.executed[4][1][3] == Decimal("0.250000")
+    assert cur.executed[4][1][3] == Decimal("0.25000000")
     assert cur.executed[4][1][4] == "pk-1"
     assert cur.executed[4][1][5] == 3
+
+
+def test_reserve_spend_durable_rounds_ceiling_and_validates_lease() -> None:
+    cur = _FakeCursor(
+        fetchone_results=[None, (Decimal("0"),), (Decimal("0"),)],
+        rowcount=1,
+    )
+    assert spend_reservations_db.reserve_spend_durable(
+        object(),
+        mission_id="m1",
+        request_id="r-ceil",
+        estimated_usd=Decimal("0.000000001"),
+        cap_usd=1.00,
+        connect=lambda _s: _FakeConn(cur),
+    ) == (True, "reserved")
+    assert cur.executed[4][1][3] == Decimal("0.00000001")
+
+    for bad_lease in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="lease_seconds"):
+            spend_reservations_db.reserve_spend_durable(
+                object(),
+                mission_id="m1",
+                request_id="r-bad-lease",
+                estimated_usd=0.01,
+                cap_usd=1.00,
+                lease_seconds=bad_lease,
+            )
 
 
 def test_reserve_spend_durable_exact_decimal_boundary() -> None:
@@ -270,7 +315,7 @@ def test_state_transitions_and_ambiguous_listing_and_reconciliation() -> None:
         actual_usd=0.1234567,
         connect=lambda _s: _FakeConn(settle_cur),
     ) is True
-    assert settle_cur.executed[0][1] == (Decimal("0.123457"), "m1", "r1")
+    assert settle_cur.executed[0][1] == (Decimal("0.12345670"), "m1", "r1")
 
     release_cur = _FakeCursor(rowcount=0)
     assert spend_reservations_db.release_spend_reservation(
@@ -314,7 +359,7 @@ def test_state_transitions_and_ambiguous_listing_and_reconciliation() -> None:
         actual_usd=0.22,
         connect=lambda _s: _FakeConn(rec_settle_cur),
     ) is True
-    assert rec_settle_cur.executed[0][1] == ("settled", Decimal("0.220000"), "m1", "r1")
+    assert rec_settle_cur.executed[0][1] == ("settled", Decimal("0.22000000"), "m1", "r1")
 
     rec_rel_cur = _FakeCursor(rowcount=1)
     assert spend_reservations_db.reconcile_ambiguous_reservation(
@@ -346,8 +391,17 @@ def test_durable_reservations_enabled_helper(monkeypatch: pytest.MonkeyPatch) ->
         SimpleNamespace(durable_spend_reservations_enabled=1)
     ) is True
     assert llm_cost_ledger._durable_reservations_enabled(
+        SimpleNamespace(durable_spend_reservations_enabled=2)
+    ) is False
+    assert llm_cost_ledger._durable_reservations_enabled(
+        SimpleNamespace(durable_spend_reservations_enabled=-1)
+    ) is False
+    assert llm_cost_ledger._durable_reservations_enabled(
         SimpleNamespace(durable_spend_reservations_enabled="yes")
     ) is True
+    assert llm_cost_ledger._durable_reservations_enabled(
+        SimpleNamespace(durable_spend_reservations_enabled="maybe")
+    ) is False
     monkeypatch.setenv("DURABLE_SPEND_RESERVATIONS_ENABLED", "true")
     assert llm_cost_ledger._durable_reservations_enabled(SimpleNamespace()) is True
     assert llm_cost_ledger._durable_reservations_enabled(
@@ -450,4 +504,134 @@ async def test_llm_cost_ledger_durable_fail_closed_and_disabled_mode(
             settings=SimpleNamespace(durable_spend_reservations_enabled=False),
         ) is False
     finally:
+        llm_cost_ledger.clear_mission_spend_policy(mission_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_amount", [float("nan"), float("inf"), float("-inf")])
+async def test_spend_reservation_rejects_non_finite_costs(bad_amount: float) -> None:
+    mission_id = "mission-non-finite"
+    llm_cost_ledger.clear_mission_spend_policy(mission_id)
+    llm_cost_ledger.register_mission_spend_policy(
+        mission_id, cap_usd=10.0, policy="pause", operator_override=False
+    )
+    settings = SimpleNamespace(durable_spend_reservations_enabled=True)
+    try:
+        assert await llm_cost_ledger.try_reserve_mission_spend(
+            settings=settings,
+            mission_id=mission_id,
+            estimated_usd=bad_amount,
+            reservation_id="r-bad",
+        ) == (False, "invalid_estimate")
+        with pytest.raises(ValueError, match="finite"):
+            await llm_cost_ledger.settle_mission_spend_reservation(
+                mission_id,
+                "r-bad",
+                actual_usd=bad_amount,
+                settings=settings,
+            )
+    finally:
+        llm_cost_ledger.clear_mission_spend_policy(mission_id)
+
+
+@pytest.mark.asyncio
+async def test_providers_and_adapters_durable_release_settle_and_ambiguous(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orchestrator.llm_delegation import adapters_base, config, providers
+
+    mission_id = "mission-provider-durable"
+    settings = SimpleNamespace(durable_spend_reservations_enabled=True)
+    llm_cost_ledger.clear_mission_spend_policy(mission_id)
+    llm_cost_ledger.register_mission_spend_policy(
+        mission_id, cap_usd=5.0, policy="pause", operator_override=False
+    )
+    monkeypatch.setenv("DURABLE_SPEND_RESERVATIONS_ENABLED", "true")
+    tok_mid = config.current_mission_id.set(mission_id)
+    tok_settings = config.current_settings.set(settings)
+    events: list[tuple[str, Any, dict[str, Any]]] = []
+
+    def fake_reserve(s: Any, **kw: Any) -> tuple[bool, str]:
+        events.append(("reserve", s, kw))
+        return True, "already_reserved"
+
+    def fake_release(s: Any, **kw: Any) -> bool:
+        events.append(("release", s, kw))
+        return True
+
+    def fake_settle(s: Any, **kw: Any) -> bool:
+        events.append(("settle", s, kw))
+        return True
+
+    def fake_ambiguous(s: Any, **kw: Any) -> bool:
+        events.append(("ambiguous", s, kw))
+        return True
+
+    monkeypatch.setattr(llm_cost_ledger, "reserve_spend_durable", fake_reserve)
+    monkeypatch.setattr(llm_cost_ledger, "release_spend_reservation", fake_release)
+    monkeypatch.setattr(llm_cost_ledger, "settle_spend_reservation", fake_settle)
+    monkeypatch.setattr(llm_cost_ledger, "mark_spend_reservation_ambiguous", fake_ambiguous)
+
+    try:
+        # 1) already_reserved must be tracked as an active reservation
+        allowed, res_mid, res_id = await providers._reserve_mission_spend_if_needed(
+            "openai", "gpt-5.5", "hello", 128, "ctx"
+        )
+        assert (allowed, res_mid) == (True, mission_id)
+        assert res_id
+
+        # 2) providers._finalize_provider_call executes DB release when no token counts
+        await providers._finalize_provider_call(
+            normalized="openai",
+            model="gpt-5.5",
+            started=0.0,
+            result=None,
+            reservation_mission_id=res_mid,
+            reservation_id=res_id,
+        )
+        assert events[-1][0] == "release"
+        assert events[-1][1] is settings
+        assert events[-1][2]["request_id"] == res_id
+
+        # 3) providers._finalize_provider_call settles when actual cost known
+        await providers._finalize_provider_call(
+            normalized="openai",
+            model="gpt-5.5",
+            started=0.0,
+            result={"__input_tokens__": 1000, "__output_tokens__": 1000},
+            reservation_mission_id=mission_id,
+            reservation_id="res-settle",
+        )
+        assert events[-1][0] == "settle"
+        assert events[-1][1] is settings
+        assert events[-1][2]["actual_usd"] == pytest.approx(0.02)
+
+        # 4) providers._finalize_provider_call marks ambiguous on timeout/reset
+        await providers._finalize_provider_call(
+            normalized="openai",
+            model="gpt-5.5",
+            started=0.0,
+            result=None,
+            reservation_mission_id=mission_id,
+            reservation_id="res-amb",
+            ambiguous_reason="ReadTimeout: timed out",
+        )
+        assert events[-1][0] == "ambiguous"
+        assert events[-1][1] is settings
+        assert "ReadTimeout" in events[-1][2]["reason"]
+
+        # 5) adapters_base._release_spend_reservation executes DB release
+        await adapters_base.ProviderAdapter._release_spend_reservation(mission_id, "res-adp")
+        assert events[-1][0] == "release"
+        assert events[-1][1] is settings
+        assert events[-1][2]["request_id"] == "res-adp"
+
+        # 6) release_mission_spend_reservation falls back to current_settings when omitted
+        await llm_cost_ledger.release_mission_spend_reservation(mission_id, "res-fallback")
+        assert events[-1][0] == "release"
+        assert events[-1][1] is settings
+        assert events[-1][2]["request_id"] == "res-fallback"
+    finally:
+        config.current_mission_id.reset(tok_mid)
+        config.current_settings.reset(tok_settings)
         llm_cost_ledger.clear_mission_spend_policy(mission_id)

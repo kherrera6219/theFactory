@@ -51,11 +51,17 @@ def validate_ollama_base_url(
     raw = str(base_url or "").strip()
     if not raw:
         raise ValueError("OLLAMA_BASE_URL must be non-empty")
+    if "\\" in raw:
+        raise ValueError("backslashes are not allowed in Ollama base URL")
     parsed = urlparse(raw)
     if parsed.scheme.lower() not in {"http", "https"}:
         raise ValueError(f"unsupported Ollama URL scheme: {parsed.scheme!r}")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("credentials are not allowed in Ollama base URL")
+    if parsed.query or parsed.fragment:
+        raise ValueError("query and fragment are not allowed in Ollama base URL")
+    if parsed.path not in {"", "/"}:
+        raise ValueError("path is not allowed in Ollama base URL")
     host = (parsed.hostname or "").strip()
     if not host:
         raise ValueError("Ollama base URL must include a hostname")

@@ -10,8 +10,12 @@ overlap rotation via ``ca-bundle.pem``.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
+import re
 import secrets
+import shutil
+import subprocess
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -44,6 +48,50 @@ MAX_LEAF_TTL_DAYS = 365
 DEFAULT_LEAF_TTL_DAYS = 180
 DEFAULT_ROTATE_THRESHOLD_DAYS = 30
 DEFAULT_CA_TTL_DAYS = 3650
+
+LOGGER = logging.getLogger(__name__)
+_SERVICE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_WINDOWS_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
+
+
+def _validate_service_name(service: str) -> str:
+    if not isinstance(service, str) or not _SERVICE_NAME_RE.fullmatch(service):
+        raise ValueError(f"invalid service name for PKI leaf: {service!r}")
+    return service
+
+
+def _service_paths(services_dir: Path, service: str) -> tuple[Path, Path]:
+    safe_name = _validate_service_name(service)
+    base = services_dir.resolve()
+    key_path = (services_dir / f"{safe_name}.key").resolve()
+    cert_path = (services_dir / f"{safe_name}.crt").resolve()
+    if not key_path.is_relative_to(base) or not cert_path.is_relative_to(base):
+        raise ValueError(f"service path escapes PKI services directory: {service!r}")
+    return key_path, cert_path
+
+
+def _validate_installation_id(installation_id: str) -> str:
+    inst_id = str(installation_id or "").strip()
+    if not inst_id:
+        raise ValueError("installation_id must be non-empty")
+    return inst_id
+
+
+def _restrict_windows_key_acl(path: Path) -> None:
+    icacls_exe = shutil.which("icacls")
+    username = os.getenv("USERNAME", "").strip()
+    if not icacls_exe or not username or not _WINDOWS_USERNAME_RE.fullmatch(username):
+        return
+    try:
+        subprocess.run(  # noqa: S603
+            [icacls_exe, str(path), "/inheritance:r", "/grant:r", f"{username}:F"],
+            shell=False,
+            check=False,
+            capture_output=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOGGER.debug("best-effort Windows ACL restriction skipped for %s: %s", path, exc)
 
 
 def _validate_leaf_ttl_days(leaf_ttl_days: int) -> int:
@@ -82,11 +130,11 @@ def _cert_pem(cert: x509.Certificate) -> bytes:
 
 
 def _write_private_key(path: Path, key: ec.EllipticCurvePrivateKey) -> None:
-    atomic_write_bytes(path, _private_key_pem(key))
-    try:
+    atomic_write_bytes(path, _private_key_pem(key), backup=False, mode=0o600)
+    if os.name == "nt":
+        _restrict_windows_key_acl(path)
+    else:
         os.chmod(path, 0o600)
-    except OSError:
-        raise
 
 
 def _load_ca(pki_path: Path) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
@@ -156,19 +204,20 @@ def _issue_service_leaf(
     now: datetime,
     leaf_ttl_days: int,
 ) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
+    safe_service = _validate_service_name(service)
     leaf_key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name(
         [
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Holy Grail Refinery"),
             x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, installation_id),
-            x509.NameAttribute(NameOID.COMMON_NAME, service),
+            x509.NameAttribute(NameOID.COMMON_NAME, safe_service),
         ]
     )
     san = x509.SubjectAlternativeName(
         [
             x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
             x509.DNSName("localhost"),
-            x509.DNSName(service),
+            x509.DNSName(safe_service),
         ]
     )
     ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
@@ -228,6 +277,22 @@ def cert_needs_rotation(
     return (cert.not_valid_after_utc - current) <= timedelta(days=max(0, int(threshold_days)))
 
 
+def _leaf_issued_by_ca(cert_pem: bytes, ca_cert: x509.Certificate) -> bool:
+    """Return True when *cert_pem* has issuer and AKI matching *ca_cert*."""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_pem)
+    except ValueError:
+        return False
+    if cert.issuer != ca_cert.subject:
+        return False
+    try:
+        ca_ski = ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+        leaf_aki = cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier).value
+    except x509.ExtensionNotFound:
+        return False
+    return leaf_aki.key_identifier == ca_ski.digest
+
+
 def _write_service_leaf(
     services_dir: Path,
     service: str,
@@ -238,6 +303,7 @@ def _write_service_leaf(
     now: datetime,
     leaf_ttl_days: int,
 ) -> None:
+    key_file, cert_file = _service_paths(services_dir, service)
     leaf_key, leaf_cert = _issue_service_leaf(
         service,
         ca_key,
@@ -246,8 +312,8 @@ def _write_service_leaf(
         now=now,
         leaf_ttl_days=leaf_ttl_days,
     )
-    _write_private_key(services_dir / f"{service}.key", leaf_key)
-    atomic_write_bytes(services_dir / f"{service}.crt", _cert_pem(leaf_cert))
+    _write_private_key(key_file, leaf_key)
+    atomic_write_bytes(cert_file, _cert_pem(leaf_cert))
 
 
 def _dedupe_ca_bundle(pem_blocks: Iterable[bytes]) -> bytes:
@@ -273,9 +339,8 @@ def bootstrap_installation_pki(
 ) -> dict[str, Any]:
     """Create or reuse a persistent installation Root CA and issue service leaf certs."""
     ttl = _validate_leaf_ttl_days(leaf_ttl_days)
-    inst_id = str(installation_id or "").strip()
-    if not inst_id:
-        raise ValueError("installation_id must be non-empty")
+    inst_id = _validate_installation_id(installation_id)
+    service_list = tuple(_validate_service_name(svc) for svc in services)
 
     current = _utc_now(now)
     root = Path(pki_dir)
@@ -288,7 +353,13 @@ def bootstrap_installation_pki(
     ca_bundle_path = root / "ca-bundle.pem"
     ca_created = False
 
-    if ca_key_path.is_file() and ca_cert_path.is_file():
+    has_key = ca_key_path.is_file()
+    has_cert = ca_cert_path.is_file()
+    if has_key != has_cert:
+        raise RuntimeError(
+            "Incomplete CA state: both ca.key and ca.crt must exist (or neither)"
+        )
+    if has_key and has_cert:
         ca_key, ca_cert = _load_ca(root)
     else:
         ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -300,21 +371,17 @@ def bootstrap_installation_pki(
     if ca_created or not ca_bundle_path.is_file():
         atomic_write_bytes(ca_bundle_path, _cert_pem(ca_cert))
 
-    service_list = tuple(services)
     issued: list[str] = []
     reused: list[str] = []
     for service in service_list:
-        key_file = services_dir / f"{service}.key"
-        cert_file = services_dir / f"{service}.crt"
-        if (
-            key_file.is_file()
-            and cert_file.is_file()
-            and not cert_needs_rotation(
-                cert_file.read_bytes(), threshold_days=rotate_threshold_days, now=current
-            )
-        ):
-            reused.append(service)
-            continue
+        key_file, cert_file = _service_paths(services_dir, service)
+        if key_file.is_file() and cert_file.is_file():
+            cert_bytes = cert_file.read_bytes()
+            if _leaf_issued_by_ca(cert_bytes, ca_cert) and not cert_needs_rotation(
+                cert_bytes, threshold_days=rotate_threshold_days, now=current
+            ):
+                reused.append(service)
+                continue
         _write_service_leaf(
             services_dir,
             service,
@@ -349,6 +416,8 @@ def rotate_expiring_leaves(
 ) -> dict[str, Any]:
     """Rotate any missing or expiring service leaf certificates using the existing CA."""
     ttl = _validate_leaf_ttl_days(leaf_ttl_days)
+    inst_id = _validate_installation_id(installation_id)
+    service_list = tuple(_validate_service_name(svc) for svc in services)
     current = _utc_now(now)
     root = Path(pki_dir)
     services_dir = root / "services"
@@ -357,24 +426,21 @@ def rotate_expiring_leaves(
 
     rotated: list[str] = []
     kept: list[str] = []
-    for service in tuple(services):
-        key_file = services_dir / f"{service}.key"
-        cert_file = services_dir / f"{service}.crt"
-        if (
-            key_file.is_file()
-            and cert_file.is_file()
-            and not cert_needs_rotation(
-                cert_file.read_bytes(), threshold_days=rotate_threshold_days, now=current
-            )
-        ):
-            kept.append(service)
-            continue
+    for service in service_list:
+        key_file, cert_file = _service_paths(services_dir, service)
+        if key_file.is_file() and cert_file.is_file():
+            cert_bytes = cert_file.read_bytes()
+            if _leaf_issued_by_ca(cert_bytes, ca_cert) and not cert_needs_rotation(
+                cert_bytes, threshold_days=rotate_threshold_days, now=current
+            ):
+                kept.append(service)
+                continue
         _write_service_leaf(
             services_dir,
             service,
             ca_key,
             ca_cert,
-            installation_id=installation_id,
+            installation_id=inst_id,
             now=current,
             leaf_ttl_days=ttl,
         )
@@ -393,9 +459,8 @@ def rotate_ca_with_overlap(
 ) -> dict[str, Any]:
     """Rotate the Root CA while retaining the previous CA in ``ca-bundle.pem`` for overlap."""
     ttl = _validate_leaf_ttl_days(leaf_ttl_days)
-    inst_id = str(installation_id or "").strip()
-    if not inst_id:
-        raise ValueError("installation_id must be non-empty")
+    inst_id = _validate_installation_id(installation_id)
+    service_list = tuple(_validate_service_name(svc) for svc in services)
 
     current = _utc_now(now)
     root = Path(pki_dir)
@@ -417,7 +482,6 @@ def rotate_ca_with_overlap(
     _write_private_key(ca_key_path, new_ca_key)
     atomic_write_bytes(ca_cert_path, new_ca_pem)
 
-    service_list = tuple(services)
     for service in service_list:
         _write_service_leaf(
             services_dir,

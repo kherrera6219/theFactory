@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Panel } from "../../../components/panel";
 import { StatusBadge, SystemMessage } from "../../../components/status";
@@ -36,44 +36,65 @@ export function RuntimeEnginePanel({
   const [canPersist, setCanPersist] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const requestGenRef = useRef(0);
 
   useEffect(() => {
+    let cancelled = false;
+    const gen = ++requestGenRef.current;
     if (isCompanyLiteSummary) {
       setTopologyProfile("company-lite");
     }
     const bridge = runtimeBridge();
     const supportsPersistence = Boolean(bridge?.setRuntimeConfig);
     setCanPersist(supportsPersistence);
+    setLoadError(null);
     if (!bridge?.getRuntimeConfig) return;
     void bridge
       .getRuntimeConfig()
       .then((cfg) => {
-        if (!cfg) return;
+        if (cancelled || gen !== requestGenRef.current || !cfg) return;
         setRuntimeKind(cfg.runtimeKind);
         setTopologyProfile(cfg.topologyProfile);
         setEmbeddedAvailable(cfg.embeddedEngineAvailable === true);
       })
-      .catch(() => {});
-  }, [isCompanyLiteSummary]);
+      .catch((err) => {
+        if (cancelled || gen !== requestGenRef.current) return;
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : ui("Failed to load runtime configuration from the desktop shell."),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCompanyLiteSummary, ui]);
 
   async function updateSelection(next: DesktopRuntimeConfigUpdate) {
     const bridge = runtimeBridge();
     if (!bridge?.setRuntimeConfig) {
       return;
     }
+    const gen = ++requestGenRef.current;
     const effEngine = next.runtimeKind ?? runtimeKind;
     const effProfile = next.topologyProfile ?? topologyProfile;
     setSaving(true);
     setSavedNotice(null);
     setSaveError(null);
+    setLoadError(null);
     try {
       const updated = await bridge.setRuntimeConfig(next);
+      if (gen !== requestGenRef.current) return;
       if (!updated) {
         setSaveError(ui("Runtime preference was not saved by the desktop shell."));
         return;
       }
       setRuntimeKind(updated.runtimeKind);
       setTopologyProfile(updated.topologyProfile);
+      if (typeof updated.embeddedEngineAvailable === "boolean") {
+        setEmbeddedAvailable(updated.embeddedEngineAvailable);
+      }
       setSavedNotice(
         tn("runtime.savedNotice", {
           engine: updated.runtimeKind ?? effEngine,
@@ -81,11 +102,14 @@ export function RuntimeEnginePanel({
         }),
       );
     } catch (err) {
+      if (gen !== requestGenRef.current) return;
       setSaveError(
         err instanceof Error ? err.message : ui("Failed to save runtime configuration."),
       );
     } finally {
-      setSaving(false);
+      if (gen === requestGenRef.current) {
+        setSaving(false);
+      }
     }
   }
 
@@ -183,6 +207,12 @@ export function RuntimeEnginePanel({
       )}
 
       <p className="help-text mt-3">{tn("runtime.cliHint")}</p>
+
+      {loadError && (
+        <SystemMessage tone="critical" title={ui("Runtime configuration unavailable")}>
+          {loadError}
+        </SystemMessage>
+      )}
 
       {saveError && (
         <SystemMessage tone="critical" title={ui("Runtime configuration not saved")}>

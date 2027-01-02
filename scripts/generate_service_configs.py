@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shlex
 import sys
 import tempfile
@@ -21,6 +22,26 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_MANIFEST_PATH = Path("contracts/runtime/v1/service-manifest.company-lite.json")
+_SERVICE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}\Z")
+
+
+def _validate_service_name(name: str) -> str:
+    if "\r" in name or "\n" in name or not _SERVICE_NAME_RE.fullmatch(name):
+        raise ValueError(f"invalid service name: {name!r}")
+    return name
+
+
+def _validate_no_newlines(value: str, field_name: str) -> str:
+    if "\r" in value or "\n" in value or "\x00" in value:
+        raise ValueError(f"{field_name} must not contain control newlines or NUL bytes")
+    return value
+
+
+def _validate_scalar(value: Any, field_name: str, *, forbid_single_quote: bool = False) -> str:
+    text = _validate_no_newlines(str(value), field_name)
+    if forbid_single_quote and "'" in text:
+        raise ValueError(f"{field_name} must not contain single quotes")
+    return text
 
 DEFAULT_MANIFEST: dict[str, Any] = {
     "profile": "company-lite",
@@ -90,11 +111,16 @@ def _render_redis_conf(manifest: dict[str, Any]) -> str:
     cfg = dict(DEFAULT_MANIFEST["redis"])
     if isinstance(manifest.get("redis"), dict):
         cfg.update(manifest["redis"])
+    bind = _validate_scalar(cfg["bind"], "redis.bind", forbid_single_quote=True)
+    maxmemory = _validate_scalar(cfg["maxmemory"], "redis.maxmemory", forbid_single_quote=True)
+    maxmemory_policy = _validate_scalar(
+        cfg["maxmemory_policy"], "redis.maxmemory_policy", forbid_single_quote=True
+    )
     lines = [
         "# Generated deterministically by scripts/generate_service_configs.py",
-        f"bind {cfg['bind']}",
-        f"maxmemory {cfg['maxmemory']}",
-        f"maxmemory-policy {cfg['maxmemory_policy']}",
+        f"bind {bind}",
+        f"maxmemory {maxmemory}",
+        f"maxmemory-policy {maxmemory_policy}",
         f"port {int(cfg['port'])}",
         "protected-mode yes",
         "save \"\"",
@@ -106,13 +132,22 @@ def _render_postgres_conf(manifest: dict[str, Any]) -> str:
     cfg = dict(DEFAULT_MANIFEST["postgres"])
     if isinstance(manifest.get("postgres"), dict):
         cfg.update(manifest["postgres"])
+    listen = _validate_scalar(
+        cfg["listen_addresses"], "postgres.listen_addresses", forbid_single_quote=True
+    )
+    shared_buffers = _validate_scalar(
+        cfg["shared_buffers"], "postgres.shared_buffers", forbid_single_quote=True
+    )
+    work_mem = _validate_scalar(
+        cfg["work_mem"], "postgres.work_mem", forbid_single_quote=True
+    )
     lines = [
         "# Generated deterministically by scripts/generate_service_configs.py",
-        f"listen_addresses = '{cfg['listen_addresses']}'",
+        f"listen_addresses = '{listen}'",
         f"max_connections = {int(cfg['max_connections'])}",
         f"port = {int(cfg['port'])}",
-        f"shared_buffers = '{cfg['shared_buffers']}'",
-        f"work_mem = '{cfg['work_mem']}'",
+        f"shared_buffers = '{shared_buffers}'",
+        f"work_mem = '{work_mem}'",
     ]
     return "\n".join(lines) + "\n"
 
@@ -120,13 +155,15 @@ def _render_postgres_conf(manifest: dict[str, Any]) -> str:
 def _format_service_command(item: dict[str, Any], name: str) -> str:
     explicit_cmd = str(item.get("command") or "").strip()
     if explicit_cmd:
-        return explicit_cmd
+        return _validate_no_newlines(explicit_cmd, f"service[{name}].command")
     executable = str(item.get("executable") or "").strip()
     if executable:
+        _validate_no_newlines(executable, f"service[{name}].executable")
         raw_args = item.get("args")
         parts = [executable]
         if isinstance(raw_args, list):
-            parts.extend(str(arg) for arg in raw_args)
+            for arg in raw_args:
+                parts.append(_validate_no_newlines(str(arg), f"service[{name}].args"))
         return " ".join(shlex.quote(part) for part in parts)
     return f"exec {name}"
 
@@ -137,34 +174,40 @@ def _service_entries(manifest: dict[str, Any]) -> list[dict[str, str]]:
         raw = DEFAULT_MANIFEST["services"]
     entries: list[dict[str, str]] = []
     for item in raw:
-        if isinstance(item, str) and item.strip():
-            name = item.strip()
+        if isinstance(item, str):
+            name = _validate_service_name(item)
             entries.append({"name": name, "command": f"exec {name}"})
-        elif isinstance(item, dict) and str(item.get("name") or "").strip():
-            name = str(item["name"]).strip()
+        elif isinstance(item, dict):
+            raw_name = item.get("name")
+            if not isinstance(raw_name, str):
+                raise ValueError(f"invalid service name: {raw_name!r}")
+            name = _validate_service_name(raw_name)
             entries.append({"name": name, "command": _format_service_command(item, name)})
     entries.sort(key=lambda entry: entry["name"])
     return entries
 
 
 def _render_s6_run(name: str, command: str) -> str:
+    safe_name = _validate_service_name(name)
+    safe_cmd = _validate_no_newlines(command, f"service[{safe_name}].command")
     return "\n".join(
         [
             "#!/bin/sh",
-            f"# s6-rc run script for {name}",
+            f"# s6-rc run script for {safe_name}",
             "set -eu",
-            f"exec {command}" if not command.startswith("exec ") else command,
+            f"exec {safe_cmd}" if not safe_cmd.startswith("exec ") else safe_cmd,
         ]
     ) + "\n"
 
 
 def _render_s6_finish(name: str) -> str:
+    safe_name = _validate_service_name(name)
     return "\n".join(
         [
             "#!/bin/sh",
-            f"# s6-rc finish script for {name}",
+            f"# s6-rc finish script for {safe_name}",
             "exit_code=\"${1:-0}\"",
-            "printf '%s exited with code %s\\n' \"" + name + "\" \"$exit_code\" >&2",
+            f"printf '%s exited with code %s\\n' {shlex.quote(safe_name)} \"$exit_code\" >&2",
             "exit 0",
         ]
     ) + "\n"
@@ -195,12 +238,19 @@ def generate_configs(
     _write_lf(out / "postgresql.auto.conf", _render_postgres_conf(resolved_manifest))
     written.append("postgresql.auto.conf")
 
+    out_resolved = out.resolve()
     for entry in _service_entries(resolved_manifest):
-        name = entry["name"]
+        name = _validate_service_name(entry["name"])
         run_rel = f"s6-rc/{name}/run"
         finish_rel = f"s6-rc/{name}/finish"
-        _write_lf(out / run_rel, _render_s6_run(name, entry["command"]))
-        _write_lf(out / finish_rel, _render_s6_finish(name))
+        run_path = (out / run_rel).resolve()
+        finish_path = (out / finish_rel).resolve()
+        if not run_path.is_relative_to(out_resolved) or not finish_path.is_relative_to(
+            out_resolved
+        ):
+            raise ValueError(f"service output path escapes output_dir: {name!r}")
+        _write_lf(run_path, _render_s6_run(name, entry["command"]))
+        _write_lf(finish_path, _render_s6_finish(name))
         written.extend([run_rel, finish_rel])
 
     manifest_path = out / "MANIFEST.sha256"

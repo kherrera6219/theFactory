@@ -291,7 +291,7 @@
         "backoff_ms": 1000
       },
       "shutdown_phase": 1,
-      "shutdown_deadline_ms": 900,
+      "shutdown_deadline_ms": 500,
       "loopback_only": true,
       "enabled": true,
       "migration_owner": false,
@@ -363,7 +363,7 @@
         "backoff_ms": 1000
       },
       "shutdown_phase": 1,
-      "shutdown_deadline_ms": 900,
+      "shutdown_deadline_ms": 400,
       "loopback_only": true,
       "enabled": true,
       "migration_owner": false,

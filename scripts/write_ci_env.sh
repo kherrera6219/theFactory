@@ -66,7 +66,25 @@ sed -E \
 # Pre-create bind-mounted sandbox workspace directories so Docker does not
 # auto-create them as root:root 0755, which breaks the non-root orchestrator
 # container (UID 10001) on fresh Linux CI runners.
+for sandbox_dir in .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache; do
+  if [ -L "$sandbox_dir" ]; then
+    echo "write_ci_env: refusing symlinked sandbox directory: $sandbox_dir" >&2
+    exit 1
+  fi
+done
 mkdir -p .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
-chmod 0777 .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
+for sandbox_dir in .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache; do
+  if [ -L "$sandbox_dir" ]; then
+    echo "write_ci_env: refusing symlinked sandbox directory: $sandbox_dir" >&2
+    exit 1
+  fi
+done
+if chown 10001:10001 .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache 2>/dev/null; then
+  chmod 0750 .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
+else
+  # Non-root hosts cannot chown to UID 10001; use sticky bit so UID 10001 can
+  # write without leaving world-deletable directories.
+  chmod 1777 .sandbox-workspace .sandbox-workspace/workspaces .sandbox-workspace/dep-cache
+fi
 
 echo "write_ci_env: wrote $out"

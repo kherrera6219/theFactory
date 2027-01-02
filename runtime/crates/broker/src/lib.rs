@@ -70,39 +70,25 @@ pub const fn restricted_service_sid_type() -> u32 {
     SERVICE_SID_TYPE_RESTRICTED
 }
 
-/// Validates that `candidate` is strictly located under
-/// `<program_files>\theFactory\templates\<installation_id>\...` with no
-/// traversal, UNC, POSIX paths, or shell metacharacters.
-///
-/// # Errors
-///
-/// Returns [`BrokerError`] if `installation_id` or `candidate` fails validation.
-pub fn validate_template_path_with_root(
-    program_files_root: &str,
-    installation_id: &str,
-    candidate: &str,
-) -> Result<PathBuf, BrokerError> {
-    if !is_valid_installation_id(installation_id) {
-        return Err(BrokerError::InvalidInstallationId(
-            installation_id.to_owned(),
-        ));
-    }
+fn reject_unsafe_template_candidate(candidate: &str) -> Result<(), BrokerError> {
     if candidate.is_empty() {
         return Err(BrokerError::InvalidPath {
             path: candidate.to_owned(),
             reason: "empty path",
         });
     }
-    if candidate.contains('\0') {
+    if candidate.contains('\0') || candidate.chars().any(char::is_control) {
         return Err(BrokerError::InvalidPath {
             path: candidate.to_owned(),
-            reason: "null byte",
+            reason: "control character or null byte rejected",
         });
     }
-    if candidate
-        .chars()
-        .any(|c| matches!(c, ';' | '&' | '|' | '$' | '`' | '<' | '>'))
-    {
+    if candidate.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '&' | '|' | '$' | '`' | '<' | '>' | '^' | '%' | '!' | '"'
+        )
+    }) {
         return Err(BrokerError::InvalidPath {
             path: candidate.to_owned(),
             reason: "shell metacharacter rejected",
@@ -120,12 +106,53 @@ pub fn validate_template_path_with_root(
             reason: "POSIX path rejected",
         });
     }
-    if candidate.split(['\\', '/']).any(|seg| seg == "..") {
+    let bytes = candidate.as_bytes();
+    let has_drive = bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && bytes.get(2).is_some_and(|c| *c == b'\\' || *c == b'/');
+    if !has_drive {
         return Err(BrokerError::InvalidPath {
             path: candidate.to_owned(),
-            reason: "path traversal rejected",
+            reason: "drive-absolute Windows path required",
         });
     }
+    if candidate.get(2..).is_some_and(|rest| rest.contains(':')) {
+        return Err(BrokerError::InvalidPath {
+            path: candidate.to_owned(),
+            reason: "NTFS alternate data stream rejected",
+        });
+    }
+    if candidate
+        .split(['\\', '/'])
+        .filter(|seg| !seg.is_empty())
+        .any(|seg| seg == ".." || seg.ends_with('.') || seg.ends_with(' '))
+    {
+        return Err(BrokerError::InvalidPath {
+            path: candidate.to_owned(),
+            reason: "path traversal or trailing dot/space rejected",
+        });
+    }
+    Ok(())
+}
+
+/// Validates that `candidate` is strictly located under
+/// `<program_files>\theFactory\templates\<installation_id>\...` with no
+/// traversal, UNC, POSIX paths, ADS, or shell metacharacters.
+///
+/// # Errors
+///
+/// Returns [`BrokerError`] if `installation_id` or `candidate` fails validation.
+pub fn validate_template_path_with_root(
+    program_files_root: &str,
+    installation_id: &str,
+    candidate: &str,
+) -> Result<PathBuf, BrokerError> {
+    if !is_valid_installation_id(installation_id) {
+        return Err(BrokerError::InvalidInstallationId(
+            installation_id.to_owned(),
+        ));
+    }
+    reject_unsafe_template_candidate(candidate)?;
 
     let root = program_files_root.trim_end_matches(['\\', '/']);
     let expected_prefix = format!(r"{root}\theFactory\templates\{installation_id}\");
@@ -144,6 +171,19 @@ pub fn validate_template_path_with_root(
             path: candidate.to_owned(),
             reason: "path escapes approved templates root",
         });
+    }
+
+    // Resolve symlinks/junctions when both paths exist on disk.
+    if let (Ok(canon_root), Ok(canon_cand)) = (
+        std::fs::canonicalize(&expected_prefix),
+        std::fs::canonicalize(&normalized_candidate),
+    ) {
+        if !canon_cand.starts_with(&canon_root) {
+            return Err(BrokerError::InvalidPath {
+                path: candidate.to_owned(),
+                reason: "canonical path escapes approved templates root",
+            });
+        }
     }
 
     Ok(Path::new(&normalized_candidate).to_path_buf())
@@ -300,6 +340,15 @@ mod tests {
             r"C:\Program Files\theFactory\templates\inst-alpha\`id`.vhdx",
             r"C:\Program Files\theFactory\templates\inst-alpha\a<b.vhdx",
             r"C:\Program Files\theFactory\templates\inst-alpha\a>b.vhdx",
+            r"C:\Program Files\theFactory\templates\inst-alpha\a^b.vhdx",
+            r"C:\Program Files\theFactory\templates\inst-alpha\%PATH%.vhdx",
+            r"C:\Program Files\theFactory\templates\inst-alpha\a!b.vhdx",
+            "C:\\Program Files\\theFactory\\templates\\inst-alpha\\a\"b.vhdx",
+            "C:\\Program Files\\theFactory\\templates\\inst-alpha\\a\nb.vhdx",
+            "C:\\Program Files\\theFactory\\templates\\inst-alpha\\a\tb.vhdx",
+            r"C:\Program Files\theFactory\templates\inst-alpha\debian.vhdx:ads",
+            r"C:\Program Files\theFactory\templates\inst-alpha\debian.vhdx.",
+            r"C:\Program Files\theFactory\templates\inst-alpha\debian.vhdx ",
             r"C:\Windows\System32\cmd.exe",
             r"C:\Program Files\theFactory\templates\inst-beta\debian.vhdx",
         ] {
@@ -308,6 +357,15 @@ mod tests {
                 "expected rejection for `{bad_path}`"
             );
         }
+
+        assert!(matches!(
+            validate_template_path_with_root(
+                root,
+                "inst-alpha.",
+                r"C:\Program Files\theFactory\templates\inst-alpha.\a.vhdx"
+            ),
+            Err(BrokerError::InvalidInstallationId(_))
+        ));
 
         assert!(matches!(
             validate_template_path_with_root(

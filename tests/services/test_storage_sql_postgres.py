@@ -281,7 +281,7 @@ def test_v022_schema_and_indexes_present(database_url: str, run_sql: Any) -> Non
         "idx_llm_spend_reservations_state_lease",
     }.issubset(indexes)
     applied = run_sql("SELECT version FROM schema_migrations ORDER BY version")
-    assert applied[-1][0] == "022"
+    assert "022" in {row[0] for row in applied}
 
 
 def test_v022_twenty_concurrent_reservations_across_two_processes(

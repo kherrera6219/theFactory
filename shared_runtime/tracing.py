@@ -302,14 +302,17 @@ def record_forced_failure_span(
         with tracer.start_as_current_span(name, attributes=merged_attrs) as span:
             span.set_status(Status(StatusCode.ERROR, normalized_reason))
             ctx = span.get_span_context()
-            if ctx is not None and getattr(ctx, "is_valid", False):
+            is_valid = bool(ctx is not None and getattr(ctx, "is_valid", False))
+            is_recording_fn = getattr(span, "is_recording", None)
+            is_recording = bool(is_recording_fn()) if callable(is_recording_fn) else False
+            if is_valid:
                 trace_id = getattr(ctx, "trace_id", 0)
                 span_id = getattr(ctx, "span_id", 0)
                 if isinstance(trace_id, int) and trace_id:
                     result["trace_id"] = f"{trace_id:032x}"
                 if isinstance(span_id, int) and span_id:
                     result["span_id"] = f"{span_id:016x}"
-            result["recorded"] = True
+            result["recorded"] = is_valid and is_recording
     except Exception as exc:
         LOGGER.debug("forced failure span skipped for %s: %s", name, exc)
     return result

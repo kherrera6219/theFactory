@@ -79,6 +79,10 @@ pub enum PkiPolicyError {
     MissingRequiredEku,
     #[error("leaf TTL ({0} days) must be within {MIN_LEAF_TTL_DAYS}..={MAX_LEAF_TTL_DAYS} days")]
     InvalidLeafTtl(u32),
+    #[error("days_remaining ({remaining}) exceeds total_ttl_days ({total_ttl})")]
+    RemainingExceedsTtl { remaining: u32, total_ttl: u32 },
+    #[error("unexpected EKU on leaf certificate; only serverAuth and clientAuth are permitted")]
+    UnexpectedEku,
 }
 
 /// Evaluates a leaf certificate against the `GAP-21` PKI policy and returns the
@@ -118,9 +122,23 @@ pub fn evaluate_pki_policy(input: &CertPolicyInput) -> Result<PkiEvaluation, Pki
     if !(has_server_auth && has_client_auth) {
         return Err(PkiPolicyError::MissingRequiredEku);
     }
+    if input.extended_key_usages.iter().any(|eku| {
+        !matches!(
+            eku,
+            ExtendedKeyUsage::ServerAuth | ExtendedKeyUsage::ClientAuth
+        )
+    }) {
+        return Err(PkiPolicyError::UnexpectedEku);
+    }
 
     if !(MIN_LEAF_TTL_DAYS..=MAX_LEAF_TTL_DAYS).contains(&input.total_ttl_days) {
         return Err(PkiPolicyError::InvalidLeafTtl(input.total_ttl_days));
+    }
+    if input.days_remaining > input.total_ttl_days {
+        return Err(PkiPolicyError::RemainingExceedsTtl {
+            remaining: input.days_remaining,
+            total_ttl: input.total_ttl_days,
+        });
     }
 
     let (rotation_state, dual_ca_overlap_active) = if input.days_remaining == 0 {
@@ -239,6 +257,25 @@ mod tests {
         assert_eq!(
             evaluate_pki_policy(&long_ttl),
             Err(PkiPolicyError::InvalidLeafTtl(400))
+        );
+
+        let mut remaining_gt_ttl = valid_input(200);
+        remaining_gt_ttl.total_ttl_days = 180;
+        assert_eq!(
+            evaluate_pki_policy(&remaining_gt_ttl),
+            Err(PkiPolicyError::RemainingExceedsTtl {
+                remaining: 200,
+                total_ttl: 180,
+            })
+        );
+
+        let mut extra_eku = valid_input(90);
+        extra_eku
+            .extended_key_usages
+            .push(ExtendedKeyUsage::CodeSigning);
+        assert_eq!(
+            evaluate_pki_policy(&extra_eku),
+            Err(PkiPolicyError::UnexpectedEku)
         );
     }
 }

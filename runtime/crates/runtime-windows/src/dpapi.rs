@@ -89,7 +89,13 @@ pub fn protect_current_user_with_entropy(
         return Err(DpapiError::InvalidOutput);
     }
 
-    let out_len = usize::try_from(data_out.cbData).map_err(|_| DpapiError::InputTooLarge)?;
+    let Ok(out_len) = usize::try_from(data_out.cbData) else {
+        // SAFETY: Free DPAPI-allocated buffer before returning error.
+        unsafe {
+            LocalFree(data_out.pbData.cast());
+        }
+        return Err(DpapiError::InputTooLarge);
+    };
     // SAFETY: `CryptProtectData` succeeded and returned a `LocalAlloc`-allocated
     // buffer of `data_out.cbData` readable bytes.
     let bytes = unsafe { std::slice::from_raw_parts(data_out.pbData, out_len) }.to_vec();
@@ -163,7 +169,13 @@ pub fn unprotect_current_user_with_entropy(
         return Err(DpapiError::InvalidOutput);
     }
 
-    let out_len = usize::try_from(data_out.cbData).map_err(|_| DpapiError::InputTooLarge)?;
+    let Ok(out_len) = usize::try_from(data_out.cbData) else {
+        // SAFETY: Free DPAPI-allocated buffer before returning error.
+        unsafe {
+            LocalFree(data_out.pbData.cast());
+        }
+        return Err(DpapiError::InputTooLarge);
+    };
     // SAFETY: `CryptUnprotectData` succeeded and returned a writable
     // `LocalAlloc`-allocated buffer of `data_out.cbData` bytes.
     let out_slice = unsafe { std::slice::from_raw_parts_mut(data_out.pbData, out_len) };

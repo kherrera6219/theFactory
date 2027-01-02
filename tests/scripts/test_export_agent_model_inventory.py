@@ -96,7 +96,9 @@ def test_export_script_standalone_without_pythonpath(tmp_path: Path) -> None:
     assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
     assert output_file.is_file()
 
-    raw = output_file.read_text(encoding="utf-8")
+    raw_bytes = output_file.read_bytes()
+    assert b"\r\n" not in raw_bytes
+    raw = raw_bytes.decode("utf-8")
     payload = json.loads(raw)
     assert isinstance(payload, dict)
 

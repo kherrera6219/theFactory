@@ -92,18 +92,32 @@ fn is_valid_factory_branch(branch: &str) -> bool {
     if suffix.is_empty()
         || suffix.starts_with('/')
         || suffix.ends_with('/')
-        || std::path::Path::new(suffix)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
         || branch.contains("..")
         || branch.contains("//")
         || branch.contains("@{")
     {
         return false;
     }
+    for seg in suffix.split('/') {
+        if seg.is_empty()
+            || seg.starts_with('.')
+            || seg.ends_with('.')
+            || std::path::Path::new(seg)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
+        {
+            return false;
+        }
+    }
     branch
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+}
+
+fn has_unsafe_windows_segment(raw: &str) -> bool {
+    raw.split(['/', '\\'])
+        .filter(|seg| !seg.is_empty())
+        .any(|seg| seg.ends_with('.') || seg.ends_with(' '))
 }
 
 /// Validates a Git bare-hub bundle synchronization request (`GAP-22`).
@@ -160,11 +174,15 @@ pub fn validate_snapshot_export(req: &SnapshotExportRequest) -> Result<(), Bridg
         || export.starts_with("\\\\")
         || export.starts_with("//")
         || export.starts_with('/')
+        || has_unsafe_windows_segment(export)
     {
         return Err(BridgeError::InvalidPath(export.clone()));
     }
 
     if is_windows_drive_absolute(export) {
+        if export.get(2..).is_some_and(|rest| rest.contains(':')) {
+            return Err(BridgeError::InvalidPath(export.clone()));
+        }
         let root_norm = normalize_windows_sep_lower(&req.staging_root);
         let export_norm = normalize_windows_sep_lower(export);
         let inside = export_norm == root_norm
@@ -176,6 +194,17 @@ pub fn validate_snapshot_export(req: &SnapshotExportRequest) -> Result<(), Bridg
                 path: export.clone(),
                 root: req.staging_root.clone(),
             });
+        }
+        if let (Ok(canon_root), Ok(canon_export)) = (
+            std::fs::canonicalize(&req.staging_root),
+            std::fs::canonicalize(export),
+        ) {
+            if !canon_export.starts_with(&canon_root) {
+                return Err(BridgeError::OutsideStagingRoot {
+                    path: export.clone(),
+                    root: req.staging_root.clone(),
+                });
+            }
         }
     } else if export.contains(':') || export.starts_with('\\') {
         return Err(BridgeError::InvalidPath(export.clone()));
@@ -248,7 +277,15 @@ mod tests {
         };
         assert!(validate_git_bundle_sync(&ok).is_ok());
 
-        for bad_branch in ["main", "factory/", "factory/../main", "factory/a.lock"] {
+        for bad_branch in [
+            "main",
+            "factory/",
+            "factory/../main",
+            "factory/a.lock",
+            "factory/a.lock/foo",
+            "factory/.hidden",
+            "factory/foo.",
+        ] {
             let mut r = ok.clone();
             r.branch = bad_branch.to_owned();
             assert!(matches!(
@@ -302,6 +339,9 @@ mod tests {
             "/var/tmp/out.tar",
             r"\\server\share\out.tar",
             r"C:\theFactory\staging\..\secrets",
+            r"C:\theFactory\staging\out.tar:ads",
+            r"C:\theFactory\staging\out.tar.",
+            r"C:\theFactory\staging\out.tar ",
         ] {
             let r = SnapshotExportRequest {
                 staging_root: r"C:\theFactory\staging".to_owned(),

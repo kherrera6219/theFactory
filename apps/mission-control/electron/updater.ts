@@ -11,6 +11,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { app, ipcMain } from "electron";
 import { IPC_CHANNELS, type ReleaseCheckResult } from "../app/lib/electron-bridge";
+import { classifyNavigationUrl } from "./security";
 
 export const GITHUB_LATEST_RELEASE_API_URL =
   "https://api.github.com/repos/kherrera6219/theFactory/releases/latest";
@@ -320,9 +321,63 @@ export async function verifyReleaseSha256(
   return { valid, actualSha256, expectedSha256: normalizedExpected };
 }
 
-export function setupUpdater(): void {
-  ipcMain.handle(IPC_CHANNELS.UPDATER_GET_VERSION, () => app.getVersion());
-  ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK_RELEASE, () =>
-    checkLatestRelease(app.getVersion()),
-  );
+type UpdaterSenderEvent = {
+  senderFrame?: { url?: string } | null;
+  sender?: { mainFrame?: { url?: string } | null } | null;
+};
+
+function isUpdaterSenderTrusted(
+  event: UpdaterSenderEvent | undefined,
+  allowedOrigin: string | null | undefined,
+): boolean {
+  if (!event || typeof event !== "object" || !event.senderFrame) return false;
+  if (event.sender?.mainFrame && event.senderFrame !== event.sender.mainFrame) return false;
+  const rawUrl = typeof event.senderFrame.url === "string" ? event.senderFrame.url.trim() : "";
+  const normalizedAllowed = typeof allowedOrigin === "string" ? allowedOrigin.trim() : "";
+  if (!rawUrl || !normalizedAllowed) return false;
+  let parsed: URL;
+  let allowed: URL;
+  try {
+    parsed = new URL(rawUrl);
+    allowed = new URL(normalizedAllowed);
+  } catch {
+    return false;
+  }
+  if (allowed.protocol !== "http:" && allowed.protocol !== "https:") return false;
+  if (parsed.username !== "" || parsed.password !== "") return false;
+  if (allowed.username !== "" || allowed.password !== "") return false;
+  if (parsed.origin === "null" || allowed.origin === "null") return false;
+  if (
+    parsed.protocol !== allowed.protocol ||
+    parsed.hostname !== allowed.hostname ||
+    parsed.port !== allowed.port
+  ) {
+    return false;
+  }
+  try {
+    const decoded = decodeURIComponent(parsed.pathname)
+      .replace(/\\/g, "/")
+      .replace(/\/+/g, "/")
+      .toLowerCase();
+    if (decoded === "/api/local/preview" || decoded.startsWith("/api/local/preview/")) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return classifyNavigationUrl(rawUrl, normalizedAllowed) === "allow-internal";
+}
+
+export function setupUpdater(getAllowedOrigin?: () => string | null): void {
+  const isTrusted = (event: UpdaterSenderEvent | undefined): boolean =>
+    !getAllowedOrigin || isUpdaterSenderTrusted(event, getAllowedOrigin());
+
+  ipcMain.handle(IPC_CHANNELS.UPDATER_GET_VERSION, (event) => {
+    if (!isTrusted(event)) return null;
+    return app.getVersion();
+  });
+  ipcMain.handle(IPC_CHANNELS.UPDATER_CHECK_RELEASE, (event) => {
+    if (!isTrusted(event)) return null;
+    return checkLatestRelease(app.getVersion());
+  });
 }

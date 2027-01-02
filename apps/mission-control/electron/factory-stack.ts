@@ -449,12 +449,23 @@ export function embeddedServerEnv(
     VAULT_DATA_PATH: vaultDataPath,
   };
   // Same host folder the orchestrator delivers into (see configureBackend).
-  if (backend.MISSION_OUTPUT_HOST_ROOT) env.MISSION_OUTPUT_ROOT = backend.MISSION_OUTPUT_HOST_ROOT;
-  if (
-    backend.SANDBOX_WORKSPACE_HOST_ROOT &&
-    !isPosixPathOnWindows(backend.SANDBOX_WORKSPACE_HOST_ROOT, platform)
-  ) {
-    env.SANDBOX_WORKSPACE_HOST_ROOT = backend.SANDBOX_WORKSPACE_HOST_ROOT;
+  if (backend.MISSION_OUTPUT_HOST_ROOT) {
+    if (isPosixPathOnWindows(backend.MISSION_OUTPUT_HOST_ROOT, platform)) {
+      console.warn(
+        "[factory-stack] Dropping POSIX MISSION_OUTPUT_HOST_ROOT on Windows so embedded Mission Control does not resolve it as a Windows drive path.",
+      );
+    } else {
+      env.MISSION_OUTPUT_ROOT = backend.MISSION_OUTPUT_HOST_ROOT;
+    }
+  }
+  if (backend.SANDBOX_WORKSPACE_HOST_ROOT) {
+    if (isPosixPathOnWindows(backend.SANDBOX_WORKSPACE_HOST_ROOT, platform)) {
+      console.warn(
+        "[factory-stack] Dropping POSIX SANDBOX_WORKSPACE_HOST_ROOT on Windows so embedded Mission Control does not use a WSL2 container path.",
+      );
+    } else {
+      env.SANDBOX_WORKSPACE_HOST_ROOT = backend.SANDBOX_WORKSPACE_HOST_ROOT;
+    }
   }
   for (const key of EMBEDDED_SERVER_SECRETS) {
     if (backend[key]) env[key] = backend[key];

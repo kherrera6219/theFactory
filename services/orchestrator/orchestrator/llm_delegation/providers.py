@@ -232,6 +232,96 @@ def _pkg() -> Any:
     return pkg
 
 
+_AMBIGUOUS_ERROR_NAMES = frozenset({
+    "TimeoutError",
+    "ReadTimeout",
+    "WriteTimeout",
+    "TimeoutException",
+    "RemoteProtocolError",
+    "ConnectionResetError",
+    "BrokenPipeError",
+})
+
+
+def _is_ambiguous_provider_error(exc: BaseException) -> bool:
+    """Return True when a transport failure may have reached the provider mid-flight."""
+    if isinstance(exc, (TimeoutError, ConnectionResetError, BrokenPipeError)):
+        return True
+    return type(exc).__name__ in _AMBIGUOUS_ERROR_NAMES
+
+
+def _compute_actual_call_cost_usd(
+    provider: str, model: str, result: dict[str, Any] | None
+) -> float | None:
+    """Return known actual USD cost for a completed provider response, else ``None``."""
+    if not isinstance(result, dict):
+        return None
+    if "__input_tokens__" not in result and "__output_tokens__" not in result:
+        return None
+    from ..llm_cost_ledger import estimate_cost_with_cache_breakdown  # noqa: PLC0415
+
+    breakdown = estimate_cost_with_cache_breakdown(
+        provider,
+        model,
+        int(result.get("__input_tokens__", 0) or 0),
+        int(result.get("__output_tokens__", 0) or 0),
+        thinking_tokens=int(result.get("__thinking_tokens__", 0) or 0),
+        cached_input_tokens=int(result.get("__cached_input_tokens__", 0) or 0),
+        cache_write_tokens=int(result.get("__cache_write_tokens__", 0) or 0),
+    )
+    if breakdown.get("pricing_known") and breakdown.get("cost_usd") is not None:
+        return float(breakdown["cost_usd"])
+    return None
+
+
+async def _settle_spend_reservation(
+    *,
+    normalized: str,
+    model: str,
+    result: dict[str, Any] | None,
+    reservation_mission_id: str,
+    reservation_id: str,
+    ambiguous_reason: str = "",
+) -> None:
+    if not (reservation_mission_id and reservation_id):
+        return
+    active_settings = current_settings.get()
+    from ..llm_cost_ledger import (  # noqa: PLC0415
+        mark_mission_spend_ambiguous,
+        release_mission_spend_reservation,
+        settle_mission_spend_reservation,
+    )
+
+    if ambiguous_reason:
+        marked = await mark_mission_spend_ambiguous(
+            reservation_mission_id,
+            reservation_id,
+            reason=ambiguous_reason,
+            settings=active_settings,
+        )
+        if not marked:
+            await release_mission_spend_reservation(
+                reservation_mission_id,
+                reservation_id,
+                settings=active_settings,
+            )
+        return
+    actual_cost = _compute_actual_call_cost_usd(normalized, model, result)
+    if actual_cost is not None:
+        await settle_mission_spend_reservation(
+            reservation_mission_id,
+            reservation_id,
+            actual_usd=actual_cost,
+            settings=active_settings,
+        )
+        return
+    await release_mission_spend_reservation(
+        reservation_mission_id,
+        reservation_id,
+        settings=active_settings,
+    )
+
+
 async def _reserve_mission_spend_if_needed(
     normalized: str,
     model: str,
@@ -282,7 +372,9 @@ async def _reserve_mission_spend_if_needed(
             call_context, _safe_provider_log_name(normalized), model, active_mission_id, reason,
         )
         return False, "", ""
-    return (True, active_mission_id, candidate_res_id) if reason == "reserved" else (True, "", "")
+    if reason in {"reserved", "already_reserved"}:
+        return True, active_mission_id, candidate_res_id
+    return True, "", ""
 
 
 async def _finalize_provider_call(
@@ -293,12 +385,18 @@ async def _finalize_provider_call(
     result: dict[str, Any] | None,
     reservation_mission_id: str,
     reservation_id: str,
+    ambiguous_reason: str = "",
 ) -> None:
     if reservation_mission_id and reservation_id:
         try:
-            from ..llm_cost_ledger import release_mission_spend_reservation
-
-            await release_mission_spend_reservation(reservation_mission_id, reservation_id)
+            await _settle_spend_reservation(
+                normalized=normalized,
+                model=model,
+                result=result,
+                reservation_mission_id=reservation_mission_id,
+                reservation_id=reservation_id,
+                ambiguous_reason=ambiguous_reason,
+            )
         except Exception:
             LOGGER.warning("failed to release mission spend reservation", exc_info=True)
     elapsed_seconds = time.perf_counter() - started
@@ -404,14 +502,24 @@ async def _call_provider(
         kwargs["max_tokens"] = max_tokens
     started = time.perf_counter()
     result: dict[str, Any] | None = None
+    ambiguous_reason = ""
     try:
         res = await backend(model, prompt, **kwargs)
         result = res if isinstance(res, dict) else None
         return result
+    except BaseException as exc:
+        if _is_ambiguous_provider_error(exc):
+            ambiguous_reason = f"{type(exc).__name__}: {str(exc)[:200]}"
+        raise
     finally:
         await _finalize_provider_call(
-            normalized=normalized, model=model, started=started, result=result,
-            reservation_mission_id=reservation_mission_id, reservation_id=reservation_id,
+            normalized=normalized,
+            model=model,
+            started=started,
+            result=result,
+            reservation_mission_id=reservation_mission_id,
+            reservation_id=reservation_id,
+            ambiguous_reason=ambiguous_reason,
         )
 
 

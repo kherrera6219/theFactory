@@ -253,20 +253,23 @@ async def _verify_trial_in_sandbox(
 ) -> bool:
     """Verify trial syntax/execution strictly through ``sandbox_exec.run_in_sandbox``."""
     is_js = language in {"javascript", "typescript"}
+    if is_js:
+        base_image = _PINNED_OFFICIAL_IMAGE_DIGESTS["node:20-slim"]
+    else:
+        raw_py_image = str(getattr(settings, "sandbox_python_image", "") or "").strip()
+        if raw_py_image:
+            base_image = _resolve_pinned_base_image(raw_py_image)
+            if "@sha256:" not in base_image:
+                raise ValueError(
+                    f"Unpinned sandbox_python_image is forbidden (missing @sha256: digest): {raw_py_image!r}"
+                )
+        else:
+            base_image = _PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"]
     trial_name = ".thefactory_depabs_trial.js" if is_js else ".thefactory_depabs_trial.py"
     trial_path = _ensure_contained_path(disposable_ws.workspace_dir, trial_name)
     try:
         trial_path.write_text(modified_source, encoding="utf-8")
         cmd = f"node --check {trial_name}" if is_js else f"python3 -m py_compile {trial_name}"
-        if is_js:
-            base_image = _PINNED_OFFICIAL_IMAGE_DIGESTS["node:20-slim"]
-        else:
-            raw_py_image = str(getattr(settings, "sandbox_python_image", "") or "").strip()
-            base_image = (
-                _resolve_pinned_base_image(raw_py_image)
-                if raw_py_image
-                else _PINNED_OFFICIAL_IMAGE_DIGESTS["python:3.11-slim"]
-            )
         maybe_coro: Any = run_in_sandbox(
             docker_bin=str(getattr(settings, "docker_bin", "docker") or "docker"),
             workspace_dir=disposable_ws.workspace_dir, base_image=base_image, command=cmd, timeout_seconds=20,

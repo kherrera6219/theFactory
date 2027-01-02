@@ -266,7 +266,7 @@ app.whenReady().then(async () => {
   }
   await openMainWindow();
 
-  setupUpdater();
+  setupUpdater(() => activeAppUrl);
 
   registerIpcHandlers({
     getMainWindow: () => mainWindow,

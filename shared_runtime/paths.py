@@ -128,7 +128,7 @@ def parse_otlp_host_port(endpoint: str | None) -> tuple[str, int] | None:
         port = _valid_port(explicit_port if explicit_port is not None else default_port)
         return (host, port) if host and port is not None else None
 
-    if any(ch in raw for ch in ("/", "?", "#", "@")):
+    if any(ch in raw for ch in ("/", "\\", "?", "#", "@")):
         return None
     try:
         parsed = urlparse(f"http://{raw}")

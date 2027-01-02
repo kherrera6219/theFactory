@@ -103,8 +103,90 @@ pub enum ShutdownPlanError {
         deadline_ms: u64,
         budget_ms: u64,
     },
+    #[error(
+        "service `{service}` (phase {service_phase}) depends on `{dependency}` (phase {dependency_phase}); dependent must stop at or before dependency"
+    )]
+    CrossPhaseDependencyOrder {
+        service: String,
+        service_phase: u8,
+        dependency: String,
+        dependency_phase: u8,
+    },
+    #[error(
+        "phase {phase} critical-path serial shutdown ({critical_path_ms} ms) exceeds budget ({budget_ms} ms)"
+    )]
+    PhaseCriticalPathExceeded {
+        phase: u8,
+        critical_path_ms: u64,
+        budget_ms: u64,
+    },
     #[error("total shutdown budget ({total_ms} ms) exceeds maximum ({max_ms} ms)")]
     TotalBudgetExceeded { total_ms: u64, max_ms: u64 },
+}
+
+fn validate_cross_phase_order(
+    manifest: &ServiceManifest,
+    by_name: &HashMap<&str, &ServiceEntry>,
+) -> Result<(), ShutdownPlanError> {
+    for svc in &manifest.services {
+        for dep_name in &svc.depends_on {
+            if let Some(dep) = by_name.get(dep_name.as_str()) {
+                if svc.shutdown_phase > dep.shutdown_phase {
+                    return Err(ShutdownPlanError::CrossPhaseDependencyOrder {
+                        service: svc.name.clone(),
+                        service_phase: svc.shutdown_phase,
+                        dependency: dep.name.clone(),
+                        dependency_phase: dep.shutdown_phase,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_phase_critical_path(
+    spec: &PhaseSpec,
+    startup_order: &[String],
+    by_name: &HashMap<&str, &ServiceEntry>,
+) -> Result<(), ShutdownPlanError> {
+    let mut critical_path: HashMap<&str, u64> = HashMap::new();
+    let mut max_chain_ms: u64 = 0;
+    for name in startup_order {
+        let Some(svc) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        if svc.shutdown_phase != spec.phase {
+            continue;
+        }
+        if svc.shutdown_deadline_ms > spec.budget_ms {
+            return Err(ShutdownPlanError::ServiceExceedsPhaseBudget {
+                service: svc.name.clone(),
+                phase: spec.phase,
+                deadline_ms: svc.shutdown_deadline_ms,
+                budget_ms: spec.budget_ms,
+            });
+        }
+        let dep_max = svc
+            .depends_on
+            .iter()
+            .filter_map(|d| critical_path.get(d.as_str()).copied())
+            .max()
+            .unwrap_or(0);
+        let chain_ms = dep_max.saturating_add(svc.shutdown_deadline_ms);
+        critical_path.insert(svc.name.as_str(), chain_ms);
+        if chain_ms > max_chain_ms {
+            max_chain_ms = chain_ms;
+        }
+    }
+    if max_chain_ms > spec.budget_ms {
+        return Err(ShutdownPlanError::PhaseCriticalPathExceeded {
+            phase: spec.phase,
+            critical_path_ms: max_chain_ms,
+            budget_ms: spec.budget_ms,
+        });
+    }
+    Ok(())
 }
 
 /// Builds a deterministic 5-phase `<= 30_000 ms` `SIGTERM` -> `SIGKILL` drain
@@ -116,8 +198,9 @@ pub enum ShutdownPlanError {
 ///
 /// # Errors
 ///
-/// Returns [`ShutdownPlanError`] if the manifest fails validation or any
-/// service deadline exceeds its phase budget.
+/// Returns [`ShutdownPlanError`] if the manifest fails validation, violates
+/// cross-phase dependency ordering, or exceeds single-service or critical-path
+/// phase budgets.
 pub fn plan_ordered_drain(manifest: &ServiceManifest) -> Result<DrainPlan, ShutdownPlanError> {
     let summary = validate_manifest(manifest)?;
 
@@ -127,27 +210,23 @@ pub fn plan_ordered_drain(manifest: &ServiceManifest) -> Result<DrainPlan, Shutd
         .map(|s| (s.name.as_str(), s))
         .collect();
 
+    // Enforce cross-phase ordering: dependents must stop at or before their dependencies.
+    validate_cross_phase_order(manifest, &by_name)?;
+
     let mut phases = Vec::with_capacity(CANONICAL_SHUTDOWN_PHASES.len());
     let mut cumulative_deadline_ms: u64 = 0;
 
     for spec in CANONICAL_SHUTDOWN_PHASES {
         cumulative_deadline_ms = cumulative_deadline_ms.saturating_add(spec.budget_ms);
-        let mut steps = Vec::new();
+        validate_phase_critical_path(spec, &summary.startup_order, &by_name)?;
 
+        let mut steps = Vec::new();
         for name in summary.startup_order.iter().rev() {
             let Some(svc) = by_name.get(name.as_str()) else {
                 continue;
             };
             if svc.shutdown_phase != spec.phase {
                 continue;
-            }
-            if svc.shutdown_deadline_ms > spec.budget_ms {
-                return Err(ShutdownPlanError::ServiceExceedsPhaseBudget {
-                    service: svc.name.clone(),
-                    phase: spec.phase,
-                    deadline_ms: svc.shutdown_deadline_ms,
-                    budget_ms: spec.budget_ms,
-                });
             }
             let sigterm_grace_ms = svc
                 .shutdown_deadline_ms
@@ -314,6 +393,36 @@ mod tests {
                 deadline_ms: 1_500,
                 budget_ms: 1_000,
                 ..
+            })
+        ));
+    }
+
+    #[test]
+    fn rejects_cross_phase_dependency_order_violation() {
+        let mut m = mk_manifest();
+        // orchestrator (phase 4) depends on pgbouncer (phase 5) -> bump pgbouncer to phase 2
+        m.services[3].shutdown_phase = 2;
+        assert!(matches!(
+            plan_ordered_drain(&m),
+            Err(ShutdownPlanError::CrossPhaseDependencyOrder {
+                service_phase: 4,
+                dependency_phase: 2,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn rejects_intra_phase_critical_path_exceeding_budget() {
+        let mut m = mk_manifest();
+        // pgbouncer (4000 ms) + postgres (4000 ms) in phase 5 = 8000 ms > 7000 ms budget
+        m.services[3].shutdown_deadline_ms = 4_000;
+        assert!(matches!(
+            plan_ordered_drain(&m),
+            Err(ShutdownPlanError::PhaseCriticalPathExceeded {
+                phase: 5,
+                critical_path_ms: 8_000,
+                budget_ms: 7_000,
             })
         ));
     }

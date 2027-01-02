@@ -1,5 +1,6 @@
 //! Native Rust WHPX capability probe and Windows path sanitizer (v3 Bug #6/#7 fix).
 
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
@@ -10,7 +11,9 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
     REG_VALUE_TYPE,
@@ -19,6 +22,21 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 use crate::ports::{probe_default_port_conflicts, query_excluded_port_ranges};
 use crate::to_wide_null;
+
+/// Restricts default DLL search directories to `System32`
+/// (`LOAD_LIBRARY_SEARCH_SYSTEM32`) to mitigate DLL search-order hijacking.
+///
+/// # Errors
+///
+/// Returns an [`std::io::Error`] if `SetDefaultDllDirectories` fails.
+pub fn harden_dll_search_path() -> std::io::Result<()> {
+    // SAFETY: Documented constant flag, no pointers or preconditions.
+    let ok = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 /// `WHvCapabilityCodeHypervisorPresent` constant from `WinHvPlatform.h`.
 const WHV_CAPABILITY_CODE_HYPERVISOR_PRESENT: i32 = 0;
@@ -72,9 +90,10 @@ type GlobalMemoryStatusExFn = unsafe extern "system" fn(lp_buffer: *mut MemorySt
 #[must_use]
 pub fn probe_whpx_available() -> bool {
     let dll = to_wide_null("WinHvPlatform.dll");
-    // SAFETY: Loads the Windows system DLL `WinHvPlatform.dll` and frees it
-    // unconditionally before returning.
-    let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+    // SAFETY: Loads the Windows system DLL `WinHvPlatform.dll` strictly from
+    // System32 and frees it unconditionally before returning.
+    let module =
+        unsafe { LoadLibraryExW(dll.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
         return false;
     }
@@ -233,8 +252,9 @@ const fn classify_hcs_hr(hr: i32) -> &'static str {
 #[must_use]
 pub fn probe_hcs_status() -> String {
     let dll = to_wide_null("computecore.dll");
-    // SAFETY: Loads system DLL `computecore.dll` and frees it before returning.
-    let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+    // SAFETY: Loads system DLL `computecore.dll` strictly from System32 and frees it before returning.
+    let module =
+        unsafe { LoadLibraryExW(dll.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
         return "missing".to_owned();
     }
@@ -333,8 +353,9 @@ pub fn probe_is_admin() -> bool {
 #[allow(clippy::cast_precision_loss)]
 pub fn probe_free_ram_mb() -> f64 {
     let dll = to_wide_null("kernel32.dll");
-    // SAFETY: Loads system library `kernel32.dll` and frees it before returning.
-    let module = unsafe { LoadLibraryW(dll.as_ptr()) };
+    // SAFETY: Loads system library `kernel32.dll` strictly from System32 and frees it before returning.
+    let module =
+        unsafe { LoadLibraryExW(dll.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if module.is_null() {
         return 0.0;
     }
@@ -374,7 +395,11 @@ pub fn probe_free_ram_mb() -> f64 {
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn probe_free_disk_gb(path: &Path) -> f64 {
-    let wide = to_wide_null(&path.to_string_lossy());
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let mut free_caller: u64 = 0;
     let mut total: u64 = 0;
     let mut total_free: u64 = 0;

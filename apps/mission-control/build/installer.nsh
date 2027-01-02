@@ -151,24 +151,66 @@ FunctionEnd
   ; Clean up an orphaned HKLM uninstall entry ONLY during non-all-users
   ; installs, and ONLY when the existing HKLM entry's own InstallLocation
   ; and UninstallString do not point to an existing executable (preserving
-  ; custom install directories such as D:\theFactory).
+  ; custom install directories such as D:\theFactory and unmounted drives).
   ${If} $installMode != "all"
     ClearErrors
     ReadRegStr $1 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "InstallLocation"
     StrCpy $2 "0"
     ${If} $1 != ""
+      ; Trim leading and trailing spaces from InstallLocation
+      ${Do}
+        StrCpy $5 $1 1
+        ${If} $5 == " "
+          StrCpy $1 $1 "" 1
+        ${Else}
+          ${ExitDo}
+        ${EndIf}
+      ${Loop}
+      ${Do}
+        StrCpy $5 $1 1 -1
+        ${If} $5 == " "
+          StrCpy $1 $1 -1
+        ${Else}
+          ${ExitDo}
+        ${EndIf}
+      ${Loop}
+      ; Strip leading quote, and strip trailing quote ONLY if present
       StrCpy $4 $1 1
       ${If} $4 == '"'
         StrCpy $1 $1 "" 1
-        StrCpy $1 $1 -1
+        StrCpy $4 $1 1 -1
+        ${If} $4 == '"'
+          StrCpy $1 $1 -1
+        ${EndIf}
       ${EndIf}
-      ${If} ${FileExists} "$1\${APP_EXECUTABLE_FILENAME}"
-        StrCpy $2 "1"
+      ${If} $1 != ""
+        ; Do not treat an unmounted/locked custom drive root as an orphan
+        StrCpy $4 $1 2
+        StrCpy $5 $1 1 1
+        ${If} $5 == ":"
+          ${IfNot} ${FileExists} "$4\NUL"
+            StrCpy $2 "1"
+          ${EndIf}
+        ${EndIf}
+        ${If} $2 == "0"
+        ${AndIf} ${FileExists} "$1\${APP_EXECUTABLE_FILENAME}"
+          StrCpy $2 "1"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
     ${If} $2 == "0"
+      ClearErrors
       ReadRegStr $3 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "UninstallString"
       ${If} $3 != ""
+        ; Trim leading spaces before checking quote style
+        ${Do}
+          StrCpy $5 $3 1
+          ${If} $5 == " "
+            StrCpy $3 $3 "" 1
+          ${Else}
+            ${ExitDo}
+          ${EndIf}
+        ${Loop}
         StrCpy $4 $3 1
         ${If} $4 == '"'
           StrCpy $3 $3 "" 1
@@ -199,9 +241,35 @@ FunctionEnd
             IntOp $4 $4 + 1
           ${Loop}
         ${EndIf}
+        ; Trim leading and trailing spaces from parsed UninstallString path
+        ${Do}
+          StrCpy $5 $3 1
+          ${If} $5 == " "
+            StrCpy $3 $3 "" 1
+          ${Else}
+            ${ExitDo}
+          ${EndIf}
+        ${Loop}
+        ${Do}
+          StrCpy $5 $3 1 -1
+          ${If} $5 == " "
+            StrCpy $3 $3 -1
+          ${Else}
+            ${ExitDo}
+          ${EndIf}
+        ${Loop}
         ${If} $3 != ""
-        ${AndIf} ${FileExists} "$3"
-          StrCpy $2 "1"
+          StrCpy $4 $3 2
+          StrCpy $5 $3 1 1
+          ${If} $5 == ":"
+            ${IfNot} ${FileExists} "$4\NUL"
+              StrCpy $2 "1"
+            ${EndIf}
+          ${EndIf}
+          ${If} $2 == "0"
+          ${AndIf} ${FileExists} "$3"
+            StrCpy $2 "1"
+          ${EndIf}
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -210,6 +278,7 @@ FunctionEnd
         DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}"
       ${EndIf}
     ${EndIf}
+    ClearErrors
   ${EndIf}
 !macroend
 
@@ -227,7 +296,11 @@ FunctionEnd
   FunctionEnd
 
   Function FactoryEnableAutostart
-    WriteRegStr HKCU "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --hidden'
+    ${If} $installMode == "all"
+      WriteRegStr HKLM "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --hidden'
+    ${Else}
+      WriteRegStr HKCU "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --hidden'
+    ${EndIf}
   FunctionEnd
 
   !define MUI_FINISHPAGE_RUN
@@ -305,7 +378,22 @@ FunctionEnd
 
     SetShellVarContext current
     ; Electron's userData folder is named after the product name.
+    ; Under all-users uninstall elevated as a different admin, $APPDATA points
+    ; to the elevating admin's profile rather than the operator's; prefer an
+    ; explicit OperatorDataDir registry value when present and avoid wiping an
+    ; unverified profile on purge.
     StrCpy $R8 "$APPDATA\${PRODUCT_NAME}"
+    StrCpy $R7 ""
+    ${If} $installMode == "all"
+      ClearErrors
+      ReadRegStr $R7 HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${UNINSTALL_APP_KEY}" "OperatorDataDir"
+      ClearErrors
+      ${If} $R7 != ""
+        StrCpy $R8 "$R7"
+      ${ElseIfNot} ${FileExists} "$R8\backend.env"
+        DetailPrint "Note: all-users uninstall could not confirm the owning operator data directory at $R8 (no OperatorDataDir record or backend.env found)."
+      ${EndIf}
+    ${EndIf}
 
     DetailPrint "Stopping theFactory services ($R9)..."
     System::Call 'Kernel32::SetEnvironmentVariable(t "ELECTRON_RUN_AS_NODE", t "1")'
@@ -318,6 +406,10 @@ FunctionEnd
 
     DeleteRegValue HKCU "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}"
     DeleteRegValue HKCU "${FACTORY_STARTUP_APPROVED_KEY}" "${FACTORY_AUTOSTART_NAME}"
+    ${If} $installMode == "all"
+      DeleteRegValue HKLM "${FACTORY_RUN_KEY}" "${FACTORY_AUTOSTART_NAME}"
+      DeleteRegValue HKLM "${FACTORY_STARTUP_APPROVED_KEY}" "${FACTORY_AUTOSTART_NAME}"
+    ${EndIf}
     Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
     Delete "$DESKTOP\Uninstall ${SHORTCUT_NAME}.lnk"
     ${If} ${FileExists} "$PROFILE\Desktop\${SHORTCUT_NAME}.lnk"
@@ -339,14 +431,21 @@ FunctionEnd
     ${EndIf}
 
     ${If} $R9 == "purge"
-      DetailPrint "Removing application data in $R8"
-      RMDir /r "$R8"
+      ${If} $installMode != "all"
+      ${OrIf} $R7 != ""
+      ${OrIf} ${FileExists} "$R8\backend.env"
+        DetailPrint "Removing application data in $R8"
+        RMDir /r "$R8"
+      ${Else}
+        DetailPrint "Skipped removing $R8: could not confirm it belongs to the factory operator during elevated all-users uninstall."
+      ${EndIf}
     ${Else}
       ; backend.env holds the secrets that unlock the kept volumes; a
       ; reinstall must find it or the old database can no longer be opened.
       DetailPrint "Kept application data in $R8 (configuration and secrets for your kept data)"
     ${EndIf}
 
+    ClearErrors
     ; Restore shell context so electron-builder's subsequent DeleteRegKey
     ; SHELL_CONTEXT removes the HKLM uninstall key on all-users uninstalls.
     ${If} $installMode == "all"

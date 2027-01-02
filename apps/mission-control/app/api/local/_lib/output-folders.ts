@@ -3,7 +3,25 @@ import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-export const MISSION_ID_PATTERN = /^mission-[a-zA-Z0-9-]+$/;
+export const MISSION_ID_PATTERN = /^mission-[a-zA-Z0-9-]{1,120}$/;
+const DRIVE_RELATIVE_WIN32_RE = /^[A-Za-z]:(?![\\/])/;
+
+function pathImpl(platform: NodeJS.Platform): typeof path.posix {
+  return platform === "win32" ? path.win32 : path.posix;
+}
+
+function isContainedInRoot(root: string, target: string, p: typeof path.posix): boolean {
+  const relative = p.relative(root, target);
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${p.sep}`) ||
+    p.isAbsolute(relative)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export class OutputFolderValidationError extends Error {
   constructor(message: string) {
@@ -36,10 +54,28 @@ export function assertHostCompatibleOutputPath(
   candidatePath: string,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  if (platform === "win32" && isPosixGuestPath(candidatePath)) {
-    throw new OutputFolderValidationError(
-      "POSIX guest path cannot be resolved or opened directly on Windows.",
-    );
+  if (platform === "win32") {
+    const trimmed = candidatePath.trim();
+    if (isPosixGuestPath(trimmed)) {
+      throw new OutputFolderValidationError(
+        "POSIX guest path cannot be resolved or opened directly on Windows.",
+      );
+    }
+    if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+      throw new OutputFolderValidationError(
+        "UNC or Windows device paths are not allowed for mission output folders.",
+      );
+    }
+    if (trimmed.startsWith("\\")) {
+      throw new OutputFolderValidationError(
+        "Root-relative backslash paths are not allowed on Windows.",
+      );
+    }
+    if (DRIVE_RELATIVE_WIN32_RE.test(trimmed)) {
+      throw new OutputFolderValidationError(
+        "Drive-relative Windows paths are not allowed for mission output folders.",
+      );
+    }
   }
   return candidatePath;
 }
@@ -52,12 +88,13 @@ export function assertHostCompatibleOutputPath(
  * that nothing writes to.
  */
 export function missionOutputRoot(platform: NodeJS.Platform = process.platform): string {
+  const p = pathImpl(platform);
   const configured = process.env.MISSION_OUTPUT_ROOT?.trim();
   if (configured) {
     assertHostCompatibleOutputPath(configured, platform);
-    return path.resolve(configured);
+    return p.resolve(configured);
   }
-  return path.resolve(repoRoot(), "output");
+  return p.resolve(repoRoot(), "output");
 }
 
 export function resolveMissionOutputFolder(
@@ -65,6 +102,7 @@ export function resolveMissionOutputFolder(
   options?: { platform?: NodeJS.Platform },
 ): MissionOutputFolder {
   const platform = options?.platform ?? process.platform;
+  const p = pathImpl(platform);
   const normalizedMissionId = missionId.trim();
   assertHostCompatibleOutputPath(normalizedMissionId, platform);
   if (!MISSION_ID_PATTERN.test(normalizedMissionId)) {
@@ -73,9 +111,8 @@ export function resolveMissionOutputFolder(
 
   const outputRoot = missionOutputRoot(platform);
   assertHostCompatibleOutputPath(outputRoot, platform);
-  const targetPath = path.resolve(outputRoot, normalizedMissionId);
-  const relative = path.relative(outputRoot, targetPath);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+  const targetPath = p.resolve(outputRoot, normalizedMissionId);
+  if (!isContainedInRoot(outputRoot, targetPath, p)) {
     throw new OutputFolderValidationError("Output folder is outside the allowed root.");
   }
 
@@ -95,17 +132,17 @@ export function resolveRealOutputDirectory(
   options?: { platform?: NodeJS.Platform },
 ): string | null {
   const platform = options?.platform ?? process.platform;
-  if (
-    platform === "win32" &&
-    (isPosixGuestPath(folder.outputRoot) || isPosixGuestPath(folder.targetPath))
-  ) {
+  const p = pathImpl(platform);
+  try {
+    assertHostCompatibleOutputPath(folder.outputRoot, platform);
+    assertHostCompatibleOutputPath(folder.targetPath, platform);
+  } catch {
     return null;
   }
   try {
     const realRoot = realpathSync(folder.outputRoot);
     const realTarget = realpathSync(folder.targetPath);
-    const relative = path.relative(realRoot, realTarget);
-    if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    if (!isContainedInRoot(realRoot, realTarget, p)) {
       return null;
     }
     if (!statSync(realTarget).isDirectory()) {
