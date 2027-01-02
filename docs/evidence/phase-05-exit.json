@@ -1,0 +1,248 @@
+{
+  "schema_version": "1.0.0",
+  "phase": "05",
+  "status": "phase5_local_deliverables_interop_and_pg16_rehearsal_verified",
+  "generated_at_date": "2027-01-01",
+  "branch": "v4/phase-5-reversible-state-migration",
+  "base_commit": "abe442795f776386f0d8de6c9856d9923dfb6538",
+  "prior_merges": {
+    "pr_860_phase_03_and_audit_remediation": "1ecb7a0e84264f6aaa9c0fbaa427bfdc1755bdb1",
+    "pr_860_ci_status": "33/33 green",
+    "pr_861_phase_04_job_vm_isolation": "0948a6fd4143a64afae06efa44e70ee9104fe9cb",
+    "pr_861_ci_status": "33/33 green",
+    "pr_862_phase_3_4_audit_remediation": "bce3c37b434074ed2e60e2335c3144975f63da3f",
+    "pr_862_ci_status": "33/33 green",
+    "pr_862_findings_fixed": 49,
+    "pr_863_phase_4_final_fixes": "abe442795f776386f0d8de6c9856d9923dfb6538",
+    "pr_863_ci_status": "33/33 green",
+    "pr_863_findings_fixed": 7
+  },
+  "pyproject_version": "3.1.1",
+  "honest_pending_scope": {
+    "live_customer_v3_docker_desktop_volume_migration_rehearsal": false,
+    "enterprise_kms_tpm_hardware_escrow_tested": false,
+    "tracking_location": "docs/CURRENT_TODO.md (Microsoft Partnership Make-Ready List)",
+    "reason": "Phase 05 deliverables were verified locally using offline unit/interop tests, live Windows DPAPI/supervisor CLI round-trips, and disposable PostgreSQL 16 (V001-V022) rehearsal; live customer v3 Docker Desktop volume migration rehearsal and Enterprise KMS/TPM hardware escrow remain deferred to real deployment / Microsoft Partnership Make-Ready testing."
+  },
+  "evidence_files": {
+    "phase05_markdown": "docs/evidence/phase05_state_migration_2027-01-01.md",
+    "tracked_exit_json": "docs/evidence/phase-05-exit.json",
+    "migration_state_schema": "contracts/runtime/v1/migration-state.schema.json",
+    "rust_migration_state": "runtime/crates/runtime-core/src/migration_state.rs",
+    "rust_dpapi": "runtime/crates/runtime-windows/src/dpapi.rs",
+    "rust_supervisor_lib": "runtime/crates/supervisor/src/lib.rs",
+    "rust_supervisor_main": "runtime/crates/supervisor/src/main.rs",
+    "rust_supervisor_integration": "runtime/crates/supervisor/tests/integration.rs",
+    "python_backup_encryption": "shared_runtime/backup_encryption.py",
+    "python_backup_full_stack": "scripts/backup_full_stack.py",
+    "python_state_migration": "services/orchestrator/orchestrator/state_migration.py",
+    "python_state_migration_reconcile": "services/orchestrator/orchestrator/state_migration_reconcile.py",
+    "python_migrate_cli": "scripts/migrate_v3_to_v4.py",
+    "test_backup_encryption": "tests/scripts/test_backup_encryption.py",
+    "test_p2_backup_dr_remediation": "tests/scripts/test_p2_backup_dr_remediation.py",
+    "test_backup_dr_scripts": "tests/scripts/test_backup_dr_scripts.py",
+    "test_phase5_state_migration": "tests/services/test_phase5_state_migration.py"
+  },
+  "work_orders": {
+    "05_1_inventory_and_quiesce_barrier": {
+      "status": "PASS_LOCAL",
+      "module": "services/orchestrator/orchestrator/state_migration.py",
+      "module_lines": 889,
+      "pillar_tables_covered": "Pillar 1-7 (V018-V021) + V022 llm_spend_reservations",
+      "git_bare_hubs_supported": true,
+      "git_worktree_dot_git_pointer_refused": true,
+      "host_appdata_dir": "%APPDATA%\\theFactory Mission Control\\",
+      "host_state_files": [
+        "vault/vault.json",
+        "vault/vault-admin-key.dpapi",
+        "backend.env",
+        "embedded-port.json",
+        "bound-repos.json"
+      ],
+      "same_user_dpapi_only": true,
+      "special_stores": [
+        "minio-data",
+        "postgres-wal-archive",
+        "neo4j workspace_code_graph (dump/rebuild_from_git)"
+      ],
+      "aud_21_quiesce_barrier_blocks_ambiguous_spend": true,
+      "aud_24_dsar_mission_erased_tombstone_replay": true,
+      "aud_24_mission_dek_registry_crypto_shredding": true
+    },
+    "05_2_encrypted_streaming_snapshot": {
+      "status": "PASS_LOCAL",
+      "encryption_module": "shared_runtime/backup_encryption.py",
+      "encryption_module_lines": 827,
+      "backup_script": "scripts/backup_full_stack.py",
+      "backup_script_lines": 897,
+      "envelope_magic": "TFBENV01",
+      "chunk_bytes": 65536,
+      "cipher": "AES-256-GCM",
+      "kdf": "Argon2id",
+      "min_argon2_memory_kib": 65536,
+      "min_argon2_iterations": 3,
+      "min_argon2_lanes": 4,
+      "raw_kek_supported": true,
+      "windows_dpapi_supervisor_roundtrip_verified": true,
+      "transport_modes": [
+        "compose",
+        "direct"
+      ],
+      "consistency_flags": [
+        "application_consistent",
+        "crash_consistent"
+      ],
+      "backup_flags": [
+        "--transport",
+        "--consistency",
+        "--snapshot-epoch",
+        "--pg-lsn",
+        "--minio-data-dir",
+        "--wal-archive-dir",
+        "--encrypt"
+      ],
+      "secrets_env_var_only": true,
+      "new_dependencies_added": 0
+    },
+    "05_3_restore_state_machine_and_fencing": {
+      "status": "PASS_LOCAL",
+      "schema_path": "contracts/runtime/v1/migration-state.schema.json",
+      "schema_draft": "2020-12",
+      "schema_version": "1.0.0",
+      "additional_properties": false,
+      "rust_migration_state_lines": 1089,
+      "rust_dpapi_lines": 610,
+      "rust_new_crates": 0,
+      "rust_unsafe_in_core_or_supervisor": 0,
+      "supervisor_cli_verbs": [
+        "--validate-migration-state",
+        "--check-workspace-fence",
+        "--wrap-dek-dpapi",
+        "--unwrap-dek-dpapi"
+      ],
+      "migration_phases": [
+        "inventoried",
+        "exported",
+        "verified",
+        "restoring",
+        "reconciling",
+        "committed",
+        "aborted"
+      ],
+      "consistency_levels": [
+        "application_consistent",
+        "crash_consistent"
+      ],
+      "crash_consistent_rejected_for_live_cutover": true,
+      "aud_35_workspace_fence_lock": true,
+      "aud_40_cutover_committed_at_point_of_no_return": true,
+      "pre_restore_gates": [
+        "free_disk_space",
+        "schema_range",
+        "archive_digest",
+        "consistency_level"
+      ],
+      "idempotent_double_import_verified": true
+    },
+    "05_4_reconciliation_cold_recovery_and_cli": {
+      "status": "PASS_LOCAL_AND_PG16",
+      "reconcile_module": "services/orchestrator/orchestrator/state_migration_reconcile.py",
+      "reconcile_module_lines": 766,
+      "cli_script": "scripts/migrate_v3_to_v4.py",
+      "cli_script_lines": 373,
+      "cli_subcommands_count": 8,
+      "cli_subcommands": [
+        "inventory",
+        "export",
+        "verify",
+        "restore",
+        "reconcile",
+        "cutover",
+        "rollback",
+        "cold-recover"
+      ],
+      "cli_dry_run_default": true,
+      "cli_refuses_secret_flags_on_argv": true,
+      "hash_chain_tables_verified": [
+        "agent_action_events",
+        "mission_audit_reports",
+        "llm_usage_events"
+      ],
+      "pg_sequence_check": true,
+      "trigger_verification": [
+        "V016",
+        "V017",
+        "V021"
+      ],
+      "signed_tombstone": "V3_TO_V4_MIGRATION_COMMITTED",
+      "gap_28_cold_offline_recovery_crash_consistent": true
+    }
+  },
+  "interop_defects_found_and_fixed": [
+    {
+      "id": "P5-INTEROP-01",
+      "source": "board #294 -> fixed in #296",
+      "summary": "dpapi_wrap_dek_via_supervisor/dpapi_unwrap_dek_via_supervisor sent raw bytes with --input/--output flags while supervisor CLI expects positional hex paths (<in-hex-file> <out-file> / <in-file> <out-hex-file>)",
+      "resolution": "Updated _run_supervisor_dpapi in shared_runtime/backup_encryption.py to pass positional argv with strict 64-char ASCII hex DEK encoding/decoding and verified live Windows DPAPI round-trip."
+    },
+    {
+      "id": "P5-INTEROP-02",
+      "source": "board #294 -> fixed in #296",
+      "summary": "Python check_fence_allows_write checked min_epoch < lock.cutover_epoch (inverted relative to Rust lock.cutover_epoch < min_epoch)",
+      "resolution": "Aligned check_fence_allows_write in services/orchestrator/orchestrator/state_migration.py with runtime-core migration_state.rs and verified live cross-check matrix (v4: 0/4/5 allowed, 6 rejected; v3: 0/5 rejected)."
+    }
+  ],
+  "verification_gates": {
+    "rust": {
+      "cargo_fmt_check_exit": 0,
+      "cargo_clippy_exit": 0,
+      "cargo_test_passed": 118,
+      "cargo_test_failed": 0,
+      "cargo_test_ignored": 0,
+      "crate_tests": {
+        "broker": 3,
+        "runtime-core": 79,
+        "runtime-windows": 18,
+        "supervisor_lib": 0,
+        "supervisor_bin": 3,
+        "supervisor_integration": 15,
+        "doc_tests": 0
+      },
+      "cargo_deny_exit": 0,
+      "cargo_audit_exit": 0,
+      "cargo_audit_crates_scanned": 96,
+      "cargo_audit_vulnerabilities": 0
+    },
+    "live_python_rust_crosschecks": {
+      "validate_migration_state": "PASS",
+      "check_workspace_fence_matrix": {
+        "status": "PASS",
+        "v4_min_epochs_checked": [0, 4, 5, 6],
+        "v3_min_epochs_checked": [0, 5]
+      },
+      "windows_dpapi_wrap_unwrap_roundtrip": "PASS"
+    },
+    "python": {
+      "ruff_check_exit": 0,
+      "mypy_win32_exit": 0,
+      "mypy_linux_exit": 0,
+      "pytest_targeted_interop_passed": 32,
+      "pytest_targeted_interop_skipped": 1,
+      "pytest_full_phase5_offline_passed": 62,
+      "pytest_full_phase5_offline_skipped": 1,
+      "mutation_check_killed": 66,
+      "mutation_check_total": 79,
+      "mutation_check_pct": 83.5,
+      "mutation_check_exit": 0,
+      "pg16_disposable_rehearsal": {
+        "migrations_applied": "V001-V022",
+        "passed": 41,
+        "skipped": 0,
+        "live_rehearsal_test": "test_live_pg16_phase5_migration_rehearsal",
+        "live_rehearsal_status": "PASS",
+        "leftover_containers": 0
+      },
+      "secret_scan_hits": 0
+    }
+  }
+}

@@ -906,6 +906,16 @@
         "TF-26-007": "1.0.7",
         "TF-22-054": "1.0.0"
       }
+    },
+    {
+      "release": "2027.01.01.11",
+      "application": "3.1.1",
+      "summary": "Phase 05 reversible encrypted state migration, fencing locks, DPAPI DEK CLI, and PG16 reconciliation",
+      "changes": {
+        "TF-25-002": "1.4.13",
+        "TF-26-007": "1.0.8",
+        "TF-22-055": "1.0.0"
+      }
     }
   ],
   "documents": {
@@ -3292,12 +3302,12 @@
     "TF-25-002": {
       "path": "docs/HANDOFF_CURRENT.md",
       "title": "Current Handoff",
-      "version": "1.4.12",
+      "version": "1.4.13",
       "status": "In Review",
       "owner": "Release",
       "review": "Each application release",
       "classification": "Repository",
-      "sha256": "eba4fd125f47040f93f8402b0bd4cbe80f22352846078634e13b69a43d71e557",
+      "sha256": "b3d683f0c810cd1a14310db21fb8197b58a0f7488df6db25e001004b131257e2",
       "modified": "2027-01-01"
     },
     "TF-25-003": {
@@ -3390,9 +3400,9 @@
       "status": "Draft",
       "review": "Each application release",
       "classification": "Repository",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "title": "theFactory v4.0 — Master Execution Plan (Docker Removal, Rust Control & Windows-First Delivery)",
-      "sha256": "d8702b317fe1760e8640879b3fe4eee501281d71bd2a53599f4295b42a1675f1",
+      "sha256": "1d286351ffe4e804d5903b84ebb72506de58d31ed52a94304148d5573d47a78f",
       "modified": "2027-01-01"
     },
     "TF-27-001": {
@@ -5470,6 +5480,17 @@
       "version": "1.0.0",
       "title": "Phase 04 Disposable Job VM & Dependency Intake Isolation Evidence (2027-01-01)",
       "sha256": "c098f099b8acfbe2f1b606ced77842113e7ecadac091f04deeb1135473d8395e",
+      "modified": "2027-01-01"
+    },
+    "TF-22-055": {
+      "path": "docs/evidence/phase05_state_migration_2027-01-01.md",
+      "owner": "Engineering",
+      "status": "Draft",
+      "review": "Each application release",
+      "classification": "Repository",
+      "version": "1.0.0",
+      "title": "Phase 05 Reversible State Migration & Recovery Evidence (2027-01-01)",
+      "sha256": "ee4097987d3e2617ce21d85c9cd29dc4fc7c7ba91a52a20531e29e7c540f5fe8",
       "modified": "2027-01-01"
     }
   }

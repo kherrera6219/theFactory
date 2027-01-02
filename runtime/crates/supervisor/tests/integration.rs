@@ -6,6 +6,7 @@
     clippy::indexing_slicing
 )]
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -677,4 +678,198 @@ fn cli_reconcile_orphans_cleans_job_artifacts_only() {
     assert_eq!(report.transitioned_to_destroyed, vec!["orphan-1"]);
     assert!(staging.join("keep.txt").exists());
     assert!(!staging.join("job-orphan-1").exists());
+}
+
+#[test]
+fn cli_validate_migration_state_enforces_consistency_and_cutover_timestamp() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+    let sha = "c".repeat(64);
+
+    let valid_committed = serde_json::json!({
+        "schema_version": "1.0.0",
+        "installation_id": "inst-mig-01",
+        "phase": "committed",
+        "consistency": "application_consistent",
+        "archive_manifest_sha256": sha,
+        "cutover_epoch": 1,
+        "cutover_committed_at": "2027-01-02T08:05:00Z",
+        "v3_terminal_seq": 100,
+        "v3_terminal_hash": "d".repeat(64),
+        "updated_at": "2027-01-02T08:05:00Z"
+    });
+    let valid_path = dir.path().join("valid-state.json");
+    std::fs::write(&valid_path, serde_json::to_vec(&valid_committed).unwrap()).unwrap();
+    let ok_out = std::process::Command::new(exe)
+        .args(["--validate-migration-state", valid_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        ok_out.status.success(),
+        "expected success: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let parsed: runtime_core::MigrationStateRecord =
+        serde_json::from_slice(&ok_out.stdout).unwrap();
+    assert_eq!(parsed.phase, runtime_core::MigrationPhase::Committed);
+    assert_eq!(parsed.cutover_epoch, 1);
+
+    // crash_consistent committed record must be rejected (AUD-21).
+    let mut crash_committed = valid_committed.clone();
+    crash_committed["consistency"] = serde_json::json!("crash_consistent");
+    let crash_path = dir.path().join("crash-committed.json");
+    std::fs::write(&crash_path, serde_json::to_vec(&crash_committed).unwrap()).unwrap();
+    let fail_crash = std::process::Command::new(exe)
+        .args(["--validate-migration-state", crash_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!fail_crash.status.success());
+
+    // Pre-commit record with cutover_committed_at must be rejected (AUD-40).
+    let mut premature = valid_committed;
+    premature["phase"] = serde_json::json!("reconciling");
+    let premature_path = dir.path().join("premature.json");
+    std::fs::write(&premature_path, serde_json::to_vec(&premature).unwrap()).unwrap();
+    let fail_premature = std::process::Command::new(exe)
+        .args([
+            "--validate-migration-state",
+            premature_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_premature.status.success());
+}
+
+#[test]
+fn cli_check_workspace_fence_blocks_stale_v3_and_old_epoch() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+
+    let lock = runtime_core::WorkspaceFenceLock {
+        workspace_id: "ws-fence-01".to_owned(),
+        owner: runtime_core::FenceOwner::V4,
+        cutover_epoch: 2,
+        acquired_at: "2027-01-02T08:05:00Z".to_owned(),
+        archive_manifest_sha256: "e".repeat(64),
+    };
+    let fence_path = dir.path().join(runtime_core::WORKSPACE_FENCE_FILENAME);
+    lock.save_atomic(&fence_path).unwrap();
+
+    let ok_v4 = std::process::Command::new(exe)
+        .args([
+            "--check-workspace-fence",
+            fence_path.to_str().unwrap(),
+            "v4",
+            "2",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ok_v4.status.success(),
+        "expected success: {}",
+        String::from_utf8_lossy(&ok_v4.stderr)
+    );
+    let summary: serde_json::Value = serde_json::from_slice(&ok_v4.stdout).unwrap();
+    assert_eq!(summary["allowed"], serde_json::json!(true));
+
+    // Stale v3 caller must be rejected once v4 owns the workspace.
+    let fail_v3 = std::process::Command::new(exe)
+        .args([
+            "--check-workspace-fence",
+            fence_path.to_str().unwrap(),
+            "v3",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_v3.status.success());
+
+    // Caller expecting epoch 3 against epoch 2 lock must be rejected.
+    let fail_epoch = std::process::Command::new(exe)
+        .args([
+            "--check-workspace-fence",
+            fence_path.to_str().unwrap(),
+            "v4",
+            "3",
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_epoch.status.success());
+}
+
+#[test]
+fn cli_wrap_and_unwrap_dek_dpapi_roundtrip_and_reject_invalid() {
+    let exe = env!("CARGO_BIN_EXE_thefactory-supervisor");
+    let dir = tempfile::tempdir().unwrap();
+    let mut dek_hex = String::with_capacity(64);
+    for i in 0u8..32 {
+        write!(&mut dek_hex, "{:02x}", i.wrapping_mul(11).wrapping_add(17)).unwrap();
+    }
+
+    let in_hex_path = dir.path().join("in.hex");
+    let wrapped_path = dir.path().join("wrapped.dpapi");
+    let out_hex_path = dir.path().join("out.hex");
+    std::fs::write(&in_hex_path, &dek_hex).unwrap();
+
+    let wrap_out = std::process::Command::new(exe)
+        .args([
+            "--wrap-dek-dpapi",
+            in_hex_path.to_str().unwrap(),
+            wrapped_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        wrap_out.status.success(),
+        "expected wrap success: {}",
+        String::from_utf8_lossy(&wrap_out.stderr)
+    );
+    // Receipt stdout must never echo secret hex.
+    assert!(!String::from_utf8_lossy(&wrap_out.stdout).contains(&dek_hex));
+
+    let unwrap_out = std::process::Command::new(exe)
+        .args([
+            "--unwrap-dek-dpapi",
+            wrapped_path.to_str().unwrap(),
+            out_hex_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        unwrap_out.status.success(),
+        "expected unwrap success: {}",
+        String::from_utf8_lossy(&unwrap_out.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&unwrap_out.stdout).contains(&dek_hex));
+    assert_eq!(std::fs::read_to_string(&out_hex_path).unwrap(), dek_hex);
+
+    // Invalid hex rejected.
+    let bad_hex_path = dir.path().join("bad.hex");
+    std::fs::write(&bad_hex_path, "not-a-dek").unwrap();
+    let fail_wrap = std::process::Command::new(exe)
+        .args([
+            "--wrap-dek-dpapi",
+            bad_hex_path.to_str().unwrap(),
+            dir.path().join("bad.dpapi").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_wrap.status.success());
+
+    // Tampered DPAPI blob rejected.
+    let mut tampered = std::fs::read(&wrapped_path).unwrap();
+    if let Some(last) = tampered.last_mut() {
+        *last ^= 0xFF;
+    }
+    let tampered_path = dir.path().join("tampered.dpapi");
+    std::fs::write(&tampered_path, tampered).unwrap();
+    let fail_unwrap = std::process::Command::new(exe)
+        .args([
+            "--unwrap-dek-dpapi",
+            tampered_path.to_str().unwrap(),
+            dir.path().join("tampered.hex").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!fail_unwrap.status.success());
 }

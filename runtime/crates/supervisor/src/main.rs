@@ -9,20 +9,26 @@
 //! - `--validate-job <json-path>`: validate an ephemeral sibling-VM job descriptor JSON file.
 //! - `--extract-quarantine <tar-path> <dest-dir>`: safely extract a tar archive into a fresh quarantine directory.
 //! - `--reconcile-orphans <staging-dir>`: clean up orphaned `job-*` staging directories and state files.
+//! - `--validate-migration-state <json-path>`: validate a Phase 05 migration state checkpoint JSON file.
+//! - `--check-workspace-fence <fence-path> <owner> <min-epoch>`: verify a v3/v4 workspace fencing lock permits a write.
+//! - `--wrap-dek-dpapi <in-hex-file> <out-file>`: wrap a 32-byte hex DEK using current-user Windows DPAPI.
+//! - `--unwrap-dek-dpapi <in-file> <out-hex-file>`: unwrap a current-user Windows DPAPI DEK blob to hex.
 //! - `--serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]`:
 //!   detached single-owner IPC supervisor service.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::str::FromStr;
 
-use runtime_core::{is_valid_installation_id, is_valid_sha256_hex, PIPE_PREFIX};
+use runtime_core::{is_valid_installation_id, is_valid_sha256_hex, FenceOwner, PIPE_PREFIX};
 use runtime_windows::harden_dll_search_path;
 use supervisor::{
-    extract_quarantine_file, plan_drain_file, reconcile_orphans_dir, run_probe_oneshot,
-    validate_job_file, validate_manifest_file, SupervisorConfig, SupervisorService,
+    check_workspace_fence_file, extract_quarantine_file, plan_drain_file, reconcile_orphans_dir,
+    run_probe_oneshot, unwrap_dek_dpapi_file, validate_job_file, validate_manifest_file,
+    validate_migration_state_file, wrap_dek_dpapi_file, SupervisorConfig, SupervisorService,
 };
 
-const USAGE: &str = "usage: thefactory-supervisor --probe-json | --validate-manifest <path> | --plan-drain <path> | --validate-job <json-path> | --extract-quarantine <tar-path> <dest-dir> | --reconcile-orphans <staging-dir> | --serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]";
+const USAGE: &str = "usage: thefactory-supervisor --probe-json | --validate-manifest <path> | --plan-drain <path> | --validate-job <json-path> | --extract-quarantine <tar-path> <dest-dir> | --reconcile-orphans <staging-dir> | --validate-migration-state <json-path> | --check-workspace-fence <fence-path> <owner> <min-epoch> | --wrap-dek-dpapi <in-hex-file> <out-file> | --unwrap-dek-dpapi <in-file> <out-hex-file> | --serve --install-id <id> --data-dir <dir> [--pipe-name <name>] [--manifest-sha256 <hex>]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum CliMode {
@@ -35,6 +41,20 @@ enum CliMode {
         dest_dir: PathBuf,
     },
     ReconcileOrphans(PathBuf),
+    ValidateMigrationState(PathBuf),
+    CheckWorkspaceFence {
+        fence_path: PathBuf,
+        owner: FenceOwner,
+        min_epoch: u64,
+    },
+    WrapDekDpapi {
+        in_hex_path: PathBuf,
+        out_path: PathBuf,
+    },
+    UnwrapDekDpapi {
+        in_path: PathBuf,
+        out_hex_path: PathBuf,
+    },
     Serve {
         install_id: String,
         data_dir: PathBuf,
@@ -56,6 +76,61 @@ fn next_flag_value<'a>(
     Ok(val.as_str())
 }
 
+fn parse_one_path_mode(
+    args: &[String],
+    flag: &str,
+    label: &str,
+    ctor: fn(PathBuf) -> CliMode,
+) -> Result<CliMode, String> {
+    if args.len() != 2 {
+        return Err(format!("{flag} requires exactly one {label}"));
+    }
+    let path = require_non_flag_arg(args, 1, &format!("{flag} {label}"))?;
+    Ok(ctor(PathBuf::from(path)))
+}
+
+fn parse_two_path_mode(
+    args: &[String],
+    flag: &str,
+    first_label: &str,
+    second_label: &str,
+    ctor: fn(PathBuf, PathBuf) -> CliMode,
+) -> Result<CliMode, String> {
+    if args.len() != 3 {
+        return Err(format!(
+            "{flag} requires exactly {first_label} {second_label}"
+        ));
+    }
+    let first = require_non_flag_arg(args, 1, &format!("{flag} {first_label}"))?;
+    let second = require_non_flag_arg(args, 2, &format!("{flag} {second_label}"))?;
+    Ok(ctor(PathBuf::from(first), PathBuf::from(second)))
+}
+
+fn parse_check_fence_args(args: &[String]) -> Result<CliMode, String> {
+    if args.len() != 4 {
+        return Err(
+            "--check-workspace-fence requires exactly <fence-path> <owner> <min-epoch>".to_owned(),
+        );
+    }
+    let fence_path = require_non_flag_arg(args, 1, "--check-workspace-fence <fence-path>")?;
+    let owner_raw = require_non_flag_arg(args, 2, "--check-workspace-fence <owner>")?;
+    let epoch_raw = require_non_flag_arg(args, 3, "--check-workspace-fence <min-epoch>")?;
+    let owner = FenceOwner::from_str(owner_raw).map_err(|err| err.to_string())?;
+    if !epoch_raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "--check-workspace-fence <min-epoch> must be an unsigned integer, got `{epoch_raw}`"
+        ));
+    }
+    let min_epoch = epoch_raw.parse::<u64>().map_err(|_| {
+        format!("--check-workspace-fence <min-epoch> must fit in u64, got `{epoch_raw}`")
+    })?;
+    Ok(CliMode::CheckWorkspaceFence {
+        fence_path: PathBuf::from(fence_path),
+        owner,
+        min_epoch,
+    })
+}
+
 fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
     let Some(mode) = args.first().map(String::as_str) else {
         return Err(USAGE.to_owned());
@@ -68,88 +143,62 @@ fn parse_cli_args(args: &[String]) -> Result<CliMode, String> {
             Ok(CliMode::ProbeJson)
         }
         "--validate-manifest" => {
-            if args.len() != 2 {
-                return Err("--validate-manifest requires exactly one <path>".to_owned());
-            }
-            let path = args
-                .get(1)
-                .ok_or_else(|| "--validate-manifest requires <path>".to_owned())?;
-            if path.is_empty() || path.starts_with("--") {
-                return Err(format!("--validate-manifest requires <path>, got `{path}`"));
-            }
-            Ok(CliMode::ValidateManifest(PathBuf::from(path)))
+            parse_one_path_mode(args, mode, "<path>", CliMode::ValidateManifest)
         }
-        "--plan-drain" => {
-            if args.len() != 2 {
-                return Err("--plan-drain requires exactly one <path>".to_owned());
-            }
-            let path = args
-                .get(1)
-                .ok_or_else(|| "--plan-drain requires <path>".to_owned())?;
-            if path.is_empty() || path.starts_with("--") {
-                return Err(format!("--plan-drain requires <path>, got `{path}`"));
-            }
-            Ok(CliMode::PlanDrain(PathBuf::from(path)))
-        }
-        "--validate-job" => {
-            if args.len() != 2 {
-                return Err("--validate-job requires exactly one <json-path>".to_owned());
-            }
-            let path = args
-                .get(1)
-                .ok_or_else(|| "--validate-job requires <json-path>".to_owned())?;
-            if path.is_empty() || path.starts_with("--") {
-                return Err(format!("--validate-job requires <json-path>, got `{path}`"));
-            }
-            Ok(CliMode::ValidateJob(PathBuf::from(path)))
-        }
+        "--plan-drain" => parse_one_path_mode(args, mode, "<path>", CliMode::PlanDrain),
+        "--validate-job" => parse_one_path_mode(args, mode, "<json-path>", CliMode::ValidateJob),
         "--extract-quarantine" => {
-            if args.len() != 3 {
-                return Err(
-                    "--extract-quarantine requires exactly <tar-path> <dest-dir>".to_owned(),
-                );
-            }
-            let tar_path = args
-                .get(1)
-                .ok_or_else(|| "--extract-quarantine requires <tar-path>".to_owned())?;
-            let dest_dir = args
-                .get(2)
-                .ok_or_else(|| "--extract-quarantine requires <dest-dir>".to_owned())?;
-            if tar_path.is_empty() || tar_path.starts_with("--") {
-                return Err(format!(
-                    "--extract-quarantine requires <tar-path>, got `{tar_path}`"
-                ));
-            }
-            if dest_dir.is_empty() || dest_dir.starts_with("--") {
-                return Err(format!(
-                    "--extract-quarantine requires <dest-dir>, got `{dest_dir}`"
-                ));
-            }
-            Ok(CliMode::ExtractQuarantine {
-                tar_path: PathBuf::from(tar_path),
-                dest_dir: PathBuf::from(dest_dir),
+            parse_two_path_mode(args, mode, "<tar-path>", "<dest-dir>", |tar_path, dest_dir| {
+                CliMode::ExtractQuarantine { tar_path, dest_dir }
             })
         }
         "--reconcile-orphans" => {
-            if args.len() != 2 {
-                return Err("--reconcile-orphans requires exactly one <staging-dir>".to_owned());
-            }
-            let path = args
-                .get(1)
-                .ok_or_else(|| "--reconcile-orphans requires <staging-dir>".to_owned())?;
-            if path.is_empty() || path.starts_with("--") {
-                return Err(format!(
-                    "--reconcile-orphans requires <staging-dir>, got `{path}`"
-                ));
-            }
-            Ok(CliMode::ReconcileOrphans(PathBuf::from(path)))
+            parse_one_path_mode(args, mode, "<staging-dir>", CliMode::ReconcileOrphans)
         }
+        "--validate-migration-state" => {
+            parse_one_path_mode(args, mode, "<json-path>", CliMode::ValidateMigrationState)
+        }
+        "--check-workspace-fence" => parse_check_fence_args(args),
+        "--wrap-dek-dpapi" => parse_two_path_mode(
+            args,
+            mode,
+            "<in-hex-file>",
+            "<out-file>",
+            |in_hex_path, out_path| CliMode::WrapDekDpapi {
+                in_hex_path,
+                out_path,
+            },
+        ),
+        "--unwrap-dek-dpapi" => parse_two_path_mode(
+            args,
+            mode,
+            "<in-file>",
+            "<out-hex-file>",
+            |in_path, out_hex_path| CliMode::UnwrapDekDpapi {
+                in_path,
+                out_hex_path,
+            },
+        ),
         "--serve" => parse_serve_args(args.get(1..).unwrap_or(&[])),
         _ => Err(
-            "unknown mode; expected --probe-json, --validate-manifest, --plan-drain, --validate-job, --extract-quarantine, --reconcile-orphans, or --serve"
+            "unknown mode; expected --probe-json, --validate-manifest, --plan-drain, --validate-job, --extract-quarantine, --reconcile-orphans, --validate-migration-state, --check-workspace-fence, --wrap-dek-dpapi, --unwrap-dek-dpapi, or --serve"
                 .to_owned(),
         ),
     }
+}
+
+fn require_non_flag_arg<'a>(
+    args: &'a [String],
+    idx: usize,
+    label: &str,
+) -> Result<&'a str, String> {
+    let val = args
+        .get(idx)
+        .ok_or_else(|| format!("{label} is required"))?;
+    if val.is_empty() || val.starts_with("--") {
+        return Err(format!("{label} must be a non-flag value, got `{val}`"));
+    }
+    Ok(val.as_str())
 }
 
 fn parse_serve_args(rest: &[String]) -> Result<CliMode, String> {
@@ -230,6 +279,69 @@ fn emit_json(result: Result<String, serde_json::Error>, label: &str) -> ExitCode
     }
 }
 
+fn emit_result(
+    result: Result<Result<String, serde_json::Error>, supervisor::SupervisorError>,
+    err_prefix: &str,
+    label: &str,
+) -> ExitCode {
+    match result {
+        Ok(serialized) => emit_json(serialized, label),
+        Err(err) => {
+            eprintln!("{err_prefix}: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch_dpapi_receipt(
+    result: Result<usize, supervisor::SupervisorError>,
+    operation: &str,
+    err_prefix: &str,
+    label: &str,
+) -> ExitCode {
+    match result {
+        Ok(bytes_written) => {
+            let receipt = serde_json::json!({
+                "status": "ok",
+                "operation": operation,
+                "bytes_written": bytes_written,
+            });
+            emit_json(serde_json::to_string_pretty(&receipt), label)
+        }
+        Err(err) => {
+            eprintln!("{err_prefix}: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_serve(
+    install_id: String,
+    data_dir: PathBuf,
+    pipe_name: Option<String>,
+    manifest_sha256: Option<String>,
+) -> ExitCode {
+    let mut config = SupervisorConfig::new(install_id, data_dir);
+    if let Some(custom_pipe) = pipe_name {
+        config.pipe_name = custom_pipe;
+    }
+    config.expected_manifest_sha256 = manifest_sha256;
+    let mut service = match SupervisorService::bind(config) {
+        Ok(svc) => svc,
+        Err(err) => {
+            eprintln!("failed to start supervisor: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match service.serve_until_stop() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("supervisor error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let _ = harden_dll_search_path();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -247,76 +359,77 @@ fn main() -> ExitCode {
             let resp = run_probe_oneshot(&probe_dir);
             emit_json(serde_json::to_string_pretty(&resp), "probe response")
         }
-        CliMode::ValidateManifest(path) => match validate_manifest_file(&path) {
-            Ok(summary) => emit_json(serde_json::to_string_pretty(&summary), "manifest summary"),
-            Err(err) => {
-                eprintln!("manifest validation failed: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        CliMode::PlanDrain(path) => match plan_drain_file(&path) {
-            Ok(plan) => emit_json(serde_json::to_string_pretty(&plan), "drain plan"),
-            Err(err) => {
-                eprintln!("drain plan failed: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        CliMode::ValidateJob(path) => match validate_job_file(&path) {
-            Ok(descriptor) => {
-                emit_json(serde_json::to_string_pretty(&descriptor), "job descriptor")
-            }
-            Err(err) => {
-                eprintln!("job validation failed: {err}");
-                ExitCode::FAILURE
-            }
-        },
-        CliMode::ExtractQuarantine { tar_path, dest_dir } => {
-            match extract_quarantine_file(&tar_path, &dest_dir) {
-                Ok(receipt) => {
-                    emit_json(serde_json::to_string_pretty(&receipt), "quarantine receipt")
-                }
-                Err(err) => {
-                    eprintln!("quarantine extraction failed: {err}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        CliMode::ReconcileOrphans(path) => match reconcile_orphans_dir(&path) {
-            Ok(report) => emit_json(
-                serde_json::to_string_pretty(&report),
-                "orphan reconciliation report",
-            ),
-            Err(err) => {
-                eprintln!("orphan reconciliation failed: {err}");
-                ExitCode::FAILURE
-            }
-        },
+        CliMode::ValidateManifest(path) => emit_result(
+            validate_manifest_file(&path).map(|v| serde_json::to_string_pretty(&v)),
+            "manifest validation failed",
+            "manifest summary",
+        ),
+        CliMode::PlanDrain(path) => emit_result(
+            plan_drain_file(&path).map(|v| serde_json::to_string_pretty(&v)),
+            "drain plan failed",
+            "drain plan",
+        ),
+        CliMode::ValidateJob(path) => emit_result(
+            validate_job_file(&path).map(|v| serde_json::to_string_pretty(&v)),
+            "job validation failed",
+            "job descriptor",
+        ),
+        CliMode::ExtractQuarantine { tar_path, dest_dir } => emit_result(
+            extract_quarantine_file(&tar_path, &dest_dir).map(|v| serde_json::to_string_pretty(&v)),
+            "quarantine extraction failed",
+            "quarantine receipt",
+        ),
+        CliMode::ReconcileOrphans(path) => emit_result(
+            reconcile_orphans_dir(&path).map(|v| serde_json::to_string_pretty(&v)),
+            "orphan reconciliation failed",
+            "orphan reconciliation report",
+        ),
+        CliMode::ValidateMigrationState(path) => emit_result(
+            validate_migration_state_file(&path).map(|v| serde_json::to_string_pretty(&v)),
+            "migration state validation failed",
+            "migration state record",
+        ),
+        CliMode::CheckWorkspaceFence {
+            fence_path,
+            owner,
+            min_epoch,
+        } => emit_result(
+            check_workspace_fence_file(&fence_path, owner, min_epoch).map(|lock| {
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "allowed": true,
+                    "workspace_id": lock.workspace_id,
+                    "owner": lock.owner,
+                    "cutover_epoch": lock.cutover_epoch,
+                    "min_epoch": min_epoch,
+                }))
+            }),
+            "workspace fence check failed",
+            "workspace fence check result",
+        ),
+        CliMode::WrapDekDpapi {
+            in_hex_path,
+            out_path,
+        } => dispatch_dpapi_receipt(
+            wrap_dek_dpapi_file(&in_hex_path, &out_path),
+            "wrap_dek_dpapi",
+            "DPAPI DEK wrap failed",
+            "DPAPI wrap receipt",
+        ),
+        CliMode::UnwrapDekDpapi {
+            in_path,
+            out_hex_path,
+        } => dispatch_dpapi_receipt(
+            unwrap_dek_dpapi_file(&in_path, &out_hex_path),
+            "unwrap_dek_dpapi",
+            "DPAPI DEK unwrap failed",
+            "DPAPI unwrap receipt",
+        ),
         CliMode::Serve {
             install_id,
             data_dir,
             pipe_name,
             manifest_sha256,
-        } => {
-            let mut config = SupervisorConfig::new(install_id, data_dir);
-            if let Some(custom_pipe) = pipe_name {
-                config.pipe_name = custom_pipe;
-            }
-            config.expected_manifest_sha256 = manifest_sha256;
-            let mut service = match SupervisorService::bind(config) {
-                Ok(svc) => svc,
-                Err(err) => {
-                    eprintln!("failed to start supervisor: {err}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match service.serve_until_stop() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("supervisor error: {err}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        } => run_serve(install_id, data_dir, pipe_name, manifest_sha256),
     }
 }
 
@@ -417,6 +530,51 @@ mod tests {
                 manifest_sha256: Some(valid_sha),
             }
         );
+    }
+
+    #[test]
+    fn phase5_cli_arg_matrix_validates_strictly() {
+        assert_eq!(
+            parse_cli_args(&s(&["--validate-migration-state", "state.json"])),
+            Ok(CliMode::ValidateMigrationState(PathBuf::from("state.json")))
+        );
+        assert!(parse_cli_args(&s(&["--validate-migration-state"])).is_err());
+        assert!(parse_cli_args(&s(&["--validate-migration-state", "--bad"])).is_err());
+        assert!(parse_cli_args(&s(&["--validate-migration-state", "a.json", "b.json"])).is_err());
+        assert_eq!(
+            parse_cli_args(&s(&["--check-workspace-fence", "fence.json", "v4", "3"])),
+            Ok(CliMode::CheckWorkspaceFence {
+                fence_path: PathBuf::from("fence.json"),
+                owner: FenceOwner::V4,
+                min_epoch: 3,
+            })
+        );
+        assert!(parse_cli_args(&s(&["--check-workspace-fence", "fence.json", "v4"])).is_err());
+        assert!(parse_cli_args(&s(&["--check-workspace-fence", "fence.json", "v5", "0"])).is_err());
+        assert!(
+            parse_cli_args(&s(&["--check-workspace-fence", "fence.json", "v3", "-1"])).is_err()
+        );
+        assert!(
+            parse_cli_args(&s(&["--check-workspace-fence", "fence.json", "v3", "+1"])).is_err()
+        );
+        assert_eq!(
+            parse_cli_args(&s(&["--wrap-dek-dpapi", "dek.hex", "dek.dpapi"])),
+            Ok(CliMode::WrapDekDpapi {
+                in_hex_path: PathBuf::from("dek.hex"),
+                out_path: PathBuf::from("dek.dpapi"),
+            })
+        );
+        assert!(parse_cli_args(&s(&["--wrap-dek-dpapi", "dek.hex"])).is_err());
+        assert!(parse_cli_args(&s(&["--wrap-dek-dpapi", "dek.hex", "--out"])).is_err());
+        assert_eq!(
+            parse_cli_args(&s(&["--unwrap-dek-dpapi", "dek.dpapi", "dek.hex"])),
+            Ok(CliMode::UnwrapDekDpapi {
+                in_path: PathBuf::from("dek.dpapi"),
+                out_hex_path: PathBuf::from("dek.hex"),
+            })
+        );
+        assert!(parse_cli_args(&s(&["--unwrap-dek-dpapi", "dek.dpapi"])).is_err());
+        assert!(parse_cli_args(&s(&["--unwrap-dek-dpapi", "--in", "dek.hex"])).is_err());
     }
 
     #[test]
