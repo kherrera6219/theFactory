@@ -104,8 +104,11 @@ def _locate_qemu() -> Path | None:
 def _probe_whpx_present() -> bool:
     if os.name != "nt":
         return False
+    win_dll = getattr(ctypes, "WinDLL", None)
+    if win_dll is None:
+        return False
     try:
-        whv = ctypes.WinDLL("WinHvPlatform.dll")
+        whv = win_dll("WinHvPlatform.dll")
         present = ctypes.c_int(0)
         written = ctypes.c_uint32(0)
         hr = whv.WHvGetCapability(
