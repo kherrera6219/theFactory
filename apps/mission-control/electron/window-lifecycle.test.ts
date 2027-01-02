@@ -639,6 +639,22 @@ function stripTsComments(source: string): string {
   return out;
 }
 
+function stripHtmlComments(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    if (source.startsWith("<!--", i)) {
+      const end = source.indexOf("-->", i + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    out += source[i];
+    i += 1;
+  }
+  return out;
+}
+
 describe("Electron BrowserWindow hardening invariants (AUD-19)", () => {
   it("enforces hardened webPreferences on every new BrowserWindow call in window-lifecycle.ts", () => {
     const lifecycleSource = fs.readFileSync(path.join(__dirname, "window-lifecycle.ts"), "utf-8");
@@ -665,7 +681,7 @@ describe("Electron BrowserWindow hardening invariants (AUD-19)", () => {
     for (const fileName of targets) {
       const raw = fs.readFileSync(path.join(__dirname, fileName), "utf-8");
       const scrubbed = fileName.endsWith(".html")
-        ? raw.replace(/<!--[\s\S]*?-->/g, "")
+        ? stripHtmlComments(raw)
         : stripTsComments(raw);
       expect(scrubbed, `unexpected <webview tag in ${fileName}`).not.toMatch(/<webview\b/i);
     }
