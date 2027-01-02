@@ -340,3 +340,140 @@ def test_mutation_killing_ledger_boundaries_and_cache_savings(monkeypatch) -> No
     )
     assert any("High call count" in rec for rec in report["recommendations"])
 
+
+def test_open_write_conn_respects_db_connect_monkeypatch_when_pool_active(monkeypatch) -> None:
+    pool_sentinel = object()
+    custom_sentinel = object()
+    orig_sentinel = object()
+    orig_calls: list[object] = []
+    custom_calls: list[object] = []
+
+    monkeypatch.setattr(ledger.storage_core, "_pool", object())
+    monkeypatch.setattr(ledger, "get_connection", lambda: pool_sentinel)
+
+    # Original db_connect identity must route to pooled get_connection()
+    monkeypatch.setattr(
+        ledger,
+        "_ORIG_DB_CONNECT",
+        lambda s: (orig_calls.append(s), orig_sentinel)[1],
+    )
+    monkeypatch.setattr(ledger, "db_connect", ledger._ORIG_DB_CONNECT)
+    assert ledger._open_write_conn("cfg-pool") is pool_sentinel
+    assert orig_calls == []
+
+    # Monkeypatched db_connect must bypass pool and call the override
+    monkeypatch.setattr(
+        ledger,
+        "db_connect",
+        lambda s: (custom_calls.append(s), custom_sentinel)[1],
+    )
+    assert ledger._open_write_conn("cfg-custom") is custom_sentinel
+    assert custom_calls == ["cfg-custom"]
+
+
+def test_accumulate_usage_row_computes_exact_cache_savings() -> None:
+    by_agent: list[dict[str, Any]] = []
+    by_provider: dict[str, dict[str, Any]] = {}
+    totals: dict[str, Any] = {
+        "input": 0,
+        "output": 0,
+        "tokens": 0,
+        "thinking": 0,
+        "duration_ms": 0,
+        "cached_input": 0,
+        "cache_write": 0,
+        "calls": 0,
+        "cache_denom": 0,
+        "unknown_pricing": 0,
+        "cost": 0.0,
+        "uncached_cost": 0.0,
+    }
+    row_with_savings = (
+        "AGENT-01-PM", "openai", "gpt-5.5",
+        1000, 200, 1200, 0.01, True, 1,
+        0, 50, 800, 0, 0.025,
+    )
+    ledger._accumulate_usage_row(row_with_savings, by_agent, by_provider, totals)
+    assert by_agent[0]["cache_savings_usd"] == 0.015
+
+    row_no_cost = (
+        "AGENT-02-CEO", "mystery", "unknown",
+        100, 50, 150, None, False, 1,
+        0, 10, 0, 0, None,
+    )
+    ledger._accumulate_usage_row(row_no_cost, by_agent, by_provider, totals)
+    assert by_agent[1]["cache_savings_usd"] == 0.0
+
+
+def test_clear_mission_spend_policy_ignores_blank_and_clears_named(monkeypatch) -> None:
+    monkeypatch.setitem(
+        ledger._MISSION_SPEND_POLICIES,
+        "",
+        {"cap_usd": 5.0, "policy": "pause", "operator_override": False},
+    )
+    ledger.register_mission_spend_policy("m-clear-target", cap_usd=2.5)
+    try:
+        assert ledger.has_mission_spend_policy("m-clear-target") is True
+        ledger.clear_mission_spend_policy("   ")
+        assert "" in ledger._MISSION_SPEND_POLICIES
+        assert ledger.has_mission_spend_policy("m-clear-target") is True
+
+        ledger.clear_mission_spend_policy("m-clear-target")
+        assert ledger.has_mission_spend_policy("m-clear-target") is False
+        assert "" in ledger._MISSION_SPEND_POLICIES
+    finally:
+        ledger.clear_mission_spend_policy("m-clear-target")
+
+
+def test_try_reserve_mission_spend_sums_actual_inflight_and_estimate(monkeypatch) -> None:
+    async def _fake_actual(_settings: Any, _mid: str) -> float:
+        return 0.4
+
+    monkeypatch.setattr(ledger, "_durable_reservations_enabled", lambda _s: False)
+    monkeypatch.setattr(ledger, "_fetch_actual_mission_spend", _fake_actual)
+    monkeypatch.setitem(
+        ledger._MISSION_SPEND_POLICIES,
+        "m-cap-sum",
+        {"cap_usd": 1.0, "policy": "pause", "operator_override": False},
+    )
+    monkeypatch.setitem(ledger._INFLIGHT_RESERVATIONS, "m-cap-sum", {"res-existing": 0.3})
+
+    allowed, reason = asyncio.run(
+        ledger.try_reserve_mission_spend(
+            settings=object(),
+            mission_id="m-cap-sum",
+            estimated_usd=0.4,
+            reservation_id="res-new",
+        )
+    )
+    assert (allowed, reason) == (False, "spend_cap_exceeded")
+    block = ledger.get_mission_spend_cap_block("m-cap-sum")
+    assert block is not None
+    assert round(float(block["projected_usd"]), 6) == 1.1
+
+
+def test_build_cost_efficiency_report_preserves_top_spender_input_tokens() -> None:
+    report = ledger.build_cost_efficiency_report(
+        mission_id="m-top-spenders",
+        usage_summary={
+            "total_tokens": 168,
+            "call_count": 2,
+            "estimated_cost_usd": 0.25,
+            "unknown_pricing_count": 0,
+            "by_agent": [
+                {
+                    "agent_id": "AGENT-01-PM",
+                    "provider": "openai",
+                    "model": "gpt-5.5",
+                    "cost_usd": 0.25,
+                    "input_tokens": 123,
+                    "output_tokens": 45,
+                }
+            ],
+        },
+        cap_usd=10.0,
+    )
+    assert report["top_spenders"][0]["input_tokens"] == 123
+    assert report["top_spenders"][0]["output_tokens"] == 45
+
+

@@ -886,3 +886,46 @@ def test_damaged_sidecar_does_not_block_a_new_write(tmp_path: Path) -> None:
                 settings, "a/b.txt", expected_sha256="0" * 64
             )
         )
+
+
+def test_local_artifact_store_truthy_stored_at_and_hmac_verification(tmp_path: Path) -> None:
+    import json
+
+    # 1) _is_truthy handles truthy and falsy string/None values accurately
+    for truthy in ("true", "1", "yes", "on", " TRUE "):
+        assert local_artifact_store._is_truthy(truthy) is True
+    for falsy in ("false", "0", "", None, "no"):
+        assert local_artifact_store._is_truthy(falsy) is False
+
+    # 2) list_local_audit_artifacts preserves sidecar stored_at over filesystem mtime
+    settings = replace(
+        load_settings(),
+        delivery_dir=tmp_path,
+        object_storage_enabled=False,
+        object_storage_local_fallback_enabled=True,
+        environment="development",
+    )
+    rep = local_artifact_store.put_local_audit_report(
+        settings, "m-stored-at", "aud-ts-1", "PASS", {"verdict": "PASS"}, "2025-01-02T03:04:05+00:00"
+    )
+    meta_path = Path(f"{rep['path']}.meta.json")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    explicit_stored_at = "2024-06-15T12:34:56+00:00"
+    meta["stored_at"] = explicit_stored_at
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    listed = local_artifact_store.list_local_audit_artifacts(settings, "m-stored-at", limit=10)
+    assert len(listed) == 1
+    assert listed[0]["last_modified"] == explicit_stored_at
+
+    # 3) _verify_sidecar_hmac returns (True, None) for valid signature and rejects tampering
+    unsigned = {"content_sha256": "a" * 64, "stored_at": explicit_stored_at}
+    key = "unit-test-hmac-secret"
+    signed = {
+        **unsigned,
+        "meta_hmac_sha256": local_artifact_store._compute_meta_hmac(unsigned, key),
+    }
+    assert local_artifact_store._verify_sidecar_hmac(signed, key) == (True, None)
+    tampered = {**signed, "content_sha256": "b" * 64}
+    assert local_artifact_store._verify_sidecar_hmac(tampered, key) == (False, "hmac_mismatch")
+
